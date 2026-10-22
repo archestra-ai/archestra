@@ -20,10 +20,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useProxyLabelKeys } from "@/lib/proxy-label-costs.query";
 import { cn } from "@/lib/utils/tailwind";
 import {
   formatCompact,
@@ -106,6 +108,10 @@ export default function CostExplorer() {
     (chart) => setQ((previous) => ({ ...previous, chart })),
     (chart) => setExplorer("mobileChart", chart),
   );
+  const labelKeys = useProxyLabelKeys({
+    timeframe,
+    enabled: enabled && q.group === "label",
+  });
   const kpis = useKpis({ timeframe, enabled });
   const allModelsCube = usePivotCube(q, timeframe, enabled && !q.model);
   const modelCube = useModelUsageCube({
@@ -143,7 +149,10 @@ export default function CostExplorer() {
     });
 
   const metric = METRICS[q.metric];
-  const dim = DIMS[q.group];
+  const dim =
+    q.group === "label"
+      ? { label: q.labelKey ?? "cost_center", plural: "label values" }
+      : DIMS[q.group];
   const splits = (q.model ? [] : splitOptions(q.metric, q.group)).filter(
     (d) => d !== "method" && canGroup(d) && d !== q.group,
   );
@@ -159,11 +168,13 @@ export default function CostExplorer() {
       : metric.note;
 
   const attributionNote =
-    q.group === "app" && ["billed", "requests", "tokens"].includes(q.metric)
-      ? "Inference attributed to app sessions. This does not mean every app itself runs a model."
-      : q.group === "key" && !q.model
-        ? "Credential names and recorded IDs are shown in full. Calls without an individual credential ID cannot be distinguished further."
-        : null;
+    q.group === "label"
+      ? "Label priority: authenticated virtual key / OAuth client → billing team. First matching value wins; captured at request start."
+      : q.group === "app" && ["billed", "requests", "tokens"].includes(q.metric)
+        ? "Inference attributed to app sessions. This does not mean every app itself runs a model."
+        : q.group === "key" && !q.model
+          ? "Credential names and recorded IDs are shown in full. Calls without an individual credential ID cannot be distinguished further."
+          : null;
 
   const headline = useMemo(() => {
     const top = cube.rows[0];
@@ -281,6 +292,34 @@ export default function CostExplorer() {
         }))}
         onChange={(group) => update({ group })}
       />
+      {q.group === "label" && (
+        <SearchableSelect
+          size="sm"
+          ariaLabel="Label key"
+          value={q.labelKey ?? "cost_center"}
+          onValueChange={(labelKey) => update({ labelKey })}
+          items={(labelKeys.data ?? []).map((key) => ({
+            value: key,
+            label: key,
+          }))}
+          placeholder={
+            labelKeys.isPending ? "Loading label keys…" : "Label key"
+          }
+          disabled={labelKeys.isPending}
+          searchPlaceholder="Search label keys…"
+          hint={
+            labelKeys.isError
+              ? "Could not load label keys. Reopen this view to retry."
+              : "Labels captured on requests in this time range."
+          }
+          emptyMessage={
+            labelKeys.isError
+              ? "Label keys unavailable"
+              : "No label keys in this time range"
+          }
+          className="w-44 border-transparent bg-muted/60 shadow-none"
+        />
+      )}
       {splits.length > 0 && (
         <QueryChip<SplitId>
           label="split by"

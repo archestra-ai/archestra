@@ -8,7 +8,7 @@ import { useSetSettingsPageHeader } from "../layout";
 import {
   MessagingProvidersRow,
   useMessagingProviders,
-} from "./_components/messaging-providers";
+} from "./_parts/messaging-providers";
 
 /**
  * A provider's page. The settings sidebar lists the providers under

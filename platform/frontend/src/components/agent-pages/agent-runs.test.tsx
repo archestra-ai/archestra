@@ -18,7 +18,7 @@ import {
 import { Button } from "@/components/ui/button";
 import type { AgentRunListItem } from "@/lib/agent-runtime.query";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
-import { useConversationSearch } from "@/lib/chat/conversation-search.hook";
+import { useConversationSearch } from "@/lib/chat/use-conversation-search";
 import { copyToClipboard } from "@/lib/clipboard";
 
 const state = { runs: [] as AgentRunListItem[] };

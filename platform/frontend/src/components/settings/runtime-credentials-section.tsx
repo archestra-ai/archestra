@@ -4,7 +4,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { AlertTriangle, Plus } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { AccountPageAction } from "@/app/account/_components/account-page-action";
+import { AccountPageAction } from "@/app/account/_parts/account-page-action";
 import { useSetSettingsAction } from "@/app/settings/layout";
 import { AgentNameCell } from "@/components/agent-name-cell";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";

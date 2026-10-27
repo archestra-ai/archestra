@@ -11,7 +11,7 @@ import {
   AccountRow,
   AccountRowMuted,
   AccountRows,
-} from "@/app/account/_components/account-rows";
+} from "@/app/account/_parts/account-rows";
 import { QueryLoadError } from "@/components/query-load-error";
 import { RoleOptionLabel } from "@/components/role-type-icon";
 import { SettingsSection } from "@/components/settings-section";
@@ -30,7 +30,7 @@ import { useMyTeams } from "@/lib/teams/team.query";
 const PermissionsRows = dynamic(
   () =>
     // biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
-    import("@/app/account/_components/permissions-rows.ee").then((m) => ({
+    import("@/app/account/_parts/permissions-rows.ee").then((m) => ({
       default: m.PermissionsRows,
     })),
   {

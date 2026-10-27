@@ -25,7 +25,7 @@ vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/hooks/use-app-name");
 
 // Mock AuthViewWithErrorHandling
-vi.mock("@/app/auth/_components/auth-view-with-error-handling", () => ({
+vi.mock("@/app/auth/_parts/auth-view-with-error-handling", () => ({
   AuthViewWithErrorHandling: vi.fn(
     ({ path, callbackURL }: { path: string; callbackURL?: string }) => (
       <div data-testid="auth-view">
@@ -48,7 +48,7 @@ vi.mock("@/components/community-links", () => ({
   )),
 }));
 
-vi.mock("@/app/auth/_components/sign-in-notice", () => ({
+vi.mock("@/app/auth/_parts/sign-in-notice", () => ({
   SignInNotice: vi.fn(() => <div data-testid="sign-in-notice" />),
 }));
 

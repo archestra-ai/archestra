@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { useAccountCredentialsAccess } from "@/app/account/_components/use-account-credentials-access";
+import { useAccountCredentialsAccess } from "@/app/account/_parts/use-account-credentials-access";
 import { RuntimeCredentialsSection } from "@/components/settings/runtime-credentials-section";
 
 export default function AccountCredentialsPage() {

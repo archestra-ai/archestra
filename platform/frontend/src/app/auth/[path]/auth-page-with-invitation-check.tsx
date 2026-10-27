@@ -2,9 +2,9 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
-import { AuthViewWithErrorHandling } from "@/app/auth/_components/auth-view-with-error-handling";
-import { BackendConnectivityStatus } from "@/app/auth/_components/backend-connectivity-status";
-import { SignInNotice } from "@/app/auth/_components/sign-in-notice";
+import { AuthViewWithErrorHandling } from "@/app/auth/_parts/auth-view-with-error-handling";
+import { BackendConnectivityStatus } from "@/app/auth/_parts/backend-connectivity-status";
+import { SignInNotice } from "@/app/auth/_parts/sign-in-notice";
 import { AppLogo } from "@/components/app-logo";
 import { CommunityLinks } from "@/components/community-links";
 import { LoadingState } from "@/components/loading";

@@ -23,8 +23,8 @@ import { useAppName } from "@/lib/hooks/use-app-name";
 import { useOrganizationReadOnOpen } from "@/lib/organization.query";
 import { useSecretsType } from "@/lib/secrets.query";
 import { AgentsSubnav } from "./agents/_parts/agents-navigation";
-import { AppearanceSubnav } from "./appearance/_components/appearance-navigation";
-import { MessagingProvidersSubnav } from "./messaging-channels/_components/messaging-providers";
+import { AppearanceSubnav } from "./appearance/_parts/appearance-navigation";
+import { MessagingProvidersSubnav } from "./messaging-channels/_parts/messaging-providers";
 import { resolveSettingsSection, useSettingsTabs } from "./settings-tabs";
 
 const PAGE_CONFIG: Record<

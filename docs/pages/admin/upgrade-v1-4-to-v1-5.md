@@ -41,3 +41,14 @@ Usage and client activity:
 - The **Adoption** page and its `/api/connected-clients/adoption` and `/adoption/usage` endpoints are removed. Use [`GET /api/statistics/agent-usage`](/docs/insights/usage#agents-sources-and-external-clients).
 - The **Client connections** log and its `/api/connected-clients/log` endpoint are removed. Connects and disconnects are in the audit log.
 - The `llmCost` permission is now [`usage`](/docs/reference/permissions#usage:read). Custom roles are updated for you; update automation that names `llmCost`.
+
+## Guardrails
+
+v1.5 removes the ways a refused call got through, so check these before you upgrade:
+
+- **Waivers:** if you set [`ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE) to `allow`, or **Other blocked calls** to **Waive the block**, refused calls stay refused after the upgrade, and your deployment runs [Enforce](/docs/agents/guardrails#off-observe-and-enforce). To keep agents working while you tune the policy, set `mode` to `observe` once the rollout finishes.
+- **Sessions a yell turned off:** they are checked again.
+- **`X-Archestra-Unattended`:** clients that send it no longer get unattended approvals. Only Agent Runtime runs count as unattended.
+- **Rolling upgrade:** until every replica runs v1.5, a v1.4 replica still waives as v1.4 did, honors the header, and turns sessions off on a yell. Change `mode`, `personApproval`, or `enforcedMarks` only after the rollout: a v1.4 replica reads a saved `observe` as waiving every approval and every refused call, and it ignores `enforcedMarks`.
+- **Approval set to `unattended` or `everywhere`:** v1.5 opens new sessions on a separate line for these settings, and a v1.4 replica can't continue them. Until every replica runs v1.5, such a session fails when one of its requests reaches a v1.4 replica, so upgrade all replicas at once, for example with `archestra.deploymentStrategy.type` set to `Recreate`. A rollback to v1.4 can't continue these sessions either.
+- **Rollback:** before any v1.4 replica takes traffic, set `mode` to `enforce` or `off`. v1.4 reads a saved `observe` as waiving every approval and every refused call, whatever `enforcedMarks` holds. Sessions opened under Observe stay on its separate line, which v1.4 can't continue, so they fail after the rollback; start new sessions.

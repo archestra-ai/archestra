@@ -204,46 +204,46 @@ describe("ChatCompletionResponseSchema", () => {
 });
 
 describe("ResponsesRequestSchema", () => {
-  test.each(["function_call_output", "custom_tool_call_output"])(
-    "rejects %s without a usable call_id",
-    (type) => {
-      for (const callId of [undefined, null, 42, ""]) {
-        for (const schema of [
-          ResponsesRequestSchema,
-          ResponsesCompactRequestSchema,
-        ]) {
-          const result = schema.safeParse({
-            model: "gpt-5.5",
-            input: [{ type, call_id: callId, output: "Synthetic tool output" }],
-          });
-          expect(result.success).toBe(false);
-          if (!result.success) {
-            expect(result.error.issues).toContainEqual(
-              expect.objectContaining({ path: ["input", 0, "call_id"] }),
-            );
-          }
+  test.each([
+    "function_call_output",
+    "custom_tool_call_output",
+  ])("rejects %s without a usable call_id", (type) => {
+    for (const callId of [undefined, null, 42, ""]) {
+      for (const schema of [
+        ResponsesRequestSchema,
+        ResponsesCompactRequestSchema,
+      ]) {
+        const result = schema.safeParse({
+          model: "gpt-5.5",
+          input: [{ type, call_id: callId, output: "Synthetic tool output" }],
+        });
+        expect(result.success).toBe(false);
+        if (!result.success) {
+          expect(result.error.issues).toContainEqual(
+            expect.objectContaining({ path: ["input", 0, "call_id"] }),
+          );
         }
       }
-    },
-  );
+    }
+  });
 
-  test.each(["function_call_output", "custom_tool_call_output"])(
-    "preserves %s with a valid call_id and structured output",
-    (type) => {
-      const request = {
-        model: "gpt-5.5",
-        input: [
-          {
-            type,
-            call_id: "call_synthetic",
-            output: [{ type: "input_text", text: "Synthetic tool output" }],
-          },
-        ],
-      };
-      expect(ResponsesRequestSchema.parse(request)).toEqual(request);
-      expect(ResponsesCompactRequestSchema.parse(request)).toEqual(request);
-    },
-  );
+  test.each([
+    "function_call_output",
+    "custom_tool_call_output",
+  ])("preserves %s with a valid call_id and structured output", (type) => {
+    const request = {
+      model: "gpt-5.5",
+      input: [
+        {
+          type,
+          call_id: "call_synthetic",
+          output: [{ type: "input_text", text: "Synthetic tool output" }],
+        },
+      ],
+    };
+    expect(ResponsesRequestSchema.parse(request)).toEqual(request);
+    expect(ResponsesCompactRequestSchema.parse(request)).toEqual(request);
+  });
 
   test("accepts easy-input message items that omit a top-level type", () => {
     const result = ResponsesRequestSchema.safeParse({

@@ -503,7 +503,9 @@ describe("ChatSidebarSection", () => {
       agent: { id: "agent-1", name: "Runtime", icon: null },
     });
     vi.mocked(archestraApiSdk.getMyAgentRuns).mockImplementation(
-      async ({ query } = {}) =>
+      async ({
+        query,
+      }: Parameters<typeof archestraApiSdk.getMyAgentRuns>[0] = {}) =>
         ({
           data: {
             data: query?.pinned

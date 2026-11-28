@@ -124,7 +124,7 @@ export function frontendVitestResourceLimits(envelope: ResourceEnvelope): {
 }
 
 /**
- * How many checkers the TypeScript 7 compiler runs for `pnpm type-check`;
+ * How many checkers the compiler (tsrs) runs for `pnpm type-check`;
  * null leaves its default of four. Each checker holds its own copy of the
  * checked types, so memory follows the count, not the CPUs. The backend, the
  * largest program, measured cold: one checker 6.0 GB, two 7.3 GB, four 9.3
@@ -147,36 +147,21 @@ export function typeScriptCheckers(envelope: ResourceEnvelope): number | null {
 }
 
 /**
- * How the TypeScript 7 compiler in `pnpm type-check` keeps its heap inside
- * the envelope; null from 16 GiB up, where it keeps Go's defaults and its
- * incremental build state.
+ * How the compiler in `pnpm type-check` keeps its memory inside the envelope;
+ * null from 16 GiB up, where it keeps its defaults and its incremental build
+ * state.
  *
- * `goMemoryLimitBytes` is Go's soft memory limit (`GOMEMLIMIT`). Go collects
- * garbage when its heap doubles, so a compiler holding 5 GB of types can take
- * its whole pod before it collects. With the limit at five eighths of the
- * envelope it collects as it nears it and leaves the rest of the pod free.
- * The backend at one checker on 2 CPUs measured 5.8 to 6.2 GiB without the
- * limit and 5.3 GiB with 5 GiB, in about the same time. Below the program's
- * live data (about 5 GB for the backend) the limit still lowers the peak but
- * costs time: 4 GiB took the run from 35 s to 2.5 min and peaked at 5 GiB.
- *
- * `incremental` is false where one checker runs (under 12 GiB). Writing the
- * build state holds about 0.3 GB more at the backend's peak (5.6 against
- * 5.3 GiB with the limit). The state only speeds up a later run whose edits
- * stay in test files (8 s against 50 s); an edit to a source file that many
- * files import re-checks nearly the whole program either way.
+ * `incremental` is false where one checker runs (under 12 GiB): writing the
+ * build state holds more memory at the peak, and the state only speeds up a
+ * later run whose edits stay in test files; an edit to a source file that
+ * many files import re-checks nearly the whole program either way.
  */
 export function typeScriptMemorySettings(
   envelope: ResourceEnvelope,
-): { goMemoryLimitBytes: number; incremental: boolean } | null {
+): { incremental: boolean } | null {
   const memory = envelope.totalMemoryBytes;
   if (memory >= TYPESCRIPT_FULL_MEMORY_BYTES) return null;
-  return {
-    goMemoryLimitBytes: Math.floor(
-      memory * TYPESCRIPT_GO_MEMORY_LIMIT_FRACTION,
-    ),
-    incremental: memory >= TYPESCRIPT_ONE_CHECKER_BELOW_BYTES,
-  };
+  return { incremental: memory >= TYPESCRIPT_ONE_CHECKER_BELOW_BYTES };
 }
 
 /**
@@ -190,42 +175,6 @@ export const TYPE_CHECK_PEAK_BYTES: Readonly<Record<string, number>> = {
   shared: 0.7 * 1024 ** 3,
   "e2e-tests": 0.8 * 1024 ** 3,
 };
-
-/**
- * The live data of the whole programs a package's type check covers: Go's heap
- * in use at the end of a one-checker check (`--extendedDiagnostics`, "Memory
- * used"). The frontend measured 1.98 GB; a soft limit below its live data only
- * costs time (at 1.5 GiB the frontend check took a third longer).
- */
-export const TYPE_CHECK_LIVE_BYTES: Readonly<Record<string, number>> = {
-  frontend: Math.round(1.9 * 1024 ** 3),
-};
-
-/**
- * Go's soft memory limit (`GOMEMLIMIT`, whole bytes: Go refuses a fraction)
- * for a whole program's check in a small container, for each room the heavy
- * lane can give it: beside the dev stack's servers, and with them stopped.
- * The room less what the compiler holds outside Go's heap (about 0.5 GiB),
- * never below the program's live data. The lane applies the second only once
- * the servers are stopped (`HeavyCommand.pausedEnv`). Null where the lane is
- * off (16 GiB and up).
- */
-export function wholeProgramGoMemoryLimits(
-  envelope: ResourceEnvelope,
-  liveBytes: number,
-): { besideServersBytes: number; serversPausedBytes: number } | null {
-  if (!heavyLaneActive(envelope)) return null;
-  const ceilings = heavyLaneCeilings(envelope);
-  const limit = (room: number) =>
-    Math.max(
-      Math.ceil(liveBytes),
-      Math.floor(room - TYPESCRIPT_OUTSIDE_HEAP_BYTES),
-    );
-  return {
-    besideServersBytes: limit(ceilings.besideServersBytes),
-    serversPausedBytes: limit(ceilings.serversPausedBytes),
-  };
-}
 
 /**
  * The peak of each project's check in a package whose tsconfig.json is a
@@ -379,7 +328,7 @@ export function readCgroupMemory(
 export function describeToolMemoryKill(params: {
   /** The tool printing it, as the reader called it: "type-check". */
   tool: string;
-  /** What the tool ran: "tsc", "the tests". */
+  /** What the tool ran: "tsrs", "the tests". */
   subject: string;
   /** Whether the subject itself died by SIGKILL (exit status 137). */
   subjectKilled: boolean;
@@ -571,14 +520,11 @@ const MEMORY_WARDEN_LOG = "/var/run/archestra/memory-warden.log";
 const BYTES_PER_MIB = 1024 ** 2;
 const BYTES_PER_GIB = 1024 ** 3;
 const TYPESCRIPT_DEFAULT_CHECKERS = 4;
-/** From here up the compiler runs four checkers with Go's defaults. */
+/** From here up the compiler runs four checkers with its defaults. */
 const TYPESCRIPT_FULL_MEMORY_BYTES = 16 * BYTES_PER_GIB;
 /** Below this the compiler runs one checker without incremental build state. */
 const TYPESCRIPT_ONE_CHECKER_BELOW_BYTES = 12 * BYTES_PER_GIB;
-const TYPESCRIPT_GO_MEMORY_LIMIT_FRACTION = 5 / 8;
 const HEAVY_LANE_BELOW_BYTES = 16 * BYTES_PER_GIB;
-/** What tsgo holds outside Go's heap at its peak: 2.48 GiB RSS on a 1.98 GB heap. */
-const TYPESCRIPT_OUTSIDE_HEAP_BYTES = 0.5 * BYTES_PER_GIB;
 const POD_FIXED_BYTES = 1.12 * BYTES_PER_GIB;
 const DEV_STACK_DATABASE_BYTES = 0.2 * BYTES_PER_GIB;
 const DEV_STACK_SERVERS_BYTES = 0.85 * BYTES_PER_GIB;

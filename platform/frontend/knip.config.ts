@@ -7,10 +7,8 @@ const config: KnipConfig = {
   ignoreDependencies: [
     // Used in globals.css via @import
     "tw-animate-css",
-    // Used via dynamic import in use-layout-nodes.ts (Knip doesn't detect the pattern)
-    "elkjs",
-    // Provides tsc, which scripts/type-check.ts runs for `pnpm type-check`.
-    "typescript-7",
+    // Provides tsrs, which scripts/type-check.ts runs for `pnpm type-check`.
+    "tsrs",
   ],
   ignoreBinaries: [
     // biome and tsx are in the workspace root package.json

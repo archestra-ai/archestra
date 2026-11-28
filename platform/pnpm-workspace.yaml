@@ -20,12 +20,12 @@ catalog:
   "@better-auth/core": 1.7.7
   "@better-auth/oauth-provider": 1.7.7
   "@better-auth/sso": 1.6.22
-  # TypeScript 7 ships a `tsc` binary but no programmatic API until 7.1.
+  # tsrs, the Rust port of the TypeScript 7 compiler, runs `pnpm type-check`
+  # (scripts/type-check.ts). Its version names the TypeScript release it ports.
+  tsrs: 7.1.0-beta.tsrs4
   # @hey-api/openapi-ts and next import the compiler as a library, so `typescript`
-  # stays on the 6.x API via a shim whose binary is renamed `tsc6` — two packages
-  # cannot both install a `tsc` bin.
+  # stays on the 6.x API via a shim whose binary is named `tsc6`.
   typescript: "npm:@typescript/typescript6@^6.0.0"
-  typescript-7: "npm:typescript@7.0.1-rc"
   zod: ^4.6.6
 overrides:
   # Keep the OAuth-only SSO compatibility patch on Better Auth 1.7's

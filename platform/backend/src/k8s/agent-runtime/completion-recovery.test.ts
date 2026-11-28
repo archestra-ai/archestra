@@ -19,7 +19,10 @@ import { useMswServer } from "@/test/msw";
 import type { AgentRunRecord } from "@/types";
 import manager from "./manager";
 import { MEMORY_EVENTS_SEPARATOR } from "./memory-kill";
-import { AGENT_RUNTIME_TASK_LABEL } from "./naming";
+import {
+  AGENT_RUNTIME_CREDENTIALS_TASK_ANNOTATION,
+  AGENT_RUNTIME_TASK_LABEL,
+} from "./naming";
 import { agentSandboxApi } from "./sandbox-api";
 
 vi.mock("@/logging");
@@ -133,6 +136,46 @@ test("recovers a cold workspace that starts after five minutes within the config
 
   await expect(manager.recoverRun(run)).resolves.toBeUndefined();
   expect(polls).toBeGreaterThan(1);
+  expect(exec).toHaveBeenCalledOnce();
+});
+
+test.for([
+  { name: "the cluster accepts it", status: 200 },
+  { name: "the cluster refuses it", status: 403 },
+])("prompts the Pod to load the turn's credentials before publishing the turn, and recovers when $name", async ({
+  status,
+}, { run }) => {
+  const prompts: unknown[] = [];
+  server.use(
+    http.get(
+      `${origin}/api/v1/namespaces/test/secrets/:name`,
+      () => new HttpResponse(null, { status: 404 }),
+    ),
+    http.get(sandboxUrl, () =>
+      HttpResponse.json({ metadata: { name: run.workloadName }, spec: {} }),
+    ),
+    http.patch(sandboxUrl, () => HttpResponse.json({})),
+    http.patch(`${podsUrl}/:name`, async ({ request, params }) => {
+      prompts.push({ pod: params.name, body: await request.json() });
+      return HttpResponse.json({}, { status });
+    }),
+  );
+  const exec = completeExec("present");
+
+  await expect(manager.recoverRun(run)).resolves.toBeUndefined();
+  // A changed Pod makes the kubelet reload the mounted Secret at once.
+  expect(prompts).toEqual([
+    {
+      pod: "worker",
+      body: {
+        metadata: {
+          annotations: {
+            [AGENT_RUNTIME_CREDENTIALS_TASK_ANNOTATION]: run.taskId,
+          },
+        },
+      },
+    },
+  ]);
   expect(exec).toHaveBeenCalledOnce();
 });
 

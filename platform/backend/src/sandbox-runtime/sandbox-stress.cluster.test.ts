@@ -449,8 +449,9 @@ open('built.txt','w').write(h.hex())" && echo built`,
               "head -c 12 built.txt; echo; cat fetched.txt; echo; wc -l < log.txt";
             const warm = await box.run(probe);
             // The gap: pods lose their pod (what idling out or a node loss
-            // does); Dagger keeps its cache, which is its point.
+            // does) and come back from their snapshot; Dagger keeps its cache.
             if (backend.name === "pod") {
+              await podSandboxBackend.snapshots.settled();
               kubectl([
                 "delete",
                 "pods",
@@ -474,9 +475,11 @@ open('built.txt','w').write(h.hex())" && echo built`,
                 builtBefore === builtAfter && linesBefore === linesAfter,
               nonDeterministicFileSame: fetchedBefore === fetchedAfter,
             });
-            // A rebuild must reproduce whatever the commands reproduce.
+            // Nothing ran again: even the bytes no command could reproduce
+            // are the same.
             expect(builtAfter).toBe(builtBefore);
             expect(linesAfter).toBe(linesBefore);
+            expect(fetchedAfter).toBe(fetchedBefore);
           },
           LONG,
         );

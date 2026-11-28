@@ -9,6 +9,98 @@
 const STATE_DIR = "/tmp/.archestra-sandbox";
 
 /**
+ * What the driver and the restore program share: the directories a sandbox
+ * can write to, and how a snapshot records their state.
+ *
+ * A snapshot layer is what one request changed, as Dagger keeps a layer per
+ * command: the files whose status changed since the last layer (by their
+ * change time, which a command cannot set back), and the paths that are gone.
+ * Layers wait in LAYERS until the platform has copied them to the namespace's
+ * snapshot store. A new pod for the sandbox applies them in order and runs
+ * only the commands after the last one, so no command runs twice.
+ */
+const SNAPSHOT_PY = String.raw`
+import io, json, marshal, os, shutil, stat, subprocess, tarfile, time
+
+STATE = "${STATE_DIR}"
+JOURNAL = STATE + "/journal"
+PYTHONPATH_FILE = STATE + "/pythonpath"
+HEARTBEAT = STATE + "/heartbeat"
+INDEX = STATE + "/index"
+LAYERS = STATE + "/layers"
+ROOTS = ("/home/sandbox", "/skills", "/tmp")
+LAYER_META = ".archestra-layer.json"
+
+
+def read_lines(path):
+    try:
+        with open(path) as fp:
+            return [line.strip() for line in fp if line.strip()]
+    except FileNotFoundError:
+        return []
+
+
+def write_lines(path, lines):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as fp:
+        fp.write("".join(line + "\n" for line in lines))
+    os.replace(tmp, path)
+
+
+def skipped(path):
+    return path == STATE or path.startswith(STATE + "/")
+
+
+def inside(path):
+    return not skipped(path) and any(path == root or path.startswith(root + "/") for root in ROOTS)
+
+
+def scan():
+    # find stats in C, several times faster than os.scandir here. NUL ends
+    # each field, so any file name is safe.
+    output = subprocess.run(
+        ["find", *ROOTS, "-xdev", "(", "-path", STATE, "-prune", ")", "-o",
+         "-printf", "%p\\0%y %m %s %T@ %C@\\0"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
+    ).stdout.split(b"\0")
+    found = {}
+    for index in range(0, len(output) - 1, 2):
+        found[os.fsdecode(output[index])] = output[index + 1].decode()
+    return found
+
+
+def is_file(entry):
+    return entry.startswith("f ")
+
+
+def entry_size(entry):
+    return int(entry.split(" ")[2])
+
+
+def load_index():
+    try:
+        with open(INDEX, "rb") as fp:
+            return marshal.load(fp)
+    except (OSError, ValueError, EOFError, TypeError):
+        return None
+
+
+def save_index(count, head, files):
+    tmp = INDEX + ".tmp"
+    with open(tmp, "wb") as fp:
+        marshal.dump({"count": count, "head": head, "files": files}, fp)
+    os.replace(tmp, INDEX)
+
+
+def touch_heartbeat():
+    try:
+        with open(HEARTBEAT, "a"):
+            os.utime(HEARTBEAT, None)
+    except OSError:
+        pass
+`;
+
+/**
  * PID 1 of a sandbox pod. It holds the pod open and reaps orphaned processes.
  * A spare waits for as long as the pod may live. Once a sandbox has taken the
  * pod, the driver records an idle limit, and the pod ends when no command has
@@ -59,12 +151,8 @@ while True:
  * container did not, so the driver also kills whatever a command left running.
  */
 export const POD_DRIVER_PY = String.raw`
-import base64, fcntl, json, os, py_compile, resource, signal, subprocess, sys, threading, time
-
-STATE = "${STATE_DIR}"
-JOURNAL = STATE + "/journal"
-PYTHONPATH_FILE = STATE + "/pythonpath"
-HEARTBEAT = STATE + "/heartbeat"
+import base64, fcntl, py_compile, resource, signal, subprocess, sys, threading
+${SNAPSHOT_PY}
 ID_ENV = "ARCHESTRA_SANDBOX_COMMAND_ID"
 
 
@@ -80,25 +168,9 @@ def read_request():
     return json.loads(bytes(data))
 
 
-def touch_heartbeat():
-    try:
-        with open(HEARTBEAT, "a"):
-            os.utime(HEARTBEAT, None)
-    except OSError:
-        pass
-
-
 def keep_alive(stop):
     while not stop.wait(10):
         touch_heartbeat()
-
-
-def read_lines(path):
-    try:
-        with open(path) as fp:
-            return [line.strip() for line in fp if line.strip()]
-    except FileNotFoundError:
-        return []
 
 
 def append_line(path, value):
@@ -293,6 +365,63 @@ def read_artifact(spec):
     }
 
 
+def snapshot(count, head, max_bytes):
+    index = load_index()
+    files = scan()
+    if index is not None and index["count"] < count:
+        old = index["files"]
+        changed = sorted(path for path, entry in files.items() if old.get(path) != entry)
+        deleted = sorted((path for path in old if path not in files), reverse=True)
+        size = sum(entry_size(files[path]) for path in changed if is_file(files[path]))
+        # Larger than a layer may be: none is kept, so a restore stops before
+        # this request and runs it again.
+        if size <= max_bytes:
+            os.makedirs(LAYERS, exist_ok=True)
+            name = "%d-%s-%d.layer" % (count, head, index["count"])
+            tmp = LAYERS + "/." + name
+            meta = json.dumps({"deleted": deleted, "pythonpath": read_lines(PYTHONPATH_FILE)}).encode()
+            with tarfile.open(tmp, "w:zst") as tar:
+                info = tarfile.TarInfo(LAYER_META)
+                info.size = len(meta)
+                tar.addfile(info, io.BytesIO(meta))
+                for path in changed:
+                    try:
+                        tar.add(path, arcname=path.lstrip("/"), recursive=False)
+                    except OSError:
+                        pass
+            os.replace(tmp, LAYERS + "/" + name)
+    save_index(count, head, files)
+
+
+def pending_layers(uploaded, max_bytes, inline_bytes):
+    for name in uploaded:
+        if "/" not in name:
+            try:
+                os.unlink(LAYERS + "/" + name)
+            except OSError:
+                pass
+    try:
+        names = [name for name in os.listdir(LAYERS) if not name.startswith(".")]
+    except FileNotFoundError:
+        return []
+    names.sort(key=lambda name: int(name.split("-")[0]))
+    layers = [[name, os.path.getsize(LAYERS + "/" + name)] for name in names]
+    # While the store cannot take them, the oldest give way to keep the pod's
+    # disk bounded.
+    while layers and sum(size for _, size in layers) > max_bytes:
+        os.unlink(LAYERS + "/" + layers.pop(0)[0])
+    # Small layers ride along in the reply, so most commands cost no transfer
+    # of their own.
+    budget = inline_bytes
+    for layer in layers:
+        if layer[1] > budget:
+            break
+        with open(LAYERS + "/" + layer[0], "rb") as fp:
+            layer.append(base64.b64encode(fp.read()).decode())
+        budget -= layer[1]
+    return layers
+
+
 def handle(request):
     os.makedirs(STATE, exist_ok=True)
     touch_heartbeat()
@@ -301,15 +430,24 @@ def handle(request):
     with open(STATE + "/lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         journal = read_lines(JOURNAL)
+        count = len(journal)
         head = journal[-1] if journal else ""
         base = request["base"]
-        if len(journal) != base["count"] or head != base["head"]:
-            return {"status": "stale", "count": len(journal), "head": head}
+        if count != base["count"] or head != base["head"]:
+            return {"status": "stale", "count": count, "head": head}
+        snap = request.get("snapshot")
+        if snap is not None and not os.path.exists(INDEX):
+            # What the pod holds before its first request: what layers build on.
+            save_index(count, head, scan())
         limits = request["limits"]
+        advanced = False
         for step in request["steps"]:
             apply_step(step, limits)
             append_line(JOURNAL, step["hash"])
+            count, head, advanced = count + 1, step["hash"], True
+        response = {"status": "ok"}
         live = request.get("live")
+        artifact = request.get("artifact")
         if live is not None:
             secrets = live.get("secretEnv") or {}
             result = run_command(live, limits, secrets, live.get("stdin"))
@@ -318,11 +456,21 @@ def handle(request):
                     result["stdout"] = result["stdout"].replace(value, "***")
                     result["stderr"] = result["stderr"].replace(value, "***")
             append_line(JOURNAL, live["hash"])
-            return {"status": "ok", "result": result}
-        artifact = request.get("artifact")
-        if artifact is not None:
-            return read_artifact(artifact)
-        return {"status": "ok"}
+            count, head, advanced = count + 1, live["hash"], True
+            response = {"status": "ok", "result": result}
+        elif artifact is not None:
+            response = read_artifact(artifact)
+        if snap is not None:
+            # A snapshot that fails costs a replay later, never the command.
+            if advanced:
+                try:
+                    snapshot(count, head, snap["maxLayerBytes"])
+                except Exception as error:
+                    response["snapshotError"] = type(error).__name__ + ": " + str(error)
+            response["layers"] = pending_layers(
+                snap.get("uploaded") or [], snap["maxPendingBytes"], snap["inlineBytes"]
+            )
+        return response
 
 
 def main():
@@ -339,4 +487,142 @@ def main():
 
 
 main()
+`;
+
+/**
+ * Writes the layers it is sent to the standard output, each as a
+ * `<sandbox> <name> <size>` line followed by its bytes, then `end`: what the
+ * snapshot store takes. Reads a length-prefixed JSON request naming them.
+ */
+export const POD_EMIT_LAYERS_PY = String.raw`
+import json, os, re, sys
+${SNAPSHOT_PY}
+stdin = sys.stdin.buffer
+request = json.loads(stdin.read(int(stdin.readline())))
+claim = request["claim"]
+out = sys.stdout.buffer
+for name in request["names"]:
+    if not re.fullmatch(r"[0-9]+-[0-9a-f]+-[0-9]+[.]layer", name):
+        raise SystemExit("bad layer name")
+    path = LAYERS + "/" + name
+    with open(path, "rb") as fp:
+        out.write(("%s %s %d\n" % (claim, name, os.fstat(fp.fileno()).st_size)).encode())
+        shutil.copyfileobj(fp, out, 1 << 20)
+out.write(b"end\n")
+out.flush()
+`;
+
+/**
+ * Builds a new pod's files from a sandbox's layers, before it runs anything.
+ * Reads a length-prefixed JSON header (the journal the layers bring the pod
+ * to), then the layers as the store sends them. Applies each in order, writes
+ * the journal and the index the next layer builds on, and prints one JSON
+ * line. A pod that has already applied anything is left as it is.
+ */
+export const POD_RESTORE_PY = String.raw`
+import fcntl, re, sys
+${SNAPSHOT_PY}
+
+
+class Exact:
+    """Exactly one layer's bytes of the input."""
+
+    def __init__(self, source, size):
+        self.source, self.left = source, size
+
+    def read(self, n=-1):
+        if self.left <= 0:
+            return b""
+        if n is None or n < 0 or n > self.left:
+            n = self.left
+        data = self.source.read(n)
+        if not data:
+            raise RuntimeError("a layer ended early")
+        self.left -= len(data)
+        return data
+
+    def drain(self):
+        while self.read(1 << 20):
+            pass
+
+
+def clear(path, keep_directory):
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(st.st_mode):
+        if not keep_directory:
+            shutil.rmtree(path)
+    else:
+        os.unlink(path)
+
+
+def apply_layer(stream):
+    pythonpath = None
+    directories = []
+    with tarfile.open(fileobj=stream, mode="r|zst") as tar:
+        for member in tar:
+            if member.name == LAYER_META:
+                meta = json.loads(tar.extractfile(member).read())
+                for path in meta["deleted"]:
+                    if inside(path):
+                        clear(path, False)
+                pythonpath = meta["pythonpath"]
+                continue
+            path = "/" + member.name
+            if not inside(path):
+                continue
+            clear(path, member.isdir())
+            if member.isdir():
+                # A directory's mode and time are set once what it holds is in.
+                os.makedirs(path, exist_ok=True)
+                directories.append(member)
+            else:
+                tar.extract(member, "/", set_attrs=True, filter="tar")
+    for member in reversed(directories):
+        path = "/" + member.name
+        try:
+            os.chmod(path, member.mode & 0o7777)
+            os.utime(path, (member.mtime, member.mtime))
+        except OSError:
+            pass
+    return pythonpath
+
+
+def main():
+    stdin = sys.stdin.buffer
+    header = json.loads(stdin.read(int(stdin.readline())))
+    os.makedirs(STATE, exist_ok=True)
+    with open(STATE + "/lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if read_lines(JOURNAL):
+            return {"status": "stale"}
+        pythonpath = []
+        while True:
+            line = stdin.readline().decode().strip()
+            if line == "end":
+                break
+            name, size = line.split(" ")
+            if not re.fullmatch(r"[0-9]+-[0-9a-f]+-[0-9]+[.]layer", name):
+                raise RuntimeError("bad layer name")
+            stream = Exact(stdin, int(size))
+            restored = apply_layer(stream)
+            stream.drain()
+            if restored is not None:
+                pythonpath = restored
+        journal = header["journal"]
+        write_lines(PYTHONPATH_FILE, pythonpath)
+        save_index(len(journal), journal[-1] if journal else "", scan())
+        write_lines(JOURNAL, journal)
+        touch_heartbeat()
+        return {"status": "ok"}
+
+
+try:
+    response = main()
+except Exception as error:
+    response = {"status": "error", "message": type(error).__name__ + ": " + str(error)}
+sys.stdout.write(json.dumps(response) + "\n")
+sys.stdout.flush()
 `;

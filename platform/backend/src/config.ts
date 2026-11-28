@@ -3826,6 +3826,30 @@ const config = {
         process.env.ARCHESTRA_CODE_RUNTIME_POD_CPU_REQUEST?.trim() || "10m",
       memoryRequest:
         process.env.ARCHESTRA_CODE_RUNTIME_POD_MEMORY_REQUEST?.trim() || "64Mi",
+      /**
+       * Each namespace's snapshot store: what a sandbox's commands changed,
+       * kept so a sandbox that loses its pod comes back without running any
+       * of them again.
+       */
+      snapshots: {
+        /** The store's disk. The least recently used sandboxes go when full. */
+        storageSize:
+          process.env.ARCHESTRA_CODE_RUNTIME_POD_SNAPSHOT_STORAGE_SIZE?.trim() ||
+          "20Gi",
+        storageClass:
+          process.env.ARCHESTRA_CODE_RUNTIME_POD_SNAPSHOT_STORAGE_CLASS?.trim() ||
+          undefined,
+        /** A sandbox unused this long loses its snapshot. */
+        retentionDays: parsePositiveInt(
+          process.env.ARCHESTRA_CODE_RUNTIME_POD_SNAPSHOT_RETENTION_DAYS,
+          7,
+        ),
+        /** What one command may change and still be kept, uncompressed. */
+        maxLayerBytes: parsePositiveInt(
+          process.env.ARCHESTRA_CODE_RUNTIME_POD_SNAPSHOT_MAX_LAYER_BYTES,
+          4 * 1024 * 1024 * 1024,
+        ),
+      },
     },
     /**
      * Namespace for the code sandbox's Dagger engines, apart from MCP

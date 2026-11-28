@@ -156,13 +156,88 @@ describe.skipIf(!context)("pod sandbox backend on a cluster", () => {
     expect(podsAfterFirstRuns).toEqual(expect.arrayContaining(podUids()));
   }, 180_000);
 
-  test("rebuilds a reclaimed pod by replaying the log", async () => {
+  const deleteSandboxPods = () =>
+    kubectl([
+      "delete",
+      "pods",
+      "-n",
+      namespace,
+      "-l",
+      "archestra.io/sandbox-state",
+      "--grace-period=0",
+    ]);
+  const store = (command: string) =>
+    kubectl([
+      "exec",
+      "-n",
+      namespace,
+      "code-sandbox-snapshots-0",
+      "--",
+      "sh",
+      "-c",
+      command,
+    ]);
+
+  // Each command writes a random token, so the token says whether it ran
+  // again: a restore keeps it, a replay makes a new one. Reading a token is an
+  // artifact read, which runs nothing and adds no layer.
+  const token = (name: string) =>
+    `head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \\n' > ${name}.token`;
+  async function withHistory() {
     const box = sandbox();
-    await box.run("echo one > state.txt");
-    await box.run("echo two >> state.txt");
-    kubectl(["delete", "pods", "--all", "-n", namespace, "--grace-period=0"]);
-    const result = await box.run("cat state.txt");
-    expect(result.stdout).toBe("one\ntwo\n");
+    await box.run(
+      `${token("first")}; head -c 3000000 /dev/urandom > blob.bin; sha256sum blob.bin > blob.sum; mkdir -p d/e; ln -s blob.bin link; echo one > state.txt`,
+    );
+    await box.run(
+      `${token("second")}; echo two >> state.txt; rm -r d; mkdir -p ~/.local/pkg && echo installed > ~/.local/pkg/f`,
+    );
+    await podSandboxBackend.snapshots.settled();
+    return { box, tokens: await tokens(box) };
+  }
+  async function tokens(box: ReturnType<typeof sandbox>) {
+    const read = async (name: string) =>
+      Buffer.from(
+        (await box.readArtifact(`${HOME}/${name}.token`)).dataBase64,
+        "base64",
+      ).toString();
+    return { first: await read("first"), second: await read("second") };
+  }
+
+  test("brings a reclaimed pod back from its snapshot, running nothing again", async () => {
+    const { box, tokens: before } = await withHistory();
+    const pods = podUids();
+    deleteSandboxPods();
+    const result = await box.run(
+      "cat state.txt; sha256sum -c blob.sum >/dev/null && echo blob-ok; readlink link; test -e d && echo d-back || echo d-gone; cat ~/.local/pkg/f",
+    );
+    expect(result.stdout).toBe(
+      "one\ntwo\nblob-ok\nblob.bin\nd-gone\ninstalled\n",
+    );
+    expect(await tokens(box)).toEqual(before);
+    expect(podUids()).not.toEqual(expect.arrayContaining(pods));
+  }, 180_000);
+
+  test("runs again only what a lost layer held", async () => {
+    const { box, tokens: before } = await withHistory();
+    // The newest layer is lost: the restore stops before the second command.
+    for (const directory of store("ls /data").split("\n").filter(Boolean)) {
+      store(`cd /data/${directory} && ls | sort -n | tail -1 | xargs -r rm -f`);
+    }
+    deleteSandboxPods();
+    const after = await tokens(box);
+    expect(after.first).toBe(before.first);
+    expect(after.second).not.toBe(before.second);
+    expect((await box.run("cat state.txt")).stdout).toBe("one\ntwo\n");
+  }, 180_000);
+
+  test("replays the whole log when the store has lost the sandbox", async () => {
+    const { box, tokens: before } = await withHistory();
+    store("rm -rf /data/*");
+    deleteSandboxPods();
+    const after = await tokens(box);
+    expect(after.first).not.toBe(before.first);
+    expect(after.second).not.toBe(before.second);
+    expect((await box.run("cat state.txt")).stdout).toBe("one\ntwo\n");
   }, 180_000);
 
   test("starts over when the log no longer extends what the pod applied", async () => {

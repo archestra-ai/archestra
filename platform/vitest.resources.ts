@@ -86,7 +86,7 @@ export function sharedVitestWorkers(
 }
 
 /**
- * The frontend suite's forks. Its jsdom workers run many files one after
+ * The frontend suite's forks. Its DOM workers run many files one after
  * another, so a file costs far less CPU than the fresh fork it used to get,
  * while a worker holds more memory. On a machine: half the CPUs, each worker
  * with a 1 GiB heap. Measured on 10 cores, 5 workers ran the suite in 105 s
@@ -95,7 +95,7 @@ export function sharedVitestWorkers(
  * 8 GiB heap reached 12 GB on 18 cores, because V8 grows a long-lived heap
  * toward its ceiling before it collects in earnest. In a container the kernel enforces the memory limit
  * first, so the forks are also no more than the memory holds at about 2 GiB
- * a JSDOM worker, and the heap ceiling is each worker's share of the budget.
+ * a DOM worker, and the heap ceiling is each worker's share of the budget.
  */
 export function frontendVitestResourceLimits(envelope: ResourceEnvelope): {
   maxWorkers: number;

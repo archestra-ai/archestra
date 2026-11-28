@@ -10,12 +10,9 @@
  * on (`typeScriptCheckers` in vitest.resources.ts). An explicit `--checkers`
  * or `--singleThreaded` wins.
  *
- * Below 16 GiB the compiler also runs with Go's soft memory limit set, so it
- * collects garbage before it takes the pod, and below 12 GiB without its
- * incremental build state (`typeScriptMemorySettings`). Together they take
- * the backend's peak at one checker on 2 CPUs from 5.8 to 6.2 GiB down to
- * 5.3 GiB. A `GOMEMLIMIT` in the environment wins, and so does an option that
- * sets the build state up (`--incremental`, `--tsBuildInfoFile`, `--build`).
+ * Below 12 GiB the compiler also runs without its incremental build state
+ * (`typeScriptMemorySettings`), unless an option sets that state up
+ * (`--incremental`, `--tsBuildInfoFile`, `--build`).
  *
  * On such a machine the compilers also take turns, with every other
  * memory-heavy tool (`scripts/heavy-lane.ts`): a root `pnpm type-check` starts
@@ -39,11 +36,9 @@ import {
   describeToolMemoryKill,
   detectResourceEnvelope,
   readCgroupMemory,
-  TYPE_CHECK_LIVE_BYTES,
   TYPE_CHECK_PEAK_BYTES,
   typeScriptCheckers,
   typeScriptMemorySettings,
-  wholeProgramGoMemoryLimits,
 } from "../vitest.resources.ts";
 import { runHeavy } from "./heavy-lane.ts";
 import {
@@ -67,7 +62,6 @@ if (solution) {
       args: argsWithout(["--noEmit"], ["--project", "-p"]),
       packageName: checkedPackage(),
       checkers: sized,
-      goMemoryLimitBytes: memory?.goMemoryLimitBytes ?? null,
       lane: sized !== null,
     }),
   );
@@ -84,20 +78,6 @@ if (
 }
 if (!chosen("--fast")) tscArgs.push("--fast");
 const pkg = checkedPackage();
-// A whole program with a measured live size gets the room the heavy lane gives
-// it (never less than its live data): what fits beside the dev stack's
-// servers, and more only once the lane has them stopped. Other checks keep the
-// envelope's share. A GOMEMLIMIT set by hand wins.
-const liveBytes = TYPE_CHECK_LIVE_BYTES[pkg];
-const limits =
-  liveBytes === undefined || process.env.GOMEMLIMIT
-    ? null
-    : wholeProgramGoMemoryLimits(envelope, liveBytes);
-const goMemoryLimit = limits?.besideServersBytes ?? memory?.goMemoryLimitBytes;
-const env =
-  goMemoryLimit !== undefined && !process.env.GOMEMLIMIT
-    ? { ...process.env, GOMEMLIMIT: String(goMemoryLimit) }
-    : process.env;
 const memoryBefore = readCgroupMemory();
 // Where checkers are sized, compilers and the other heavy tools take turns
 // (scripts/heavy-lane.ts), and one too big to fit beside the dev stack's
@@ -105,12 +85,8 @@ const memoryBefore = readCgroupMemory();
 const result = runHeavy({
   command: "tsrs",
   args: tscArgs,
-  env,
   label: `type-check (${pkg})`,
   peakBytes: TYPE_CHECK_PEAK_BYTES[pkg],
-  pausedEnv: limits
-    ? { GOMEMLIMIT: String(limits.serversPausedBytes) }
-    : undefined,
   lane: sized !== null,
 });
 if (result.error) throw result.error;

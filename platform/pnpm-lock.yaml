@@ -668,9 +668,6 @@ importers:
       tsrs:
         specifier: 'catalog:'
         version: 7.1.0-beta.tsrs4
-      typescript:
-        specifier: 'catalog:'
-        version: '@typescript/typescript6@6.0.1'
 
   frontend:
     dependencies:
@@ -1069,9 +1066,9 @@ importers:
       sharp:
         specifier: 0.35.5
         version: 0.35.5(@types/node@25.9.1)
-      typescript:
+      tsrs:
         specifier: 'catalog:'
-        version: '@typescript/typescript6@6.0.1'
+        version: 7.1.0-beta.tsrs4
 
   tools/drizzle-migration-linter: {}
 

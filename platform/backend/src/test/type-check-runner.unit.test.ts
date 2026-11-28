@@ -10,10 +10,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { AGENT_RUNTIME_TOOLCHAIN_PARALLELISM_ENVS } from "@/services/agent-runtime/runtime-contract";
-import {
-  detectResourceEnvelope,
-  typeScriptMemorySettings,
-} from "../../../vitest.resources";
 
 // scripts/type-check.ts, run as `pnpm type-check` runs it, against a fake
 // tsrs that records when each compiler starts and ends.
@@ -32,11 +28,9 @@ describe("type-check runner", () => {
   });
 
   test.skipIf(!hasFlock)(
-    "in a small pod, compilers started together run one at a time with one checker and a capped heap",
+    "in a small pod, compilers started together run one at a time with one checker",
     async () => {
       const { log, env } = fakeCompiler();
-      // At most 8 GiB: the machine or its container may have less.
-      const expected = typeScriptMemorySettings(detectResourceEnvelope(env));
       const runs = Array.from({ length: 3 }, () =>
         runRunner(env, ["--noEmit"]),
       );
@@ -45,10 +39,7 @@ describe("type-check runner", () => {
       // Each start is followed by its own end before the next start.
       expect(lines).toHaveLength(6);
       for (let i = 0; i < lines.length; i += 2) {
-        const [, pid, goMemoryLimit, ...args] = lines[i].split(" ");
-        expect(goMemoryLimit).toBe(
-          `GOMEMLIMIT=${expected?.goMemoryLimitBytes}`,
-        );
+        const [, pid, ...args] = lines[i].split(" ");
         expect(args).toEqual([
           "--noEmit",
           "--checkers",
@@ -64,10 +55,9 @@ describe("type-check runner", () => {
   );
 
   test.skipIf(!hasFlock)(
-    "keeps the caller's heap limit and build state, whatever the option's case",
+    "keeps the caller's build state, whatever the option's case",
     async () => {
       const { log, env } = fakeCompiler();
-      env.GOMEMLIMIT = "3GiB";
       for (const args of [
         ["--noEmit", "--Incremental", "true"],
         ["--noEmit", "--tsbuildinfofile", "build.tsbuildinfo"],
@@ -80,24 +70,21 @@ describe("type-check runner", () => {
         .filter((line) => line.startsWith("start "))
         .map((line) => line.split(" ").slice(2).join(" "));
       expect(starts).toEqual([
-        "GOMEMLIMIT=3GiB --noEmit --Incremental true --checkers 1 --fast",
-        "GOMEMLIMIT=3GiB --noEmit --tsbuildinfofile build.tsbuildinfo --checkers 1 --fast",
+        "--noEmit --Incremental true --checkers 1 --fast",
+        "--noEmit --tsbuildinfofile build.tsbuildinfo --checkers 1 --fast",
       ]);
     },
     30_000,
   );
 
   test("turbo hands the runtime's sizing variables to the checks it runs", () => {
-    // Turbo drops variables turbo.json does not name: a GOMEMLIMIT or
-    // GOMAXPROCS set for the pod would never reach the compiler.
+    // Turbo drops variables turbo.json does not name: a RAYON_NUM_THREADS
+    // set for the pod would never reach the compiler.
     const turbo = JSON.parse(
       readFileSync(path.join(PLATFORM_DIR, "turbo.json"), "utf8"),
     ) as { globalPassThroughEnv: string[] };
     expect(turbo.globalPassThroughEnv).toEqual(
-      expect.arrayContaining([
-        "GOMEMLIMIT",
-        ...AGENT_RUNTIME_TOOLCHAIN_PARALLELISM_ENVS,
-      ]),
+      expect.arrayContaining([...AGENT_RUNTIME_TOOLCHAIN_PARALLELISM_ENVS]),
     );
   });
 
@@ -110,7 +97,7 @@ describe("type-check runner", () => {
     const log = path.join(scratch, "log");
     writeFileSync(
       path.join(scratch, "tsrs"),
-      `#!/bin/sh\necho "start $$ GOMEMLIMIT=$GOMEMLIMIT $*" >> "${log}"\nsleep 0.4\necho "end $$" >> "${log}"\n`,
+      `#!/bin/sh\necho "start $$ $*" >> "${log}"\nsleep 0.4\necho "end $$" >> "${log}"\n`,
     );
     chmodSync(path.join(scratch, "tsrs"), 0o755);
     const env: NodeJS.ProcessEnv = {
@@ -121,8 +108,6 @@ describe("type-check runner", () => {
       ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST: "2",
       ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_LIMIT: "8Gi",
     };
-    // A limit the shell already sets would win over the runner's.
-    delete env.GOMEMLIMIT;
     return { log, env };
   }
 
@@ -169,7 +154,7 @@ describe("type-check runner on a solution", () => {
     expect(starts(log)).toEqual(
       ["a.json", "b.json", "c.json"].map(
         (project) =>
-          `GOMEMLIMIT=1342177280 -b ${path.join(scratch, project)} --checkers 1 --builders 1 --fast`,
+          `-b ${path.join(scratch, project)} --checkers 1 --builders 1 --fast`,
       ),
     );
   }, 30_000);
@@ -189,7 +174,7 @@ describe("type-check runner on a solution", () => {
 
     expect(status).toBe(2);
     expect(
-      starts(log).map((line) => path.basename(line.split(" ")[2])),
+      starts(log).map((line) => path.basename(line.split(" ")[1])),
     ).toEqual(["a.json", "c.json"]);
     expect(stderr).toContain("a.json failed (exit 2)");
     expect(stderr).toContain(
@@ -197,7 +182,7 @@ describe("type-check runner on a solution", () => {
     );
   }, 30_000);
 
-  test("gives each checker of a project's compiler its share of the Go memory limit", async () => {
+  test("keeps the caller's checker count for a project's compiler", async () => {
     const { log, env, scratch } = fakeBuildCompiler();
     writeSolution(scratch, {
       "tsconfig.json":
@@ -213,7 +198,7 @@ describe("type-check runner on a solution", () => {
 
     expect(status).toBe(0);
     expect(starts(log)).toEqual([
-      `GOMEMLIMIT=2684354560 -b ${path.join(scratch, "a.json")} --checkers 2 --builders 1 --fast`,
+      `-b ${path.join(scratch, "a.json")} --checkers 2 --builders 1 --fast`,
     ]);
   }, 30_000);
 
@@ -273,7 +258,7 @@ describe("type-check runner on a solution", () => {
     writeFileSync(log, "");
     writeFileSync(
       path.join(scratch, "tsrs"),
-      `#!/bin/sh\necho "start GOMEMLIMIT=$GOMEMLIMIT $*" >> "${log}"\ncase "$*" in *"/$FAKE_TSC_FAIL "*) exit 2;; esac\n`,
+      `#!/bin/sh\necho "start $*" >> "${log}"\ncase "$*" in *"/$FAKE_TSC_FAIL "*) exit 2;; esac\n`,
     );
     chmodSync(path.join(scratch, "tsrs"), 0o755);
     const env: NodeJS.ProcessEnv = {
@@ -284,7 +269,6 @@ describe("type-check runner on a solution", () => {
       ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST: "2",
       ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_LIMIT: "8Gi",
     };
-    delete env.GOMEMLIMIT;
     return { log, env, scratch };
   }
 

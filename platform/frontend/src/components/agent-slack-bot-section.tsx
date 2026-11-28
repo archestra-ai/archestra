@@ -2,9 +2,9 @@
 
 import { slackHandleFor } from "@archestra/shared";
 import { Plus } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 import { AgentIcon } from "@/components/agent-icon";
+import Link from "@/components/link";
 import { SettingsSection } from "@/components/settings-section";
 import { SlackBotEditDialog } from "@/components/slack-bot-edit-dialog";
 import { Button } from "@/components/ui/button";

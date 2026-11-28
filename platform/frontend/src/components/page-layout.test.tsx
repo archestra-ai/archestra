@@ -1,15 +1,15 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DynamicHead } from "@/components/dynamic-head";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageHeaderBanner } from "@/components/page-header-banner";
 import { PageLayout } from "@/components/page-layout";
 import { PageTitleProvider } from "@/lib/hooks/use-page-title";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { useAppearanceSettings } from "@/lib/organization.query";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/organization.query");
 

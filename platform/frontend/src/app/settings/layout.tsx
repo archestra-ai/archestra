@@ -1,11 +1,10 @@
 "use client";
 
 import { DocsPage, getDocsUrl, SecretsManagerType } from "@archestra/shared";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { createContext, useContext, useMemo, useState } from "react";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { SectionNav } from "@/components/section-nav";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +13,7 @@ import {
   useEnterpriseFeature,
 } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname } from "@/lib/navigation";
 import { useSecretsType } from "@/lib/secrets.query";
 import { AgentsSubnav } from "./agents/_parts/agents-navigation";
 import { AppearanceSubnav } from "./appearance/_parts/appearance-navigation";

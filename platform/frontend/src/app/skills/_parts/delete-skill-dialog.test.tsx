@@ -2,12 +2,12 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/skills/skill.query", () => ({ useDeleteSkill: vi.fn() }));
 
-import { usePathname } from "next/navigation";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { usePathname } from "@/lib/navigation";
 import { useDeleteSkill } from "@/lib/skills/skill.query";
 import {
   DeleteSkillDialog,

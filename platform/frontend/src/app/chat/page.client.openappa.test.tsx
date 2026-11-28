@@ -5,7 +5,6 @@ import userEvent from "@testing-library/user-event";
 import type { UIMessage } from "ai";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { StrictMode, useState } from "react";
 import {
   afterAll,
@@ -19,6 +18,7 @@ import {
 import { useChatSession, useGlobalChat } from "@/lib/chat/global-chat.context";
 import { authClient } from "@/lib/clients/auth/auth-client";
 import { ConnectivityProvider } from "@/lib/config/connectivity";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { makeAgent } from "@/mocks/data/agents";
 import { makeSession, makeUserPermissions } from "@/mocks/data/auth";
 import { configSeed } from "@/mocks/data/config";
@@ -30,7 +30,7 @@ import {
 } from "@/mocks/data/organization";
 import { ChatPageContent } from "./page.client";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/clients/auth/auth-client");
 // The streaming chat session is the transport boundary: record what the page

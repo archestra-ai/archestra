@@ -1,0 +1,91 @@
+import {
+  ERROR_REPORTING_DATA_COLLECTION,
+  resolveErrorReporting,
+  scrubErrorReportBreadcrumb,
+  scrubErrorReportEvent,
+} from "@archestra/shared/error-reporting";
+import type { BrowserOptions } from "@sentry/react";
+
+const FRONTEND_BROWSER_TRACES_SAMPLE_RATE = 0.05;
+
+/**
+ * Archestra's Sentry project for frontend errors. A DSN only allows sending
+ * events to the project, so it is public by design; it ships in the browser
+ * bundle either way.
+ */
+const DEFAULT_FRONTEND_DSN =
+  "https://5ff9bac572fb23e3620c066cbc93ce34@o4509825927479296.ingest.de.sentry.io/4510381678461008";
+
+/**
+ * Environments that mean "someone's laptop". A developer reporting from one
+ * otherwise lands in the same project as the deployments, and those events
+ * are indistinguishable from real ones at a glance while carrying local
+ * absolute paths and a dev-server build's frames.
+ */
+const LOCAL_ENVIRONMENTS = new Set(["development", "test", "local"]);
+
+export type FrontendErrorReporting = {
+  enabled: boolean;
+  dsn: string;
+  environment: string | undefined;
+  /** Archestra's default project: errors only, no traces or logs. */
+  errorsOnly: boolean;
+};
+
+/**
+ * Where frontend errors go.
+ *
+ * Without ARCHESTRA_SENTRY_FRONTEND_DSN, errors go to Archestra's
+ * project while analytics is on (off by default with an enterprise license).
+ * An explicit DSN reports to that project,
+ * independent of ARCHESTRA_ANALYTICS. Local environments never report; to
+ * exercise reporting from a local build, set ARCHESTRA_SENTRY_ENVIRONMENT to
+ * something outside that set.
+ */
+export function resolveFrontendErrorReporting(params: {
+  dsnOverride: string | undefined;
+  environmentOverride: string | undefined;
+  nodeEnv: string | undefined;
+  analyticsEnabled: boolean;
+}): FrontendErrorReporting {
+  const resolved = resolveErrorReporting({
+    ...params,
+    defaultDsn: DEFAULT_FRONTEND_DSN,
+  });
+  return {
+    ...resolved,
+    enabled:
+      resolved.enabled && !LOCAL_ENVIRONMENTS.has(resolved.environment ?? ""),
+  };
+}
+
+export function getFrontendBrowserSentryOptions(
+  reporting: FrontendErrorReporting,
+): BrowserOptions {
+  return {
+    ...getBaseOptions(reporting),
+    ...(!reporting.errorsOnly && {
+      tracesSampleRate: FRONTEND_BROWSER_TRACES_SAMPLE_RATE,
+      enableLogs: true,
+    }),
+    // Session replay is PostHog's job; Sentry never records sessions.
+    replaysSessionSampleRate: 0,
+    replaysOnErrorSampleRate: 0,
+  };
+}
+
+// === Internal helpers
+
+function getBaseOptions(reporting: FrontendErrorReporting) {
+  return {
+    dsn: reporting.dsn,
+    environment: reporting.environment,
+    release: import.meta.env.VITE_SENTRY_RELEASE || undefined,
+    dataCollection: ERROR_REPORTING_DATA_COLLECTION,
+    // Errors only: no trace headers on outgoing requests.
+    ...(reporting.errorsOnly && { tracePropagationTargets: [] }),
+    beforeSend: scrubErrorReportEvent,
+    beforeSendTransaction: scrubErrorReportEvent,
+    beforeBreadcrumb: scrubErrorReportBreadcrumb,
+  };
+}

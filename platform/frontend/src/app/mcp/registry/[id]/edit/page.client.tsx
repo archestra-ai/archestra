@@ -2,7 +2,6 @@
 
 import { getRequiredOAuthAppCredentialState } from "@archestra/shared";
 import { ArrowLeft, ArrowRight, Info, PackageX } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useRef } from "react";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { OpenAppaIcon } from "@/components/openappa-icon";
@@ -21,6 +20,7 @@ import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WizardFooter } from "@/components/wizard-footer";
 import { useInternalMcpCatalogItem } from "@/lib/mcp/mcp-registry.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useCanModifyCatalogItem } from "../../_parts/catalog-edit-access";
 import {
   SETUP_STEPS,

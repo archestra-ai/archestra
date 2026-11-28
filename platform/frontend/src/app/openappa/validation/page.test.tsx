@@ -15,7 +15,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import {
   afterAll,
@@ -30,6 +29,7 @@ import { PageBackLink } from "@/components/page-back-link";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { ListReturnUrlTracker } from "@/lib/hooks/use-list-return-url";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { formatDate } from "@/lib/utils/date-time";
 import {
   OpenAppaHeaderModeContext,
@@ -52,7 +52,7 @@ const socket = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth/auth.query");
 vi.mock("sonner");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 // The WebSocket is a process boundary: capture subscriptions and push
 // progress messages by hand.
 vi.mock("@/lib/websocket/websocket", () => ({
@@ -67,7 +67,7 @@ vi.mock("@/lib/websocket/websocket", () => ({
     },
   },
 }));
-vi.mock("next/link", () => ({
+vi.mock("@/components/link", () => ({
   default: function MockLink({
     href,
     children,

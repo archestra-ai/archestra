@@ -2,12 +2,12 @@
 
 import { E2eTestId, EnvironmentVariableSchema } from "@archestra/shared";
 import { Lock, Plus } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   FieldScopeSelect,
   type FieldScopeValue,
 } from "@/components/field-scope-select";
+import Link from "@/components/link";
 import { RuntimeCredentialIcon } from "@/components/runtime-credential-icon";
 import { useCredentialsPageHref } from "@/components/settings-link";
 import { StandardFormDialog } from "@/components/standard-dialog";

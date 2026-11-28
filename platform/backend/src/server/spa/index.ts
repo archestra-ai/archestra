@@ -1,0 +1,215 @@
+import path from "node:path";
+import { PAGE_PARAM_VALUES } from "@archestra/shared/route-table";
+import fastifyStatic from "@fastify/static";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import config from "@/config";
+import logger from "@/logging";
+import OrganizationModel from "@/models/organization";
+import { proxyToDevServer } from "./dev-server-proxy";
+import {
+  DEFAULT_FAVICON_PATH,
+  FAVICON_PATH,
+  parseFavicon,
+  renderDocument,
+} from "./document";
+import { resolveDocumentBoot } from "./document-boot";
+import {
+  ASSETS_DIR,
+  builtFrontend,
+  devServerFrontend,
+  type FrontendSource,
+} from "./frontend-build";
+import { NOT_FOUND_DOCUMENT } from "./not-found";
+import { FORWARDING_PAGES, queryOf, registerMovedAddresses } from "./redirects";
+import { isBackendPath } from "./reserved-paths";
+import { registerSetupDocuments } from "./setup-documents";
+import { isUnknownPageRequest } from "./unknown-page";
+
+/**
+ * Serves the frontend from the API server: the built static files, the HTML
+ * document for each page of the app, and a not-found page for every other
+ * URL outside the backend's own namespaces. In development the files come
+ * from the frontend's dev server instead of a build, and so does the answer
+ * for a URL this server does not know (see `./dev-server-proxy`).
+ *
+ * Pages are an allowlist. Each page pattern from the frontend's route
+ * manifest becomes one GET route, so a URL gets the document only when the
+ * app has a page there; there is no catch-all, and whether a request gets
+ * HTML never depends on a header the client chooses. Register it after every
+ * API route: a page whose URL an API route already takes fails the start.
+ */
+export async function registerSpa(
+  fastify: FastifyInstance,
+  frontend: FrontendSource = configuredFrontend(),
+): Promise<void> {
+  if (frontend.staticRoot) {
+    await registerStaticFiles(fastify, frontend.staticRoot);
+  }
+
+  registerMovedAddresses(fastify);
+  registerSetupDocuments(fastify);
+  registerFavicon(fastify);
+
+  for (const pattern of frontend.pages) {
+    if (pattern.includes("*") || isBackendPath(pattern)) {
+      throw new Error(
+        `The frontend page "${pattern}" is a wildcard or lies in a backend namespace; it cannot be served`,
+      );
+    }
+    const allowed = PAGE_PARAM_VALUES[pattern];
+    const forwardTo = FORWARDING_PAGES[pattern];
+    fastify.get(
+      pattern,
+      { config: { publicFrontendRoute: true }, schema: { hide: true } },
+      async (request, reply) => {
+        if (forwardTo) {
+          return reply.code(307).redirect(`${forwardTo}${queryOf(request)}`);
+        }
+        if (allowed) {
+          const value = (request.params as Record<string, string>)[
+            allowed.param
+          ];
+          if (!allowed.values.includes(value)) return sendNotFound(reply);
+        }
+        return sendDocument(fastify, frontend, request, reply);
+      },
+    );
+  }
+
+  const { devServerUrl } = frontend;
+  fastify.setNotFoundHandler((request, reply) => {
+    if (isUnknownPageRequest(request)) {
+      return devServerUrl
+        ? proxyToDevServer(devServerUrl, request, reply, () =>
+            sendNotFound(reply),
+          )
+        : sendNotFound(reply);
+    }
+    // Fastify's own answer for an unknown route, which API clients know.
+    return reply.code(404).send({
+      message: `Route ${request.method}:${request.url} not found`,
+      error: "Not Found",
+      statusCode: 404,
+    });
+  });
+}
+
+// === Internal helpers
+
+const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
+/** Unhashed public files (icons, logos): cached, but revalidated soon. */
+const PUBLIC_FILE_CACHE = "public, max-age=3600";
+
+function configuredFrontend(): FrontendSource {
+  const { devServerUrl, sourceDir, distDir } = config.frontend;
+  if (devServerUrl) {
+    logger.info(
+      { devServerUrl },
+      "Serving page documents from the frontend dev server",
+    );
+    return devServerFrontend({ devServerUrl, sourceDir });
+  }
+  return builtFrontend(distDir);
+}
+
+/**
+ * One route per built file, found at startup (`wildcard: false`), so a path
+ * that is not a file of the build falls through to the not-found handler.
+ * `index.html` and the route manifest are inputs of this module, not files
+ * to serve.
+ */
+async function registerStaticFiles(
+  fastify: FastifyInstance,
+  root: string,
+): Promise<void> {
+  await fastify.register(async (scope) => {
+    scope.addHook("onRoute", (route) => {
+      route.config = { ...route.config, publicFrontendRoute: true };
+      route.schema = { ...route.schema, hide: true };
+    });
+    await scope.register(fastifyStatic, {
+      root: path.resolve(root),
+      wildcard: false,
+      index: false,
+      globIgnore: ["index.html", "routes.json", "**/*.map"],
+      cacheControl: false,
+      dotfiles: "ignore",
+      setHeaders: (reply, filePath) => {
+        const hashed = path
+          .relative(path.resolve(root), filePath)
+          .startsWith(`${ASSETS_DIR}${path.sep}`);
+        void reply
+          .header("Cache-Control", hashed ? IMMUTABLE_CACHE : PUBLIC_FILE_CACHE)
+          .header("X-Content-Type-Options", "nosniff");
+      },
+    });
+  });
+}
+
+/**
+ * The organization's favicon at the origin root, so every document on the
+ * origin resolves the same icon. Its URL carries a version of its content
+ * (`?v=`), which is what lets it be cached forever: a request without the
+ * current version is redirected to it, and one for a deployment without its
+ * own icon to the default file.
+ */
+function registerFavicon(fastify: FastifyInstance): void {
+  fastify.get(
+    FAVICON_PATH,
+    { config: { publicFrontendRoute: true }, schema: { hide: true } },
+    async (request, reply) => {
+      const favicon = parseFavicon(
+        (await OrganizationModel.getAppearanceSettings()).favicon,
+      );
+      const requested = new URLSearchParams(queryOf(request)).get("v");
+      if (!favicon || requested !== favicon.version) {
+        return reply
+          .header("Cache-Control", "no-store, max-age=0")
+          .code(307)
+          .redirect(favicon?.href ?? DEFAULT_FAVICON_PATH);
+      }
+      return reply
+        .header("Cache-Control", IMMUTABLE_CACHE)
+        .header("X-Content-Type-Options", "nosniff")
+        .type("image/png")
+        .send(favicon.bytes);
+    },
+  );
+}
+
+async function sendDocument(
+  fastify: FastifyInstance,
+  frontend: FrontendSource,
+  request: FastifyRequest,
+  reply: FastifyReply,
+): Promise<FastifyReply> {
+  const [template, appearance, boot] = await Promise.all([
+    frontend.readTemplate(),
+    OrganizationModel.getAppearanceSettings(),
+    resolveDocumentBoot(fastify, request),
+  ]);
+  return (
+    reply
+      // The document can carry the visitor's session and permissions: no
+      // shared cache may keep it, and the browser asks again every time.
+      .header("Cache-Control", "private, no-store")
+      .header("X-Content-Type-Options", "nosniff")
+      .type("text/html; charset=utf-8")
+      .send(
+        renderDocument({
+          template,
+          appearance,
+          boot,
+          fontUrl: frontend.fontUrl,
+        }),
+      )
+  );
+}
+
+function sendNotFound(reply: FastifyReply): FastifyReply {
+  return reply
+    .code(404)
+    .header("Cache-Control", "no-store")
+    .type("text/html; charset=utf-8")
+    .send(NOT_FOUND_DOCUMENT);
+}

@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuditLog } from "@/lib/audit-log/audit-log.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { ALL_ACTOR_TYPES, ALL_OUTCOMES } from "./audit-log-action-labels";
 import { AuditLogTable } from "./audit-log-table";
 
@@ -31,7 +31,7 @@ const mockUseAuditLogs = vi.fn();
 const mockUseMemberSearch = vi.fn();
 const mockUseResourceSearch = vi.fn();
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/audit-log/audit-log.query", async () => {
   const actual = await vi.importActual<

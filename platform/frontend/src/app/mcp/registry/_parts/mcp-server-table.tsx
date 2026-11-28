@@ -23,7 +23,6 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { memo, useState } from "react";
 import { RowClickShield } from "@/components/agent-pages/row-click-shield";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
@@ -50,6 +49,7 @@ import {
   type McpServerAttentionFacet,
   type McpServerIssue,
 } from "@/lib/mcp/mcp-server-issues";
+import { useRouter } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import { useCanModifyCatalogItem } from "./catalog-edit-access";
 import { shouldShowMcpCardChatButton } from "./chat-button-visibility";

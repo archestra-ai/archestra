@@ -1,7 +1,7 @@
 // The backend program of supervisor.mjs.
 //
-// Runs as soon as the supervisor starts, alongside the bundled PostgreSQL and
-// the frontend, instead of after fixed sleeps:
+// Runs as soon as the supervisor starts, alongside the bundled PostgreSQL,
+// instead of after a fixed sleep:
 // - waits for the bundled PostgreSQL to accept connections (an external
 //   database is not waited for: the migrations report its errors)
 // - runs the migrations, unless maintenance mode or

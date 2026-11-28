@@ -8,8 +8,6 @@ import {
 
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
 import { Download, Layers, Pencil, Plus, Trash2 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useSetSettingsAction } from "@/app/settings/layout";
@@ -23,6 +21,7 @@ import {
   FilterBar,
   filterSearchClass,
 } from "@/components/filter-bar";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { SearchInput } from "@/components/search-input";
 import {
@@ -45,6 +44,7 @@ import { PermissionButton } from "@/components/ui/permission-button";
 import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useRouter } from "@/lib/navigation";
 import {
   useAllMatchingRoles,
   useBulkDeleteRoles,

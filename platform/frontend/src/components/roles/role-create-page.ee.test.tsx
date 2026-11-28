@@ -10,7 +10,6 @@ import {
 } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter, useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
 import {
   afterAll,
@@ -23,9 +22,10 @@ import {
   vi,
 } from "vitest";
 import { useAllPermissions } from "@/lib/auth/auth.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { RoleCreatePage } from "./role-create-page.ee";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/app/settings/layout", () => ({

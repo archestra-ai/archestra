@@ -1,22 +1,22 @@
 import { PLAYWRIGHT_MCP_CATALOG_ID } from "@archestra/shared";
-import { redirect } from "next/navigation";
+import { render } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import McpCatalogItemEditPageServer from "./page";
+import { useParams, useRouter } from "@/lib/navigation";
+import McpCatalogItemEditRoute from "./page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("./page.client", () => ({ McpCatalogItemEditPage: () => null }));
 
-it("redirects direct Playwright edit visits to the managed server details", async () => {
-  const redirected = new Error("redirected");
-  vi.mocked(redirect).mockImplementationOnce(() => {
-    throw redirected;
-  });
-  await expect(
-    McpCatalogItemEditPageServer({
-      params: Promise.resolve({ id: PLAYWRIGHT_MCP_CATALOG_ID }),
-    }),
-  ).rejects.toBe(redirected);
-  expect(redirect).toHaveBeenCalledWith(
+it("redirects direct Playwright edit visits to the managed server details", () => {
+  const replace = vi.fn();
+  vi.mocked(useRouter).mockReturnValue({
+    replace,
+  } as unknown as ReturnType<typeof useRouter>);
+  vi.mocked(useParams).mockReturnValue({ id: PLAYWRIGHT_MCP_CATALOG_ID });
+
+  render(<McpCatalogItemEditRoute />);
+
+  expect(replace).toHaveBeenCalledWith(
     `/mcp/registry/${PLAYWRIGHT_MCP_CATALOG_ID}`,
   );
 });

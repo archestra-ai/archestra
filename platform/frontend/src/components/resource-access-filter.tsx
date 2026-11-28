@@ -7,7 +7,6 @@ import {
   type ScopedResource,
 } from "@archestra/shared";
 import { Check, ChevronDown, Users } from "lucide-react";
-import { usePathname, useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { filterControlClass } from "@/components/filter-bar";
 import {
@@ -32,6 +31,7 @@ import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import type { QueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 
 /**

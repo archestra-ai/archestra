@@ -16,7 +16,6 @@ import {
 } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ArrowRight, Search, Trash2, UserPlus, Users } from "lucide-react";
-import Link from "next/link";
 import {
   type ComponentType,
   useEffect,
@@ -29,6 +28,7 @@ import { AdvancedLabelsSection } from "@/components/advanced-labels-section";
 import { AdvancedSection } from "@/components/advanced-section";
 import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import Link from "@/components/link";
 import { RoleAssignmentBlockedNotice } from "@/components/role-assignment-blocked-notice";
 import { TabbedDialogShell } from "@/components/tabbed-dialog-shell";
 import { TableRowActions } from "@/components/table-row-actions";

@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter } from "next/navigation";
 import { createElement, type ReactNode } from "react";
 import {
   afterAll,
@@ -15,9 +14,10 @@ import {
   vi,
 } from "vitest";
 import { useSession } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
 import { useChatWithKnowledgeBase } from "./use-chat-with-knowledge-base";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("sonner");
 const origin = "http://localhost:9000";

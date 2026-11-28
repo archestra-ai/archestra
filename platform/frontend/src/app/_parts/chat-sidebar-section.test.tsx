@@ -43,7 +43,7 @@ const mockChatState: {
   sessionStatusById: {},
 };
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/auth/use-is-authenticated", () => ({
   useIsAuthenticated: () => true,
@@ -397,10 +397,10 @@ vi.mock("lucide-react", async (importOriginal) => {
   };
 });
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 // Import after mocks
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { ChatSidebarSection } from "./chat-sidebar-section";
 
 beforeEach(() => {

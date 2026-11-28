@@ -2,7 +2,6 @@
 
 import { E2eTestId } from "@archestra/shared";
 import { Eye } from "lucide-react";
-import dynamic from "next/dynamic";
 import { useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { DisabledEnterpriseSection } from "@/components/disabled-enterprise-section";
@@ -12,6 +11,7 @@ import { SmallTeamTierBanner } from "@/components/small-team-tier-banner";
 import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
+import dynamic from "@/lib/dynamic";
 import {
   useCanImpersonate,
   useImpersonateUser,

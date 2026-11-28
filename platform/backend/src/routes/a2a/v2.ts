@@ -871,7 +871,7 @@ function buildA2ASecuritySchemes() {
 function resolveA2ABaseUrl(request: {
   headers: Record<string, string | string[] | undefined>;
 }): string {
-  const host = (request.headers.host as string) || "localhost:9000";
+  const host = (request.headers.host as string) || "localhost:3000";
   const forwarded = request.headers["x-forwarded-proto"];
   const proto = Array.isArray(forwarded) ? forwarded[0] : forwarded;
   if (proto) {

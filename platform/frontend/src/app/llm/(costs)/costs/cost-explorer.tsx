@@ -11,7 +11,6 @@ import {
   Info,
   X,
 } from "lucide-react";
-import Link from "next/link";
 import {
   type SetStateAction,
   useCallback,
@@ -20,6 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
 import {

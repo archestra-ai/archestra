@@ -1,7 +1,6 @@
 "use client";
 
 import { ArrowLeft, CircleAlert, CircleCheck, Github } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { AuthCallbackLayout } from "@/components/auth-callback-layout";
 import { LoadingState } from "@/components/loading";
@@ -16,6 +15,7 @@ import {
 } from "@/components/ui/card";
 import { useAgentRuntimePreflight } from "@/lib/agent-runtime.query";
 import { consumeGitHubConnectionReturn } from "@/lib/github-connection-return";
+import { useRouter } from "@/lib/navigation";
 import { useCompleteGitHubUserConnection } from "@/lib/runtime-credentials.query";
 
 export default function GitHubConnectionCallback() {

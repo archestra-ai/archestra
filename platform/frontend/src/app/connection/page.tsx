@@ -1,7 +1,7 @@
 "use client";
 
-import dynamic from "next/dynamic";
-import { useSearchParams } from "next/navigation";
+import dynamic from "@/lib/dynamic";
+import { useSearchParams } from "@/lib/navigation";
 
 // Each view in its own chunk: the approval page an installer opens does not
 // load the Connect page's pickers and instructions, and the other way round.

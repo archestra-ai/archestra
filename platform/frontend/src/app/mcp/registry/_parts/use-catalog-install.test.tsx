@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // them (e.g. simulate the deep-link param being stripped) between renders.
 const nav = vi.hoisted(() => ({ search: new URLSearchParams() }));
 
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   useSearchParams: () => nav.search,
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   usePathname: () => "/mcp/registry",

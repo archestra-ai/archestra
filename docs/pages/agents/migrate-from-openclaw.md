@@ -46,7 +46,7 @@ You need a coding agent that runs skills and Python 3.10 or newer.
 
    ```text
    Use the migrate-to-archestra skill to migrate this project
-   into http://localhost:9000. Show me the migration plan before applying it.
+   into http://localhost:3000. Show me the migration plan before applying it.
    ```
 
    Use your own Archestra API URL if it is not local (such as `https://archestra.example.com`). If your deployment requires authentication, create an API key under **Account → API Keys** and provide it when prompted.

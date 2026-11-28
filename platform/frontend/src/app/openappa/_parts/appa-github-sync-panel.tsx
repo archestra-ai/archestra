@@ -7,7 +7,6 @@ import {
   type gitWebUrls,
 } from "@archestra/shared";
 import { AlertTriangle, GitBranch } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
@@ -49,6 +48,7 @@ import {
 import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { getVisibleDocsUrl } from "@/lib/docs/docs";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { OPENAPPA_GITHUB_CREDENTIAL_INITIAL_VALUES } from "@/lib/openappa-github-credential";
 import {
   useAppaGithubAppGrants,

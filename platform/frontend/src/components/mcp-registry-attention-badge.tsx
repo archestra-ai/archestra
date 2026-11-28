@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { SidebarMenuAction } from "@/components/ui/sidebar";
 import {
   Tooltip,

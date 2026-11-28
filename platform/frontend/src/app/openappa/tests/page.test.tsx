@@ -1,9 +1,17 @@
-import { redirect } from "next/navigation";
+import { render } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import { useRouter } from "@/lib/navigation";
 import OpenAppaTestsRedirect from "./page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
+
 test("existing policy test bookmarks redirect to Validation", () => {
-  OpenAppaTestsRedirect();
-  expect(redirect).toHaveBeenCalledWith("/openappa/validation");
+  const replace = vi.fn();
+  vi.mocked(useRouter).mockReturnValue({
+    replace,
+  } as unknown as ReturnType<typeof useRouter>);
+
+  render(<OpenAppaTestsRedirect />);
+
+  expect(replace).toHaveBeenCalledWith("/openappa/validation");
 });

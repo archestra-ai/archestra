@@ -25,7 +25,6 @@ import {
   Users,
   UsersRound,
 } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSetCostsAction } from "@/app/llm/(costs)/layout";
 import { AdvancedLabelsSection } from "@/components/advanced-labels-section";
@@ -53,6 +52,7 @@ import {
   DEFAULT_LIMIT_CLEANUP_INTERVAL,
   LimitCleanupIntervalSelect,
 } from "@/components/limit-cleanup-interval-select";
+import Link from "@/components/link";
 import { LlmModelPicker } from "@/components/llm-model-picker";
 import { QueryLoadError } from "@/components/query-load-error";
 import { RemoteUserSelect } from "@/components/remote-user-select";

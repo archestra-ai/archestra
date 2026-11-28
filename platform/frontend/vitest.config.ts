@@ -8,6 +8,7 @@ import {
   reportMemoryKillsAtExit,
 } from "../vitest.resources";
 import { vitestLogPolicy } from "../vitest.shared";
+import { serviceIcons } from "./service-icons-plugin";
 import { sharedBarrelImports } from "./vitest.shared-barrel";
 
 const isCI = process.env.CI === "true";
@@ -36,6 +37,7 @@ export default defineConfig({
   plugins: [
     sharedBarrelImports(path.resolve(__dirname, "../shared/index.ts")),
     tsconfigPaths(),
+    serviceIcons(),
   ],
   resolve: {
     alias: {
@@ -63,6 +65,18 @@ export default defineConfig({
       "@archestra/shared/chatgpt-plugin": path.resolve(
         __dirname,
         "../shared/chatgpt-plugin.ts",
+      ),
+      "@archestra/shared/route-table": path.resolve(
+        __dirname,
+        "../shared/route-table.ts",
+      ),
+      "@archestra/shared/document-seed": path.resolve(
+        __dirname,
+        "../shared/document-seed.ts",
+      ),
+      "@archestra/shared/document-boot": path.resolve(
+        __dirname,
+        "../shared/document-boot.ts",
       ),
       "@archestra/shared/consts": path.resolve(
         __dirname,

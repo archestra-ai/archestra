@@ -17,7 +17,7 @@ import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { EditProjectDialog } from "./edit-project-dialog";
 
 vi.mock("@/lib/auth/auth.query");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 const origin = "http://localhost:9000";
 const server = setupServer();

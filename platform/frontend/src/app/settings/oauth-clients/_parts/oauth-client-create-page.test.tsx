@@ -14,7 +14,7 @@ import {
   vi,
 } from "vitest";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
 vi.mock("sonner");
@@ -23,12 +23,12 @@ vi.mock("@/app/settings/layout", () => ({
   useSetSettingsPageHeader: () => () => undefined,
 }));
 
-import { useRouter } from "next/navigation";
 import {
   useHasPermissions,
   useScopedCapabilities,
   useSession,
 } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { OAuthClientCreatePage } from "./oauth-client-create-page";
 

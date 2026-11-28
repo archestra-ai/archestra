@@ -1,8 +1,8 @@
 import type { Permissions } from "@archestra/shared";
 import { MoreHorizontal } from "lucide-react";
-import Link from "next/link";
 import { useId } from "react";
 import { IntentPrefetchLink } from "@/components/intent-prefetch-link";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import {

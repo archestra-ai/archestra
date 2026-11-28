@@ -62,12 +62,19 @@ Helm cannot read timeout values inside a Secret or ConfigMap. When importing lon
 
 - **`ARCHESTRA_API_BASE_URL`** - Public URL of the Archestra API, shown in the connection instructions for the LLM Proxy, MCP Gateway, and A2A Gateway.
   - Default: unset (connection instructions show the URL the app is open on)
-  - Values: one URL, or a comma-separated list, for example `http://archestra.default.svc:9000,https://api.example.com`
+  - Values: one URL, or a comma-separated list, for example `http://archestra.default.svc:3000,https://api.example.com`
   - Set it when clients reach the API through an ingress or load balancer. List every public host you serve the gateways on.
 
-- **`ARCHESTRA_INTERNAL_API_BASE_URL`** - URL the backend listens on inside the container. In-cluster workloads use it to reach the backend.
-  - Default: `http://127.0.0.1:9000`
-  - The port in this URL sets the API listen port.
+- **`ARCHESTRA_PORT`** - Port that serves the web app, the API, and the gateways.
+  - Default: `3000`
+
+- **`ARCHESTRA_DEPRECATED_API_PORT`** - A second port that reaches the same server, for deployments set up when the API had a port of its own.
+  - Default: `9000` in the container image, unset elsewhere
+  - Deprecated. Move clients, ingress rules, and probes to [`ARCHESTRA_PORT`](/docs/admin/deployment/configuration#ARCHESTRA_PORT), then set this to an empty value to close the port.
+
+- **`ARCHESTRA_INTERNAL_API_BASE_URL`** - URL in-cluster workloads use to reach Archestra.
+  - Default: `http://127.0.0.1:3000`
+  - If the URL names a port other than [`ARCHESTRA_PORT`](/docs/admin/deployment/configuration#ARCHESTRA_PORT), the server also listens on that port. Earlier releases took the API port from this URL, so an existing value keeps working.
   - [Agent Runtime](#agent-runtime) pods use it to reach the API unless [`ARCHESTRA_AGENT_RUNTIME_PLATFORM_BASE_URL`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_PLATFORM_BASE_URL) is set.
 
 - **`ARCHESTRA_FRONTEND_URL`** - Public URL of the Archestra web app. Setting it restricts CORS and sign-in to the configured origins.

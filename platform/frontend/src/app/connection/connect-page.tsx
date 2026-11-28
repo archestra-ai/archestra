@@ -33,9 +33,6 @@ import {
   SlidersHorizontal,
   Wrench,
 } from "lucide-react";
-import dynamic from "next/dynamic";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import {
   type ComponentProps,
   type ReactNode,
@@ -46,6 +43,7 @@ import {
   useRef,
   useState,
 } from "react";
+import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -58,7 +56,9 @@ import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useConnectedSignal } from "@/lib/connect-signal";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
+import dynamic from "@/lib/dynamic";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
+import { useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import {
   AfterConnect,
@@ -130,9 +130,8 @@ import { useUpdateUrlParams } from "./use-update-url-params";
 
 // The approval panel is large; the page only needs it for Claude Desktop's
 // installer download, so it loads on demand.
-const ConnectCommandPanel = dynamic(
-  () => import("./connect-command-panel").then((m) => m.ConnectCommandPanel),
-  { ssr: false },
+const ConnectCommandPanel = dynamic(() =>
+  import("./connect-command-panel").then((m) => m.ConnectCommandPanel),
 );
 
 type DialogKind = "servers" | "skills" | "plugins" | "include";

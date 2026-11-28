@@ -15,7 +15,6 @@ import {
   Sparkles,
   UsersRound,
 } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getModelProvidersNavigationUrl } from "@/app/_parts/model-providers-navigation";
 import {
@@ -76,6 +75,7 @@ import { useConnectNavigation } from "@/lib/hooks/use-connect-navigation";
 import { usePlatform } from "@/lib/hooks/use-platform";
 import { useKnowledgeBases } from "@/lib/knowledge/knowledge-base.query";
 import { useMcpRegistryPage } from "@/lib/mcp/mcp-registry.query";
+import { usePathname, useRouter } from "@/lib/navigation";
 import { usePlugins } from "@/lib/plugins/plugin.query";
 import { useProjects } from "@/lib/projects/projects.query";
 import { useSkillsPaginated } from "@/lib/skills/skill.query";

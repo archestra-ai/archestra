@@ -1,8 +1,8 @@
 "use client";
 
 import { Check, Minus, X } from "lucide-react";
-import Link from "next/link";
 import { shortModelName } from "@/app/llm/logs/_parts/logs-table-format";
+import Link from "@/components/link";
 import {
   Tooltip,
   TooltipContent,

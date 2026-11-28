@@ -21,8 +21,6 @@
       "scripts/**/*.ts",
       "benchmarks/**/*.mjs",
       "!!**/node_modules",
-      "!!**/.next",
-      "!!**/.next-*",
       "!!**/.turbo",
       "!!**/target",
       "!!**/dist",
@@ -63,7 +61,6 @@
       }
     },
     "domains": {
-      "next": "recommended",
       "react": "recommended"
     }
   },

@@ -1,7 +1,6 @@
 "use client";
 
 import { Copy, Download, FileText, GripVertical, X } from "lucide-react";
-import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Components } from "react-markdown";
 import ReactMarkdown from "react-markdown";
@@ -14,15 +13,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { printMarkdownElementAsPdf } from "@/lib/chat/print-markdown";
 import { copyToClipboard } from "@/lib/clipboard";
+import dynamic from "@/lib/dynamic";
 import { cn } from "@/lib/utils/tailwind";
 
-const MermaidDiagram = dynamic(
-  async () => {
-    const module = await import("@/components/mermaid-diagram");
-    return module.MermaidDiagram;
-  },
-  { ssr: false },
-);
+const MermaidDiagram = dynamic(async () => {
+  const module = await import("@/components/mermaid-diagram");
+  return module.MermaidDiagram;
+});
 
 interface ConversationArtifactPanelProps {
   artifact?: string | null;

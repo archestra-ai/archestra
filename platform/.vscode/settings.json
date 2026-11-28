@@ -15,7 +15,6 @@
   "js/ts.tsserver.experimental.enableProjectDiagnostics": false,
   "js/ts.experimental.useTsgo": true,
   "files.watcherExclude": {
-    "**/.next/**": true,
     "**/.next-*/**": true,
     "**/.turbo/**": true,
     "**/target/**": true

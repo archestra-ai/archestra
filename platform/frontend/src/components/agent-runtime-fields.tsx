@@ -10,7 +10,6 @@ import {
   TOOL_TRANSFER_CREDENTIAL_SHORT_NAME,
 } from "@archestra/shared";
 import { LockKeyhole } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { ContainerDeploymentFields } from "@/components/container-deployment-fields";
 import { DeploymentEnvironmentVariablesEditor } from "@/components/deployment-environment-variables-editor";
@@ -18,6 +17,7 @@ import type {
   CredentialBindingOption,
   EnvVarDraft,
 } from "@/components/environment-variable-dialog";
+import Link from "@/components/link";
 import { RuntimeCredentialDefinitionDialog } from "@/components/settings/runtime-credential-definition-dialog";
 import { useCredentialsPageHref } from "@/components/settings-link";
 import {

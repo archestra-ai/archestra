@@ -18,7 +18,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useSearchParams } from "next/navigation";
 import type { ReactElement, ReactNode } from "react";
 import {
   afterAll,
@@ -45,6 +44,7 @@ import {
   useAllCatalogTools,
   useInternalMcpCatalog,
 } from "@/lib/mcp/internal-mcp-catalog.query";
+import { useSearchParams } from "@/lib/navigation";
 import { organizationKeys, useOrganization } from "@/lib/organization.query";
 import { usePlugins } from "@/lib/plugins/plugin.query";
 import { markShellSeeded } from "@/lib/shell-deferral";
@@ -63,12 +63,12 @@ const { catalogHookMock, rowsByIdsCache } = vi.hoisted(() => ({
   rowsByIdsCache: new WeakMap<object, Map<string, unknown>>(),
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 // The page loads each view as its own chunk. Resolve both before the tests
 // render, so a test sees the view on its first render, as a server-rendered
 // document does.
 const dynamicViews = vi.hoisted(() => [] as Promise<unknown>[]);
-vi.mock("next/dynamic", () => ({
+vi.mock("@/lib/dynamic", () => ({
   default: (load: () => Promise<React.ComponentType<object>>) => {
     let View: React.ComponentType<object> | null = null;
     dynamicViews.push(

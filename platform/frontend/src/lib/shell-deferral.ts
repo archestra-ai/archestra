@@ -27,7 +27,7 @@ export function useShellReady(): boolean {
 
 /**
  * Record that the server rendered this page with the shell's data in the
- * HTML (see `prefetchShellSeed`). Call it once, as the query cache is
+ * HTML (see `applyDocumentSeeds`). Call it once, as the query cache is
  * created. The page's first data is then already there, so the shell's
  * deferred requests start as soon as the cache is idle instead of waiting
  * for a first wave that never comes.

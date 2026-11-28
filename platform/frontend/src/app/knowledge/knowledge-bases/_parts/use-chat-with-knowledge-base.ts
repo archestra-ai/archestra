@@ -1,12 +1,12 @@
 "use client";
 
 import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useCreateProfile, useUpdateProfile } from "@/lib/agent.query";
 import { fetchInternalAgentOptionByName } from "@/lib/agent-options.query";
 import { useSession } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
 import { throwOnApiError } from "@/lib/utils/api";
 
 type KnowledgeBaseItem =

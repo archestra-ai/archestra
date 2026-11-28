@@ -258,7 +258,7 @@ export const OrganizationChatLinkSchema = z.object({
 
 /**
  * Admin-curated metadata for a connection base URL. The URL itself is still
- * supplied via `NEXT_PUBLIC_ARCHESTRA_API_BASE_URL`; this lets admins attach a
+ * supplied via `ARCHESTRA_API_BASE_URL`; this lets admins attach a
  * human description and pick one as the default for the /connection page.
  */
 export const ConnectionBaseUrlSchema = z.object({

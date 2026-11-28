@@ -19,7 +19,6 @@ import {
   Search,
   Server,
 } from "lucide-react";
-import Link from "next/link";
 import {
   forwardRef,
   useCallback,
@@ -30,6 +29,7 @@ import {
   useState,
 } from "react";
 import { EmptyState } from "@/components/empty-state";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import {
   AssignmentCombobox,

@@ -20,7 +20,6 @@ import {
   User,
   Wrench,
 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   type MouseEventHandler,
   useEffect,
@@ -69,6 +68,7 @@ import {
   canReinstallInstall,
   type McpServerIssue,
 } from "@/lib/mcp/mcp-server-issues";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useAssignableTeams } from "@/lib/teams/team.query";
 import { isCardShowingInstallInProgress } from "./card-install-state";
 import { useCanModifyCatalogItem } from "./catalog-edit-access";

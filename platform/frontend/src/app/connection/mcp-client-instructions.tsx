@@ -8,8 +8,8 @@ import {
   EyeOff,
   Loader2,
 } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import Link from "@/components/link";
 import {
   SECRET_PLACEHOLDER_TOKEN,
   SecretCopyButton,

@@ -7,11 +7,11 @@ import {
   SUBSCRIPTION_CREDENTIALS,
 } from "@archestra/shared";
 import { AlertTriangle, CircleCheck, Lock } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import type { AccountWay } from "@/components/agent-account-ways-field";
 import { ClaudeCodeAccount } from "@/components/claude-code-account";
+import Link from "@/components/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";

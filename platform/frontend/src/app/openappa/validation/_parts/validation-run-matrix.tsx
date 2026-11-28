@@ -9,7 +9,6 @@ import {
   ShieldCheck,
   TriangleAlert,
 } from "lucide-react";
-import Link from "next/link";
 import {
   type CSSProperties,
   type ReactNode,
@@ -18,6 +17,7 @@ import {
   useRef,
   useState,
 } from "react";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {

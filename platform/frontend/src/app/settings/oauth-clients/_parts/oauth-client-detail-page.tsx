@@ -10,7 +10,6 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   useSetSettingsAction,
@@ -53,6 +52,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDeleteOauthClient,
   useOauthClient,

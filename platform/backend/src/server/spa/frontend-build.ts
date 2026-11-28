@@ -1,0 +1,112 @@
+import { existsSync, globSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import {
+  pagePatterns,
+  ROUTE_MANIFEST_FILE,
+  type RouteManifest,
+} from "@archestra/shared/route-table";
+
+/**
+ * The frontend the backend serves: its page URLs, its `index.html`, and the
+ * folder of built files, if there is one.
+ */
+export interface FrontendSource {
+  /** URL patterns of the app's pages, such as `/skills/:id/edit`. */
+  pages: string[];
+  /** The `index.html` to fill for a document request. */
+  readTemplate(): Promise<string>;
+  /** Folder of built static files, absent when a dev server has them. */
+  staticRoot?: string;
+  /** The frontend dev server that has the app's files, in development. */
+  devServerUrl?: string;
+  /** URL of the built font file for a font family, when the build has one. */
+  fontUrl(family: string): string | undefined;
+}
+
+/**
+ * A production build (`vite build` output): everything is read once at
+ * startup, so a missing or incomplete build fails the start instead of a
+ * later request.
+ */
+export function builtFrontend(distDir: string): FrontendSource {
+  if (!existsSync(path.join(distDir, "index.html"))) {
+    throw new Error(
+      `No frontend build in ${distDir}. Build it (pnpm --dir frontend build), point ARCHESTRA_FRONTEND_DIST_DIR at a build, or set ARCHESTRA_FRONTEND_DEV_SERVER_URL to the frontend dev server.`,
+    );
+  }
+  const template = readFileSync(path.join(distDir, "index.html"), "utf8");
+  const manifest = JSON.parse(
+    readFileSync(path.join(distDir, ROUTE_MANIFEST_FILE), "utf8"),
+  ) as RouteManifest;
+  const fonts = builtFontUrls(path.join(distDir, ASSETS_DIR));
+  return {
+    pages: manifest.pages,
+    readTemplate: async () => template,
+    staticRoot: distDir,
+    fontUrl: (family) => fonts.get(family),
+  };
+}
+
+/**
+ * The frontend's dev server: `index.html` comes from it on every request, so
+ * it carries the dev server's own scripts (hot reload), and the page list
+ * comes from the source folder as it is at each start of the backend. A page
+ * added later still opens: its URL is not in the list, so the request falls
+ * through to the dev server, which answers with the unfilled `index.html`.
+ */
+export function devServerFrontend(params: {
+  devServerUrl: string;
+  sourceDir: string;
+}): FrontendSource {
+  return {
+    pages: pagePatterns(
+      globSync("src/app/**/page.tsx", { cwd: params.sourceDir }),
+    ),
+    devServerUrl: params.devServerUrl,
+    readTemplate: async () => {
+      const response = await fetch(
+        new URL("/index.html", params.devServerUrl),
+        {
+          signal: AbortSignal.timeout(DEV_TEMPLATE_TIMEOUT_MS),
+        },
+      );
+      if (!response.ok) {
+        throw new Error(
+          `The frontend dev server at ${params.devServerUrl} answered ${response.status} for index.html`,
+        );
+      }
+      return response.text();
+    },
+    fontUrl: () => undefined,
+  };
+}
+
+/** Folder of content-hashed files inside the build, served as immutable. */
+export const ASSETS_DIR = "assets";
+
+// === Internal helpers
+
+const DEV_TEMPLATE_TIMEOUT_MS = 10_000;
+
+/**
+ * The font files a document can preload, by the family a theme names. Inter
+ * preloads its latin subset only. The build names each file after its source
+ * with a content hash: `Geist-Variable-<hash>.woff2`.
+ */
+const PRELOADED_FONT_FILE_BY_FAMILY: Record<string, string> = {
+  Geist: "Geist-Variable",
+  Inter: "Inter-Variable-latin",
+};
+
+function builtFontUrls(assetsDir: string): Map<string, string> {
+  const files = readdirSync(assetsDir);
+  const urls = new Map<string, string>();
+  for (const [family, base] of Object.entries(PRELOADED_FONT_FILE_BY_FAMILY)) {
+    // Only a name the build gives a font is used, and its URL encodes it.
+    const file = files.find((name) =>
+      new RegExp(`^${base}-[A-Za-z0-9_-]{8,}\\.woff2$`).test(name),
+    );
+    if (file) urls.set(family, `/${ASSETS_DIR}/${encodeURIComponent(file)}`);
+  }
+  return urls;
+}

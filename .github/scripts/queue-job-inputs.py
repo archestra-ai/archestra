@@ -39,7 +39,7 @@ def backend(path):
 def frontend(path):
     """Frontend MSW integration tests.
 
-    They run the Next dev server against MSW mocks and import only
+    They run the frontend dev server against MSW mocks and import only
     platform/frontend and @archestra/shared, never the backend, the Rust
     crates, or a running stack. docs/openapi.json feeds the shared client
     codegen, so it still runs them.

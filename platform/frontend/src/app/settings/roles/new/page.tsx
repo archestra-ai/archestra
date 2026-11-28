@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 
 const RoleCreatePage = dynamic(() =>
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
+  // oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
   import("@/components/roles/role-create-page.ee").then((m) => ({
     default: m.RoleCreatePage,
   })),

@@ -864,9 +864,8 @@ describe("GitHub Copilot organization subscription setup", () => {
       name: "GitHub Copilot My Org",
       kind: "copilot",
     });
-    const { deleteRuntimeCredentialDefinition } = await import(
-      "@/services/agent-runtime/runtime-credentials"
-    );
+    const { deleteRuntimeCredentialDefinition } =
+      await import("@/services/agent-runtime/runtime-credentials");
     await expect(
       deleteRuntimeCredentialDefinition({
         organizationId,
@@ -991,9 +990,9 @@ describe("GitHub Copilot organization subscription setup", () => {
     );
     const lookups = vi.spyOn(RuntimeCredentialDefinitionModel, "findById");
 
-    const response = await (await planFetch(key.id))(
-      "https://api.githubcopilot.com/models",
-    );
+    const response = await (
+      await planFetch(key.id)
+    )("https://api.githubcopilot.com/models");
 
     expect(response.status).toBe(400);
     expect(lookups).not.toHaveBeenCalled();
@@ -1026,9 +1025,9 @@ describe("GitHub Copilot organization subscription setup", () => {
   test("still serves a stored plan key", async () => {
     const { keyId } = await connectedApp();
     vi.stubGlobal("fetch", githubFake({ appId }));
-    const response = await (await planFetch(keyId))(
-      "https://api.githubcopilot.com/models",
-    );
+    const response = await (
+      await planFetch(keyId)
+    )("https://api.githubcopilot.com/models");
     expect(response.status).toBe(200);
   });
 
@@ -1051,10 +1050,12 @@ describe("GitHub Copilot organization subscription setup", () => {
       "fetch",
       copilotSays("The requested model is not enabled for your organization"),
     );
-    const blocked = await (await planFetch(keyId))(
-      "https://api.githubcopilot.com/chat/completions",
-      { method: "POST", body: "{}" },
-    );
+    const blocked = await (
+      await planFetch(keyId)
+    )("https://api.githubcopilot.com/chat/completions", {
+      method: "POST",
+      body: "{}",
+    });
     expect(blocked.status).toBe(403);
     expect(await flagged(keyId)).toBeFalsy();
 
@@ -1062,9 +1063,9 @@ describe("GitHub Copilot organization subscription setup", () => {
       "fetch",
       copilotSays("Resource not accessible by integration"),
     );
-    const refused = await (await planFetch(keyId))(
-      "https://api.githubcopilot.com/models",
-    );
+    const refused = await (
+      await planFetch(keyId)
+    )("https://api.githubcopilot.com/models");
     expect(refused.status).toBe(401);
     expect(await flagged(keyId)).toBe(true);
   });
@@ -1077,9 +1078,9 @@ describe("GitHub Copilot organization subscription setup", () => {
     const broken = vi
       .spyOn(RuntimeCredentialConnectionModel, "resolveValue")
       .mockRejectedValueOnce(new Error("connection refused"));
-    const storeDown = await (await planFetch(keyId))(
-      "https://api.githubcopilot.com/models",
-    );
+    const storeDown = await (
+      await planFetch(keyId)
+    )("https://api.githubcopilot.com/models");
     broken.mockRestore();
     vi.useRealTimers();
     expect(storeDown.status).toBe(503);
@@ -1095,9 +1096,9 @@ describe("GitHub Copilot organization subscription setup", () => {
       ),
     );
     // Copilot's own rate limit passes through as it is.
-    const limited = await (await planFetch(keyId))(
-      "https://api.githubcopilot.com/models",
-    );
+    const limited = await (
+      await planFetch(keyId)
+    )("https://api.githubcopilot.com/models");
     expect(limited.status).toBe(429);
     expect(await flagged(keyId)).toBeFalsy();
   });
@@ -1116,9 +1117,8 @@ describe("GitHub Copilot organization subscription setup", () => {
       );
     const [credential] = await apps();
     // A created App's connection holds the OAuth client secret too.
-    const { setRuntimeCredentialConnection } = await import(
-      "@/services/agent-runtime/runtime-credentials"
-    );
+    const { setRuntimeCredentialConnection } =
+      await import("@/services/agent-runtime/runtime-credentials");
     await setRuntimeCredentialConnection({
       organizationId,
       userId: user.id,
@@ -1362,9 +1362,8 @@ describe("GitHub Copilot organization subscription setup", () => {
         scope: "organization",
       });
     const original = JSON.stringify({ privateKey, clientSecret: "kept" });
-    const { setRuntimeCredentialConnection } = await import(
-      "@/services/agent-runtime/runtime-credentials"
-    );
+    const { setRuntimeCredentialConnection } =
+      await import("@/services/agent-runtime/runtime-credentials");
     await setRuntimeCredentialConnection({
       organizationId,
       userId: user.id,
@@ -1713,9 +1712,8 @@ describe("GitHub Copilot organization subscription setup", () => {
   });
 
   async function setConnection(credentialKey: string) {
-    const { setRuntimeCredentialConnection } = await import(
-      "@/services/agent-runtime/runtime-credentials"
-    );
+    const { setRuntimeCredentialConnection } =
+      await import("@/services/agent-runtime/runtime-credentials");
     await setRuntimeCredentialConnection({
       organizationId,
       userId: user.id,

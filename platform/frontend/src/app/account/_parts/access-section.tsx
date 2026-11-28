@@ -29,7 +29,7 @@ import { useMyTeams } from "@/lib/teams/team.query";
 
 const PermissionsRows = dynamic(
   () =>
-    // biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
+    // oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
     import("@/app/account/_parts/permissions-rows.ee").then((m) => ({
       default: m.PermissionsRows,
     })),

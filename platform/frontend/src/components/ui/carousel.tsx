@@ -131,15 +131,15 @@ function Carousel({
         canScrollNext,
       }}
     >
-      {/** biome-ignore lint/a11y/useSemanticElements: codegen - ai elements */}
-      {/** biome-ignore lint/a11y/useKeyWithClickEvents: onClick focuses carousel for keyboard nav, onKeyDownCapture already handles keys */}
+      {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- codegen - ai elements; onClick focuses carousel for keyboard nav, onKeyDownCapture already handles keys */}
       <div
         ref={rootRef}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: carousel needs programmatic focus for keyboard navigation
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- carousel needs programmatic focus for keyboard navigation
         tabIndex={0}
         onKeyDownCapture={handleKeyDown}
         onClick={handleClick}
         className={cn("relative outline-none", className)}
+        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- codegen - ai elements; onClick focuses carousel for keyboard nav, onKeyDownCapture already handles keys
         role="region"
         aria-roledescription="carousel"
         data-slot="carousel"
@@ -185,8 +185,8 @@ function CarouselItem({ className, ...props }: React.ComponentProps<"div">) {
   const { orientation } = useCarousel();
 
   return (
-    // biome-ignore lint/a11y/useSemanticElements: codegen - ai elements
     <div
+      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- codegen - ai elements
       role="group"
       aria-roledescription="slide"
       data-slot="carousel-item"

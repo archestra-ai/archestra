@@ -553,7 +553,7 @@ async function getSearchableTools(params: {
   );
   const disallowOAuthApp = Boolean(
     params.tokenAuth?.oauthExecution ||
-      (params.tokenAuth?.oauthClientId && !params.tokenAuth.isUserToken),
+    (params.tokenAuth?.oauthClientId && !params.tokenAuth.isUserToken),
   );
   const delegationTools =
     organizationId != null && !suppressContentLogging
@@ -569,14 +569,14 @@ async function getSearchableTools(params: {
       : [];
   const includeImplicitStartAgentRun = Boolean(
     !suppressContentLogging &&
-      agent &&
-      organizationId != null &&
-      (await callerUsesImplicitLoadBalancedRunStarter({
-        agent,
-        actorUserId: userId,
-        exclusionSets,
-        disallowOAuthApp,
-      })),
+    agent &&
+    organizationId != null &&
+    (await callerUsesImplicitLoadBalancedRunStarter({
+      agent,
+      actorUserId: userId,
+      exclusionSets,
+      disallowOAuthApp,
+    })),
   );
   const hasTaskStarter =
     !suppressContentLogging &&

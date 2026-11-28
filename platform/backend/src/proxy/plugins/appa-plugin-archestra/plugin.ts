@@ -571,9 +571,9 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       Object.keys(childResultUpdates).map(withoutTrajectoryStamp),
     );
     let childReturns: Awaited<ReturnType<typeof approveChildReturnCarriers>>;
-    const trustedContext = context.resources.get(APPA_PLUGIN_TRUSTED_CONTEXT) as
-      | AppaTrustedContext
-      | undefined;
+    const trustedContext = context.resources.get(
+      APPA_PLUGIN_TRUSTED_CONTEXT,
+    ) as AppaTrustedContext | undefined;
     try {
       if (trustedContext?.childReturnRefusal)
         throw trustedContext.childReturnRefusal;

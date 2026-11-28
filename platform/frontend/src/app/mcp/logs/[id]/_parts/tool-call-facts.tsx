@@ -21,12 +21,12 @@ import {
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { llmSessionHref } from "@/lib/interactions/llm-log-links";
+import { credentialClientLabel } from "@/lib/mcp-logs/credential-client";
+import type { readMcpToolCall } from "@/lib/mcp-logs/tool-call-content";
 import {
   formatAuthMethod,
   formatCallerIdentity,
 } from "@/lib/mcp/mcp-tool-call.query";
-import { credentialClientLabel } from "@/lib/mcp-logs/credential-client";
-import type { readMcpToolCall } from "@/lib/mcp-logs/tool-call-content";
 import { formatCompactRelativeTime, formatDate } from "@/lib/utils/date-time";
 import { formatLatency } from "@/lib/utils/format-duration";
 import { useLinkedSession } from "./use-linked-session";

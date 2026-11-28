@@ -79,15 +79,18 @@ describe("collectMcpHeaderAnnotations", () => {
     ["allOf", { allOf: [{ type: "string", "x-mcp-header": "A" }] }],
     ["not", { not: { type: "string", "x-mcp-header": "A" } }],
     ["if", { if: { type: "string", "x-mcp-header": "A" } }],
-  ])("an annotation reached through %s is not statically reachable, so invalid", (_label, property) => {
-    const scan = collectMcpHeaderAnnotations({
-      type: "object",
-      properties: { p: property },
-    });
-    expect(scan.ok).toBe(false);
-    if (scan.ok) return;
-    expect(scan.reason).toContain("statically reachable");
-  });
+  ])(
+    "an annotation reached through %s is not statically reachable, so invalid",
+    (_label, property) => {
+      const scan = collectMcpHeaderAnnotations({
+        type: "object",
+        properties: { p: property },
+      });
+      expect(scan.ok).toBe(false);
+      if (scan.ok) return;
+      expect(scan.reason).toContain("statically reachable");
+    },
+  );
 
   test("properties nested under a composition branch are also unreachable", () => {
     // The chain must consist solely of `properties` keys from the root; one

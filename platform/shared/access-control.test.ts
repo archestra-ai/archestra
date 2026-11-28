@@ -275,14 +275,14 @@ describe("access-control", () => {
 
   describe("project file routes", () => {
     // Project files follow project access; there is no separate files gate.
-    test.each([
-      RouteId.GetProjectFiles,
-      RouteId.UploadProjectFiles,
-    ])("%s requires only project:read", (routeId) => {
-      expect(requiredEndpointPermissionsMap[routeId]).toEqual({
-        project: ["read"],
-      });
-    });
+    test.each([RouteId.GetProjectFiles, RouteId.UploadProjectFiles])(
+      "%s requires only project:read",
+      (routeId) => {
+        expect(requiredEndpointPermissionsMap[routeId]).toEqual({
+          project: ["read"],
+        });
+      },
+    );
   });
 
   describe("secrets routes", () => {

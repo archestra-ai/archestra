@@ -20,7 +20,7 @@ const mutateAsync = vi.fn();
 function mockCanOpenDeletedView(canOpen: boolean) {
   vi.mocked(useHasPermissions).mockReturnValue({
     data: canOpen,
-    // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
   } as any);
 }
 
@@ -48,7 +48,7 @@ describe("DeleteSkillDialog", () => {
     vi.mocked(useDeleteSkill).mockReturnValue({
       mutateAsync,
       isPending: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial mutation is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial mutation is enough
     } as any);
   });
 

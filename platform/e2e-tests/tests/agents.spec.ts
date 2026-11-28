@@ -130,162 +130,172 @@ async function createViaWizard(
   return id;
 }
 
-test("can create and delete an agent", {
-  tag: ["@firefox", "@webkit"],
-}, async ({
-  page,
-  request,
-  makeApiRequest,
-  syncModels,
-  makeRandomString,
-  goToPage,
-}) => {
-  test.setTimeout(120_000);
-  await ensureWireMockAnthropicChatProvider({
+test(
+  "can create and delete an agent",
+  {
+    tag: ["@firefox", "@webkit"],
+  },
+  async ({
+    page,
     request,
     makeApiRequest,
     syncModels,
-  });
-
-  const AGENT_NAME = makeRandomString(10, "Test Agent");
-  await goToPage(page, "/agents");
-
-  await page.waitForLoadState("domcontentloaded");
-
-  // Creating lands in chat with the new agent selected.
-  const agentId = await createViaWizard(page, "/agents", AGENT_NAME);
-
-  // Check the rendered chat selection, not just the redirect URL: a stale
-  // agent list must not silently substitute a different agent after creation.
-  await expect(page.getByTestId(E2eTestId.ChatPromptTextarea)).toBeVisible({
-    timeout: 15_000,
-  });
-  await expect(
-    page.getByRole("combobox").filter({ hasText: AGENT_NAME }),
-  ).toBeVisible();
-
-  // The old A2A tab link opens the A2A details over the overview.
-  await goToPage(page, `/agents/${agentId}?section=connect`);
-  await expect(
-    page
-      .getByRole("dialog")
-      .getByText(new RegExp(`/v2/a2a/${agentId}`))
-      .first(),
-  ).toBeVisible({ timeout: 15_000 });
-  await page.keyboard.press("Escape");
-  await expect(
-    page.getByRole("heading", { level: 1, name: new RegExp(AGENT_NAME) }),
-  ).toBeVisible({ timeout: 15_000 });
-
-  // The overview's Edit opens the edit page; every step is one click away.
-  await page.getByRole("link", { name: "Edit", exact: true }).first().click();
-  await expect(page).toHaveURL(new RegExp(`/agents/${agentId}/edit$`), {
-    timeout: 15_000,
-  });
-  await page.getByTestId(`${E2eTestId.AgentSetupStep}-tools`).click();
-  await expect(page).toHaveURL(
-    new RegExp(`/agents/${agentId}/edit\\?step=tools`),
-    {
-      timeout: 15_000,
-    },
-  );
-  await expect(page.getByTestId(E2eTestId.AgentToolsSection)).toBeVisible({
-    timeout: 15_000,
-  });
-  await expect(
-    page.getByRole("heading", { level: 1, name: new RegExp(AGENT_NAME) }),
-  ).toBeVisible();
-
-  // Links to the old settings tabs land on the matching step.
-  await goToPage(page, `/agents/${agentId}?section=advanced`);
-  await expect(page).toHaveURL(
-    new RegExp(`/agents/${agentId}/edit\\?step=advanced`),
-    { timeout: 15_000 },
-  );
-
-  await goToPage(page, "/agents");
-  await waitForAgentsTable(page);
-  const agentLocator = page
-    .getByTestId(E2eTestId.AgentsTable)
-    .getByRole("link", { name: AGENT_NAME, exact: true });
-  await waitForElementWithReload(page, agentLocator, {
-    timeout: 30_000,
-    intervals: [2000, 3000, 5000],
-    checkEnabled: false,
-  });
-
-  // Click the name cell's padding, outside its link, to exercise whole-row
-  // navigation. Retry until the URL changes for the same pre-hydration
-  // reason as the wizard steps above.
-  const agentDetailUrl = new RegExp(`/agents/${agentId}$`);
-  // Locate the name cell through its accessible link, including long names.
-  const rowNameCell = page
-    .getByTestId(E2eTestId.AgentsTable)
-    .getByRole("cell")
-    .filter({
-      has: page.getByRole("link", { name: AGENT_NAME, exact: true }),
+    makeRandomString,
+    goToPage,
+  }) => {
+    test.setTimeout(120_000);
+    await ensureWireMockAnthropicChatProvider({
+      request,
+      makeApiRequest,
+      syncModels,
     });
-  // An instance where this is the admin's first personal agent pins it for
-  // them as their personal agent, so it is a tile above the table instead of
-  // a row; the tile's whole surface is its link.
-  const isRow = (await rowNameCell.count()) > 0;
-  await expect(async () => {
-    if (!page.url().match(agentDetailUrl)) {
-      if (isRow) await rowNameCell.click({ position: { x: 4, y: 4 } });
-      else await agentLocator.click();
+
+    const AGENT_NAME = makeRandomString(10, "Test Agent");
+    await goToPage(page, "/agents");
+
+    await page.waitForLoadState("domcontentloaded");
+
+    // Creating lands in chat with the new agent selected.
+    const agentId = await createViaWizard(page, "/agents", AGENT_NAME);
+
+    // Check the rendered chat selection, not just the redirect URL: a stale
+    // agent list must not silently substitute a different agent after creation.
+    await expect(page.getByTestId(E2eTestId.ChatPromptTextarea)).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(
+      page.getByRole("combobox").filter({ hasText: AGENT_NAME }),
+    ).toBeVisible();
+
+    // The old A2A tab link opens the A2A details over the overview.
+    await goToPage(page, `/agents/${agentId}?section=connect`);
+    await expect(
+      page
+        .getByRole("dialog")
+        .getByText(new RegExp(`/v2/a2a/${agentId}`))
+        .first(),
+    ).toBeVisible({ timeout: 15_000 });
+    await page.keyboard.press("Escape");
+    await expect(
+      page.getByRole("heading", { level: 1, name: new RegExp(AGENT_NAME) }),
+    ).toBeVisible({ timeout: 15_000 });
+
+    // The overview's Edit opens the edit page; every step is one click away.
+    await page.getByRole("link", { name: "Edit", exact: true }).first().click();
+    await expect(page).toHaveURL(new RegExp(`/agents/${agentId}/edit$`), {
+      timeout: 15_000,
+    });
+    await page.getByTestId(`${E2eTestId.AgentSetupStep}-tools`).click();
+    await expect(page).toHaveURL(
+      new RegExp(`/agents/${agentId}/edit\\?step=tools`),
+      {
+        timeout: 15_000,
+      },
+    );
+    await expect(page.getByTestId(E2eTestId.AgentToolsSection)).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(
+      page.getByRole("heading", { level: 1, name: new RegExp(AGENT_NAME) }),
+    ).toBeVisible();
+
+    // Links to the old settings tabs land on the matching step.
+    await goToPage(page, `/agents/${agentId}?section=advanced`);
+    await expect(page).toHaveURL(
+      new RegExp(`/agents/${agentId}/edit\\?step=advanced`),
+      { timeout: 15_000 },
+    );
+
+    await goToPage(page, "/agents");
+    await waitForAgentsTable(page);
+    const agentLocator = page
+      .getByTestId(E2eTestId.AgentsTable)
+      .getByRole("link", { name: AGENT_NAME, exact: true });
+    await waitForElementWithReload(page, agentLocator, {
+      timeout: 30_000,
+      intervals: [2000, 3000, 5000],
+      checkEnabled: false,
+    });
+
+    // Click the name cell's padding, outside its link, to exercise whole-row
+    // navigation. Retry until the URL changes for the same pre-hydration
+    // reason as the wizard steps above.
+    const agentDetailUrl = new RegExp(`/agents/${agentId}$`);
+    // Locate the name cell through its accessible link, including long names.
+    const rowNameCell = page
+      .getByTestId(E2eTestId.AgentsTable)
+      .getByRole("cell")
+      .filter({
+        has: page.getByRole("link", { name: AGENT_NAME, exact: true }),
+      });
+    // An instance where this is the admin's first personal agent pins it for
+    // them as their personal agent, so it is a tile above the table instead of
+    // a row; the tile's whole surface is its link.
+    const isRow = (await rowNameCell.count()) > 0;
+    await expect(async () => {
+      if (!page.url().match(agentDetailUrl)) {
+        if (isRow) await rowNameCell.click({ position: { x: 4, y: 4 } });
+        else await agentLocator.click();
+      }
+      await expect(page).toHaveURL(agentDetailUrl, { timeout: 3_000 });
+    }).toPass({ timeout: 20_000 });
+
+    // Delete created agent from the table
+    await goToPage(page, "/agents");
+    await waitForAgentsTable(page);
+    await waitForElementWithReload(page, agentLocator, {
+      timeout: 30_000,
+      intervals: [2000, 3000, 5000],
+      checkEnabled: false,
+    });
+    await clickAgentRowMenuItem(page, {
+      agentName: AGENT_NAME,
+      itemTestId: `${E2eTestId.DeleteAgentButton}-${AGENT_NAME}`,
+    });
+    await clickButton({ page, options: { name: "Delete Agent" } });
+
+    // Wait for deletion to complete
+    await expect(agentLocator).not.toBeVisible({ timeout: 10000 });
+  },
+);
+
+test(
+  "can create an MCP gateway and land on its connection instructions",
+  {
+    tag: ["@firefox", "@webkit"],
+  },
+  async ({ page, request, deleteAgent, makeRandomString, goToPage }) => {
+    test.setTimeout(120_000);
+
+    const GATEWAY_NAME = makeRandomString(10, "Test MCP Gateway");
+    await goToPage(page, "/mcp/gateways");
+
+    await page.waitForLoadState("domcontentloaded");
+
+    let gatewayId: string | undefined;
+    try {
+      gatewayId = await createViaWizard(page, "/mcp/gateways", GATEWAY_NAME);
+
+      // The create lands on the gateway's connection instructions — Connect is
+      // a gateway's own default section, so the endpoint someone needs in order
+      // to connect is the first thing on screen. `createViaWizard` has already
+      // asserted the URL; this asserts the section actually rendered.
+      //
+      // It used to click through a "set up a client step by step" footer link to
+      // /connection. That footer is gone: the page it pointed at is the one the
+      // reader is already on the equivalent of, and the link offered a Connect
+      // page to someone standing on one. /connection keeps its own coverage in
+      // skill-share.spec.ts.
+      await expect(page.getByRole("heading", { name: "Endpoint" })).toBeVisible(
+        {
+          timeout: 15_000,
+        },
+      );
+    } finally {
+      if (gatewayId) await deleteAgent(request, gatewayId);
     }
-    await expect(page).toHaveURL(agentDetailUrl, { timeout: 3_000 });
-  }).toPass({ timeout: 20_000 });
-
-  // Delete created agent from the table
-  await goToPage(page, "/agents");
-  await waitForAgentsTable(page);
-  await waitForElementWithReload(page, agentLocator, {
-    timeout: 30_000,
-    intervals: [2000, 3000, 5000],
-    checkEnabled: false,
-  });
-  await clickAgentRowMenuItem(page, {
-    agentName: AGENT_NAME,
-    itemTestId: `${E2eTestId.DeleteAgentButton}-${AGENT_NAME}`,
-  });
-  await clickButton({ page, options: { name: "Delete Agent" } });
-
-  // Wait for deletion to complete
-  await expect(agentLocator).not.toBeVisible({ timeout: 10000 });
-});
-
-test("can create an MCP gateway and land on its connection instructions", {
-  tag: ["@firefox", "@webkit"],
-}, async ({ page, request, deleteAgent, makeRandomString, goToPage }) => {
-  test.setTimeout(120_000);
-
-  const GATEWAY_NAME = makeRandomString(10, "Test MCP Gateway");
-  await goToPage(page, "/mcp/gateways");
-
-  await page.waitForLoadState("domcontentloaded");
-
-  let gatewayId: string | undefined;
-  try {
-    gatewayId = await createViaWizard(page, "/mcp/gateways", GATEWAY_NAME);
-
-    // The create lands on the gateway's connection instructions — Connect is
-    // a gateway's own default section, so the endpoint someone needs in order
-    // to connect is the first thing on screen. `createViaWizard` has already
-    // asserted the URL; this asserts the section actually rendered.
-    //
-    // It used to click through a "set up a client step by step" footer link to
-    // /connection. That footer is gone: the page it pointed at is the one the
-    // reader is already on the equivalent of, and the link offered a Connect
-    // page to someone standing on one. /connection keeps its own coverage in
-    // skill-share.spec.ts.
-    await expect(page.getByRole("heading", { name: "Endpoint" })).toBeVisible({
-      timeout: 15_000,
-    });
-  } finally {
-    if (gatewayId) await deleteAgent(request, gatewayId);
-  }
-});
+  },
+);
 
 test("pins MCP gateways as tiles, reloads, and filters", async ({
   page,

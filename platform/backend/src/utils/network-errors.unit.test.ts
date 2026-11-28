@@ -106,20 +106,19 @@ describe("collectErrorCodes", () => {
 });
 
 describe("isFetchConnectivityError", () => {
-  test.each([
-    "ECONNREFUSED",
-    "ETIMEDOUT",
-    "UND_ERR_CONNECT_TIMEOUT",
-  ])("recognizes a native fetch failure caused by %s", (code) => {
-    const cause = Object.assign(new Error("network failure"), { code });
-    expect(
-      isFetchConnectivityError(new TypeError("fetch failed", { cause })),
-    ).toBe(true);
-    expect(isFetchConnectivityError(cause)).toBe(false);
-    expect(isFetchConnectivityError(new Error("Failed query", { cause }))).toBe(
-      false,
-    );
-  });
+  test.each(["ECONNREFUSED", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT"])(
+    "recognizes a native fetch failure caused by %s",
+    (code) => {
+      const cause = Object.assign(new Error("network failure"), { code });
+      expect(
+        isFetchConnectivityError(new TypeError("fetch failed", { cause })),
+      ).toBe(true);
+      expect(isFetchConnectivityError(cause)).toBe(false);
+      expect(
+        isFetchConnectivityError(new Error("Failed query", { cause })),
+      ).toBe(false);
+    },
+  );
 
   test("does not hide invalid URLs or unexplained fetch failures", () => {
     const cause = Object.assign(new TypeError("Invalid URL"), {
@@ -142,14 +141,17 @@ describe("getConnectionFailureTarget", () => {
       "Connect Timeout Error (attempted addresses: 2001:db8::1:443, 203.0.113.10:443, timeout: 10000ms)",
       { host: "2001:db8::1", port: 443 },
     ],
-  ])("reads the endpoint from undici's connect timeout: %s", (message, target) => {
-    const error = new TypeError("fetch failed", {
-      cause: Object.assign(new Error(message), {
-        code: "UND_ERR_CONNECT_TIMEOUT",
-      }),
-    });
-    expect(getConnectionFailureTarget(error)).toEqual(target);
-  });
+  ])(
+    "reads the endpoint from undici's connect timeout: %s",
+    (message, target) => {
+      const error = new TypeError("fetch failed", {
+        cause: Object.assign(new Error(message), {
+          code: "UND_ERR_CONNECT_TIMEOUT",
+        }),
+      });
+      expect(getConnectionFailureTarget(error)).toEqual(target);
+    },
+  );
 
   test("reads the origin of a failed outbound request that names no endpoint", async () => {
     outboundRequestTargets.install();

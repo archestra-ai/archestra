@@ -166,7 +166,7 @@ The backend tests install the NAPI addons CI published for the checkout's `arche
 
 ## Architecture
 
-**Tech Stack**: pnpm monorepo, Fastify backend (port 9000), metrics server (port 9050), Next.js frontend (port 3000), PostgreSQL + Drizzle ORM, Biome linting, Tilt orchestration, Kubernetes for MCP server runtime
+**Tech Stack**: pnpm monorepo, Fastify backend (port 9000), metrics server (port 9050), Next.js frontend (port 3000), PostgreSQL + Drizzle ORM, oxlint linting and oxfmt formatting, Tilt orchestration, Kubernetes for MCP server runtime
 
 **Single-Tenant Organization Model**: Archestra currently provisions exactly one organization per deployment. Better Auth's organization plugin supplies the organization-scoped data model and RBAC primitives, but the product does not support creating or operating multiple organizations in one deployment today. Preserve organization scoping in code for consistency and possible future multi-organization support; do not design current runtime topology or user flows around multiple organizations unless that support is explicitly introduced.
 
@@ -464,7 +464,7 @@ pnpm rebuild <package-name>  # Enable scripts for specific package
 **Testing**:
 
 - **Backend**: Vitest with PGLite for in-memory PostgreSQL testing - never mock database interfaces, use real database operations via models for comprehensive integration testing. Read `archestra-dev-testing/references/backend-tests.md` for mocking/stub/isolation rules — files without `vi.mock` run in a faster shared-worker vitest project, so prefer boundary mocks over module mocks
-- **Database-free test imports**: `*.unit.test.ts` files must keep their runtime import graph free of database, config, model, server, and fixture modules. Import Vitest APIs from `vitest` and shared values/types from focused `@archestra/shared/*` exports, not the shared root barrel. `pnpm --dir backend check:test-imports` and Biome enforce these boundaries; inspect imports of the code under test before moving a file to the database-free project.
+- **Database-free test imports**: `*.unit.test.ts` files must keep their runtime import graph free of database, config, model, server, and fixture modules. Import Vitest APIs from `vitest` and shared values/types from focused `@archestra/shared/*` exports, not the shared root barrel. `pnpm --dir backend check:test-imports` and oxlint enforce these boundaries; inspect imports of the code under test before moving a file to the database-free project.
 - **Test What Matters**: Prefer behavior-focused tests over implementation-detail tests. Do not add tests that only assert class names, prop plumbing, or incidental markup unless that detail is itself the contract.
 - **E2E Tests**: Load the `archestra-dev-e2e` skill for Playwright tests, fixtures, WireMock setup, local/CI behavior, and locator guidance.
 - **Backend Test Fixtures**: Import from `@/test` to access Vitest context with fixture functions. Available fixtures: `makeUser`, `makeAdmin`, `makeOrganization`, `makeTeam`, `makeAgent`, `makeTool`, `makeAgentTool`, `makeCustomRole`, `makeMember`, `makeMcpServer`, `makeInternalMcpCatalog`, `makeInvitation`, `seedAndAssignArchestraTools`

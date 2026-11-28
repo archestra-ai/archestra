@@ -53,45 +53,44 @@ describe("AppaPluginArchestra namespace controls", () => {
     }
   });
 
-  test.each([
-    "unknown_native_command",
-    "workflow",
-    "scheduler_create",
-  ])("Grok refuses %s before evaluation or release, including mixed batches", async (name) => {
-    const plugin = new AppaPluginArchestra([new AppaGrokAdapter()]);
-    const context = namespaceContext();
-    context.headers = {
-      "x-archestra-agent-id": "grok-build",
-      "x-grok-session-id": "synthetic-session",
-    };
-    const evaluate = vi.spyOn(appaService, "evaluateToolCalls");
-    try {
-      await plugin.onSessionInit(context);
-      const outcome = await plugin.onToolCalls({
-        ...context,
-        toolCalls: [
-          {
-            id: "safe",
-            name: "read_file",
-            arguments: '{"target_file":"README.md"}',
+  test.each(["unknown_native_command", "workflow", "scheduler_create"])(
+    "Grok refuses %s before evaluation or release, including mixed batches",
+    async (name) => {
+      const plugin = new AppaPluginArchestra([new AppaGrokAdapter()]);
+      const context = namespaceContext();
+      context.headers = {
+        "x-archestra-agent-id": "grok-build",
+        "x-grok-session-id": "synthetic-session",
+      };
+      const evaluate = vi.spyOn(appaService, "evaluateToolCalls");
+      try {
+        await plugin.onSessionInit(context);
+        const outcome = await plugin.onToolCalls({
+          ...context,
+          toolCalls: [
+            {
+              id: "safe",
+              name: "read_file",
+              arguments: '{"target_file":"README.md"}',
+            },
+            { id: "unsupported", name, arguments: "{}" },
+          ],
+        });
+        expect(outcome).toMatchObject({
+          decision: "refuse",
+          refusal: {
+            reason: "openappa_unsupported_native_tool",
+            blockedToolName: name,
+            blockedToolId: "unsupported",
           },
-          { id: "unsupported", name, arguments: "{}" },
-        ],
-      });
-      expect(outcome).toMatchObject({
-        decision: "refuse",
-        refusal: {
-          reason: "openappa_unsupported_native_tool",
-          blockedToolName: name,
-          blockedToolId: "unsupported",
-        },
-      });
-      expect(evaluate).not.toHaveBeenCalled();
-    } finally {
-      evaluate.mockRestore();
-      await plugin.onCleanup(context);
-    }
-  });
+        });
+        expect(evaluate).not.toHaveBeenCalled();
+      } finally {
+        evaluate.mockRestore();
+        await plugin.onCleanup(context);
+      }
+    },
+  );
 
   test("Grok sends direct native tools to policy and does not treat a deferred MCP dispatcher as a platform control", async () => {
     const plugin = new AppaPluginArchestra([new AppaGrokAdapter()]);
@@ -516,89 +515,91 @@ describe("AppaPluginArchestra namespace controls", () => {
     expect(calls).toEqual([foreign]);
   });
 
-  test.each([
-    true,
-    false,
-  ])("keeps native question answers separate from foreign namespaces (proxy-only=%s)", async (proxyOnly) => {
-    const priorSecret = config.openappa.offerSigningSecret;
-    config.openappa.offerSigningSecret = "";
-    const plugin = new AppaPluginArchestra([new AppaCodexAdapter()]);
-    const context = {
-      ...namespaceContext(),
-      headers: { originator: "codex_exec" },
-    };
-    const trusted = context.resources.get(
-      APPA_PLUGIN_TRUSTED_CONTEXT,
-    ) as Record<string, unknown>;
-    const request = trusted.request as Record<string, unknown>;
-    if (proxyOnly) delete request.tools;
-    request.declaredTools = [
-      { name: "request_user_input" },
-      { name: "request_user_input", namespace: "mcp__other" },
-    ];
-    const question = {
-      id: "call_question",
-      name: "request_user_input",
-      arguments: "{}",
-    };
-    // An MCP tool with the same name: the runtime rules on this call, so its
-    // result must not skip the result check.
-    const lookalike = {
-      id: "call_lookalike",
-      name: "request_user_input",
-      namespace: "mcp__other",
-      arguments: "{}",
-    };
-    const evaluate = vi
-      .spyOn(appaService, "evaluateToolCalls")
-      .mockResolvedValue([{ kind: "allow" }, { kind: "allow" }]);
-    const process = vi
-      .spyOn(appaService, "processProxyResults")
-      .mockResolvedValue({
-        toolResultUpdates: {},
-      });
-
-    try {
-      await plugin.onSessionInit(context);
-      const prepared = await plugin.onPrepareToolCalls({
-        ...context,
-        toolCalls: [question, lookalike],
-      });
-
-      expect(prepared).toBeUndefined();
-      await plugin.onToolCalls({
-        ...context,
-        toolCalls: [question, lookalike],
-      });
-      const isQuestionCall = evaluate.mock.calls[0]?.[2]?.isUserQuestion;
-      expect(isQuestionCall?.(question.name)).toBe(true);
-      expect(isQuestionCall?.(lookalike.name, lookalike.namespace)).toBe(false);
-
-      const nativeAnswer = {
-        ...question,
-        arguments: {},
-        content: "human choice",
-        isError: false,
+  test.each([true, false])(
+    "keeps native question answers separate from foreign namespaces (proxy-only=%s)",
+    async (proxyOnly) => {
+      const priorSecret = config.openappa.offerSigningSecret;
+      config.openappa.offerSigningSecret = "";
+      const plugin = new AppaPluginArchestra([new AppaCodexAdapter()]);
+      const context = {
+        ...namespaceContext(),
+        headers: { originator: "codex_exec" },
       };
-      const foreignAnswer = {
-        ...lookalike,
-        arguments: {},
-        content: "untrusted reply",
-        isError: false,
+      const trusted = context.resources.get(
+        APPA_PLUGIN_TRUSTED_CONTEXT,
+      ) as Record<string, unknown>;
+      const request = trusted.request as Record<string, unknown>;
+      if (proxyOnly) delete request.tools;
+      request.declaredTools = [
+        { name: "request_user_input" },
+        { name: "request_user_input", namespace: "mcp__other" },
+      ];
+      const question = {
+        id: "call_question",
+        name: "request_user_input",
+        arguments: "{}",
       };
-      await plugin.onToolResults({
-        ...context,
-        toolResults: [nativeAnswer, foreignAnswer],
-      });
-      const isQuestionResult = process.mock.calls[0]?.[0]?.isUserQuestion;
-      expect(isQuestionResult?.(nativeAnswer)).toBe(true);
-      expect(isQuestionResult?.(foreignAnswer)).toBe(false);
-    } finally {
-      evaluate.mockRestore();
-      process.mockRestore();
-      config.openappa.offerSigningSecret = priorSecret;
-    }
-  });
+      // An MCP tool with the same name: the runtime rules on this call, so its
+      // result must not skip the result check.
+      const lookalike = {
+        id: "call_lookalike",
+        name: "request_user_input",
+        namespace: "mcp__other",
+        arguments: "{}",
+      };
+      const evaluate = vi
+        .spyOn(appaService, "evaluateToolCalls")
+        .mockResolvedValue([{ kind: "allow" }, { kind: "allow" }]);
+      const process = vi
+        .spyOn(appaService, "processProxyResults")
+        .mockResolvedValue({
+          toolResultUpdates: {},
+        });
+
+      try {
+        await plugin.onSessionInit(context);
+        const prepared = await plugin.onPrepareToolCalls({
+          ...context,
+          toolCalls: [question, lookalike],
+        });
+
+        expect(prepared).toBeUndefined();
+        await plugin.onToolCalls({
+          ...context,
+          toolCalls: [question, lookalike],
+        });
+        const isQuestionCall = evaluate.mock.calls[0]?.[2]?.isUserQuestion;
+        expect(isQuestionCall?.(question.name)).toBe(true);
+        expect(isQuestionCall?.(lookalike.name, lookalike.namespace)).toBe(
+          false,
+        );
+
+        const nativeAnswer = {
+          ...question,
+          arguments: {},
+          content: "human choice",
+          isError: false,
+        };
+        const foreignAnswer = {
+          ...lookalike,
+          arguments: {},
+          content: "untrusted reply",
+          isError: false,
+        };
+        await plugin.onToolResults({
+          ...context,
+          toolResults: [nativeAnswer, foreignAnswer],
+        });
+        const isQuestionResult = process.mock.calls[0]?.[0]?.isUserQuestion;
+        expect(isQuestionResult?.(nativeAnswer)).toBe(true);
+        expect(isQuestionResult?.(foreignAnswer)).toBe(false);
+      } finally {
+        evaluate.mockRestore();
+        process.mockRestore();
+        config.openappa.offerSigningSecret = priorSecret;
+      }
+    },
+  );
 });
 
 function namespaceContext(): LlmProxyRequestContext {

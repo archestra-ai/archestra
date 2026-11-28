@@ -1,6 +1,6 @@
 import { DEFAULT_INTERNAL_API_BASE_URL } from "../../../consts";
-import { createQuerySerializer } from "./client/utils.gen";
 import type { CreateClientConfig } from "./client.gen";
+import { createQuerySerializer } from "./client/utils.gen";
 
 /**
  * Custom query serializer that uses comma-separated arrays instead of repeated params.

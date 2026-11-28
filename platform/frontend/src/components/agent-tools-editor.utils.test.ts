@@ -795,33 +795,36 @@ describe("buildBulkToolUpdate", () => {
     ["an app", { serverType: "app" }, "cat-app"],
     ["the Playwright catalog", {}, PLAYWRIGHT_MCP_CATALOG_ID],
     ["an explicit dynamic selection", {}, "cat-dyn"],
-  ])("binds %s dynamically and clears any pinned server", (_label, item, id) => {
-    const result = buildBulkToolUpdate({
-      targetAgentId: AGENT,
-      pendingChanges: [
-        // A stale pin is carried in for the first two: a late-bound mode must
-        // clear it rather than carry it over.
-        pending(
-          id,
-          ["t1"],
-          id === "cat-dyn" ? DYNAMIC_CREDENTIAL_VALUE : "srv-stale",
-          item,
-        ),
-      ],
-      assignedToolsByCatalog: new Map(),
-      isNewAgent: false,
-    });
+  ])(
+    "binds %s dynamically and clears any pinned server",
+    (_label, item, id) => {
+      const result = buildBulkToolUpdate({
+        targetAgentId: AGENT,
+        pendingChanges: [
+          // A stale pin is carried in for the first two: a late-bound mode must
+          // clear it rather than carry it over.
+          pending(
+            id,
+            ["t1"],
+            id === "cat-dyn" ? DYNAMIC_CREDENTIAL_VALUE : "srv-stale",
+            item,
+          ),
+        ],
+        assignedToolsByCatalog: new Map(),
+        isNewAgent: false,
+      });
 
-    expect(result.assignments).toEqual([
-      {
-        agentId: AGENT,
-        toolId: "t1",
-        mcpServerId: null,
-        resolveAtCallTime: true,
-        credentialResolutionMode: "dynamic",
-      },
-    ]);
-  });
+      expect(result.assignments).toEqual([
+        {
+          agentId: AGENT,
+          toolId: "t1",
+          mcpServerId: null,
+          resolveAtCallTime: true,
+          credentialResolutionMode: "dynamic",
+        },
+      ]);
+    },
+  );
 
   it("uses the enterprise-managed mode only when the binding is dynamic", () => {
     const enterprise = { enterpriseManagedConfig: { some: "config" } };

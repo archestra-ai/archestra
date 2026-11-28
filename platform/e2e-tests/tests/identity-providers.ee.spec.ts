@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noConsole: we use console.log for logging in this file
+// oxlint-disable no-console -- we use console.log for logging in this file
 import {
   ADMIN_EMAIL,
   ADMIN_PASSWORD,

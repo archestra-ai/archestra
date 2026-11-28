@@ -3,11 +3,11 @@
 import { AlertTriangle, Clock3, MessageCircleQuestion } from "lucide-react";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { NO_MODEL_ACTIVITY_WARNING_MS } from "@/lib/agent-run-activity";
-import type { AgentRun } from "@/lib/agent-runtime.query";
 import {
   formatRuntimeDuration as formatDuration,
   useRuntimeClock as useCurrentTime,
 } from "@/lib/agent-runtime-time";
+import type { AgentRun } from "@/lib/agent-runtime.query";
 import { cn } from "@/lib/utils/tailwind";
 
 export function AgentRunLiveness({

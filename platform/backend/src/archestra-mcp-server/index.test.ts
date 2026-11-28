@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test...
+// oxlint-disable typescript/no-explicit-any -- test...
 import {
   ARCHESTRA_MCP_SERVER_NAME,
   ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME,
@@ -368,21 +368,21 @@ describe("preflightArchestraToolCall", () => {
       args: { todos: [todo], extra: true },
       runs: false,
     },
-  ])("reaches the executor's verdict and error for $name", async ({
-    args,
-    runs,
-  }) => {
-    const refused = await preflightArchestraToolCall({
-      toolName: todoWrite,
-      args,
-      context: mockContext,
-    });
-    const executed = await executeArchestraTool(todoWrite, args, mockContext);
+  ])(
+    "reaches the executor's verdict and error for $name",
+    async ({ args, runs }) => {
+      const refused = await preflightArchestraToolCall({
+        toolName: todoWrite,
+        args,
+        context: mockContext,
+      });
+      const executed = await executeArchestraTool(todoWrite, args, mockContext);
 
-    expect(refused === null).toBe(runs);
-    expect(Boolean(executed.isError)).toBe(!runs);
-    if (refused) expect(refused).toEqual(executed);
-  });
+      expect(refused === null).toBe(runs);
+      expect(Boolean(executed.isError)).toBe(!runs);
+      if (refused) expect(refused).toEqual(executed);
+    },
+  );
 
   test("refuses with the executor's permission error, before any argument check", async ({
     makeMember,

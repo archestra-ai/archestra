@@ -383,19 +383,20 @@ describe("request compatibility", () => {
         ],
       },
     },
-  ] as const)("filters known input incompatibility on $wire", async ({
-    wire,
-    body,
-    modality,
-  }) => {
-    const model = await ModelModel.findByProviderAndModelId(
-      "openai",
-      "large-vision",
-    );
-    if (!model) throw new Error("Missing model");
-    await ModelModel.update(model.id, { inputModalities: ["text", modality] });
-    expect(await compatible(body, wire)).toEqual(members.slice(1));
-  });
+  ] as const)(
+    "filters known input incompatibility on $wire",
+    async ({ wire, body, modality }) => {
+      const model = await ModelModel.findByProviderAndModelId(
+        "openai",
+        "large-vision",
+      );
+      if (!model) throw new Error("Missing model");
+      await ModelModel.update(model.id, {
+        inputModalities: ["text", modality],
+      });
+      expect(await compatible(body, wire)).toEqual(members.slice(1));
+    },
+  );
   test.each([
     {
       wire: "openai-chat",
@@ -487,12 +488,12 @@ describe("request compatibility", () => {
         ],
       },
     },
-  ] as const)("counts system and tool context on $wire", async ({
-    wire,
-    body,
-  }) => {
-    expect(await compatible(body, wire)).toEqual(members.slice(1));
-  });
+  ] as const)(
+    "counts system and tool context on $wire",
+    async ({ wire, body }) => {
+      expect(await compatible(body, wire)).toEqual(members.slice(1));
+    },
+  );
   test("reserves requested output and respects custom context override", async () => {
     const body = {
       messages: [{ role: "user", content: "hi" }],

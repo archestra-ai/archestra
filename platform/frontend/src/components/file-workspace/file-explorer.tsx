@@ -89,14 +89,12 @@ export function FileExplorer<F extends WorkspaceFile>({
     () =>
       sections.map((section) =>
         section.flat
-          ? section.files.map(
-              (file): FileTreeNode<F> => ({
-                type: "file",
-                name: file.path,
-                path: file.path,
-                file,
-              }),
-            )
+          ? section.files.map((file): FileTreeNode<F> => ({
+              type: "file",
+              name: file.path,
+              path: file.path,
+              file,
+            }))
           : buildFileTree(section.files),
       ),
     [sections],

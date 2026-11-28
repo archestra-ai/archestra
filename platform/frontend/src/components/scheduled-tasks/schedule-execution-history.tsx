@@ -231,7 +231,7 @@ export function ScheduleExecutionHistory({
           ref={scrollRegion}
           aria-label={`Execution history, newest first, ${timezone}`}
           aria-busy={isLoading || loadingMore}
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: The bounded scroll region supports keyboard scrolling.
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The bounded scroll region supports keyboard scrolling.
           tabIndex={0}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
           onScroll={(event) => {

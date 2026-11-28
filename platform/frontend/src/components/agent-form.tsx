@@ -229,12 +229,6 @@ import {
   useSyncAgentA2aDelegations,
 } from "@/lib/a2a-remote-agents.query";
 import {
-  useCreateProfile,
-  useDeleteProfile,
-  useProfile,
-  useUpdateProfile,
-} from "@/lib/agent.query";
-import {
   useAgentIdentityBindings,
   useReplaceAgentIdentityBindings,
 } from "@/lib/agent-identity-bindings.query";
@@ -243,8 +237,8 @@ import {
   useUpdateAgentKnowledgeSourceExclusions,
 } from "@/lib/agent-knowledge-source-exclusions.query";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
-import { useAgentRuntimePreflight } from "@/lib/agent-runtime.query";
 import { useAgentRuntimePermissions } from "@/lib/agent-runtime-templates.query";
+import { useAgentRuntimePreflight } from "@/lib/agent-runtime.query";
 import {
   useAgentSkillExclusions,
   useAgentSkills,
@@ -260,6 +254,12 @@ import {
   useAgentDelegations,
   useSyncAgentDelegations,
 } from "@/lib/agent-tools.query";
+import {
+  useCreateProfile,
+  useDeleteProfile,
+  useProfile,
+  useUpdateProfile,
+} from "@/lib/agent.query";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useIdentityProviders } from "@/lib/auth/identity-provider-read.query";
 import { useChatProfileMcpTools } from "@/lib/chat/chat.query";
@@ -2843,7 +2843,6 @@ export function AgentForm({
   const accountCardsOf = runtime
     ? `${runtime.command?.[0] ?? ""}:${runtime.inferenceProtocol}`
     : null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the runtime that shows the cards changes
   useEffect(() => {
     setAccountWaysCleared(false);
   }, [accountCardsOf]);
@@ -4164,13 +4163,13 @@ export function AgentForm({
     newAgentChoosesAccount && !accountLockNamed && choosesAmongAccounts
       ? runtimeStartKind
       : null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: applied once per new agent, when its runtime says so
   useEffect(() => {
     if (startsOnRuntimeKind) {
       setAccountLock(
         startsOnRuntimeKind === "both" ? null : startsOnRuntimeKind,
       );
     }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- applied once per new agent, when its runtime says so
   }, [startsOnRuntimeKind]);
   // What the company card's two fields show. A connection the runtime fixes
   // shows by the name the rule gives: the reader may not be able to read the
@@ -4367,7 +4366,7 @@ export function AgentForm({
             <Tooltip>
               <TooltipTrigger asChild>
                 <div
-                  // biome-ignore lint/a11y/noNoninteractiveTabindex: the selector inside is disabled, so this wrapper takes focus to open the tooltip with the full default name
+                  // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the selector inside is disabled, so this wrapper takes focus to open the tooltip with the full default name
                   tabIndex={0}
                   className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -5678,7 +5677,7 @@ export function AgentForm({
                         <div className="border-t p-3 space-y-4">
                           {suggestedPrompts.map((sp, index) => (
                             <div
-                              // biome-ignore lint/suspicious/noArrayIndexKey: items have no stable ID
+                              // oxlint-disable-next-line react/no-array-index-key -- items have no stable ID
                               key={`sp-${index}`}
                               className="space-y-2 rounded-md border p-3 relative"
                             >

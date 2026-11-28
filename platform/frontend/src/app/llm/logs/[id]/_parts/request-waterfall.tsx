@@ -1483,7 +1483,6 @@ function useAxisLabelsClear(
   ticks: Timeline["ticks"],
   breaks: Timeline["breaks"],
 ) {
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the labels and pills are read from the DOM, so a change to them must re-measure too.
   useLayoutEffect(() => {
     const axis = axisRef.current;
     if (!axis) return;

@@ -115,7 +115,7 @@ if (
 
 const originalConsoleError = console.error;
 const originalConsoleWarn = console.warn;
-// biome-ignore lint/suspicious/noConsole: test setup intentionally intercepts console output.
+// oxlint-disable-next-line no-console -- test setup intentionally intercepts console output.
 const originalConsoleLog = console.log;
 
 function shouldSuppressTestConsole(message: string) {
@@ -284,7 +284,7 @@ function restoreWindowBaseline(baseline: WindowBaseline): void {
   for (const cookie of document.cookie.split(";")) {
     const name = cookie.split("=")[0]?.trim();
     if (name)
-      // biome-ignore lint/suspicious/noDocumentCookie: expiring jsdom's cookies is the reset
+      // oxlint-disable-next-line unicorn/no-document-cookie -- expiring jsdom's cookies is the reset
       document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
   }
   if (window.location.href !== baseline.href) {

@@ -378,7 +378,6 @@ function GenericProxyInstructions({
 
   // A freshly provisioned key is scoped to the current provider; drop it when
   // the provider or auth mode changes so a stale key is never shown.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps are the reset triggers, not values read
   useEffect(() => {
     setVirtualKey(null);
   }, [selectedProvider, authMethod]);
@@ -552,7 +551,6 @@ function ModelRouterInstructions() {
 
   // A provisioned key is scoped to the mapped provider; drop it when the
   // mapping or auth mode changes so a stale key is never shown.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps are the reset triggers, not values read
   useEffect(() => {
     setVirtualKey(null);
   }, [mappedProvider, authMethod]);

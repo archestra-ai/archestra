@@ -253,16 +253,14 @@ function PoolSection({
     ...(complete ? members : [])
       .filter((m) => m.enabled && !tried.has(m.providerApiKeyId))
       .sort((a, b) => a.priority - b.priority || b.weight - a.weight)
-      .map(
-        (m): Rung => ({
-          key: m.id,
-          keyName: m.providerApiKeyName,
-          meta: `priority ${m.priority} · weight ${m.weight}`,
-          state: "not_tried",
-          outcome: "not needed",
-          current: false,
-        }),
-      ),
+      .map((m): Rung => ({
+        key: m.id,
+        keyName: m.providerApiKeyName,
+        meta: `priority ${m.priority} · weight ${m.weight}`,
+        state: "not_tried",
+        outcome: "not needed",
+        current: false,
+      })),
   ];
 
   return (

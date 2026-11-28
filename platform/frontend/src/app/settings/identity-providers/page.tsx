@@ -7,7 +7,7 @@ import { SmallTeamTierBanner } from "@/components/small-team-tier-banner";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
 
 const IdentityProvidersSettingsContent = dynamic(() =>
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
+  // oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
   import("./_parts/identity-providers-page.ee").then((m) => ({
     default: m.IdentityProvidersSettingsContent,
   })),

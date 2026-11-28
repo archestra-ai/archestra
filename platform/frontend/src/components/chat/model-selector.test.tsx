@@ -11,9 +11,9 @@ global.ResizeObserver = class ResizeObserver {
 } as typeof ResizeObserver;
 
 const { useLlmModelsByProviderMock } = vi.hoisted(() => ({
-  useLlmModelsByProviderMock: vi.fn(
-    (): Record<string, unknown> => ({ modelsByProvider: {} }),
-  ),
+  useLlmModelsByProviderMock: vi.fn((): Record<string, unknown> => ({
+    modelsByProvider: {},
+  })),
 }));
 
 vi.mock("@/lib/llm-models.query", () => ({
@@ -213,17 +213,17 @@ describe("clear control", () => {
   // The trigger is itself a <button>. A clear control nested inside it is
   // invalid HTML: React reports it, hydration breaks, and keyboard users
   // cannot reach it separately from the trigger.
-  it.each([
-    "outline",
-    "default",
-  ] as const)("renders the clear control outside the trigger button (%s variant)", (variant) => {
-    setQuery({ modelsByProvider: { openai: [model()] } });
-    renderSelector({ selectedModel: "m1", onClear: vi.fn(), variant });
+  it.each(["outline", "default"] as const)(
+    "renders the clear control outside the trigger button (%s variant)",
+    (variant) => {
+      setQuery({ modelsByProvider: { openai: [model()] } });
+      renderSelector({ selectedModel: "m1", onClear: vi.fn(), variant });
 
-    const clear = screen.getByRole("button", { name: /clear model/i });
-    expect(clear.parentElement?.closest("button")).toBeNull();
-    expect(document.querySelector("button button")).toBeNull();
-  });
+      const clear = screen.getByRole("button", { name: /clear model/i });
+      expect(clear.parentElement?.closest("button")).toBeNull();
+      expect(document.querySelector("button button")).toBeNull();
+    },
+  );
 
   it("clears without opening the model dialog", () => {
     const onClear = vi.fn();

@@ -15,7 +15,7 @@ interface HeadersReadOnlyTableProps<TFieldValues extends FieldValues> {
     UseFormReturn<TFieldValues>,
     "formState" | "getFieldState" | "watch"
   >;
-  // biome-ignore lint/suspicious/noExplicitAny: field arrays require generic any
+  // oxlint-disable-next-line typescript/no-explicit-any -- field arrays require generic any
   fields: FieldArrayWithId<TFieldValues, any, "id">[];
   fieldNamePrefix: string;
   onEdit: (index: number) => void;
@@ -84,9 +84,9 @@ export function HeadersReadOnlyTable<TFieldValues extends FieldValues>({
         ) as string | undefined;
 
         return (
-          // biome-ignore lint/a11y/useSemanticElements: row contains nested delete <button>, so wrapping in <button> is invalid HTML
           <div
             key={field.id}
+            // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- row contains nested delete <button>, so wrapping in <button> is invalid HTML
             role="button"
             tabIndex={0}
             onClick={() => onEdit(index)}

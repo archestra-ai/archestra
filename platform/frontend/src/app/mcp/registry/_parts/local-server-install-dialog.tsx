@@ -855,7 +855,6 @@ function AutoResizeTextarea({
     }
   }, []);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Re-adjust height when value changes
   useEffect(() => {
     adjustHeight();
   }, [value, adjustHeight]);

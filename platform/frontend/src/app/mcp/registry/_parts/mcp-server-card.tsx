@@ -64,11 +64,11 @@ import { useEnvironments } from "@/lib/environment.query";
 import { DESKTOP_MCP_COPY } from "@/lib/mcp/desktop-mcp";
 import { useReinstallInternalMcpCatalogItem } from "@/lib/mcp/internal-mcp-catalog.query";
 import type { McpRegistryRow } from "@/lib/mcp/mcp-registry.query";
-import type { McpDeploymentFeedState } from "@/lib/mcp/mcp-server.query";
 import {
   canReinstallInstall,
   type McpServerIssue,
 } from "@/lib/mcp/mcp-server-issues";
+import type { McpDeploymentFeedState } from "@/lib/mcp/mcp-server.query";
 import { useAssignableTeams } from "@/lib/teams/team.query";
 import { isCardShowingInstallInProgress } from "./card-install-state";
 import { useCanModifyCatalogItem } from "./catalog-edit-access";
@@ -622,10 +622,10 @@ export function McpServerCard({
   const hasOperationalDetails = toolsCount > 0 || hasTrailingCluster;
   const hasCardMetadata = Boolean(
     environmentLabel ||
-      statusIssue ||
-      item.providesUi ||
-      item.providesSkills ||
-      showApprovalPanel,
+    statusIssue ||
+    item.providesUi ||
+    item.providesSkills ||
+    showApprovalPanel,
   );
 
   const hasCompactInfoContent = hasCardMetadata || hasOperationalDetails;

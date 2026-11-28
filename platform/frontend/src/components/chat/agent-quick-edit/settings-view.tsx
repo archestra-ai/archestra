@@ -49,7 +49,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useSwitchAgentAccess, useUpdateProfile } from "@/lib/agent.query";
 import { useAgentKnowledgeSourceExclusions } from "@/lib/agent-knowledge-source-exclusions.query";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useAgentSubagentExclusions } from "@/lib/agent-subagent-exclusions.query";
@@ -60,6 +59,7 @@ import {
   useRemoveAgentDelegation,
   useUpdateAgentServerTools,
 } from "@/lib/agent-tools.query";
+import { useSwitchAgentAccess, useUpdateProfile } from "@/lib/agent.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useArchestraMcpIdentity } from "@/lib/mcp/archestra-mcp-server";
@@ -350,7 +350,6 @@ function SettingsHeader({ agent }: { agent: Agent }) {
   const [draftName, setDraftName] = useState(agent.name);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: agent.id resets the draft when switching agents
   useEffect(() => {
     setDraftName(agent.name);
     setIsRenaming(false);

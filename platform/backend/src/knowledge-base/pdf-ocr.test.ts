@@ -273,27 +273,30 @@ test.for([
   "gemini:generateContent",
   "bedrock:converse",
   "openai:chatCompletions",
-] as const)("builds a %s response the stored-interaction read schema accepts", (type) => {
-  const interaction = buildOcrInteraction({
-    res: {
-      text: "Transcribed text",
-      usage: { inputTokens: 5, outputTokens: 7 },
-    },
-    type,
-    pageNumber: 3,
-    name: "scan.pdf",
-    byteLength: 1234,
-    model: "vision-model",
-  });
-  // normalizeInteractionResponse returns the body unchanged iff it conforms
-  // to the type's provider schema; a mismatch becomes the malformed sentinel.
-  expect(normalizeInteractionResponse(type, interaction.response)).toEqual(
-    interaction.response,
-  );
-  expect(JSON.stringify(interaction.response)).toContain("Transcribed text");
-  expect(interaction.inputTokens).toBe(5);
-  expect(interaction.outputTokens).toBe(7);
-});
+] as const)(
+  "builds a %s response the stored-interaction read schema accepts",
+  (type) => {
+    const interaction = buildOcrInteraction({
+      res: {
+        text: "Transcribed text",
+        usage: { inputTokens: 5, outputTokens: 7 },
+      },
+      type,
+      pageNumber: 3,
+      name: "scan.pdf",
+      byteLength: 1234,
+      model: "vision-model",
+    });
+    // normalizeInteractionResponse returns the body unchanged iff it conforms
+    // to the type's provider schema; a mismatch becomes the malformed sentinel.
+    expect(normalizeInteractionResponse(type, interaction.response)).toEqual(
+      interaction.response,
+    );
+    expect(JSON.stringify(interaction.response)).toContain("Transcribed text");
+    expect(interaction.inputTokens).toBe(5);
+    expect(interaction.outputTokens).toBe(7);
+  },
+);
 
 test("an exhausted run budget short-circuits before any subsetting or model work", async () => {
   const { model, calls } = mockModel(() => "unused");

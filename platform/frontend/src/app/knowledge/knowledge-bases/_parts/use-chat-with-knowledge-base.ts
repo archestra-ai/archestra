@@ -4,8 +4,8 @@ import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
-import { useCreateProfile, useUpdateProfile } from "@/lib/agent.query";
 import { fetchInternalAgentOptionByName } from "@/lib/agent-options.query";
+import { useCreateProfile, useUpdateProfile } from "@/lib/agent.query";
 import { useSession } from "@/lib/auth/auth.query";
 import { throwOnApiError } from "@/lib/utils/api";
 

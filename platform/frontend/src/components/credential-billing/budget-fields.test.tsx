@@ -199,7 +199,7 @@ describe("BudgetFields spend cap input", () => {
 });
 
 function legend(label: string) {
-  // biome-ignore lint/style/noNonNullAssertion: the legend item must exist
+  // oxlint-disable-next-line typescript/no-non-null-assertion -- the legend item must exist
   return screen.getByText(label).closest("div")!;
 }
 

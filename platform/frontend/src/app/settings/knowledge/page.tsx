@@ -887,22 +887,18 @@ function KnowledgeSettingsContent() {
   // typed here in the meantime.
   const savedBm25K1 = organization?.kbBm25K1 ?? null;
   const savedBm25B = organization?.kbBm25B ?? null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the saved values are the trigger, not a read
   useEffect(() => {
     setBm25K1Text(null);
     setBm25BText(null);
   }, [savedBm25K1, savedBm25B]);
 
   // Changing a section's key/model invalidates its last connection result.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on config change only
   useEffect(() => {
     setEmbeddingStatus({ status: "untested", error: null });
   }, [embeddingChatApiKeyId, embeddingModel]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on config change only
   useEffect(() => {
     setRerankerStatus({ status: "untested", error: null });
   }, [rerankerChatApiKeyId, rerankerModel]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on config change only
   useEffect(() => {
     setOcrStatus({ status: "untested", error: null });
   }, [ocrChatApiKeyId, ocrModel]);

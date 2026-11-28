@@ -32,7 +32,6 @@ import openaiRoutes from "./openai";
 import openrouterRoutes from "./openrouter";
 import xaiRoutes from "./xai";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper
 const server = useMswServer();
 setupTestCacheManager();
 beforeEach(() => {
@@ -2074,9 +2073,8 @@ poolTest.skipIf(!process.env.ARCHESTRA_LIVE_POOL_TEST_ENV)(
     const { readFileSync, writeFileSync } = await import("node:fs");
     const { parse } = await import("dotenv");
     const { Client } = await import("pg");
-    const { deriveKeyFromSecret, decryptSecretValueWithKey } = await import(
-      "@/utils/crypto"
-    );
+    const { deriveKeyFromSecret, decryptSecretValueWithKey } =
+      await import("@/utils/crypto");
     const env = parse(
       readFileSync(process.env.ARCHESTRA_LIVE_POOL_TEST_ENV as string),
     );

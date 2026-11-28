@@ -157,18 +157,18 @@ function ValidationFileEditor({ path }: { path: string }) {
   const busy = suite.busy || previewMutation.isPending;
   const runnable = Boolean(
     file &&
-      /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*\.appa$/.test(file.path) &&
-      !file.path.split("/").some((part) => part === "." || part === "..") &&
-      suite.canWrite &&
-      !busy &&
-      !sourceChanged &&
-      !suite.collection.error &&
-      !suite.loadError,
+    /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*\.appa$/.test(file.path) &&
+    !file.path.split("/").some((part) => part === "." || part === "..") &&
+    suite.canWrite &&
+    !busy &&
+    !sourceChanged &&
+    !suite.collection.error &&
+    !suite.loadError,
   );
   const validPath = Boolean(
     file &&
-      /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*\.appa$/.test(file.path) &&
-      !file.path.split("/").some((part) => part === "." || part === ".."),
+    /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*\.appa$/.test(file.path) &&
+    !file.path.split("/").some((part) => part === "." || part === ".."),
   );
   const validPaths =
     validPath &&
@@ -179,10 +179,10 @@ function ValidationFileEditor({ path }: { path: string }) {
     file ? [file] : [],
     Boolean(
       file &&
-        validPath &&
-        !sourceChanged &&
-        !suite.collection.error &&
-        !suite.loadError,
+      validPath &&
+      !sourceChanged &&
+      !suite.collection.error &&
+      !suite.loadError,
     ),
   );
   const summary = inspection.summaries?.[0];

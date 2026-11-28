@@ -2087,10 +2087,11 @@ async function moveCatalogSecretsToBag(params: {
   const submittedClientSecret = (
     updateData.oauthConfig as { client_secret?: unknown } | null | undefined
   )?.client_secret;
-  const submittedEnterpriseManagedConfig = updateData.enterpriseManagedConfig as
-    | EnterpriseManagedCredentialConfig
-    | null
-    | undefined;
+  const submittedEnterpriseManagedConfig =
+    updateData.enterpriseManagedConfig as
+      | EnterpriseManagedCredentialConfig
+      | null
+      | undefined;
   const clientRecovery = params.existingClientSecretKeys
     ? {
         requiredKeys: params.existingClientSecretKeys,

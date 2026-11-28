@@ -227,7 +227,10 @@ class ProjectAccessModel {
     if (params.offset) page.offset(params.offset);
     const [rows, [{ total }]] = await Promise.all([
       page,
-      db.select({ total: sql<number>`count(*)::int` }).from(table).where(where),
+      db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(table)
+        .where(where),
     ]);
     return {
       rows: rows.map((row) => ({

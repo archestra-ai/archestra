@@ -15,7 +15,7 @@ import { describeMarketplaceContents } from "./marketplace-copy";
 
 /** Collapse control characters so appName is safe in comments and bare echoes. */
 export function sanitizeAppName(appName: string): string {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
+  // oxlint-disable-next-line no-control-regex -- stripping them is the point
   return appName.replace(/[\x00-\x1f\x7f]+/g, " ").trim() || DEFAULT_APP_NAME;
 }
 

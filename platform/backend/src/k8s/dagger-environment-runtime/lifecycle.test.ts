@@ -44,7 +44,6 @@ type Resource = {
     }>;
   };
 };
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 let resources: Map<string, Resource>;
 let pauseCreate: (() => Promise<void>) | undefined;

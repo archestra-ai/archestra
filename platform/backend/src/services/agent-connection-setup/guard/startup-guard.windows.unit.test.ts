@@ -69,22 +69,25 @@ const CTX: StartupGuardContext = {
 test.each([
   [CLAUDE_CODE_GUARD_CLIENT, "stop"],
   [CODEX_GUARD_CLIENT, "upgrade"],
-])("%s passes utility commands through without running the guard or handoff", (client, command) => {
-  const section = buildWindowsStartupGuardInstallSection(
-    { ...CTX, runtimeHandoffInstructions: "runtime instructions" },
-    client,
-  );
-  expect(section).toContain(`'${command}'`);
-  expect(section).toContain(
-    "if (-not $archUtilityCommand -and (Test-Path $archGuard))",
-  );
-  expect(section).toContain(
-    "if ($archUtilityCommand) { & $archReal.Source @args; return }",
-  );
-  const guard = renderStartupGuardPowerShell(CTX, client);
-  expect(guard).toContain(`'${command}'`);
-  expect(guard).toContain("if ($args.Count -gt 0 -and $args[0] -in @(");
-});
+])(
+  "%s passes utility commands through without running the guard or handoff",
+  (client, command) => {
+    const section = buildWindowsStartupGuardInstallSection(
+      { ...CTX, runtimeHandoffInstructions: "runtime instructions" },
+      client,
+    );
+    expect(section).toContain(`'${command}'`);
+    expect(section).toContain(
+      "if (-not $archUtilityCommand -and (Test-Path $archGuard))",
+    );
+    expect(section).toContain(
+      "if ($archUtilityCommand) { & $archReal.Source @args; return }",
+    );
+    const guard = renderStartupGuardPowerShell(CTX, client);
+    expect(guard).toContain(`'${command}'`);
+    expect(guard).toContain("if ($args.Count -gt 0 -and $args[0] -in @(");
+  },
+);
 
 test("OpenCode provider-key disconnect restores the catalog and removes routing enforcement", () => {
   if (!CTX.proxy) throw new Error("test proxy missing");
@@ -614,72 +617,75 @@ describe.each([
     proxyConfig: "COPILOT_PROVIDER_TYPE",
     proxyNote: "Removed the managed provider and model from providers.json",
   },
-])("renderStartupGuardPowerShell ($name)", ({
-  client,
-  binary,
-  disableEnvVar,
-  nonInteractive,
-  proxyConfig,
-  proxyNote,
-}) => {
-  const render = (c: StartupGuardClient = client) =>
-    renderStartupGuardPowerShell(CTX, c);
+])(
+  "renderStartupGuardPowerShell ($name)",
+  ({
+    client,
+    binary,
+    disableEnvVar,
+    nonInteractive,
+    proxyConfig,
+    proxyNote,
+  }) => {
+    const render = (c: StartupGuardClient = client) =>
+      renderStartupGuardPowerShell(CTX, c);
 
-  test("wraps the client's own binary, disable flag, and non-interactive args", () => {
-    const script = render();
-    expect(script).toContain(`if ($env:${disableEnvVar} -eq '0') { return }`);
-    expect(script).toContain(`the real ${binary} no matter how`);
-    // resolve the real exe by the client's own name, not claude's
-    expect(script).toContain(
-      `Get-Command -Name ${binary} -CommandType Application`,
-    );
-    expect(script).toContain(
-      `if (${nonInteractive}) { $Interactive = $false }`,
-    );
-  });
+    test("wraps the client's own binary, disable flag, and non-interactive args", () => {
+      const script = render();
+      expect(script).toContain(`if ($env:${disableEnvVar} -eq '0') { return }`);
+      expect(script).toContain(`the real ${binary} no matter how`);
+      // resolve the real exe by the client's own name, not claude's
+      expect(script).toContain(
+        `Get-Command -Name ${binary} -CommandType Application`,
+      );
+      expect(script).toContain(
+        `if (${nonInteractive}) { $Interactive = $false }`,
+      );
+    });
 
-  test("reuses the shared engine: same health request, retry ladder, alt-screen, reconfigure menu", () => {
-    const script = render();
-    expect(script).toContain(`$HealthUrl = '${CTX.healthUrl}'`);
-    expect(script).toContain("$RetryTotalSeconds = 15");
-    expect(script).toContain("[?1049h");
-    expect(script).toContain("function Invoke-ArchReconfigureMenu");
-    expect(script).toContain("function Wait-ArchHealth");
-    // prompts name this client, not Claude
-    expect(script).toContain(`from ${client.promptName} now? (Y/n) `);
-    expect(script).not.toContain("from Claude now? (Y/n) ");
-  });
+    test("reuses the shared engine: same health request, retry ladder, alt-screen, reconfigure menu", () => {
+      const script = render();
+      expect(script).toContain(`$HealthUrl = '${CTX.healthUrl}'`);
+      expect(script).toContain("$RetryTotalSeconds = 15");
+      expect(script).toContain("[?1049h");
+      expect(script).toContain("function Invoke-ArchReconfigureMenu");
+      expect(script).toContain("function Wait-ArchHealth");
+      // prompts name this client, not Claude
+      expect(script).toContain(`from ${client.promptName} now? (Y/n) `);
+      expect(script).not.toContain("from Claude now? (Y/n) ");
+    });
 
-  test("disconnect actions are the client's reverse-of-connect, via the resolved real exe", () => {
-    const script = render();
-    expect(script).toContain("$archRealExe = Get-ArchRealExe");
-    expect(script).toContain("& $archRealExe.Source mcp remove");
-    expect(script).toContain(
-      "& $archRealExe.Source plugin marketplace remove $SkillsMarketplaceName",
-    );
-    // the client-specific proxy reversal + its note
-    expect(script).toContain("function Disconnect-ArchProxy");
-    expect(script).toContain(proxyConfig);
-    expect(script).toContain(proxyNote);
-  });
+    test("disconnect actions are the client's reverse-of-connect, via the resolved real exe", () => {
+      const script = render();
+      expect(script).toContain("$archRealExe = Get-ArchRealExe");
+      expect(script).toContain("& $archRealExe.Source mcp remove");
+      expect(script).toContain(
+        "& $archRealExe.Source plugin marketplace remove $SkillsMarketplaceName",
+      );
+      // the client-specific proxy reversal + its note
+      expect(script).toContain("function Disconnect-ArchProxy");
+      expect(script).toContain(proxyConfig);
+      expect(script).toContain(proxyNote);
+    });
 
-  test("install writes the client's own wrapper + guard path, and unshadow drops only its function", () => {
-    const install = buildWindowsStartupGuardInstallSection(CTX, client);
-    expect(install).toContain(`function ${binary} {`);
-    expect(install).toContain(`'${client.psScriptRelpath}'`);
-    expect(install).toContain(client.markerStart);
-    // current-session arming works the same for every client
-    expect(install).toContain("Invoke-Expression $archGuardBlock");
+    test("install writes the client's own wrapper + guard path, and unshadow drops only its function", () => {
+      const install = buildWindowsStartupGuardInstallSection(CTX, client);
+      expect(install).toContain(`function ${binary} {`);
+      expect(install).toContain(`'${client.psScriptRelpath}'`);
+      expect(install).toContain(client.markerStart);
+      // current-session arming works the same for every client
+      expect(install).toContain("Invoke-Expression $archGuardBlock");
 
-    const unshadow = buildWindowsStartupGuardUnshadowSection(client);
-    expect(unshadow).toContain(
-      `Remove-Item Function:${binary} -ErrorAction SilentlyContinue`,
-    );
-    // non-destructive, same invariant as Claude
-    expect(unshadow).not.toContain("Remove-Item -Force");
-    expect(unshadow).not.toContain("Set-Content");
-  });
-});
+      const unshadow = buildWindowsStartupGuardUnshadowSection(client);
+      expect(unshadow).toContain(
+        `Remove-Item Function:${binary} -ErrorAction SilentlyContinue`,
+      );
+      // non-destructive, same invariant as Claude
+      expect(unshadow).not.toContain("Remove-Item -Force");
+      expect(unshadow).not.toContain("Set-Content");
+    });
+  },
+);
 
 test("Codex Windows launcher applies direct tool mode only while the LLM proxy is connected", () => {
   for (const context of [

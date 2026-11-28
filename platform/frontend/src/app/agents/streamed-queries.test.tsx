@@ -20,12 +20,12 @@ import {
   expect,
   it,
 } from "vitest";
-import { memberDefaultAgentQueryKey } from "@/lib/agent.query";
 import {
   agentCatalogListQuery,
   agentCatalogQueryKeys,
   useAgentCatalog,
 } from "@/lib/agent-catalog.query";
+import { memberDefaultAgentQueryKey } from "@/lib/agent.query";
 import { organizationKeys } from "@/lib/organization.query";
 import { PERSISTED_QUERY_META } from "@/lib/query-persistence";
 import { makeAgent, makeAgentCatalog } from "@/mocks/data/agents";

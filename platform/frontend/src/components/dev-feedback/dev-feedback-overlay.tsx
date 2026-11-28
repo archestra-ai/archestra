@@ -88,7 +88,6 @@ export function DevFeedbackOverlay() {
   }, [recordingSince, stopClip]);
 
   // Navigating away drops whatever was being written for the old page.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on route change only
   useEffect(() => {
     setDraft(null);
     setOpenCommentId(null);

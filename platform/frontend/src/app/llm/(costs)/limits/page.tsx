@@ -106,6 +106,7 @@ import { useEnvironments } from "@/lib/environment.query";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { useTeamLimitAccess } from "@/lib/limits-access";
 import {
   useBulkDeleteLimits,
   useCreateLimit,
@@ -114,7 +115,6 @@ import {
   useResetLimitUsage,
   useUpdateLimit,
 } from "@/lib/limits.query";
-import { useTeamLimitAccess } from "@/lib/limits-access";
 import { useLlmModelOptions } from "@/lib/llm-models.query";
 import { useMemberOptionsReferences } from "@/lib/member-options.query";
 import { useOauthClients } from "@/lib/oauth-clients.query";
@@ -2645,7 +2645,7 @@ function EntityNote({
         <span
           role="img"
           aria-label={label}
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: lets keyboard users open the tooltip
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- lets keyboard users open the tooltip
           tabIndex={0}
           className="inline-flex shrink-0 cursor-default rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           onClick={(event) => event.stopPropagation()}

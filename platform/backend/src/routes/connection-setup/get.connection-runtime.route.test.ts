@@ -21,7 +21,6 @@ import { setupTestCacheManager } from "@/test/cache-manager";
 import { useRouteTestApp } from "@/test/route-test-app";
 import routes from "./connection-setup.routes";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest route fixture registration
 const ctx = useRouteTestApp(routes);
 setupTestCacheManager();
 afterEach(() => vi.useRealTimers());
@@ -264,76 +263,76 @@ test("LLM-only installations recheck live proxy read access without creating or 
   });
 });
 
-test.for([
-  "azure",
-  "github-copilot",
-] as const)("runtime refresh publishes %s models through Model Router", async (provider, {
-  makeMember,
-  makeAgent,
-  makeSecret,
-  makeLlmProviderApiKey,
-}) => {
-  await makeMember(ctx.user.id, ctx.organizationId);
-  const proxy = await makeAgent({
-    organizationId: ctx.organizationId,
-    agentType: "llm_proxy",
-  });
-  const secret = await makeSecret();
-  const key = await makeLlmProviderApiKey(ctx.organizationId, secret.id, {
+test.for(["azure", "github-copilot"] as const)(
+  "runtime refresh publishes %s models through Model Router",
+  async (
     provider,
-    userId: ctx.user.id,
-    isPrimary: true,
-    baseUrl: "https://models.example/openai",
-  });
-  const model = await ModelModel.create({
-    provider,
-    modelId: "custom-deployment",
-    externalId: `${provider}-runtime`,
-    inputModalities: ["text"],
-    outputModalities: ["text"],
-  });
-  await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [model.id]);
-  const virtualKey = await VirtualApiKeyModel.create({
-    organizationId: ctx.organizationId,
-    name: "Managed runtime test",
-    scope: "personal",
-    authorId: ctx.user.id,
-    providerApiKeys: [{ provider, providerApiKeyId: key.id }],
-  });
-  const { setup, rawToken } = await ConnectionSetupModel.create({
-    organizationId: ctx.organizationId,
-    userId: ctx.user.id,
-    clientId: "opencode",
-    baseUrl: "https://deployment.example.com/v1",
-    llmProxyId: proxy.id,
-    provider,
-    proxyAuth: "virtual-key",
-    virtualApiKeyId: virtualKey.virtualKey.id,
-    expiresAt: new Date(Date.now() + 60000),
-  });
-  await ConnectionSetupModel.claimByToken({ rawToken });
-  const response = await fetchRuntime(tokenFor(setup.id));
-  expect(response.statusCode, response.body).toBe(200);
-  for (const artifact of ["routing-v1.mjs", "routing-v2.mjs"]) {
-    const source = response.json().artifacts[artifact].source as string;
-    expect(source).toContain(
-      `"archestra-${provider}":"https://deployment.example.com/v1/unified-model/${proxy.id}"`,
+    { makeMember, makeAgent, makeSecret, makeLlmProviderApiKey },
+  ) => {
+    await makeMember(ctx.user.id, ctx.organizationId);
+    const proxy = await makeAgent({
+      organizationId: ctx.organizationId,
+      agentType: "llm_proxy",
+    });
+    const secret = await makeSecret();
+    const key = await makeLlmProviderApiKey(ctx.organizationId, secret.id, {
+      provider,
+      userId: ctx.user.id,
+      isPrimary: true,
+      baseUrl: "https://models.example/openai",
+    });
+    const model = await ModelModel.create({
+      provider,
+      modelId: "custom-deployment",
+      externalId: `${provider}-runtime`,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+    });
+    await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
+      model.id,
+    ]);
+    const virtualKey = await VirtualApiKeyModel.create({
+      organizationId: ctx.organizationId,
+      name: "Managed runtime test",
+      scope: "personal",
+      authorId: ctx.user.id,
+      providerApiKeys: [{ provider, providerApiKeyId: key.id }],
+    });
+    const { setup, rawToken } = await ConnectionSetupModel.create({
+      organizationId: ctx.organizationId,
+      userId: ctx.user.id,
+      clientId: "opencode",
+      baseUrl: "https://deployment.example.com/v1",
+      llmProxyId: proxy.id,
+      provider,
+      proxyAuth: "virtual-key",
+      virtualApiKeyId: virtualKey.virtualKey.id,
+      expiresAt: new Date(Date.now() + 60000),
+    });
+    await ConnectionSetupModel.claimByToken({ rawToken });
+    const response = await fetchRuntime(tokenFor(setup.id));
+    expect(response.statusCode, response.body).toBe(200);
+    for (const artifact of ["routing-v1.mjs", "routing-v2.mjs"]) {
+      const source = response.json().artifacts[artifact].source as string;
+      expect(source).toContain(
+        `"archestra-${provider}":"https://deployment.example.com/v1/unified-model/${proxy.id}"`,
+      );
+      expect(source).toContain('"id":"custom-deployment"');
+      expect(source).not.toContain(virtualKey.value);
+      expect(source).not.toContain("/connection-setup/");
+    }
+    await LlmProviderApiKeyModelLinkModel.unlinkModelFromApiKey({
+      apiKeyId: key.id,
+      provider,
+      modelId: model.modelId,
+    });
+    const revised = await fetchRuntime(tokenFor(setup.id));
+    expect(revised.statusCode, revised.body).toBe(200);
+    expect(revised.json().artifacts["routing-v2.mjs"].source).not.toContain(
+      '"id":"custom-deployment"',
     );
-    expect(source).toContain('"id":"custom-deployment"');
-    expect(source).not.toContain(virtualKey.value);
-    expect(source).not.toContain("/connection-setup/");
-  }
-  await LlmProviderApiKeyModelLinkModel.unlinkModelFromApiKey({
-    apiKeyId: key.id,
-    provider,
-    modelId: model.modelId,
-  });
-  const revised = await fetchRuntime(tokenFor(setup.id));
-  expect(revised.statusCode, revised.body).toBe(200);
-  expect(revised.json().artifacts["routing-v2.mjs"].source).not.toContain(
-    '"id":"custom-deployment"',
-  );
-});
+  },
+);
 
 test("runtime artifacts follow live authorized models without provisioning rows or embedding the key", async ({
   makeMember,
@@ -700,193 +699,196 @@ test.for([
   { clientId: "opencode", includeFutureProviders: true },
   { clientId: "kilo", includeFutureProviders: false },
   { clientId: "kilo", includeFutureProviders: true },
-] as const)("$clientId launch discovers only the owner's new primary credential (automatic=$includeFutureProviders)", async ({
-  clientId,
-  includeFutureProviders,
-}, { makeMember, makeAgent, makeUser, makeSecret, makeLlmProviderApiKey }) => {
-  await makeMember(ctx.user.id, ctx.organizationId);
-  const proxy = await makeAgent({
-    organizationId: ctx.organizationId,
-    authorId: ctx.user.id,
-    agentType: "llm_proxy",
-  });
-  const shared = await makeLlmProviderApiKey(
-    ctx.organizationId,
-    (await makeSecret()).id,
-    { provider: "xai", isPrimary: true },
-  );
-  const sharedModel = await ModelModel.create({
-    provider: "xai",
-    modelId: "fixture/shared/launch",
-    externalId: "fixture-shared-launch",
-    inputModalities: ["text"],
-    outputModalities: ["text"],
-    supportsToolCalling: true,
-  });
-  await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(shared.id, [
-    sharedModel.id,
-  ]);
-  const { virtualKey, value } = await VirtualApiKeyModel.create({
-    organizationId: ctx.organizationId,
-    name: "Managed launch catalog",
-    scope: "personal",
-    authorId: ctx.user.id,
-    includeFutureProviders,
-    providerApiKeys: includeFutureProviders
-      ? []
-      : [{ provider: "xai", providerApiKeyId: shared.id }],
-  });
-  const { setup, rawToken } = await ConnectionSetupModel.create({
-    organizationId: ctx.organizationId,
-    userId: ctx.user.id,
-    clientId,
-    baseUrl: "https://deployment.example.com/v1",
-    llmProxyId: proxy.id,
-    provider: "xai",
-    proxyAuth: "primary-providers",
-    virtualApiKeyId: virtualKey.id,
-    expiresAt: new Date(Date.now() + 60000),
-  });
-  await ConnectionSetupModel.claimByToken({ rawToken });
-  const credential = tokenFor(setup.id);
-  const storedMappings = await VirtualApiKeyModel.getProviderApiKeys(
-    virtualKey.id,
-  );
-  const before = await rowCounts();
-  const initial = await fetchRuntime(credential);
-  expect(initial.statusCode, initial.body).toBe(200);
-  expect(initial.json().artifacts["routing-v1.mjs"].source).not.toContain(
-    "fixture/copilot/owner",
-  );
-
-  const other = await makeUser();
-  await makeMember(other.id, ctx.organizationId);
-  const keys = [];
-  for (const [userId, suffix] of [
-    [ctx.user.id, "owner"],
-    [other.id, "other"],
-  ] as const) {
-    const providerKey = await makeLlmProviderApiKey(
+] as const)(
+  "$clientId launch discovers only the owner's new primary credential (automatic=$includeFutureProviders)",
+  async (
+    { clientId, includeFutureProviders },
+    { makeMember, makeAgent, makeUser, makeSecret, makeLlmProviderApiKey },
+  ) => {
+    await makeMember(ctx.user.id, ctx.organizationId);
+    const proxy = await makeAgent({
+      organizationId: ctx.organizationId,
+      authorId: ctx.user.id,
+      agentType: "llm_proxy",
+    });
+    const shared = await makeLlmProviderApiKey(
       ctx.organizationId,
       (await makeSecret()).id,
-      {
-        provider: "github-copilot",
-        userId,
-        isPrimary: true,
-        access: "org",
-      },
+      { provider: "xai", isPrimary: true },
     );
-    const model = await ModelModel.create({
-      provider: "github-copilot",
-      modelId: `fixture/copilot/${suffix}`,
-      externalId: `fixture-copilot-${suffix}`,
+    const sharedModel = await ModelModel.create({
+      provider: "xai",
+      modelId: "fixture/shared/launch",
+      externalId: "fixture-shared-launch",
       inputModalities: ["text"],
       outputModalities: ["text"],
       supportsToolCalling: true,
     });
-    await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(providerKey.id, [
-      model.id,
+    await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(shared.id, [
+      sharedModel.id,
     ]);
-    keys.push(providerKey);
-  }
-  const ownerKey = keys[0];
-  const refreshed = await fetchRuntime(credential);
-  expect(refreshed.statusCode, refreshed.body).toBe(200);
-  for (const name of ["routing-v1.mjs", "routing-v2.mjs"]) {
-    const source = refreshed.json().artifacts[name].source as string;
-    expect(source).toContain("fixture/shared/launch");
-    expect(source).toContain("fixture/copilot/owner");
-    expect(source).not.toContain("fixture/copilot/other");
-    expect(source).not.toContain(value);
-    expect(source).not.toContain(credential);
-  }
-  expect(
-    (await resolveVirtualKeyProviderMappings(virtualKey.id)).map(
-      (mapping) => mapping.providerApiKeyId,
-    ),
-  ).toEqual(expect.arrayContaining([shared.id, ownerKey.id]));
-  expect(
-    (await resolveVirtualKeyProviderMappings(virtualKey.id)).map(
-      (mapping) => mapping.providerApiKeyId,
-    ),
-  ).not.toContain(keys[1].id);
-  expect(await VirtualApiKeyModel.getProviderApiKeys(virtualKey.id)).toEqual(
-    storedMappings,
-  );
-  expect(await rowCounts()).toEqual(before);
-  const again = await fetchRuntime(credential);
-  expect(again.statusCode, again.body).toBe(200);
-  expect(again.json().artifacts).toEqual(refreshed.json().artifacts);
+    const { virtualKey, value } = await VirtualApiKeyModel.create({
+      organizationId: ctx.organizationId,
+      name: "Managed launch catalog",
+      scope: "personal",
+      authorId: ctx.user.id,
+      includeFutureProviders,
+      providerApiKeys: includeFutureProviders
+        ? []
+        : [{ provider: "xai", providerApiKeyId: shared.id }],
+    });
+    const { setup, rawToken } = await ConnectionSetupModel.create({
+      organizationId: ctx.organizationId,
+      userId: ctx.user.id,
+      clientId,
+      baseUrl: "https://deployment.example.com/v1",
+      llmProxyId: proxy.id,
+      provider: "xai",
+      proxyAuth: "primary-providers",
+      virtualApiKeyId: virtualKey.id,
+      expiresAt: new Date(Date.now() + 60000),
+    });
+    await ConnectionSetupModel.claimByToken({ rawToken });
+    const credential = tokenFor(setup.id);
+    const storedMappings = await VirtualApiKeyModel.getProviderApiKeys(
+      virtualKey.id,
+    );
+    const before = await rowCounts();
+    const initial = await fetchRuntime(credential);
+    expect(initial.statusCode, initial.body).toBe(200);
+    expect(initial.json().artifacts["routing-v1.mjs"].source).not.toContain(
+      "fixture/copilot/owner",
+    );
 
-  const policyKey = {
-    organizationId: ctx.organizationId,
-    resource: "llmVirtualKey" as const,
-    scope: virtualKey.id,
-  };
-  const policy = await ResourcePermissionPolicyModel.find(policyKey);
-  const sharedPolicy = await ResourcePermissionPolicyModel.replace({
-    ...policyKey,
-    revision: policy?.revision ?? 0,
-    grants: [
-      ...(policy?.grants ?? []),
-      { subject: { type: "user", id: other.id }, actions: ["use"] },
-    ],
-  });
-  const sharedRefresh = await fetchRuntime(credential);
-  expect(sharedRefresh.statusCode, sharedRefresh.body).toBe(200);
-  expect(sharedRefresh.json().artifacts["routing-v1.mjs"].source).not.toContain(
-    "fixture/copilot/owner",
-  );
-  expect(sharedRefresh.json().artifacts["routing-v1.mjs"].source).toContain(
-    "fixture/shared/launch",
-  );
-  await ResourcePermissionPolicyModel.replace({
-    ...policyKey,
-    revision: sharedPolicy?.revision ?? 0,
-    grants: policy?.grants ?? [],
-  });
+    const other = await makeUser();
+    await makeMember(other.id, ctx.organizationId);
+    const keys = [];
+    for (const [userId, suffix] of [
+      [ctx.user.id, "owner"],
+      [other.id, "other"],
+    ] as const) {
+      const providerKey = await makeLlmProviderApiKey(
+        ctx.organizationId,
+        (await makeSecret()).id,
+        {
+          provider: "github-copilot",
+          userId,
+          isPrimary: true,
+          access: "org",
+        },
+      );
+      const model = await ModelModel.create({
+        provider: "github-copilot",
+        modelId: `fixture/copilot/${suffix}`,
+        externalId: `fixture-copilot-${suffix}`,
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+        supportsToolCalling: true,
+      });
+      await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(providerKey.id, [
+        model.id,
+      ]);
+      keys.push(providerKey);
+    }
+    const ownerKey = keys[0];
+    const refreshed = await fetchRuntime(credential);
+    expect(refreshed.statusCode, refreshed.body).toBe(200);
+    for (const name of ["routing-v1.mjs", "routing-v2.mjs"]) {
+      const source = refreshed.json().artifacts[name].source as string;
+      expect(source).toContain("fixture/shared/launch");
+      expect(source).toContain("fixture/copilot/owner");
+      expect(source).not.toContain("fixture/copilot/other");
+      expect(source).not.toContain(value);
+      expect(source).not.toContain(credential);
+    }
+    expect(
+      (await resolveVirtualKeyProviderMappings(virtualKey.id)).map(
+        (mapping) => mapping.providerApiKeyId,
+      ),
+    ).toEqual(expect.arrayContaining([shared.id, ownerKey.id]));
+    expect(
+      (await resolveVirtualKeyProviderMappings(virtualKey.id)).map(
+        (mapping) => mapping.providerApiKeyId,
+      ),
+    ).not.toContain(keys[1].id);
+    expect(await VirtualApiKeyModel.getProviderApiKeys(virtualKey.id)).toEqual(
+      storedMappings,
+    );
+    expect(await rowCounts()).toEqual(before);
+    const again = await fetchRuntime(credential);
+    expect(again.statusCode, again.body).toBe(200);
+    expect(again.json().artifacts).toEqual(refreshed.json().artifacts);
 
-  await LlmProviderApiKeyModel.setRequiresReauthentication({
-    id: ownerKey.id,
-    requiresReauthentication: true,
-  });
-  const revoked = await fetchRuntime(credential);
-  expect(revoked.statusCode, revoked.body).toBe(200);
-  expect(revoked.json().artifacts["routing-v1.mjs"].source).not.toContain(
-    "fixture/copilot/owner",
-  );
-  expect(
-    (await resolveVirtualKeyProviderMappings(virtualKey.id)).map(
-      (mapping) => mapping.providerApiKeyId,
-    ),
-  ).toEqual([shared.id]);
-  await LlmProviderApiKeyModel.setRequiresReauthentication({
-    id: ownerKey.id,
-    requiresReauthentication: false,
-  });
-  await LlmProviderApiKeyModel.update(ownerKey.id, { isPrimary: false });
-  const nonPrimary = await fetchRuntime(credential);
-  expect(nonPrimary.statusCode, nonPrimary.body).toBe(200);
-  expect(nonPrimary.json().artifacts["routing-v1.mjs"].source).not.toContain(
-    "fixture/copilot/owner",
-  );
-  await LlmProviderApiKeyModel.update(ownerKey.id, { isPrimary: true });
-  const restored = await fetchRuntime(credential);
-  expect(restored.statusCode, restored.body).toBe(200);
-  expect(restored.json().artifacts["routing-v1.mjs"].source).toContain(
-    "fixture/copilot/owner",
-  );
-  expect(await LlmProviderApiKeyModel.delete(ownerKey.id)).toBe(true);
-  const deleted = await fetchRuntime(credential);
-  expect(deleted.statusCode, deleted.body).toBe(200);
-  expect(deleted.json().artifacts["routing-v1.mjs"].source).toContain(
-    "fixture/shared/launch",
-  );
-  expect(deleted.json().artifacts["routing-v1.mjs"].source).not.toContain(
-    "fixture/copilot/owner",
-  );
-  expect(await rowCounts()).toEqual(before);
-});
+    const policyKey = {
+      organizationId: ctx.organizationId,
+      resource: "llmVirtualKey" as const,
+      scope: virtualKey.id,
+    };
+    const policy = await ResourcePermissionPolicyModel.find(policyKey);
+    const sharedPolicy = await ResourcePermissionPolicyModel.replace({
+      ...policyKey,
+      revision: policy?.revision ?? 0,
+      grants: [
+        ...(policy?.grants ?? []),
+        { subject: { type: "user", id: other.id }, actions: ["use"] },
+      ],
+    });
+    const sharedRefresh = await fetchRuntime(credential);
+    expect(sharedRefresh.statusCode, sharedRefresh.body).toBe(200);
+    expect(
+      sharedRefresh.json().artifacts["routing-v1.mjs"].source,
+    ).not.toContain("fixture/copilot/owner");
+    expect(sharedRefresh.json().artifacts["routing-v1.mjs"].source).toContain(
+      "fixture/shared/launch",
+    );
+    await ResourcePermissionPolicyModel.replace({
+      ...policyKey,
+      revision: sharedPolicy?.revision ?? 0,
+      grants: policy?.grants ?? [],
+    });
+
+    await LlmProviderApiKeyModel.setRequiresReauthentication({
+      id: ownerKey.id,
+      requiresReauthentication: true,
+    });
+    const revoked = await fetchRuntime(credential);
+    expect(revoked.statusCode, revoked.body).toBe(200);
+    expect(revoked.json().artifacts["routing-v1.mjs"].source).not.toContain(
+      "fixture/copilot/owner",
+    );
+    expect(
+      (await resolveVirtualKeyProviderMappings(virtualKey.id)).map(
+        (mapping) => mapping.providerApiKeyId,
+      ),
+    ).toEqual([shared.id]);
+    await LlmProviderApiKeyModel.setRequiresReauthentication({
+      id: ownerKey.id,
+      requiresReauthentication: false,
+    });
+    await LlmProviderApiKeyModel.update(ownerKey.id, { isPrimary: false });
+    const nonPrimary = await fetchRuntime(credential);
+    expect(nonPrimary.statusCode, nonPrimary.body).toBe(200);
+    expect(nonPrimary.json().artifacts["routing-v1.mjs"].source).not.toContain(
+      "fixture/copilot/owner",
+    );
+    await LlmProviderApiKeyModel.update(ownerKey.id, { isPrimary: true });
+    const restored = await fetchRuntime(credential);
+    expect(restored.statusCode, restored.body).toBe(200);
+    expect(restored.json().artifacts["routing-v1.mjs"].source).toContain(
+      "fixture/copilot/owner",
+    );
+    expect(await LlmProviderApiKeyModel.delete(ownerKey.id)).toBe(true);
+    const deleted = await fetchRuntime(credential);
+    expect(deleted.statusCode, deleted.body).toBe(200);
+    expect(deleted.json().artifacts["routing-v1.mjs"].source).toContain(
+      "fixture/shared/launch",
+    );
+    expect(deleted.json().artifacts["routing-v1.mjs"].source).not.toContain(
+      "fixture/copilot/owner",
+    );
+    expect(await rowCounts()).toEqual(before);
+  },
+);
 
 async function rowCounts() {
   const [keys, agents, setups] = await Promise.all([

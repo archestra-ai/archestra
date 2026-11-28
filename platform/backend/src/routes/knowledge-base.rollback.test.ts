@@ -4851,16 +4851,14 @@ describe("knowledge base routes", () => {
 
 describe("knowledge base permission configuration", () => {
   test("member permissions only allow read and query for knowledgeSource", async () => {
-    const { memberPermissions } = await import(
-      "@archestra/shared/access-control"
-    );
+    const { memberPermissions } =
+      await import("@archestra/shared/access-control");
     expect(memberPermissions.knowledgeSource).toEqual(["read", "query"]);
   });
 
   test("admin permissions include full CRUD for knowledgeSource", async () => {
-    const { adminPermissions } = await import(
-      "@archestra/shared/access-control"
-    );
+    const { adminPermissions } =
+      await import("@archestra/shared/access-control");
     expect(adminPermissions.knowledgeSource).toContain("read");
     expect(adminPermissions.knowledgeSource).toContain("create");
     expect(adminPermissions.knowledgeSource).toContain("update");
@@ -4869,9 +4867,8 @@ describe("knowledge base permission configuration", () => {
   });
 
   test("knowledge base routes require correct permissions", async () => {
-    const { requiredEndpointPermissionsMap } = await import(
-      "@archestra/shared/access-control"
-    );
+    const { requiredEndpointPermissionsMap } =
+      await import("@archestra/shared/access-control");
     const { RouteId } = await import("@archestra/shared");
 
     // Read routes require knowledgeSource:read

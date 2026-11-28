@@ -22,11 +22,11 @@ import {
 } from "@archestra/shared/connection-setup";
 import { useEffect, useMemo, useState } from "react";
 import type { AgentSelectorAgent } from "@/components/agent-selector";
-import { useDefaultMcpGateway } from "@/lib/agent.query";
 import {
   useAgentOptionsByIds,
   useAgentOptionsPage,
 } from "@/lib/agent-options.query";
+import { useDefaultMcpGateway } from "@/lib/agent.query";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -36,11 +36,11 @@ import { useAppName } from "@/lib/hooks/use-app-name";
 import { useLlmProxy } from "@/lib/llm-proxy.query";
 import { useGatewayToolPreview } from "@/lib/mcp/gateway-tool-preview.query";
 import { useOrganization } from "@/lib/organization.query";
-import { isDeliverablePlugin, usePlugins } from "@/lib/plugins/plugin.query";
 import {
   canUseAnyPlugin,
   canUsePlugin,
 } from "@/lib/plugins/plugin-eligibility";
+import { isDeliverablePlugin, usePlugins } from "@/lib/plugins/plugin.query";
 import {
   type ConnectSkill,
   useSkillsPaginated,

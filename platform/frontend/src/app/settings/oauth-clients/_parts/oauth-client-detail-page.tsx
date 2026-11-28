@@ -24,13 +24,13 @@ import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import { FederatedCredentialsTab } from "@/components/federated-credentials-section";
-// SPDX-SnippetEnd
-import { OAuthClientApis } from "@/components/oauth-client/apis";
-import { OAuthClientIdentityFields } from "@/components/oauth-client/identity-fields";
 import {
   type CreatedCredentials,
   OAuthClientCreatedDialog,
 } from "@/components/oauth-client-created-dialog";
+// SPDX-SnippetEnd
+import { OAuthClientApis } from "@/components/oauth-client/apis";
+import { OAuthClientIdentityFields } from "@/components/oauth-client/identity-fields";
 import { OverviewSummary } from "@/components/overview-summary";
 import { PageBackLink } from "@/components/page-back-link";
 import { QueryLoadError } from "@/components/query-load-error";

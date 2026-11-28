@@ -970,9 +970,9 @@ async function handleObservedLLMProxy<
     !authOverride &&
     Boolean(
       passthroughVirtualKeyId &&
-        passthroughUserId &&
-        rawApiKey &&
-        rawApiKey === passthroughVirtualKeyToken,
+      passthroughUserId &&
+      rawApiKey &&
+      rawApiKey === passthroughVirtualKeyToken,
     );
   if (
     rawApiKeyMatchesPassthrough &&

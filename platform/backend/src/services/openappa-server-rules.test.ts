@@ -53,7 +53,6 @@ import {
   selfServiceIncludeState,
 } from "./openappa-server-rules";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle fixture
 const server = useMswServer();
 // The real cache, stored in this file's test database: what one replica
 // checked, every replica sees.

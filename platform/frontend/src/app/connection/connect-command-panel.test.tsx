@@ -1118,65 +1118,62 @@ describe("ConnectCommandPanel", () => {
     otherClientMapped?: boolean;
     canAttribute: boolean;
     expected: { proxyAuth: string; provider: string };
-  }[])("derives proxy auth: $case", async ({
-    clientId,
-    mapped,
-    otherClientMapped,
-    canAttribute,
-    expected,
-  }) => {
-    mapClientProviderKeys({
-      [clientId]: mapped,
-      ...(otherClientMapped ? { codex: ["openai"] } : {}),
-    });
-    vi.mocked(useHasPermissions).mockImplementation(
-      (permissions) =>
-        ({
-          data: "llmVirtualKey" in permissions ? canAttribute : true,
-        }) as ReturnType<typeof useHasPermissions>,
-    );
-    renderPanel({ client: findClient(clientId) });
-
-    await waitFor(() =>
-      expect(createSetupMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ clientId, llmProxyId: "p1", ...expected }),
-      ),
-    );
-  });
-
-  it.each([
-    false,
-    true,
-  ])("keeps Desktop return guidance available with white-labeling=%s", async (whiteLabeling) => {
-    const branding = vi
-      .spyOn(appConfig.enterpriseFeatures, "fullWhiteLabeling", "get")
-      .mockReturnValue(whiteLabeling);
-    try {
-      renderPanel({ client: findClient("claude-desktop") });
-      await screen.findByText(COMMAND);
-      const docsLink = screen.queryByRole("link", {
-        name: /How to return to standard Claude Desktop/,
+  }[])(
+    "derives proxy auth: $case",
+    async ({ clientId, mapped, otherClientMapped, canAttribute, expected }) => {
+      mapClientProviderKeys({
+        [clientId]: mapped,
+        ...(otherClientMapped ? { codex: ["openai"] } : {}),
       });
-      const inlineInstructions = screen.queryByText(
-        /choose Anthropic sign-in on Desktop/,
+      vi.mocked(useHasPermissions).mockImplementation(
+        (permissions) =>
+          ({
+            data: "llmVirtualKey" in permissions ? canAttribute : true,
+          }) as ReturnType<typeof useHasPermissions>,
       );
-      if (whiteLabeling) {
-        expect(docsLink).not.toBeInTheDocument();
-        expect(inlineInstructions).toBeVisible();
-        expect(
-          screen.getByRole("link", { name: /Claude's setup instructions/ }),
-        ).toHaveAttribute(
-          "href",
-          "https://claude.com/docs/third-party/claude-desktop/installation#single-machine-setup",
+      renderPanel({ client: findClient(clientId) });
+
+      await waitFor(() =>
+        expect(createSetupMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({ clientId, llmProxyId: "p1", ...expected }),
+        ),
+      );
+    },
+  );
+
+  it.each([false, true])(
+    "keeps Desktop return guidance available with white-labeling=%s",
+    async (whiteLabeling) => {
+      const branding = vi
+        .spyOn(appConfig.enterpriseFeatures, "fullWhiteLabeling", "get")
+        .mockReturnValue(whiteLabeling);
+      try {
+        renderPanel({ client: findClient("claude-desktop") });
+        await screen.findByText(COMMAND);
+        const docsLink = screen.queryByRole("link", {
+          name: /How to return to standard Claude Desktop/,
+        });
+        const inlineInstructions = screen.queryByText(
+          /choose Anthropic sign-in on Desktop/,
         );
-      } else {
-        expect(docsLink).toBeVisible();
-        expect(inlineInstructions).not.toBeInTheDocument();
+        if (whiteLabeling) {
+          expect(docsLink).not.toBeInTheDocument();
+          expect(inlineInstructions).toBeVisible();
+          expect(
+            screen.getByRole("link", { name: /Claude's setup instructions/ }),
+          ).toHaveAttribute(
+            "href",
+            "https://claude.com/docs/third-party/claude-desktop/installation#single-machine-setup",
+          );
+        } else {
+          expect(docsLink).toBeVisible();
+          expect(inlineInstructions).not.toBeInTheDocument();
+        }
+      } finally {
+        branding.mockRestore();
       }
-    } finally {
-      branding.mockRestore();
-    }
-  });
+    },
+  );
 
   it.each([
     { clientId: "claude-desktop", proxy: true, gateway: true },
@@ -1184,49 +1181,48 @@ describe("ConnectCommandPanel", () => {
     { clientId: "claude-desktop", proxy: true, gateway: false },
     { clientId: "claude-desktop", proxy: false, gateway: false },
     { clientId: "claude-code", proxy: true, gateway: true },
-  ])("shows only applicable Desktop guidance for $clientId (proxy=$proxy, gateway=$gateway)", async ({
-    clientId,
-    proxy,
-    gateway,
-  }) => {
-    renderPanel({
-      client: findClient(clientId),
-      llmProxyId: proxy ? "p1" : null,
-      mcpGatewayId: gateway ? "g1" : null,
-      mcpGateways: gateway
-        ? [{ id: "g1", name: "My Gateway", agentType: "mcp_gateway" }]
-        : [],
-    });
-    await screen.findByText(COMMAND);
+  ])(
+    "shows only applicable Desktop guidance for $clientId (proxy=$proxy, gateway=$gateway)",
+    async ({ clientId, proxy, gateway }) => {
+      renderPanel({
+        client: findClient(clientId),
+        llmProxyId: proxy ? "p1" : null,
+        mcpGatewayId: gateway ? "g1" : null,
+        mcpGateways: gateway
+          ? [{ id: "g1", name: "My Gateway", agentType: "mcp_gateway" }]
+          : [],
+      });
+      await screen.findByText(COMMAND);
 
-    const revertLink = screen.queryByRole("link", {
-      name: /How to return to standard Claude Desktop/,
-    });
-    const importGuidance = screen.queryByText(/open Settings → Import/);
-    if (clientId === "claude-desktop" && proxy) {
-      expect(importGuidance).toBeVisible();
-      expect(revertLink).toBeVisible();
-      expect(revertLink).toHaveAttribute(
-        "href",
-        expect.stringContaining(
-          "integrations/ai-clients/claude-desktop#revert",
-        ),
-      );
-    } else {
-      expect(revertLink).not.toBeInTheDocument();
-      expect(importGuidance).not.toBeInTheDocument();
-    }
+      const revertLink = screen.queryByRole("link", {
+        name: /How to return to standard Claude Desktop/,
+      });
+      const importGuidance = screen.queryByText(/open Settings → Import/);
+      if (clientId === "claude-desktop" && proxy) {
+        expect(importGuidance).toBeVisible();
+        expect(revertLink).toBeVisible();
+        expect(revertLink).toHaveAttribute(
+          "href",
+          expect.stringContaining(
+            "integrations/ai-clients/claude-desktop#revert",
+          ),
+        );
+      } else {
+        expect(revertLink).not.toBeInTheDocument();
+        expect(importGuidance).not.toBeInTheDocument();
+      }
 
-    const gatewayStep = screen.queryByRole("heading", {
-      name: "Enable your gateway in Claude Desktop",
-    });
-    if (clientId === "claude-desktop" && gateway) {
-      expect(gatewayStep).toBeVisible();
-      expect(screen.getByText("+ → Connectors")).toBeVisible();
-    } else {
-      expect(gatewayStep).not.toBeInTheDocument();
-    }
-  });
+      const gatewayStep = screen.queryByRole("heading", {
+        name: "Enable your gateway in Claude Desktop",
+      });
+      if (clientId === "claude-desktop" && gateway) {
+        expect(gatewayStep).toBeVisible();
+        expect(screen.getByText("+ → Connectors")).toBeVisible();
+      } else {
+        expect(gatewayStep).not.toBeInTheDocument();
+      }
+    },
+  );
 
   it("keeps approval compact while customized choices reach the approved setup", async () => {
     const decisions: unknown[] = [];
@@ -1936,41 +1932,46 @@ describe("ConnectCommandPanel", () => {
     ["codex", "Install 1 plugin", "After setup, open /hooks"],
     ["copilot-cli", "Install 1 plugin", null],
     ["cursor", "Install 1 plugin manually", null],
-  ] as const)("reviews %s plugin installation", async (clientId, summaryCopy, detailCopy) => {
-    pluginsMock.mockImplementation((enabled: boolean | undefined) => ({
-      data: enabled
-        ? [
-            {
-              id: "plugin-for-client",
-              displayName: `${clientId} plugin`,
-              clientType: clientId,
-              enabled: true,
-              contentHash: "hash-client",
-              approvedContentHash: "hash-client",
-              supportedPlatforms: ["posix", "windows"],
-            },
-          ]
-        : undefined,
-      isPending: false,
-    }));
-    // Copilot CLI starts on GitHub Copilot, which needs an account first.
-    renderPanel({ client: findClient(clientId), urlProvider: "openai" });
+  ] as const)(
+    "reviews %s plugin installation",
+    async (clientId, summaryCopy, detailCopy) => {
+      pluginsMock.mockImplementation((enabled: boolean | undefined) => ({
+        data: enabled
+          ? [
+              {
+                id: "plugin-for-client",
+                displayName: `${clientId} plugin`,
+                clientType: clientId,
+                enabled: true,
+                contentHash: "hash-client",
+                approvedContentHash: "hash-client",
+                supportedPlatforms: ["posix", "windows"],
+              },
+            ]
+          : undefined,
+        isPending: false,
+      }));
+      // Copilot CLI starts on GitHub Copilot, which needs an account first.
+      renderPanel({ client: findClient(clientId), urlProvider: "openai" });
 
-    await waitFor(() =>
-      expect(createSetupMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          clientId,
-          pluginIds: ["plugin-for-client"],
-        }),
-      ),
-    );
-    expect(
-      screen.getByRole("link", { name: "1 plugin" }).closest("li"),
-    ).toHaveTextContent(summaryCopy);
-    if (detailCopy) {
-      expect(screen.getByText(new RegExp(detailCopy, "i"))).toBeInTheDocument();
-    }
-  });
+      await waitFor(() =>
+        expect(createSetupMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            clientId,
+            pluginIds: ["plugin-for-client"],
+          }),
+        ),
+      );
+      expect(
+        screen.getByRole("link", { name: "1 plugin" }).closest("li"),
+      ).toHaveTextContent(summaryCopy);
+      if (detailCopy) {
+        expect(
+          screen.getByText(new RegExp(detailCopy, "i")),
+        ).toBeInTheDocument();
+      }
+    },
+  );
 
   it("shows the auto-detected platform in the review step", async () => {
     renderPanel();
@@ -2343,32 +2344,32 @@ describe("ConnectCommandPanel", () => {
       keys: [{ provider: "anthropic", isPrimary: true }],
       canAttribute: false,
     },
-  ])("still connects OpenCode's tools without model routing with $case", async ({
-    keys,
-    canAttribute,
-  }) => {
-    availableKeysMock.mockReturnValue({ data: keys });
-    vi.mocked(useHasPermissions).mockImplementation(
-      (permissions) =>
-        ({
-          data: "llmVirtualKey" in permissions ? canAttribute : true,
-        }) as ReturnType<typeof useHasPermissions>,
-    );
-    renderPanel({ client: findClient("opencode") });
+  ])(
+    "still connects OpenCode's tools without model routing with $case",
+    async ({ keys, canAttribute }) => {
+      availableKeysMock.mockReturnValue({ data: keys });
+      vi.mocked(useHasPermissions).mockImplementation(
+        (permissions) =>
+          ({
+            data: "llmVirtualKey" in permissions ? canAttribute : true,
+          }) as ReturnType<typeof useHasPermissions>,
+      );
+      renderPanel({ client: findClient("opencode") });
 
-    await screen.findByText(COMMAND);
-    expect(createSetupMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        clientId: "opencode",
-        mcpGatewayId: "g1",
-        llmProxyId: undefined,
-        proxyAuth: undefined,
-      }),
-    );
-    expect(
-      screen.getByText(/OpenCode.* connects without model routing/),
-    ).toBeVisible();
-  });
+      await screen.findByText(COMMAND);
+      expect(createSetupMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          clientId: "opencode",
+          mcpGatewayId: "g1",
+          llmProxyId: undefined,
+          proxyAuth: undefined,
+        }),
+      );
+      expect(
+        screen.getByText(/OpenCode.* connects without model routing/),
+      ).toBeVisible();
+    },
+  );
 
   it("opens the add-provider-key dialog from the step-3 gate", async () => {
     mapClientProviderKeys({ "claude-code": ["anthropic"] });
@@ -2816,37 +2817,39 @@ describe("ConnectCommandPanel", () => {
       );
     });
 
-    it.each([
-      "pi",
-      "copilot-cli",
-    ])("defaults %s to available GPT-6.1 and preserves an explicit older choice", async (clientId) => {
-      modelsByProviderMock.mockReturnValue({
-        openai: [
-          { id: "gpt-5.5" },
-          { id: "openai:gpt-6-sol" },
-          { id: "openai:gpt-6.1-sol" },
-        ],
-      });
-      if (clientId === "pi")
-        availableKeysMock.mockReturnValue({
-          data: [{ id: "primary-openai", provider: "openai", isPrimary: true }],
+    it.each(["pi", "copilot-cli"])(
+      "defaults %s to available GPT-6.1 and preserves an explicit older choice",
+      async (clientId) => {
+        modelsByProviderMock.mockReturnValue({
+          openai: [
+            { id: "gpt-5.5" },
+            { id: "openai:gpt-6-sol" },
+            { id: "openai:gpt-6.1-sol" },
+          ],
         });
-      const user = userEvent.setup();
-      renderPanel({ client: findClient(clientId), urlProvider: "openai" });
-      await waitFor(() =>
-        expect(createSetupMock).toHaveBeenLastCalledWith(
-          expect.objectContaining({ model: "openai:gpt-6.1-sol" }),
-        ),
-      );
-      await user.click(screen.getByTestId("connect-change-model"));
-      await user.click(screen.getByRole("combobox", { name: "Model" }));
-      await user.click(screen.getByRole("option", { name: "gpt-5.5" }));
-      await waitFor(() =>
-        expect(createSetupMock).toHaveBeenLastCalledWith(
-          expect.objectContaining({ model: "gpt-5.5" }),
-        ),
-      );
-    });
+        if (clientId === "pi")
+          availableKeysMock.mockReturnValue({
+            data: [
+              { id: "primary-openai", provider: "openai", isPrimary: true },
+            ],
+          });
+        const user = userEvent.setup();
+        renderPanel({ client: findClient(clientId), urlProvider: "openai" });
+        await waitFor(() =>
+          expect(createSetupMock).toHaveBeenLastCalledWith(
+            expect.objectContaining({ model: "openai:gpt-6.1-sol" }),
+          ),
+        );
+        await user.click(screen.getByTestId("connect-change-model"));
+        await user.click(screen.getByRole("combobox", { name: "Model" }));
+        await user.click(screen.getByRole("option", { name: "gpt-5.5" }));
+        await waitFor(() =>
+          expect(createSetupMock).toHaveBeenLastCalledWith(
+            expect.objectContaining({ model: "gpt-5.5" }),
+          ),
+        );
+      },
+    );
 
     it("waits for the bound catalog and rejects an unavailable explicit model", async () => {
       modelsByProviderMock.mockReturnValue({});
@@ -4219,140 +4222,141 @@ describe("first approval setup, as the server seed prepares it", () => {
           })),
         ),
     ),
-  )("prepares a valid first payload: $clientId, $role, configured base URLs $configuredBaseUrls", async ({
-    clientId,
-    role,
-    configuredBaseUrls,
-  }) => {
-    const grants = roles[role];
-    vi.mocked(useScopedCapabilities).mockReturnValue({
-      data: grants.scoped,
-      isPending: false,
-    } as unknown as ReturnType<typeof useScopedCapabilities>);
-    vi.mocked(useHasPermissions).mockImplementation(
-      (wanted, scope) =>
-        ({
-          data: Object.entries(wanted).every(([resource, actions]) =>
-            (actions ?? []).every((action) =>
-              scope !== undefined && resource === "plugin"
-                ? grants.scoped.some(
-                    (g) => g.resource === resource && g.action === action,
-                  )
-                : (
-                    (grants.permissions as Record<string, readonly string[]>)[
-                      resource
-                    ] ?? []
-                  ).includes(action),
+  )(
+    "prepares a valid first payload: $clientId, $role, configured base URLs $configuredBaseUrls",
+    async ({ clientId, role, configuredBaseUrls }) => {
+      const grants = roles[role];
+      vi.mocked(useScopedCapabilities).mockReturnValue({
+        data: grants.scoped,
+        isPending: false,
+      } as unknown as ReturnType<typeof useScopedCapabilities>);
+      vi.mocked(useHasPermissions).mockImplementation(
+        (wanted, scope) =>
+          ({
+            data: Object.entries(wanted).every(([resource, actions]) =>
+              (actions ?? []).every((action) =>
+                scope !== undefined && resource === "plugin"
+                  ? grants.scoped.some(
+                      (g) => g.resource === resource && g.action === action,
+                    )
+                  : (
+                      (grants.permissions as Record<string, readonly string[]>)[
+                        resource
+                      ] ?? []
+                    ).includes(action),
+              ),
             ),
-          ),
-          isPending: false,
-        }) as ReturnType<typeof useHasPermissions>,
-    );
-    vi.mocked(useOrganization).mockReturnValue({
-      data: organization,
-    } as unknown as ReturnType<typeof useOrganization>);
-    availableKeysMock.mockReturnValue({ data: keys, isPending: false });
-    skillNamesMock.mockReturnValue(skillNames(skills));
-    pluginsMock.mockImplementation((enabled?: boolean) => ({
-      data: enabled ? plugins : undefined,
-      isPending: false,
-    }));
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams(
-        `clientId=${clientId}&platform=linux&connectRequest=${REQUEST_ID}`,
-      ) as ReturnType<typeof useSearchParams>,
-    );
-    // An admin-curated entry for the page's own URL, marked as the default.
-    const metadata = configuredBaseUrls
-      ? [
-          {
-            url: `${window.location.origin}/v1`,
-            description: "This deployment",
-            isDefault: true,
-            visible: true,
-          },
-        ]
-      : null;
-    // The browser's base URL (useConnectionBaseUrl), and the server's from
-    // the document's Host header, where the browser has window.location.
-    const browserBaseUrl = resolveConnectionBaseUrl({
-      externalProxyUrls: appConfig.api.externalProxyUrls,
-      internalProxyUrl: appConfig.api.internalProxyUrl,
-      metadata,
-    });
-    const origin = originFromHeaders({
-      get: (name) => (name === "host" ? window.location.host : null),
-    });
-    const serverBaseUrl = resolveConnectionBaseUrl({
-      externalProxyUrls: [`${origin}/v1`],
-      internalProxyUrl: appConfig.api.internalProxyUrl,
-      metadata,
-    });
-    expect(serverBaseUrl).toBe(browserBaseUrl);
-
-    const models = [{ provider: "openai" as const, id: "openai:gpt-6.1-sol" }];
-    modelsByProviderMock.mockReturnValue({ openai: models });
-    const client = findClient(clientId);
-    const serverInputs = firstConnectionSetupInputs({
-      client,
-      requestedPlatform: "linux",
-      baseUrl: serverBaseUrl,
-      urlGatewayId: null,
-      urlProviderId: null,
-      organization,
-      shownProviders: getConnectableProviders(organization),
-      permissions: grants.permissions as never,
-      scopedCapabilities: [...grants.scoped],
-      request: { exclude: null, gateway: null, plugins: null },
-      defaultGatewayId: DEFAULT_GATEWAY,
-      gateways: [...gateways],
-      llmProxyId: "p1",
-      skillNames: { data: skills, total: skills.length },
-      plugins: plugins as never,
-      availableKeys: keys,
-      models,
-    });
-    if (clientId === "pi") expect(serverInputs).toBeNull();
-    else expect(serverInputs).not.toBeNull();
-
-    renderPanel({
-      client,
-      mcpGateways: [...gateways],
-      // ConnectionFlow's choice: the admin default before the member's own.
-      mcpGatewayId: ADMIN_GATEWAY,
-      llmProxyId: "p1",
-      shownProviders: getConnectableProviders(organization),
-      baseUrl: browserBaseUrl,
-      skillsEnabled: true,
-      pluginsEnabled: clientId !== "pi",
-    });
-
-    await waitFor(() => expect(createSetupMock).toHaveBeenCalledTimes(1));
-    if (clientId === "pi") {
-      expect(createSetupMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          provider: "openai",
-          model: "openai:gpt-6.1-sol",
-        }),
+            isPending: false,
+          }) as ReturnType<typeof useHasPermissions>,
       );
-      return;
-    }
-    const serverKey = connectionSetupInputsKey(
-      serverInputs as ConnectionSetupInputs,
-    );
-    expect(createSetupMock.mock.calls[0][0]).toEqual(
-      connectionSetupBody(serverKey),
-    );
-    // The page matches the seeded setup by the key's digest: the digest of
-    // the payload it sent equals the server's.
-    const browserKey = connectionSetupInputsKey({
-      ...(serverInputs as ConnectionSetupInputs),
-      ...keyFields(createSetupMock.mock.calls[0][0]),
-    });
-    expect(connectionSetupKeyDigest(browserKey)).toBe(
-      connectionSetupKeyDigest(serverKey),
-    );
-  });
+      vi.mocked(useOrganization).mockReturnValue({
+        data: organization,
+      } as unknown as ReturnType<typeof useOrganization>);
+      availableKeysMock.mockReturnValue({ data: keys, isPending: false });
+      skillNamesMock.mockReturnValue(skillNames(skills));
+      pluginsMock.mockImplementation((enabled?: boolean) => ({
+        data: enabled ? plugins : undefined,
+        isPending: false,
+      }));
+      vi.mocked(useSearchParams).mockReturnValue(
+        new URLSearchParams(
+          `clientId=${clientId}&platform=linux&connectRequest=${REQUEST_ID}`,
+        ) as ReturnType<typeof useSearchParams>,
+      );
+      // An admin-curated entry for the page's own URL, marked as the default.
+      const metadata = configuredBaseUrls
+        ? [
+            {
+              url: `${window.location.origin}/v1`,
+              description: "This deployment",
+              isDefault: true,
+              visible: true,
+            },
+          ]
+        : null;
+      // The browser's base URL (useConnectionBaseUrl), and the server's from
+      // the document's Host header, where the browser has window.location.
+      const browserBaseUrl = resolveConnectionBaseUrl({
+        externalProxyUrls: appConfig.api.externalProxyUrls,
+        internalProxyUrl: appConfig.api.internalProxyUrl,
+        metadata,
+      });
+      const origin = originFromHeaders({
+        get: (name) => (name === "host" ? window.location.host : null),
+      });
+      const serverBaseUrl = resolveConnectionBaseUrl({
+        externalProxyUrls: [`${origin}/v1`],
+        internalProxyUrl: appConfig.api.internalProxyUrl,
+        metadata,
+      });
+      expect(serverBaseUrl).toBe(browserBaseUrl);
+
+      const models = [
+        { provider: "openai" as const, id: "openai:gpt-6.1-sol" },
+      ];
+      modelsByProviderMock.mockReturnValue({ openai: models });
+      const client = findClient(clientId);
+      const serverInputs = firstConnectionSetupInputs({
+        client,
+        requestedPlatform: "linux",
+        baseUrl: serverBaseUrl,
+        urlGatewayId: null,
+        urlProviderId: null,
+        organization,
+        shownProviders: getConnectableProviders(organization),
+        permissions: grants.permissions as never,
+        scopedCapabilities: [...grants.scoped],
+        request: { exclude: null, gateway: null, plugins: null },
+        defaultGatewayId: DEFAULT_GATEWAY,
+        gateways: [...gateways],
+        llmProxyId: "p1",
+        skillNames: { data: skills, total: skills.length },
+        plugins: plugins as never,
+        availableKeys: keys,
+        models,
+      });
+      if (clientId === "pi") expect(serverInputs).toBeNull();
+      else expect(serverInputs).not.toBeNull();
+
+      renderPanel({
+        client,
+        mcpGateways: [...gateways],
+        // ConnectionFlow's choice: the admin default before the member's own.
+        mcpGatewayId: ADMIN_GATEWAY,
+        llmProxyId: "p1",
+        shownProviders: getConnectableProviders(organization),
+        baseUrl: browserBaseUrl,
+        skillsEnabled: true,
+        pluginsEnabled: clientId !== "pi",
+      });
+
+      await waitFor(() => expect(createSetupMock).toHaveBeenCalledTimes(1));
+      if (clientId === "pi") {
+        expect(createSetupMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            provider: "openai",
+            model: "openai:gpt-6.1-sol",
+          }),
+        );
+        return;
+      }
+      const serverKey = connectionSetupInputsKey(
+        serverInputs as ConnectionSetupInputs,
+      );
+      expect(createSetupMock.mock.calls[0][0]).toEqual(
+        connectionSetupBody(serverKey),
+      );
+      // The page matches the seeded setup by the key's digest: the digest of
+      // the payload it sent equals the server's.
+      const browserKey = connectionSetupInputsKey({
+        ...(serverInputs as ConnectionSetupInputs),
+        ...keyFields(createSetupMock.mock.calls[0][0]),
+      });
+      expect(connectionSetupKeyDigest(browserKey)).toBe(
+        connectionSetupKeyDigest(serverKey),
+      );
+    },
+  );
 
   it("takes a setup the server prepared for its first payload, and prepares none", async () => {
     vi.mocked(useSearchParams).mockReturnValue(

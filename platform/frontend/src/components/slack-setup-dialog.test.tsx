@@ -92,56 +92,59 @@ function readManifest(dialog: HTMLElement) {
   return JSON.parse(dialog.querySelector("pre")?.textContent ?? "");
 }
 
-describe.each([
-  "socket",
-  "webhook",
-] as const)("Slack %s command notice", (mode) => {
-  it("shows the concise notice only for shortened names, without a command preview", () => {
-    const dialog = renderSetup(mode);
-    const input = within(dialog).getByLabelText("App Name", { exact: true });
-    expect(within(dialog).queryByRole("status")).not.toBeInTheDocument();
-
-    for (const name of [
-      "Archestra Engineering",
-      "abcdefghijklmnopq remainder",
-      "a".repeat(19),
-    ]) {
-      fireEvent.change(input, { target: { value: name } });
-      const manifest = readManifest(dialog);
-      const notice = within(dialog).getByRole("status");
-      expect(notice).toHaveTextContent(
-        "Slack commands are automatically shortened to fit Slack’s 32-character limit.",
-      );
-      expect(notice).not.toHaveTextContent(
-        manifest.features.slash_commands[0].command,
-      );
-      expect(manifest.display_information.name).toBe(name);
-      expect(
-        manifest.features.slash_commands.every(
-          (item: { command: string }) => item.command.length <= 32,
-        ),
-      ).toBe(true);
-      expect(
-        within(dialog).getByRole("button", { name: "Next" }),
-      ).toBeEnabled();
-    }
-
-    for (const name of ["Archestra Staging", "a".repeat(18), "!!!", ""]) {
-      fireEvent.change(input, { target: { value: name } });
+describe.each(["socket", "webhook"] as const)(
+  "Slack %s command notice",
+  (mode) => {
+    it("shows the concise notice only for shortened names, without a command preview", () => {
+      const dialog = renderSetup(mode);
+      const input = within(dialog).getByLabelText("App Name", { exact: true });
       expect(within(dialog).queryByRole("status")).not.toBeInTheDocument();
-      expect(readManifest(dialog).features.slash_commands).toHaveLength(3);
-    }
-  });
 
-  it("does not announce shortened commands for an agent bot without slash commands", () => {
-    const dialog = renderSetup(mode, { id: "test-agent", name: "Engineering" });
-    fireEvent.change(
-      within(dialog).getByLabelText("App Name", { exact: true }),
-      {
-        target: { value: "Archestra Engineering" },
-      },
-    );
-    expect(within(dialog).queryByRole("status")).not.toBeInTheDocument();
-    expect(readManifest(dialog).features.slash_commands).toBeUndefined();
-  });
-});
+      for (const name of [
+        "Archestra Engineering",
+        "abcdefghijklmnopq remainder",
+        "a".repeat(19),
+      ]) {
+        fireEvent.change(input, { target: { value: name } });
+        const manifest = readManifest(dialog);
+        const notice = within(dialog).getByRole("status");
+        expect(notice).toHaveTextContent(
+          "Slack commands are automatically shortened to fit Slack’s 32-character limit.",
+        );
+        expect(notice).not.toHaveTextContent(
+          manifest.features.slash_commands[0].command,
+        );
+        expect(manifest.display_information.name).toBe(name);
+        expect(
+          manifest.features.slash_commands.every(
+            (item: { command: string }) => item.command.length <= 32,
+          ),
+        ).toBe(true);
+        expect(
+          within(dialog).getByRole("button", { name: "Next" }),
+        ).toBeEnabled();
+      }
+
+      for (const name of ["Archestra Staging", "a".repeat(18), "!!!", ""]) {
+        fireEvent.change(input, { target: { value: name } });
+        expect(within(dialog).queryByRole("status")).not.toBeInTheDocument();
+        expect(readManifest(dialog).features.slash_commands).toHaveLength(3);
+      }
+    });
+
+    it("does not announce shortened commands for an agent bot without slash commands", () => {
+      const dialog = renderSetup(mode, {
+        id: "test-agent",
+        name: "Engineering",
+      });
+      fireEvent.change(
+        within(dialog).getByLabelText("App Name", { exact: true }),
+        {
+          target: { value: "Archestra Engineering" },
+        },
+      );
+      expect(within(dialog).queryByRole("status")).not.toBeInTheDocument();
+      expect(readManifest(dialog).features.slash_commands).toBeUndefined();
+    });
+  },
+);

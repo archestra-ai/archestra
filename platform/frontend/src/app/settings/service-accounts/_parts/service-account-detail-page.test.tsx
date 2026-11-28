@@ -64,8 +64,8 @@ import {
   useAppearanceSettings,
   useOrganization,
 } from "@/lib/organization.query";
-import { account, baseHandlers, origin } from "./service-account.test-data";
 import { ServiceAccountDetailPage } from "./service-account-detail-page";
+import { account, baseHandlers, origin } from "./service-account.test-data";
 
 const server = setupServer(...baseHandlers);
 

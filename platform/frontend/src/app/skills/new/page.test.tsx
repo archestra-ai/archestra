@@ -74,12 +74,12 @@ beforeEach(() => {
   );
   vi.mocked(useHasPermissions).mockReturnValue({
     data: true,
-    // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
   } as any);
   vi.mocked(useMissingPermissions).mockReturnValue({});
   vi.mocked(useSession).mockReturnValue({
     data: { user: { id: "user-1" } },
-    // biome-ignore lint/suspicious/noExplicitAny: partial session is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial session is enough
   } as any);
   mockOwnSkills([]);
   // No MCP or plugin skills either way; whether any skill exists is then the
@@ -89,7 +89,7 @@ beforeEach(() => {
       data: [],
       isPending: false,
       isFetching: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
   }
   vi.mocked(useSearchSkillCatalog).mockReturnValue({
@@ -109,7 +109,7 @@ function mockOwnSkills(
 ) {
   vi.mocked(useSkillsPaginated).mockReturnValue({
     data: { data: skills },
-    // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
   } as any);
 }
 
@@ -423,39 +423,37 @@ describe("NewSkillPage name and description checks", () => {
     expect(createButton()).not.toHaveAttribute("aria-disabled");
   });
 
-  it.each([
-    "Release Notes",
-    "docs/release",
-    "pdf_tools",
-    "PDF-Tools",
-  ])("refuses the name %j, which breaks the Agent Skills naming rules, and links the rules", async (name) => {
-    mockOrganization(true);
-    renderPage();
-    await typeName(name);
+  it.each(["Release Notes", "docs/release", "pdf_tools", "PDF-Tools"])(
+    "refuses the name %j, which breaks the Agent Skills naming rules, and links the rules",
+    async (name) => {
+      mockOrganization(true);
+      renderPage();
+      await typeName(name);
 
-    // The words the API sends for the same name.
-    expect(problem("name")).toHaveTextContent(
-      describeUnusableSkillName(name) as string,
-    );
-    expect(problem("name")).toHaveTextContent(
-      "This name can't be used. Skill name can only contain lowercase letters, digits and single hyphens, up to 64 characters.",
-    );
-    expect(
-      screen.getByRole("link", {
-        name: "lowercase letters, digits and single hyphens, up to 64 characters",
-      }),
-    ).toHaveAttribute(
-      "href",
-      "https://agentskills.io/specification#name-field",
-    );
-    expect(screen.getByLabelText("Skill name")).toHaveAttribute(
-      "aria-invalid",
-      "true",
-    );
-    // Refused, not warned about: there is no skill to create under it.
-    expect(createButton()).toHaveAttribute("aria-disabled", "true");
-    expect(screen.queryByText(/published over MCP/)).not.toBeInTheDocument();
-  });
+      // The words the API sends for the same name.
+      expect(problem("name")).toHaveTextContent(
+        describeUnusableSkillName(name) as string,
+      );
+      expect(problem("name")).toHaveTextContent(
+        "This name can't be used. Skill name can only contain lowercase letters, digits and single hyphens, up to 64 characters.",
+      );
+      expect(
+        screen.getByRole("link", {
+          name: "lowercase letters, digits and single hyphens, up to 64 characters",
+        }),
+      ).toHaveAttribute(
+        "href",
+        "https://agentskills.io/specification#name-field",
+      );
+      expect(screen.getByLabelText("Skill name")).toHaveAttribute(
+        "aria-invalid",
+        "true",
+      );
+      // Refused, not warned about: there is no skill to create under it.
+      expect(createButton()).toHaveAttribute("aria-disabled", "true");
+      expect(screen.queryByText(/published over MCP/)).not.toBeInTheDocument();
+    },
+  );
 
   it("takes a name the naming rules allow, with no notice", async () => {
     mockOrganization(true);
@@ -539,7 +537,7 @@ describe("NewSkillPage as the first skill's page", () => {
       data: { data: [], pagination: { total: 0 } },
       isPending: false,
       isFetching: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
   }
 
@@ -580,7 +578,7 @@ describe("NewSkillPage as the first skill's page", () => {
       data: { data: [], pagination: { total: 3 } },
       isPending: false,
       isFetching: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     renderPage();
 
@@ -598,7 +596,7 @@ describe("NewSkillPage as the first skill's page", () => {
       data: [{ id: "external-1" }],
       isPending: false,
       isFetching: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     renderPage();
 
@@ -613,7 +611,7 @@ describe("NewSkillPage as the first skill's page", () => {
       data: undefined,
       isPending: true,
       isFetching: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     renderPage();
 
@@ -626,7 +624,7 @@ describe("NewSkillPage as the first skill's page", () => {
       data: undefined,
       isPending: true,
       isFetching: true,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     renderPage();
 

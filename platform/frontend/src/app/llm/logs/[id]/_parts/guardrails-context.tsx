@@ -36,9 +36,9 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useSessionToolCallAskers } from "@/lib/interactions/interaction.query";
 import { LLM_LOG_FOCUS_PARAM } from "@/lib/interactions/llm-log-links";
+import { useSessionYells } from "@/lib/openappa-yells.query";
 import { useSessionConsults } from "@/lib/openappa/external-consults.query";
 import { useSessionLabelChanges } from "@/lib/openappa/label-changes.query";
-import { useSessionYells } from "@/lib/openappa-yells.query";
 import { cn } from "@/lib/utils/tailwind";
 import { ConsultDetails } from "./consult-details";
 import {

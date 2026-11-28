@@ -71,7 +71,7 @@ type ConnectorOption = {
   description: string;
 };
 
-// biome-ignore lint/suspicious/noExplicitAny: connector config field components accept generic react-hook-form instances
+// oxlint-disable-next-line typescript/no-explicit-any -- connector config field components accept generic react-hook-form instances
 type ConnectorForm = UseFormReturn<any>;
 
 type AdvancedConfigFieldsProps = {

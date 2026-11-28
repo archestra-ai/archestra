@@ -106,41 +106,44 @@ describe("SharePoint page publication selection", () => {
     ["draft", ["page-1"]],
     ["both", pages.map((page) => `page-${page.id}`)],
     [undefined, pages.map((page) => `page-${page.id}`)],
-  ] as const)("syncs and counts %s pages across pagination", async (status, expected) => {
-    const connector = new SharePointConnector(0);
-    const selectedConfig = { ...config, pagePublicationStatus: status };
-    const batches = await collect({ connector, config: selectedConfig });
-    expect(
-      batches.flatMap((batch) => batch.documents.map((doc) => doc.id)),
-    ).toEqual(expected);
-    expect(requestedPages).toEqual(
-      expected.map((id) => id.replace("page-", "")),
-    );
-    expect(
-      await connector.estimateTotalItems({
-        config: selectedConfig,
-        credentials,
-        checkpoint: null,
-      }),
-    ).toBe(expected.length);
-    if (status === "published" || status === "draft") {
-      expect(batches.flatMap((batch) => batch.documents)[0].content).toContain(
-        "Horizontal text\n\nVertical text",
+  ] as const)(
+    "syncs and counts %s pages across pagination",
+    async (status, expected) => {
+      const connector = new SharePointConnector(0);
+      const selectedConfig = { ...config, pagePublicationStatus: status };
+      const batches = await collect({ connector, config: selectedConfig });
+      expect(
+        batches.flatMap((batch) => batch.documents.map((doc) => doc.id)),
+      ).toEqual(expected);
+      expect(requestedPages).toEqual(
+        expected.map((id) => id.replace("page-", "")),
       );
-      expect(batches.flatMap((batch) => batch.reconcileScopes ?? [])).toEqual(
-        pages
-          .filter((page) => !expected.some((id) => id === `page-${page.id}`))
-          .map((page) => ({
-            metadataFilter: { siteId: "site-1", pageId: page.id },
-            seenSourceIds: [],
-          })),
-      );
-    } else {
-      expect(batches.flatMap((batch) => batch.reconcileScopes ?? [])).toEqual(
-        [],
-      );
-    }
-  });
+      expect(
+        await connector.estimateTotalItems({
+          config: selectedConfig,
+          credentials,
+          checkpoint: null,
+        }),
+      ).toBe(expected.length);
+      if (status === "published" || status === "draft") {
+        expect(
+          batches.flatMap((batch) => batch.documents)[0].content,
+        ).toContain("Horizontal text\n\nVertical text");
+        expect(batches.flatMap((batch) => batch.reconcileScopes ?? [])).toEqual(
+          pages
+            .filter((page) => !expected.some((id) => id === `page-${page.id}`))
+            .map((page) => ({
+              metadataFilter: { siteId: "site-1", pageId: page.id },
+              seenSourceIds: [],
+            })),
+        );
+      } else {
+        expect(batches.flatMap((batch) => batch.reconcileScopes ?? [])).toEqual(
+          [],
+        );
+      }
+    },
+  );
 
   it("retires excluded pages even outside the incremental window", async () => {
     const batches = await collect({

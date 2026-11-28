@@ -86,72 +86,75 @@ describe("CompactToolGroup", () => {
     ["update_guardrails_policy", false],
     ["preview_guardrails_policy_change", true],
     ["update_guardrails_policy", true],
-  ] as const)("shows the request of %s as for any tool, above its result (wrapped: %s)", (shortName, wrapped) => {
-    mockGetToolShortName.mockImplementation((name: string) =>
-      name.replace(/^archestra__/, ""),
-    );
-    const toolName = `archestra__${wrapped ? "run_tool" : shortName}`;
-    const args = {
-      expectedRevision: 3,
-      edits: [{ oldText: "old", newText: "new" }],
-    };
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <CompactToolGroup
-          tools={[
-            {
-              kind: "tool",
-              key: "policy",
-              toolName,
-              part: {
-                type: `tool-${toolName}`,
-                state: "output-available",
-                toolCallId: "policy",
-                input: wrapped
-                  ? { tool_name: `archestra__${shortName}`, tool_args: args }
-                  : args,
-                output: {
-                  structuredContent: {
-                    delivery: "pull_request",
-                    stage: shortName.startsWith("preview")
-                      ? "preview"
-                      : undefined,
-                    number: 7,
-                    url: "https://github.com/example/policies/pull/7",
-                    before: "old",
-                    after: "new",
+  ] as const)(
+    "shows the request of %s as for any tool, above its result (wrapped: %s)",
+    (shortName, wrapped) => {
+      mockGetToolShortName.mockImplementation((name: string) =>
+        name.replace(/^archestra__/, ""),
+      );
+      const toolName = `archestra__${wrapped ? "run_tool" : shortName}`;
+      const args = {
+        expectedRevision: 3,
+        edits: [{ oldText: "old", newText: "new" }],
+      };
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <CompactToolGroup
+            tools={[
+              {
+                kind: "tool",
+                key: "policy",
+                toolName,
+                part: {
+                  type: `tool-${toolName}`,
+                  state: "output-available",
+                  toolCallId: "policy",
+                  input: wrapped
+                    ? { tool_name: `archestra__${shortName}`, tool_args: args }
+                    : args,
+                  output: {
+                    structuredContent: {
+                      delivery: "pull_request",
+                      stage: shortName.startsWith("preview")
+                        ? "preview"
+                        : undefined,
+                      number: 7,
+                      url: "https://github.com/example/policies/pull/7",
+                      before: "old",
+                      after: "new",
+                    },
                   },
-                },
-              } as never,
-              toolResultPart: null,
-              errorText: undefined,
-            },
-          ]}
-        />
-      </QueryClientProvider>,
-    );
-    // The card differs from another tool's only in how its result reads: a
-    // diff or one line, in place of the raw result.
-    const request = screen.getByText("Request");
-    const result = screen.getByText("Result");
-    const special = shortName.startsWith("preview")
-      ? screen.getByLabelText("Policy diff")
-      : screen.getByText("Opened PR #7");
-    expect(screen.getByText(/"expectedRevision":/)).toBeVisible();
-    expect(special).toBeVisible();
-    expect(
-      request.compareDocumentPosition(result) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      result.compareDocumentPosition(special) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(screen.queryByText(/"delivery":/)).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Arguments" }),
-    ).not.toBeInTheDocument();
-  });
+                } as never,
+                toolResultPart: null,
+                errorText: undefined,
+              },
+            ]}
+          />
+        </QueryClientProvider>,
+      );
+      // The card differs from another tool's only in how its result reads: a
+      // diff or one line, in place of the raw result.
+      const request = screen.getByText("Request");
+      const result = screen.getByText("Result");
+      const special = shortName.startsWith("preview")
+        ? screen.getByLabelText("Policy diff")
+        : screen.getByText("Opened PR #7");
+      expect(screen.getByText(/"expectedRevision":/)).toBeVisible();
+      expect(special).toBeVisible();
+      expect(
+        request.compareDocumentPosition(result) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        result.compareDocumentPosition(special) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(screen.queryByText(/"delivery":/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Arguments" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("tells its host before a circle's card opens and before it closes", () => {
     mockGetToolShortName.mockReturnValue(null);
@@ -357,28 +360,31 @@ describe("CompactToolGroup", () => {
       "2 added",
     ],
     ["a changed file, its changed lines", RULES_AFTER, RULES_DIFF, "1 added"],
-  ])("opens a server's rules preview on its diff, never its raw result, however the chat stored it: %s", (_case, content, diff, added) => {
-    mockGetToolShortName.mockImplementation((name: string) =>
-      name.replace(/^archestra__/, ""),
-    );
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <CompactToolGroup tools={[previewEntry(content, { diff })]} />
-      </QueryClientProvider>,
-    );
-    expect(
-      screen.getByRole("button", {
-        name: "preview guardrails server rules change",
-      }),
-    ).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByLabelText("Policy diff")).toBeVisible();
-    expect(screen.getByText(added)).toBeVisible();
-    expect(screen.getByText("mcp/helpdesk.toml")).toBeVisible();
-    // The raw result does not stand in for the diff; the request shows as
-    // for any tool.
-    expect(screen.queryByText(/"stage":/)).not.toBeInTheDocument();
-    expect(screen.getByText("mcpServerId")).toBeVisible();
-  });
+  ])(
+    "opens a server's rules preview on its diff, never its raw result, however the chat stored it: %s",
+    (_case, content, diff, added) => {
+      mockGetToolShortName.mockImplementation((name: string) =>
+        name.replace(/^archestra__/, ""),
+      );
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <CompactToolGroup tools={[previewEntry(content, { diff })]} />
+        </QueryClientProvider>,
+      );
+      expect(
+        screen.getByRole("button", {
+          name: "preview guardrails server rules change",
+        }),
+      ).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByLabelText("Policy diff")).toBeVisible();
+      expect(screen.getByText(added)).toBeVisible();
+      expect(screen.getByText("mcp/helpdesk.toml")).toBeVisible();
+      // The raw result does not stand in for the diff; the request shows as
+      // for any tool.
+      expect(screen.queryByText(/"stage":/)).not.toBeInTheDocument();
+      expect(screen.getByText("mcpServerId")).toBeVisible();
+    },
+  );
 
   it("opens a rules preview on its diff for a reader who cannot open tool calls", () => {
     mockGetToolShortName.mockImplementation((name: string) =>
@@ -549,49 +555,52 @@ describe("CompactToolGroup", () => {
   it.each([
     [true, "it merges once its checks pass"],
     [false, "merge it to apply"],
-  ] as const)("opens a proposed server rules change on its pull request, in one line (auto-merge: %s)", (autoMerge, detail) => {
-    mockGetToolShortName.mockImplementation((name: string) =>
-      name.replace(/^archestra__/, ""),
-    );
-    const toolName = "archestra__propose_guardrails_server_rules_change";
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <CompactToolGroup
-          tools={[
-            {
-              kind: "tool",
-              key: "propose",
-              toolName,
-              part: {
-                type: `tool-${toolName}`,
-                state: "output-available",
-                toolCallId: "propose",
-                input: { mcpServerId: "server-1", summary: "Starter rules" },
-                output: storedResult({
-                  stage: "proposed",
-                  delivery: "pull_request",
-                  number: 12,
-                  url: "https://github.com/example/policies/pull/12",
-                  mcpServer: { id: "server-1", name: "Helpdesk" },
-                  path: "mcp/helpdesk.toml",
-                  diff: RULES_DIFF,
-                  autoMerge,
-                }),
-              } as never,
-              toolResultPart: null,
-              errorText: undefined,
-            },
-          ]}
-        />
-      </QueryClientProvider>,
-    );
-    expect(screen.getByText("Opened PR #12")).toBeVisible();
-    expect(screen.getByText(`· ${detail} ·`)).toBeVisible();
-    expect(
-      screen.getByRole("link", { name: /Review pull request/ }),
-    ).toHaveAttribute("href", "https://github.com/example/policies/pull/12");
-    expect(screen.queryByLabelText("Policy diff")).not.toBeInTheDocument();
-  });
+  ] as const)(
+    "opens a proposed server rules change on its pull request, in one line (auto-merge: %s)",
+    (autoMerge, detail) => {
+      mockGetToolShortName.mockImplementation((name: string) =>
+        name.replace(/^archestra__/, ""),
+      );
+      const toolName = "archestra__propose_guardrails_server_rules_change";
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <CompactToolGroup
+            tools={[
+              {
+                kind: "tool",
+                key: "propose",
+                toolName,
+                part: {
+                  type: `tool-${toolName}`,
+                  state: "output-available",
+                  toolCallId: "propose",
+                  input: { mcpServerId: "server-1", summary: "Starter rules" },
+                  output: storedResult({
+                    stage: "proposed",
+                    delivery: "pull_request",
+                    number: 12,
+                    url: "https://github.com/example/policies/pull/12",
+                    mcpServer: { id: "server-1", name: "Helpdesk" },
+                    path: "mcp/helpdesk.toml",
+                    diff: RULES_DIFF,
+                    autoMerge,
+                  }),
+                } as never,
+                toolResultPart: null,
+                errorText: undefined,
+              },
+            ]}
+          />
+        </QueryClientProvider>,
+      );
+      expect(screen.getByText("Opened PR #12")).toBeVisible();
+      expect(screen.getByText(`· ${detail} ·`)).toBeVisible();
+      expect(
+        screen.getByRole("link", { name: /Review pull request/ }),
+      ).toHaveAttribute("href", "https://github.com/example/policies/pull/12");
+      expect(screen.queryByLabelText("Policy diff")).not.toBeInTheDocument();
+    },
+  );
 
   it("opens a saved policy's circle on its one-line result, with no diff", () => {
     mockGetToolShortName.mockImplementation((name: string) =>
@@ -929,48 +938,46 @@ describe("CompactToolGroup", () => {
       circle: "execute remedy plan (policy changed, the agent will ask again)",
       header: "Policy changed, the agent will ask again",
     },
-  ])("says the viewer's own ruling on a reviewed remedy ($ruling)", ({
-    ruling,
-    text,
-    circle,
-    header,
-  }) => {
-    const remedyToolName = "archestra__execute_remedy_plan";
-    mockGetToolShortName.mockImplementation((name: string) =>
-      name === remedyToolName ? TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME : null,
-    );
-    vi.mocked(useSession).mockReturnValue({ data: undefined } as never);
+  ])(
+    "says the viewer's own ruling on a reviewed remedy ($ruling)",
+    ({ ruling, text, circle, header }) => {
+      const remedyToolName = "archestra__execute_remedy_plan";
+      mockGetToolShortName.mockImplementation((name: string) =>
+        name === remedyToolName ? TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME : null,
+      );
+      vi.mocked(useSession).mockReturnValue({ data: undefined } as never);
 
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <CompactToolGroup
-          tools={[
-            {
-              kind: "tool",
-              key: "remedy-1",
-              toolName: remedyToolName,
-              part: {
-                type: `tool-${remedyToolName}`,
-                state: "output-available",
-                toolCallId: "call-remedy",
-                input: { offer_id: "offer-1", plan: "Human review" },
-                output: {
-                  content: text,
-                  _meta: { archestraHumanRuling: ruling },
-                },
-              } as never,
-              toolResultPart: null,
-              errorText: undefined,
-            },
-          ]}
-        />
-      </QueryClientProvider>,
-    );
-    fireEvent.click(screen.getByRole("button", { name: circle }));
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <CompactToolGroup
+            tools={[
+              {
+                kind: "tool",
+                key: "remedy-1",
+                toolName: remedyToolName,
+                part: {
+                  type: `tool-${remedyToolName}`,
+                  state: "output-available",
+                  toolCallId: "call-remedy",
+                  input: { offer_id: "offer-1", plan: "Human review" },
+                  output: {
+                    content: text,
+                    _meta: { archestraHumanRuling: ruling },
+                  },
+                } as never,
+                toolResultPart: null,
+                errorText: undefined,
+              },
+            ]}
+          />
+        </QueryClientProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: circle }));
 
-    expect(screen.getByText(header)).toBeInTheDocument();
-    expect(screen.queryByText("Completed")).not.toBeInTheDocument();
-  });
+      expect(screen.getByText(header)).toBeInTheDocument();
+      expect(screen.queryByText("Completed")).not.toBeInTheDocument();
+    },
+  );
 
   describe("a guarded call", () => {
     const ruling =
@@ -1061,39 +1068,38 @@ describe("CompactToolGroup", () => {
         circle: "read file (cancelled)",
         status: "Cancelled",
       },
-    ])("names a notice that is $name after the call it blocked, without calling it blocked", ({
-      part,
-      errorText,
-      turnActive,
-      circle,
-      status,
-    }) => {
-      mockGetToolShortName.mockImplementation((name: string) =>
-        name.startsWith("archestra__") ? name.replace("archestra__", "") : null,
-      );
-      vi.mocked(useSession).mockReturnValue({ data: undefined } as never);
-      const { container } = render(
-        <QueryClientProvider client={new QueryClient()}>
-          <CompactToolGroup
-            turnActive={turnActive}
-            tools={[
-              {
-                ...notice,
-                part: { ...(notice.part as object), ...part } as never,
-                errorText,
-              },
-            ]}
-          />
-        </QueryClientProvider>,
-      );
+    ])(
+      "names a notice that is $name after the call it blocked, without calling it blocked",
+      ({ part, errorText, turnActive, circle, status }) => {
+        mockGetToolShortName.mockImplementation((name: string) =>
+          name.startsWith("archestra__")
+            ? name.replace("archestra__", "")
+            : null,
+        );
+        vi.mocked(useSession).mockReturnValue({ data: undefined } as never);
+        const { container } = render(
+          <QueryClientProvider client={new QueryClient()}>
+            <CompactToolGroup
+              turnActive={turnActive}
+              tools={[
+                {
+                  ...notice,
+                  part: { ...(notice.part as object), ...part } as never,
+                  errorText,
+                },
+              ]}
+            />
+          </QueryClientProvider>,
+        );
 
-      fireEvent.click(screen.getByRole("button", { name: circle }));
-      // The card is the attempted call, in the notice's own state.
-      const header = screen.getByText("fs__read_file").closest("button");
-      expect(header).toHaveTextContent(status);
-      expect(container).not.toHaveTextContent("Blocked");
-      expect(container).not.toHaveTextContent("get_remedy_plans");
-    });
+        fireEvent.click(screen.getByRole("button", { name: circle }));
+        // The card is the attempted call, in the notice's own state.
+        const header = screen.getByText("fs__read_file").closest("button");
+        expect(header).toHaveTextContent(status);
+        expect(container).not.toHaveTextContent("Blocked");
+        expect(container).not.toHaveTextContent("get_remedy_plans");
+      },
+    );
 
     it("shows the blocked attempt, the remedy and the released call as three circles", () => {
       const { container } = render(
@@ -1672,44 +1678,43 @@ describe("CompactToolGroup", () => {
   it.each([
     { turnActive: true, name: "wait then reply (running)", pulses: true },
     { turnActive: false, name: "wait then reply (cancelled)", pulses: false },
-  ])("reads a call without a result as $name (turn active: $turnActive)", ({
-    turnActive,
-    name,
-    pulses,
-  }) => {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <CompactToolGroup
-          turnActive={turnActive}
-          tools={[
-            {
-              kind: "tool",
-              key: "slow",
-              toolName: "fixtures__wait_then_reply",
-              part: {
-                type: "tool-fixtures__wait_then_reply",
-                state: "input-available",
-                toolCallId: "call-slow",
-                input: { seconds: 60 },
-              } as never,
-              toolResultPart: null,
-              errorText: undefined,
-            },
-          ]}
-        />
-      </QueryClientProvider>,
-    );
+  ])(
+    "reads a call without a result as $name (turn active: $turnActive)",
+    ({ turnActive, name, pulses }) => {
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <CompactToolGroup
+            turnActive={turnActive}
+            tools={[
+              {
+                kind: "tool",
+                key: "slow",
+                toolName: "fixtures__wait_then_reply",
+                part: {
+                  type: "tool-fixtures__wait_then_reply",
+                  state: "input-available",
+                  toolCallId: "call-slow",
+                  input: { seconds: 60 },
+                } as never,
+                toolResultPart: null,
+                errorText: undefined,
+              },
+            ]}
+          />
+        </QueryClientProvider>,
+      );
 
-    // Nothing runs once the turn has ended, so the circle must not keep
-    // pulsing as if the call were still on its way.
-    const circle = screen.getByRole("button", { name });
-    const dot = circle.querySelector("span.absolute");
-    expect(dot?.className.includes("animate-pulse")).toBe(pulses);
-    fireEvent.click(circle);
-    expect(
-      screen.getByText(turnActive ? "Running" : "Cancelled"),
-    ).toBeVisible();
-  });
+      // Nothing runs once the turn has ended, so the circle must not keep
+      // pulsing as if the call were still on its way.
+      const circle = screen.getByRole("button", { name });
+      const dot = circle.querySelector("span.absolute");
+      expect(dot?.className.includes("animate-pulse")).toBe(pulses);
+      fireEvent.click(circle);
+      expect(
+        screen.getByText(turnActive ? "Running" : "Cancelled"),
+      ).toBeVisible();
+    },
+  );
 
   it("keeps a waiting call queued after it became a background task, until it starts", () => {
     const entry = {

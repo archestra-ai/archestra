@@ -37,12 +37,10 @@ type BedrockMessages = Bedrock.Types.Message[];
 type BedrockHeaders = Bedrock.Types.ConverseHeaders;
 type BedrockStreamEvent = ConverseStreamOutput;
 
-// biome-ignore lint/suspicious/noExplicitAny: event shape narrowing happens in helpers below
+// oxlint-disable-next-line typescript/no-explicit-any -- event shape narrowing happens in helpers below
 type Loose = any;
 
-class BedrockOpenaiResponseAdapter
-  implements LLMResponseAdapter<BedrockResponse>
-{
+class BedrockOpenaiResponseAdapter implements LLMResponseAdapter<BedrockResponse> {
   readonly provider = "bedrock" as const;
   private inner: LLMResponseAdapter<BedrockResponse>;
   // The inner (logged-shape) response after a dispatch-mode repair, so
@@ -151,9 +149,10 @@ class BedrockOpenaiResponseAdapter
   }
 }
 
-class BedrockOpenaiStreamAdapter
-  implements LLMStreamAdapter<BedrockStreamEvent, BedrockResponse>
-{
+class BedrockOpenaiStreamAdapter implements LLMStreamAdapter<
+  BedrockStreamEvent,
+  BedrockResponse
+> {
   readonly provider = "bedrock" as const;
   private inner: LLMStreamAdapter<BedrockStreamEvent, BedrockResponse>;
   private encoder: ConverseToOpenaiSseEncoder;

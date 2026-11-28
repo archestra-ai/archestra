@@ -394,80 +394,82 @@ describe("GET /api/statistics/users", () => {
       ).toISOString(),
       86400000,
     ],
-  ] as const)("preserves user/model dimensions and sums all metrics across %s buckets", async ([
-    timeframe,
-    timestamp,
-    spacing,
-  ], { makeAgent, makeInteraction, makeUser }) => {
-    const agent = await makeAgent({ organizationId });
-    const colleague = await makeUser();
-    for (const [userId, multiplier] of [
-      [currentUser.id, 1],
-      [colleague.id, 10],
-    ] as const) {
-      for (const [model, tokens] of [
-        ["model-a", 100],
-        ["model-b", 200],
+  ] as const)(
+    "preserves user/model dimensions and sums all metrics across %s buckets",
+    async (
+      [timeframe, timestamp, spacing],
+      { makeAgent, makeInteraction, makeUser },
+    ) => {
+      const agent = await makeAgent({ organizationId });
+      const colleague = await makeUser();
+      for (const [userId, multiplier] of [
+        [currentUser.id, 1],
+        [colleague.id, 10],
       ] as const) {
-        for (let index = 0; index < 2; index++) {
-          await makeInteraction(agent.id, {
-            userId,
-            model,
-            inputTokens: tokens * multiplier,
-            outputTokens: 20,
-            cacheReadTokens: 30,
-            cost: "1.25",
-            billingMode: "subscription",
-            createdAt: new Date(
-              new Date(timestamp).getTime() + index * spacing + 60000,
-            ),
-          });
+        for (const [model, tokens] of [
+          ["model-a", 100],
+          ["model-b", 200],
+        ] as const) {
+          for (let index = 0; index < 2; index++) {
+            await makeInteraction(agent.id, {
+              userId,
+              model,
+              inputTokens: tokens * multiplier,
+              outputTokens: 20,
+              cacheReadTokens: 30,
+              cost: "1.25",
+              billingMode: "subscription",
+              createdAt: new Date(
+                new Date(timestamp).getTime() + index * spacing + 60000,
+              ),
+            });
+          }
         }
       }
-    }
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/statistics/users?timeframe=${timeframe}&includeTimeSeries=true&includeModelTimeSeries=true`,
-    });
-    expect(response.statusCode).toBe(200);
-    const users = response.json<{ data: UserStatistics[] }>().data;
-    expect(users).toHaveLength(2);
-    for (const user of users) {
-      const multiplier = user.userId === currentUser.id ? 1 : 10;
-      expect(user.timeSeries).toEqual([
-        {
-          timestamp,
-          value: 0,
-          billedCost: 0,
-          requests: 4,
-          inputTokens: 600 * multiplier,
-          outputTokens: 80,
-          cacheReadTokens: 120,
-          cacheWriteTokens: 0,
-          totalTokens: 600 * multiplier + 80,
-          subscriptionCost: 5,
-        },
-      ]);
-      expect(user.models).toHaveLength(2);
-      for (const model of user.models ?? []) {
-        expect(model.timeSeries).toEqual([
+      const response = await app.inject({
+        method: "GET",
+        url: `/api/statistics/users?timeframe=${timeframe}&includeTimeSeries=true&includeModelTimeSeries=true`,
+      });
+      expect(response.statusCode).toBe(200);
+      const users = response.json<{ data: UserStatistics[] }>().data;
+      expect(users).toHaveLength(2);
+      for (const user of users) {
+        const multiplier = user.userId === currentUser.id ? 1 : 10;
+        expect(user.timeSeries).toEqual([
           {
             timestamp,
             value: 0,
             billedCost: 0,
-            requests: 2,
-            inputTokens: (model.model === "model-a" ? 200 : 400) * multiplier,
-            outputTokens: 40,
-            cacheReadTokens: 60,
+            requests: 4,
+            inputTokens: 600 * multiplier,
+            outputTokens: 80,
+            cacheReadTokens: 120,
             cacheWriteTokens: 0,
-            totalTokens:
-              (model.model === "model-a" ? 200 : 400) * multiplier + 40,
-            subscriptionCost: 2.5,
+            totalTokens: 600 * multiplier + 80,
+            subscriptionCost: 5,
           },
         ]);
+        expect(user.models).toHaveLength(2);
+        for (const model of user.models ?? []) {
+          expect(model.timeSeries).toEqual([
+            {
+              timestamp,
+              value: 0,
+              billedCost: 0,
+              requests: 2,
+              inputTokens: (model.model === "model-a" ? 200 : 400) * multiplier,
+              outputTokens: 40,
+              cacheReadTokens: 60,
+              cacheWriteTokens: 0,
+              totalTokens:
+                (model.model === "model-a" ? 200 : 400) * multiplier + 40,
+              subscriptionCost: 2.5,
+            },
+          ]);
+        }
       }
-    }
-  });
+    },
+  );
 
   test("validates the model series flag and keeps explicit false disabled", async ({
     makeAgent,

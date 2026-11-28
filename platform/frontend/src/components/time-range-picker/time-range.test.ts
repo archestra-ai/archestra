@@ -31,16 +31,12 @@ describe("parseTimeExpression", () => {
     expect(parseTimeExpression(text, NOW)).toEqual(expected);
   });
 
-  it.each([
-    "yesterday",
-    "now-6",
-    "now-6x",
-    "2026-02-31",
-    "2026-13-01",
-    "",
-  ])("names no moment for %j", (text) => {
-    expect(parseTimeExpression(text, NOW)).toBeUndefined();
-  });
+  it.each(["yesterday", "now-6", "now-6x", "2026-02-31", "2026-13-01", ""])(
+    "names no moment for %j",
+    (text) => {
+      expect(parseTimeExpression(text, NOW)).toBeUndefined();
+    },
+  );
 });
 
 describe("describeTimeRange", () => {

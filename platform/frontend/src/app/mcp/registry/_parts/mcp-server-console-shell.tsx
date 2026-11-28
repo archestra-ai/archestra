@@ -337,7 +337,7 @@ export function ShellBody({ shell }: { shell: Shell }) {
         />
       )}
       <div className={cn("min-h-0 flex-1 py-2 pr-1 pl-3", hidden && "hidden")}>
-        {/* biome-ignore lint/a11y/noStaticElementInteractions: xterm owns the interactive textarea; this wrapper gates its events. */}
+        {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- xterm owns the interactive textarea; this wrapper gates its events. */}
         <div
           ref={shell.terminalRef}
           className={cn("h-full", !shell.focusTerminal && styles.browserMode)}

@@ -18,7 +18,6 @@ import modelRouterRoutes from "./model-router";
 
 // The real route, credentials selection, adapter, client and logging execute.
 // Only the HTTP upstream is mocked; unmatched network requests fail the test.
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 const codec = new EventStreamCodec(toUtf8, fromUtf8);
 const modelId = "application-profile-placeholder";

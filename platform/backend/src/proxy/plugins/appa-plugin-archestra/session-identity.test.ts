@@ -197,18 +197,18 @@ describe("client trajectory identity", () => {
           },
         },
       },
-    ])("recognizes a delegated child from its $carrier", ({
-      headers,
-      body,
-    }) => {
-      expect(
-        nativeSpawnParentId({
-          headers,
-          body,
-          sessionId: CLAUDE_SESSION,
-        }),
-      ).toBe(CLAUDE_SESSION);
-    });
+    ])(
+      "recognizes a delegated child from its $carrier",
+      ({ headers, body }) => {
+        expect(
+          nativeSpawnParentId({
+            headers,
+            body,
+            sessionId: CLAUDE_SESSION,
+          }),
+        ).toBe(CLAUDE_SESSION);
+      },
+    );
 
     test("does not classify a root Claude request as a delegated child", () => {
       expect(
@@ -273,25 +273,26 @@ describe("client trajectory identity", () => {
         system:
           "x-anthropic-billing-header: cc_version=2.1.195; cc_entrypoint=claude-desktop-3p;",
       },
-    ])("recognizes Claude Desktop from its $label and metadata.user_id", ({
-      system,
-    }) => {
-      expect(
-        extractAppaSessionIdentity({
-          family: "anthropic:messages",
-          body: {
-            system,
-            metadata: {
-              user_id: JSON.stringify({ session_id: CLAUDE_SESSION }),
+    ])(
+      "recognizes Claude Desktop from its $label and metadata.user_id",
+      ({ system }) => {
+        expect(
+          extractAppaSessionIdentity({
+            family: "anthropic:messages",
+            body: {
+              system,
+              metadata: {
+                user_id: JSON.stringify({ session_id: CLAUDE_SESSION }),
+              },
             },
-          },
-          headers: { "user-agent": "claude-cli/2.1.258 (external, cli)" },
-        }),
-      ).toMatchObject({
-        sessionId: CLAUDE_SESSION,
-        provenance: "claude-desktop-metadata",
-      });
-    });
+            headers: { "user-agent": "claude-cli/2.1.258 (external, cli)" },
+          }),
+        ).toMatchObject({
+          sessionId: CLAUDE_SESSION,
+          provenance: "claude-desktop-metadata",
+        });
+      },
+    );
 
     test("names a delegated child's parent like Claude Code does", () => {
       expect(
@@ -1083,20 +1084,19 @@ describe("client trajectory identity", () => {
       ).toThrow(/contradictory OpenCode session headers/);
     });
 
-    test.for([
-      "x-session-id",
-      "x-session-affinity",
-      "session-id",
-    ])("a bare %s is never attributed without OpenCode evidence", (header) => {
-      const identity = extractAppaSessionIdentity({
-        family: "openai:chatCompletions",
-        body: {},
-        headers: { [header]: OPENCODE_SESSION },
-      });
+    test.for(["x-session-id", "x-session-affinity", "session-id"])(
+      "a bare %s is never attributed without OpenCode evidence",
+      (header) => {
+        const identity = extractAppaSessionIdentity({
+          family: "openai:chatCompletions",
+          body: {},
+          headers: { [header]: OPENCODE_SESSION },
+        });
 
-      expect(identity.sessionId).toBeUndefined();
-      expect(identity.provenance).toBe("none");
-    });
+        expect(identity.sessionId).toBeUndefined();
+        expect(identity.provenance).toBe("none");
+      },
+    );
   });
 
   describe("Copilot CLI", () => {

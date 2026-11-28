@@ -849,7 +849,7 @@ class AgentRuntimeManager {
   ): Promise<void> {
     const retainCredentials = Boolean(
       options?.retainInteractiveSession &&
-        (await this.hasRetainedTerminal(session)),
+      (await this.hasRetainedTerminal(session)),
     );
     if (!retainCredentials) {
       await this.revokeRunCredentials(session);

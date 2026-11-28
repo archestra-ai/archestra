@@ -229,10 +229,10 @@ export function ConversationArtifactPanel({
     >
       {/* Resize handle - only shown when not embedded */}
       {!embedded && (
-        // biome-ignore lint/a11y/useSemanticElements: This is a draggable resize handle, not a semantic separator
         <div
           className="absolute left-0 top-0 bottom-0 w-1 hover:w-2 cursor-col-resize bg-transparent hover:bg-primary/10 transition-all"
           onMouseDown={handleMouseDown}
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- This is a draggable resize handle, not a semantic separator
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize artifact panel"

@@ -13,15 +13,16 @@ describe("provider logos", () => {
   // third-party requests are blocked. Adding a provider to the map without
   // adding its SVG under public/model-logos would bring back the broken-icon
   // bug this pins against.
-  it.each(
-    Object.entries(providerToLogoProvider),
-  )("bundles a logo file for %s", (_provider, logoName) => {
-    expect(
-      existsSync(
-        join(__dirname, "../../public/model-logos", `${logoName}.svg`),
-      ),
-    ).toBe(true);
-  });
+  it.each(Object.entries(providerToLogoProvider))(
+    "bundles a logo file for %s",
+    (_provider, logoName) => {
+      expect(
+        existsSync(
+          join(__dirname, "../../public/model-logos", `${logoName}.svg`),
+        ),
+      ).toBe(true);
+    },
+  );
 
   it("builds a same-origin URL", () => {
     expect(providerLogoUrl("anthropic")).toBe("/model-logos/anthropic.svg");

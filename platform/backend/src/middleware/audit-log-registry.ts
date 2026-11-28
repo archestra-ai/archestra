@@ -1810,7 +1810,7 @@ export function resolveAuditableRouteConfig(
  */
 export async function initAuditRegistry(): Promise<void> {
   if (!config.enterpriseFeatures.core) return;
-  // biome-ignore lint/style/noRestrictedImports: conditional EE import, never runs in OSS builds
+  // oxlint-disable-next-line no-restricted-imports -- conditional EE import, never runs in OSS builds
   const idpModule = await import("../models/identity-provider.ee");
   const IdentityProviderModel = idpModule.default;
   AUDITABLE_ROUTES["/api/identity-providers"] = {

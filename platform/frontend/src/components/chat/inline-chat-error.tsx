@@ -351,13 +351,13 @@ export function InlineChatError({
                   )}
                   {chatError.originalError && (
                     <>
-                      {/* biome-ignore-start lint/a11y/noNoninteractiveTabindex: scrollable error detail must be keyboard focusable (WCAG 2.1.1) */}
+                      {/* oxlint-disable jsx-a11y/no-noninteractive-tabindex -- scrollable error detail must be keyboard focusable (WCAG 2.1.1) */}
                       <section
                         tabIndex={0}
                         aria-label="Error details"
                         className="max-h-48 overflow-auto rounded-md bg-muted/50"
                       >
-                        {/* biome-ignore-end lint/a11y/noNoninteractiveTabindex: scrollable error detail must be keyboard focusable (WCAG 2.1.1) */}
+                        {/* oxlint-enable jsx-a11y/no-noninteractive-tabindex */}
                         <pre className="p-3 text-xs font-mono whitespace-pre-wrap break-words text-foreground">
                           {formatOriginalError(chatError.originalError)}
                         </pre>

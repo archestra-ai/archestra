@@ -444,60 +444,61 @@ describe("ApiKeysPage", () => {
     );
   });
 
-  it.each(
-    SUBSCRIPTION_CREDENTIAL_KINDS,
-  )("opens the %s recovery flow for the current user only", async (kind) => {
-    const { provider, displayName } = SUBSCRIPTION_CREDENTIALS[kind];
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-      isPending: false,
-    } as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useSession).mockReturnValue({
-      data: { user: { id: "viewer" } },
-    } as ReturnType<typeof useSession>);
-    mockUseLlmProviderApiKeys.mockReturnValue({
-      data: [
-        {
-          id: "other-key",
-          provider,
-          scope: "personal",
-          userId: "other",
-          subscriptionKind: kind,
-        },
-        {
-          id: "own-key",
-          provider,
-          scope: "personal",
-          userId: "viewer",
-          subscriptionKind: kind,
-        },
-      ],
-      isPending: false,
-    });
-    useDataTableQueryParamsMock.mockReturnValue(
-      urlState(`reconnect=${kind}&search=kept`),
-    );
-    const { rerender } = render(<ApiKeysPage />);
-    expect(await screen.findByTestId("create-dialog")).toHaveTextContent(
-      `Reconnect ${displayName}`,
-    );
-    expect(screen.getByTestId("create-dialog")).toHaveTextContent("own-key");
-    expect(screen.getByTestId("create-dialog")).not.toHaveTextContent(
-      "other-key",
-    );
-    fireEvent.click(
-      within(screen.getByTestId("create-dialog")).getByRole("button", {
-        name: "Cancel",
-      }),
-    );
-    expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
-    expect(vi.mocked(useRouter)().replace).toHaveBeenCalledWith(
-      "/llm/model-providers?search=kept",
-      { scroll: false },
-    );
-    rerender(<ApiKeysPage />);
-    expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
-  });
+  it.each(SUBSCRIPTION_CREDENTIAL_KINDS)(
+    "opens the %s recovery flow for the current user only",
+    async (kind) => {
+      const { provider, displayName } = SUBSCRIPTION_CREDENTIALS[kind];
+      vi.mocked(useHasPermissions).mockReturnValue({
+        data: true,
+        isPending: false,
+      } as ReturnType<typeof useHasPermissions>);
+      vi.mocked(useSession).mockReturnValue({
+        data: { user: { id: "viewer" } },
+      } as ReturnType<typeof useSession>);
+      mockUseLlmProviderApiKeys.mockReturnValue({
+        data: [
+          {
+            id: "other-key",
+            provider,
+            scope: "personal",
+            userId: "other",
+            subscriptionKind: kind,
+          },
+          {
+            id: "own-key",
+            provider,
+            scope: "personal",
+            userId: "viewer",
+            subscriptionKind: kind,
+          },
+        ],
+        isPending: false,
+      });
+      useDataTableQueryParamsMock.mockReturnValue(
+        urlState(`reconnect=${kind}&search=kept`),
+      );
+      const { rerender } = render(<ApiKeysPage />);
+      expect(await screen.findByTestId("create-dialog")).toHaveTextContent(
+        `Reconnect ${displayName}`,
+      );
+      expect(screen.getByTestId("create-dialog")).toHaveTextContent("own-key");
+      expect(screen.getByTestId("create-dialog")).not.toHaveTextContent(
+        "other-key",
+      );
+      fireEvent.click(
+        within(screen.getByTestId("create-dialog")).getByRole("button", {
+          name: "Cancel",
+        }),
+      );
+      expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
+      expect(vi.mocked(useRouter)().replace).toHaveBeenCalledWith(
+        "/llm/model-providers?search=kept",
+        { scroll: false },
+      );
+      rerender(<ApiKeysPage />);
+      expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
+    },
+  );
 
   it("ignores unknown recovery kinds and opens self-service sign-in without key-read permission", async () => {
     vi.mocked(useHasPermissions).mockReturnValue({
@@ -547,21 +548,21 @@ describe("ApiKeysPage", () => {
     );
   });
 
-  it.each([
-    "create=xai",
-    "reconnect=x-premium",
-  ])("does not open a hidden provider from %s", (query) => {
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-      isPending: false,
-    } as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useOrganization).mockReturnValue({
-      data: { modelProviderOverrides: { xai: { hidden: true } } },
-    } as unknown as ReturnType<typeof useOrganization>);
-    useDataTableQueryParamsMock.mockReturnValue(urlState(query));
-    render(<ApiKeysPage />);
-    expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
-  });
+  it.each(["create=xai", "reconnect=x-premium"])(
+    "does not open a hidden provider from %s",
+    (query) => {
+      vi.mocked(useHasPermissions).mockReturnValue({
+        data: true,
+        isPending: false,
+      } as ReturnType<typeof useHasPermissions>);
+      vi.mocked(useOrganization).mockReturnValue({
+        data: { modelProviderOverrides: { xai: { hidden: true } } },
+      } as unknown as ReturnType<typeof useOrganization>);
+      useDataTableQueryParamsMock.mockReturnValue(urlState(query));
+      render(<ApiKeysPage />);
+      expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
+    },
+  );
 
   it("still offers subscriptions to a member who cannot read keys", () => {
     // Their key query never runs, so the cards must state the offer rather than

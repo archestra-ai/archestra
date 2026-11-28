@@ -583,11 +583,11 @@ export function SetupChecklist({
     if (include.state === "waiting") await settleInclude(read);
   }
   // Runs once, when the step is shown.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one run per showing
   useEffect(() => {
     if (started.current) return;
     started.current = true;
     void run();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- one run per showing
   }, []);
 
   // What the repository holds now, read again after each pull: a merge or an

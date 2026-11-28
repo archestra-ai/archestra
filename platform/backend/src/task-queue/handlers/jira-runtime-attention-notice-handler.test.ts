@@ -17,7 +17,6 @@ import type { JiraDbConfig } from "@/types/chatops-jira";
 import { handleAgentRunAttentionNotice } from "./agent-run-attention-notice-handler";
 
 setupTestCacheManager();
-// biome-ignore lint/correctness/useHookAtTopLevel: test network lifecycle helper
 const server = useMswServer();
 const siteUrl = "https://example.atlassian.net";
 let run: AgentRunRecord;

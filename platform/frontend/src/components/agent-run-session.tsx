@@ -50,6 +50,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { WorkspaceRetention } from "@/components/workspace-retention";
+import { useRuntimeClock } from "@/lib/agent-runtime-time";
 import {
   useCancelAgentRun,
   useContinueAgentRun,
@@ -57,7 +58,6 @@ import {
   useDeleteAgentWorkspace,
   useMyAgentRun,
 } from "@/lib/agent-runtime.query";
-import { useRuntimeClock } from "@/lib/agent-runtime-time";
 import {
   useHasPermissions,
   useScopedCapabilities,

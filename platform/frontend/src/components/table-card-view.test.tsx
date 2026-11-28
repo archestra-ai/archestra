@@ -23,7 +23,7 @@ import {
 describe("TableCardView", () => {
   beforeEach(() => {
     window.localStorage.clear();
-    // biome-ignore lint/suspicious/noDocumentCookie: resetting the view cookie between tests
+    // oxlint-disable-next-line unicorn/no-document-cookie -- resetting the view cookie between tests
     document.cookie = "test-view=; path=/; max-age=0";
     Object.defineProperty(window, "innerWidth", {
       configurable: true,

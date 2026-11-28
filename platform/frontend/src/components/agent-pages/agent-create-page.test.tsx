@@ -246,35 +246,35 @@ describe("AgentCreatePage", () => {
     }
   });
 
-  it.each([
-    false,
-    undefined,
-  ])("hides runtime choices until a runtime may be used (%s)", (allowed) => {
-    runtimeAccess.current = {
-      ...runtimeAccess.current,
-      data:
-        allowed === undefined
-          ? undefined
-          : { runtimes: [], canConfigureAny: false },
-      isPending: allowed === undefined,
-    };
-    renderAgentCreatePage();
-    expect(
-      screen.getByRole("button", { name: /^archestra built into/i }),
-    ).toBeEnabled();
-    expect(
-      screen.getByRole("button", { name: /connect via a2a/i }),
-    ).toBeEnabled();
-    for (const name of [/claude code/i, /codex/i, /custom image/i]) {
-      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
-    }
-    expect(
-      screen.queryByText("Some agent options are unavailable."),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("status", { name: "Loading Agent Runtimes" }),
-    ).not.toBeInTheDocument();
-  });
+  it.each([false, undefined])(
+    "hides runtime choices until a runtime may be used (%s)",
+    (allowed) => {
+      runtimeAccess.current = {
+        ...runtimeAccess.current,
+        data:
+          allowed === undefined
+            ? undefined
+            : { runtimes: [], canConfigureAny: false },
+        isPending: allowed === undefined,
+      };
+      renderAgentCreatePage();
+      expect(
+        screen.getByRole("button", { name: /^archestra built into/i }),
+      ).toBeEnabled();
+      expect(
+        screen.getByRole("button", { name: /connect via a2a/i }),
+      ).toBeEnabled();
+      for (const name of [/claude code/i, /codex/i, /custom image/i]) {
+        expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+      }
+      expect(
+        screen.queryByText("Some agent options are unavailable."),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("status", { name: "Loading Agent Runtimes" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("offers maintained Agent templates and prefills the existing create wizard", async () => {
     const user = userEvent.setup();

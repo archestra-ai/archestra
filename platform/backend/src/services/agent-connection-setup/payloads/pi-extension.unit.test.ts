@@ -321,16 +321,16 @@ function eventStream() {
 }
 
 describe("shipped Pi extension", () => {
-  test.each([
-    "deny",
-    "error",
-  ] as const)("%s never executes a tool, even when the host catches hook errors", async (result) => {
-    const h = host();
-    h.emit("session_start");
-    h.setResult(result);
-    await h.request();
-    expect(h.execute()).not.toHaveBeenCalled();
-  });
+  test.each(["deny", "error"] as const)(
+    "%s never executes a tool, even when the host catches hook errors",
+    async (result) => {
+      const h = host();
+      h.emit("session_start");
+      h.setResult(result);
+      await h.request();
+      expect(h.execute()).not.toHaveBeenCalled();
+    },
+  );
 
   test("executes each released exact call once, and refuses changed or nested calls", async () => {
     const h = host();
@@ -360,18 +360,18 @@ describe("shipped Pi extension", () => {
     expect(h.calls).toHaveLength(0);
   });
 
-  test.each([
-    "malformed",
-    "cyclic",
-  ])("%s tool input returns an explicit refusal without throwing", async (kind) => {
-    const h = host();
-    h.emit("session_start");
-    await h.request();
-    const input: Record<string, unknown> = { command: "echo test" };
-    input.extra = kind === "cyclic" ? input : BigInt(1);
-    expect(h.execute({ input })).not.toHaveBeenCalled();
-    expect(h.execute()).not.toHaveBeenCalled();
-  });
+  test.each(["malformed", "cyclic"])(
+    "%s tool input returns an explicit refusal without throwing",
+    async (kind) => {
+      const h = host();
+      h.emit("session_start");
+      await h.request();
+      const input: Record<string, unknown> = { command: "echo test" };
+      input.extra = kind === "cyclic" ? input : BigInt(1);
+      expect(h.execute({ input })).not.toHaveBeenCalled();
+      expect(h.execute()).not.toHaveBeenCalled();
+    },
+  );
 
   test.each([
     { events: [{ type: "error" }] },
@@ -554,195 +554,192 @@ describe("shipped Pi extension", () => {
     expect(h.execute()).not.toHaveBeenCalled();
   });
 
-  test.each([
-    false,
-    true,
-  ])("tree navigation preserves a prepared bookmark with summary=%s", async (summary) => {
-    const h = treeHost();
-    const user = h.add({
-      type: "message",
-      message: { role: "user", content: "Bookmarked task" },
-    });
-    h.add({ type: "message", message: { role: "assistant", content: [] } });
-    h.setResult("summary");
-    const preparation = {
-      ...h.prepare(String(user.id), summary),
-      label: "Review point",
-    };
-    const response = await h.emit("session_before_tree", {
-      preparation,
-      signal: new AbortController().signal,
-    });
-    expect(response?.cancel).not.toBe(true);
-    h.setLeaf(user.parentId ?? null);
-    const summaryEntry = summary
-      ? h.add({ type: "branch_summary", summary: response?.summary?.summary })
-      : undefined;
-    const bookmark = h.add({
-      type: "label",
-      label: preparation.label,
-      targetId: summaryEntry?.id ?? user.id,
-    });
-    h.emit("session_tree", {
-      newLeafId: bookmark.id,
-      summaryEntry,
-      fromExtension: summary,
-    });
-    await h.request();
-    expect(h.calls.at(-1)?.headers.get("x-pi-session-id")).toBe("root-session");
-  });
-
-  test.each([
-    "text",
-    "target",
-    "parent",
-  ])("tree completion refuses a changed bookmark %s", async (change) => {
-    const h = treeHost();
-    const preparation = {
-      ...h.prepare("before", false),
-      label: "Review point",
-    };
-    expect(
-      await h.emit("session_before_tree", {
-        preparation,
-        signal: new AbortController().signal,
-      }),
-    ).toEqual({});
-    h.setLeaf("before");
-    const bookmark = h.add({
-      type: "label",
-      label: change === "text" ? "Changed" : preparation.label,
-      targetId: change === "target" ? "other" : "before",
-    });
-    if (change === "parent") bookmark.parentId = "other";
-    expect(() => h.emit("session_tree", { newLeafId: bookmark.id })).toThrow();
-    expect(await h.request()).toEqual([
-      expect.objectContaining({ type: "error" }),
-    ]);
-    expect(h.calls).toHaveLength(0);
-  });
-
-  test.each([
-    "deny",
-    "error",
-    "allow",
-  ] as const)("tree summary cancels on %s and never falls back or releases tools", async (outcome) => {
-    const h = treeHost();
-    const target = h.add({
-      type: "message",
-      message: { role: "user", content: "Earlier" },
-    });
-    h.add({
-      type: "message",
-      message: { role: "toolResult", content: "DENIED_RAW" },
-    });
-    h.setResult(outcome);
-    expect(
-      await h.emit("session_before_tree", {
-        preparation: h.prepare(String(target.id), true),
-        signal: new AbortController().signal,
-      }),
-    ).toEqual({ cancel: true });
-    expect(h.execute()).not.toHaveBeenCalled();
-    expect(h.contexts[0]).toMatchObject({
-      messages: expect.arrayContaining([
-        expect.objectContaining({ role: "toolResult" }),
-      ]),
-    });
-  });
-
-  test.each([
-    "abort",
-    "shutdown",
-    "model",
-    "session",
-  ])("tree summary cancels if %s changes while streaming", async (change) => {
-    const h = treeHost();
-    const target = h.add({
-      type: "message",
-      message: { role: "user", content: "Earlier" },
-    });
-    h.add({ type: "message", message: { role: "assistant", content: [] } });
-    const controller = new AbortController();
-    h.setResult("summary");
-    h.setStream({
-      beforeFinish: () => {
-        if (change === "abort") controller.abort();
-        if (change === "shutdown") h.emit("session_shutdown");
-        if (change === "model") h.emit("model_select");
-        if (change === "session") h.setId("other-session");
-      },
-    });
-    expect(
-      await h.emit("session_before_tree", {
-        preparation: h.prepare(String(target.id), true),
-        signal: controller.signal,
-      }),
-    ).toEqual({ cancel: true });
-    expect(h.execute()).not.toHaveBeenCalled();
-  });
-
-  test.each([
-    "source",
-    "ancestor",
-    "binding",
-    "leaf",
-    "target",
-  ])("tree rejects changed %s before inference", async (change) => {
-    const h = treeHost();
-    const target = h.add({
-      type: "message",
-      message: { role: "user", content: "Earlier" },
-    });
-    h.add({ type: "message", message: { role: "assistant", content: [] } });
-    const preparation = h.prepare(String(target.id), true);
-    if (change === "source") preparation.entriesToSummarize = [];
-    if (change === "ancestor") preparation.commonAncestorId = "missing";
-    if (change === "binding")
-      h.entries.push({
-        type: "custom",
-        customType: "archestra-policy-session",
-        data: { sessionId: "fresh-authority" },
+  test.each([false, true])(
+    "tree navigation preserves a prepared bookmark with summary=%s",
+    async (summary) => {
+      const h = treeHost();
+      const user = h.add({
+        type: "message",
+        message: { role: "user", content: "Bookmarked task" },
       });
-    if (change === "leaf") preparation.oldLeafId = "missing";
-    if (change === "target") preparation.targetId = "missing";
-    expect(
-      await h.emit("session_before_tree", {
+      h.add({ type: "message", message: { role: "assistant", content: [] } });
+      h.setResult("summary");
+      const preparation = {
+        ...h.prepare(String(user.id), summary),
+        label: "Review point",
+      };
+      const response = await h.emit("session_before_tree", {
         preparation,
         signal: new AbortController().signal,
-      }),
-    ).toEqual({ cancel: true });
-    expect(h.calls).toHaveLength(0);
-  });
-
-  test.each([
-    "duplicate",
-    "binding",
-  ])("tree completion rejects %s authority changes and disables inference", async (change) => {
-    const h = treeHost();
-    const preparation = h.prepare("before", false);
-    expect(
-      await h.emit("session_before_tree", {
-        preparation,
-        signal: new AbortController().signal,
-      }),
-    ).toEqual({});
-    h.setLeaf("before");
-    const event = { newLeafId: "before" };
-    if (change === "duplicate") h.emit("session_tree", event);
-    else
-      h.entries.push({
-        type: "custom",
-        customType: "archestra-policy-session",
-        data: { sessionId: "changed-after-preparation" },
       });
-    expect(() => h.emit("session_tree", event)).toThrow();
-    expect(await h.request()).toEqual([
-      expect.objectContaining({ type: "error" }),
-    ]);
-    expect(h.calls).toHaveLength(0);
-    expect(h.execute()).not.toHaveBeenCalled();
-  });
+      expect(response?.cancel).not.toBe(true);
+      h.setLeaf(user.parentId ?? null);
+      const summaryEntry = summary
+        ? h.add({ type: "branch_summary", summary: response?.summary?.summary })
+        : undefined;
+      const bookmark = h.add({
+        type: "label",
+        label: preparation.label,
+        targetId: summaryEntry?.id ?? user.id,
+      });
+      h.emit("session_tree", {
+        newLeafId: bookmark.id,
+        summaryEntry,
+        fromExtension: summary,
+      });
+      await h.request();
+      expect(h.calls.at(-1)?.headers.get("x-pi-session-id")).toBe(
+        "root-session",
+      );
+    },
+  );
+
+  test.each(["text", "target", "parent"])(
+    "tree completion refuses a changed bookmark %s",
+    async (change) => {
+      const h = treeHost();
+      const preparation = {
+        ...h.prepare("before", false),
+        label: "Review point",
+      };
+      expect(
+        await h.emit("session_before_tree", {
+          preparation,
+          signal: new AbortController().signal,
+        }),
+      ).toEqual({});
+      h.setLeaf("before");
+      const bookmark = h.add({
+        type: "label",
+        label: change === "text" ? "Changed" : preparation.label,
+        targetId: change === "target" ? "other" : "before",
+      });
+      if (change === "parent") bookmark.parentId = "other";
+      expect(() =>
+        h.emit("session_tree", { newLeafId: bookmark.id }),
+      ).toThrow();
+      expect(await h.request()).toEqual([
+        expect.objectContaining({ type: "error" }),
+      ]);
+      expect(h.calls).toHaveLength(0);
+    },
+  );
+
+  test.each(["deny", "error", "allow"] as const)(
+    "tree summary cancels on %s and never falls back or releases tools",
+    async (outcome) => {
+      const h = treeHost();
+      const target = h.add({
+        type: "message",
+        message: { role: "user", content: "Earlier" },
+      });
+      h.add({
+        type: "message",
+        message: { role: "toolResult", content: "DENIED_RAW" },
+      });
+      h.setResult(outcome);
+      expect(
+        await h.emit("session_before_tree", {
+          preparation: h.prepare(String(target.id), true),
+          signal: new AbortController().signal,
+        }),
+      ).toEqual({ cancel: true });
+      expect(h.execute()).not.toHaveBeenCalled();
+      expect(h.contexts[0]).toMatchObject({
+        messages: expect.arrayContaining([
+          expect.objectContaining({ role: "toolResult" }),
+        ]),
+      });
+    },
+  );
+
+  test.each(["abort", "shutdown", "model", "session"])(
+    "tree summary cancels if %s changes while streaming",
+    async (change) => {
+      const h = treeHost();
+      const target = h.add({
+        type: "message",
+        message: { role: "user", content: "Earlier" },
+      });
+      h.add({ type: "message", message: { role: "assistant", content: [] } });
+      const controller = new AbortController();
+      h.setResult("summary");
+      h.setStream({
+        beforeFinish: () => {
+          if (change === "abort") controller.abort();
+          if (change === "shutdown") h.emit("session_shutdown");
+          if (change === "model") h.emit("model_select");
+          if (change === "session") h.setId("other-session");
+        },
+      });
+      expect(
+        await h.emit("session_before_tree", {
+          preparation: h.prepare(String(target.id), true),
+          signal: controller.signal,
+        }),
+      ).toEqual({ cancel: true });
+      expect(h.execute()).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(["source", "ancestor", "binding", "leaf", "target"])(
+    "tree rejects changed %s before inference",
+    async (change) => {
+      const h = treeHost();
+      const target = h.add({
+        type: "message",
+        message: { role: "user", content: "Earlier" },
+      });
+      h.add({ type: "message", message: { role: "assistant", content: [] } });
+      const preparation = h.prepare(String(target.id), true);
+      if (change === "source") preparation.entriesToSummarize = [];
+      if (change === "ancestor") preparation.commonAncestorId = "missing";
+      if (change === "binding")
+        h.entries.push({
+          type: "custom",
+          customType: "archestra-policy-session",
+          data: { sessionId: "fresh-authority" },
+        });
+      if (change === "leaf") preparation.oldLeafId = "missing";
+      if (change === "target") preparation.targetId = "missing";
+      expect(
+        await h.emit("session_before_tree", {
+          preparation,
+          signal: new AbortController().signal,
+        }),
+      ).toEqual({ cancel: true });
+      expect(h.calls).toHaveLength(0);
+    },
+  );
+
+  test.each(["duplicate", "binding"])(
+    "tree completion rejects %s authority changes and disables inference",
+    async (change) => {
+      const h = treeHost();
+      const preparation = h.prepare("before", false);
+      expect(
+        await h.emit("session_before_tree", {
+          preparation,
+          signal: new AbortController().signal,
+        }),
+      ).toEqual({});
+      h.setLeaf("before");
+      const event = { newLeafId: "before" };
+      if (change === "duplicate") h.emit("session_tree", event);
+      else
+        h.entries.push({
+          type: "custom",
+          customType: "archestra-policy-session",
+          data: { sessionId: "changed-after-preparation" },
+        });
+      expect(() => h.emit("session_tree", event)).toThrow();
+      expect(await h.request()).toEqual([
+        expect.objectContaining({ type: "error" }),
+      ]);
+      expect(h.calls).toHaveLength(0);
+      expect(h.execute()).not.toHaveBeenCalled();
+    },
+  );
 
   test("duplicate or unprepared tree completion fails closed", async () => {
     const h = treeHost();
@@ -797,51 +794,50 @@ describe("shipped Pi extension", () => {
     expect(h.calls[1].headers.get("x-pi-session-id")).toBe("root-session");
   });
 
-  test.each([
-    "error",
-    "allow",
-  ] as const)("compaction explicitly cancels on %s and never releases summary tools", async (result) => {
-    const h = host();
-    h.emit("session_start");
-    h.setResult(result);
-    expect(
-      await h.emit("session_before_compact", {
-        preparation: {
-          messagesToSummarize: [],
-          turnPrefixMessages: [],
-          firstKeptEntryId: "kept",
-          tokensBefore: 1234,
-        },
-        signal: new AbortController().signal,
-      }),
-    ).toEqual({ cancel: true });
-    expect(h.execute()).not.toHaveBeenCalled();
-  });
+  test.each(["error", "allow"] as const)(
+    "compaction explicitly cancels on %s and never releases summary tools",
+    async (result) => {
+      const h = host();
+      h.emit("session_start");
+      h.setResult(result);
+      expect(
+        await h.emit("session_before_compact", {
+          preparation: {
+            messagesToSummarize: [],
+            turnPrefixMessages: [],
+            firstKeptEntryId: "kept",
+            tokensBefore: 1234,
+          },
+          signal: new AbortController().signal,
+        }),
+      ).toEqual({ cancel: true });
+      expect(h.execute()).not.toHaveBeenCalled();
+    },
+  );
 
-  test.each([
-    "Approve",
-    "Deny",
-    undefined,
-  ])("returns only the exact UI answer %s", async (answer) => {
-    const h = host();
-    h.emit("session_start");
-    h.context.ui.select.mockResolvedValue(answer);
-    const result = await h.tools.pi_ask_user.execute(
-      "review",
-      {
+  test.each(["Approve", "Deny", undefined])(
+    "returns only the exact UI answer %s",
+    async (answer) => {
+      const h = host();
+      h.emit("session_start");
+      h.context.ui.select.mockResolvedValue(answer);
+      const result = await h.tools.pi_ask_user.execute(
+        "review",
+        {
+          question: "Approve this exact call?",
+          options: [{ label: "Approve" }, { label: "Deny" }],
+        },
+        undefined,
+        undefined,
+        h.context,
+      );
+      expect(JSON.parse(result.content[0].text)).toEqual({
         question: "Approve this exact call?",
-        options: [{ label: "Approve" }, { label: "Deny" }],
-      },
-      undefined,
-      undefined,
-      h.context,
-    );
-    expect(JSON.parse(result.content[0].text)).toEqual({
-      question: "Approve this exact call?",
-      status: answer === undefined ? "cancelled" : "answered",
-      ...(answer === undefined ? {} : { selection: answer }),
-    });
-  });
+        status: answer === undefined ? "cancelled" : "answered",
+        ...(answer === undefined ? {} : { selection: answer }),
+      });
+    },
+  );
 
   test("text asserting approval is not an option selection", async () => {
     const h = host();
@@ -925,28 +921,29 @@ test("native provider/model switching retains policy identity and routes qualifi
   expect(h.execute()).not.toHaveBeenCalled();
 });
 
-test.each([
-  401, 403, 429, 500,
-])("reports safe proxy HTTP %s without releasing tools or exposing response data", async (status) => {
-  const h = host();
-  await h.emit("session_start");
-  await h.request(); // A previous successful call must not leave a usable permit.
-  h.fetch.mockResolvedValueOnce(
-    new Response("PRIVATE_BODY_WITH_CREDENTIAL_AND_DENIED_TOOL_RESULT", {
-      status,
-      statusText: "PRIVATE_STATUS_TEXT",
-    }),
-  );
-  const events = await h.request();
-  const emitted = JSON.stringify(events);
-  expect(emitted).toContain(`HTTP ${status}`);
-  expect(emitted).toContain("No local tools were authorized");
-  expect(emitted).not.toContain("PRIVATE_");
-  expect(events).not.toContainEqual(
-    expect.objectContaining({ type: "toolcall_end" }),
-  );
-  expect(h.execute()).not.toHaveBeenCalled();
-});
+test.each([401, 403, 429, 500])(
+  "reports safe proxy HTTP %s without releasing tools or exposing response data",
+  async (status) => {
+    const h = host();
+    await h.emit("session_start");
+    await h.request(); // A previous successful call must not leave a usable permit.
+    h.fetch.mockResolvedValueOnce(
+      new Response("PRIVATE_BODY_WITH_CREDENTIAL_AND_DENIED_TOOL_RESULT", {
+        status,
+        statusText: "PRIVATE_STATUS_TEXT",
+      }),
+    );
+    const events = await h.request();
+    const emitted = JSON.stringify(events);
+    expect(emitted).toContain(`HTTP ${status}`);
+    expect(emitted).toContain("No local tools were authorized");
+    expect(emitted).not.toContain("PRIVATE_");
+    expect(events).not.toContainEqual(
+      expect.objectContaining({ type: "toolcall_end" }),
+    );
+    expect(h.execute()).not.toHaveBeenCalled();
+  },
+);
 
 test("network and SDK failure text cannot become a credential-bearing Pi error", async () => {
   const h = host();

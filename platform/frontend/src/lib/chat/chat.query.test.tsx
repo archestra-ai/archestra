@@ -420,24 +420,24 @@ describe("useConversationFiles error handling", () => {
     vi.clearAllMocks();
   });
 
-  it.each([
-    500,
-    undefined,
-  ])("returns null silently on error (status %s)", async (status) => {
-    vi.mocked(archestraApiSdk.getChatConversationFiles).mockResolvedValue(
-      errorResult(status) as Awaited<
-        ReturnType<typeof archestraApiSdk.getChatConversationFiles>
-      >,
-    );
+  it.each([500, undefined])(
+    "returns null silently on error (status %s)",
+    async (status) => {
+      vi.mocked(archestraApiSdk.getChatConversationFiles).mockResolvedValue(
+        errorResult(status) as Awaited<
+          ReturnType<typeof archestraApiSdk.getChatConversationFiles>
+        >,
+      );
 
-    const { result } = renderHook(() => useConversationFiles("c1"), {
-      wrapper: createWrapper(),
-    });
+      const { result } = renderHook(() => useConversationFiles("c1"), {
+        wrapper: createWrapper(),
+      });
 
-    await waitFor(() => expect(result.current.data).toBeNull());
-    expect(result.current.isError).toBe(false);
-    expect(mockedHandleApiError).not.toHaveBeenCalled();
-  });
+      await waitFor(() => expect(result.current.data).toBeNull());
+      expect(result.current.isError).toBe(false);
+      expect(mockedHandleApiError).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("useConversationEnabledTools status handling", () => {
@@ -990,24 +990,24 @@ describe("useStopChatStream", () => {
     vi.clearAllMocks();
   });
 
-  it.each([
-    500,
-    undefined,
-  ])("rejects a failed stop with status %s", async (status) => {
-    vi.mocked(archestraApiSdk.stopChatStream).mockResolvedValue(
-      errorResult(status) as Awaited<
-        ReturnType<typeof archestraApiSdk.stopChatStream>
-      >,
-    );
-    const { result } = renderHook(() => useStopChatStream(), {
-      wrapper: createWrapper(),
-    });
+  it.each([500, undefined])(
+    "rejects a failed stop with status %s",
+    async (status) => {
+      vi.mocked(archestraApiSdk.stopChatStream).mockResolvedValue(
+        errorResult(status) as Awaited<
+          ReturnType<typeof archestraApiSdk.stopChatStream>
+        >,
+      );
+      const { result } = renderHook(() => useStopChatStream(), {
+        wrapper: createWrapper(),
+      });
 
-    await act(async () => {
-      await expect(result.current.mutateAsync("c1")).rejects.toThrow("boom");
-    });
-    expect(mockedHandleApiError).toHaveBeenCalledWith({ message: "boom" });
-  });
+      await act(async () => {
+        await expect(result.current.mutateAsync("c1")).rejects.toThrow("boom");
+      });
+      expect(mockedHandleApiError).toHaveBeenCalledWith({ message: "boom" });
+    },
+  );
 });
 
 describe("useResolveChatMcpElicitation", () => {
@@ -1060,19 +1060,19 @@ describe("useResolveChatMcpElicitation", () => {
     expect(mockedHandleApiError).not.toHaveBeenCalled();
   });
 
-  it.each([
-    500,
-    undefined,
-  ])("reports any other failure (status %s) and keeps the question answerable", async (status) => {
-    vi.mocked(archestraApiSdk.resolveChatMcpElicitation).mockResolvedValue(
-      errorResult(status) as Awaited<
-        ReturnType<typeof archestraApiSdk.resolveChatMcpElicitation>
-      >,
-    );
+  it.each([500, undefined])(
+    "reports any other failure (status %s) and keeps the question answerable",
+    async (status) => {
+      vi.mocked(archestraApiSdk.resolveChatMcpElicitation).mockResolvedValue(
+        errorResult(status) as Awaited<
+          ReturnType<typeof archestraApiSdk.resolveChatMcpElicitation>
+        >,
+      );
 
-    expect(await answer()).toBe("failed");
-    expect(mockedHandleApiError).toHaveBeenCalledWith({ message: "boom" });
-  });
+      expect(await answer()).toBe("failed");
+      expect(mockedHandleApiError).toHaveBeenCalledWith({ message: "boom" });
+    },
+  );
 });
 
 describe("useClearChatErrors", () => {
@@ -1202,37 +1202,41 @@ describe("conversation settings reach the wire", () => {
     );
   });
 
-  it.each([
-    "project-1",
-    null,
-  ])("refreshes only the relevant Project Recents when creating a chat in %s", async (projectId) => {
-    const saved = { ...makeConversation(), projectId };
-    vi.mocked(archestraApiSdk.createChatConversation).mockResolvedValue({
-      data: saved,
-      error: undefined,
-    } as Awaited<ReturnType<typeof archestraApiSdk.createChatConversation>>);
-    const queryClient = new QueryClient();
-    const recents = ["projects", "project-1", "conversations"];
-    const unrelatedRecents = ["projects", "project-2", "conversations"];
-    queryClient.setQueryData(recents, []);
-    queryClient.setQueryData(unrelatedRecents, []);
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    const { result } = renderHook(() => useCreateConversation(), { wrapper });
+  it.each(["project-1", null])(
+    "refreshes only the relevant Project Recents when creating a chat in %s",
+    async (projectId) => {
+      const saved = { ...makeConversation(), projectId };
+      vi.mocked(archestraApiSdk.createChatConversation).mockResolvedValue({
+        data: saved,
+        error: undefined,
+      } as Awaited<ReturnType<typeof archestraApiSdk.createChatConversation>>);
+      const queryClient = new QueryClient();
+      const recents = ["projects", "project-1", "conversations"];
+      const unrelatedRecents = ["projects", "project-2", "conversations"];
+      queryClient.setQueryData(recents, []);
+      queryClient.setQueryData(unrelatedRecents, []);
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      );
+      const { result } = renderHook(() => useCreateConversation(), { wrapper });
 
-    await act(async () => {
-      await result.current.mutateAsync({
-        agentId: "agent-a",
-        projectId: projectId ?? undefined,
+      await act(async () => {
+        await result.current.mutateAsync({
+          agentId: "agent-a",
+          projectId: projectId ?? undefined,
+        });
       });
-    });
 
-    expect(queryClient.getQueryState(recents)?.isInvalidated).toBe(!!projectId);
-    expect(queryClient.getQueryState(unrelatedRecents)?.isInvalidated).toBe(
-      false,
-    );
-  });
+      expect(queryClient.getQueryState(recents)?.isInvalidated).toBe(
+        !!projectId,
+      );
+      expect(queryClient.getQueryState(unrelatedRecents)?.isInvalidated).toBe(
+        false,
+      );
+    },
+  );
 
   it("sends the effort when creating a conversation", async () => {
     vi.mocked(archestraApiSdk.createChatConversation).mockResolvedValue({

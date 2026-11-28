@@ -44,7 +44,7 @@ beforeEach(() => {
       files: [],
     },
     isPending: false,
-    // biome-ignore lint/suspicious/noExplicitAny: partial query state is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial query state is enough
   } as any);
 });
 

@@ -192,25 +192,23 @@ export function useAvailableAgentCatalogTemplates() {
           ...builtIns,
           ...(custom.data ?? [])
             .filter((item) => !item.hidden && usable.has(item.id))
-            .map(
-              (item): AgentCatalogTemplate => ({
-                id: item.id,
-                customTemplateId: item.id,
+            .map((item): AgentCatalogTemplate => ({
+              id: item.id,
+              customTemplateId: item.id,
+              name: item.name,
+              description: item.description,
+              summary:
+                item.description ||
+                "Run an agent from this custom runtime template.",
+              icon: item.icon,
+              initialValues: {
                 name: item.name,
                 description: item.description,
-                summary:
-                  item.description ||
-                  "Run an agent from this custom runtime template.",
                 icon: item.icon,
-                initialValues: {
-                  name: item.name,
-                  description: item.description,
-                  icon: item.icon,
-                  accessAllTools: true,
-                  runtime: buildCustomAgentRuntime({ image: item.image }),
-                },
-              }),
-            ),
+                accessAllTools: true,
+                runtime: buildCustomAgentRuntime({ image: item.image }),
+              },
+            })),
         ].sort((a, b) => {
           const position = (id: string) =>
             runtimeTemplatePosition(

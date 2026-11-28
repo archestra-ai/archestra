@@ -20,14 +20,13 @@ const NAMESPACE =
   process.env.ARCHESTRA_TEST_SANDBOX_NAMESPACE === "1" &&
   namespaceAvailable();
 describe.skipIf(!SANDBOX_IMAGE && !NAMESPACE)("sandbox supervisor", () => {
-  it.each([
-    false,
-    true,
-  ])("retains terminal and transcript content without logging it (closed stdout: %s)", (closeSupervisorStdout) => {
-    const terminal = "private-terminal-marker";
-    const transcript = JSON.stringify({ text: "private-transcript-marker" });
-    const result = runInContainer(
-      `
+  it.each([false, true])(
+    "retains terminal and transcript content without logging it (closed stdout: %s)",
+    (closeSupervisorStdout) => {
+      const terminal = "private-terminal-marker";
+      const transcript = JSON.stringify({ text: "private-transcript-marker" });
+      const result = runInContainer(
+        `
 set +x
 cat > /var/run/archestra/turns/1.request <<'REQUEST'
 printf '${terminal}\\n'
@@ -48,18 +47,22 @@ assert recording.endswith(suffix)
 PYTHON
 echo VERIFIED
 `,
-      { closeSupervisorStdout },
-    );
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain("VERIFIED");
-    for (const output of [result.stdout, result.stderr]) {
-      expect(output).not.toContain(terminal);
-      expect(output).not.toContain(transcript);
-      expect(output).not.toContain(Buffer.from(transcript).toString("base64"));
-      expect(output).not.toContain("archestra-terminal-size=");
-      expect(output).not.toContain("archestra-readable-transcript=");
-    }
-  }, 30_000);
+        { closeSupervisorStdout },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain("VERIFIED");
+      for (const output of [result.stdout, result.stderr]) {
+        expect(output).not.toContain(terminal);
+        expect(output).not.toContain(transcript);
+        expect(output).not.toContain(
+          Buffer.from(transcript).toString("base64"),
+        );
+        expect(output).not.toContain("archestra-terminal-size=");
+        expect(output).not.toContain("archestra-readable-transcript=");
+      }
+    },
+    30_000,
+  );
 
   it("stops the Pod with the full-volume status when the agent fills the volume and exits", () => {
     // The turn's own result no longer fits: no empty result may appear, and
@@ -232,11 +235,10 @@ echo VERIFIED
     expect(result.stdout).toContain("VERIFIED");
   }, 30_000);
 
-  it.each([
-    "disconnect",
-    "parser error",
-  ])("fails a recording %s without losing output or ending the workspace", (failure) => {
-    const result = runInContainer(`
+  it.each(["disconnect", "parser error"])(
+    "fails a recording %s without losing output or ending the workspace",
+    (failure) => {
+      const result = runInContainer(`
 printf 'echo retained-output; touch /tmp/started; sleep 60\\n' > /var/run/archestra/turns/1.request
 wait_for /tmp/started
 ${failure === "disconnect" ? 'client="$(tmux list-clients -F \'#{client_name}\')"\ntmux detach-client -t "$client"' : "printf 'not-a-tmux-command\\n' > /var/run/archestra/turns/1.recording-input"}
@@ -255,9 +257,11 @@ test "$(cat /var/run/archestra/turns/2.exit)" = 0
 grep -q follow-up /var/run/archestra/turns/2.log
 echo VERIFIED
 `);
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain("VERIFIED");
-  }, 30_000);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain("VERIFIED");
+    },
+    30_000,
+  );
 
   it("reports a failed full-screen client's own failure and keeps the workspace", () => {
     // A stopped TUI leaves focus reporting on in its dead pane; detaching the
@@ -488,11 +492,10 @@ echo VERIFIED
     expect(result.stdout).toContain("VERIFIED");
   }, 30_000);
 
-  it.each([
-    true,
-    false,
-  ])("fails an interrupted request without replaying its side effects (failure file writable: %s)", (writable) => {
-    const result = runInContainer(`
+  it.each([true, false])(
+    "fails an interrupted request without replaying its side effects (failure file writable: %s)",
+    (writable) => {
+      const result = runInContainer(`
 mkdir -p /var/run/archestra/turns
 touch /var/run/archestra/turns/1.started
 ${writable ? "" : 'mkdir "/var/run/archestra/turns/1.failure.tmp.$supervisor"'}
@@ -514,9 +517,11 @@ test ! -f /var/run/archestra/replayed
 kill -0 "$supervisor"
 echo VERIFIED
 `);
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain("VERIFIED");
-  }, 30_000);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain("VERIFIED");
+    },
+    30_000,
+  );
 
   it("explains a crashed pane without replaying the turn", () => {
     const result = runInContainer(`

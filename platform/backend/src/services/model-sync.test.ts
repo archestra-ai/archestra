@@ -22,7 +22,6 @@ import {
 
 // Keep the real client and stub HTTP so imports through the runtime launch
 // path cannot capture a different singleton from a partial module mock.
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper, not a React hook
 const server = useMswServer(
   http.get("https://models.dev/api.json", () => HttpResponse.json({})),
 );
@@ -172,56 +171,55 @@ describe("ModelSyncService", () => {
       expectedTier: null,
     },
     { cost: { input: 0, output: 0 }, expectedInput: "0", expectedTier: null },
-  ])("keeps the context tier with the flat tariff source (cost=$cost)", ({
-    cost,
-    expectedInput,
-    expectedTier,
-  }) => {
-    const modelId = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
-    const [model] = buildModelsToUpsert({
-      provider: "bedrock",
-      models: [{ id: modelId }],
-      modelsDevData: {
-        "amazon-bedrock": {
-          id: "amazon-bedrock",
-          name: "Bedrock",
-          models: {
-            [modelId]: {
-              id: modelId,
-              name: "Metadata-only profile",
-              limit: { context: 1000000 },
-              cost,
+  ])(
+    "keeps the context tier with the flat tariff source (cost=$cost)",
+    ({ cost, expectedInput, expectedTier }) => {
+      const modelId = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
+      const [model] = buildModelsToUpsert({
+        provider: "bedrock",
+        models: [{ id: modelId }],
+        modelsDevData: {
+          "amazon-bedrock": {
+            id: "amazon-bedrock",
+            name: "Bedrock",
+            models: {
+              [modelId]: {
+                id: modelId,
+                name: "Metadata-only profile",
+                limit: { context: 1000000 },
+                cost,
+              },
             },
           },
-        },
-        anthropic: {
-          id: "anthropic",
-          name: "Anthropic",
-          models: {
-            "claude-sonnet-4-5": {
-              id: "claude-sonnet-4-5",
-              name: "Canonical model",
-              cost: {
-                input: 3,
-                output: 15,
-                tiers: [
-                  {
-                    input: 6,
-                    output: 30,
-                    tier: { type: "context", size: 200000 },
-                  },
-                ],
+          anthropic: {
+            id: "anthropic",
+            name: "Anthropic",
+            models: {
+              "claude-sonnet-4-5": {
+                id: "claude-sonnet-4-5",
+                name: "Canonical model",
+                cost: {
+                  input: 3,
+                  output: 15,
+                  tiers: [
+                    {
+                      input: 6,
+                      output: 30,
+                      tier: { type: "context", size: 200000 },
+                    },
+                  ],
+                },
               },
             },
           },
         },
-      },
-    });
-    expect(model.promptPricePerToken).toBe(expectedInput);
-    expect(model.syncedLongContextPricing?.pricePerMillionInput ?? null).toBe(
-      expectedTier,
-    );
-  });
+      });
+      expect(model.promptPricePerToken).toBe(expectedInput);
+      expect(model.syncedLongContextPricing?.pricePerMillionInput ?? null).toBe(
+        expectedTier,
+      );
+    },
+  );
 
   test("keeps custom Jev endpoint prices unknown during model synchronization", async ({
     makeOrganization,
@@ -781,7 +779,7 @@ describe("ModelSyncService", () => {
     // Set custom pricing and user-edited capabilities
     const model = await ModelModel.findByProviderAndModelId("openai", "gpt-4o");
     expect(model).not.toBeNull();
-    // biome-ignore lint/style/noNonNullAssertion: asserted above
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- asserted above
     await ModelModel.update(model!.id, {
       customPricePerMillionInput: "1.00",
       customPricePerMillionOutput: "2.00",
@@ -992,7 +990,7 @@ describe("ModelSyncService", () => {
     expect(imagePreview?.inputModalities).toEqual(["text", "image"]);
     expect(imagePreview?.outputModalities).toEqual(["image"]);
 
-    // biome-ignore lint/style/noNonNullAssertion: asserted above
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- asserted above
     await ModelModel.update(flash!.id, {
       inputModalities: ["text", "image"],
       outputModalities: ["text", "image"],

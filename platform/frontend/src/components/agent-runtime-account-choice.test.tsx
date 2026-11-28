@@ -633,32 +633,31 @@ describe("a person's account for an agent", () => {
       setAside: "provider",
       line: "This agent runs only on each person's own subscription.",
     },
-  ] as const)("replaces the form with one line under the $lock lock, whatever the person chose before", async ({
-    lock,
-    setAside,
-    line,
-  }) => {
-    account.lock = lock;
-    account.choice = {
-      authentication: setAside,
-      llmApiKeyId: null,
-      modelId: null,
-      claudeModel: null,
-    };
-    account.choiceError =
-      "This agent is locked, so your own choice is not used.";
-    show();
+  ] as const)(
+    "replaces the form with one line under the $lock lock, whatever the person chose before",
+    async ({ lock, setAside, line }) => {
+      account.lock = lock;
+      account.choice = {
+        authentication: setAside,
+        llmApiKeyId: null,
+        modelId: null,
+        claudeModel: null,
+      };
+      account.choiceError =
+        "This agent is locked, so your own choice is not used.";
+      show();
 
-    expect(await screen.findByText("Account locked")).toBeInTheDocument();
-    expect(screen.getByText(line)).toBeInTheDocument();
-    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(/so your own choice is not used/),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Save" }),
-    ).not.toBeInTheDocument();
-  });
+      expect(await screen.findByText("Account locked")).toBeInTheDocument();
+      expect(screen.getByText(line)).toBeInTheDocument();
+      expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(/so your own choice is not used/),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Save" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("follows a lock that arrives while the choice is open", async () => {
     show();
@@ -789,27 +788,29 @@ describe("a person's account for an agent", () => {
       open: "nothing",
       description: "The agent's connection and model.",
     },
-  ] as const)("says what the company API key runs on where $open is left to the person", async ({
-    open,
-    description,
-  }) => {
-    account.companyAccount = companyAccount({
-      connection: {
-        id: open === "both" ? null : "agent-key",
-        name: open === "both" ? null : "Agent key",
-        provider: open === "both" ? null : "openai",
-        fixedBy: open === "both" ? null : "agent",
-      },
-      model: {
-        id: open === "nothing" ? "model-agent" : null,
-        name: open === "nothing" ? "Agent model" : null,
-        fixedBy: open === "nothing" ? "runtime" : null,
-      },
-    });
-    show();
+  ] as const)(
+    "says what the company API key runs on where $open is left to the person",
+    async ({ open, description }) => {
+      account.companyAccount = companyAccount({
+        connection: {
+          id: open === "both" ? null : "agent-key",
+          name: open === "both" ? null : "Agent key",
+          provider: open === "both" ? null : "openai",
+          fixedBy: open === "both" ? null : "agent",
+        },
+        model: {
+          id: open === "nothing" ? "model-agent" : null,
+          name: open === "nothing" ? "Agent model" : null,
+          fixedBy: open === "nothing" ? "runtime" : null,
+        },
+      });
+      show();
 
-    expect(within(await choices()).getByText(description)).toBeInTheDocument();
-  });
+      expect(
+        within(await choices()).getByText(description),
+      ).toBeInTheDocument();
+    },
+  );
 
   it("offers the company API key where its parts are the person's to pick, and stores the way alone", async () => {
     // The agent runs on subscriptions and sets nothing for the company API
@@ -2375,28 +2376,31 @@ describe("the account row on an agent's page", () => {
     it.each([
       ["the agent", "agent", "Locked in this agent's settings."],
       ["the runtime", "runtime", "Locked in the runtime's settings."],
-    ] as const)("shows both fields locked where %s fixes both, and where each is set", async (_level, fixedBy, lockedIn) => {
-      // One of the connections the person can list.
-      account.companyAccount = companyAccount({
-        connection: {
-          id: "key-openai",
-          name: "Company OpenAI",
-          provider: "openai",
-          fixedBy,
-        },
-        model: { id: "model-agent", name: "Agent model", fixedBy },
-      });
-      renderRow();
+    ] as const)(
+      "shows both fields locked where %s fixes both, and where each is set",
+      async (_level, fixedBy, lockedIn) => {
+        // One of the connections the person can list.
+        account.companyAccount = companyAccount({
+          connection: {
+            id: "key-openai",
+            name: "Company OpenAI",
+            provider: "openai",
+            fixedBy,
+          },
+          model: { id: "model-agent", name: "Agent model", fixedBy },
+        });
+        renderRow();
 
-      const connection = await connectionField("Company OpenAI");
-      const model = await modelField("Agent model");
-      for (const field of [connection, model]) {
-        expect(field).toBeDisabled();
-        expect(field).toHaveAccessibleDescription(lockedIn);
-      }
-      // Nothing to pick from: no list of models is asked for.
-      expect(modelRequests).toEqual([]);
-    });
+        const connection = await connectionField("Company OpenAI");
+        const model = await modelField("Agent model");
+        for (const field of [connection, model]) {
+          expect(field).toBeDisabled();
+          expect(field).toHaveAccessibleDescription(lockedIn);
+        }
+        // Nothing to pick from: no list of models is asked for.
+        expect(modelRequests).toEqual([]);
+      },
+    );
 
     it("shows only the model, locked, where the connection fixed above is not one the person may see", async () => {
       account.companyAccount = companyAccount({

@@ -168,9 +168,9 @@ export function RuntimeTemplateSection({
     ),
   });
   const openedByLink = linked.entity?.id;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: opened once per link, with the list as it is then
   useEffect(() => {
     if (openedByLink) editRuntime(openedByLink);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- opened once per link, with the list as it is then
   }, [openedByLink]);
   const closeLinked = linked.close;
   const customImageHidden = isIntegrationHidden(

@@ -517,7 +517,7 @@ function isCardInteractiveTarget(
  * entry, so a server render can read it.
  */
 function writeViewCookie(storageKey: string, value: TableCardViewMode) {
-  // biome-ignore lint/suspicious/noDocumentCookie: a plain first-party preference cookie; the Cookie Store API is not available everywhere
+  // oxlint-disable-next-line unicorn/no-document-cookie -- a plain first-party preference cookie; the Cookie Store API is not available everywhere
   document.cookie = `${storageKey}=${value}; path=/; max-age=${VIEW_COOKIE_MAX_AGE_S}; samesite=lax`;
 }
 

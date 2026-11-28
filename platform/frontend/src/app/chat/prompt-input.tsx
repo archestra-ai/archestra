@@ -51,7 +51,6 @@ import {
 } from "@/components/ui/tooltip";
 import { useProfile } from "@/lib/agent.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useConversation, useToggleHooksDebug } from "@/lib/chat/chat.query";
 import {
   chatMessageQueue,
   type QueuedChatFile,
@@ -61,6 +60,7 @@ import {
   chatDraftStorageKey,
   migrateLegacyNewChatDraft,
 } from "@/lib/chat/chat-utils";
+import { useConversation, useToggleHooksDebug } from "@/lib/chat/chat.query";
 import { isActionAvailableForConversation } from "@/lib/chat/encrypted-chat";
 import { useChatPlaceholder } from "@/lib/chat/use-chat-placeholder";
 import { useFeature } from "@/lib/config/config.query";
@@ -150,11 +150,10 @@ export type ChatSubmitOptions = {
   sandboxCommand?: true;
 };
 
-export interface ArchestraPromptInputProps
-  extends Omit<
-    ChatPromptInputToolsProps,
-    "textareaRef" | "isNarrow" | "toolbarRef"
-  > {
+export interface ArchestraPromptInputProps extends Omit<
+  ChatPromptInputToolsProps,
+  "textareaRef" | "isNarrow" | "toolbarRef"
+> {
   /**
    * Handle a submit. The textarea and the saved draft are cleared only when
    * this resolves/returns without throwing. Throw (or reject) to reject the
@@ -1655,7 +1654,7 @@ function QueuedMessageAttachments({ files }: { files: QueuedChatFile[] }) {
     >
       {shown.map((file, index) => (
         <span
-          // biome-ignore lint/suspicious/noArrayIndexKey: a queued message's files never change or reorder
+          // oxlint-disable-next-line react/no-array-index-key -- a queued message's files never change or reorder
           key={index}
           className="flex size-5 items-center justify-center overflow-hidden rounded bg-background"
         >

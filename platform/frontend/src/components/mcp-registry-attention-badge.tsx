@@ -7,11 +7,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useMcpDeploymentStatuses } from "@/lib/mcp/mcp-server.query";
 import {
   attentionKindCounts,
   type McpServerIssueKind,
 } from "@/lib/mcp/mcp-server-issues";
+import { useMcpDeploymentStatuses } from "@/lib/mcp/mcp-server.query";
 import { useMcpServerIssues } from "@/lib/mcp/use-mcp-server-issues";
 import { useShellReady } from "@/lib/shell-deferral";
 

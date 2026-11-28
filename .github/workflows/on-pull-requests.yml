@@ -259,7 +259,7 @@ jobs:
     needs: [release-pr-generated-head]
     if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'archestra-releaser[bot]' && startsWith(github.event.pull_request.head.ref, 'release-please--') && needs.release-pr-generated-head.outputs.validate != 'false')) }}
     # Turbo fans out six check tasks; @frontend:check:ci also runs
-    # tsc/vitest/knip/biome concurrently, so retain 16 CPUs.
+    # tsc/vitest/knip/oxlint concurrently, so retain 16 CPUs.
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (github.event_name == 'merge_group' && 'archestra-gce-16core' || 'archestra-gce-16core-spot') || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     # Backstop: every check here finishes well under 20m, but leaked
     # test-runner processes (vitest fork workers / esbuild) occasionally

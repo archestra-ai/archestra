@@ -128,23 +128,23 @@ describe("createOAuthAwareCorsDelegate (wired into @fastify/cors)", () => {
     await app.close();
   });
 
-  test.each([
-    FOREIGN_ORIGIN,
-    RESTRICTED_ORIGIN,
-  ])("disables CORS on the authorize endpoint (no allow-origin) for origin %s", async (origin) => {
-    const app = await buildApp();
-    const response = await app.inject({
-      method: "OPTIONS",
-      url: "/api/auth/oauth2/authorize?client_id=abc",
-      headers: { origin, "access-control-request-method": "GET" },
-    });
-    // CORS is disabled: even the configured origin gets no allow-origin
-    // header, so the browser blocks any cross-origin fetch. Top-level
-    // navigation is not subject to CORS, so the flow itself is unaffected.
-    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
-    expect(
-      response.headers["access-control-allow-credentials"],
-    ).toBeUndefined();
-    await app.close();
-  });
+  test.each([FOREIGN_ORIGIN, RESTRICTED_ORIGIN])(
+    "disables CORS on the authorize endpoint (no allow-origin) for origin %s",
+    async (origin) => {
+      const app = await buildApp();
+      const response = await app.inject({
+        method: "OPTIONS",
+        url: "/api/auth/oauth2/authorize?client_id=abc",
+        headers: { origin, "access-control-request-method": "GET" },
+      });
+      // CORS is disabled: even the configured origin gets no allow-origin
+      // header, so the browser blocks any cross-origin fetch. Top-level
+      // navigation is not subject to CORS, so the flow itself is unaffected.
+      expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+      expect(
+        response.headers["access-control-allow-credentials"],
+      ).toBeUndefined();
+      await app.close();
+    },
+  );
 });

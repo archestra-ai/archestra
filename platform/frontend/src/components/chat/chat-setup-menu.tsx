@@ -76,13 +76,13 @@ import type { LlmModel } from "@/lib/llm-models.query";
 import type { LlmProviderApiKey } from "@/lib/llm-provider-api-keys.query";
 import type { AvailableModelPool } from "@/lib/model-pools.query";
 import { formatPricePerMillion } from "@/lib/model-price-format";
-import { useOrganizationDefaultModelSummary } from "@/lib/organization.query";
 import {
   isOrganizationSubscription,
   ORGANIZATION_SUBSCRIPTIONS_HEADING,
   organizationSubscriptionName,
   organizationSubscriptionSubtitle,
 } from "@/lib/organization-subscription";
+import { useOrganizationDefaultModelSummary } from "@/lib/organization.query";
 import { logoNameForProvider } from "@/lib/provider-logos";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -402,7 +402,6 @@ export function ChatSetupMenu(ctx: ChatSetupMenuProps) {
             : currentKey
               ? keyValue(currentKey.id)
               : "";
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the rendered rows change, not on every keystroke
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       const list = listRef.current;
@@ -422,6 +421,7 @@ export function ChatSetupMenu(ctx: ChatSetupMenuProps) {
       else list.scrollTop = 0;
     });
     return () => cancelAnimationFrame(frame);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- re-run when the rendered rows change, not on every keystroke
   }, [scope, data.modelSections, currentValue]);
 
   useEffect(() => {

@@ -23,12 +23,12 @@ import { SecretInput } from "@/components/ui/secret-input";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { useChatOpsStatus } from "@/lib/chatops/chatops.query";
 import {
   useMsTeamsChatOpsConfig,
   useUpdateChatOpsConfigInQuickstart,
   useUpdateMsTeamsGroupChatFileSignIn,
 } from "@/lib/chatops/chatops-config.query";
+import { useChatOpsStatus } from "@/lib/chatops/chatops.query";
 import { copyToClipboard } from "@/lib/clipboard";
 import { usePublicBaseUrl } from "@/lib/config/config.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
@@ -312,7 +312,7 @@ function StepSlide({
         {instructions && (
           <ol className="space-y-3">
             {instructions.map((instruction, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: items are static
+              // oxlint-disable-next-line react/no-array-index-key -- items are static
               <li key={i} className="flex gap-3 text-sm leading-relaxed">
                 <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium">
                   {i + 1}

@@ -36,17 +36,18 @@ describe("modules the registry's server components import", () => {
     ),
   ) as Record<string, unknown>;
 
-  it.each(
-    SERVER_IMPORTED_MODULES,
-  )("%s imports from React only what its server build has", (modulePath) => {
-    const source = readFileSync(
-      path.join(import.meta.dirname, "../../..", modulePath),
-      "utf8",
-    );
-    const used = reactValuesUsed(source);
+  it.each(SERVER_IMPORTED_MODULES)(
+    "%s imports from React only what its server build has",
+    (modulePath) => {
+      const source = readFileSync(
+        path.join(import.meta.dirname, "../../..", modulePath),
+        "utf8",
+      );
+      const used = reactValuesUsed(source);
 
-    expect(used.filter((name) => !(name in reactServer))).toEqual([]);
-  });
+      expect(used.filter((name) => !(name in reactServer))).toEqual([]);
+    },
+  );
 
   it("finds every way a module can reach a React value", () => {
     expect(

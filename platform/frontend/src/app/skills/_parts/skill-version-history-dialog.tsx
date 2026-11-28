@@ -23,6 +23,11 @@ import { VersionPreview } from "@/components/version-history/version-preview";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import {
+  compareSkillVersionFiles,
+  type SkillFileChange,
+} from "@/lib/skills/skill-version-diff";
+import { languageForPath } from "@/lib/skills/skill-version-format";
+import {
   type SkillVersionDetail,
   useResetSkill,
   useRestoreSkillVersion,
@@ -30,11 +35,6 @@ import {
   useSkillVersion,
   useSkillVersions,
 } from "@/lib/skills/skill.query";
-import {
-  compareSkillVersionFiles,
-  type SkillFileChange,
-} from "@/lib/skills/skill-version-diff";
-import { languageForPath } from "@/lib/skills/skill-version-format";
 
 /** SKILL.md is not a resource file, but the version lists it like one. */
 const SKILL_MANIFEST_PATH = "SKILL.md";

@@ -34,7 +34,6 @@ import {
   useHasPermissions,
   useScopedCapabilities,
 } from "@/lib/auth/auth.query";
-import { fetchAllSkills } from "@/lib/skills/skill.query";
 import {
   type SkillShareLink,
   useCreateSkillShareLink,
@@ -43,6 +42,7 @@ import {
   useRotateSkillShareLink,
   useSkillMarketplace,
 } from "@/lib/skills/skill-share.query";
+import { fetchAllSkills } from "@/lib/skills/skill.query";
 import { useFetchUserTokenValue } from "@/lib/user-token.query";
 import { handleApiError } from "@/lib/utils/api";
 import { cn } from "@/lib/utils/tailwind";

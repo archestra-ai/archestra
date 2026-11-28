@@ -60,7 +60,9 @@ class UserModel {
       // UserModel does not construct the Better Auth instance (which eagerly
       // initializes its context and requires the auth secret). This keeps
       // UserModel usable from standalone scripts that never sign anyone up.
-      const result = await (await port("authAccounts")).signUpEmail({
+      const result = await (
+        await port("authAccounts")
+      ).signUpEmail({
         body: {
           email,
           password,

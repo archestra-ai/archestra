@@ -108,6 +108,7 @@ vi.mock("@/lib/mcp/internal-mcp-catalog.query", () => ({
 // hold, so the page sees one consistent registry.
 vi.mock("@/lib/mcp/mcp-registry.query", () => {
   const catalog = () =>
+    // oxlint-disable-next-line react-hooks/rules-of-hooks -- only called from the mocked hooks below
     (useInternalMcpCatalog()?.data ?? []) as Array<{ id: string }>;
   return {
     useInternalMcpCatalogItem: (id: string | null | undefined) => ({
@@ -468,38 +469,37 @@ describe("McpCatalogItemDetailPage overview", () => {
     expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
   });
 
-  it.each([
-    "edit",
-    "full-access",
-    "other-entry",
-  ])("ignores a YAML deep link for %s access", (access) => {
-    vi.mocked(useScopedCapabilities).mockReturnValue({
-      data: (access === "edit"
-        ? ["read", "use", "update"]
-        : access === "full-access"
-          ? ["read", "use", "update", "delete", "manage-permissions"]
-          : [
-              "read",
-              "use",
-              "update",
-              "delete",
-              "manage-permissions",
-              "configure-deployment-spec",
-            ]
-      ).map((action) => ({
-        organizationId: "org",
-        resource: "mcpRegistry",
-        scope: access === "other-entry" ? "cat-other" : "cat-1",
-        action,
-      })),
-    } as ReturnType<typeof useScopedCapabilities>);
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("tab=yaml") as ReturnType<typeof useSearchParams>,
-    );
-    renderPage();
-    expect(screen.queryByRole("link", { name: "K8s YAML" })).toBeNull();
-    expect(screen.getByRole("heading", { name: "Connection" })).toBeVisible();
-  });
+  it.each(["edit", "full-access", "other-entry"])(
+    "ignores a YAML deep link for %s access",
+    (access) => {
+      vi.mocked(useScopedCapabilities).mockReturnValue({
+        data: (access === "edit"
+          ? ["read", "use", "update"]
+          : access === "full-access"
+            ? ["read", "use", "update", "delete", "manage-permissions"]
+            : [
+                "read",
+                "use",
+                "update",
+                "delete",
+                "manage-permissions",
+                "configure-deployment-spec",
+              ]
+        ).map((action) => ({
+          organizationId: "org",
+          resource: "mcpRegistry",
+          scope: access === "other-entry" ? "cat-other" : "cat-1",
+          action,
+        })),
+      } as ReturnType<typeof useScopedCapabilities>);
+      vi.mocked(useSearchParams).mockReturnValue(
+        new URLSearchParams("tab=yaml") as ReturnType<typeof useSearchParams>,
+      );
+      renderPage();
+      expect(screen.queryByRole("link", { name: "K8s YAML" })).toBeNull();
+      expect(screen.getByRole("heading", { name: "Connection" })).toBeVisible();
+    },
+  );
 
   it("hides managed Playwright configuration actions and ignores YAML deep links", () => {
     useMcpServers.mockReturnValue({
@@ -1148,17 +1148,20 @@ describe("McpCatalogItemDetailPage installations", () => {
   it.each([
     ["local", "Installed Aug 2, 2026"],
     ["remote", "Connected Aug 2, 2026"],
-  ] as const)("states a %s personal installation once when it has no status to add", (serverType, line) => {
-    viewAs("member");
-    sharedWith("owner");
-    useMcpServers.mockReturnValue({ data: [ownInstall({ serverType })] });
-    renderPage(
-      serverType === "remote" ? { serverType, localConfig: null } : {},
-    );
+  ] as const)(
+    "states a %s personal installation once when it has no status to add",
+    (serverType, line) => {
+      viewAs("member");
+      sharedWith("owner");
+      useMcpServers.mockReturnValue({ data: [ownInstall({ serverType })] });
+      renderPage(
+        serverType === "remote" ? { serverType, localConfig: null } : {},
+      );
 
-    const row = screen.getByTestId("credential-row");
-    expect(row).toHaveTextContent(new RegExp(`^${line}Uninstall$`));
-  });
+      const row = screen.getByTestId("credential-row");
+      expect(row).toHaveTextContent(new RegExp(`^${line}Uninstall$`));
+    },
+  );
 
   it("says a personal remote server without a connection is not connected", () => {
     viewAs("member");
@@ -1200,16 +1203,16 @@ describe("McpCatalogItemDetailPage installations", () => {
     expect(content.getByText("b@x.com")).toBeVisible();
   });
 
-  it.each([
-    "team",
-    "unreadable",
-  ] as const)("keeps the tables when the sharing level is %s", (sharing) => {
-    sharedWith(sharing);
-    installed([ownInstall()]);
-    renderPage();
+  it.each(["team", "unreadable"] as const)(
+    "keeps the tables when the sharing level is %s",
+    (sharing) => {
+      sharedWith(sharing);
+      installed([ownInstall()]);
+      renderPage();
 
-    expect(connections().getByRole("table")).toBeVisible();
-  });
+      expect(connections().getByRole("table")).toBeVisible();
+    },
+  );
 
   it("shows neither layout while the sharing level loads", () => {
     sharedWith("loading");

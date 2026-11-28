@@ -38,9 +38,9 @@ import {
 } from "@/lib/runtime-credentials.query";
 
 interface EnvironmentVariablesFormFieldProps<TFieldValues extends FieldValues> {
-  // biome-ignore lint/suspicious/noExplicitAny: Generic field array types require any for flexibility
+  // oxlint-disable-next-line typescript/no-explicit-any -- Generic field array types require any for flexibility
   fields: FieldArrayWithId<TFieldValues, any, "id">[];
-  // biome-ignore lint/suspicious/noExplicitAny: Generic field array types require any for flexibility
+  // oxlint-disable-next-line typescript/no-explicit-any -- Generic field array types require any for flexibility
   append: UseFieldArrayAppend<TFieldValues, any>;
   remove: UseFieldArrayRemove;
   fieldNamePrefix: string;
@@ -71,7 +71,7 @@ interface EnvironmentVariablesFormFieldProps<TFieldValues extends FieldValues> {
   validateValue?: (value: string) => string | null;
   /** Optional envFrom field array for injecting env from K8s Secrets/ConfigMaps */
   envFrom?: {
-    // biome-ignore lint/suspicious/noExplicitAny: Generic field array types require any for flexibility
+    // oxlint-disable-next-line typescript/no-explicit-any -- Generic field array types require any for flexibility
     fields: FieldArrayWithId<any, any, "id">[];
     append: (value: {
       type: "secret" | "configMap";
@@ -79,16 +79,16 @@ interface EnvironmentVariablesFormFieldProps<TFieldValues extends FieldValues> {
       prefix: string;
     }) => void;
     remove: (index: number) => void;
-    // biome-ignore lint/suspicious/noExplicitAny: Generic form watch/setValue/register require any
+    // oxlint-disable-next-line typescript/no-explicit-any -- Generic form watch/setValue/register require any
     watch: (name: any) => any;
     setValue: (
-      // biome-ignore lint/suspicious/noExplicitAny: Generic form watch/setValue/register require any
+      // oxlint-disable-next-line typescript/no-explicit-any -- Generic form watch/setValue/register require any
       name: any,
-      // biome-ignore lint/suspicious/noExplicitAny: Generic form watch/setValue/register require any
+      // oxlint-disable-next-line typescript/no-explicit-any -- Generic form watch/setValue/register require any
       value: any,
       options?: { shouldDirty: boolean },
     ) => void;
-    // biome-ignore lint/suspicious/noExplicitAny: Generic form watch/setValue/register require any
+    // oxlint-disable-next-line typescript/no-explicit-any -- Generic form watch/setValue/register require any
     register: (name: any) => any;
     fieldNamePrefix: string;
   };
@@ -285,9 +285,9 @@ export function EnvironmentVariablesFormField<
                     `${envFrom.fieldNamePrefix}.${index}.prefix`,
                   ) as string | undefined;
                   return (
-                    // biome-ignore lint/a11y/useSemanticElements: row contains a nested delete <button>
                     <div
                       key={field.id}
+                      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- row contains a nested delete <button>
                       role="button"
                       tabIndex={0}
                       onClick={() => setEnvFromDialog({ mode: "edit", index })}
@@ -481,7 +481,7 @@ function readRowAsDraft<TFieldValues extends FieldValues>(
 function readOtherKeys<TFieldValues extends FieldValues>(
   form: { watch: UseFormWatch<TFieldValues> },
   prefix: string,
-  // biome-ignore lint/suspicious/noExplicitAny: field arrays require generic any
+  // oxlint-disable-next-line typescript/no-explicit-any -- field arrays require generic any
   fields: FieldArrayWithId<TFieldValues, any, "id">[],
   excludeIndex: number | null,
 ): string[] {
@@ -606,7 +606,7 @@ function readSecretFileRowAsDraft<TFieldValues extends FieldValues>(
 function readOtherSecretFileKeys<TFieldValues extends FieldValues>(
   form: { watch: UseFormWatch<TFieldValues> },
   prefix: string,
-  // biome-ignore lint/suspicious/noExplicitAny: field arrays require generic any
+  // oxlint-disable-next-line typescript/no-explicit-any -- field arrays require generic any
   fields: FieldArrayWithId<TFieldValues, any, "id">[],
   excludeIndex: number | null,
 ): string[] {

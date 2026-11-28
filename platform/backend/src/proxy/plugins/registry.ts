@@ -869,9 +869,8 @@ async function loadConfiguredLlmProxyPlugins(): Promise<
   const plugins: LlmProxyPlugin[] = [];
   for (const pluginName of config.llmProxy.plugins) {
     if (pluginName === "appa") {
-      const { createAppaLlmProxyPlugin } = await import(
-        "./appa-plugin-archestra"
-      );
+      const { createAppaLlmProxyPlugin } =
+        await import("./appa-plugin-archestra");
       plugins.push(createAppaLlmProxyPlugin());
     }
   }

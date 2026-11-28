@@ -40,13 +40,13 @@
       "cache": false
     },
     "lint": {
-      "inputs": ["$TURBO_DEFAULT$", "**/*.tsx", "**/*.ts", "./biome.json", "!**/.tsbuild/**"]
+      "inputs": ["$TURBO_DEFAULT$", "**/*.tsx", "**/*.ts", "$TURBO_ROOT$/.oxlintrc.json", "$TURBO_ROOT$/.oxfmtrc.json", "$TURBO_ROOT$/tools/oxlint-plugins/**", "!**/.tsbuild/**"]
     },
     "lint:fix": {
-      "inputs": ["$TURBO_DEFAULT$", "**/*.tsx", "**/*.ts", "./biome.json", "!**/.tsbuild/**"]
+      "inputs": ["$TURBO_DEFAULT$", "**/*.tsx", "**/*.ts", "$TURBO_ROOT$/.oxlintrc.json", "$TURBO_ROOT$/.oxfmtrc.json", "$TURBO_ROOT$/tools/oxlint-plugins/**", "!**/.tsbuild/**"]
     },
     "lint:fix:unsafe": {
-      "inputs": ["$TURBO_DEFAULT$", "**/*.tsx", "**/*.ts", "./biome.json", "!**/.tsbuild/**"]
+      "inputs": ["$TURBO_DEFAULT$", "**/*.tsx", "**/*.ts", "$TURBO_ROOT$/.oxlintrc.json", "$TURBO_ROOT$/.oxfmtrc.json", "$TURBO_ROOT$/tools/oxlint-plugins/**", "!**/.tsbuild/**"]
     },
     "check:ci": {
       "inputs": [
@@ -54,7 +54,9 @@
         "**/*.tsx",
         "**/*.ts",
         "!**/.tsbuild/**",
-        "./biome.json",
+        "$TURBO_ROOT$/.oxlintrc.json",
+        "$TURBO_ROOT$/.oxfmtrc.json",
+        "$TURBO_ROOT$/tools/oxlint-plugins/**",
         "**/knip.config.ts",
         "**/package.json",
         "src/database/migrations/**",
@@ -81,7 +83,9 @@
         "**/*.tsx",
         "**/*.ts",
         "!**/.tsbuild/**",
-        "./biome.json",
+        "$TURBO_ROOT$/.oxlintrc.json",
+        "$TURBO_ROOT$/.oxfmtrc.json",
+        "$TURBO_ROOT$/tools/oxlint-plugins/**",
         "**/knip.config.ts",
         "**/package.json",
         "src/database/migrations/**",
@@ -164,7 +168,9 @@
         "$TURBO_DEFAULT$",
         "**/*.tsx",
         "**/*.ts",
-        "./biome.json",
+        "$TURBO_ROOT$/.oxlintrc.json",
+        "$TURBO_ROOT$/.oxfmtrc.json",
+        "$TURBO_ROOT$/tools/oxlint-plugins/**",
         "**/knip.config.ts",
         "**/package.json",
         "$TURBO_ROOT$/backend/src/**",

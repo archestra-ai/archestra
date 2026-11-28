@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test assertions inspect tool payloads dynamically
+// oxlint-disable typescript/no-explicit-any -- test assertions inspect tool payloads dynamically
 import {
   AGENT_TOOL_PREFIX,
   ARCHESTRA_MCP_CATALOG_ID,
@@ -1083,103 +1083,106 @@ describe("search_tools", () => {
     }
   });
 
-  test.for([
-    "agent",
-    "mcp_gateway",
-  ] as const)("%s can discover its deferred skill and runtime tools", async (agentType, {
-    makeAgent,
-    makeMember,
-    makeOrganization,
-    makeUser,
-    seedAndAssignArchestraTools,
-  }) => {
-    const config = (await import("@/config")).default;
-    const originalSandboxEnabled = config.skillsSandbox.enabled;
-    (config.skillsSandbox as { enabled: boolean }).enabled = true;
+  test.for(["agent", "mcp_gateway"] as const)(
+    "%s can discover its deferred skill and runtime tools",
+    async (
+      agentType,
+      {
+        makeAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+        seedAndAssignArchestraTools,
+      },
+    ) => {
+      const config = (await import("@/config")).default;
+      const originalSandboxEnabled = config.skillsSandbox.enabled;
+      (config.skillsSandbox as { enabled: boolean }).enabled = true;
 
-    try {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      await makeMember(user.id, org.id, { role: "admin" });
-      const agent = await makeAgent({
-        name: "Skill Search Agent",
-        agentType,
-        organizationId: org.id,
-      });
-      await seedAndAssignArchestraTools(agent.id);
+      try {
+        const org = await makeOrganization();
+        const user = await makeUser();
+        await makeMember(user.id, org.id, { role: "admin" });
+        const agent = await makeAgent({
+          name: "Skill Search Agent",
+          agentType,
+          organizationId: org.id,
+        });
+        await seedAndAssignArchestraTools(agent.id);
 
-      const context: ArchestraContext = {
-        agent: { id: agent.id, name: agent.name },
-        agentId: agent.id,
-        organizationId: org.id,
-        userId: user.id,
-      };
+        const context: ArchestraContext = {
+          agent: { id: agent.id, name: agent.name },
+          agentId: agent.id,
+          organizationId: org.id,
+          userId: user.id,
+        };
 
-      const result = await executeArchestraTool(
-        TOOL_SEARCH_TOOLS_FULL_NAME,
-        { query: "skill", limit: 20 },
-        context,
-      );
-
-      expect(result.isError).toBe(false);
-      const structuredContent =
-        result.structuredContent as SearchToolsStructuredContent;
-      const returnedToolNames = structuredContent.tools.map(
-        (tool) => tool.toolName,
-      );
-
-      // Only internal chat keeps these assigned tools top-level.
-      expect(returnedToolNames.includes(TOOL_LIST_SKILLS_FULL_NAME)).toBe(
-        agentType !== "agent",
-      );
-      expect(returnedToolNames.includes(TOOL_LOAD_SKILL_FULL_NAME)).toBe(
-        agentType !== "agent",
-      );
-      expect(returnedToolNames).not.toContain(TOOL_RUN_COMMAND_FULL_NAME);
-      expect(returnedToolNames).not.toContain(TOOL_DOWNLOAD_FILE_FULL_NAME);
-      expect(returnedToolNames).not.toContain(TOOL_UPLOAD_FILE_FULL_NAME);
-      // authoring tools stay search-gated, so they remain discoverable
-      expect(returnedToolNames).toContain(TOOL_CREATE_SKILL_FULL_NAME);
-      expect(returnedToolNames).toContain(TOOL_UPDATE_SKILL_FULL_NAME);
-
-      if (agentType === "mcp_gateway") {
-        const chatOnly = await executeArchestraTool(
+        const result = await executeArchestraTool(
           TOOL_SEARCH_TOOLS_FULL_NAME,
-          { query: "^archestra__(copy_file|render_app)$", mode: "regex" },
+          { query: "skill", limit: 20 },
           context,
         );
-        expect(chatOnly.isError).not.toBe(true);
+
+        expect(result.isError).toBe(false);
+        const structuredContent =
+          result.structuredContent as SearchToolsStructuredContent;
+        const returnedToolNames = structuredContent.tools.map(
+          (tool) => tool.toolName,
+        );
+
+        // Only internal chat keeps these assigned tools top-level.
+        expect(returnedToolNames.includes(TOOL_LIST_SKILLS_FULL_NAME)).toBe(
+          agentType !== "agent",
+        );
+        expect(returnedToolNames.includes(TOOL_LOAD_SKILL_FULL_NAME)).toBe(
+          agentType !== "agent",
+        );
+        expect(returnedToolNames).not.toContain(TOOL_RUN_COMMAND_FULL_NAME);
+        expect(returnedToolNames).not.toContain(TOOL_DOWNLOAD_FILE_FULL_NAME);
+        expect(returnedToolNames).not.toContain(TOOL_UPLOAD_FILE_FULL_NAME);
+        // authoring tools stay search-gated, so they remain discoverable
+        expect(returnedToolNames).toContain(TOOL_CREATE_SKILL_FULL_NAME);
+        expect(returnedToolNames).toContain(TOOL_UPDATE_SKILL_FULL_NAME);
+
+        if (agentType === "mcp_gateway") {
+          const chatOnly = await executeArchestraTool(
+            TOOL_SEARCH_TOOLS_FULL_NAME,
+            { query: "^archestra__(copy_file|render_app)$", mode: "regex" },
+            context,
+          );
+          expect(chatOnly.isError).not.toBe(true);
+          expect(
+            (chatOnly.structuredContent as SearchToolsStructuredContent).tools,
+          ).toEqual([]);
+        }
+
+        const runtimeResult = await executeArchestraTool(
+          TOOL_SEARCH_TOOLS_FULL_NAME,
+          { query: "download upload command sandbox file", limit: 20 },
+          context,
+        );
+
+        expect(runtimeResult.isError).toBe(false);
+        const runtimeStructuredContent =
+          runtimeResult.structuredContent as SearchToolsStructuredContent;
+        const runtimeReturnedToolNames = runtimeStructuredContent.tools.map(
+          (tool) => tool.toolName,
+        );
         expect(
-          (chatOnly.structuredContent as SearchToolsStructuredContent).tools,
-        ).toEqual([]);
+          runtimeReturnedToolNames.includes(TOOL_RUN_COMMAND_FULL_NAME),
+        ).toBe(agentType !== "agent");
+        expect(
+          runtimeReturnedToolNames.includes(TOOL_DOWNLOAD_FILE_FULL_NAME),
+        ).toBe(agentType !== "agent");
+        expect(
+          runtimeReturnedToolNames.includes(TOOL_UPLOAD_FILE_FULL_NAME),
+        ).toBe(agentType !== "agent");
+      } finally {
+        (config.skillsSandbox as { enabled: boolean }).enabled =
+          originalSandboxEnabled;
       }
-
-      const runtimeResult = await executeArchestraTool(
-        TOOL_SEARCH_TOOLS_FULL_NAME,
-        { query: "download upload command sandbox file", limit: 20 },
-        context,
-      );
-
-      expect(runtimeResult.isError).toBe(false);
-      const runtimeStructuredContent =
-        runtimeResult.structuredContent as SearchToolsStructuredContent;
-      const runtimeReturnedToolNames = runtimeStructuredContent.tools.map(
-        (tool) => tool.toolName,
-      );
-      expect(
-        runtimeReturnedToolNames.includes(TOOL_RUN_COMMAND_FULL_NAME),
-      ).toBe(agentType !== "agent");
-      expect(
-        runtimeReturnedToolNames.includes(TOOL_DOWNLOAD_FILE_FULL_NAME),
-      ).toBe(agentType !== "agent");
-      expect(
-        runtimeReturnedToolNames.includes(TOOL_UPLOAD_FILE_FULL_NAME),
-      ).toBe(agentType !== "agent");
-    } finally {
-      (config.skillsSandbox as { enabled: boolean }).enabled =
-        originalSandboxEnabled;
-    }
-  });
+    },
+  );
 
   // Unassigned Archestra built-ins surface in search for All-mode agents (so
   // the model can discover and run them dynamically). Internal chat omits
@@ -1290,9 +1293,8 @@ describe("search_tools", () => {
       makeOrganization,
       makeUser,
     }) => {
-      const { agentToolExclusionsService } = await import(
-        "@/services/agent-tool-exclusions"
-      );
+      const { agentToolExclusionsService } =
+        await import("@/services/agent-tool-exclusions");
       const { TOOL_LIST_AGENTS_FULL_NAME } = await import("@archestra/shared");
       const org = await makeOrganization();
       const user = await makeUser();

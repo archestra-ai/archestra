@@ -59,24 +59,24 @@ test.each([
     headers: { "x-forwarded-host": "untrusted.example/instructions" },
     origin: "http://localhost:3005",
   },
-])("connection documents link to the external origin: $origin ($headers)", async ({
-  headers,
-  origin,
-}) => {
-  for (const route of [connect, discovery]) {
-    const response = route(
-      new Request("http://localhost:3005/connect.md", {
-        headers: headers as Record<string, string>,
-      }),
-    );
-    const body = await response.text();
-    const urls = [...body.matchAll(/https?:\/\/[^\s)]+/g)].map(
-      (match) => new URL(match[0].replace(/\.$/, "")),
-    );
-    expect(urls.length).toBeGreaterThan(0);
-    expect(new Set(urls.map((url) => url.origin))).toEqual(new Set([origin]));
-  }
-});
+])(
+  "connection documents link to the external origin: $origin ($headers)",
+  async ({ headers, origin }) => {
+    for (const route of [connect, discovery]) {
+      const response = route(
+        new Request("http://localhost:3005/connect.md", {
+          headers: headers as Record<string, string>,
+        }),
+      );
+      const body = await response.text();
+      const urls = [...body.matchAll(/https?:\/\/[^\s)]+/g)].map(
+        (match) => new URL(match[0].replace(/\.$/, "")),
+      );
+      expect(urls.length).toBeGreaterThan(0);
+      expect(new Set(urls.map((url) => url.origin))).toEqual(new Set([origin]));
+    }
+  },
+);
 
 // The regression these cases exist for: a layer-4 proxy route cannot send
 // X-Forwarded-Proto, Next.js always binds plain http, and the connection
@@ -97,20 +97,21 @@ test.each([
     name: "NEXT_PUBLIC_ARCHESTRA_API_BASE_URL",
     env: { NEXT_PUBLIC_ARCHESTRA_API_BASE_URL: "https://connect.example.com" },
   },
-])("keeps https for a host configured over https with no forwarded proto ($name)", async ({
-  env,
-}) => {
-  Object.assign(process.env, env);
+])(
+  "keeps https for a host configured over https with no forwarded proto ($name)",
+  async ({ env }) => {
+    Object.assign(process.env, env);
 
-  for (const route of [connect, discovery]) {
-    const body = await route(
-      new Request("http://localhost:3005/connect.md", {
-        headers: { host: "connect.example.com" },
-      }),
-    ).text();
-    expect(originsIn(body)).toEqual(new Set(["https://connect.example.com"]));
-  }
-});
+    for (const route of [connect, discovery]) {
+      const body = await route(
+        new Request("http://localhost:3005/connect.md", {
+          headers: { host: "connect.example.com" },
+        }),
+      ).text();
+      expect(originsIn(body)).toEqual(new Set(["https://connect.example.com"]));
+    }
+  },
+);
 
 test("keeps http for a host that is in no configured public URL", async () => {
   process.env.ARCHESTRA_FRONTEND_URL = "https://connect.example.com";

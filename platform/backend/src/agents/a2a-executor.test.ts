@@ -7,13 +7,13 @@ import ModelModel from "@/models/model";
 import { expect, test } from "@/test";
 import { ensureAutoRouter } from "@/test/auto-routing";
 import type { A2AAttachment } from "@/types/a2a-attachment";
-import type { StageResult } from "./a2a/stage-attachments";
 import {
   buildUserContent,
   createLiveSubagentToolCallEmitter,
   emitSubagentToolCalls,
   executeA2AMessage,
 } from "./a2a-executor";
+import type { StageResult } from "./a2a/stage-attachments";
 import { TOOL_DENIAL_INSTRUCTION } from "./agent-system-prompt";
 
 const {

@@ -230,16 +230,14 @@ export function SkillContentEditor({
             title: "Trash",
             count: trash.length,
             flat: true,
-            files: trash.map(
-              (entry): ExplorerItem => ({
-                key: `trash:${entry.id}`,
-                path: entry.file.path,
-                name: entry.file.path,
-                kind: "trash",
-                trashId: entry.id,
-                disabled: true,
-              }),
-            ),
+            files: trash.map((entry): ExplorerItem => ({
+              key: `trash:${entry.id}`,
+              path: entry.file.path,
+              name: entry.file.path,
+              kind: "trash",
+              trashId: entry.id,
+              disabled: true,
+            })),
           },
         ]
       : []),

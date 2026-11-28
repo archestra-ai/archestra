@@ -104,6 +104,10 @@ import {
 } from "@/lib/hooks/use-bulk-selection";
 import { useIsGlobalAdmin } from "@/lib/organization.query";
 import {
+  parseRepoFromSourceRef,
+  repositoryLabel,
+} from "@/lib/skills/skill-source";
+import {
   type SkillUsageReference,
   useAllMatchingSkills,
   useBulkDeleteSkills,
@@ -116,10 +120,6 @@ import {
   useSkillsList,
   useSkillsPaginated,
 } from "@/lib/skills/skill.query";
-import {
-  parseRepoFromSourceRef,
-  repositoryLabel,
-} from "@/lib/skills/skill-source";
 import { computeCanModifySkill } from "@/lib/skills/use-skill-access";
 import { useMyTeams } from "@/lib/teams/team.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
@@ -1598,7 +1598,7 @@ function ListedSkillName({
                 <TooltipTrigger asChild>
                   <span
                     role="img"
-                    // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard focus reveals the compatibility note without implying a click action
+                    // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- keyboard focus reveals the compatibility note without implying a click action
                     tabIndex={0}
                     aria-label="Compatibility notes"
                     className="inline-flex size-5 cursor-help items-center justify-center rounded-sm text-amber-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring dark:text-amber-400"
@@ -1618,7 +1618,7 @@ function ListedSkillName({
               <TooltipTrigger asChild>
                 <span
                   role="img"
-                  // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard focus reveals the sync details without implying a click action
+                  // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- keyboard focus reveals the sync details without implying a click action
                   tabIndex={0}
                   aria-label={
                     standalone.lastSyncError ? "Sync failed" : "Kept in sync"

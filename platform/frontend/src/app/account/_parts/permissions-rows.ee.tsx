@@ -11,13 +11,13 @@ import { Fragment, type ReactNode, useId, useMemo, useState } from "react";
 import { AccountRow, AccountRowMuted } from "@/app/account/_parts/account-rows";
 import { QueryLoadError } from "@/components/query-load-error";
 import { RoleTypeIcon } from "@/components/role-type-icon";
-import { PermissionList } from "@/components/roles/permission-list.ee";
 import {
   allPermissionRows,
   countGranted,
   isGranted,
   type PermissionRow,
 } from "@/components/roles/permission-list-model.ee";
+import { PermissionList } from "@/components/roles/permission-list.ee";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAllPermissions } from "@/lib/auth/auth.query";
@@ -174,7 +174,7 @@ function joinNodes(nodes: ReactNode[]): ReactNode {
     );
   }
   return nodes.map((node, index) => (
-    // biome-ignore lint/suspicious/noArrayIndexKey: positional joiner over keyed nodes
+    // oxlint-disable-next-line react/no-array-index-key -- positional joiner over keyed nodes
     <Fragment key={index}>
       {node}
       {index < nodes.length - 2 && <span>, </span>}

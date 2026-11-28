@@ -20,23 +20,17 @@ describe("formatJsonPreview", () => {
     );
   });
 
-  it.each([
-    "null",
-    "true",
-    "42",
-    '"hello"',
-    "[]",
-    "{}",
-  ])("handles root value %s", (source) => {
-    expect(formatJsonPreview(source)).toBe(source);
-  });
+  it.each(["null", "true", "42", '"hello"', "[]", "{}"])(
+    "handles root value %s",
+    (source) => {
+      expect(formatJsonPreview(source)).toBe(source);
+    },
+  );
 
-  it.each([
-    "",
-    '{"truncated":',
-    '{"a":1,}',
-    "not JSON",
-  ])("rejects invalid JSON %s for source fallback", (source) => {
-    expect(formatJsonPreview(source)).toBeNull();
-  });
+  it.each(["", '{"truncated":', '{"a":1,}', "not JSON"])(
+    "rejects invalid JSON %s for source fallback",
+    (source) => {
+      expect(formatJsonPreview(source)).toBeNull();
+    },
+  );
 });

@@ -106,55 +106,60 @@ describe("member subscription disconnect", () => {
     ["github-copilot", "github-copilot"],
     ["microsoft-365-copilot", "microsoft-365-copilot"],
     ["x-premium", "xai"],
-  ] as const)("disconnects %s and refreshes the card to Connect", async (subscriptionKind, provider) => {
-    const user = userEvent.setup();
-    const key = makeLlmProviderApiKey({
-      id: "own-key",
-      provider,
-      subscriptionKind,
-      userId: memberId,
-      requiresReauthentication: true,
-    });
-    let connected = true;
-    const deletes: string[] = [];
-    server.use(
-      http.get("/api/llm-provider-api-keys", () =>
-        HttpResponse.json(connected ? [key] : []),
-      ),
-      http.delete("/api/llm-provider-api-keys/:id", ({ params }) => {
-        deletes.push(String(params.id));
-        connected = false;
-        return HttpResponse.json({ success: true });
-      }),
-    );
-    renderPage();
-    const card = within(
-      await screen.findByTestId(
-        `subscription-provider-card-${subscriptionKind}`,
-      ),
-    );
-    await user.click(
-      await card.findByRole(
-        "button",
-        { name: "Disconnect" },
-        { timeout: 5000 },
-      ),
-    );
-    const dialog = within(
-      screen.getByRole("dialog", { name: "Disconnect subscription" }),
-    );
-    await user.click(dialog.getByRole("button", { name: "Cancel" }));
-    expect(deletes).toEqual([]);
-    await user.click(card.getByRole("button", { name: "Disconnect" }));
-    const confirm = within(screen.getByRole("dialog")).getByRole("button", {
-      name: "Disconnect",
-    });
-    await waitFor(() => expect(confirm).toBeEnabled(), { timeout: 5000 });
-    await user.click(confirm);
-    expect(await card.findByRole("button", { name: "Connect" })).toBeEnabled();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(deletes).toEqual([key.id]);
-  });
+  ] as const)(
+    "disconnects %s and refreshes the card to Connect",
+    async (subscriptionKind, provider) => {
+      const user = userEvent.setup();
+      const key = makeLlmProviderApiKey({
+        id: "own-key",
+        provider,
+        subscriptionKind,
+        userId: memberId,
+        requiresReauthentication: true,
+      });
+      let connected = true;
+      const deletes: string[] = [];
+      server.use(
+        http.get("/api/llm-provider-api-keys", () =>
+          HttpResponse.json(connected ? [key] : []),
+        ),
+        http.delete("/api/llm-provider-api-keys/:id", ({ params }) => {
+          deletes.push(String(params.id));
+          connected = false;
+          return HttpResponse.json({ success: true });
+        }),
+      );
+      renderPage();
+      const card = within(
+        await screen.findByTestId(
+          `subscription-provider-card-${subscriptionKind}`,
+        ),
+      );
+      await user.click(
+        await card.findByRole(
+          "button",
+          { name: "Disconnect" },
+          { timeout: 5000 },
+        ),
+      );
+      const dialog = within(
+        screen.getByRole("dialog", { name: "Disconnect subscription" }),
+      );
+      await user.click(dialog.getByRole("button", { name: "Cancel" }));
+      expect(deletes).toEqual([]);
+      await user.click(card.getByRole("button", { name: "Disconnect" }));
+      const confirm = within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Disconnect",
+      });
+      await waitFor(() => expect(confirm).toBeEnabled(), { timeout: 5000 });
+      await user.click(confirm);
+      expect(
+        await card.findByRole("button", { name: "Connect" }),
+      ).toBeEnabled();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(deletes).toEqual([key.id]);
+    },
+  );
 
   it("disconnects after confirming the consequence for virtual keys that use it", async () => {
     const user = userEvent.setup();

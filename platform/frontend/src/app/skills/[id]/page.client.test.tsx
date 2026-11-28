@@ -95,7 +95,7 @@ function mockSkill(overrides: Record<string, unknown> = {}) {
       ...overrides,
     },
     isPending: false,
-    // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
   } as any);
 }
 
@@ -140,21 +140,21 @@ describe("SkillDetailPage", () => {
     vi.mocked(useAppName).mockReturnValue("Archestra");
     vi.mocked(useSession).mockReturnValue({
       data: { user: { id: "user-1" } },
-      // biome-ignore lint/suspicious/noExplicitAny: partial session is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial session is enough
     } as any);
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     vi.mocked(useMissingPermissions).mockReturnValue({});
     vi.mocked(useMyTeams).mockReturnValue({
       data: [],
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     vi.mocked(useUpdateSkill).mockReturnValue({
       mutateAsync: updateMutateAsync,
       isPending: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial mutation is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial mutation is enough
     } as any);
     mockSkill();
   });
@@ -373,7 +373,7 @@ describe("SkillDetailPage", () => {
   it("offers no save row to someone who may not change this skill", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     vi.mocked(useScopedCapabilities).mockReturnValue({
       data: [],
@@ -441,7 +441,7 @@ describe("SkillDetailPage", () => {
       isError: true,
       error: new Error("Failed to fetch"),
       refetch,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     renderPage();
 
@@ -469,7 +469,7 @@ describe("SkillDetailPage", () => {
     vi.mocked(useSkill).mockReturnValue({
       data: null,
       isPending: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     renderPage();
 

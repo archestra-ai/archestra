@@ -4,7 +4,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { AuthCallbackLayout } from "@/components/auth-callback-layout";
 import { trackEvent } from "@/lib/analytics";
-import { useHandleOAuthCallback } from "@/lib/auth/oauth.query";
 import {
   clearCallbackProcessing,
   clearInstallContext,
@@ -26,11 +25,13 @@ import {
   setOAuthInstallChatResume,
   setOAuthReauthChatResume,
 } from "@/lib/auth/oauth-session";
+import { useHandleOAuthCallback } from "@/lib/auth/oauth.query";
 import {
   useInstallMcpServer,
   useReauthenticateMcpServer,
 } from "@/lib/mcp/mcp-server.query";
 import { replaceBrowserUrl } from "@/lib/utils/browser-redirect";
+import { OAuthCallbackStatus } from "./oauth-callback-status";
 import {
   buildOAuthCallbackPayload,
   extractOAuthCallbackParams,
@@ -39,7 +40,6 @@ import {
   type OAuthCallbackErrorState,
   toInternalReturnPath,
 } from "./oauth-callback.utils";
-import { OAuthCallbackStatus } from "./oauth-callback-status";
 
 function OAuthCallbackContent() {
   const searchParams = useSearchParams();

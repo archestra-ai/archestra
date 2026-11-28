@@ -11,11 +11,11 @@ import {
 } from "@/components/ui/collapsible";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { useChatOpsStatus } from "@/lib/chatops/chatops.query";
 import {
   useMsTeamsChatOpsConfig,
   useUpdateMsTeamsGroupChatFileSignIn,
 } from "@/lib/chatops/chatops-config.query";
+import { useChatOpsStatus } from "@/lib/chatops/chatops.query";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { cn } from "@/lib/utils/tailwind";

@@ -161,9 +161,9 @@ export function ResourceAccessAddField({
               </output>
             ) : (
               groups.map((group) => (
-                // biome-ignore lint/a11y/useSemanticElements: a listbox groups options with role="group", not a fieldset
                 <div
                   key={group.label}
+                  // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a listbox groups options with role="group", not a fieldset
                   role="group"
                   aria-label={group.label}
                   className="py-1"

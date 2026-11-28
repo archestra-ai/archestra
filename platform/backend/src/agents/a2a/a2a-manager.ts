@@ -467,10 +467,10 @@ export class A2AManager {
       const runtime = resolveAgentRuntime(agent);
       const resumeInteractiveSession = Boolean(
         runtime &&
-          fullTaskMode &&
-          params.taskRun?.createTask &&
-          systemParams?.runtimeMode === "interactive" &&
-          systemParams.resumeFromTaskId,
+        fullTaskMode &&
+        params.taskRun?.createTask &&
+        systemParams?.runtimeMode === "interactive" &&
+        systemParams.resumeFromTaskId,
       );
       const needToExecute =
         messageParts.length > 0 ||

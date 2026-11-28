@@ -88,14 +88,13 @@ const conversationsTable = softDeletablePgTable(
      * `/debug` chat command. See hooks/hook-run-parts.ts `stripHookRunParts`.
      */
     hooksDebugEnabled: boolean("hooks_debug_enabled").notNull().default(false),
-    todoList:
-      jsonb("todo_list").$type<
-        Array<{
-          id: number;
-          content: string;
-          status: "pending" | "in_progress" | "completed";
-        }>
-      >(),
+    todoList: jsonb("todo_list").$type<
+      Array<{
+        id: number;
+        content: string;
+        status: "pending" | "in_progress" | "completed";
+      }>
+    >(),
     artifact: text("artifact"),
     /**
      * Project this chat belongs to. SET NULL on project delete: the chat

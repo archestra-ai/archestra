@@ -44,34 +44,38 @@ it.each([
       },
     ],
   },
-])("explains why GitHub user credentials are unavailable with $name", async ({
-  apps,
-}) => {
-  server.use(
-    http.get("http://localhost:9000/api/credentials", () =>
-      HttpResponse.json(apps),
-    ),
-  );
-  const user = userEvent.setup();
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <RuntimeCredentialDefinitionDialog definition={null} onClose={() => {}} />
-    </QueryClientProvider>,
-  );
-  await user.click(screen.getByRole("combobox", { name: "Credential type" }));
-  const userConnection = screen.getByRole("option", {
-    name: /GitHub user credential/,
-  });
-  expect(userConnection).toHaveAttribute("aria-disabled", "true");
-  expect(userConnection).toHaveTextContent(/OAuth client ID/);
-  expect(
-    screen.getByRole("option", { name: "GitHub App" }),
-  ).not.toHaveAttribute("aria-disabled", "true");
-});
+])(
+  "explains why GitHub user credentials are unavailable with $name",
+  async ({ apps }) => {
+    server.use(
+      http.get("http://localhost:9000/api/credentials", () =>
+        HttpResponse.json(apps),
+      ),
+    );
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <RuntimeCredentialDefinitionDialog
+          definition={null}
+          onClose={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Credential type" }));
+    const userConnection = screen.getByRole("option", {
+      name: /GitHub user credential/,
+    });
+    expect(userConnection).toHaveAttribute("aria-disabled", "true");
+    expect(userConnection).toHaveTextContent(/OAuth client ID/);
+    expect(
+      screen.getByRole("option", { name: "GitHub App" }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+  },
+);
 
 it("enables a personal connection after an organization OAuth App is connected", async () => {
   server.use(

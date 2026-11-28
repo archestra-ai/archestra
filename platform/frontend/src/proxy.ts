@@ -14,7 +14,7 @@ export function proxy(req: NextRequest) {
   }
 
   if (shouldLogApiRequest(req)) {
-    // biome-ignore lint/suspicious/noConsole: Intentional console log of API requests
+    // oxlint-disable-next-line no-console -- Intentional console log of API requests
     console.log(`API Request: ${req.method} ${req.nextUrl.href}`);
   }
 

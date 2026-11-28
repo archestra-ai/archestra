@@ -243,118 +243,118 @@ test.each([
     forwarded: ["--concurrency=2", "--", "run"],
     expected: ["--concurrency=2", "--", "run"],
   },
-])("$mode works without native TypeScript support and limits workspace concurrency", ({
-  mode,
-  task,
-  forwarded = [],
-  expected = ["--concurrency=1"],
-}) => {
-  const recorded = path.join(dir, "turbo-arguments");
-  const turbo = path.join(dir, "turbo");
-  fs.writeFileSync(
-    turbo,
-    `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(recorded)}, JSON.stringify(process.argv.slice(2)));\n`,
-  );
-  fs.chmodSync(turbo, 0o755);
-  const platform = path.resolve(__dirname, "../../..");
-  const result = spawnSync(
-    process.execPath,
-    [
-      ...(process.features.typescript ? ["--no-experimental-strip-types"] : []),
-      path.join(platform, "scripts/check-workspace.mjs"),
-      mode,
-      "--filter=@backend",
-      ...forwarded,
-    ],
-    {
-      cwd: platform,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PATH: `${dir}${path.delimiter}${process.env.PATH}`,
-        ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_LIMIT: "4Gi",
-        ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST: "1",
-        ARCHESTRA_DEV_LITE_STATE_DIR: path.join(dir, "dev-lite"),
-        ARCHESTRA_HEAVY_LANE: "held",
+])(
+  "$mode works without native TypeScript support and limits workspace concurrency",
+  ({ mode, task, forwarded = [], expected = ["--concurrency=1"] }) => {
+    const recorded = path.join(dir, "turbo-arguments");
+    const turbo = path.join(dir, "turbo");
+    fs.writeFileSync(
+      turbo,
+      `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(recorded)}, JSON.stringify(process.argv.slice(2)));\n`,
+    );
+    fs.chmodSync(turbo, 0o755);
+    const platform = path.resolve(__dirname, "../../..");
+    const result = spawnSync(
+      process.execPath,
+      [
+        ...(process.features.typescript
+          ? ["--no-experimental-strip-types"]
+          : []),
+        path.join(platform, "scripts/check-workspace.mjs"),
+        mode,
+        "--filter=@backend",
+        ...forwarded,
+      ],
+      {
+        cwd: platform,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${dir}${path.delimiter}${process.env.PATH}`,
+          ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_LIMIT: "4Gi",
+          ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST: "1",
+          ARCHESTRA_DEV_LITE_STATE_DIR: path.join(dir, "dev-lite"),
+          ARCHESTRA_HEAVY_LANE: "held",
+        },
       },
-    },
-  );
-  expect(result.error).toBeUndefined();
-  expect(result.status, result.stderr).toBe(0);
-  expect(JSON.parse(fs.readFileSync(recorded, "utf8"))).toEqual([
-    task,
-    "--filter=@backend",
-    ...expected,
-  ]);
-});
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(fs.readFileSync(recorded, "utf8"))).toEqual([
+      task,
+      "--filter=@backend",
+      ...expected,
+    ]);
+  },
+);
 
 test.each([
   { args: [], override: false },
   { args: ["--webpack", "--profile"], override: true },
-])("frontend builds fit the container and preserve explicit build options ($override)", ({
-  args,
-  override,
-}) => {
-  const recorded = path.join(dir, "next-build");
-  const cached = path.join(dir, "cache-command");
-  const bash = path.join(dir, "bash");
-  fs.writeFileSync(
-    bash,
-    `#!${process.execPath}\nconst fs = require("node:fs");
+])(
+  "frontend builds fit the container and preserve explicit build options ($override)",
+  ({ args, override }) => {
+    const recorded = path.join(dir, "next-build");
+    const cached = path.join(dir, "cache-command");
+    const bash = path.join(dir, "bash");
+    fs.writeFileSync(
+      bash,
+      `#!${process.execPath}\nconst fs = require("node:fs");
       const args = process.argv.slice(2);
       fs.writeFileSync(${JSON.stringify(cached)}, JSON.stringify(args));
       const result = require("node:child_process").spawnSync("next", ["build", ...args.slice(3)], { stdio: "inherit" });
       process.exit(result.status ?? 1);\n`,
-  );
-  fs.chmodSync(bash, 0o755);
-  const next = path.join(dir, "next");
-  fs.writeFileSync(
-    next,
-    `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(recorded)}, JSON.stringify({
+    );
+    fs.chmodSync(bash, 0o755);
+    const next = path.join(dir, "next");
+    fs.writeFileSync(
+      next,
+      `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(recorded)}, JSON.stringify({
       args: process.argv.slice(2),
       workers: process.env.CIRCLE_NODE_TOTAL,
       maps: process.env.ARCHESTRA_DEV_LITE_SOURCE_MAPS,
       node: process.env.NODE_OPTIONS,
     }));\n`,
-  );
-  fs.chmodSync(next, 0o755);
-  const platform = path.resolve(__dirname, "../../..");
-  const result = spawnSync(
-    process.execPath,
-    [path.join(platform, "scripts/check-workspace.mjs"), "build", ...args],
-    {
-      cwd: path.join(platform, "frontend"),
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PATH: `${dir}${path.delimiter}${process.env.PATH}`,
-        ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_LIMIT: "4Gi",
-        ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST: "1",
-        ARCHESTRA_HEAVY_LANE: "held",
-        NODE_OPTIONS: override ? "--max-old-space-size=3072" : "",
-        CIRCLE_NODE_TOTAL: override ? "3" : undefined,
-        ARCHESTRA_DEV_LITE_SOURCE_MAPS: override ? "true" : undefined,
+    );
+    fs.chmodSync(next, 0o755);
+    const platform = path.resolve(__dirname, "../../..");
+    const result = spawnSync(
+      process.execPath,
+      [path.join(platform, "scripts/check-workspace.mjs"), "build", ...args],
+      {
+        cwd: path.join(platform, "frontend"),
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${dir}${path.delimiter}${process.env.PATH}`,
+          ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_LIMIT: "4Gi",
+          ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST: "1",
+          ARCHESTRA_HEAVY_LANE: "held",
+          NODE_OPTIONS: override ? "--max-old-space-size=3072" : "",
+          CIRCLE_NODE_TOTAL: override ? "3" : undefined,
+          ARCHESTRA_DEV_LITE_SOURCE_MAPS: override ? "true" : undefined,
+        },
       },
-    },
-  );
-  expect(result.error).toBeUndefined();
-  expect(result.status, result.stderr).toBe(0);
-  const built = JSON.parse(fs.readFileSync(recorded, "utf8"));
-  expect(built.args).toEqual(
-    override ? ["build", "--webpack", "--profile"] : ["build", "--turbopack"],
-  );
-  expect(JSON.parse(fs.readFileSync(cached, "utf8"))).toEqual([
-    path.join(platform, "scripts/dev-lite.sh"),
-    "frontend-artifact",
-    "build",
-    ...(override ? ["--webpack", "--profile"] : ["--turbopack"]),
-  ]);
-  expect(built.node).toBe(
-    override ? "--max-old-space-size=3072" : "--max-old-space-size=2048",
-  );
-  expect(built.workers).toBe(override ? "3" : "2");
-  expect(built.maps).toBe(override ? "true" : "false");
-});
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    const built = JSON.parse(fs.readFileSync(recorded, "utf8"));
+    expect(built.args).toEqual(
+      override ? ["build", "--webpack", "--profile"] : ["build", "--turbopack"],
+    );
+    expect(JSON.parse(fs.readFileSync(cached, "utf8"))).toEqual([
+      path.join(platform, "scripts/dev-lite.sh"),
+      "frontend-artifact",
+      "build",
+      ...(override ? ["--webpack", "--profile"] : ["--turbopack"]),
+    ]);
+    expect(built.node).toBe(
+      override ? "--max-old-space-size=3072" : "--max-old-space-size=2048",
+    );
+    expect(built.workers).toBe(override ? "3" : "2");
+    expect(built.maps).toBe(override ? "true" : "false");
+  },
+);
 
 function nodeCheck(
   label: string,
@@ -371,71 +371,78 @@ function nodeCheck(
   };
 }
 
-test.each([
-  false,
-  true,
-])("shared checks run the compiler once with Turbo (%s)", (turbo) => {
-  const platform = path.join(dir, "shared checks");
-  const shared = path.join(platform, "shared");
-  const scripts = path.join(platform, "scripts");
-  fs.mkdirSync(shared, { recursive: true });
-  fs.mkdirSync(scripts);
-  fs.writeFileSync(
-    path.join(shared, "package.json"),
-    '{"name":"@archestra/shared"}',
-  );
-  const source = path.resolve(__dirname, "../../..");
-  fs.symlinkSync(
-    path.join(source, "node_modules"),
-    path.join(platform, "node_modules"),
-    "junction",
-  );
-  for (const file of [
-    "check-workspace.mjs",
-    "check-workspace.ts",
-    "check-sequence.ts",
-    "commit-scope.ts",
-    "heavy-lane.ts",
-  ]) {
-    fs.copyFileSync(
-      path.join(source, "scripts", file),
-      path.join(scripts, file),
+test.each([false, true])(
+  "shared checks run the compiler once with Turbo (%s)",
+  (turbo) => {
+    const platform = path.join(dir, "shared checks");
+    const shared = path.join(platform, "shared");
+    const scripts = path.join(platform, "scripts");
+    fs.mkdirSync(shared, { recursive: true });
+    fs.mkdirSync(scripts);
+    fs.writeFileSync(
+      path.join(shared, "package.json"),
+      '{"name":"@archestra/shared"}',
     );
-  }
-  fs.copyFileSync(
-    path.join(source, "vitest.resources.ts"),
-    path.join(platform, "vitest.resources.ts"),
-  );
-  const recorded = path.join(dir, "shared-tools");
-  const record = `require("node:fs").appendFileSync(${JSON.stringify(recorded)}, require("node:path").basename(process.argv[1]) + "\\n");`;
-  fs.writeFileSync(path.join(scripts, "type-check.ts"), record);
-  for (const tool of ["knip", "biome"]) {
-    fs.writeFileSync(path.join(dir, tool), `#!${process.execPath}\n${record}`);
-    fs.chmodSync(path.join(dir, tool), 0o755);
-  }
-  const result = spawnSync(
-    process.execPath,
-    [
-      ...(process.features.typescript ? ["--no-experimental-strip-types"] : []),
-      path.join(scripts, "check-workspace.mjs"),
-      "commit",
-    ],
-    {
-      cwd: shared,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PATH: `${dir}${path.delimiter}${process.env.PATH}`,
-        TURBO_HASH: turbo ? "task-hash" : "",
-        ARCHESTRA_HEAVY_LANE: "held",
+    const source = path.resolve(__dirname, "../../..");
+    fs.symlinkSync(
+      path.join(source, "node_modules"),
+      path.join(platform, "node_modules"),
+      "junction",
+    );
+    for (const file of [
+      "check-workspace.mjs",
+      "check-workspace.ts",
+      "check-sequence.ts",
+      "commit-scope.ts",
+      "heavy-lane.ts",
+    ]) {
+      fs.copyFileSync(
+        path.join(source, "scripts", file),
+        path.join(scripts, file),
+      );
+    }
+    fs.copyFileSync(
+      path.join(source, "vitest.resources.ts"),
+      path.join(platform, "vitest.resources.ts"),
+    );
+    const recorded = path.join(dir, "shared-tools");
+    const record = `require("node:fs").appendFileSync(${JSON.stringify(recorded)}, require("node:path").basename(process.argv[1]) + "\\n");`;
+    fs.writeFileSync(path.join(scripts, "type-check.ts"), record);
+    for (const tool of ["knip", "oxlint", "oxfmt"]) {
+      fs.writeFileSync(
+        path.join(dir, tool),
+        `#!${process.execPath}\n${record}`,
+      );
+      fs.chmodSync(path.join(dir, tool), 0o755);
+    }
+    const result = spawnSync(
+      process.execPath,
+      [
+        ...(process.features.typescript
+          ? ["--no-experimental-strip-types"]
+          : []),
+        path.join(scripts, "check-workspace.mjs"),
+        "commit",
+      ],
+      {
+        cwd: shared,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${dir}${path.delimiter}${process.env.PATH}`,
+          TURBO_HASH: turbo ? "task-hash" : "",
+          ARCHESTRA_HEAVY_LANE: "held",
+        },
       },
-    },
-  );
-  expect(result.status, result.stderr).toBe(0);
-  expect(fs.readFileSync(recorded, "utf8").trim().split("\n")).toEqual(
-    turbo ? ["knip", "biome"] : ["type-check.ts", "knip", "biome"],
-  );
-});
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(fs.readFileSync(recorded, "utf8").trim().split("\n")).toEqual(
+      turbo
+        ? ["knip", "oxlint", "oxfmt"]
+        : ["type-check.ts", "knip", "oxlint", "oxfmt"],
+    );
+  },
+);
 
 test.each([
   {
@@ -543,62 +550,58 @@ test.each([
     modes: ["cache", "compile"],
     args: [],
   },
-])("frontend phases release the compiler and preserve failures/options ($command, $fail, $args)", ({
-  command,
-  fail,
-  expected,
-  modes,
-  args,
-}) => {
-  const platform = path.join(dir, "frontend fixture");
-  const scripts = path.join(platform, "scripts");
-  const frontend = path.join(platform, "frontend");
-  const next = path.join(frontend, "node_modules/next/dist/bin/next.js");
-  fs.mkdirSync(path.dirname(next), { recursive: true });
-  fs.mkdirSync(scripts, { recursive: true });
-  fs.mkdirSync(path.join(platform, "backend"));
-  fs.mkdirSync(path.join(frontend, ".next", "static"), { recursive: true });
-  fs.mkdirSync(
-    path.join(frontend, ".next", "standalone", "frontend", ".next"),
-    {
-      recursive: true,
-    },
-  );
-  fs.mkdirSync(path.join(frontend, "public"));
-  fs.writeFileSync(
-    path.join(frontend, ".next/static/current.js"),
-    "current js",
-  );
-  fs.writeFileSync(path.join(frontend, "public/icon.svg"), "current icon");
-  fs.mkdirSync(path.join(frontend, ".next/standalone/frontend/public"));
-  fs.writeFileSync(
-    path.join(frontend, ".next/standalone/frontend/public/obsolete.svg"),
-    "obsolete",
-  );
-  const served = path.join(frontend, ".next/standalone/frontend");
-  fs.mkdirSync(path.join(served, ".next/static"));
-  fs.writeFileSync(
-    path.join(served, ".next/static/previous.js"),
-    "previous js",
-  );
-  fs.writeFileSync(path.join(served, "public/icon.svg"), "previous icon");
-  fs.writeFileSync(path.join(served, "server.js"), "previous server");
-  fs.writeFileSync(path.join(platform, "Tiltfile"), "");
-  fs.writeFileSync(path.join(platform, ".env.example"), "");
-  fs.copyFileSync(
-    path.resolve(__dirname, "../../../scripts/dev-lite.sh"),
-    path.join(scripts, "dev-lite.sh"),
-  );
-  const log = path.join(dir, "phases.jsonl");
-  fs.writeFileSync(
-    path.join(scripts, "frontend-prebuilt.mjs"),
-    `import fs from "node:fs";
+])(
+  "frontend phases release the compiler and preserve failures/options ($command, $fail, $args)",
+  ({ command, fail, expected, modes, args }) => {
+    const platform = path.join(dir, "frontend fixture");
+    const scripts = path.join(platform, "scripts");
+    const frontend = path.join(platform, "frontend");
+    const next = path.join(frontend, "node_modules/next/dist/bin/next.js");
+    fs.mkdirSync(path.dirname(next), { recursive: true });
+    fs.mkdirSync(scripts, { recursive: true });
+    fs.mkdirSync(path.join(platform, "backend"));
+    fs.mkdirSync(path.join(frontend, ".next", "static"), { recursive: true });
+    fs.mkdirSync(
+      path.join(frontend, ".next", "standalone", "frontend", ".next"),
+      {
+        recursive: true,
+      },
+    );
+    fs.mkdirSync(path.join(frontend, "public"));
+    fs.writeFileSync(
+      path.join(frontend, ".next/static/current.js"),
+      "current js",
+    );
+    fs.writeFileSync(path.join(frontend, "public/icon.svg"), "current icon");
+    fs.mkdirSync(path.join(frontend, ".next/standalone/frontend/public"));
+    fs.writeFileSync(
+      path.join(frontend, ".next/standalone/frontend/public/obsolete.svg"),
+      "obsolete",
+    );
+    const served = path.join(frontend, ".next/standalone/frontend");
+    fs.mkdirSync(path.join(served, ".next/static"));
+    fs.writeFileSync(
+      path.join(served, ".next/static/previous.js"),
+      "previous js",
+    );
+    fs.writeFileSync(path.join(served, "public/icon.svg"), "previous icon");
+    fs.writeFileSync(path.join(served, "server.js"), "previous server");
+    fs.writeFileSync(path.join(platform, "Tiltfile"), "");
+    fs.writeFileSync(path.join(platform, ".env.example"), "");
+    fs.copyFileSync(
+      path.resolve(__dirname, "../../../scripts/dev-lite.sh"),
+      path.join(scripts, "dev-lite.sh"),
+    );
+    const log = path.join(dir, "phases.jsonl");
+    fs.writeFileSync(
+      path.join(scripts, "frontend-prebuilt.mjs"),
+      `import fs from "node:fs";
 if (process.argv[2] === "install") process.exit(1);
 fs.appendFileSync(process.env.ARCHESTRA_TEST_NEXT_LOG, JSON.stringify({ mode: process.argv[2] === "--pack" ? "pack" : "cache" }) + "\\n");`,
-  );
-  fs.writeFileSync(
-    next,
-    String.raw`
+    );
+    fs.writeFileSync(
+      next,
+      String.raw`
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 const flag = args.find(arg => arg.startsWith("--experimental-build-mode="));
@@ -625,21 +628,21 @@ if (mode === process.env.ARCHESTRA_TEST_NEXT_FAIL) process.exit(mode === "compil
 if ((mode === "compile" || mode === "default") && process.env.ARCHESTRA_TEST_NEXT_FAIL === "signal") process.kill(process.pid, "SIGTERM");
 if (process.env.ARCHESTRA_TEST_NEXT_FAIL === "assets") fs.rmSync(".next/static", { recursive: true });
 `,
-  );
-  const buildArgs = [
-    path.join(scripts, "dev-lite.sh"),
-    "frontend-artifact",
-    command,
-    ...(command === "pack"
-      ? [dir]
-      : [
-          ...(args.includes("--webpack") ? [] : ["--turbopack"]),
-          "--debug-build-paths",
-          "app/page with $literal",
-          ...args,
-        ]),
-  ];
-  const supervisor = `
+    );
+    const buildArgs = [
+      path.join(scripts, "dev-lite.sh"),
+      "frontend-artifact",
+      command,
+      ...(command === "pack"
+        ? [dir]
+        : [
+            ...(args.includes("--webpack") ? [] : ["--turbopack"]),
+            "--debug-build-paths",
+            "app/page with $literal",
+            ...args,
+          ]),
+    ];
+    const supervisor = `
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const child = spawn("bash", process.argv.slice(1), { detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -659,73 +662,79 @@ child.on("close", (code, signal) => {
   process.exitCode = code ?? (128 + require("node:os").constants.signals[signal]);
 });
 `;
-  const result = spawnSync(
-    fail === "wrapper-signal" ? process.execPath : "bash",
-    fail === "wrapper-signal" ? ["-e", supervisor, ...buildArgs] : buildArgs,
-    {
-      cwd: platform,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        ARCHESTRA_DEV_LITE_STATE_DIR: path.join(dir, "state"),
-        ARCHESTRA_DEV_LITE_SOURCE_MAPS: "false",
-        ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST: "1",
-        ARCHESTRA_TEST_NEXT_LOG: log,
-        ARCHESTRA_TEST_NEXT_FAIL: fail,
+    const result = spawnSync(
+      fail === "wrapper-signal" ? process.execPath : "bash",
+      fail === "wrapper-signal" ? ["-e", supervisor, ...buildArgs] : buildArgs,
+      {
+        cwd: platform,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          ARCHESTRA_DEV_LITE_STATE_DIR: path.join(dir, "state"),
+          ARCHESTRA_DEV_LITE_SOURCE_MAPS: "false",
+          ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST: "1",
+          ARCHESTRA_TEST_NEXT_LOG: log,
+          ARCHESTRA_TEST_NEXT_FAIL: fail,
+        },
       },
-    },
-  );
-  expect(result.status, result.stderr).toBe(expected);
-  if (fail === "wrapper-signal") {
-    expect(fs.existsSync(`${log}.ready`)).toBe(true);
-  }
-  const events = fs
-    .readFileSync(log, "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-  expect(events.map((event) => event.mode)).toEqual(modes);
-  for (const event of events.filter((event) => event.args)) {
-    expect(event.args).toContain(
-      args.includes("--webpack") ? "--webpack" : "--turbopack",
     );
-    if (command === "build") {
-      expect(event.args).toContain("app/page with $literal");
+    expect(result.status, result.stderr).toBe(expected);
+    if (fail === "wrapper-signal") {
+      expect(fs.existsSync(`${log}.ready`)).toBe(true);
     }
-  }
-  if (
-    expected === 0 &&
-    (modes.includes("generate") || modes.includes("default"))
-  ) {
-    expect(
-      fs.readFileSync(path.join(served, ".next/static/current.js"), "utf8"),
-    ).toBe("current js");
-    expect(fs.readFileSync(path.join(served, "public/icon.svg"), "utf8")).toBe(
-      "current icon",
-    );
-    expect(fs.existsSync(path.join(served, "public/obsolete.svg"))).toBe(false);
-    expect(fs.readFileSync(path.join(served, "server.js"), "utf8")).toBe(
-      "current server",
-    );
-  } else {
-    expect(fs.existsSync(path.join(served, ".next/static/current.js"))).toBe(
-      false,
-    );
-    if (command === "build") {
-      expect(fs.readFileSync(path.join(served, "server.js"), "utf8")).toBe(
-        "previous server",
+    const events = fs
+      .readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(events.map((event) => event.mode)).toEqual(modes);
+    for (const event of events.filter((event) => event.args)) {
+      expect(event.args).toContain(
+        args.includes("--webpack") ? "--webpack" : "--turbopack",
       );
+      if (command === "build") {
+        expect(event.args).toContain("app/page with $literal");
+      }
+    }
+    if (
+      expected === 0 &&
+      (modes.includes("generate") || modes.includes("default"))
+    ) {
+      expect(
+        fs.readFileSync(path.join(served, ".next/static/current.js"), "utf8"),
+      ).toBe("current js");
       expect(
         fs.readFileSync(path.join(served, "public/icon.svg"), "utf8"),
-      ).toBe("previous icon");
-      expect(
-        fs.readFileSync(path.join(served, ".next/static/previous.js"), "utf8"),
-      ).toBe("previous js");
+      ).toBe("current icon");
+      expect(fs.existsSync(path.join(served, "public/obsolete.svg"))).toBe(
+        false,
+      );
+      expect(fs.readFileSync(path.join(served, "server.js"), "utf8")).toBe(
+        "current server",
+      );
+    } else {
+      expect(fs.existsSync(path.join(served, ".next/static/current.js"))).toBe(
+        false,
+      );
+      if (command === "build") {
+        expect(fs.readFileSync(path.join(served, "server.js"), "utf8")).toBe(
+          "previous server",
+        );
+        expect(
+          fs.readFileSync(path.join(served, "public/icon.svg"), "utf8"),
+        ).toBe("previous icon");
+        expect(
+          fs.readFileSync(
+            path.join(served, ".next/static/previous.js"),
+            "utf8",
+          ),
+        ).toBe("previous js");
+      }
     }
-  }
-  expect(
-    fs
-      .readdirSync(frontend)
-      .filter((name) => name.startsWith(".standalone-previous.")),
-  ).toEqual([]);
-});
+    expect(
+      fs
+        .readdirSync(frontend)
+        .filter((name) => name.startsWith(".standalone-previous.")),
+    ).toEqual([]);
+  },
+);

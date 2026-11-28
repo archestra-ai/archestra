@@ -37,14 +37,13 @@ describe("native local tool identities", () => {
       clientName: "host/claude-code/AskUserQuestion",
       runtimeName: "AskUserQuestion",
     },
-  ])("normalizes $clientName to the runtime spelling", ({
-    adapter,
-    clientName,
-    runtimeName,
-  }) => {
-    expect(adapter.classifyToolName(clientName)).toBe("local");
-    expect(adapter.normalizeLocalToolName(clientName)).toBe(runtimeName);
-  });
+  ])(
+    "normalizes $clientName to the runtime spelling",
+    ({ adapter, clientName, runtimeName }) => {
+      expect(adapter.classifyToolName(clientName)).toBe("local");
+      expect(adapter.normalizeLocalToolName(clientName)).toBe(runtimeName);
+    },
+  );
 
   test.each([
     {

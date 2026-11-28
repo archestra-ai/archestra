@@ -20,17 +20,17 @@ describe("OpenCode question from ask_user", () => {
       header: "Who should be able to see this app",
       expected: "Who should be able to see this",
     },
-  ])("labels the question's tab $expected for header $header", ({
-    header,
-    expected,
-  }) => {
-    const question = new AppaOpenCodeAdapter().nativeQuestion.fromAskUser({
-      ...askUser,
-      header,
-    });
+  ])(
+    "labels the question's tab $expected for header $header",
+    ({ header, expected }) => {
+      const question = new AppaOpenCodeAdapter().nativeQuestion.fromAskUser({
+        ...askUser,
+        header,
+      });
 
-    expect(question.questions[0].header).toBe(expected);
-  });
+      expect(question.questions[0].header).toBe(expected);
+    },
+  );
 });
 
 test("a background task launch is not a child completion", () => {

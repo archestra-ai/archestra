@@ -11,7 +11,6 @@ import { makePassthroughCredential } from "@/test/llm-proxy-credentials";
 import { useMswServer } from "@/test/msw";
 import anthropicProxyRoutes from "./anthropic";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Registers HTTP-boundary lifecycle hooks.
 const upstream = useMswServer();
 setupTestCacheManager();
 
@@ -112,14 +111,19 @@ test.each([
       cache_control: { type: "ephemeral" },
     },
   ],
-])("preserves Desktop's title instructions and cache directives (%j)", async (system) => {
-  const response = await send({ system });
-  expect(response.statusCode, response.body).toBe(200);
-  expect(requests[0].system).toEqual([
-    { type: "text", text: preamble },
-    ...(typeof system === "string" ? [{ type: "text", text: system }] : system),
-  ]);
-});
+])(
+  "preserves Desktop's title instructions and cache directives (%j)",
+  async (system) => {
+    const response = await send({ system });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(requests[0].system).toEqual([
+      { type: "text", text: preamble },
+      ...(typeof system === "string"
+        ? [{ type: "text", text: system }]
+        : system),
+    ]);
+  },
+);
 
 test("keeps the existing CLI-backed inference preamble without duplicating it", async () => {
   const system = [
@@ -133,11 +137,14 @@ test("keeps the existing CLI-backed inference preamble without duplicating it", 
 test.each([
   { credential: "sk-ant-api-test-metered" },
   { clientId: "custom-client" },
-])("leaves metered keys and other clients' prompts unchanged (%j)", async (options) => {
-  const system = "Keep these instructions.";
-  expect((await send({ ...options, system })).statusCode).toBe(429);
-  expect(requests[0].system).toBe(system);
-});
+])(
+  "leaves metered keys and other clients' prompts unchanged (%j)",
+  async (options) => {
+    const system = "Keep these instructions.";
+    expect((await send({ ...options, system })).statusCode).toBe(429);
+    expect(requests[0].system).toBe(system);
+  },
+);
 
 test("relays a genuine provider rate limit after preparing a Desktop subscription request", async () => {
   providerLimited = true;

@@ -575,9 +575,8 @@ describe("Authnz", () => {
     test("sets authMethod=session when session auth succeeds", async () => {
       const { auth: betterAuth } = await import("@/auth/better-auth");
       const { UserModel } = await import("@/models");
-      const { requiredEndpointPermissionsMap } = await import(
-        "@archestra/shared/access-control"
-      );
+      const { requiredEndpointPermissionsMap } =
+        await import("@archestra/shared/access-control");
 
       const fakeOrgId = "org-session-test";
       const fakeUserId = "user-session-test";
@@ -603,9 +602,9 @@ describe("Authnz", () => {
       } as Awaited<ReturnType<typeof UserModel.getById>>);
 
       // Allow any authenticated user by giving the operationId empty permissions.
-      // biome-ignore lint/suspicious/noExplicitAny: test instrumentation
+      // oxlint-disable-next-line typescript/no-explicit-any -- test instrumentation
       const testOpId = "__authMethodSessionTest__" as any;
-      // biome-ignore lint/suspicious/noExplicitAny: test instrumentation
+      // oxlint-disable-next-line typescript/no-explicit-any -- test instrumentation
       (requiredEndpointPermissionsMap as any)[testOpId] = {};
 
       const request = {
@@ -626,16 +625,15 @@ describe("Authnz", () => {
         "session",
       );
 
-      // biome-ignore lint/suspicious/noExplicitAny: cleanup
+      // oxlint-disable-next-line typescript/no-explicit-any -- cleanup
       delete (requiredEndpointPermissionsMap as any)[testOpId];
     });
 
     test("rejects a valid session of a user the identity provider soft-deleted", async () => {
       const { auth: betterAuth } = await import("@/auth/better-auth");
       const { UserModel } = await import("@/models");
-      const { requiredEndpointPermissionsMap } = await import(
-        "@archestra/shared/access-control"
-      );
+      const { requiredEndpointPermissionsMap } =
+        await import("@archestra/shared/access-control");
 
       vi.spyOn(betterAuth.api, "getSession").mockResolvedValue({
         response: {
@@ -658,9 +656,9 @@ describe("Authnz", () => {
         softDeleted: new Date(),
       } as Awaited<ReturnType<typeof UserModel.getById>>);
 
-      // biome-ignore lint/suspicious/noExplicitAny: test instrumentation
+      // oxlint-disable-next-line typescript/no-explicit-any -- test instrumentation
       const testOpId = "__softDeletedSessionTest__" as any;
-      // biome-ignore lint/suspicious/noExplicitAny: test instrumentation
+      // oxlint-disable-next-line typescript/no-explicit-any -- test instrumentation
       (requiredEndpointPermissionsMap as any)[testOpId] = {};
 
       const request = {
@@ -680,16 +678,15 @@ describe("Authnz", () => {
         message: "Your account was deactivated in your identity provider",
       });
 
-      // biome-ignore lint/suspicious/noExplicitAny: cleanup
+      // oxlint-disable-next-line typescript/no-explicit-any -- cleanup
       delete (requiredEndpointPermissionsMap as any)[testOpId];
     });
 
     test("sets authMethod=api_key when API key auth succeeds", async () => {
       const { auth: betterAuth } = await import("@/auth/better-auth");
       const { UserModel } = await import("@/models");
-      const { requiredEndpointPermissionsMap } = await import(
-        "@archestra/shared/access-control"
-      );
+      const { requiredEndpointPermissionsMap } =
+        await import("@archestra/shared/access-control");
 
       const fakeOrgId = "org-apikey-test";
       const fakeUserId = "user-apikey-test";
@@ -716,9 +713,9 @@ describe("Authnz", () => {
         twoFactorEnabled: null,
       } as Awaited<ReturnType<typeof UserModel.getById>>);
 
-      // biome-ignore lint/suspicious/noExplicitAny: test instrumentation
+      // oxlint-disable-next-line typescript/no-explicit-any -- test instrumentation
       const testOpId = "__authMethodApiKeyTest__" as any;
-      // biome-ignore lint/suspicious/noExplicitAny: test instrumentation
+      // oxlint-disable-next-line typescript/no-explicit-any -- test instrumentation
       (requiredEndpointPermissionsMap as any)[testOpId] = {};
 
       const request = {
@@ -739,7 +736,7 @@ describe("Authnz", () => {
         "api_key",
       );
 
-      // biome-ignore lint/suspicious/noExplicitAny: cleanup
+      // oxlint-disable-next-line typescript/no-explicit-any -- cleanup
       delete (requiredEndpointPermissionsMap as any)[testOpId];
     });
   });
@@ -815,7 +812,6 @@ describe("Authnz", () => {
     });
 
     const enforce = (request: unknown) =>
-      // biome-ignore lint/complexity/useLiteralKeys: reaching a private method under test
       authnz["enforceOrganizationAuthPolicies"](request as FastifyRequest);
 
     const makeRequest = ({

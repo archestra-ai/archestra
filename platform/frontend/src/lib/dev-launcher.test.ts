@@ -11,14 +11,14 @@ describe("dev server heap budget", () => {
     expect(child.heapLimit).toBeLessThan(4608 * 1024 ** 2);
   });
 
-  it.each([
-    "--max-old-space-size=1536",
-    "--max_old_space_size=1536",
-  ])("preserves the explicit budget %s", (option) => {
-    const child = readChildOptions(option);
-    expect(child.oldSpace).toBe(1536);
-    expect(child.heapLimit).toBeLessThan(2048 * 1024 ** 2);
-  });
+  it.each(["--max-old-space-size=1536", "--max_old_space_size=1536"])(
+    "preserves the explicit budget %s",
+    (option) => {
+      const child = readChildOptions(option);
+      expect(child.oldSpace).toBe(1536);
+      expect(child.heapLimit).toBeLessThan(2048 * 1024 ** 2);
+    },
+  );
 
   it("preserves unrelated options and quoted values", () => {
     const child = readChildOptions(

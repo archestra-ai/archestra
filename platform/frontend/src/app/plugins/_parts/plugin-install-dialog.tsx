@@ -27,13 +27,13 @@ import {
   resolveAdminDefaultBaseUrl,
   resolveCandidateBaseUrls,
 } from "../../connection/connection-flow.utils";
+import { ConnectionPlatformSelect } from "../../connection/platform-select";
 import {
   type ConnectPlatformOption,
   detectPlatform,
   platformLabels,
   toPlatformOption,
 } from "../../connection/platform.utils";
-import { ConnectionPlatformSelect } from "../../connection/platform-select";
 import { SetupCommandLine } from "../../connection/setup-command-line";
 import { SetupSummaryRow } from "../../connection/setup-summary-row";
 import {

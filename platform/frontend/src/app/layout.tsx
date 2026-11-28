@@ -1,18 +1,8 @@
+import { DEFAULT_APP_DESCRIPTION } from "@archestra/shared";
 import type { Metadata, Viewport } from "next";
+import { PublicEnvScript } from "next-runtime-env";
 import localFont from "next/font/local";
 import { cookies } from "next/headers";
-import { PublicEnvScript } from "next-runtime-env";
-import { AppInteractiveMarker } from "./_parts/app-interactive-marker";
-import { AppShell } from "./_parts/app-shell";
-import { MswInit } from "./_parts/msw-init";
-import { PostHogProviderWrapper } from "./_parts/posthog-provider";
-import { ArchestraQueryClientProvider } from "./_parts/query-client-provider";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed; renders null unless the deployment enables RUM
-import { RumTracker } from "./_parts/rum-tracker.ee";
-import { ThemeProvider } from "./_parts/theme-provider";
-import { VisualViewportHeight } from "./_parts/visual-viewport-height";
-import "./globals.css";
-import { DEFAULT_APP_DESCRIPTION } from "@archestra/shared";
 import { DynamicHead } from "@/components/dynamic-head";
 import { McpBridgeSetupHost } from "@/components/mcp-bridge-setup";
 import { OrgThemeLoader } from "@/components/org-theme-loader";
@@ -23,12 +13,22 @@ import {
   getCachedDeploymentAppearance,
   themeClassName,
 } from "@/lib/favicon.server";
+import "./globals.css";
 import { ListReturnUrlTracker } from "@/lib/hooks/use-list-return-url";
 import { PageTitleProvider } from "@/lib/hooks/use-page-title";
 import { parseSidebarOpen, SIDEBAR_COOKIE_NAME } from "@/lib/sidebar-state";
 import { HIDE_DISMISSED_SITE_NOTIFICATIONS_SCRIPT } from "@/lib/site-notification-dismissal";
 import { getThemeFontPreload } from "@/lib/theme-font.server";
 import { RESTORE_REMEMBERED_THEME_SCRIPT } from "@/lib/theme-storage";
+import { AppInteractiveMarker } from "./_parts/app-interactive-marker";
+import { AppShell } from "./_parts/app-shell";
+import { MswInit } from "./_parts/msw-init";
+import { PostHogProviderWrapper } from "./_parts/posthog-provider";
+import { ArchestraQueryClientProvider } from "./_parts/query-client-provider";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; renders null unless the deployment enables RUM
+import { RumTracker } from "./_parts/rum-tracker.ee";
+import { ThemeProvider } from "./_parts/theme-provider";
+import { VisualViewportHeight } from "./_parts/visual-viewport-height";
 import { WebsocketInitializer } from "./_parts/websocket-initializer";
 import { WithAuthCheck } from "./_parts/with-auth-check";
 import { WithPagePermissions } from "./_parts/with-page-permissions";

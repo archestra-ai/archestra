@@ -8,13 +8,13 @@ import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { TelegramSetupDialog } from "@/components/telegram-setup-dialog";
 import { Button } from "@/components/ui/button";
 import {
-  useChatOpsBindings,
-  useChatOpsStatus,
-} from "@/lib/chatops/chatops.query";
-import {
   useGenerateTelegramLinkCode,
   useUnlinkTelegramAccount,
 } from "@/lib/chatops/chatops-config.query";
+import {
+  useChatOpsBindings,
+  useChatOpsStatus,
+} from "@/lib/chatops/chatops.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { CredentialField } from "../_parts/credential-field";

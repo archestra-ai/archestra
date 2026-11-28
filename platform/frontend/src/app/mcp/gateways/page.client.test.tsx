@@ -68,84 +68,84 @@ describe("McpGatewaysPage", () => {
 
   // The list loads in the browser now, and its pin section often lands first.
   // The table must hold its place instead of vanishing until the list arrives.
-  it.each([
-    false,
-    true,
-  ])("keeps the gateway table on screen while the list is still loading (automatic pins loading: %s)", (autoPinsLoading) => {
-    vi.mocked(useDefaultMcpGateway).mockReturnValue({
-      data: autoPinsLoading ? undefined : null,
-      isLoading: autoPinsLoading,
-    } as unknown as ReturnType<typeof useDefaultMcpGateway>);
-    vi.mocked(useProfilesPaginated).mockImplementation(
-      (params) =>
-        (params?.pinned === true
-          ? {
-              data: {
-                data: [pinnedGateway],
-                pagination: { total: 1, limit: 100, offset: 0 },
-              },
-              isPending: false,
-              isFetching: false,
-              isLoadingError: false,
-            }
-          : {
-              data: undefined,
-              isPending: true,
-              isFetching: true,
-              isLoadingError: false,
-            }) as unknown as ReturnType<typeof useProfilesPaginated>,
-    );
+  it.each([false, true])(
+    "keeps the gateway table on screen while the list is still loading (automatic pins loading: %s)",
+    (autoPinsLoading) => {
+      vi.mocked(useDefaultMcpGateway).mockReturnValue({
+        data: autoPinsLoading ? undefined : null,
+        isLoading: autoPinsLoading,
+      } as unknown as ReturnType<typeof useDefaultMcpGateway>);
+      vi.mocked(useProfilesPaginated).mockImplementation(
+        (params) =>
+          (params?.pinned === true
+            ? {
+                data: {
+                  data: [pinnedGateway],
+                  pagination: { total: 1, limit: 100, offset: 0 },
+                },
+                isPending: false,
+                isFetching: false,
+                isLoadingError: false,
+              }
+            : {
+                data: undefined,
+                isPending: true,
+                isFetching: true,
+                isLoadingError: false,
+              }) as unknown as ReturnType<typeof useProfilesPaginated>,
+      );
 
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <McpGatewaysPage />
-      </QueryClientProvider>,
-    );
+      render(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <McpGatewaysPage />
+        </QueryClientProvider>,
+      );
 
-    expect(screen.getByText("Pinned gateway")).toBeVisible();
-    expect(screen.getByText("All gateways")).toBeVisible();
-    expect(screen.queryByText("No MCP gateways found")).toBeNull();
-  });
+      expect(screen.getByText("Pinned gateway")).toBeVisible();
+      expect(screen.getByText("All gateways")).toBeVisible();
+      expect(screen.queryByText("No MCP gateways found")).toBeNull();
+    },
+  );
 
   // A page asked for before the pins are known would include the personal
   // gateway, which would then flash as a table row.
-  it.each([
-    false,
-    true,
-  ])("asks for the table only once the automatic pins are known (automatic pins loading: %s)", (autoPinsLoading) => {
-    vi.mocked(useDefaultMcpGateway).mockReturnValue({
-      data: autoPinsLoading ? undefined : { id: "gw-personal" },
-      isLoading: autoPinsLoading,
-    } as unknown as ReturnType<typeof useDefaultMcpGateway>);
-    vi.mocked(useProfilesPaginated).mockClear();
-    vi.mocked(useProfilesPaginated).mockReturnValue({
-      data: undefined,
-      isPending: true,
-      isFetching: false,
-      isLoadingError: false,
-    } as unknown as ReturnType<typeof useProfilesPaginated>);
+  it.each([false, true])(
+    "asks for the table only once the automatic pins are known (automatic pins loading: %s)",
+    (autoPinsLoading) => {
+      vi.mocked(useDefaultMcpGateway).mockReturnValue({
+        data: autoPinsLoading ? undefined : { id: "gw-personal" },
+        isLoading: autoPinsLoading,
+      } as unknown as ReturnType<typeof useDefaultMcpGateway>);
+      vi.mocked(useProfilesPaginated).mockClear();
+      vi.mocked(useProfilesPaginated).mockReturnValue({
+        data: undefined,
+        isPending: true,
+        isFetching: false,
+        isLoadingError: false,
+      } as unknown as ReturnType<typeof useProfilesPaginated>);
 
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <McpGatewaysPage />
-      </QueryClientProvider>,
-    );
+      render(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <McpGatewaysPage />
+        </QueryClientProvider>,
+      );
 
-    const tableCall = vi
-      .mocked(useProfilesPaginated)
-      .mock.calls.map(([params]) => params)
-      .find((params) => params?.pinned === false);
-    expect(tableCall?.enabled).toBe(!autoPinsLoading);
-    if (!autoPinsLoading) {
-      expect(tableCall?.excludeIds).toEqual(["gw-personal"]);
-    }
-  });
+      const tableCall = vi
+        .mocked(useProfilesPaginated)
+        .mock.calls.map(([params]) => params)
+        .find((params) => params?.pinned === false);
+      expect(tableCall?.enabled).toBe(!autoPinsLoading);
+      if (!autoPinsLoading) {
+        expect(tableCall?.excludeIds).toEqual(["gw-personal"]);
+      }
+    },
+  );
 });

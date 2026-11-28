@@ -38,20 +38,17 @@ describe("current trajectory transport", () => {
     expect(parseCurrentTrajectory(value)).toBeUndefined();
   });
 
-  test.each([
-    "user:test-user",
-    "app:test-app",
-    "virtual-key:test-key",
-  ])("preserves the existing review cache scope for %s", (caller) => {
-    expect(sessionCallerId(`${caller}|client|branch:child`)).toBe(caller);
-  });
+  test.each(["user:test-user", "app:test-app", "virtual-key:test-key"])(
+    "preserves the existing review cache scope for %s",
+    (caller) => {
+      expect(sessionCallerId(`${caller}|client|branch:child`)).toBe(caller);
+    },
+  );
 
-  test.each([
-    "local-session",
-    "local|branch",
-    "|local",
-    "user:|local",
-  ])("does not assign a caller to an unscoped session: %s", (session) => {
-    expect(sessionCallerId(session)).toBeUndefined();
-  });
+  test.each(["local-session", "local|branch", "|local", "user:|local"])(
+    "does not assign a caller to an unscoped session: %s",
+    (session) => {
+      expect(sessionCallerId(session)).toBeUndefined();
+    },
+  );
 });

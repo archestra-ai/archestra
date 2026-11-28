@@ -43,8 +43,8 @@ import {
 import { useAppIconLogo } from "@/lib/hooks/use-app-name";
 import { parseManifestFields } from "@/lib/skills/manifest-compose";
 import type { SkillManifestProblem } from "@/lib/skills/manifest-problem";
-import { useSkill, useUpdateSkill } from "@/lib/skills/skill.query";
 import { repositoryLabel } from "@/lib/skills/skill-source";
+import { useSkill, useUpdateSkill } from "@/lib/skills/skill.query";
 import { useSkillAccess } from "@/lib/skills/use-skill-access";
 import { ChatWithSkillButton } from "../_parts/chat-with-skill-button";
 import { DeleteSkillDialog } from "../_parts/delete-skill-dialog";

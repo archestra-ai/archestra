@@ -96,7 +96,7 @@ const markdownComponents: Components = {
   ),
   tr: ({ node, ...props }) => {
     // Filter out valign prop to avoid React warning
-    // biome-ignore lint/suspicious/noExplicitAny: Props from react-markdown can have legacy HTML attributes
+    // oxlint-disable-next-line typescript/no-explicit-any -- Props from react-markdown can have legacy HTML attributes
     const { valign, vAlign, ...cleanProps } = props as any;
     // Use the filtered props to avoid React warnings about legacy attributes
     void valign;

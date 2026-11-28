@@ -89,19 +89,19 @@ import {
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Version } from "@/components/version";
 import {
+  runtimePreflightDisabledReason,
+  useAgentRuntimePreflight,
+  useStartAgentRun,
+} from "@/lib/agent-runtime.query";
+import {
   useAgentDefaultSuggestedPrompts,
   useChatAgents,
   useDefaultAgentId,
   useProfile,
 } from "@/lib/agent.query";
-import {
-  runtimePreflightDisabledReason,
-  useAgentRuntimePreflight,
-  useStartAgentRun,
-} from "@/lib/agent-runtime.query";
 import { trackEvent } from "@/lib/analytics";
-import { useApp } from "@/lib/app.query";
 import { afterNextPaint } from "@/lib/app-interactive";
+import { useApp } from "@/lib/app.query";
 import {
   useHasPermissions,
   usePermissionsRevalidatingOnMount,
@@ -121,6 +121,18 @@ import {
   drainAppDiagnostics,
 } from "@/lib/chat/app-diagnostics-store";
 import { autoModelChoice, autoRouterIdOfChoice } from "@/lib/chat/auto-model";
+import { chatMessageQueue } from "@/lib/chat/chat-message-queue";
+import { useSetChatMessageFeedback } from "@/lib/chat/chat-message.query";
+import { useForkConversation } from "@/lib/chat/chat-share.query";
+import { classifyChatSubmitAction } from "@/lib/chat/chat-submit-action";
+import {
+  applyFeedbackToMessages,
+  conversationStorageKeys,
+  getConversationDisplayTitle,
+  getManualCompactionSkippedMessage,
+  getMessageFeedback,
+  mergePersistedMessageMetadata,
+} from "@/lib/chat/chat-utils";
 import {
   fetchAgentMcpTools,
   fetchConversationEnabledTools,
@@ -136,18 +148,6 @@ import {
   useUpdateConversation,
   useUpdateConversationEnabledTools,
 } from "@/lib/chat/chat.query";
-import { useSetChatMessageFeedback } from "@/lib/chat/chat-message.query";
-import { chatMessageQueue } from "@/lib/chat/chat-message-queue";
-import { useForkConversation } from "@/lib/chat/chat-share.query";
-import { classifyChatSubmitAction } from "@/lib/chat/chat-submit-action";
-import {
-  applyFeedbackToMessages,
-  conversationStorageKeys,
-  getConversationDisplayTitle,
-  getManualCompactionSkippedMessage,
-  getMessageFeedback,
-  mergePersistedMessageMetadata,
-} from "@/lib/chat/chat-utils";
 import { isConversationShared } from "@/lib/chat/conversation-sharing";
 import { resolveEnabledToolIds } from "@/lib/chat/enabled-tools-selection";
 import {
@@ -588,7 +588,6 @@ export function ChatPageContent({
   const [initialModelPoolChoice, setInitialModelPoolChoice] = useState<
     string | null | undefined
   >(undefined);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new agent or chat starts from the agent's pool again
   useEffect(() => {
     setInitialModelPoolChoice(undefined);
   }, [initialAgentId, routeConversationId]);
@@ -895,7 +894,6 @@ export function ChatPageContent({
 
   // App render diagnostics are conversation-scoped: drop any leftovers when
   // switching conversations so they never attach to an unrelated send.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deliberately re-runs on conversation switch
   useEffect(() => {
     clearAllAppDiagnostics();
   }, [conversationId]);
@@ -1134,7 +1132,7 @@ export function ChatPageContent({
     !activePoolSelected &&
     Boolean(
       (selectedAgentSummary && !selectedAgentDetail) ||
-        (activeSelectionAgent?.llmApiKeyId && isActiveAgentCredentialPending),
+      (activeSelectionAgent?.llmApiKeyId && isActiveAgentCredentialPending),
     );
   // An unconnected per-user subscription is stored as a null conversation
   // model/key pair. In that state the agent's pinned model remains the effective
@@ -1435,7 +1433,6 @@ export function ChatPageContent({
 
   // A different chat has its own depth; carrying this one's pick across would
   // show the wrong value and send it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on conversation switch — conversationId is the trigger, not a read
   useEffect(() => {
     setPendingThinkingEffortState(null);
   }, [conversationId]);
@@ -1843,7 +1840,6 @@ export function ChatPageContent({
       directSendPendingRef.current = false;
     }
   }, [status]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on conversation switch — the body writes a ref, so conversationId is a trigger, not a read
   useEffect(() => {
     directSendPendingRef.current = false;
   }, [conversationId]);
@@ -3898,8 +3894,7 @@ export function ChatPageContent({
                      below is excluded — it carries its own shared name and
                      morphs to the bottom-anchored composer instead. */
                 <ViewTransition exit="chat-splash-exit" default="none">
-                  {/* biome-ignore lint/a11y/noStaticElementInteractions: click-to-focus container */}
-                  {/* biome-ignore lint/a11y/useKeyWithClickEvents: click-to-focus container */}
+                  {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- click-to-focus container */}
                   <div
                     className="relative flex-1 flex flex-col min-h-0"
                     onClick={(e) => {

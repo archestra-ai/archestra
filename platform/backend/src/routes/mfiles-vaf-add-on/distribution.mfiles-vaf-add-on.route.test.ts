@@ -72,9 +72,8 @@ describe("GET /api/mfiles-vaf-add-on/distribution", () => {
       (request as typeof request & { user: User }).user = user;
     });
 
-    const { default: mfilesVafAddOnRoutes } = await import(
-      "./mfiles-vaf-add-on.routes"
-    );
+    const { default: mfilesVafAddOnRoutes } =
+      await import("./mfiles-vaf-add-on.routes");
     await app.register(mfilesVafAddOnRoutes);
   });
 

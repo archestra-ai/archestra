@@ -188,8 +188,8 @@ export function AgentIconPicker({
             <FallbackIcon className="h-5 w-5 text-muted-foreground" />
           )}
           {value && !disabled && (
-            // biome-ignore lint/a11y/useSemanticElements: can't use <button> here as it's nested inside PopoverTrigger's <button>
             <div
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- can't use <button> here as it's nested inside PopoverTrigger's <button>
               role="button"
               tabIndex={0}
               onClick={handleRemove}

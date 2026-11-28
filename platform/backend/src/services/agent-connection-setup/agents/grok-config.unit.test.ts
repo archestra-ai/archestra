@@ -159,82 +159,79 @@ test
   },
 );
 
-test.each([
-  "roundtrip",
-  "reordered",
-  "quoted-bom-crlf",
-  "inline",
-])("semantic ownership accepts %s without losing unrelated values", (mode) => {
-  const current = fixture();
-  expect(current.run(historical("71b2")).status).toBe(0);
-  const object = parse(readFileSync(current.config, "utf8"));
-  object.marketplace = {
-    api_key: "synthetic-unrelated-value",
-    huge: BigInt("9007199254740993"),
-  };
-  let rewritten = stringify(
-    mode === "reordered"
-      ? Object.fromEntries(Object.entries(object).reverse())
-      : object,
-  );
-  if (mode === "quoted-bom-crlf")
-    rewritten =
-      "\uFEFF" +
-      rewritten
-        .replaceAll("[model.archestra]", "[ 'model' . 'archestra' ]")
-        .replaceAll("\n", "\r\n");
-  if (mode === "inline")
-    rewritten = rewritten
-      .replace(/\[model.archestra.extra_headers\][\s\S]*?(?=\n\[|$)/, "")
-      .replace(
-        "[model.archestra]\n",
-        '[model.archestra]\nextra_headers = { "X-Archestra-Agent-Id" = "grok-build" }\n',
-      );
-  writeFileSync(current.config, rewritten);
-  const result = current.run();
-  expect(result.status, result.stderr).toBe(0);
-  expect(
-    parse(readFileSync(current.config, "utf8"), {
-      integersAsBigInt: "asNeeded",
-    }).marketplace,
-  ).toEqual(object.marketplace);
-  expect(current.command("disconnect.cjs").status).toBe(0);
-  expect(
-    parse(readFileSync(current.config, "utf8"), {
-      integersAsBigInt: "asNeeded",
-    }).models,
-  ).toEqual(parse(current.original).models);
-});
+test.each(["roundtrip", "reordered", "quoted-bom-crlf", "inline"])(
+  "semantic ownership accepts %s without losing unrelated values",
+  (mode) => {
+    const current = fixture();
+    expect(current.run(historical("71b2")).status).toBe(0);
+    const object = parse(readFileSync(current.config, "utf8"));
+    object.marketplace = {
+      api_key: "synthetic-unrelated-value",
+      huge: BigInt("9007199254740993"),
+    };
+    let rewritten = stringify(
+      mode === "reordered"
+        ? Object.fromEntries(Object.entries(object).reverse())
+        : object,
+    );
+    if (mode === "quoted-bom-crlf")
+      rewritten =
+        "\uFEFF" +
+        rewritten
+          .replaceAll("[model.archestra]", "[ 'model' . 'archestra' ]")
+          .replaceAll("\n", "\r\n");
+    if (mode === "inline")
+      rewritten = rewritten
+        .replace(/\[model.archestra.extra_headers\][\s\S]*?(?=\n\[|$)/, "")
+        .replace(
+          "[model.archestra]\n",
+          '[model.archestra]\nextra_headers = { "X-Archestra-Agent-Id" = "grok-build" }\n',
+        );
+    writeFileSync(current.config, rewritten);
+    const result = current.run();
+    expect(result.status, result.stderr).toBe(0);
+    expect(
+      parse(readFileSync(current.config, "utf8"), {
+        integersAsBigInt: "asNeeded",
+      }).marketplace,
+    ).toEqual(object.marketplace);
+    expect(current.command("disconnect.cjs").status).toBe(0);
+    expect(
+      parse(readFileSync(current.config, "utf8"), {
+        integersAsBigInt: "asNeeded",
+      }).models,
+    ).toEqual(parse(current.original).models);
+  },
+);
 
-test.each([
-  "base_url",
-  "api_key",
-  "model",
-  "extra",
-])("real %s conflicts preserve config and a private backup, never echo values", (field) => {
-  const current = fixture();
-  expect(current.run().status).toBe(0);
-  const object = parse(readFileSync(current.managedConfig, "utf8")) as {
-    model: { archestra: Record<string, unknown> };
-  };
-  object.model.archestra[field] = "synthetic-changed-private-value";
-  const changed = stringify(object);
-  writeFileSync(current.managedConfig, changed);
-  const result = current.run();
-  expect(result.status).not.toBe(0);
-  expect(result.stderr).toContain(
-    field === "extra" ? "unowned fields" : "owned-value-mismatch",
-  );
-  expect(result.stderr).not.toContain("synthetic-changed-private-value");
-  expect(readFileSync(current.managedConfig, "utf8")).toBe(changed);
-  const backup = readdirSync(current.root).find((name) =>
-    name.startsWith("conflict-"),
-  );
-  expect(backup).toBeTruthy();
-  expect(
-    statSync(path.join(current.root, backup || "", "config.toml")).mode & 0o777,
-  ).toBe(0o600);
-});
+test.each(["base_url", "api_key", "model", "extra"])(
+  "real %s conflicts preserve config and a private backup, never echo values",
+  (field) => {
+    const current = fixture();
+    expect(current.run().status).toBe(0);
+    const object = parse(readFileSync(current.managedConfig, "utf8")) as {
+      model: { archestra: Record<string, unknown> };
+    };
+    object.model.archestra[field] = "synthetic-changed-private-value";
+    const changed = stringify(object);
+    writeFileSync(current.managedConfig, changed);
+    const result = current.run();
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(
+      field === "extra" ? "unowned fields" : "owned-value-mismatch",
+    );
+    expect(result.stderr).not.toContain("synthetic-changed-private-value");
+    expect(readFileSync(current.managedConfig, "utf8")).toBe(changed);
+    const backup = readdirSync(current.root).find((name) =>
+      name.startsWith("conflict-"),
+    );
+    expect(backup).toBeTruthy();
+    expect(
+      statSync(path.join(current.root, backup || "", "config.toml")).mode &
+        0o777,
+    ).toBe(0o600);
+  },
+);
 
 test("legacy snapshot-first interruption with wholly absent managed paths migrates without claiming another table", () => {
   const current = fixture();
@@ -263,31 +260,30 @@ test("unprovable legacy torn credential pair refuses with an actionable private 
   expect(readFileSync(current.config, "utf8")).toBe(before);
 });
 
-test.each([
-  "duplicate",
-  "malformed",
-  "snapshot-home",
-])("invalid %s state is refused without overwriting files", (mode) => {
-  const current = fixture();
-  expect(current.run().status).toBe(0);
-  if (mode === "snapshot-home") {
-    const snapshot = path.join(current.root, "connection.json"),
-      state = JSON.parse(readFileSync(snapshot, "utf8"));
-    state.config = path.join(current.home, "foreign.toml");
-    writeFileSync(snapshot, JSON.stringify(state));
-  } else
-    writeFileSync(
-      current.config,
-      readFileSync(current.config, "utf8") +
-        (mode === "duplicate"
-          ? '\n[model.archestra]\nmodel="other"\n'
-          : '\ninvalid = "'),
-    );
-  const before = readFileSync(current.config, "utf8"),
-    result = current.run();
-  expect(result.status).not.toBe(0);
-  expect(readFileSync(current.config, "utf8")).toBe(before);
-});
+test.each(["duplicate", "malformed", "snapshot-home"])(
+  "invalid %s state is refused without overwriting files",
+  (mode) => {
+    const current = fixture();
+    expect(current.run().status).toBe(0);
+    if (mode === "snapshot-home") {
+      const snapshot = path.join(current.root, "connection.json"),
+        state = JSON.parse(readFileSync(snapshot, "utf8"));
+      state.config = path.join(current.home, "foreign.toml");
+      writeFileSync(snapshot, JSON.stringify(state));
+    } else
+      writeFileSync(
+        current.config,
+        readFileSync(current.config, "utf8") +
+          (mode === "duplicate"
+            ? '\n[model.archestra]\nmodel="other"\n'
+            : '\ninvalid = "'),
+      );
+    const before = readFileSync(current.config, "utf8"),
+      result = current.run();
+    expect(result.status).not.toBe(0);
+    expect(readFileSync(current.config, "utf8")).toBe(before);
+  },
+);
 
 test.each([
   "config.toml",
@@ -296,38 +292,41 @@ test.each([
   "launch.cjs",
   "sign-in.cjs",
   "disconnect.cjs",
-])("failed atomic rename of %s restores the complete previous generation", (target) => {
-  const current = fixture();
-  expect(current.run().status).toBe(0);
-  const files = [
-    current.config,
-    ...[
-      "connection.json",
-      "skills.cjs",
-      "launch.cjs",
-      "sign-in.cjs",
-      "disconnect.cjs",
-    ].map((name) => path.join(current.root, name)),
-  ];
-  const before = files.map((file) => readFileSync(file));
-  const preload = path.join(current.home, "fault.cjs");
-  writeFileSync(
-    preload,
-    `const fs=require('fs'), original=fs.renameSync;let injected=false;fs.renameSync=function(from,to){if(!injected && require('path').basename(to)===${JSON.stringify(target)}){injected=true;throw Object.assign(new Error('synthetic locked file'),{code:'EPERM'});}return original.apply(this,arguments);};`,
-  );
-  const result = current.run(undefined, {
-    NODE_OPTIONS: `--require=${JSON.stringify(preload)}`,
-  });
-  expect(result.status).not.toBe(0);
-  expect(result.stderr).toContain(
-    "previous configuration, snapshot and helpers were restored",
-  );
-  files.forEach((file, index) => {
-    expect(readFileSync(file)).toEqual(before[index]);
-  });
-  expect(existsSync(path.join(current.root, "update.json"))).toBe(false);
-  expect(current.run().status).toBe(0);
-});
+])(
+  "failed atomic rename of %s restores the complete previous generation",
+  (target) => {
+    const current = fixture();
+    expect(current.run().status).toBe(0);
+    const files = [
+      current.config,
+      ...[
+        "connection.json",
+        "skills.cjs",
+        "launch.cjs",
+        "sign-in.cjs",
+        "disconnect.cjs",
+      ].map((name) => path.join(current.root, name)),
+    ];
+    const before = files.map((file) => readFileSync(file));
+    const preload = path.join(current.home, "fault.cjs");
+    writeFileSync(
+      preload,
+      `const fs=require('fs'), original=fs.renameSync;let injected=false;fs.renameSync=function(from,to){if(!injected && require('path').basename(to)===${JSON.stringify(target)}){injected=true;throw Object.assign(new Error('synthetic locked file'),{code:'EPERM'});}return original.apply(this,arguments);};`,
+    );
+    const result = current.run(undefined, {
+      NODE_OPTIONS: `--require=${JSON.stringify(preload)}`,
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(
+      "previous configuration, snapshot and helpers were restored",
+    );
+    files.forEach((file, index) => {
+      expect(readFileSync(file)).toEqual(before[index]);
+    });
+    expect(existsSync(path.join(current.root, "update.json"))).toBe(false);
+    expect(current.run().status).toBe(0);
+  },
+);
 
 test.each([
   "update.json",
@@ -371,30 +370,30 @@ test.each([
   expect(readFileSync(current.config, "utf8")).toBe(current.original);
 });
 
-test.each([
-  "update.json",
-  "connection.json",
-])("private %s write failure cannot leave a torn config/snapshot pair", (target) => {
-  const current = fixture();
-  expect(current.run().status).toBe(0);
-  const before = readFileSync(current.config),
-    state = readFileSync(path.join(current.root, "connection.json"));
-  const preload = path.join(current.home, "write-fault.cjs");
-  writeFileSync(
-    preload,
-    `const fs=require('fs'),original=fs.openSync;let injected=false;fs.openSync=function(file,...args){if(!injected&&require('path').basename(file).startsWith(${JSON.stringify(`${target}.`)})){injected=true;throw Object.assign(new Error('synthetic write failure'),{code:'EACCES'});}return original.call(this,file,...args);};`,
-  );
-  expect(
-    current.run(undefined, {
-      NODE_OPTIONS: `--require=${JSON.stringify(preload)}`,
-    }).status,
-  ).not.toBe(0);
-  expect(readFileSync(current.config)).toEqual(before);
-  expect(readFileSync(path.join(current.root, "connection.json"))).toEqual(
-    state,
-  );
-  expect(current.run().status).toBe(0);
-});
+test.each(["update.json", "connection.json"])(
+  "private %s write failure cannot leave a torn config/snapshot pair",
+  (target) => {
+    const current = fixture();
+    expect(current.run().status).toBe(0);
+    const before = readFileSync(current.config),
+      state = readFileSync(path.join(current.root, "connection.json"));
+    const preload = path.join(current.home, "write-fault.cjs");
+    writeFileSync(
+      preload,
+      `const fs=require('fs'),original=fs.openSync;let injected=false;fs.openSync=function(file,...args){if(!injected&&require('path').basename(file).startsWith(${JSON.stringify(`${target}.`)})){injected=true;throw Object.assign(new Error('synthetic write failure'),{code:'EACCES'});}return original.call(this,file,...args);};`,
+    );
+    expect(
+      current.run(undefined, {
+        NODE_OPTIONS: `--require=${JSON.stringify(preload)}`,
+      }).status,
+    ).not.toBe(0);
+    expect(readFileSync(current.config)).toEqual(before);
+    expect(readFileSync(path.join(current.root, "connection.json"))).toEqual(
+      state,
+    );
+    expect(current.run().status).toBe(0);
+  },
+);
 
 test("rollback failure retains private verified generations and a subsequent installer recovers", () => {
   const current = fixture();
@@ -523,49 +522,55 @@ test.each([
   'model = "unowned"',
   'mcp_servers = ["unowned"]',
   'models = "unowned"',
-])("a non-table native namespace %s is refused before writing credentials", (original) => {
-  const current = fixture();
-  writeFileSync(current.config, original);
-  const result = current.run();
-  expect(result.status).not.toBe(0);
-  expect(readFileSync(current.config, "utf8")).toBe(original);
-  expect(existsSync(path.join(current.root, "connection.json"))).toBe(false);
-});
+])(
+  "a non-table native namespace %s is refused before writing credentials",
+  (original) => {
+    const current = fixture();
+    writeFileSync(current.config, original);
+    const result = current.run();
+    expect(result.status).not.toBe(0);
+    expect(readFileSync(current.config, "utf8")).toBe(original);
+    expect(existsSync(path.join(current.root, "connection.json"))).toBe(false);
+  },
+);
 
 test.each([
   "models = []",
   'models = ["user-role"]',
   '[[models]]\ndefault = "user-role"',
   "models = false",
-])("non-table %s is refused in MCP-only setup and disconnect without any config backup or helper commit", (original) => {
-  const current = fixture();
-  writeFileSync(current.config, original);
-  const script = grokSetup.bash
-    .sections({ ...context, proxy: null })
-    .join("\n");
-  const result = current.run(script);
-  expect(result.status, result.stderr).not.toBe(0);
-  expect(result.stderr).toContain("models must be a TOML table");
-  expect(readFileSync(current.config, "utf8")).toBe(original);
-  expect(existsSync(path.join(current.root, "connection.json"))).toBe(false);
-  expect(existsSync(path.join(current.root, "launch.cjs"))).toBe(false);
-  expect(existsSync(path.join(current.root, "config-history"))).toBe(false);
-  writeFileSync(current.config, current.original);
-  expect(current.run().status).toBe(0);
-  const changed = `${original}\n`;
-  writeFileSync(current.managedConfig, changed);
-  const state = readFileSync(path.join(current.root, "connection.json"));
-  const disconnected = current.command("disconnect.cjs");
-  expect(disconnected.status).not.toBe(0);
-  expect(disconnected.stderr).toContain("models must be a TOML table");
-  expect(readFileSync(current.managedConfig, "utf8")).toBe(changed);
-  expect(readFileSync(path.join(current.root, "connection.json"))).toEqual(
-    state,
-  );
-  expect(
-    readdirSync(current.root).filter((name) => name.startsWith("conflict-")),
-  ).toEqual([]);
-});
+])(
+  "non-table %s is refused in MCP-only setup and disconnect without any config backup or helper commit",
+  (original) => {
+    const current = fixture();
+    writeFileSync(current.config, original);
+    const script = grokSetup.bash
+      .sections({ ...context, proxy: null })
+      .join("\n");
+    const result = current.run(script);
+    expect(result.status, result.stderr).not.toBe(0);
+    expect(result.stderr).toContain("models must be a TOML table");
+    expect(readFileSync(current.config, "utf8")).toBe(original);
+    expect(existsSync(path.join(current.root, "connection.json"))).toBe(false);
+    expect(existsSync(path.join(current.root, "launch.cjs"))).toBe(false);
+    expect(existsSync(path.join(current.root, "config-history"))).toBe(false);
+    writeFileSync(current.config, current.original);
+    expect(current.run().status).toBe(0);
+    const changed = `${original}\n`;
+    writeFileSync(current.managedConfig, changed);
+    const state = readFileSync(path.join(current.root, "connection.json"));
+    const disconnected = current.command("disconnect.cjs");
+    expect(disconnected.status).not.toBe(0);
+    expect(disconnected.stderr).toContain("models must be a TOML table");
+    expect(readFileSync(current.managedConfig, "utf8")).toBe(changed);
+    expect(readFileSync(path.join(current.root, "connection.json"))).toEqual(
+      state,
+    );
+    expect(
+      readdirSync(current.root).filter((name) => name.startsWith("conflict-")),
+    ).toEqual([]);
+  },
+);
 
 test.each(
   ['"""', "'''"].flatMap((quote) =>
@@ -575,85 +580,87 @@ test.each(
       'models = { default = "user-default" }',
     ].map((roles) => ({ quote, roles })),
   ),
-)("multiline $quote text containing fake headers with $roles preserves user data during install and restore", ({
-  quote,
-  roles,
-}) => {
-  const current = fixture();
-  const original = `memo = ${quote}\n[models]\ndefault = "not a role"\n[ui]\n${quote}\n${roles}\n[ui]\ntheme = "dark"\n`;
-  writeFileSync(current.config, original);
-  for (const attempt of [1, 2]) {
-    const installed = current.run();
-    expect(installed.status, `${attempt}: ${installed.stderr}`).toBe(0);
-    expect(parse(readFileSync(current.config, "utf8")).memo).toBe(
-      parse(original).memo,
-    );
-  }
-  expect(current.command("disconnect.cjs").status).toBe(0);
-  expect(parse(readFileSync(current.config, "utf8"))).toEqual(parse(original));
-});
-
-test.each([
-  "conflict",
-  "history",
-])("direct generated %s helper validates all private ancestors before creating any backup", (operation) => {
-  for (const boundary of [
-    "archestra-link",
-    "root-link",
-    "archestra-permissions",
-    "root-permissions",
-    "history-link",
-    "history-permissions",
-    "history-file",
-  ]) {
-    if (operation === "conflict" && boundary.startsWith("history")) continue;
+)(
+  "multiline $quote text containing fake headers with $roles preserves user data during install and restore",
+  ({ quote, roles }) => {
     const current = fixture();
-    const outside = path.join(current.home, "outside");
-    mkdirSync(outside, { mode: 0o700 });
-    writeFileSync(path.join(outside, "preserve"), "synthetic-unmanaged");
-    const parent = path.dirname(current.root);
-    if (boundary === "archestra-link") symlinkSync(outside, parent, "dir");
-    else {
-      mkdirSync(parent, { mode: 0o700 });
-      if (boundary === "root-link") symlinkSync(outside, current.root, "dir");
-      else mkdirSync(current.root, { mode: 0o700 });
+    const original = `memo = ${quote}\n[models]\ndefault = "not a role"\n[ui]\n${quote}\n${roles}\n[ui]\ntheme = "dark"\n`;
+    writeFileSync(current.config, original);
+    for (const attempt of [1, 2]) {
+      const installed = current.run();
+      expect(installed.status, `${attempt}: ${installed.stderr}`).toBe(0);
+      expect(parse(readFileSync(current.config, "utf8")).memo).toBe(
+        parse(original).memo,
+      );
     }
-    if (boundary === "archestra-permissions") chmodSync(parent, 0o777);
-    if (boundary === "root-permissions") chmodSync(current.root, 0o755);
-    const history = path.join(current.root, "config-history");
-    if (boundary === "history-link") symlinkSync(outside, history, "dir");
-    if (boundary === "history-permissions") {
-      mkdirSync(history, { mode: 0o700 });
-      chmodSync(history, 0o755);
-    }
-    if (boundary === "history-file") writeFileSync(history, "unmanaged");
-    const source =
-      `const fs=require('node:fs'),path=require('node:path');function writeAtomic(file,bytes){fs.writeFileSync(file,bytes,{mode:0o600,flag:'wx'});}\n${GROK_CONFIG_TRANSACTION}\n${GROK_CONFIG}\n` +
-      (operation === "conflict"
-        ? `grokConflict({current:'synthetic-private-value',invariant:'test'});`
-        : `withoutManagedConfig('[model.archestra]\\nmodel="synthetic-private-value"\\n',{block:'[model.archestra]\\nmodel="synthetic-private-value"\\n'});`);
-    const result = spawnSync(process.execPath, ["-e", source], {
-      env: current.env,
-      encoding: "utf8",
-    });
-    expect(result.status, boundary).not.toBe(0);
-    expect(result.stderr, boundary).not.toContain("synthetic-private-value");
-    expect(readdirSync(outside), boundary).toEqual(["preserve"]);
-    expect(readFileSync(path.join(outside, "preserve"), "utf8")).toBe(
-      "synthetic-unmanaged",
+    expect(current.command("disconnect.cjs").status).toBe(0);
+    expect(parse(readFileSync(current.config, "utf8"))).toEqual(
+      parse(original),
     );
-    if (!["archestra-link", "root-link"].includes(boundary)) {
-      expect(
-        readdirSync(current.root).filter((name) =>
-          name.startsWith("conflict-"),
-        ),
-        boundary,
-      ).toEqual([]);
-      if (boundary.endsWith("permissions") && !boundary.startsWith("history"))
-        expect(existsSync(history), boundary).toBe(false);
+  },
+);
+
+test.each(["conflict", "history"])(
+  "direct generated %s helper validates all private ancestors before creating any backup",
+  (operation) => {
+    for (const boundary of [
+      "archestra-link",
+      "root-link",
+      "archestra-permissions",
+      "root-permissions",
+      "history-link",
+      "history-permissions",
+      "history-file",
+    ]) {
+      if (operation === "conflict" && boundary.startsWith("history")) continue;
+      const current = fixture();
+      const outside = path.join(current.home, "outside");
+      mkdirSync(outside, { mode: 0o700 });
+      writeFileSync(path.join(outside, "preserve"), "synthetic-unmanaged");
+      const parent = path.dirname(current.root);
+      if (boundary === "archestra-link") symlinkSync(outside, parent, "dir");
+      else {
+        mkdirSync(parent, { mode: 0o700 });
+        if (boundary === "root-link") symlinkSync(outside, current.root, "dir");
+        else mkdirSync(current.root, { mode: 0o700 });
+      }
+      if (boundary === "archestra-permissions") chmodSync(parent, 0o777);
+      if (boundary === "root-permissions") chmodSync(current.root, 0o755);
+      const history = path.join(current.root, "config-history");
+      if (boundary === "history-link") symlinkSync(outside, history, "dir");
+      if (boundary === "history-permissions") {
+        mkdirSync(history, { mode: 0o700 });
+        chmodSync(history, 0o755);
+      }
+      if (boundary === "history-file") writeFileSync(history, "unmanaged");
+      const source =
+        `const fs=require('node:fs'),path=require('node:path');function writeAtomic(file,bytes){fs.writeFileSync(file,bytes,{mode:0o600,flag:'wx'});}\n${GROK_CONFIG_TRANSACTION}\n${GROK_CONFIG}\n` +
+        (operation === "conflict"
+          ? `grokConflict({current:'synthetic-private-value',invariant:'test'});`
+          : `withoutManagedConfig('[model.archestra]\\nmodel="synthetic-private-value"\\n',{block:'[model.archestra]\\nmodel="synthetic-private-value"\\n'});`);
+      const result = spawnSync(process.execPath, ["-e", source], {
+        env: current.env,
+        encoding: "utf8",
+      });
+      expect(result.status, boundary).not.toBe(0);
+      expect(result.stderr, boundary).not.toContain("synthetic-private-value");
+      expect(readdirSync(outside), boundary).toEqual(["preserve"]);
+      expect(readFileSync(path.join(outside, "preserve"), "utf8")).toBe(
+        "synthetic-unmanaged",
+      );
+      if (!["archestra-link", "root-link"].includes(boundary)) {
+        expect(
+          readdirSync(current.root).filter((name) =>
+            name.startsWith("conflict-"),
+          ),
+          boundary,
+        ).toEqual([]);
+        if (boundary.endsWith("permissions") && !boundary.startsWith("history"))
+          expect(existsSync(history), boundary).toBe(false);
+      }
     }
-  }
-});
+  },
+);
 
 test("Automatic without a caller key preserves native roles, refuses managed launch and pins every role only after verified discovery", () => {
   const current = fixture();
@@ -703,42 +710,41 @@ test("Automatic without a caller key preserves native roles, refuses managed lau
   );
 });
 
-test.each([
-  "xai",
-  "openai",
-  "anthropic",
-] as const)("pinned %s passthrough with absent key preserves native roles and remains fail-closed", (provider) => {
-  const current = fixture();
-  const script = grokSetup.bash
-    .sections({
-      ...context,
-      proxy: {
-        ...requiredProxy(),
-        provider,
-        authMode: "provider-key",
-        virtualKey: null,
-      },
-    })
-    .join("\n");
-  const cleared = {
-    XAI_API_KEY: "",
-    OPENAI_API_KEY: "",
-    ANTHROPIC_API_KEY: "",
-  };
-  expect(current.run(script, cleared).status).toBe(0);
-  expect(parse(readFileSync(current.config, "utf8")).models).toEqual(
-    parse(current.original).models,
-  );
-  const start = current.command("launch.cjs", ["--version"], cleared);
-  expect(start.status).not.toBe(0);
-  expect(start.stderr).toContain(
-    `Set ${provider === "xai" ? "XAI" : provider === "openai" ? "OPENAI" : "ANTHROPIC"}_API_KEY`,
-  );
-  expect(current.command("disconnect.cjs").status).toBe(0);
-  expect(parse(readFileSync(current.config, "utf8"))).toEqual(
-    parse(current.original),
-  );
-});
+test.each(["xai", "openai", "anthropic"] as const)(
+  "pinned %s passthrough with absent key preserves native roles and remains fail-closed",
+  (provider) => {
+    const current = fixture();
+    const script = grokSetup.bash
+      .sections({
+        ...context,
+        proxy: {
+          ...requiredProxy(),
+          provider,
+          authMode: "provider-key",
+          virtualKey: null,
+        },
+      })
+      .join("\n");
+    const cleared = {
+      XAI_API_KEY: "",
+      OPENAI_API_KEY: "",
+      ANTHROPIC_API_KEY: "",
+    };
+    expect(current.run(script, cleared).status).toBe(0);
+    expect(parse(readFileSync(current.config, "utf8")).models).toEqual(
+      parse(current.original).models,
+    );
+    const start = current.command("launch.cjs", ["--version"], cleared);
+    expect(start.status).not.toBe(0);
+    expect(start.stderr).toContain(
+      `Set ${provider === "xai" ? "XAI" : provider === "openai" ? "OPENAI" : "ANTHROPIC"}_API_KEY`,
+    );
+    expect(current.command("disconnect.cjs").status).toBe(0);
+    expect(parse(readFileSync(current.config, "utf8"))).toEqual(
+      parse(current.original),
+    );
+  },
+);
 
 test("first-install failure restores an originally absent config and snapshot rather than leaving empty managed files", () => {
   const current = fixture();
@@ -775,35 +781,35 @@ test("a native rewrite while the config temporary file is being flushed is detec
   expect(existsSync(path.join(current.root, "update.json"))).toBe(true);
 });
 
-test.each([
-  "RESTORE",
-  "NO",
-])("interactive historical conflict requires explicit local %s consent; heredoc stdin is not mistaken for the terminal", (answer) => {
-  const current = fixture();
-  expect(current.run(historical("71b2")).status).toBe(0);
-  const changed = readFileSync(current.config, "utf8").replace(
-    "synthetic-model",
-    "synthetic-local-override",
-  );
-  writeFileSync(current.config, changed);
-  const setup = path.join(current.home, "setup.sh");
-  writeFileSync(setup, grokSetup.bash.sections(context).join("\n"));
-  const proof = spawnSync(
-    "python3",
-    [
-      "-c",
-      `import os,pty,select,sys,time,json\npid,fd=pty.fork()\nif pid==0: os.execvp('bash',['bash',sys.argv[1]])\noutput=b'';sent=False;deadline=time.monotonic()+20\nwhile time.monotonic()<deadline:\n if select.select([fd],[],[],0.1)[0]:\n  try: chunk=os.read(fd,65536)\n  except OSError: break\n  if not chunk: break\n  output+=chunk\n  if b'Type RESTORE' in output and not sent: os.write(fd,sys.argv[2].encode()+b'\\n');sent=True\nelse: os.kill(pid,9)\n_,status=os.waitpid(pid,0)\nprint(json.dumps({'exit':os.waitstatus_to_exitcode(status),'prompt':b'Type RESTORE' in output,'leaked':b'synthetic-local-override' in output}))`,
-      setup,
-      answer,
-    ],
-    { encoding: "utf8", env: current.env, cwd: current.home, timeout: 25000 },
-  );
-  expect(proof.status, proof.stderr).toBe(0);
-  expect(JSON.parse(proof.stdout)).toEqual({
-    exit: answer === "RESTORE" ? 0 : 1,
-    prompt: true,
-    leaked: false,
-  });
-  if (answer === "NO")
-    expect(readFileSync(current.config, "utf8")).toBe(changed);
-});
+test.each(["RESTORE", "NO"])(
+  "interactive historical conflict requires explicit local %s consent; heredoc stdin is not mistaken for the terminal",
+  (answer) => {
+    const current = fixture();
+    expect(current.run(historical("71b2")).status).toBe(0);
+    const changed = readFileSync(current.config, "utf8").replace(
+      "synthetic-model",
+      "synthetic-local-override",
+    );
+    writeFileSync(current.config, changed);
+    const setup = path.join(current.home, "setup.sh");
+    writeFileSync(setup, grokSetup.bash.sections(context).join("\n"));
+    const proof = spawnSync(
+      "python3",
+      [
+        "-c",
+        `import os,pty,select,sys,time,json\npid,fd=pty.fork()\nif pid==0: os.execvp('bash',['bash',sys.argv[1]])\noutput=b'';sent=False;deadline=time.monotonic()+20\nwhile time.monotonic()<deadline:\n if select.select([fd],[],[],0.1)[0]:\n  try: chunk=os.read(fd,65536)\n  except OSError: break\n  if not chunk: break\n  output+=chunk\n  if b'Type RESTORE' in output and not sent: os.write(fd,sys.argv[2].encode()+b'\\n');sent=True\nelse: os.kill(pid,9)\n_,status=os.waitpid(pid,0)\nprint(json.dumps({'exit':os.waitstatus_to_exitcode(status),'prompt':b'Type RESTORE' in output,'leaked':b'synthetic-local-override' in output}))`,
+        setup,
+        answer,
+      ],
+      { encoding: "utf8", env: current.env, cwd: current.home, timeout: 25000 },
+    );
+    expect(proof.status, proof.stderr).toBe(0);
+    expect(JSON.parse(proof.stdout)).toEqual({
+      exit: answer === "RESTORE" ? 0 : 1,
+      prompt: true,
+      leaked: false,
+    });
+    if (answer === "NO")
+      expect(readFileSync(current.config, "utf8")).toBe(changed);
+  },
+);

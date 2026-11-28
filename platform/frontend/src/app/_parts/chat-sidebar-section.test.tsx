@@ -128,13 +128,11 @@ vi.mock("@/lib/agent-runtime.query", async (importOriginal) => {
   return {
     useMyAgentRun: (taskId: string, enabled: boolean) =>
       useRealRunsQuery
-        ? // biome-ignore lint/correctness/useHookAtTopLevel: Test mode is fixed before mounting.
-          actual.useMyAgentRun(taskId, enabled)
+        ? actual.useMyAgentRun(taskId, enabled)
         : { data: undefined },
     useMyAgentRuns: (enabled: boolean, options: { pinned?: boolean }) =>
       useRealRunsQuery
-        ? // biome-ignore lint/correctness/useHookAtTopLevel: Test mode is selected before mounting and never changes during a render.
-          actual.useMyAgentRuns(enabled, options)
+        ? actual.useMyAgentRuns(enabled, options)
         : { data: mockRuns, isLoading: false },
     useUpdateAgentRun: () => ({
       mutate: mockUpdateRunMutate,
@@ -623,80 +621,82 @@ describe("ChatSidebarSection", () => {
   it.each([
     { pinned: true, firstLabel: "Pinned" },
     { pinned: false, firstLabel: "Today" },
-  ])("puts search on the first group label ($firstLabel) and opens the palette from it", ({
-    pinned,
-    firstLabel,
-  }) => {
-    mockConversations = [
-      ...(pinned
-        ? [makeConv("pinned", "Pinned chat", { pinnedAt: daysAgo(0) })]
-        : []),
-      makeConv("today", "Today's chat"),
-      makeConv("older", "Older chat", { lastMessageAt: daysAgo(3) }),
-    ];
-    const onOpen = vi.fn();
-    window.addEventListener("open-conversation-search", onOpen);
-    render(<ChatSidebarSection fadeIn={fadeIn} />);
+  ])(
+    "puts search on the first group label ($firstLabel) and opens the palette from it",
+    ({ pinned, firstLabel }) => {
+      mockConversations = [
+        ...(pinned
+          ? [makeConv("pinned", "Pinned chat", { pinnedAt: daysAgo(0) })]
+          : []),
+        makeConv("today", "Today's chat"),
+        makeConv("older", "Older chat", { lastMessageAt: daysAgo(3) }),
+      ];
+      const onOpen = vi.fn();
+      window.addEventListener("open-conversation-search", onOpen);
+      render(<ChatSidebarSection fadeIn={fadeIn} />);
 
-    const searchButtons = screen.getAllByRole("button", { name: "Search" });
-    expect(searchButtons).toHaveLength(1);
-    // The label button and search share the label row.
-    expect(
-      screen.getByRole("button", { name: firstLabel }).parentElement,
-    ).toContainElement(searchButtons[0]);
+      const searchButtons = screen.getAllByRole("button", { name: "Search" });
+      expect(searchButtons).toHaveLength(1);
+      // The label button and search share the label row.
+      expect(
+        screen.getByRole("button", { name: firstLabel }).parentElement,
+      ).toContainElement(searchButtons[0]);
 
-    fireEvent.click(searchButtons[0]);
-    expect(onOpen).toHaveBeenCalledTimes(1);
-    window.removeEventListener("open-conversation-search", onOpen);
-  });
+      fireEvent.click(searchButtons[0]);
+      expect(onOpen).toHaveBeenCalledTimes(1);
+      window.removeEventListener("open-conversation-search", onOpen);
+    },
+  );
 
-  it.each([
-    false,
-    true,
-  ])("shows one task and opens its newest run (pinned: %s)", (pinned) => {
-    mockConversations = [
-      {
-        ...makeConv("older-chat", "Repeated prompt"),
-        origin: "schedule_trigger",
-        scheduledRun: {
-          id: "older-run",
-          triggerId: "trigger-1",
-          createdAt: "2025-01-01T00:00:00Z",
-          runKind: "due",
-          scheduleName: "Daily summary",
+  it.each([false, true])(
+    "shows one task and opens its newest run (pinned: %s)",
+    (pinned) => {
+      mockConversations = [
+        {
+          ...makeConv("older-chat", "Repeated prompt"),
+          origin: "schedule_trigger",
+          scheduledRun: {
+            id: "older-run",
+            triggerId: "trigger-1",
+            createdAt: "2025-01-01T00:00:00Z",
+            runKind: "due",
+            scheduleName: "Daily summary",
+          },
         },
-      },
-      {
-        ...makeConv(
-          "scheduled-chat",
-          "Repeated prompt",
-          pinned ? { pinnedAt: new Date().toISOString() } : undefined,
-        ),
-        origin: "schedule_trigger",
-        projectId: "project-1",
-        projectName: "Reports",
-        scheduledRun: {
-          id: "run-1",
-          triggerId: "trigger-1",
-          createdAt: new Date().toISOString(),
-          runKind: "manual",
-          scheduleName: "Daily summary",
+        {
+          ...makeConv(
+            "scheduled-chat",
+            "Repeated prompt",
+            pinned ? { pinnedAt: new Date().toISOString() } : undefined,
+          ),
+          origin: "schedule_trigger",
+          projectId: "project-1",
+          projectName: "Reports",
+          scheduledRun: {
+            id: "run-1",
+            triggerId: "trigger-1",
+            createdAt: new Date().toISOString(),
+            runKind: "manual",
+            scheduleName: "Daily summary",
+          },
         },
-      },
-    ];
-    render(<ChatSidebarSection fadeIn={fadeIn} />);
-    expect(screen.getAllByLabelText("Scheduled task")).toHaveLength(1);
-    expect(screen.getByRole("link", { name: /Daily summary/ })).toHaveAttribute(
-      "href",
-      "/chat/scheduled-chat?scheduleTriggerId=trigger-1&scheduleRunId=run-1",
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Open project Reports" }),
-    );
-    expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith(
-      "/projects/project-1",
-    );
-  });
+      ];
+      render(<ChatSidebarSection fadeIn={fadeIn} />);
+      expect(screen.getAllByLabelText("Scheduled task")).toHaveLength(1);
+      expect(
+        screen.getByRole("link", { name: /Daily summary/ }),
+      ).toHaveAttribute(
+        "href",
+        "/chat/scheduled-chat?scheduleTriggerId=trigger-1&scheduleRunId=run-1",
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open project Reports" }),
+      );
+      expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith(
+        "/projects/project-1",
+      );
+    },
+  );
 
   it("interweaves a durable run with chats and opens its terminal", () => {
     mockConversations = [

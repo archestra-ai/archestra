@@ -495,7 +495,7 @@ export async function buildAgentMcpToolList(params: {
   // most: the rest is found with search_tools, and is not read here at all.
   const disallowOAuthApp = Boolean(
     tokenAuth?.oauthExecution ||
-      (tokenAuth?.oauthClientId && !tokenAuth.isUserToken),
+    (tokenAuth?.oauthClientId && !tokenAuth.isUserToken),
   );
   // Compact external gateways expose skill delegation through search/run only.
   const resolveSkillDelegations =
@@ -922,7 +922,7 @@ export async function createAgentServer(params: {
         method: "tools/list",
         durationMs: Math.max(0, Date.now() - startedAt),
         toolCall: null,
-        // biome-ignore lint/suspicious/noExplicitAny: toolResult structure varies by method type
+        // oxlint-disable-next-line typescript/no-explicit-any -- toolResult structure varies by method type
         toolResult: { tools: unattestedTools } as any,
         userId: tokenAuth?.userId ?? null,
         runId: runId ?? null,

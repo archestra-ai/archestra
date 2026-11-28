@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noConsole: standalone operator/CI script — console for TTY UX
+// oxlint-disable no-console -- standalone operator/CI script — console for TTY UX
 /**
  * OpenAPPA battery installs → policy declarations.
  *

@@ -146,15 +146,18 @@ describe("ChatGPT plugin archive", () => {
     { description: "", field: "description" },
     { description: "x".repeat(1025), field: "description" },
     { compatibility: "x".repeat(501), field: "compatibility" },
-  ])("rejects a nonportable $field without changing the skill", async (fields) => {
-    const { field, ...overrides } = fields;
-    const skill = { ...makeSkillDetail("example"), ...overrides };
-    const original = structuredClone(skill);
-    await expect(
-      buildChatgptPlugin({ ...params, skills: [skill] }),
-    ).rejects.toThrow(new RegExp(`Skill ${skill.name}.*${field}`));
-    expect(skill).toEqual(original);
-  });
+  ])(
+    "rejects a nonportable $field without changing the skill",
+    async (fields) => {
+      const { field, ...overrides } = fields;
+      const skill = { ...makeSkillDetail("example"), ...overrides };
+      const original = structuredClone(skill);
+      await expect(
+        buildChatgptPlugin({ ...params, skills: [skill] }),
+      ).rejects.toThrow(new RegExp(`Skill ${skill.name}.*${field}`));
+      expect(skill).toEqual(original);
+    },
+  );
 
   it.each([
     { label: "absent", compatibility: null, description: "😀" },
@@ -164,34 +167,35 @@ describe("ChatGPT plugin archive", () => {
       compatibility: "😀".repeat(500),
       description: "😀".repeat(1024),
     },
-  ])("preserves boundary-length fields with $label compatibility", async ({
-    compatibility,
-    description,
-  }) => {
-    const skill = {
-      ...makeSkillDetail("example"),
-      description,
-      compatibility,
-    };
-    const result = await buildChatgptPlugin({ ...params, skills: [skill] });
-    const zip = await JSZip.loadAsync(result.bytes);
-    const body = await requiredFile(zip, `skills/${skill.name}/SKILL.md`).async(
-      "string",
-    );
-    expect(body).toBe(
-      [
-        "---",
-        `name: ${JSON.stringify(skill.name)}`,
-        `description: ${JSON.stringify(skill.description)}`,
-        ...(compatibility
-          ? [`compatibility: ${JSON.stringify(compatibility)}`]
-          : []),
-        "---",
-        "",
-        skill.content,
-      ].join("\n"),
-    );
-  });
+  ])(
+    "preserves boundary-length fields with $label compatibility",
+    async ({ compatibility, description }) => {
+      const skill = {
+        ...makeSkillDetail("example"),
+        description,
+        compatibility,
+      };
+      const result = await buildChatgptPlugin({ ...params, skills: [skill] });
+      const zip = await JSZip.loadAsync(result.bytes);
+      const body = await requiredFile(
+        zip,
+        `skills/${skill.name}/SKILL.md`,
+      ).async("string");
+      expect(body).toBe(
+        [
+          "---",
+          `name: ${JSON.stringify(skill.name)}`,
+          `description: ${JSON.stringify(skill.description)}`,
+          ...(compatibility
+            ? [`compatibility: ${JSON.stringify(compatibility)}`]
+            : []),
+          "---",
+          "",
+          skill.content,
+        ].join("\n"),
+      );
+    },
+  );
 
   it("keeps long deployment names valid and rejects file/directory collisions", async () => {
     const valid = await buildChatgptPlugin({

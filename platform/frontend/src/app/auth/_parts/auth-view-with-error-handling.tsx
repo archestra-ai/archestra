@@ -62,7 +62,7 @@ import { TwoFactorSetupView } from "./two-factor-setup-view";
 import { TwoFactorView } from "./two-factor-view";
 
 const IdentityProviderSelector = dynamic(() =>
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
+  // oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
   import("@/components/identity-provider-selector.ee").then((m) => ({
     default: m.IdentityProviderSelector,
   })),

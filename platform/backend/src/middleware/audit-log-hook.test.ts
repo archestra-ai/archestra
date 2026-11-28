@@ -487,9 +487,8 @@ describe("registerAuditLogHook", () => {
     });
 
     test("before and after differ when fetchById returns different snapshots", async () => {
-      const registry = (await import(
-        "./audit-log-registry"
-      )) as typeof import("./audit-log-registry");
+      const registry =
+        (await import("./audit-log-registry")) as typeof import("./audit-log-registry");
       const routeCfg = registry.AUDITABLE_ROUTES["/api/things/:id"];
       const origFetch = routeCfg.fetchById;
       let call = 0;
@@ -595,9 +594,8 @@ describe("registerAuditLogHook", () => {
     });
 
     test("rename stores the post-state name", async () => {
-      const registry = (await import(
-        "./audit-log-registry"
-      )) as typeof import("./audit-log-registry");
+      const registry =
+        (await import("./audit-log-registry")) as typeof import("./audit-log-registry");
       const routeCfg = registry.AUDITABLE_ROUTES["/api/things/:id"];
       const origFetch = routeCfg.fetchById;
       let call = 0;
@@ -644,9 +642,8 @@ describe("registerAuditLogHook", () => {
     });
 
     test("surrounding whitespace is trimmed before the name is stored", async () => {
-      const registry = (await import(
-        "./audit-log-registry"
-      )) as typeof import("./audit-log-registry");
+      const registry =
+        (await import("./audit-log-registry")) as typeof import("./audit-log-registry");
       const routeCfg = registry.AUDITABLE_ROUTES["/api/things/:id"];
       const origFetch = routeCfg.fetchById;
       routeCfg.fetchById = async (id: string) => ({
@@ -976,17 +973,17 @@ describe("registerAuditLogHook", () => {
       expect(await getRows()).toHaveLength(0);
     });
 
-    test.each([
-      "PUT",
-      "DELETE",
-    ] as const)("%s /api/agents/:id/pin writes zero rows (route-pattern denylist entry)", async (method) => {
-      await app.inject({
-        method,
-        url: "/api/agents/00000000-0000-0000-0000-0000000000aa/pin",
-      });
-      await settle();
-      expect(await getRows()).toHaveLength(0);
-    });
+    test.each(["PUT", "DELETE"] as const)(
+      "%s /api/agents/:id/pin writes zero rows (route-pattern denylist entry)",
+      async (method) => {
+        await app.inject({
+          method,
+          url: "/api/agents/00000000-0000-0000-0000-0000000000aa/pin",
+        });
+        await settle();
+        expect(await getRows()).toHaveLength(0);
+      },
+    );
 
     test("POST /api/apps/:appId/diagnostics writes zero rows (route-pattern denylist entry)", async () => {
       await app.inject({
@@ -1178,9 +1175,8 @@ describe("registerAuditLogHook", () => {
 
   describe("fetchById throws — row still written", () => {
     test("PATCH with throwing fetchById writes a row with null states", async () => {
-      const registry = (await import(
-        "./audit-log-registry"
-      )) as typeof import("./audit-log-registry");
+      const registry =
+        (await import("./audit-log-registry")) as typeof import("./audit-log-registry");
       const throwing = vi
         .spyOn(registry.AUDITABLE_ROUTES["/api/things/:id"], "fetchById")
         .mockImplementation(async () => {

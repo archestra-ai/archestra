@@ -215,9 +215,10 @@ class ZhipuaiClient {
 // REQUEST ADAPTER
 // =============================================================================
 
-class ZhipuaiRequestAdapter
-  implements LLMRequestAdapter<ZhipuaiRequest, ZhipuaiMessages>
-{
+class ZhipuaiRequestAdapter implements LLMRequestAdapter<
+  ZhipuaiRequest,
+  ZhipuaiMessages
+> {
   readonly provider = "zhipuai" as const;
   private request: ZhipuaiRequest;
   private modifiedModel: string | null = null;
@@ -630,9 +631,10 @@ class ZhipuaiResponseAdapter implements LLMResponseAdapter<ZhipuaiResponse> {
  *
  * This means Zhipu's streaming is slightly simpler - we mark isFinal when we see finish_reason + usage together.
  */
-class ZhipuaiStreamAdapter
-  implements LLMStreamAdapter<ZhipuaiStreamChunk, ZhipuaiResponse>
-{
+class ZhipuaiStreamAdapter implements LLMStreamAdapter<
+  ZhipuaiStreamChunk,
+  ZhipuaiResponse
+> {
   readonly provider = "zhipuai" as const;
   readonly state: StreamAccumulatorState;
   private currentToolCallIndices = new Map<number, number>();

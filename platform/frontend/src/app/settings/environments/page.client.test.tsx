@@ -49,9 +49,8 @@ async function renderPageAction() {
 describe("EnvironmentsPageClient action buttons", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
-    const { useRouter, useSearchParams, usePathname } = await import(
-      "next/navigation"
-    );
+    const { useRouter, useSearchParams, usePathname } =
+      await import("next/navigation");
     vi.mocked(useRouter).mockReturnValue({
       replace,
     } as unknown as ReturnType<typeof useRouter>);

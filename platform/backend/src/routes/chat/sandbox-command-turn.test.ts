@@ -389,7 +389,7 @@ describe("POST /api/chat sandbox command turn", () => {
       organizationId,
       activeRunId: activeRun.id,
       abortController,
-      // biome-ignore lint/suspicious/noExplicitAny: minimal reply stub — only header/send are used by the turn
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal reply stub — only header/send are used by the turn
       reply: replyStub as any,
       persistTurn: async (finalMessages) => {
         persisted.push(finalMessages);
@@ -434,7 +434,7 @@ describe("POST /api/chat sandbox command turn", () => {
       organizationId,
       activeRunId: activeRun.id,
       abortController: new AbortController(),
-      // biome-ignore lint/suspicious/noExplicitAny: minimal reply stub — only header/send are used by the turn
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal reply stub — only header/send are used by the turn
       reply: replyStub as any,
       persistTurn: async () => {
         throw new Error("simulated persistence failure");

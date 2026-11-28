@@ -181,7 +181,7 @@ function buildAgentRuntimeBootstrapScript(): string {
     '  echo "agent-runtime: this image has no tmux, which Agent Runtime runs require for attach and steering" >&2',
     `  exit ${AGENT_RUNTIME_UNUSABLE_IMAGE_EXIT_CODE}`,
     "fi",
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion.
+    // oxlint-disable-next-line no-template-curly-in-string -- POSIX shell parameter expansion.
     'if [ "${ARCHESTRA_AGENT_RUNTIME_WARM:-0}" != 1 ]; then',
     'case "$ARCHESTRA_AGENT_RUNTIME_TASK_ID" in ""|*[!a-zA-Z0-9-]*) echo "Invalid runtime task ID" >&2; exit 78;; esac',
     `mkdir -p ${AGENT_RUNTIME_DIR}/turns`,

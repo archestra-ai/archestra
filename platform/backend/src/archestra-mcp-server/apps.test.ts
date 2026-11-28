@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 
 import {
   ADMIN_ROLE_NAME,
@@ -182,7 +182,7 @@ describe("app tool execution", () => {
       {
         appId,
         baseVersion: 1,
-        // biome-ignore lint/style/noNonNullAssertion: seeded head exists
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- seeded head exists
         edits: [{ old_str: seeded!.html, new_str: "<h1>v2</h1>" }],
       },
       context,
@@ -211,7 +211,7 @@ describe("app tool execution", () => {
         baseVersion: 1,
         edits: [
           {
-            // biome-ignore lint/style/noNonNullAssertion: asserted above
+            // oxlint-disable-next-line typescript/no-non-null-assertion -- asserted above
             old_str: original!.html,
             new_str: "<!doctype html><title>unwanted edit</title>",
           },
@@ -369,7 +369,7 @@ describe("app tool execution", () => {
     });
     const appId = structured(created).id as string;
     const seeded = await AppVersionModel.findByAppAndVersion(appId, 1);
-    // biome-ignore lint/style/noNonNullAssertion: seeded head exists
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- seeded head exists
     expect(seeded!.uiPermissions).toEqual({ camera: {} });
 
     const updated = await executeArchestraTool(
@@ -377,7 +377,7 @@ describe("app tool execution", () => {
       {
         appId,
         baseVersion: 1,
-        // biome-ignore lint/style/noNonNullAssertion: seeded head exists
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- seeded head exists
         edits: [{ old_str: seeded!.html, new_str: "<h1>v2</h1>" }],
       },
       context,
@@ -431,7 +431,7 @@ describe("app tool execution", () => {
         baseVersion: 1,
         edits: [
           {
-            // biome-ignore lint/style/noNonNullAssertion: seeded head exists
+            // oxlint-disable-next-line typescript/no-non-null-assertion -- seeded head exists
             old_str: seeded!.html,
             new_str:
               "<html><head><script>const t = new PostMessageTransport(window.parent, window.parent);</script></head><body/></html>",
@@ -449,7 +449,7 @@ describe("app tool execution", () => {
       {
         appId,
         baseVersion: 1,
-        // biome-ignore lint/style/noNonNullAssertion: seeded head exists
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- seeded head exists
         edits: [{ old_str: seeded!.html, new_str: "<h1>fragment</h1>" }],
       },
       context,
@@ -578,7 +578,7 @@ describe("read_app / edit_app", () => {
       {
         appId,
         baseVersion: 1,
-        // biome-ignore lint/style/noNonNullAssertion: seeded head exists
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- seeded head exists
         edits: [{ old_str: seeded!.html, new_str: html }],
       },
       ctx,
@@ -812,7 +812,7 @@ describe("read_app / edit_app", () => {
     const edit = await editApp(
       appId,
       1,
-      // biome-ignore lint/style/noNonNullAssertion: seeded head exists
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- seeded head exists
       [{ old_str: seeded!.html, new_str: "<h1>v2</h1>" }],
       memberCtx,
     );
@@ -1018,7 +1018,7 @@ describe("read_app / edit_app", () => {
       const preDisable = await editApp(
         appId,
         1,
-        // biome-ignore lint/style/noNonNullAssertion: seeded head exists
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- seeded head exists
         [{ old_str: seeded!.html, new_str: "<h1>v2</h1>" }],
         adminCtx,
       );
@@ -1186,7 +1186,7 @@ describe("read_app / edit_app", () => {
       (t) => t.name === getArchestraToolFullName(TOOL_EDIT_APP_SHORT_NAME),
     );
     expect(tool).toBeDefined();
-    // biome-ignore lint/style/noNonNullAssertion: asserted above
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- asserted above
     const schema = tool!.inputSchema as any;
     // Flat shape: both edit modes are top-level optionals (exclusivity is a
     // runtime check — JSON Schema shown to models must not require either).
@@ -2507,7 +2507,7 @@ describe("get_app_diagnostics", () => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     await AppRenderDiagnosticsModel.record({
       appId,
-      // biome-ignore lint/style/noNonNullAssertion: set in beforeEach
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- set in beforeEach
       userId: context.userId!,
       version: 1,
       entries: [],
@@ -2528,7 +2528,7 @@ describe("get_app_diagnostics", () => {
       {
         appId,
         baseVersion: 1,
-        // biome-ignore lint/style/noNonNullAssertion: seeded head exists
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- seeded head exists
         edits: [{ old_str: seeded!.html, new_str: "<p>v2</p>" }],
       },
       context,
@@ -2556,7 +2556,7 @@ describe("get_app_diagnostics", () => {
       await firstRead;
       await AppRenderDiagnosticsModel.record({
         appId,
-        // biome-ignore lint/style/noNonNullAssertion: set in beforeEach
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- set in beforeEach
         userId: context.userId!,
         version: 1,
         entries: [],
@@ -2565,7 +2565,7 @@ describe("get_app_diagnostics", () => {
       await vi.advanceTimersByTimeAsync(3_500);
       await AppRenderDiagnosticsModel.record({
         appId,
-        // biome-ignore lint/style/noNonNullAssertion: set in beforeEach
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- set in beforeEach
         userId: context.userId!,
         version: 2,
         entries: [],
@@ -2583,7 +2583,7 @@ describe("get_app_diagnostics", () => {
     const appId = await createApp();
     await AppRenderDiagnosticsModel.record({
       appId,
-      // biome-ignore lint/style/noNonNullAssertion: set in beforeEach
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- set in beforeEach
       userId: context.userId!,
       version: 1,
       entries: [],
@@ -2600,14 +2600,14 @@ describe("get_app_diagnostics", () => {
     const appId = await createApp();
     await AppRenderDiagnosticsModel.record({
       appId,
-      // biome-ignore lint/style/noNonNullAssertion: set in beforeEach
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- set in beforeEach
       userId: context.userId!,
       version: 1,
       entries: [],
     });
     await AppRenderScreenshotModel.record({
       appId,
-      // biome-ignore lint/style/noNonNullAssertion: set in beforeEach
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- set in beforeEach
       userId: context.userId!,
       version: 1,
       mimeType: "image/jpeg",
@@ -2626,7 +2626,7 @@ describe("get_app_diagnostics", () => {
     const appId = await createApp();
     await AppRenderDiagnosticsModel.record({
       appId,
-      // biome-ignore lint/style/noNonNullAssertion: set in beforeEach
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- set in beforeEach
       userId: context.userId!,
       version: 1,
       entries: [
@@ -2650,7 +2650,7 @@ describe("get_app_diagnostics", () => {
   }) => {
     const appId = await createApp();
     const other = await makeUser();
-    // biome-ignore lint/style/noNonNullAssertion: set in beforeEach
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- set in beforeEach
     await makeMember(other.id, context.organizationId!, { role: "member" });
     const result = await getDiagnostics(appId, {
       ...context,
@@ -2724,7 +2724,7 @@ describe("app data store tools", () => {
     makeUser,
     makeMember,
   }) => {
-    // biome-ignore lint/style/noNonNullAssertion: set in beforeEach
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- set in beforeEach
     const organizationId = context.organizationId!;
     const otherUser = await makeUser();
     await makeMember(otherUser.id, organizationId, { role: "member" });
@@ -3426,7 +3426,7 @@ describe("validate_app", () => {
   ): Promise<void> {
     await AppRenderDiagnosticsModel.record({
       appId,
-      // biome-ignore lint/style/noNonNullAssertion: set in beforeEach
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- set in beforeEach
       userId: context.userId!,
       version: 1,
       entries,

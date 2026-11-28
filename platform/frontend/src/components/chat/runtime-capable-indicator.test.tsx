@@ -183,7 +183,6 @@ describe("AgentRuntimeBadge", () => {
     mount(
       <ul>
         {Array.from({ length: 12 }, (_, row) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: rows of a fixed test list
           <li key={row}>
             <AgentRuntimeBadge runtime={onTeamRuntime} fallback="pill" />
           </li>

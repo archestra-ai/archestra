@@ -42,7 +42,7 @@ describe("openaiToAnthropic — multimodal user content", () => {
           ],
         },
       ],
-      // biome-ignore lint/suspicious/noExplicitAny: minimal multimodal message
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal multimodal message
     } as any);
 
     const { anthropicBody } = openaiToAnthropic(request);
@@ -69,7 +69,7 @@ describe("openaiToAnthropic — multimodal user content", () => {
           ],
         },
       ],
-      // biome-ignore lint/suspicious/noExplicitAny: minimal multimodal message
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal multimodal message
     } as any);
 
     const { anthropicBody } = openaiToAnthropic(request);
@@ -98,7 +98,7 @@ describe("openaiToAnthropic — multimodal user content", () => {
           ],
         },
       ],
-      // biome-ignore lint/suspicious/noExplicitAny: minimal multimodal message
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal multimodal message
     } as any);
 
     const { anthropicBody } = openaiToAnthropic(request);
@@ -136,7 +136,7 @@ describe("openaiToAnthropic — multimodal user content", () => {
           ],
         },
       ],
-      // biome-ignore lint/suspicious/noExplicitAny: minimal tool-result message
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal tool-result message
     } as any);
 
     const { anthropicBody } = openaiToAnthropic(request);
@@ -166,7 +166,7 @@ describe("openaiToAnthropic — multimodal user content", () => {
         { role: "user", content: "go" },
         { role: "tool", tool_call_id: "call_1", content: "plain result" },
       ],
-      // biome-ignore lint/suspicious/noExplicitAny: minimal tool-result message
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal tool-result message
     } as any);
 
     const { anthropicBody } = openaiToAnthropic(request);

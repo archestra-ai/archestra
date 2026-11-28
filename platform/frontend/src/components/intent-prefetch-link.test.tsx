@@ -90,16 +90,16 @@ describe("IntentPrefetchLink", () => {
       url: "/agents?tab=runs",
     },
     { href: { pathname: "/agents", hash: "top" }, url: "/agents#top" },
-  ])("prefetches a UrlObject href with search and hash as Next formats them ($url)", ({
-    href,
-    url,
-  }) => {
-    render(<IntentPrefetchLink href={href}>Agents</IntentPrefetchLink>);
+  ])(
+    "prefetches a UrlObject href with search and hash as Next formats them ($url)",
+    ({ href, url }) => {
+      render(<IntentPrefetchLink href={href}>Agents</IntentPrefetchLink>);
 
-    fireEvent.mouseEnter(screen.getByRole("link", { name: "Agents" }));
+      fireEvent.mouseEnter(screen.getByRole("link", { name: "Agents" }));
 
-    expect(prefetch).toHaveBeenCalledWith(url);
-  });
+      expect(prefetch).toHaveBeenCalledWith(url);
+    },
+  );
 
   it.each([
     "https://docs.example.com/guide",

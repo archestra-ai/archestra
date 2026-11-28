@@ -91,18 +91,15 @@ describe("routes refused by the client page guard", () => {
     } as unknown as ReturnType<typeof useRouter>);
   });
 
-  it.each(
-    routes,
-  )("$path shows the Forbidden page to a member without access", async ({
-    path,
-    page,
-    refused,
-  }) => {
-    await renderAt({ path, page, permissions: refused });
+  it.each(routes)(
+    "$path shows the Forbidden page to a member without access",
+    async ({ path, page, refused }) => {
+      await renderAt({ path, page, permissions: refused });
 
-    expect(screen.getByText(FORBIDDEN)).toBeVisible();
-    expect(screen.queryByText(/Page content/)).not.toBeInTheDocument();
-  });
+      expect(screen.getByText(FORBIDDEN)).toBeVisible();
+      expect(screen.queryByText(/Page content/)).not.toBeInTheDocument();
+    },
+  );
 
   it.each(routes)("$path opens for an admin", async ({ path, page }) => {
     await renderAt({

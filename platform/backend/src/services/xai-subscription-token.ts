@@ -471,8 +471,8 @@ export class XaiSubscriptionTokenManager {
         const stored = decodeXaiSubscriptionCredential(value);
         return Boolean(
           stored &&
-            stored.userId === credential.userId &&
-            lineage.includes(hashToken(stored.refreshToken)),
+          stored.userId === credential.userId &&
+          lineage.includes(hashToken(stored.refreshToken)),
         );
       },
     });
@@ -1131,8 +1131,8 @@ function freshStoredAccessToken(
 } {
   return Boolean(
     credential.accessToken &&
-      (credential.accessTokenExpiresAtMs ?? 0) - Date.now() >
-        STORED_ACCESS_TOKEN_MIN_REMAINING_MS,
+    (credential.accessTokenExpiresAtMs ?? 0) - Date.now() >
+      STORED_ACCESS_TOKEN_MIN_REMAINING_MS,
   );
 }
 

@@ -251,8 +251,8 @@ export function ValidationRunnerPanel({
       <style>{KEYFRAMES}</style>
 
       {/* Resize sash, like an editor's panel border. */}
-      {/* biome-ignore lint/a11y/useSemanticElements: draggable sash */}
       <div
+        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- draggable sash
         role="separator"
         aria-orientation="horizontal"
         aria-label="Resize panel"
@@ -575,7 +575,6 @@ function OutputTab({
   const frame = Math.floor((elapsedMs ?? 0) / 80) % SPINNER.length;
 
   const streamKey = `${started.length}:${started.reduce((n, f) => n + f.revealedSteps, 0)}:${done}`;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: follow output as it grows
   useEffect(() => {
     const el = scrollRef.current;
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
@@ -1225,22 +1224,18 @@ type ProblemGroup = {
 function buildProblems(run: RunInfo | null, files: SimFile[]): ProblemGroup[] {
   const groups: ProblemGroup[] = [];
   const runProblems: Problem[] = [
-    ...(run?.validation.errors ?? []).map(
-      (error, i): Problem => ({
-        key: `ve-${i}`,
-        severity: "error",
-        message: error,
-        reasons: [],
-      }),
-    ),
-    ...(run?.validation.warnings ?? []).map(
-      (warning, i): Problem => ({
-        key: `vw-${i}`,
-        severity: "warning",
-        message: warning,
-        reasons: [],
-      }),
-    ),
+    ...(run?.validation.errors ?? []).map((error, i): Problem => ({
+      key: `ve-${i}`,
+      severity: "error",
+      message: error,
+      reasons: [],
+    })),
+    ...(run?.validation.warnings ?? []).map((warning, i): Problem => ({
+      key: `vw-${i}`,
+      severity: "warning",
+      message: warning,
+      reasons: [],
+    })),
   ];
   if (run?.executionError) {
     const why = digest(run.executionError);

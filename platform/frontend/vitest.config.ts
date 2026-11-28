@@ -143,7 +143,10 @@ export default defineConfig({
     // Keeps transformed modules on disk between local runs (keyed by file
     // content and config), so a rerun transforms only what changed. CI starts
     // from an empty cache, so it gains nothing there.
-    experimental: { fsModuleCache: !isCI },
+    fsModuleCache: !isCI,
+    // Mocks keep their recorded calls between tests unless a test clears
+    // them, as before Vitest 5 made clearing the default.
+    clearMocks: false,
     projects: [
       {
         extends: true,

@@ -39,6 +39,22 @@ export default defineConfig({
     outDir: "dist",
     // The backend serves hashed files as immutable, and nothing else.
     assetsDir: "assets",
+    rolldownOptions: {
+      output: {
+        // Everything the app needs to start, in one file. Without this, the
+        // code the entry shares with each lazily loaded page becomes a small
+        // file of its own, and a first load asks for well over a hundred.
+        codeSplitting: {
+          groups: [
+            {
+              name: "app",
+              test: /\/src\/main\.tsx$/,
+              includeDependenciesRecursively: true,
+            },
+          ],
+        },
+      },
+    },
     // Written beside the files and never referenced from them: for error
     // reporting, not for browsers. Off where the build must stay small.
     sourcemap:

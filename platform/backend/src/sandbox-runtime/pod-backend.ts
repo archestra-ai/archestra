@@ -29,6 +29,7 @@ import {
 } from "@/k8s/shared";
 import logger from "@/logging";
 import { POD_DRIVER_PY, POD_INIT_PY } from "./pod-driver";
+import { INLINE_LAYER_BYTES, PodSnapshotStore } from "./pod-snapshots";
 import { SandboxRuntimeError } from "./sandbox-runtime-error";
 
 /**
@@ -102,7 +103,7 @@ interface PlannedStep {
   materialize: () => Promise<Record<string, unknown>>;
 }
 
-type DriverResponse =
+type DriverResponse = (
   | { status: "stale"; count: number; head: string }
   | { status: "error"; message: string }
   | { status: "artifact_not_found" }
@@ -111,7 +112,12 @@ type DriverResponse =
       status: "ok";
       result?: SupervisorResult;
       artifact?: { dataBase64: string; sizeBytes: number };
-    };
+    }
+) & {
+  /** Snapshot layers the pod holds that the store may not have yet. */
+  layers?: Array<[string, number, string?]>;
+  snapshotError?: string;
+};
 
 interface SupervisorResult {
   stdout: string;
@@ -177,6 +183,11 @@ export class PodSandboxBackend {
   /** When this process last wrote each pod's last-used time. */
   private readonly lastUsedWritten = new Map<string, number>();
   private sweepTimer: NodeJS.Timeout | null = null;
+  /** @internal read by tests, to wait until a sandbox's snapshot is saved */
+  readonly snapshots = new PodSnapshotStore(
+    () => this.getClients(),
+    CONTAINER_NAME,
+  );
 
   /** The cluster answers; called once before the runtime reports itself ready. */
   async check(): Promise<void> {
@@ -210,6 +221,14 @@ export class PodSandboxBackend {
     this.namespaces.add(target.namespace);
     this.poolTargets.set(targetKey(target), target);
     this.scheduleRefill(target);
+    void this.snapshots
+      .ensure(target.namespace)
+      .catch((error: unknown) =>
+        logger.warn(
+          { err: error, namespace: target.namespace },
+          "[PodSandbox] the sandbox snapshot store could not be created",
+        ),
+      );
   }
 
   /** Stops refilling a target's warm pool; its pods are the caller's to end. */
@@ -299,7 +318,12 @@ export class PodSandboxBackend {
     if (!sandboxKey) {
       const claim = `run-${randomUUID().slice(0, 13)}`;
       try {
-        return await this.executeForClaim({ ...params, claim, isNew: true });
+        return await this.executeForClaim({
+          ...params,
+          claim,
+          isNew: true,
+          snapshot: false,
+        });
       } finally {
         const podName = this.podNames.get(`${namespace}/${claim}`);
         this.podNames.delete(`${namespace}/${claim}`);
@@ -308,7 +332,7 @@ export class PodSandboxBackend {
     }
     const claim = sandboxClaim(target, sandboxKey);
     return this.enqueue(`${namespace}/${claim}`, () =>
-      this.executeForClaim({ ...params, claim, isNew: false }),
+      this.executeForClaim({ ...params, claim, isNew: false, snapshot: true }),
     );
   }
 
@@ -318,6 +342,8 @@ export class PodSandboxBackend {
     claim: string;
     /** The claim was just minted, so no pod can hold it yet. */
     isNew: boolean;
+    /** Keep the sandbox's files in snapshot layers, and build new pods from them. */
+    snapshot: boolean;
     steps: PlannedStep[];
     limits: SandboxLimits;
     request: { live?: Record<string, unknown>; artifact?: unknown };
@@ -346,6 +372,7 @@ export class PodSandboxBackend {
       ? { live: { ...params.request.live, hash: appended?.head } }
       : {};
 
+    let restoreFailed = false;
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       let acquired: { podName: string; fresh: boolean };
       try {
@@ -365,9 +392,31 @@ export class PodSandboxBackend {
       const cacheKey = `${namespace}/${podName}`;
       // A new pod has applied nothing. For one this process has not seen, assume
       // the usual case, that it is up to date: when wrong, the pod says where it is.
-      const state = fresh
+      let state = fresh
         ? { count: 0, head: "" }
         : (this.journals.get(cacheKey) ?? expected);
+      // A new pod for a sandbox with history starts from its snapshot, so
+      // only what ran after the last saved layer runs again.
+      if (fresh && params.snapshot && steps.length > 0 && !restoreFailed) {
+        try {
+          const restored = await this.snapshots.restore({
+            namespace,
+            claim,
+            podName,
+            chain,
+          });
+          if (restored) state = restored;
+        } catch (error) {
+          // Its files may be half written: a new pod replays the log instead.
+          restoreFailed = true;
+          logger.warn(
+            { err: error, namespace, claim },
+            "[PodSandbox] a sandbox snapshot could not be restored; its commands run again",
+          );
+          await this.discardPod(namespace, claim, podName);
+          continue;
+        }
+      }
       if (!extends_(chain, state)) {
         // The pod holds steps this log does not, so its files are another
         // history's. A new pod replays the log from the start.
@@ -384,6 +433,17 @@ export class PodSandboxBackend {
         base: state,
         limits: params.limits,
         idleTtlSeconds: config.daggerRuntime.pod.idleTimeoutMinutes * 60,
+        ...(params.snapshot
+          ? {
+              snapshot: {
+                maxLayerBytes: config.daggerRuntime.pod.snapshots.maxLayerBytes,
+                maxPendingBytes:
+                  2 * config.daggerRuntime.pod.snapshots.maxLayerBytes,
+                inlineBytes: INLINE_LAYER_BYTES,
+                uploaded: this.snapshots.takeStored(namespace, podName),
+              },
+            }
+          : {}),
         steps: await Promise.all(
           pending.map(async (step, index) => ({
             ...(await step.materialize()),
@@ -427,6 +487,21 @@ export class PodSandboxBackend {
           throw unreachable("the sandbox pod stopped answering", error);
         }
         throw unreachable("the sandbox pod could not run the request", error);
+      }
+
+      if (response.snapshotError) {
+        logger.warn(
+          { namespace, claim, error: response.snapshotError },
+          "[PodSandbox] a sandbox snapshot could not be taken",
+        );
+      }
+      if (params.snapshot && response.layers?.length) {
+        this.snapshots.upload({
+          namespace,
+          claim,
+          podName,
+          layers: response.layers,
+        });
       }
 
       switch (response.status) {
@@ -917,6 +992,7 @@ export class PodSandboxBackend {
   private async deletePod(namespace: string, podName: string): Promise<void> {
     this.journals.delete(`${namespace}/${podName}`);
     this.lastUsedWritten.delete(`${namespace}/${podName}`);
+    this.snapshots.forgetPod(namespace, podName);
     try {
       await this.getClients().coreApi.deleteNamespacedPod({
         name: podName,

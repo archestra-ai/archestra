@@ -67,6 +67,8 @@
     "src/k8s/shared.ts",
     "src/sandbox-runtime/pod-backend.ts",
     "src/sandbox-runtime/pod-driver.ts",
+    "src/sandbox-runtime/pod-layers.ts",
+    "src/sandbox-runtime/pod-snapshots.ts",
     "src/sandbox-runtime/sandbox-runtime-error.ts",
     "src/sandbox-runtime/sandbox-runtime-service.ts",
     "src/services/agent-runtime/backends/types.ts",

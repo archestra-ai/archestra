@@ -93,6 +93,7 @@ import {
   turnEndingKill,
 } from "./memory-kill";
 import {
+  AGENT_RUNTIME_CREDENTIALS_TASK_ANNOTATION,
   AGENT_RUNTIME_LEASE_SCOPE,
   AGENT_RUNTIME_TASK_LABEL,
   AGENT_RUNTIME_WORKSPACE_LABEL,
@@ -603,6 +604,7 @@ class AgentRuntimeManager {
     });
     if (!podName) throw new Error("The Agent is not running");
     await this.projectWarmCredentials(session, podName);
+    await this.promptCredentialProjection(session, podName);
     const script = pending?.data?.request;
     if (!script) {
       const published = await this.execInPod({
@@ -1650,6 +1652,39 @@ class AgentRuntimeManager {
         data ? Buffer.from(data, "base64") : Buffer.from("{}"),
       ]),
     });
+  }
+
+  /**
+   * The kubelet reloads a mounted Secret on its next periodic sync, which can
+   * be more than a minute away. A change to the Pod makes it sync now, so the
+   * turn's wait for its own credentials lasts a moment. Best-effort: without
+   * it the turn still starts once the periodic sync delivers them.
+   */
+  private async promptCredentialProjection(
+    session: AgentRunRecord,
+    podName: string,
+  ): Promise<void> {
+    try {
+      await this.requireClients().coreApi.patchNamespacedPod(
+        {
+          namespace: session.runtimeScope,
+          name: podName,
+          body: {
+            metadata: {
+              annotations: {
+                [AGENT_RUNTIME_CREDENTIALS_TASK_ANNOTATION]: session.taskId,
+              },
+            },
+          },
+        },
+        setHeaderOptions("Content-Type", PatchStrategy.MergePatch),
+      );
+    } catch (error) {
+      logger.warn(
+        { error, sessionId: session.id, taskId: session.taskId },
+        "Could not prompt the Agent Runtime Pod to load this turn's credentials",
+      );
+    }
   }
 
   private async refreshWorkspaceEgress(params: {

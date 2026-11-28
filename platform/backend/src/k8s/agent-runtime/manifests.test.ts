@@ -1,10 +1,13 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import config, { parseLabelSelector } from "@/config";
-import { AGENT_RUNTIME_DIR } from "@/services/agent-runtime/runtime-contract";
+import {
+  AGENT_RUNTIME_CREDENTIALS_FILE,
+  AGENT_RUNTIME_DIR,
+} from "@/services/agent-runtime/runtime-contract";
 import {
   buildAgentRuntimePlatformEgressPolicy,
   buildAgentRuntimeSandbox,
@@ -67,7 +70,6 @@ describe("buildAgentRuntimeSandbox", () => {
       const script = buildAgentRuntimeTurnScript({
         ...SPEC,
         runtimeScope: SPEC.namespace,
-        renewableCredentials: {},
         command: ["/bin/sh", "-c", "echo AGENT_STARTED"],
       });
       const result = spawnSync(
@@ -99,6 +101,47 @@ describe("buildAgentRuntimeSandbox", () => {
     }
   });
 
+  it("holds a turn with only static credentials until its own bundle is projected", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "runtime-credentials-"));
+    const projected = path.join(directory, "current.json");
+    try {
+      // No renewableCredentials: a static GITHUB_TOKEN is only an env value.
+      const script = buildAgentRuntimeTurnScript({
+        ...SPEC,
+        runtimeScope: SPEC.namespace,
+        secretEnv: { GITHUB_TOKEN: "static-test-token" },
+        command: ["/bin/sh", "-c", "echo AGENT_STARTED"],
+      }).replaceAll(AGENT_RUNTIME_CREDENTIALS_FILE, projected);
+      const run = (bundle: string) => {
+        writeFileSync(projected, bundle);
+        return spawnSync("/bin/sh", ["-c", `sleep() { :; };\n${script}`], {
+          encoding: "utf8",
+          env: { PATH: "/usr/bin:/bin" },
+          timeout: 5_000,
+        });
+      };
+
+      // A released run's Secret is cleared, so the mounted file is empty.
+      const cleared = run("");
+      expect(cleared.status, cleared.stderr).toBe(75);
+      expect(cleared.stdout).not.toContain("AGENT_STARTED");
+
+      const previousTurn = run(
+        JSON.stringify({ taskId: "previous-turn", credentials: {} }),
+      );
+      expect(previousTurn.status, previousTurn.stderr).toBe(75);
+      expect(previousTurn.stdout).not.toContain("AGENT_STARTED");
+
+      const thisTurn = run(
+        JSON.stringify({ taskId: SPEC.taskId, credentials: {} }),
+      );
+      expect(thisTurn.status, thisTurn.stderr).toBe(0);
+      expect(thisTurn.stdout).toContain("AGENT_STARTED");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("does not inherit removed credentials or settings in a subsequent turn", () => {
     const script = buildAgentRuntimeTurnScript(
       {
@@ -122,7 +165,8 @@ describe("buildAgentRuntimeSandbox", () => {
       },
     );
     expect(
-      execFileSync("/bin/sh", ["-c", script], {
+      // This turn's credentials are already projected.
+      execFileSync("/bin/sh", ["-c", `grep() { return 0; };\n${script}`], {
         encoding: "utf8",
         env: {
           PATH: "/usr/bin:/bin",

@@ -884,9 +884,22 @@ another one (templates/sre-serviceaccount.yaml).
   verbs: ["get", "list", "create", "update", "patch", "delete", "watch"]
 # Agent Sandbox owns persistent workspaces; transcript recovery reads them.
 # Dagger owns rebuildable engine caches and lists/deletes orphaned cache claims.
+{{- if eq (toString (get .Values.archestra.env "ARCHESTRA_EXPERIMENTAL_POD_SANDBOXES")) "true" }}
+# With pod sandboxes the platform reconciles workspaces itself: it creates each
+# workspace's claim, and ties its Pod, claim and Service to the ConfigMap that
+# owns them, which clusters that check owner references allow only with
+# configmaps/finalizers.
+- apiGroups: [""]
+  resources: ["persistentvolumeclaims"]
+  verbs: ["get", "list", "create", "delete"]
+- apiGroups: [""]
+  resources: ["configmaps/finalizers"]
+  verbs: ["update"]
+{{- else }}
 - apiGroups: [""]
   resources: ["persistentvolumeclaims"]
   verbs: ["get", "list", "delete"]
+{{- end }}
 - apiGroups: ["agents.x-k8s.io"]
   resources: ["sandboxes"]
   verbs: ["get", "list", "create", "patch", "delete"]

@@ -32,11 +32,13 @@ export interface RouteNode<Module> {
  * named `page.tsx` or `layout.tsx`.
  */
 export function parseRouteFile(file: string): RouteFile | null {
-  const match = /(?:^|\/)app\/(?:(.*)\/)?(page|layout)\.tsx$/.exec(file);
-  if (!match) return null;
-  const folders = match[1] ? match[1].split("/") : [];
+  const segments = file.split("/");
+  const kind = ROUTE_FILE_KINDS[segments.pop() ?? ""];
+  const app = segments.indexOf("app");
+  if (!kind || app === -1) return null;
+  const folders = segments.slice(app + 1);
   if (folders.some((folder) => folder.startsWith("_"))) return null;
-  return { kind: match[2] as RouteFile["kind"], folders };
+  return { kind, folders };
 }
 
 /**
@@ -117,6 +119,11 @@ export function pagePatterns(files: string[]): string[] {
 }
 
 // === Internal helpers
+
+const ROUTE_FILE_KINDS: Record<string, RouteFile["kind"] | undefined> = {
+  "page.tsx": "page",
+  "layout.tsx": "layout",
+};
 
 function folderSegments(folder: string): string[] {
   if (/^\(.+\)$/.test(folder)) return [];

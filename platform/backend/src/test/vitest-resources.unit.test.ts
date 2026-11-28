@@ -187,14 +187,14 @@ describe("sizing inside an Agent Runtime pod", () => {
     });
   });
 
-  test("the frontend suite takes a third of the cores and a 1 GiB heap per worker on a machine", () => {
+  test("the frontend suite takes half the cores and a 1 GiB heap per worker on a machine", () => {
     const laptop = resourceEnvelope({
       hostParallelism: 8,
       hostMemoryBytes: 16 * GIB,
       constrainedMemoryBytes: 0,
     });
     expect(frontendVitestResourceLimits(laptop)).toEqual({
-      maxWorkers: 2,
+      maxWorkers: 4,
       maxOldSpaceMb: 1024,
     });
     const workstation = resourceEnvelope({
@@ -203,7 +203,7 @@ describe("sizing inside an Agent Runtime pod", () => {
       constrainedMemoryBytes: 0,
     });
     expect(frontendVitestResourceLimits(workstation)).toEqual({
-      maxWorkers: 10,
+      maxWorkers: 16,
       maxOldSpaceMb: 1024,
     });
   });

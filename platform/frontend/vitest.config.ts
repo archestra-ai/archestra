@@ -13,7 +13,7 @@ import { sharedBarrelImports } from "./vitest.shared-barrel";
 
 const isCI = process.env.CI === "true";
 const testFiles = partitionTestFiles();
-// A third of the cores locally (see frontendVitestResourceLimits). CI runs
+// Half the cores locally (see frontendVitestResourceLimits). CI runs
 // on a dedicated high-RAM runner where the uncapped default is fine, so
 // there it keeps the 8 GiB heap ceiling and Vitest's own worker count; a
 // container with a memory limit is sized for the container either way.

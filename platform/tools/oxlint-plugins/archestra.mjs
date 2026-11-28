@@ -356,6 +356,153 @@ const noConditionalBareJsxText = {
   },
 };
 
+// --- semantic elements -----------------------------------------------------
+// A DOM element given one of these roles has a native HTML element that
+// carries the role already (`<button>`, `<nav>`, `<section>`, …): use that.
+// Roles with no element of their own (`img` on a wrapper, `dialog`,
+// `combobox`, `option`, `tab`, …) are fine, as are components and roles
+// computed at runtime. The built-in `jsx-a11y/prefer-tag-over-role` flags all
+// of those too, which is why this rule exists.
+const ROLES_WITH_A_NATIVE_ELEMENT = new Set([
+  "article",
+  "banner",
+  "blockquote",
+  "button",
+  "caption",
+  "cell",
+  "checkbox",
+  "code",
+  "columnheader",
+  "complementary",
+  "contentinfo",
+  "deletion",
+  "emphasis",
+  "figure",
+  "form",
+  "generic",
+  "grid",
+  "gridcell",
+  "group",
+  "heading",
+  "insertion",
+  "link",
+  "list",
+  "listitem",
+  "main",
+  "meter",
+  "navigation",
+  "paragraph",
+  "radio",
+  "region",
+  "row",
+  "rowgroup",
+  "rowheader",
+  "search",
+  "searchbox",
+  "separator",
+  "status",
+  "strong",
+  "subscript",
+  "superscript",
+  "table",
+  "term",
+  "textbox",
+  "time",
+]);
+
+function staticString(value) {
+  if (!value) return null;
+  if (value.type === "Literal") {
+    return typeof value.value === "string" ? value.value : null;
+  }
+  if (value.type !== "JSXExpressionContainer") return null;
+  const { expression } = value;
+  if (expression.type === "Literal" && typeof expression.value === "string") {
+    return expression.value;
+  }
+  if (expression.type === "TemplateLiteral" && expression.quasis.length === 1) {
+    return expression.quasis[0].value.cooked;
+  }
+  return null;
+}
+
+const useSemanticElements = {
+  create(context) {
+    return {
+      JSXOpeningElement(node) {
+        const name = elementName(node);
+        if (!name || !/^[a-z]/.test(name)) return;
+        const attribute = node.attributes.find(
+          (candidate) =>
+            candidate.type === "JSXAttribute" &&
+            candidate.name.type === "JSXIdentifier" &&
+            candidate.name.name === "role",
+        );
+        if (!attribute) return;
+        const role = staticString(attribute.value)?.trim().split(/\s+/)[0];
+        if (!role || !ROLES_WITH_A_NATIVE_ELEMENT.has(role)) return;
+        context.report({
+          node: attribute,
+          message: `Use the native HTML element for the \`${role}\` role instead of a \`role\` attribute.`,
+        });
+      },
+    };
+  },
+};
+
+// --- required ARIA attributes ----------------------------------------------
+// A DOM element given one of these roles must also carry the state the role
+// reports. Components are not checked: `<Button role="combobox">` inside a
+// Radix `PopoverTrigger` gets `aria-expanded` and `aria-controls` from the
+// trigger at runtime, which the built-in
+// `jsx-a11y/role-has-required-aria-props` cannot see and reports.
+const REQUIRED_ARIA_PROPS = {
+  checkbox: ["aria-checked"],
+  combobox: ["aria-expanded"],
+  heading: ["aria-level"],
+  menuitemcheckbox: ["aria-checked"],
+  menuitemradio: ["aria-checked"],
+  meter: ["aria-valuenow"],
+  radio: ["aria-checked"],
+  scrollbar: ["aria-controls", "aria-valuenow"],
+  separator: ["aria-valuenow"],
+  slider: ["aria-valuenow"],
+  switch: ["aria-checked"],
+};
+
+const useAriaPropsForRole = {
+  create(context) {
+    return {
+      JSXOpeningElement(node) {
+        const name = elementName(node);
+        if (!name || !/^[a-z]/.test(name)) return;
+        const present = new Set();
+        let roleAttribute;
+        for (const attribute of node.attributes) {
+          if (
+            attribute.type !== "JSXAttribute" ||
+            attribute.name.type !== "JSXIdentifier"
+          ) {
+            continue;
+          }
+          present.add(attribute.name.name);
+          if (attribute.name.name === "role") roleAttribute = attribute;
+        }
+        if (roleAttribute?.value?.type !== "Literal") return;
+        const role = String(roleAttribute.value.value).trim().split(/\s+/)[0];
+        const missing = (REQUIRED_ARIA_PROPS[role] ?? []).filter(
+          (attribute) => !present.has(attribute),
+        );
+        if (missing.length === 0) return;
+        context.report({
+          node: roleAttribute,
+          message: `An element with the \`${role}\` role needs ${missing.map((attribute) => `\`${attribute}\``).join(" and ")}.`,
+        });
+      },
+    };
+  },
+};
+
 // --- file naming -----------------------------------------------------------
 // Options: `{ match: string }` — a regular expression the whole file name must
 // match. Its first capture group is the name proper and must be kebab-case;
@@ -404,5 +551,7 @@ export default {
     "no-design-arena-import": noDesignArenaImport,
     "no-raw-button": noRawButton,
     "route-private-folder": routePrivateFolder,
+    "use-aria-props-for-role": useAriaPropsForRole,
+    "use-semantic-elements": useSemanticElements,
   },
 };

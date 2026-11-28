@@ -139,7 +139,7 @@ export function ResizableRightPanel({
       )}
       onMouseDown={handleMouseDown}
       onKeyDown={handleKeyDown}
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- This is a draggable resize handle, not a semantic separator
+      // oxlint-disable-next-line archestra/use-semantic-elements -- This is a draggable resize handle, not a semantic separator
       role="separator"
       aria-orientation="vertical"
       aria-label="Resize panel. Use arrow keys to resize, hold shift for larger steps."

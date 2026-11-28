@@ -212,7 +212,11 @@ vi.mock("@/components/ui/button", () => ({
     type?: "button" | "submit";
     "aria-label"?: string;
   }) => (
-    <button type={type} onClick={onClick} aria-label={ariaLabel}>
+    <button
+      type={type === "submit" ? "submit" : "button"}
+      onClick={onClick}
+      aria-label={ariaLabel}
+    >
       {children}
     </button>
   ),

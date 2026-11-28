@@ -492,7 +492,7 @@ describe("sandbox command tool part model visibility", () => {
     expect(assistantMessage).toBeDefined();
     expect(
       (assistantMessage?.content as Array<{ type: string; toolName?: string }>)
-        .filter((part) => part.type === "tool-call")
+        ?.filter((part) => part.type === "tool-call")
         .map((part) => part.toolName),
     ).toEqual([toolName]);
 
@@ -500,7 +500,7 @@ describe("sandbox command tool part model visibility", () => {
     expect(toolMessage).toBeDefined();
     expect(
       (toolMessage?.content as Array<{ type: string; toolCallId?: string }>)
-        .filter((part) => part.type === "tool-result")
+        ?.filter((part) => part.type === "tool-result")
         .map((part) => part.toolCallId),
     ).toEqual(["call-1"]);
   });

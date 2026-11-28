@@ -97,6 +97,7 @@ export function RoleUsage({ role }: { role: Role }) {
 
   return (
     <div className="space-y-3">
+      {/* oxlint-disable-next-line jsx-a11y/interactive-supports-focus -- the tabs inside take focus; the list itself is not a tab stop */}
       <div
         role="tablist"
         aria-label="Role holders"

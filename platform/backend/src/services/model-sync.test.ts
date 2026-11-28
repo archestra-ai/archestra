@@ -779,7 +779,6 @@ describe("ModelSyncService", () => {
     // Set custom pricing and user-edited capabilities
     const model = await ModelModel.findByProviderAndModelId("openai", "gpt-4o");
     expect(model).not.toBeNull();
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- asserted above
     await ModelModel.update(model!.id, {
       customPricePerMillionInput: "1.00",
       customPricePerMillionOutput: "2.00",
@@ -990,7 +989,6 @@ describe("ModelSyncService", () => {
     expect(imagePreview?.inputModalities).toEqual(["text", "image"]);
     expect(imagePreview?.outputModalities).toEqual(["image"]);
 
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- asserted above
     await ModelModel.update(flash!.id, {
       inputModalities: ["text", "image"],
       outputModalities: ["text", "image"],

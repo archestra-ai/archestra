@@ -642,7 +642,7 @@ export function SetupChecklist({
     if (includeView.state === "done")
       return (
         <span>
-          {policyFile} includes <code>{directory}/*.toml</code>.
+          {policyFile} includes <code>{`${directory}/*.toml`}</code>.
         </span>
       );
     // Merged is the only done: a pull request that carries the include waits
@@ -662,7 +662,8 @@ export function SetupChecklist({
           (setupPull?.number ?? status?.source?.setupPullRequestNumber)
             ? "carries the initial policy with"
             : "adds"}{" "}
-          <code>{directory}/*.toml</code> to {policyFile}: waiting for merge.
+          <code>{`${directory}/*.toml`}</code> to {policyFile}: waiting for
+          merge.
         </span>
       );
     if (includeView.state === "failed")
@@ -675,7 +676,7 @@ export function SetupChecklist({
     return (
       <span>
         Opening the pull request that starts <code>{directory}/</code> and adds{" "}
-        <code>{directory}/*.toml</code> to {policyFile}
+        <code>{`${directory}/*.toml`}</code> to {policyFile}
       </span>
     );
   })();

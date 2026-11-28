@@ -116,7 +116,7 @@ test("remedy tools advertise only the arguments the model writes", () => {
     // Not strict: a validating client must still accept a stamped call.
     expect(
       (tool?.inputSchema as { additionalProperties?: unknown })
-        .additionalProperties,
+        ?.additionalProperties,
     ).not.toBe(false);
   }
 });

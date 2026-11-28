@@ -2239,140 +2239,138 @@ export function AgentForm({
 
   // Reset the form on mount and whenever the agent (or its fresh read) changes.
   useEffect(() => {
-    {
-      // Refetch agent data on mount to ensure fresh data
-      if (agent?.id) {
-        refetchAgent();
-      }
-
-      // Use fresh agent data if available, otherwise fall back to prop
-      const agentData = freshAgent || agent;
-
-      const nextValues: AgentFormFields = agentData
-        ? {
-            name: agentData.name,
-            icon: agentData.icon,
-            description: agentData.description || "",
-            systemPrompt: agentData.systemPrompt || "",
-            suggestedPrompts: agentData.suggestedPrompts,
-            assignedTeamIds: agentData.teams.map((t) => t.id),
-            assignedUserIds: agentData.users?.map((u) => u.id) ?? [],
-            labels: agentData.labels,
-            llmApiKeyId: agentData.llmApiKeyId,
-            llmModel: agentData.modelId,
-            modelPoolId: agentData.modelPoolId ?? null,
-            autoRouterId: agentData.autoRouterId ?? null,
-            identityProviderId: agentData.identityProviderId ?? undefined,
-            environmentId: agentData.environmentId ?? undefined,
-            networkPolicy: agentData.networkPolicy ?? null,
-            knowledgeBaseIds: agentData.knowledgeBaseIds,
-            connectorIds: agentData.connectorIds,
-            scope: agentData.scope,
-            initialGrants: [],
-            passthroughHeaders: agentData.passthroughHeaders ?? [],
-            githubActionsAccess: agentData.githubActionsAccess ?? null,
-            subagentLoadBalancing: resolveEffectiveSubagentLoadBalancingConfig(
-              (agentData.subagentLoadBalancing as SubagentLoadBalancingConfig | null) ??
-                null,
-              agentData.accessAllSubagents ?? false,
-            ),
-            runtime: (agentData.runtime as AgentRuntimeConfig | null) ?? null,
-            toolExposureMode: agentData.toolExposureMode ?? "full",
-            missingCredentialBehavior:
-              agentData.missingCredentialBehavior ?? "allow",
-            accessAllTools: agentData.accessAllTools ?? false,
-            accessAllSubagents: agentData.accessAllSubagents ?? false,
-            progressiveSubagentLoading:
-              agentData.progressiveSubagentLoading ?? false,
-          }
-        : {
-            name: initialValues?.name ?? "",
-            icon: initialValues?.icon ?? null,
-            description: initialValues?.description ?? "",
-            // Prefill a starter persona for new agents so the default is
-            // visible and editable in the UI; other agent types don't surface
-            // the instruction.
-            systemPrompt:
-              initialValues?.systemPrompt ??
-              (isInternalAgent ? DEFAULT_AGENT_SYSTEM_PROMPT : ""),
-            suggestedPrompts: [],
-            assignedTeamIds: [],
-            assignedUserIds: [],
-            labels: [],
-            llmApiKeyId: null,
-            llmModel: null,
-            modelPoolId: null,
-            autoRouterId: null,
-            identityProviderId: undefined,
-            environmentId: undefined,
-            networkPolicy: null,
-            knowledgeBaseIds: [],
-            connectorIds: [],
-            scope: "personal",
-            initialGrants: [],
-            passthroughHeaders: [],
-            githubActionsAccess: null,
-            subagentLoadBalancing: null,
-            runtime: initialValues?.runtime ?? null,
-            // New agents default to "Auto" (implicit access to all tools);
-            // admins can switch to "Custom" (explicitly assigned tools).
-            toolExposureMode: "search_and_run_only",
-            missingCredentialBehavior: "allow",
-            accessAllTools: initialValues?.accessAllTools ?? true,
-            accessAllSubagents: true,
-            progressiveSubagentLoading: false,
-          };
-
-      setName(nextValues.name);
-      setIcon(nextValues.icon);
-      setDescription(nextValues.description);
-      setSystemPrompt(nextValues.systemPrompt);
-      setSuggestedPrompts(nextValues.suggestedPrompts);
-      setSuggestedPromptsOpen(false);
-      setLlmApiKeyId(nextValues.llmApiKeyId);
-      setLlmModel(nextValues.llmModel);
-      setModelPoolId(nextValues.modelPoolId);
-      setAutoRouterId(nextValues.autoRouterId);
-      setAssignedTeamIds(nextValues.assignedTeamIds);
-      setAssignedUserIds(nextValues.assignedUserIds);
-      setLabels(nextValues.labels);
-      setIdentityProviderId(nextValues.identityProviderId);
-      setIdentityBindingDrafts(null);
-      setEnvironmentId(nextValues.environmentId);
-      setNetworkPolicy(nextValues.networkPolicy);
-      setKnowledgeBaseIds(nextValues.knowledgeBaseIds);
-      setConnectorIds(nextValues.connectorIds);
-      setScope(nextValues.scope);
-      setInitialGrants(nextValues.initialGrants);
-      setPassthroughHeaders(nextValues.passthroughHeaders);
-      setGithubActionsAccess(nextValues.githubActionsAccess);
-      setSubagentLoadBalancing(nextValues.subagentLoadBalancing);
-      setAgentRuntime(nextValues.runtime);
-      accountBeforeWaysRef.current = null;
-      setToolExposureMode(nextValues.toolExposureMode);
-      setMissingCredentialBehavior(nextValues.missingCredentialBehavior);
-      setAccessAllTools(nextValues.accessAllTools);
-      setAccessAllSubagents(nextValues.accessAllSubagents);
-      setProgressiveSubagentLoading(nextValues.progressiveSubagentLoading);
-      if (!agentData) {
-        // Create mode only: edit mode remounts per agent and seeds each set
-        // from its own request, and clearing here would instead wipe pending
-        // edits on every agent refetch.
-        setSelectedDelegationTargetIds([]);
-        setSelectedA2aConnectionIds([]);
-        setDisabledSubagentIds([]);
-        // A new gateway publishes nothing until an admin opts in, so Custom
-        // with an empty set is the default rather than Auto.
-        setAccessAllSkills(false);
-        setAssignedSkillIds([]);
-        setExcludedSkillIds([]);
-      }
-      initialSnapshotRef.current = buildAgentFormSnapshot(nextValues);
-
-      // Reset counts on (re)seed
-      setSelectedToolsCount(0);
-      lastAutoSelectedProviderRef.current = null;
+    // Refetch agent data on mount to ensure fresh data
+    if (agent?.id) {
+      refetchAgent();
     }
+
+    // Use fresh agent data if available, otherwise fall back to prop
+    const agentData = freshAgent || agent;
+
+    const nextValues: AgentFormFields = agentData
+      ? {
+          name: agentData.name,
+          icon: agentData.icon,
+          description: agentData.description || "",
+          systemPrompt: agentData.systemPrompt || "",
+          suggestedPrompts: agentData.suggestedPrompts,
+          assignedTeamIds: agentData.teams.map((t) => t.id),
+          assignedUserIds: agentData.users?.map((u) => u.id) ?? [],
+          labels: agentData.labels,
+          llmApiKeyId: agentData.llmApiKeyId,
+          llmModel: agentData.modelId,
+          modelPoolId: agentData.modelPoolId ?? null,
+          autoRouterId: agentData.autoRouterId ?? null,
+          identityProviderId: agentData.identityProviderId ?? undefined,
+          environmentId: agentData.environmentId ?? undefined,
+          networkPolicy: agentData.networkPolicy ?? null,
+          knowledgeBaseIds: agentData.knowledgeBaseIds,
+          connectorIds: agentData.connectorIds,
+          scope: agentData.scope,
+          initialGrants: [],
+          passthroughHeaders: agentData.passthroughHeaders ?? [],
+          githubActionsAccess: agentData.githubActionsAccess ?? null,
+          subagentLoadBalancing: resolveEffectiveSubagentLoadBalancingConfig(
+            (agentData.subagentLoadBalancing as SubagentLoadBalancingConfig | null) ??
+              null,
+            agentData.accessAllSubagents ?? false,
+          ),
+          runtime: (agentData.runtime as AgentRuntimeConfig | null) ?? null,
+          toolExposureMode: agentData.toolExposureMode ?? "full",
+          missingCredentialBehavior:
+            agentData.missingCredentialBehavior ?? "allow",
+          accessAllTools: agentData.accessAllTools ?? false,
+          accessAllSubagents: agentData.accessAllSubagents ?? false,
+          progressiveSubagentLoading:
+            agentData.progressiveSubagentLoading ?? false,
+        }
+      : {
+          name: initialValues?.name ?? "",
+          icon: initialValues?.icon ?? null,
+          description: initialValues?.description ?? "",
+          // Prefill a starter persona for new agents so the default is
+          // visible and editable in the UI; other agent types don't surface
+          // the instruction.
+          systemPrompt:
+            initialValues?.systemPrompt ??
+            (isInternalAgent ? DEFAULT_AGENT_SYSTEM_PROMPT : ""),
+          suggestedPrompts: [],
+          assignedTeamIds: [],
+          assignedUserIds: [],
+          labels: [],
+          llmApiKeyId: null,
+          llmModel: null,
+          modelPoolId: null,
+          autoRouterId: null,
+          identityProviderId: undefined,
+          environmentId: undefined,
+          networkPolicy: null,
+          knowledgeBaseIds: [],
+          connectorIds: [],
+          scope: "personal",
+          initialGrants: [],
+          passthroughHeaders: [],
+          githubActionsAccess: null,
+          subagentLoadBalancing: null,
+          runtime: initialValues?.runtime ?? null,
+          // New agents default to "Auto" (implicit access to all tools);
+          // admins can switch to "Custom" (explicitly assigned tools).
+          toolExposureMode: "search_and_run_only",
+          missingCredentialBehavior: "allow",
+          accessAllTools: initialValues?.accessAllTools ?? true,
+          accessAllSubagents: true,
+          progressiveSubagentLoading: false,
+        };
+
+    setName(nextValues.name);
+    setIcon(nextValues.icon);
+    setDescription(nextValues.description);
+    setSystemPrompt(nextValues.systemPrompt);
+    setSuggestedPrompts(nextValues.suggestedPrompts);
+    setSuggestedPromptsOpen(false);
+    setLlmApiKeyId(nextValues.llmApiKeyId);
+    setLlmModel(nextValues.llmModel);
+    setModelPoolId(nextValues.modelPoolId);
+    setAutoRouterId(nextValues.autoRouterId);
+    setAssignedTeamIds(nextValues.assignedTeamIds);
+    setAssignedUserIds(nextValues.assignedUserIds);
+    setLabels(nextValues.labels);
+    setIdentityProviderId(nextValues.identityProviderId);
+    setIdentityBindingDrafts(null);
+    setEnvironmentId(nextValues.environmentId);
+    setNetworkPolicy(nextValues.networkPolicy);
+    setKnowledgeBaseIds(nextValues.knowledgeBaseIds);
+    setConnectorIds(nextValues.connectorIds);
+    setScope(nextValues.scope);
+    setInitialGrants(nextValues.initialGrants);
+    setPassthroughHeaders(nextValues.passthroughHeaders);
+    setGithubActionsAccess(nextValues.githubActionsAccess);
+    setSubagentLoadBalancing(nextValues.subagentLoadBalancing);
+    setAgentRuntime(nextValues.runtime);
+    accountBeforeWaysRef.current = null;
+    setToolExposureMode(nextValues.toolExposureMode);
+    setMissingCredentialBehavior(nextValues.missingCredentialBehavior);
+    setAccessAllTools(nextValues.accessAllTools);
+    setAccessAllSubagents(nextValues.accessAllSubagents);
+    setProgressiveSubagentLoading(nextValues.progressiveSubagentLoading);
+    if (!agentData) {
+      // Create mode only: edit mode remounts per agent and seeds each set
+      // from its own request, and clearing here would instead wipe pending
+      // edits on every agent refetch.
+      setSelectedDelegationTargetIds([]);
+      setSelectedA2aConnectionIds([]);
+      setDisabledSubagentIds([]);
+      // A new gateway publishes nothing until an admin opts in, so Custom
+      // with an empty set is the default rather than Auto.
+      setAccessAllSkills(false);
+      setAssignedSkillIds([]);
+      setExcludedSkillIds([]);
+    }
+    initialSnapshotRef.current = buildAgentFormSnapshot(nextValues);
+
+    // Reset counts on (re)seed
+    setSelectedToolsCount(0);
+    lastAutoSelectedProviderRef.current = null;
   }, [agent, freshAgent, refetchAgent, isInternalAgent, initialValues]);
 
   // A brand-new agent starts in the org's configured landing environment for

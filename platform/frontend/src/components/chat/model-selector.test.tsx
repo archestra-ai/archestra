@@ -110,7 +110,9 @@ vi.mock("@/components/ui/dialog", () => ({
 
 vi.mock("@/components/ai-elements/prompt-input", () => ({
   PromptInputButton: ({ children, ...props }: { children: ReactNode }) => (
-    <button {...props}>{children}</button>
+    <button type="button" {...props}>
+      {children}
+    </button>
   ),
 }));
 

@@ -1451,8 +1451,6 @@ describe("agent routes", () => {
         url: `/api/agents/${created.id}`,
       });
 
-      if (deleteResponse.statusCode !== 200) {
-      }
       expect(deleteResponse.statusCode).toBe(200);
       const body = deleteResponse.json();
       expect(body).toHaveProperty("success");

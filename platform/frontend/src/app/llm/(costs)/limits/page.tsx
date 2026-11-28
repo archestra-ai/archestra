@@ -348,13 +348,19 @@ export default function LimitsPage() {
     limit: LIMITS_ENTITY_SELECTOR_PAGE_SIZE,
     enabled: access.globalRead,
   });
-  const virtualKeys = virtualKeysData?.data ?? [];
+  const virtualKeys = useMemo(
+    () => virtualKeysData?.data ?? [],
+    [virtualKeysData?.data],
+  );
   const { data: oauthClientsData } = useOauthClients({
     limit: LIMITS_ENTITY_SELECTOR_PAGE_SIZE,
     capability: "llm:proxy",
     enabled: access.globalRead,
   });
-  const oauthClients = oauthClientsData?.data ?? [];
+  const oauthClients = useMemo(
+    () => oauthClientsData?.data ?? [],
+    [oauthClientsData?.data],
+  );
   const { data: agents = EMPTY_ENTITY_OPTIONS } = useAgentOptionsByIds({
     ids: limits
       .filter((limit) => limit.entityType === "agent")
@@ -363,7 +369,10 @@ export default function LimitsPage() {
   });
   const { data: environmentsData, isLoading: isEnvironmentsLoading } =
     useEnvironments(access.globalRead);
-  const environments = environmentsData?.environments ?? [];
+  const environments = useMemo(
+    () => environmentsData?.environments ?? [],
+    [environmentsData?.environments],
+  );
   // Default user limits are named after their environment and offered per
   // environment, so both lists must be in before either is shown.
   const isDefaultLimitsLoading = isDefaultsLoading || isEnvironmentsLoading;
@@ -490,22 +499,25 @@ export default function LimitsPage() {
     return counts;
   }, [llmLimits, defaultUserLimits, filterModels]);
 
+  const canCreateGlobally = access.globalCreate;
+  const firstManagedTeamId = access.managedTeams[0]?.id;
   const handleCreateOpen = useCallback(() => {
     closeEditDialog();
     setEditingDefault(null);
     setFormState({
       ...DEFAULT_FORM_STATE,
-      entityType: access.globalCreate ? "organization" : "team",
-      entityId: access.globalCreate ? "" : (access.managedTeams[0]?.id ?? ""),
+      entityType: canCreateGlobally ? "organization" : "team",
+      entityId: canCreateGlobally ? "" : (firstManagedTeamId ?? ""),
       labels: [],
     });
     setIsCreateDialogOpen(true);
-  }, [closeEditDialog, access.globalCreate, access.managedTeams[0]?.id]);
+  }, [closeEditDialog, canCreateGlobally, firstManagedTeamId]);
 
+  const allowsCreate = access.allows("create");
   useEffect(() => {
     setActionButton(
       <PermissionButton
-        permissions={access.allows("create") ? {} : { llmLimit: ["create"] }}
+        permissions={allowsCreate ? {} : { llmLimit: ["create"] }}
         size="sm"
         onClick={handleCreateOpen}
       >
@@ -515,7 +527,7 @@ export default function LimitsPage() {
     );
 
     return () => setActionButton(null);
-  }, [handleCreateOpen, setActionButton, access.allows]);
+  }, [handleCreateOpen, setActionButton, allowsCreate]);
 
   const buildEditFormState = useCallback((limit: LimitData): LimitFormState => {
     const models = getLimitModels(limit);

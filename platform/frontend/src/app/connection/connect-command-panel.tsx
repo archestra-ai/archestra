@@ -775,8 +775,11 @@ export function ConnectCommandPanel({
       ? !piModelKeyId || modelCatalog.isPlaceholderData
       : !!perUserModelKeyId &&
         (modelCatalog.isPending || modelCatalog.isPlaceholderData);
-  const modelsByProvider: Partial<typeof modelCatalog.modelsByProvider> =
-    boundCatalogPending ? {} : modelCatalog.modelsByProvider;
+  const catalogModelsByProvider = modelCatalog.modelsByProvider;
+  const modelsByProvider = useMemo<Partial<typeof catalogModelsByProvider>>(
+    () => (boundCatalogPending ? {} : catalogModelsByProvider),
+    [boundCatalogPending, catalogModelsByProvider],
+  );
   // The provider's models this client can run over the API its setup uses:
   // Copilot CLI's Responses setups leave out models served only on Chat
   // Completions, such as Claude on GitHub Copilot. Grok is not filtered here,

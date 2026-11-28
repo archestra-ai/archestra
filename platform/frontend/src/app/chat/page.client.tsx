@@ -1967,7 +1967,10 @@ export function ChatPageContent({
       ? undefined
       : chatSession?.error;
   const addToolApprovalResponse = chatSession?.addToolApprovalResponse;
-  const optimisticToolCalls = chatSession?.optimisticToolCalls ?? [];
+  const optimisticToolCalls = useMemo(
+    () => chatSession?.optimisticToolCalls ?? [],
+    [chatSession?.optimisticToolCalls],
+  );
   const browserToolCallIds = useMemo(
     () =>
       collectBrowserToolCallIds({

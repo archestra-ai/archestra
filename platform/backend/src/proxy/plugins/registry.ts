@@ -333,6 +333,7 @@ export class LlmProxyPluginRegistry {
       toolCalls = prepared.toolCalls;
     }
     let blocked: readonly { id: string; name: string; reason: string }[] = [];
+    // oxlint-disable-next-line oxc/no-accumulating-spread -- the loop below runs once per plugin
     for (const plugin of plugins.filter(
       (plugin) => plugin.finalizesToolCalls,
     )) {

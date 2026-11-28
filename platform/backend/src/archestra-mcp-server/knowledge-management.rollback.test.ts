@@ -1,5 +1,4 @@
 // oxlint-disable typescript/no-explicit-any -- test
-// oxlint-disable typescript/no-non-null-assertion -- test
 import {
   ARCHESTRA_MCP_SERVER_NAME,
   MCP_SERVER_TOOL_NAME_SEPARATOR,

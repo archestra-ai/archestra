@@ -135,7 +135,8 @@ function ChatListFadeIn({
     fadeIn.pending() ? "animate-in fade-in-0 duration-300" : "",
   );
 
-  useEffect(() => fadeIn.done(), [fadeIn.done]);
+  const { done } = fadeIn;
+  useEffect(() => done(), [done]);
 
   return <div className={className}>{children}</div>;
 }

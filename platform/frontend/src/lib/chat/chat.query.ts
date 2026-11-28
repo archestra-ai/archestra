@@ -17,7 +17,6 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { agentCatalogToolsQueryKey } from "@/lib/agent-query-keys";
 import { appInteractive } from "@/lib/app-interactive";
-import { awaitBootstrapSeed } from "@/lib/auth/auth.query";
 import { callApi } from "@/lib/chat/api-call";
 import { chatMessageQueue } from "@/lib/chat/chat-message-queue";
 import { conversationStorageKeys } from "@/lib/chat/chat-utils";

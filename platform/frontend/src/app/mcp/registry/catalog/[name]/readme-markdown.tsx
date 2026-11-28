@@ -32,29 +32,37 @@ export function ReadmeMarkdown({ content }: { content: string }) {
 // Custom markdown components for GitHub-like styling
 const commonClasses = "max-w-[800px]";
 const markdownComponents: Components = {
-  h1: ({ node, ...props }) => (
+  h1: ({ node, children, ...props }) => (
     <h1
       className={`text-2xl font-semibold text-foreground mt-6 mb-4 pb-2 border-b border-border ${commonClasses}`}
       {...props}
-    />
+    >
+      {children}
+    </h1>
   ),
-  h2: ({ node, ...props }) => (
+  h2: ({ node, children, ...props }) => (
     <h2
       className={`text-xl font-semibold text-foreground mt-6 mb-4 pb-2 border-b border-border ${commonClasses}`}
       {...props}
-    />
+    >
+      {children}
+    </h2>
   ),
-  h3: ({ node, ...props }) => (
+  h3: ({ node, children, ...props }) => (
     <h3
       className={`text-lg font-semibold text-foreground mt-6 mb-3 ${commonClasses}`}
       {...props}
-    />
+    >
+      {children}
+    </h3>
   ),
-  h4: ({ node, ...props }) => (
+  h4: ({ node, children, ...props }) => (
     <h4
       className={`text-base font-semibold text-foreground mt-4 mb-2 ${commonClasses}`}
       {...props}
-    />
+    >
+      {children}
+    </h4>
   ),
   p: ({ node, ...props }) => (
     <p
@@ -62,11 +70,13 @@ const markdownComponents: Components = {
       {...props}
     />
   ),
-  a: ({ node, ...props }) => (
+  a: ({ node, children, ...props }) => (
     <a
       className={`inline-block text-primary hover:underline break-all ${commonClasses}`}
       {...props}
-    />
+    >
+      {children}
+    </a>
   ),
   code: ({ node, ...props }) => (
     <code

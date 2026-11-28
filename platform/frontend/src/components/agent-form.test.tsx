@@ -1165,7 +1165,13 @@ vi.mock("@/components/ui/button", () => ({
   }) =>
     // `asChild` hands the button's place to the caller's element, as the real
     // Slot does, so a link stays a link instead of nesting inside a button.
-    asChild ? children : <button {...props}>{children}</button>,
+    asChild ? (
+      children
+    ) : (
+      <button type="button" {...props}>
+        {children}
+      </button>
+    ),
 }));
 
 vi.mock("@/components/ui/collapsible", () => ({

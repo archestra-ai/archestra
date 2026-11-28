@@ -295,16 +295,14 @@ export function SkillContentEditor({
         readOnly
           ? undefined
           : (folder) => (
-              <>
-                <RowAction
-                  label="Delete"
-                  name={`Delete folder ${folder}`}
-                  destructive
-                  onClick={() => removeFolder(folder)}
-                >
-                  <Trash2 aria-hidden />
-                </RowAction>
-              </>
+              <RowAction
+                label="Delete"
+                name={`Delete folder ${folder}`}
+                destructive
+                onClick={() => removeFolder(folder)}
+              >
+                <Trash2 aria-hidden />
+              </RowAction>
             )
       }
     />

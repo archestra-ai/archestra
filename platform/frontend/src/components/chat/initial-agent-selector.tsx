@@ -854,7 +854,7 @@ export const InitialAgentSelector = memo(function InitialAgentSelector({
                 agentGroups.map((group, groupIndex) => (
                   <div
                     key={group.label}
-                    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a listbox groups its options with role="group"; a fieldset is for form controls
+                    // oxlint-disable-next-line archestra/use-semantic-elements -- a listbox groups its options with role="group"; a fieldset is for form controls
                     role="group"
                     aria-labelledby={`${groupIdPrefix}-${groupIndex}`}
                   >

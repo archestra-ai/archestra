@@ -252,7 +252,7 @@ export function ValidationRunnerPanel({
 
       {/* Resize sash, like an editor's panel border. */}
       <div
-        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- draggable sash
+        // oxlint-disable-next-line archestra/use-semantic-elements -- draggable sash
         role="separator"
         aria-orientation="horizontal"
         aria-label="Resize panel"
@@ -381,6 +381,7 @@ function TabBar({
       className="flex shrink-0 items-center gap-2 border-b border-terminal-edge pr-1.5 pl-2 sm:pl-3"
       style={{ height: TAB_BAR_HEIGHT }}
     >
+      {/* oxlint-disable-next-line jsx-a11y/interactive-supports-focus -- the tabs inside take focus; the list itself is not a tab stop */}
       <div
         role="tablist"
         aria-label="Run panel views"

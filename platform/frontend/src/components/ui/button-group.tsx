@@ -27,7 +27,7 @@ function ButtonGroup({
 }: React.ComponentProps<"div"> & VariantProps<typeof buttonGroupVariants>) {
   return (
     <div
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- role="group" is the correct ARIA pattern for button groups
+      // oxlint-disable-next-line archestra/use-semantic-elements -- role="group" is the correct ARIA pattern for button groups
       role="group"
       data-slot="button-group"
       data-orientation={orientation}

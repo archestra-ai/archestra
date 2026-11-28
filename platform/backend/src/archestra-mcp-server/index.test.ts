@@ -402,7 +402,9 @@ describe("preflightArchestraToolCall", () => {
     expect(refused).toEqual(
       await executeArchestraTool(createTeam, {}, context),
     );
-    expect((refused?.content[0] as any).text).toContain("requires team:create");
+    expect((refused?.content[0] as any)?.text).toContain(
+      "requires team:create",
+    );
   });
 
   test("refuses with the executor's assignment error when the agent lacks the tool", async () => {
@@ -417,7 +419,7 @@ describe("preflightArchestraToolCall", () => {
     expect(refused).toEqual(
       await executeArchestraTool(todoWrite, { todos: [todo] }, context),
     );
-    expect((refused?.content[0] as any).text).toContain(
+    expect((refused?.content[0] as any)?.text).toContain(
       "is not available through",
     );
   });

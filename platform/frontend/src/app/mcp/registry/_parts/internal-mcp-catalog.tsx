@@ -950,7 +950,10 @@ export function InternalMCPCatalog() {
     serverAttentionTiers,
     liveAttentionTiers,
   ]);
-  const pageItems = registryPage?.data ?? [];
+  const pageItems = useMemo(
+    () => registryPage?.data ?? [],
+    [registryPage?.data],
+  );
   // While a search settles (the pause before the request, then the request
   // itself), the rows already on screen narrow by name at once, with the
   // same match the server applies; the server's page replaces them when it

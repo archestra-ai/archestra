@@ -188,7 +188,7 @@ export function RequestWaterfall({
    */
   revealHighlighted?: boolean;
 }) {
-  const spans = timeline?.spans ?? [];
+  const spans = useMemo(() => timeline?.spans ?? [], [timeline?.spans]);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const scrollerRef = useRef<HTMLDivElement>(null);
   const selected = spans.find((span) => span.key === selectedKey) ?? null;

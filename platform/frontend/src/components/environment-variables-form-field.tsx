@@ -287,7 +287,7 @@ export function EnvironmentVariablesFormField<
                   return (
                     <div
                       key={field.id}
-                      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- row contains a nested delete <button>
+                      // oxlint-disable-next-line archestra/use-semantic-elements -- row contains a nested delete <button>
                       role="button"
                       tabIndex={0}
                       onClick={() => setEnvFromDialog({ mode: "edit", index })}

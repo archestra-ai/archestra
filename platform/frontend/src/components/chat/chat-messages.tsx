@@ -360,7 +360,10 @@ export function ChatMessages({
   const session = useChatSessionSnapshot(conversationId);
   const earlyToolUiStarts = session?.earlyToolUiStarts || {};
   const contextCompaction = session?.contextCompaction;
-  const pendingMcpElicitations = session?.pendingMcpElicitations ?? [];
+  const pendingMcpElicitations = useMemo(
+    () => session?.pendingMcpElicitations ?? [],
+    [session?.pendingMcpElicitations],
+  );
   const hasPendingMcpElicitation = pendingMcpElicitations.length > 0;
   const toolCallOrderInMessages = useMemo(() => {
     const order = new Map<string, number>();

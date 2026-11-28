@@ -12,7 +12,7 @@
     "./tools/oxlint-plugins/archestra.mjs"
   ],
   "options": {
-    "reportUnusedDisableDirectives": "warn",
+    "reportUnusedDisableDirectives": "error",
     "respectEslintDisableDirectives": false
   },
   "categories": {
@@ -39,7 +39,7 @@
   "rules": {
     "array-callback-return": "error",
     "constructor-super": "error",
-    "default-case-last": "warn",
+    "default-case-last": "error",
     "eqeqeq": [
       "error",
       "always",
@@ -49,14 +49,14 @@
     ],
     "for-direction": "error",
     "getter-return": "error",
-    "no-array-constructor": "warn",
+    "no-array-constructor": "error",
     "no-async-promise-executor": "error",
     "no-case-declarations": "error",
     "no-class-assign": "error",
     "no-compare-neg-zero": "error",
     "no-cond-assign": "error",
     "no-console": [
-      "warn",
+      "error",
       {
         "allow": [
           "assert",
@@ -78,10 +78,15 @@
     "no-empty-character-class": "error",
     "no-empty-pattern": "error",
     "no-eval": "error",
-    "no-ex-assign": "warn",
-    "no-extra-boolean-cast": "warn",
-    "no-extra-label": "warn",
-    "no-fallthrough": "warn",
+    "no-ex-assign": "error",
+    "no-extra-boolean-cast": "error",
+    "no-extra-label": "error",
+    "no-fallthrough": [
+      "error",
+      {
+        "allowEmptyCase": true
+      }
+    ],
     "no-func-assign": "error",
     "no-global-assign": "error",
     "no-import-assign": "error",
@@ -92,39 +97,39 @@
         "blockScopedFunctions": "allow"
       }
     ],
-    "no-irregular-whitespace": "warn",
+    "no-irregular-whitespace": "error",
     "no-label-var": "error",
     "no-labels": [
-      "warn",
+      "error",
       {
         "allowLoop": true
       }
     ],
-    "no-lone-blocks": "warn",
+    "no-lone-blocks": "error",
     "no-loss-of-precision": "error",
     "no-misleading-character-class": "error",
     "no-new-native-nonconstructor": "error",
     "no-nonoctal-decimal-escape": "error",
     "no-obj-calls": "error",
-    "no-prototype-builtins": "warn",
-    "no-regex-spaces": "warn",
+    "no-prototype-builtins": "error",
+    "no-regex-spaces": "error",
     "no-self-assign": "error",
     "no-self-compare": "error",
-    "no-sequences": "warn",
+    "no-sequences": "error",
     "no-setter-return": "error",
     "no-shadow-restricted-names": "error",
     "no-sparse-arrays": "error",
-    "no-template-curly-in-string": "warn",
+    "no-template-curly-in-string": "error",
     "no-this-before-super": "error",
-    "no-unneeded-ternary": "warn",
+    "no-unneeded-ternary": "error",
     "no-unreachable": "error",
     "no-unsafe-finally": "error",
     "no-unsafe-negation": "error",
-    "no-unsafe-optional-chaining": "warn",
-    "no-unused-labels": "warn",
-    "no-unused-private-class-members": "warn",
+    "no-unsafe-optional-chaining": "error",
+    "no-unused-labels": "error",
+    "no-unused-private-class-members": "error",
     "no-unused-vars": [
-      "warn",
+      "error",
       {
         "argsIgnorePattern": "^_",
         "varsIgnorePattern": "^_",
@@ -132,35 +137,36 @@
         "ignoreRestSiblings": true
       }
     ],
-    "no-useless-backreference": "warn",
-    "no-useless-catch": "warn",
-    "no-useless-constructor": "warn",
-    "no-useless-escape": "warn",
-    "no-useless-rename": "warn",
+    "no-useless-backreference": "error",
+    "no-useless-catch": "error",
+    "no-useless-constructor": "error",
+    "no-useless-escape": "error",
+    "no-useless-rename": "error",
     "no-with": "error",
     "prefer-arrow-callback": [
-      "warn",
+      "error",
       {
         "allowNamedFunctions": true
       }
     ],
     "prefer-const": [
-      "warn",
+      "error",
       {
-        "destructuring": "all"
+        "destructuring": "all",
+        "ignoreReadBeforeAssign": true
       }
     ],
-    "prefer-exponentiation-operator": "warn",
-    "prefer-numeric-literals": "warn",
-    "prefer-object-has-own": "warn",
-    "prefer-regex-literals": "warn",
-    "prefer-rest-params": "warn",
-    "radix": "warn",
+    "prefer-exponentiation-operator": "error",
+    "prefer-numeric-literals": "error",
+    "prefer-object-has-own": "error",
+    "prefer-regex-literals": "error",
+    "prefer-rest-params": "error",
+    "radix": "error",
     "require-yield": "error",
     "use-isnan": "error",
     "valid-typeof": "error",
     "jsx-a11y/alt-text": "error",
-    "jsx-a11y/anchor-has-content": "warn",
+    "jsx-a11y/anchor-has-content": "error",
     "jsx-a11y/anchor-is-valid": "error",
     "jsx-a11y/aria-activedescendant-has-tabindex": "error",
     "jsx-a11y/aria-props": "error",
@@ -169,11 +175,11 @@
     "jsx-a11y/aria-unsupported-elements": "error",
     "jsx-a11y/autocomplete-valid": "error",
     "jsx-a11y/click-events-have-key-events": "error",
-    "jsx-a11y/heading-has-content": "warn",
+    "jsx-a11y/heading-has-content": "error",
     "jsx-a11y/html-has-lang": "error",
     "jsx-a11y/iframe-has-title": "error",
     "jsx-a11y/img-redundant-alt": "error",
-    "jsx-a11y/interactive-supports-focus": "warn",
+    "jsx-a11y/interactive-supports-focus": "error",
     "jsx-a11y/label-has-associated-control": "error",
     "jsx-a11y/lang": "error",
     "jsx-a11y/media-has-caption": "error",
@@ -189,32 +195,30 @@
     "jsx-a11y/no-distracting-elements": "error",
     "jsx-a11y/no-interactive-element-to-noninteractive-role": "error",
     "jsx-a11y/no-noninteractive-element-to-interactive-role": "error",
-    "jsx-a11y/no-noninteractive-tabindex": "warn",
+    "jsx-a11y/no-noninteractive-tabindex": "error",
     "jsx-a11y/no-redundant-roles": "error",
     "jsx-a11y/no-static-element-interactions": "error",
-    "jsx-a11y/prefer-tag-over-role": "warn",
-    "jsx-a11y/role-has-required-aria-props": "warn",
-    "jsx-a11y/role-supports-aria-props": "warn",
+    "jsx-a11y/role-supports-aria-props": "error",
     "jsx-a11y/scope": "error",
     "jsx-a11y/tabindex-no-positive": "error",
-    "nextjs/google-font-display": "warn",
+    "nextjs/google-font-display": "error",
     "nextjs/no-document-import-in-page": "error",
-    "nextjs/no-head-element": "warn",
+    "nextjs/no-head-element": "error",
     "nextjs/no-head-import-in-document": "error",
-    "nextjs/no-unwanted-polyfillio": "warn",
-    "oxc/approx-constant": "warn",
+    "nextjs/no-unwanted-polyfillio": "error",
+    "oxc/approx-constant": "error",
     "oxc/bad-min-max-func": "error",
     "oxc/misrefactored-assign-op": "error",
-    "oxc/no-accumulating-spread": "warn",
-    "oxc/no-const-enum": "warn",
-    "react/button-has-type": "warn",
-    "react/exhaustive-deps": "warn",
+    "oxc/no-accumulating-spread": "error",
+    "oxc/no-const-enum": "error",
+    "react/button-has-type": "error",
+    "react/exhaustive-deps": "error",
     "react/jsx-key": "error",
-    "react/jsx-no-comment-textnodes": "warn",
+    "react/jsx-no-comment-textnodes": "error",
     "react/jsx-no-duplicate-props": "error",
     "react/jsx-no-target-blank": "error",
     "react/jsx-no-useless-fragment": [
-      "warn",
+      "error",
       {
         "allowExpressions": true
       }
@@ -226,9 +230,9 @@
     "react/no-render-return-value": "error",
     "react/rules-of-hooks": "off",
     "react/void-dom-elements-no-children": "error",
-    "typescript/adjacent-overload-signatures": "warn",
+    "typescript/adjacent-overload-signatures": "error",
     "typescript/ban-ts-comment": [
-      "warn",
+      "error",
       {
         "ts-ignore": true,
         "ts-expect-error": false,
@@ -237,39 +241,40 @@
       }
     ],
     "typescript/consistent-type-imports": [
-      "warn",
+      "error",
       {
         "disallowTypeAnnotations": false
       }
     ],
     "typescript/no-empty-interface": "error",
-    "typescript/no-empty-object-type": "warn",
+    "typescript/no-empty-object-type": "error",
     "typescript/no-explicit-any": "error",
-    "typescript/no-extra-non-null-assertion": "warn",
-    "typescript/no-invalid-void-type": "warn",
+    "typescript/no-extra-non-null-assertion": "error",
+    "typescript/no-invalid-void-type": "error",
     "typescript/no-misused-new": "error",
     "typescript/no-non-null-asserted-optional-chain": "error",
-    "typescript/no-non-null-assertion": "warn",
-    "typescript/no-this-alias": "warn",
-    "typescript/no-unnecessary-type-constraint": "warn",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-unnecessary-type-constraint": "error",
     "typescript/no-unsafe-declaration-merging": "error",
-    "typescript/no-unsafe-function-type": "warn",
-    "typescript/no-useless-empty-export": "warn",
-    "typescript/no-wrapper-object-types": "warn",
-    "typescript/prefer-function-type": "warn",
-    "typescript/prefer-literal-enum-member": "warn",
+    "typescript/no-unsafe-function-type": "error",
+    "typescript/no-useless-empty-export": "error",
+    "typescript/no-wrapper-object-types": "error",
+    "typescript/prefer-function-type": "error",
+    "typescript/prefer-literal-enum-member": "error",
     "typescript/prefer-namespace-keyword": "error",
-    "unicorn/no-document-cookie": "warn",
-    "unicorn/no-instanceof-array": "warn",
+    "unicorn/no-document-cookie": "error",
+    "unicorn/no-instanceof-array": "error",
     "unicorn/no-thenable": "error",
-    "unicorn/no-useless-switch-case": "warn",
-    "unicorn/prefer-array-flat-map": "warn",
-    "unicorn/prefer-array-index-of": "warn",
-    "unicorn/prefer-date-now": "warn",
-    "unicorn/prefer-node-protocol": "warn",
+    "unicorn/no-useless-switch-case": "error",
+    "unicorn/prefer-array-flat-map": "error",
+    "unicorn/prefer-array-index-of": "error",
+    "unicorn/prefer-date-now": "error",
+    "unicorn/prefer-node-protocol": "error",
     "archestra/icon-button-aria-label": "error",
     "archestra/no-conditional-bare-jsx-text": "error",
-    "archestra/no-design-arena-import": "error"
+    "archestra/no-design-arena-import": "error",
+    "archestra/use-aria-props-for-role": "error",
+    "archestra/use-semantic-elements": "error"
   },
   "overrides": [
     {
@@ -356,6 +361,25 @@
       ],
       "rules": {
         "archestra/no-raw-button": "error"
+      }
+    },
+    {
+      "files": [
+        "**/*.test.ts",
+        "**/*.test.tsx"
+      ],
+      "rules": {
+        "typescript/no-invalid-void-type": "off"
+      }
+    },
+    {
+      "files": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "frontend/src/mocks/**"
+      ],
+      "rules": {
+        "typescript/no-non-null-assertion": "off"
       }
     },
     {

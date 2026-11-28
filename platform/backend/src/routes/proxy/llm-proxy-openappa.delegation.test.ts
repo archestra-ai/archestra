@@ -543,7 +543,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       });
       expect(unsigned.statusCode, unsigned.body).toBe(409);
       expect(h.providerRequests).toHaveLength(0);
-      for (const command of ["yell"]) {
+      for (const _command of ["yell"]) {
         const recovery = await send({
           id: "oc-return-root",
           reporting: true,
@@ -3535,7 +3535,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           "matches several subagents",
         );
         expect(h.providerRequests).toHaveLength(0);
-        for (const command of ["yell"]) {
+        for (const _command of ["yell"]) {
           const recovery = await send({
             thread: "return-root",
             reporting: true,

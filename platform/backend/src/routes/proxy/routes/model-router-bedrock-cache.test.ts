@@ -180,7 +180,7 @@ for (const stream of [false, true]) {
             sseEvents(response.body).find(
               (e) => e.type === "response.completed",
             )?.response as { usage: unknown }
-          ).usage;
+          )?.usage;
       expect(wire).toMatchObject({
         input_tokens: 12 + reads + writes,
         total_tokens: 15 + reads + writes,

@@ -144,9 +144,9 @@ export function PolicyProblemsPanel({
     setHeight(Math.min(460, Math.max(96, next)));
   };
 
-  const runs = suite.history.data ?? [];
+  const runs = suite.history.data;
   const summary = useMemo(
-    () => validationSuiteSummary(suite.files, runs),
+    () => validationSuiteSummary(suite.files, runs ?? []),
     [suite.files, runs],
   );
   const groups = useMemo(() => {
@@ -479,7 +479,7 @@ function ResizableOutput({ children }: { children: ReactNode }) {
       className="relative flex w-full shrink-0 md:w-(--output-width) md:border-l"
     >
       <div
-        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a draggable splitter, not a thematic break
+        // oxlint-disable-next-line archestra/use-semantic-elements -- a draggable splitter, not a thematic break
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize the output"

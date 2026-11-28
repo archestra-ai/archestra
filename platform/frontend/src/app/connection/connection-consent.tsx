@@ -29,13 +29,14 @@ export function ConnectionConsent() {
   // request: that is the authoritative read, so the flow renders at once.
   const seededFresh = useDocumentSeedFresh(organizationKeys.details());
   const settingsRead = organizationQuery.isFetchedAfterMount || seededFresh;
+  const { refetch: refetchOrganization } = organizationQuery;
   useEffect(() => {
     // A second browser tab can change these settings without updating this
     // tab's query cache. visibilitychange is the reliable notification when
     // returning here after that tab, including embedded browser contexts.
     const refreshConnectionSettings = () => {
       if (document.visibilityState !== "visible") return;
-      void organizationQuery.refetch();
+      void refetchOrganization();
     };
     document.addEventListener("visibilitychange", refreshConnectionSettings);
     return () =>
@@ -43,7 +44,7 @@ export function ConnectionConsent() {
         "visibilitychange",
         refreshConnectionSettings,
       );
-  }, [organizationQuery.refetch]);
+  }, [refetchOrganization]);
   // Wait for an authoritative read before mounting the flow. On later reads,
   // retain its inputs and selections but pause actions until revalidated;
   // treating a pending read as disabled would generate a partial setup.

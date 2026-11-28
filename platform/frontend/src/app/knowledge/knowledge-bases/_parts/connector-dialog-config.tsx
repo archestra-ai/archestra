@@ -1352,7 +1352,7 @@ const INLINE_CONFIG_FIELDS: Record<
       )}
     />
   ),
-  notion: () => <></>,
+  notion: () => null,
   sharepoint: ({ form, mode }) => (
     <>
       <FormField
@@ -1412,7 +1412,7 @@ const INLINE_CONFIG_FIELDS: Record<
       authModeDescription={autoSyncRequirement}
     />
   ),
-  dropbox: () => <></>,
+  dropbox: () => null,
   asana: ({ form, mode }) =>
     mode === "create" ? (
       <FormField
@@ -1521,7 +1521,7 @@ const INLINE_CONFIG_FIELDS: Record<
       />
     </>
   ),
-  outline: () => <></>,
+  outline: () => null,
   web_crawler: ({ form }) => (
     <FormField
       control={form.control}

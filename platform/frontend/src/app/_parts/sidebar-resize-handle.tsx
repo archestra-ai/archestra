@@ -116,7 +116,7 @@ export function SidebarResizeHandle({
   return (
     // A focusable separator is the ARIA pattern for a resize handle.
     <div
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- <hr> cannot take focus or be dragged
+      // oxlint-disable-next-line archestra/use-semantic-elements -- <hr> cannot take focus or be dragged
       role="separator"
       aria-orientation="vertical"
       aria-label="Resize sidebar"

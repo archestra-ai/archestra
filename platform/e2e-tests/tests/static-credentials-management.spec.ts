@@ -76,8 +76,7 @@ test.describe(
 
         // Create catalog item as Admin
         // Editor and Member cannot add items to MCP Registry
-        let newCatalogItem: { id: string; name: string } | undefined;
-        newCatalogItem = await addCustomSelfHostedCatalogItem({
+        const newCatalogItem = await addCustomSelfHostedCatalogItem({
           page: adminPage,
           cookieHeaders,
           catalogItemName,

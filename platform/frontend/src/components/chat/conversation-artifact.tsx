@@ -232,7 +232,7 @@ export function ConversationArtifactPanel({
         <div
           className="absolute left-0 top-0 bottom-0 w-1 hover:w-2 cursor-col-resize bg-transparent hover:bg-primary/10 transition-all"
           onMouseDown={handleMouseDown}
-          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- This is a draggable resize handle, not a semantic separator
+          // oxlint-disable-next-line archestra/use-semantic-elements -- This is a draggable resize handle, not a semantic separator
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize artifact panel"

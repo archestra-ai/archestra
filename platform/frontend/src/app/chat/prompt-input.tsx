@@ -344,6 +344,7 @@ const PromptInputContent = ({
   const internalTextareaRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = externalTextareaRef ?? internalTextareaRef;
   const controller = usePromptInputController();
+  const setTextInput = controller.textInput.setInput;
   const storageByteLimit = useChatAttachmentStorageByteLimit();
   const turnAttachmentBudget = useTurnAttachmentBudget();
   const [subscriptionConnectRequest, setSubscriptionConnectRequest] =
@@ -538,9 +539,9 @@ const PromptInputContent = ({
         ? typedBeforeHydration.current.text
         : getRestorableDraft(localStorage, storageKey);
     if (savedDraft) {
-      controller.textInput.setInput(savedDraft);
+      setTextInput(savedDraft);
     } else {
-      controller.textInput.setInput("");
+      setTextInput("");
     }
 
     // Set restored bit after a tick to ensure state update propagates
@@ -548,7 +549,7 @@ const PromptInputContent = ({
       isRestored.current = true;
     }, 0);
     return () => clearTimeout(timeout);
-  }, [storageKey, controller.textInput.setInput, textareaRef]);
+  }, [storageKey, setTextInput, textareaRef]);
 
   // Save draft on change
   useEffect(() => {
@@ -568,15 +569,10 @@ const PromptInputContent = ({
   // deleting the text afterwards behaves exactly like typed input.
   useEffect(() => {
     if (prefillText == null) return;
-    controller.textInput.setInput(prefillText);
+    setTextInput(prefillText);
     onPrefillApplied?.();
     requestAnimationFrame(() => textareaRef.current?.focus());
-  }, [
-    prefillText,
-    onPrefillApplied,
-    controller.textInput.setInput,
-    textareaRef,
-  ]);
+  }, [prefillText, onPrefillApplied, setTextInput, textareaRef]);
 
   // Handle speech transcription by updating controller state
   const handleTranscriptionChange = useCallback(
@@ -1281,7 +1277,10 @@ const PromptInputContent = ({
               </span>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span tabIndex={interruptBlockedReason ? 0 : undefined}>
+                  <span
+                    // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a tab stop only while the button inside is disabled, so its reason stays reachable
+                    tabIndex={interruptBlockedReason ? 0 : undefined}
+                  >
                     <Button
                       size="xs"
                       variant="outline"

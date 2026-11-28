@@ -145,6 +145,7 @@ console.warn = (...args: unknown[]) => {
   originalConsoleWarn(...args);
 };
 
+// oxlint-disable-next-line no-console -- replaces console.log to filter known test noise
 console.log = (...args: unknown[]) => {
   const message = args.map(String).join(" ");
 

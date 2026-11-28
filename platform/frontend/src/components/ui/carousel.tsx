@@ -139,7 +139,7 @@ function Carousel({
         onKeyDownCapture={handleKeyDown}
         onClick={handleClick}
         className={cn("relative outline-none", className)}
-        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- codegen - ai elements; onClick focuses carousel for keyboard nav, onKeyDownCapture already handles keys
+        // oxlint-disable-next-line archestra/use-semantic-elements -- codegen - ai elements; onClick focuses carousel for keyboard nav, onKeyDownCapture already handles keys
         role="region"
         aria-roledescription="carousel"
         data-slot="carousel"
@@ -186,7 +186,7 @@ function CarouselItem({ className, ...props }: React.ComponentProps<"div">) {
 
   return (
     <div
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- codegen - ai elements
+      // oxlint-disable-next-line archestra/use-semantic-elements -- codegen - ai elements
       role="group"
       aria-roledescription="slide"
       data-slot="carousel-item"

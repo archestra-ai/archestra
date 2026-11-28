@@ -799,31 +799,29 @@ export function McpServerCard({
   );
 
   const remoteCardContent = (
-    <>
-      <div className="flex flex-nowrap gap-2 [&>*]:min-w-0">
-        {primaryIssueAction}
-        {chatButton}
-        {!isInstalling && isCurrentUserAuthenticated && needsReinstall && (
-          <PermissionButton
-            permissions={{ mcpServerInstallation: ["create"] }}
-            onClick={triggerReinstall}
-            disabled={showApprovalPanel}
-            size="sm"
-            variant="outline"
-            className="flex-1 text-destructive border-destructive/30 hover:bg-destructive/10"
-          >
-            <RefreshCw className="h-4 w-4" />
-            Reinstall
-          </PermissionButton>
-        )}
-        {!isInstalling && (
-          <>
-            {uninstallButton}
-            {!hasPersonalConnection && remoteInstallButton}
-          </>
-        )}
-      </div>
-    </>
+    <div className="flex flex-nowrap gap-2 [&>*]:min-w-0">
+      {primaryIssueAction}
+      {chatButton}
+      {!isInstalling && isCurrentUserAuthenticated && needsReinstall && (
+        <PermissionButton
+          permissions={{ mcpServerInstallation: ["create"] }}
+          onClick={triggerReinstall}
+          disabled={showApprovalPanel}
+          size="sm"
+          variant="outline"
+          className="flex-1 text-destructive border-destructive/30 hover:bg-destructive/10"
+        >
+          <RefreshCw className="h-4 w-4" />
+          Reinstall
+        </PermissionButton>
+      )}
+      {!isInstalling && (
+        <>
+          {uninstallButton}
+          {!hasPersonalConnection && remoteInstallButton}
+        </>
+      )}
+    </div>
   );
 
   // `showApprovalPanel` is declared above (before the card-content variants).
@@ -887,45 +885,41 @@ export function McpServerCard({
   );
 
   const localCardContent = (
-    <>
-      <div className="flex flex-nowrap gap-2 [&>*]:min-w-0">
-        {primaryIssueAction}
-        {chatButton}
-        {!isInstalling && showCombinedReinstall && (
-          <PermissionButton
-            permissions={
-              showAdminCatalogReinstall
-                ? { mcpRegistry: ["update"] }
-                : { mcpServerInstallation: ["create"] }
-            }
-            permissionScope={showAdminCatalogReinstall ? item.id : undefined}
-            onClick={triggerCombinedReinstall}
-            disabled={reinstallCatalogMutation.isPending || showApprovalPanel}
-            size="sm"
-            variant="outline"
-            className="flex-1 text-destructive border-destructive/30 hover:bg-destructive/10"
-          >
-            <RefreshCw className="h-4 w-4" />
-            Reinstall
-          </PermissionButton>
-        )}
-        {!isInstalling && (
-          <>
-            {uninstallButton}
-            {!hasPersonalConnection && localInstallButton}
-          </>
-        )}
-      </div>
-    </>
+    <div className="flex flex-nowrap gap-2 [&>*]:min-w-0">
+      {primaryIssueAction}
+      {chatButton}
+      {!isInstalling && showCombinedReinstall && (
+        <PermissionButton
+          permissions={
+            showAdminCatalogReinstall
+              ? { mcpRegistry: ["update"] }
+              : { mcpServerInstallation: ["create"] }
+          }
+          permissionScope={showAdminCatalogReinstall ? item.id : undefined}
+          onClick={triggerCombinedReinstall}
+          disabled={reinstallCatalogMutation.isPending || showApprovalPanel}
+          size="sm"
+          variant="outline"
+          className="flex-1 text-destructive border-destructive/30 hover:bg-destructive/10"
+        >
+          <RefreshCw className="h-4 w-4" />
+          Reinstall
+        </PermissionButton>
+      )}
+      {!isInstalling && (
+        <>
+          {uninstallButton}
+          {!hasPersonalConnection && localInstallButton}
+        </>
+      )}
+    </div>
   );
 
   const builtinCardContent = (
-    <>
-      <div className="flex flex-nowrap gap-2 [&>*]:min-w-0">
-        {primaryIssueAction}
-        {chatButton}
-      </div>
-    </>
+    <div className="flex flex-nowrap gap-2 [&>*]:min-w-0">
+      {primaryIssueAction}
+      {chatButton}
+    </div>
   );
 
   // A desktop MCP server runs on the computer of the user who adds it: only

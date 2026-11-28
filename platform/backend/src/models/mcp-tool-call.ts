@@ -28,10 +28,7 @@ import {
 } from "@/content-encryption/audit-rows";
 import type { EncryptedChatAuditContext } from "@/content-encryption/encrypted-chat";
 // oxlint-disable-next-line no-restricted-imports -- dual-licensed; no-ops when the feature is off
-import {
-  isContentDecryptionAvailable,
-  isContentEncryptionEnabled,
-} from "@/content-encryption/index.ee";
+import { isContentEncryptionEnabled } from "@/content-encryption/index.ee";
 import db, { schema } from "@/database";
 import {
   type CursorPaginatedResult,

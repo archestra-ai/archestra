@@ -25,10 +25,7 @@ import {
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import safeRegex from "safe-regex2";
 import { z } from "zod";
-import type {
-  TargetInstallCaller,
-  TokenAuthContext,
-} from "@/clients/mcp-client";
+import type { TokenAuthContext } from "@/clients/mcp-client";
 import {
   schemaDeclaresFileInput,
   withoutFileArguments,

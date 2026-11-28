@@ -206,7 +206,7 @@ describe("fetchGithubCopilotModels", () => {
       String(input).includes("copilot_internal"),
     );
     expect(
-      (exchangeCall?.[1]?.headers as Record<string, string>)[
+      (exchangeCall?.[1]?.headers as Record<string, string>)?.[
         "x-github-api-version"
       ],
     ).toBe("2025-04-01");

@@ -1,11 +1,6 @@
-import { randomBytes } from "node:crypto";
-import config from "@/config";
 // oxlint-disable-next-line no-restricted-imports -- dual-licensed; picks which first-success branch runs
-import {
-  _resetContentKeys,
-  isContentDecryptionAvailable,
-} from "@/content-encryption/index.ee";
-import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { _resetContentKeys } from "@/content-encryption/index.ee";
+import { beforeEach, describe, expect, test } from "@/test";
 import AgentModel from "./agent";
 import AppModel from "./app";
 import McpToolCallModel from "./mcp-tool-call";

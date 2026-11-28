@@ -11,7 +11,7 @@ function InputGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="input-group"
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- codegen - ai elements
+      // oxlint-disable-next-line archestra/use-semantic-elements -- codegen - ai elements
       role="group"
       className={cn(
         "group/input-group border-input dark:bg-input/30 relative flex w-full items-center rounded-md border transition-[color,box-shadow] outline-none",
@@ -65,7 +65,7 @@ function InputGroupAddon({
   return (
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- codegen - ai elements
     <div
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- codegen - ai elements
+      // oxlint-disable-next-line archestra/use-semantic-elements -- codegen - ai elements
       role="group"
       data-slot="input-group-addon"
       data-align={align}

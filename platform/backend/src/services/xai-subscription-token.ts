@@ -421,6 +421,7 @@ export class XaiSubscriptionTokenManager {
     credential: XaiSubscriptionCredential,
   ): XaiSubscriptionCredential {
     let current = credential;
+    // oxlint-disable-next-line oxc/no-accumulating-spread -- the loop merges two small objects, at most KNOWN_REFRESH_TOKEN_LIMIT times
     for (let hop = 0; hop < KNOWN_REFRESH_TOKEN_LIMIT; hop++) {
       const next = this.validationRotations.get(
         hashToken(current.refreshToken),

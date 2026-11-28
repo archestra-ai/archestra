@@ -168,7 +168,7 @@ export function SystemPromptEditor({
         {/* A resize grip between two regions is what `separator` names; <hr>
             is not focusable and carries no orientation. */}
         <div
-          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- see above
+          // oxlint-disable-next-line archestra/use-semantic-elements -- see above
           role="separator"
           aria-orientation="horizontal"
           aria-label={`Resize ${title.toLowerCase()}`}

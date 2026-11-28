@@ -86,7 +86,7 @@ export function HeadersReadOnlyTable<TFieldValues extends FieldValues>({
         return (
           <div
             key={field.id}
-            // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- row contains nested delete <button>, so wrapping in <button> is invalid HTML
+            // oxlint-disable-next-line archestra/use-semantic-elements -- row contains nested delete <button>, so wrapping in <button> is invalid HTML
             role="button"
             tabIndex={0}
             onClick={() => onEdit(index)}

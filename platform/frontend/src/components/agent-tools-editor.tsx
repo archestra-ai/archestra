@@ -1141,7 +1141,10 @@ function McpServerPill({
     assignmentScope,
     assignmentTeamIds,
   });
-  const mcpServers = credentials?.[catalogItem.id] ?? [];
+  const mcpServers = useMemo(
+    () => credentials?.[catalogItem.id] ?? [],
+    [credentials, catalogItem.id],
+  );
   const prefersEnterpriseManaged = catalogItem.enterpriseManaged;
 
   // Static assignments show their pinned connection; everything else —

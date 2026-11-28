@@ -673,8 +673,8 @@ describe("asking through the client's own question tool", () => {
       expect(result.messages.slice(0, -1)).toEqual(
         result.beforeMessages.slice(0, -1),
       );
-      expect((result.messages.at(-1)?.content as unknown[])[0]).toEqual(
-        (result.beforeMessages.at(-1)?.content as unknown[])[0],
+      expect((result.messages.at(-1)?.content as unknown[])?.[0]).toEqual(
+        (result.beforeMessages.at(-1)?.content as unknown[])?.[0],
       );
     });
 
@@ -1137,7 +1137,7 @@ describe("asking through the client's own question tool", () => {
       });
       const guidance = (
         source.messages.at(-1)?.content as { type: string; text?: string }[]
-      ).find((block) => block.type === "text")?.text;
+      )?.find((block) => block.type === "text")?.text;
       expect(guidance).toBeDefined();
       const result = await guided({
         organizationId: id,
@@ -1146,7 +1146,7 @@ describe("asking through the client's own question tool", () => {
         stringContent: guidance,
       });
       expect(
-        (result.messages.at(-1)?.content as { text?: string }[]).filter(
+        (result.messages.at(-1)?.content as { text?: string }[])?.filter(
           (block) => block.text === guidance,
         ),
       ).toHaveLength(1);
@@ -1181,7 +1181,7 @@ describe("asking through the client's own question tool", () => {
         expect(result.messages.slice(0, preserved.length)).toEqual(preserved);
         if (shape === "stringContent")
           expect(
-            (result.messages.at(-1)?.content as { text: string }[])[0].text,
+            (result.messages.at(-1)?.content as { text: string }[])?.[0].text,
           ).toBe("latest user");
       });
     }

@@ -101,9 +101,7 @@ describe("Plugin bulk mutations", () => {
     await restoring;
 
     expect(sdk.restorePlugin).toHaveBeenCalledTimes(2);
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- assigned inside act above
     expect(outcome!.succeeded).toEqual([{ id: "p1", name: "Tools" }]);
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- assigned inside act above
     expect(outcome!.failed).toHaveLength(1);
   });
 

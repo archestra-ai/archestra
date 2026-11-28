@@ -189,7 +189,7 @@ export function AgentIconPicker({
           )}
           {value && !disabled && (
             <div
-              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- can't use <button> here as it's nested inside PopoverTrigger's <button>
+              // oxlint-disable-next-line archestra/use-semantic-elements -- can't use <button> here as it's nested inside PopoverTrigger's <button>
               role="button"
               tabIndex={0}
               onClick={handleRemove}

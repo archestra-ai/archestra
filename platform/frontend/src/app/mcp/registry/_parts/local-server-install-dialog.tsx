@@ -53,40 +53,38 @@ const markdownComponents: Components = {
       {...props}
     />
   ),
-  a: (props) => (
+  a: ({ children, ...props }) => (
     <a
       className="text-primary hover:underline"
       target="_blank"
       rel="noopener noreferrer"
       {...props}
-    />
+    >
+      {children}
+    </a>
   ),
   ul: (props) => <ul className="my-2 list-disc space-y-1 pl-5" {...props} />,
   ol: (props) => <ol className="my-2 list-decimal space-y-1 pl-5" {...props} />,
   li: (props) => <li className="text-muted-foreground" {...props} />,
-  h1: (props) => (
-    <h1
-      className="mt-3 mb-1 font-semibold text-foreground text-sm"
-      {...props}
-    />
+  h1: ({ children, ...props }) => (
+    <h1 className="mt-3 mb-1 font-semibold text-foreground text-sm" {...props}>
+      {children}
+    </h1>
   ),
-  h2: (props) => (
-    <h2
-      className="mt-3 mb-1 font-semibold text-foreground text-sm"
-      {...props}
-    />
+  h2: ({ children, ...props }) => (
+    <h2 className="mt-3 mb-1 font-semibold text-foreground text-sm" {...props}>
+      {children}
+    </h2>
   ),
-  h3: (props) => (
-    <h3
-      className="mt-3 mb-1 font-semibold text-foreground text-sm"
-      {...props}
-    />
+  h3: ({ children, ...props }) => (
+    <h3 className="mt-3 mb-1 font-semibold text-foreground text-sm" {...props}>
+      {children}
+    </h3>
   ),
-  h4: (props) => (
-    <h4
-      className="mt-3 mb-1 font-semibold text-foreground text-sm"
-      {...props}
-    />
+  h4: ({ children, ...props }) => (
+    <h4 className="mt-3 mb-1 font-semibold text-foreground text-sm" {...props}>
+      {children}
+    </h4>
   ),
 };
 

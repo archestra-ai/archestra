@@ -325,7 +325,7 @@ function BuiltInRolesDialogBody({
                 return (
                   <div
                     key={section.id}
-                    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- option groups inside the listbox above.
+                    // oxlint-disable-next-line archestra/use-semantic-elements -- option groups inside the listbox above.
                     role="group"
                     aria-labelledby={headingId}
                   >

@@ -213,8 +213,14 @@ export function ChatSetupMenu(ctx: ChatSetupMenuProps) {
   // ---- gates
   const showProvider = ctx.canShowProviderSettings;
   const currentPool = data.activePool;
-  const pools = showProvider ? data.pools : [];
-  const autoRouters = showProvider ? data.autoRouters : [];
+  const pools = useMemo(
+    () => (showProvider ? data.pools : []),
+    [showProvider, data.pools],
+  );
+  const autoRouters = useMemo(
+    () => (showProvider ? data.autoRouters : []),
+    [showProvider, data.autoRouters],
+  );
   const onAuto = data.autoSelected;
   const showModels =
     showProvider && !ctx.subscriptionConnectRequired && !currentPool && !onAuto;
@@ -1345,6 +1351,7 @@ function ReasoningChip({
   };
 
   return (
+    // oxlint-disable-next-line jsx-a11y/interactive-supports-focus -- the radio inside takes focus; the group itself is not a tab stop
     <div
       ref={groupRef}
       role="radiogroup"
@@ -1357,6 +1364,7 @@ function ReasoningChip({
         aria-checked="true"
         tabIndex={0}
         aria-label={`Reasoning: ${current.label}`}
+        // oxlint-disable-next-line jsx-a11y/role-supports-aria-props -- aria-description is a global attribute (ARIA 1.3)
         aria-description="Click or use the left and right arrow keys to change"
         title={`Reasoning: ${current.label} — ${current.hint}. Click to change (shift-click goes back).`}
         onClick={(e) => (e.shiftKey ? go(index - 1, -1) : go(index + 1, 1))}

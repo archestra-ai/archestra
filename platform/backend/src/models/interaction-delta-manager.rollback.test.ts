@@ -177,7 +177,7 @@ describe("InteractionDeltaManager", () => {
       const full3 = await InteractionModel.findById(r3.id);
       expect(reconstructedMessages(full3?.request)).toEqual(msgs3);
       // Non-message envelope (system) is preserved.
-      expect((full3?.request as { system?: string }).system).toBe(
+      expect((full3?.request as { system?: string })?.system).toBe(
         "You are a helpful assistant.",
       );
     },

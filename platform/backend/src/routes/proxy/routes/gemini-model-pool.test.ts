@@ -2989,7 +2989,7 @@ for (const inbound of ["gemini", "openai", "anthropic"] as const) {
               });
               const loggedUsage = (
                 answered?.response as Gemini.Types.GenerateContentResponse
-              ).usageMetadata;
+              )?.usageMetadata;
               expect(loggedUsage).toMatchObject({
                 promptTokenCount: wireUsage?.promptTokenCount,
                 candidatesTokenCount: wireUsage?.candidatesTokenCount,

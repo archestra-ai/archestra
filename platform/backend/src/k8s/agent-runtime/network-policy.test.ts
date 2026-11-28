@@ -83,7 +83,7 @@ describe("buildAgentRuntimeEnvironmentEgressPolicies", () => {
       },
       capabilities: CAPABILITIES,
     });
-    const egress = (policy?.object as k8s.V1NetworkPolicy).spec?.egress ?? [];
+    const egress = (policy?.object as k8s.V1NetworkPolicy)?.spec?.egress ?? [];
     expect(egress).toContainEqual({
       to: [{ ipBlock: { cidr: "10.20.0.0/16" } }],
     });
@@ -212,7 +212,7 @@ describe("buildAgentRuntimeEnvironmentEgressPolicies", () => {
 
     expect(policies.map((policy) => policy.kind)).toEqual(["NetworkPolicy"]);
     expect(
-      (policies[0]?.object as k8s.V1NetworkPolicy).metadata?.annotations?.[
+      (policies[0]?.object as k8s.V1NetworkPolicy)?.metadata?.annotations?.[
         "archestra.io/network-policy-domain-enforcement"
       ],
     ).toBe("requires-fqdn-policy-provider");

@@ -418,9 +418,6 @@ export class GithubConnector extends BaseConnector {
       "Starting repository file sync",
     );
 
-    let treeSha: string;
-    let branch: string;
-
     const branchCandidates = repo.defaultBranch
       ? [repo.defaultBranch]
       : FALLBACK_BRANCHES;
@@ -450,8 +447,8 @@ export class GithubConnector extends BaseConnector {
       return;
     }
 
-    branch = resolved.branch;
-    treeSha = resolved.sha;
+    const branch = resolved.branch;
+    const treeSha = resolved.sha;
 
     this.log.debug(
       { repo: repoFullName, branch, treeSha },

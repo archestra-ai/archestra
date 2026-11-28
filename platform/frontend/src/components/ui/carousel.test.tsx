@@ -67,9 +67,7 @@ describe("Carousel keyboard navigation", () => {
         </CarouselContent>
       </Carousel>,
     );
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- api is set synchronously by embla
     const scrollNextSpy = vi.spyOn(api!, "scrollNext");
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- api is set synchronously by embla
     const scrollPrevSpy = vi.spyOn(api!, "scrollPrev");
     return { ...result, scrollNextSpy, scrollPrevSpy };
   }

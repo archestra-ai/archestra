@@ -622,7 +622,7 @@ spec:
     makeOrganization,
     makeUser,
   }) => {
-    const { context, organizationId, userId } = await makeContext("editor", {
+    const { context, organizationId } = await makeContext("editor", {
       makeAgent,
       makeMember,
       makeOrganization,
@@ -697,7 +697,7 @@ spec:
         makeInternalMcpCatalog,
       },
     ) => {
-      const { context, organizationId, userId } = await makeContext("editor", {
+      const { context, organizationId } = await makeContext("editor", {
         makeAgent,
         makeMember,
         makeOrganization,

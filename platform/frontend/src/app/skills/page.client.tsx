@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { RowClickShield } from "@/components/agent-pages/row-click-shield";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
@@ -511,9 +511,11 @@ function SkillsList() {
   const { data: userTeams } = useMyTeams({ enabled: !!canReadTeams });
   const userTeamIdSet = new Set((userTeams ?? []).map((team) => team.id));
 
-  const standaloneSkills = usesPaginatedSkills
-    ? (skills?.data ?? [])
-    : activeSkills;
+  const paginatedSkills = skills?.data;
+  const standaloneSkills = useMemo(
+    () => (usesPaginatedSkills ? (paginatedSkills ?? []) : activeSkills),
+    [usesPaginatedSkills, paginatedSkills, activeSkills],
+  );
   const items: ListedSkill[] = [
     ...(showStandaloneSkills
       ? standaloneSkills.map((skill) => ({

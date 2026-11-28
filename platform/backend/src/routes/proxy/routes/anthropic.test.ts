@@ -1598,7 +1598,7 @@ describe("Anthropic delta encoding (claude_metadata sessions)", () => {
     expect(child?.threadId).toBe(head?.threadId);
 
     // The read path reconstructs the full request that was originally sent.
-    expect((child?.request as { messages: unknown[] }).messages).toEqual(
+    expect((child?.request as { messages: unknown[] })?.messages).toEqual(
       secondMessages,
     );
   });

@@ -212,7 +212,7 @@ describe.each([false, true])(
             interactions.at(-1)?.request as {
               input_files?: { images?: Array<{ data?: string }> };
             }
-          ).input_files?.images?.[0]?.data,
+          )?.input_files?.images?.[0]?.data,
         ).toBe(image.toString("base64"));
       } finally {
         await app.close();

@@ -1661,7 +1661,7 @@ describe("execute custom-tool normalization", () => {
     });
 
     await openaiAdapterFactory.execute(client, request);
-    expect((captured.params?.tools as unknown[])[0]).toEqual(nested);
+    expect((captured.params?.tools as unknown[])?.[0]).toEqual(nested);
   });
 });
 

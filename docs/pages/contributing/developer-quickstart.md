@@ -27,7 +27,7 @@ cd archestra/platform
 tilt up
 ```
 
-Tilt creates `.env` from `.env.example` if it is missing. Then it installs dependencies and the git pre-commit hook, builds the Rust addons, deploys PostgreSQL, runs migrations, and starts Archestra on port 3000. The backend serves the web app there, with the frontend's Vite dev server behind it for hot reload. The first start takes several minutes. Press the space bar to follow each resource in the Tilt UI at <http://localhost:10350>.
+Tilt creates `.env` from `.env.example` if it is missing. Then it installs dependencies and the git pre-commit hook, builds the Rust addons, deploys PostgreSQL, runs migrations, and starts Archestra on port 3000. The first start takes several minutes. Press the space bar to follow each resource in the Tilt UI at <http://localhost:10350>.
 
 When `pnpm-dev-backend` and `pnpm-dev-frontend` are green, open <http://localhost:3000> and sign in as `admin@example.com` with the password `password`.
 

@@ -38,6 +38,7 @@
     "./permission.types": "./permission.types.ts",
     "./route-table": "./route-table.ts",
     "./document-boot": "./document-boot.ts",
+    "./document-seed": "./document-seed.ts",
     "./roles": "./roles.ts",
     "./sso-template-helpers": "./sso-template-helpers.ts",
     "./subscription-credentials": "./subscription-credentials.ts",

@@ -70,6 +70,10 @@ export default defineConfig({
         __dirname,
         "../shared/route-table.ts",
       ),
+      "@archestra/shared/document-seed": path.resolve(
+        __dirname,
+        "../shared/document-seed.ts",
+      ),
       "@archestra/shared/document-boot": path.resolve(
         __dirname,
         "../shared/document-boot.ts",

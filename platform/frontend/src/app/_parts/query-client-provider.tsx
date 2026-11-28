@@ -16,6 +16,7 @@ import {
   useSession,
 } from "@/lib/auth/auth.query";
 import { signedOutRefusal } from "@/lib/auth/signed-out-refusal";
+import { applyDocumentSeeds } from "@/lib/document-seed";
 import {
   clearPersistedQueryCache,
   DEFAULT_STALE_TIME,
@@ -23,6 +24,7 @@ import {
   startPersistingQueryCache,
   syncPersistedQueryCacheScope,
 } from "@/lib/query-persistence";
+import { markShellSeeded } from "@/lib/shell-deferral";
 
 export const ArchestraQueryClientProvider = ({
   children,
@@ -50,6 +52,10 @@ export const ArchestraQueryClientProvider = ({
     });
     if (shellSeed) {
       seedShellQueries(client, shellSeed);
+      applyDocumentSeeds(client, shellSeed.seeds);
+      // The page's first data is in the cache: the shell need not wait for
+      // a first wave of requests before it starts its deferred ones.
+      if (shellSeed.seeds.length > 0) markShellSeeded(client);
     }
     return client;
   });

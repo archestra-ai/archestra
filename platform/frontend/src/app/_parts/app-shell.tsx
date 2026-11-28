@@ -1,4 +1,6 @@
-"use client";
+import { conversationIdOfPath } from "@archestra/shared/document-seed";
+
+("use client");
 
 import {
   type CSSProperties,
@@ -31,7 +33,6 @@ import { Version } from "@/components/version";
 import { afterNextPaint, appInteractive } from "@/lib/app-interactive";
 import { MAIN_CONTENT_ID } from "@/lib/app-shell-region";
 import { useSession } from "@/lib/auth/auth.query";
-import { conversationIdOfPath } from "@/lib/chat/conversation-path";
 import {
   ConnectivityProvider,
   useConnectivity,

@@ -1,3 +1,4 @@
+import type { DocumentSeedEntry } from "./document-seed";
 import type { GetBootstrapResponses } from "./hey-api/clients/api/types.gen";
 
 /**
@@ -41,6 +42,11 @@ export interface DocumentPublicEnv {
 export interface DocumentShellSeed {
   session: { user: unknown; session: Record<string, unknown> };
   bootstrap: GetBootstrapResponses["200"];
+  /**
+   * What else the page's first screen shows (see `document-seed.ts`). A read
+   * that failed, was refused or ran late is absent, and the app makes it.
+   */
+  seeds: DocumentSeedEntry[];
 }
 
 export interface DocumentBoot {

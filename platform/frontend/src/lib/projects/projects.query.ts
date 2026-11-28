@@ -4,6 +4,7 @@ import {
   MAX_PROJECT_UPLOAD_BYTES,
   MAX_PROJECT_UPLOAD_MB,
 } from "@archestra/shared";
+import { SIDEBAR_PINNED_PROJECTS_QUERY as SEEDED_PINNED_PROJECTS_QUERY } from "@archestra/shared/document-seed";
 import {
   keepPreviousData,
   useMutation,
@@ -88,11 +89,8 @@ export function useProjects(
  * The sidebar's read of the pinned projects. The server seeds a full page
  * load of a shell-seeded route with it, under the same key.
  */
-export const SIDEBAR_PINNED_PROJECTS_QUERY = {
-  pinned: true,
-  limit: 100,
-  offset: 0,
-} as const satisfies ProjectListQuery;
+export const SIDEBAR_PINNED_PROJECTS_QUERY =
+  SEEDED_PINNED_PROJECTS_QUERY satisfies ProjectListQuery;
 
 /** The cache key of one page of the projects list. */
 export function projectListQueryKey({

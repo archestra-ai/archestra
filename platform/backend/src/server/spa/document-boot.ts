@@ -3,6 +3,12 @@ import type {
   DocumentBoot,
   DocumentShellSeed,
 } from "@archestra/shared/document-boot";
+import {
+  type DocumentSeedEntry,
+  type DocumentSeedRead,
+  documentSeedReads,
+  isSeedable,
+} from "@archestra/shared/document-seed";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import config from "@/config";
 import logger from "@/logging";
@@ -72,16 +78,21 @@ function requestHasSessionCookie(request: FastifyRequest): boolean {
 }
 
 /**
- * The session and bootstrap, read through the same two endpoints the browser
- * calls, with this request's cookies: whatever they refuse (an expired
- * session, an organization that requires two-factor enrollment) is refused
- * here the same way, and the document is then sent without a seed. Slow or
- * failed reads do the same; the app resolves both in the browser.
+ * The session, the bootstrap and the page's own reads (see
+ * `documentSeedReads`), each through the endpoint the browser calls, with
+ * this request's cookies: whatever an endpoint refuses (an expired session,
+ * an organization that requires two-factor enrollment, a read this member
+ * may not make) is refused here the same way.
+ *
+ * Without a session and bootstrap in time the document is sent without a
+ * seed, and the app resolves everything in the browser. A page read that
+ * fails or runs late is left out alone.
  */
 async function readShellSeed(
   fastify: FastifyInstance,
   request: FastifyRequest,
 ): Promise<DocumentShellSeed | null> {
+  /** The answer of a read that succeeded; `REFUSED` for any other. */
   const read = async (url: string): Promise<unknown> => {
     const response = await fastify.inject({
       method: "GET",
@@ -91,20 +102,48 @@ async function readShellSeed(
         host: request.headers.host,
       },
     });
-    return response.statusCode === 200 ? response.json() : null;
+    return response.statusCode === 200 ? response.json() : REFUSED;
   };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const [session, bootstrap] = await Promise.race([
-      Promise.all([read("/api/auth/get-session"), read("/api/bootstrap")]),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error("document seed timed out")),
-          SEED_TIMEOUT_MS,
-        );
+  const page = pageOf(request);
+  const seeds: DocumentSeedEntry[] = [];
+  const readSeeds = (reads: DocumentSeedRead[]) =>
+    Promise.all(
+      reads.map(async ({ id, url }) => {
+        const entry = { id, data: await read(url) };
+        if (entry.data !== REFUSED && isSeedable(entry)) seeds.push(entry);
       }),
+    );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<"late">((resolve) => {
+    timer = setTimeout(() => resolve("late"), SEED_TIMEOUT_MS);
+  });
+  try {
+    const sessionRead = read("/api/auth/get-session");
+    const bootstrapRead = read("/api/bootstrap");
+    // The reads every page gets start with the bootstrap; those a feature
+    // turns on start once the bootstrap says which features are on.
+    const always = documentSeedReads({ ...page, features: {} });
+    const seedReads = Promise.all([
+      readSeeds(always),
+      bootstrapRead.then((bootstrap) =>
+        readSeeds(
+          documentSeedReads({
+            ...page,
+            features: isBootstrap(bootstrap)
+              ? (bootstrap.config?.features ?? {})
+              : {},
+          }).filter((read) => !always.some(({ id }) => id === read.id)),
+        ),
+      ),
     ]);
-    if (!isSession(session) || !bootstrap) return null;
+    const core = await Promise.race([
+      Promise.all([sessionRead, bootstrapRead]),
+      deadline,
+    ]);
+    if (core === "late") throw new Error("document seed timed out");
+    const [session, bootstrap] = core;
+    if (!isSession(session) || !isBootstrap(bootstrap)) return null;
+    await Promise.race([seedReads, deadline]);
     return {
       session: {
         user: session.user,
@@ -114,7 +153,9 @@ async function readShellSeed(
           ),
         ),
       },
-      bootstrap: bootstrap as DocumentShellSeed["bootstrap"],
+      bootstrap,
+      // A copy: a read that answers after the deadline no longer changes it.
+      seeds: [...seeds],
     };
   } catch (error) {
     logger.warn({ err: error }, "Document sent without its session seed");
@@ -122,6 +163,27 @@ async function readShellSeed(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** What a read that did not succeed resolves to; an answer may be `null`. */
+const REFUSED = Symbol("refused");
+
+function isBootstrap(value: unknown): value is DocumentShellSeed["bootstrap"] {
+  return typeof value === "object" && value !== null;
+}
+
+/** The page a document request is for: its path and query string. */
+function pageOf(request: FastifyRequest): {
+  pathname: string;
+  search: string | null;
+} {
+  const queryStart = request.url.indexOf("?");
+  return queryStart === -1
+    ? { pathname: request.url, search: null }
+    : {
+        pathname: request.url.slice(0, queryStart),
+        search: request.url.slice(queryStart + 1),
+      };
 }
 
 function isSession(

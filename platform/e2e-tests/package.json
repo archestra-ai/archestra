@@ -27,7 +27,7 @@
     "@playwright/test": "^1.58.2",
     "@types/node": "^25.5.0",
     "knip": "^6.43.0",
-    "typescript": "catalog:",
-    "typescript-7": "catalog:"
+    "tsrs": "catalog:",
+    "typescript": "catalog:"
   }
 }

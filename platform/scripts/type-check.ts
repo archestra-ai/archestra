@@ -1,5 +1,7 @@
 /**
- * `tsc --noEmit` with as many checkers as this machine's memory holds.
+ * `tsrs --noEmit` with as many checkers as this machine's memory holds. tsrs is
+ * the Rust port of the TypeScript 7 compiler; it runs in its fast mode
+ * (`--fast`) unless the caller sets that option.
  *
  * The TypeScript 7 compiler runs four checkers by default, and each holds its
  * own copy of the checked types: the backend needs 9.3 GB that way and 6.0 GB
@@ -80,6 +82,7 @@ if (
 ) {
   tscArgs.push("--incremental", "false");
 }
+if (!chosen("--fast")) tscArgs.push("--fast");
 const pkg = checkedPackage();
 // A whole program with a measured live size gets the room the heavy lane gives
 // it (never less than its live data): what fits beside the dev stack's
@@ -100,7 +103,7 @@ const memoryBefore = readCgroupMemory();
 // (scripts/heavy-lane.ts), and one too big to fit beside the dev stack's
 // servers has them paused while it runs.
 const result = runHeavy({
-  command: "tsc",
+  command: "tsrs",
   args: tscArgs,
   env,
   label: `type-check (${pkg})`,
@@ -120,7 +123,7 @@ if (status === 128 + constants.signals.SIGKILL) {
   const checkers = checkerCount(tscArgs);
   const report = describeToolMemoryKill({
     tool: "type-check",
-    subject: "tsc",
+    subject: "tsrs",
     subjectKilled: true,
     before: memoryBefore,
     after: readCgroupMemory(),

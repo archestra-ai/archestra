@@ -5,7 +5,7 @@
  * small Agent Runtime pod; one project at a time does.
  *
  * `scripts/type-check.ts` hands such a package here. Each project builds in a
- * process of its own (`tsc -b <project>`), references first, so the memory
+ * process of its own (`tsrs -b <project>`), references first, so the memory
  * of one is gone before the next starts and a compiler killed for memory
  * names its project. A source project writes its declarations, and the
  * projects above it read them instead of its sources. Its build state stays
@@ -124,7 +124,7 @@ export function buildProjects(
 }
 
 /**
- * The type check of a solution: every project with `tsc -b`, one at a time,
+ * The type check of a solution: every project with `tsrs -b`, one at a time,
  * sized like the single-program check. Returns the exit status.
  */
 export function typeCheckSolution(params: {
@@ -157,6 +157,7 @@ export function typeCheckSolution(params: {
   }
   // Independent projects built at once would hold their memory side by side.
   if (!hasOption(args, "--builders")) buildArgs.push("--builders", "1");
+  if (!hasOption(args, "--fast")) buildArgs.push("--fast");
   // Where the single program gets a Go memory limit, each project's compiler
   // gets one sized for a project: it collects garbage before it grows past
   // what one project needs per checker, as the projects are sized to.
@@ -202,7 +203,7 @@ export function typeCheckSolution(params: {
     const projectName = name(project.config);
     const declared = TYPE_CHECK_PROJECT_PEAK_BYTES[packageName];
     const result = runHeavy({
-      command: "tsc",
+      command: "tsrs",
       args: ["-b", project.config, ...buildArgs],
       env,
       label: `type-check (${packageName}: ${projectName})`,

@@ -112,8 +112,8 @@ pnpm run prepare                        # Install the husky pre-commit hook. `ti
 pnpm lint                               # Check lint
 pnpm lint:fix                           # Lint and auto-fix
 pnpm type-check                         # Check TypeScript types. Run it (or `pnpm --dir <pkg> type-check`), not bare
-                                        # `tsc --noEmit`: it sizes the compiler to the memory it has. backend/tsconfig.json
-                                        # is a solution of projects (one per layer or test shard), so bare tsc there
+                                        # `tsrs --noEmit`: it sizes the compiler to the memory it has. backend/tsconfig.json
+                                        # is a solution of projects (one per layer or test shard), so bare tsrs there
                                         # checks nothing; type-check builds the projects one at a time, each in its own
                                         # compiler, and keeps their declarations in .tsbuild/ for the next run.
 pnpm test                               # Run tests

@@ -16,7 +16,7 @@ import {
 } from "../../../vitest.resources";
 
 // scripts/type-check.ts, run as `pnpm type-check` runs it, against a fake
-// tsc that records when each compiler starts and ends.
+// tsrs that records when each compiler starts and ends.
 const PLATFORM_DIR = path.resolve(__dirname, "../../..");
 const RUNNER = path.join(PLATFORM_DIR, "scripts/type-check.ts");
 const TSX = path.join(PLATFORM_DIR, "backend/node_modules/.bin/tsx");
@@ -55,6 +55,7 @@ describe("type-check runner", () => {
           "1",
           "--incremental",
           "false",
+          "--fast",
         ]);
         expect(lines[i + 1]).toBe(`end ${pid}`);
       }
@@ -79,8 +80,8 @@ describe("type-check runner", () => {
         .filter((line) => line.startsWith("start "))
         .map((line) => line.split(" ").slice(2).join(" "));
       expect(starts).toEqual([
-        "GOMEMLIMIT=3GiB --noEmit --Incremental true --checkers 1",
-        "GOMEMLIMIT=3GiB --noEmit --tsbuildinfofile build.tsbuildinfo --checkers 1",
+        "GOMEMLIMIT=3GiB --noEmit --Incremental true --checkers 1 --fast",
+        "GOMEMLIMIT=3GiB --noEmit --tsbuildinfofile build.tsbuildinfo --checkers 1 --fast",
       ]);
     },
     30_000,
@@ -102,16 +103,16 @@ describe("type-check runner", () => {
 
   // ===== Helpers =====
 
-  /** A fake tsc on PATH that logs each start and end, and the pod size of tier S. */
+  /** A fake tsrs on PATH that logs each start and end, and the pod size of tier S. */
   function fakeCompiler(): { log: string; env: NodeJS.ProcessEnv } {
     const scratch = mkdtempSync(path.join(tmpdir(), "type-check-runner-"));
     dir = scratch;
     const log = path.join(scratch, "log");
     writeFileSync(
-      path.join(scratch, "tsc"),
+      path.join(scratch, "tsrs"),
       `#!/bin/sh\necho "start $$ GOMEMLIMIT=$GOMEMLIMIT $*" >> "${log}"\nsleep 0.4\necho "end $$" >> "${log}"\n`,
     );
-    chmodSync(path.join(scratch, "tsc"), 0o755);
+    chmodSync(path.join(scratch, "tsrs"), 0o755);
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       PATH: `${scratch}:${process.env.PATH}`,
@@ -168,7 +169,7 @@ describe("type-check runner on a solution", () => {
     expect(starts(log)).toEqual(
       ["a.json", "b.json", "c.json"].map(
         (project) =>
-          `GOMEMLIMIT=1342177280 -b ${path.join(scratch, project)} --checkers 1 --builders 1`,
+          `GOMEMLIMIT=1342177280 -b ${path.join(scratch, project)} --checkers 1 --builders 1 --fast`,
       ),
     );
   }, 30_000);
@@ -212,7 +213,7 @@ describe("type-check runner on a solution", () => {
 
     expect(status).toBe(0);
     expect(starts(log)).toEqual([
-      `GOMEMLIMIT=2684354560 -b ${path.join(scratch, "a.json")} --checkers 2 --builders 1`,
+      `GOMEMLIMIT=2684354560 -b ${path.join(scratch, "a.json")} --checkers 2 --builders 1 --fast`,
     ]);
   }, 30_000);
 
@@ -260,7 +261,7 @@ describe("type-check runner on a solution", () => {
 
   // ===== Helpers =====
 
-  /** A fake tsc that logs its starts and fails for the project named in FAKE_TSC_FAIL. */
+  /** A fake tsrs that logs its starts and fails for the project named in FAKE_TSC_FAIL. */
   function fakeBuildCompiler(): {
     log: string;
     env: NodeJS.ProcessEnv;
@@ -271,10 +272,10 @@ describe("type-check runner on a solution", () => {
     const log = path.join(scratch, "log");
     writeFileSync(log, "");
     writeFileSync(
-      path.join(scratch, "tsc"),
+      path.join(scratch, "tsrs"),
       `#!/bin/sh\necho "start GOMEMLIMIT=$GOMEMLIMIT $*" >> "${log}"\ncase "$*" in *"/$FAKE_TSC_FAIL "*) exit 2;; esac\n`,
     );
-    chmodSync(path.join(scratch, "tsc"), 0o755);
+    chmodSync(path.join(scratch, "tsrs"), 0o755);
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       PATH: `${scratch}:${process.env.PATH}`,

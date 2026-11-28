@@ -479,7 +479,9 @@ describe("ConversationSearchPalette", () => {
       endedAt: "2020-01-01T00:00:00Z",
     });
     vi.mocked(archestraApiSdk.getMyAgentRuns).mockImplementation(
-      async ({ query } = {}) =>
+      async ({
+        query,
+      }: Parameters<typeof archestraApiSdk.getMyAgentRuns>[0] = {}) =>
         ({
           data: {
             data: query?.pinned

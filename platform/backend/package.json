@@ -224,9 +224,9 @@
     "knip": "^6.43.0",
     "msw": "^2.14.6",
     "tsdown": "^0.21.0",
+    "tsrs": "catalog:",
     "tsx": "^4.21.0",
     "typescript": "catalog:",
-    "typescript-7": "catalog:",
     "vitest": "^4.1.11"
   }
 }

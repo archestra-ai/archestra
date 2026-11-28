@@ -17,8 +17,6 @@ One server answers the web app, the API, and the gateways, all on port **3000**.
 3. Route every path of the host to Service port **3000**.
 4. [Connect a client](/docs/get-started/connect) through the public endpoint and test a streaming model request and an MCP tool call.
 
-Earlier releases served the API on port 9000, and ingress rules sent `/v1`, `/v2`, and `/openapi.json` there. Those rules keep working: the Service's port 9000 reaches the same server. Port 9000 is deprecated, so point new rules at 3000.
-
 Terraform model-pool writes check `/openapi.json` before sending changes. Verify `curl -i https://archestra.example.com/openapi.json` returns HTTP 200 and an OpenAPI JSON document. If this returns HTML or a 404, check that the host's rules reach Archestra.
 
 Gateway OAuth discovery uses the configured public URLs. An unconfigured host falls back to the request scheme, which can advertise HTTP behind a TLS-terminating proxy. [`ARCHESTRA_TRUST_PROXY`](/docs/admin/deployment/configuration#ARCHESTRA_TRUST_PROXY) does not change that rule.

@@ -12,12 +12,12 @@ import {
   Share2,
   TerminalSquare,
 } from "lucide-react";
-import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { useSettingsAreaAccess } from "@/app/_parts/use-settings-area-access";
 import { channelDisplayName } from "@/app/settings/messaging-channels/_parts/channel-details-dialog";
 import { ButtonWithTooltip } from "@/components/button-with-tooltip";
 import { ChannelIcon } from "@/components/channel-icon";
+import Link from "@/components/link";
 import { SettingsLink } from "@/components/settings-link";
 import { SlackBotEditDialog } from "@/components/slack-bot-edit-dialog";
 import { Button } from "@/components/ui/button";

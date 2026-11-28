@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
+import { ClientRedirect } from "@/components/client-redirect";
 
 export default function OpenAppaTestsRedirect() {
-  redirect("/openappa/validation");
+  return <ClientRedirect to="/openappa/validation" />;
 }

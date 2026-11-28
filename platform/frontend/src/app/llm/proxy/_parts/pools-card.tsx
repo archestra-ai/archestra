@@ -2,10 +2,10 @@
 
 import type { SupportedProvider } from "@archestra/shared";
 import { ChevronDown, Layers, Shuffle } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 import { ConfigureAutoRoutingDialog } from "@/app/llm/auto-routing/_parts/configure-dialog";
 import { PoolDialog } from "@/app/llm/model-pools/_parts/pool-dialog";
+import Link from "@/components/link";
 import {
   DropdownMenu,
   DropdownMenuContent,

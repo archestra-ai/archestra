@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockUseFeature } = vi.hoisted(() => ({ mockUseFeature: vi.fn() }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query", () => ({
   useFeature: mockUseFeature,
@@ -53,7 +53,6 @@ vi.mock("./_parts/delete-skill-dialog", () => ({
 }));
 vi.mock("@/lib/entity-labels.query");
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useHasPermissions,
   useMissingPermissions,
@@ -61,6 +60,7 @@ import {
   useSession,
 } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useIsGlobalAdmin } from "@/lib/organization.query";
 import {
   useBulkRestoreSkills,

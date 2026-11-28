@@ -4,12 +4,11 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/hooks/use-app-name");
 vi.mock("@/lib/config/config.query");
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useHasPermissions,
   useMissingPermissions,
@@ -18,6 +17,7 @@ import {
 } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useMcpServerIssues } from "@/lib/mcp/use-mcp-server-issues";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { McpCatalogItemPage } from "./page.client";
 
 // The overview is a small part of a page that pulls in install dialogs,

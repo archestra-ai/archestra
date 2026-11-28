@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
+import { BrowserRouter } from "react-router";
 import {
   afterAll,
   afterEach,
@@ -277,9 +278,11 @@ function renderExplorer() {
     defaultOptions: { queries: { retry: false } },
   });
   const content = () => (
-    <QueryClientProvider client={client}>
-      <CostExplorer />
-    </QueryClientProvider>
+    <BrowserRouter>
+      <QueryClientProvider client={client}>
+        <CostExplorer />
+      </QueryClientProvider>
+    </BrowserRouter>
   );
   const { rerender } = render(content());
   return { client, rerenderExplorer: () => rerender(content()) };

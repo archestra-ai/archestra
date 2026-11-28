@@ -31,7 +31,7 @@ vi.mock("@/lib/mcp/use-mcp-registry-rows-by-ids", async () => {
 vi.mock("@/lib/auth/use-can-manage-gateway", () => ({
   useCanManageGateway: vi.fn(),
 }));
-// next/image + app-logo plumbing is irrelevant to the grouping/link behavior
+// The image and app-logo plumbing is irrelevant to the grouping/link behavior
 vi.mock("@/components/mcp-catalog-icon", () => ({
   McpCatalogIcon: () => null,
 }));

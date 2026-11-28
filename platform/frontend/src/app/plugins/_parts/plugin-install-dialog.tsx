@@ -1,8 +1,8 @@
 "use client";
 
 import { RotateCcw } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "@/components/link";
 import { StandardDialog } from "@/components/standard-dialog";
 import { TerminalCard } from "@/components/terminal-surface";
 import { Button } from "@/components/ui/button";

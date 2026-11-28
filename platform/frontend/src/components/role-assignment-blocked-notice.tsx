@@ -6,8 +6,8 @@ import type {
   ScopedResource,
 } from "@archestra/shared";
 import { ShieldX } from "lucide-react";
-import Link from "next/link";
 import { Fragment, type ReactNode } from "react";
+import Link from "@/components/link";
 import { resourcePluralNames } from "@/components/resource-permissions";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import {

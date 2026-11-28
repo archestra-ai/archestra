@@ -192,16 +192,11 @@ EOF
   # actively uses the K8s MCP runtime needs RBAC applied to the new namespace
   # by hand. Most parallel-stack users don't enable the K8s orchestrator and
   # this override just prevents accidental collisions.
-  # NEXT_PUBLIC_ARCHESTRA_INTERNAL_API_BASE_URL is rewritten alongside the
-  # ARCHESTRA_INTERNAL_API_BASE_URL it mirrors: Tiltfile.dev's sync only fills
-  # NEXT_PUBLIC_* when the file doesn't already set it, so leaving an inherited
-  # value in place would point the parallel frontend at the main backend.
   # ARCHESTRA_AUTH_COOKIE_PREFIX gets the namespace so this stack's session
   # cookies don't clobber other localhost stacks' (browsers ignore the port
   # when scoping cookies, and every stack otherwise uses the same names).
   ARCHESTRA_DATABASE_URL="postgresql://archestra:archestra_dev_password@localhost:${pg_port}/archestra_dev?schema=public" \
   ARCHESTRA_INTERNAL_API_BASE_URL="http://localhost:${backend_port}" \
-  NEXT_PUBLIC_ARCHESTRA_INTERNAL_API_BASE_URL="http://localhost:${backend_port}" \
   ARCHESTRA_FRONTEND_URL="http://localhost:${frontend_port}" \
   ARCHESTRA_METRICS_PORT="$metrics_port" \
   ARCHESTRA_K8S_NAMESPACE="$namespace" \
@@ -217,7 +212,6 @@ import os, re, sys
 keys = [
   "ARCHESTRA_DATABASE_URL",
   "ARCHESTRA_INTERNAL_API_BASE_URL",
-  "NEXT_PUBLIC_ARCHESTRA_INTERNAL_API_BASE_URL",
   "ARCHESTRA_FRONTEND_URL",
   "ARCHESTRA_METRICS_PORT",
   "ARCHESTRA_K8S_NAMESPACE",
@@ -257,8 +251,8 @@ PYEOF
 ================================================================
   Parallel Archestra dev stack
 ================================================================
-  Frontend:    http://localhost:${frontend_port}
-  Backend:     http://localhost:${backend_port}
+  App and API: http://localhost:${frontend_port}
+  API (deprecated port): http://localhost:${backend_port}
   Metrics:     http://localhost:${metrics_port}/metrics
   Tilt UI:     http://localhost:${tilt_port}
   Postgres:    localhost:${pg_port}

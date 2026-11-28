@@ -22,8 +22,6 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { RowClickShield } from "@/components/agent-pages/row-click-shield";
@@ -37,6 +35,7 @@ import {
   filterSearchClass,
 } from "@/components/filter-bar";
 import { LabelTags } from "@/components/label-tags";
+import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { PageLayout } from "@/components/page-layout";
 import {
@@ -102,6 +101,7 @@ import {
   useBulkSelection,
   useControlledRowSelection,
 } from "@/lib/hooks/use-bulk-selection";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useIsGlobalAdmin } from "@/lib/organization.query";
 import {
   parseRepoFromSourceRef,

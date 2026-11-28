@@ -37,7 +37,7 @@ vi.mock("sonner");
 // The list's Permissions button reads the URL for its deep link, and a link
 // can name the runtime whose editor opens on load.
 const navigation = vi.hoisted(() => ({ search: "", replace: vi.fn() }));
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   usePathname: () => "/settings/agents/runtimes",
   useRouter: () => ({ replace: navigation.replace, push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(navigation.search),

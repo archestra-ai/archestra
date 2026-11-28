@@ -493,7 +493,7 @@ it("retains a stale draft and requires an explicit reload after a concurrent edi
 });
 
 it("requires confirmation before saving a mock permission handoff", async () => {
-  vi.stubEnv("NEXT_PUBLIC_API_MOCKING", "enabled");
+  vi.stubEnv("VITE_API_MOCKING", "enabled");
   policy.actorSubjects = [{ type: "role", id: "admin" }];
   policy.grants = [
     {
@@ -537,7 +537,7 @@ it("requires confirmation before saving a mock permission handoff", async () => 
 });
 
 it("blocks a mock policy edit that would remove its last manager", async () => {
-  vi.stubEnv("NEXT_PUBLIC_API_MOCKING", "enabled");
+  vi.stubEnv("VITE_API_MOCKING", "enabled");
   policy.actorSubjects = [{ type: "role", id: "admin" }];
   policy.grants = [
     {

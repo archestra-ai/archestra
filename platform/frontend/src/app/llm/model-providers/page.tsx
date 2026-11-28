@@ -18,8 +18,6 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import Image from "next/image";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
@@ -34,6 +32,7 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import Image from "@/components/image";
 import { LabelTags } from "@/components/label-tags";
 import {
   deserializeExtraHeaders,
@@ -106,6 +105,7 @@ import {
   useLlmProviderApiKeys,
   useUpdateLlmProviderApiKey,
 } from "@/lib/llm-provider-api-keys.query";
+import { useRouter } from "@/lib/navigation";
 import { useOauthClients } from "@/lib/oauth-clients.query";
 import { githubOrganizationLabel } from "@/lib/organization-subscription";
 import { useOrganization } from "@/lib/organization.query";

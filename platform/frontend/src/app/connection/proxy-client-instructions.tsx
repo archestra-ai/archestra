@@ -12,8 +12,6 @@ import {
   VIRTUAL_KEY_HEADER,
 } from "@archestra/shared";
 import { AlertTriangle, Check, Copy, Loader2 } from "lucide-react";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type ConnectionCreditWarning,
@@ -21,6 +19,7 @@ import {
 } from "@/components/connection/credit-warning-notice";
 import { CopyableCode } from "@/components/copyable-code";
 import { CreateLlmProviderApiKeyDialog } from "@/components/create-llm-provider-api-key-dialog";
+import Link from "@/components/link";
 import { PROVIDER_CONFIG } from "@/components/llm-provider-api-key-form";
 import { LlmProviderSelectItems } from "@/components/llm-provider-select-items";
 import {
@@ -48,6 +47,7 @@ import {
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
+import { useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import type { ConnectClient, ProxyStep } from "./clients";
 import { UnsupportedPanel } from "./mcp-client-instructions";

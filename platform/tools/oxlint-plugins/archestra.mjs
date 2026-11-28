@@ -10,7 +10,7 @@ const HOOK_FILE_MESSAGE =
   "Name hooks by their export, `use-<thing>.ts`, beside the feature that uses them; promote to `lib/hooks/` when a second feature imports it. The `.hook.ts` suffix is retired. See `platform/frontend/AGENTS.md`, Conventions.";
 
 const ROUTE_FOLDER_MESSAGE =
-  "Route-private folders are named `_parts/` (not `_components/` as the Next.js docs show). Rename this folder. See `platform/frontend/AGENTS.md`, Conventions.";
+  "Route-private folders are named `_parts/` (not `_components/`). Rename this folder. See `platform/frontend/AGENTS.md`, Conventions.";
 
 const TRANSLATE_CRASH =
   "crashes React when the page is machine-translated (Chrome translate re-parents text nodes, facebook/react#11538)";
@@ -104,10 +104,10 @@ const hookFileName = {
 };
 
 // --- route-private folder naming -------------------------------------------
-// Next.js App Router folders that start with `_` are opted out of routing, and
+// Folders under `src/app` that start with `_` are opted out of routing, and
 // this app keeps the components, hooks, utils and types that belong to one
-// route in such a folder. The name is `_parts/` — not `_components/`, which the
-// Next.js docs use as their example. Reports once per file: rename the folder.
+// route in such a folder. The name is `_parts/`, not `_components/`. Reports
+// once per file: rename the folder.
 const routePrivateFolder = {
   create(context) {
     const path = context.filename.replaceAll("\\", "/");

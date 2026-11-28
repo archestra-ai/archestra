@@ -19,8 +19,6 @@ import {
   PaperclipIcon,
   Plus,
 } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   startTransition,
   useCallback,
@@ -65,6 +63,7 @@ import { ProviderAuthRequiredCard } from "@/components/chat/provider-auth-requir
 import type { RightPanelTab } from "@/components/chat/right-side-panel";
 import { StreamTimeoutWarning } from "@/components/chat/stream-timeout-warning";
 import { useChatApps } from "@/components/chat/use-chat-apps";
+import Link from "@/components/link";
 import { LoadingState } from "@/components/loading";
 import { getScheduledRunChatState } from "@/components/scheduled-tasks/schedule-run-state";
 import { MobileScheduleRuns } from "@/components/scheduled-tasks/schedule-runs-panel";
@@ -199,6 +198,7 @@ import {
   useLlmProviderApiKeys,
 } from "@/lib/llm-provider-api-keys.query";
 import { useArchestraMcpIdentity } from "@/lib/mcp/archestra-mcp-server";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { useProject, useProjectFiles } from "@/lib/projects/projects.query";
 import { useResourcePermissions } from "@/lib/resource-permissions.query";

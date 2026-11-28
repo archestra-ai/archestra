@@ -27,7 +27,7 @@ import { AgentRuntimeAccountRow } from "./agent-runtime-account-row";
 import { AgentRuntimeCredentialsDialog } from "./agent-runtime-credentials-dialog";
 
 vi.mock("sonner");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 const origin = "http://localhost:9000";
 const agentId = "agent-1";
 const server = setupServer();

@@ -1,7 +1,6 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { FormDialog } from "@/components/form-dialog";
 import { IdentityFields } from "@/components/identity-fields";
@@ -17,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RoleSelect } from "@/components/ui/role-select";
 import { Textarea } from "@/components/ui/textarea";
+import { useRouter } from "@/lib/navigation";
 import { useCreateServiceAccount } from "@/lib/service-account.query";
 import { formatRoleName } from "@/lib/utils/role";
 import { ServiceAccountTeamSelect } from "./service-account-team-select";

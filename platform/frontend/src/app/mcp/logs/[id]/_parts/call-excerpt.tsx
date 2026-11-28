@@ -7,7 +7,6 @@ import {
   TriangleAlert,
   Waypoints,
 } from "lucide-react";
-import Link from "next/link";
 import { type ReactNode, useMemo, useState } from "react";
 import { RequestDetails } from "@/app/llm/logs/[id]/_parts/request-details";
 import { RequestWaterfall } from "@/app/llm/logs/[id]/_parts/request-waterfall";
@@ -18,6 +17,7 @@ import {
 } from "@/app/llm/logs/[id]/_parts/session-timeline";
 import { DETAILS_PANE_DEFAULT_HEIGHT } from "@/app/llm/logs/[id]/_parts/split-handle";
 import { sessionTitleOf } from "@/app/llm/logs/_parts/logs-table-format";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice } from "@/components/ui/inline-notice";
 import { UnstyledButton } from "@/components/ui/unstyled-button";

@@ -13,10 +13,10 @@ import {
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
+import { useSearchParams } from "@/lib/navigation";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/clipboard");
 
@@ -34,7 +34,6 @@ import {
 } from "@/lib/connection-approval-query-keys";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useOrganization } from "@/lib/organization.query";
-import { originFromHeaders } from "@/lib/request-origin";
 import { markShellSeeded } from "@/lib/shell-deferral";
 import { CONNECT_CLIENTS } from "./clients";
 import { ConnectCommandPanel } from "./connect-command-panel";
@@ -182,7 +181,7 @@ vi.mock("@/components/create-llm-provider-api-key-dialog", () => ({
     open ? <div data-testid="add-provider-key-dialog" /> : null,
 }));
 
-// Stubbed so the gate's provider logo doesn't pull next/image into jsdom; the
+// Stubbed so the gate's provider logo stays out of jsdom; the
 // branded-CTA test asserts on the provider it's told to render.
 vi.mock("@/components/provider-icon", () => ({
   ProviderIcon: ({ provider }: { provider: string }) => (
@@ -4274,16 +4273,14 @@ describe("first approval setup, as the server seed prepares it", () => {
             },
           ]
         : null;
-      // The browser's base URL (useConnectionBaseUrl), and the server's from
-      // the document's Host header, where the browser has window.location.
+      // The browser's base URL (useConnectionBaseUrl), and the one the server's
+      // setup documents use: the origin the request arrived on.
       const browserBaseUrl = resolveConnectionBaseUrl({
         externalProxyUrls: appConfig.api.externalProxyUrls,
         internalProxyUrl: appConfig.api.internalProxyUrl,
         metadata,
       });
-      const origin = originFromHeaders({
-        get: (name) => (name === "host" ? window.location.host : null),
-      });
+      const origin = window.location.origin;
       const serverBaseUrl = resolveConnectionBaseUrl({
         externalProxyUrls: [`${origin}/v1`],
         internalProxyUrl: appConfig.api.internalProxyUrl,

@@ -2,7 +2,6 @@
 "use client";
 
 import { ChevronLeft } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { KeyboardEvent } from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { StandardDialog } from "@/components/standard-dialog";
@@ -15,6 +14,7 @@ import {
   roleKindLabels,
   useRolePicker,
 } from "@/components/ui/use-role-picker";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { matchesSearchTokens } from "@/lib/search-tokens";
 import { cn } from "@/lib/utils/tailwind";
 import { permissionAreas } from "./permission-list-model.ee";

@@ -10,7 +10,7 @@ import { organizationSeed } from "@/mocks/data/organization";
 import { handlers } from "@/mocks/handlers";
 import { AgentSettingsView } from "./settings-view";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/components/system-prompt-editor", () => ({
   SystemPromptEditor: () => <textarea aria-label="Instructions" />,

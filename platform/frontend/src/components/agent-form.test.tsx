@@ -15,7 +15,6 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { forwardRef, useImperativeHandle } from "react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,6 +31,7 @@ import {
   useKnowledgeBases,
   useKnowledgeBasesByIds,
 } from "@/lib/knowledge/knowledge-base.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   type AgentFormFooterState,
   type AgentFormProps,
@@ -175,7 +175,7 @@ beforeEach(() => {
     readOnlyBy: null,
   };
 });
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 const {
   pendingSaveChanges,

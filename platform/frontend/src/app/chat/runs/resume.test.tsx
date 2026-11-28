@@ -4,7 +4,6 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -15,9 +14,10 @@ import {
   vi,
 } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
 import { AgentRunChatSession } from "./page.client";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("sonner");
 // Terminal IO is a separate WebSocket boundary.

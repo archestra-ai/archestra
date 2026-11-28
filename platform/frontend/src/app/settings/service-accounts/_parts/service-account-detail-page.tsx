@@ -8,7 +8,6 @@ import {
   PowerOff,
   Trash2,
 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   useSetSettingsAction,
@@ -43,6 +42,7 @@ import { PermissionButton } from "@/components/ui/permission-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { getAccountHealth } from "@/lib/service-account-status";
 import {
   type ServiceAccountDetail,

@@ -14,8 +14,8 @@ import {
   Share2,
   Trash2,
 } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
+import Link from "@/components/link";
 import { SECRET_PLACEHOLDER_TOKEN } from "@/components/secret-copy-button";
 import { Button } from "@/components/ui/button";
 import {

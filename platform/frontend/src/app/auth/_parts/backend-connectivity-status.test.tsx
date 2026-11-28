@@ -11,11 +11,11 @@ vi.mock("@/lib/config/backend-connectivity", () => ({
 }));
 
 vi.mock("@/lib/hooks/use-app-name");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
-import { useSearchParams } from "next/navigation";
 import { useBackendConnectivity } from "@/lib/config/backend-connectivity";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useSearchParams } from "@/lib/navigation";
 
 describe("BackendConnectivityStatus", () => {
   const mockRetry = vi.fn();

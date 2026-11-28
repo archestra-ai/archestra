@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
 import { AuthViewWithErrorHandling } from "@/app/auth/_parts/auth-view-with-error-handling";
 import { BackendConnectivityStatus } from "@/app/auth/_parts/backend-connectivity-status";
@@ -17,6 +16,7 @@ import {
 } from "@/components/ui/card";
 import { useInvitationCheck } from "@/lib/auth/invitation.query";
 import { usePublicConfig } from "@/lib/config/config.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { getValidatedRedirectPath } from "@/lib/utils/redirect-validation";
 import { cn } from "@/lib/utils/tailwind";
 

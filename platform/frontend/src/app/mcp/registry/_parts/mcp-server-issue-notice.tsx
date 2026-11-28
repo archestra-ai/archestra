@@ -14,9 +14,8 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
+import Link from "@/components/link";
 import {
   type TableRowAction,
   TableRowActions,
@@ -43,6 +42,7 @@ import {
   type McpServerIssue,
 } from "@/lib/mcp/mcp-server-issues";
 import { useRestoreMcpServerAlerts } from "@/lib/mcp/mcp-server.query";
+import { useRouter } from "@/lib/navigation";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
 import {

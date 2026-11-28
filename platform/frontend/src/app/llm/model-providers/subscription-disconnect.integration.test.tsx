@@ -10,7 +10,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
   afterAll,
@@ -24,6 +23,7 @@ import {
 } from "vitest";
 import { WithPagePermissions } from "@/app/_parts/with-page-permissions";
 import { authClient } from "@/lib/clients/auth/auth-client";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { makeSession } from "@/mocks/data/auth";
 import { configSeed } from "@/mocks/data/config";
 import { makeLlmProviderApiKey } from "@/mocks/data/llm-keys";
@@ -33,7 +33,7 @@ import {
 } from "@/mocks/data/organization";
 import ApiKeysPage from "./page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/clients/auth/auth-client");
 

@@ -18,7 +18,6 @@ import {
   SlidersHorizontal,
   Wrench,
 } from "lucide-react";
-import Link from "next/link";
 import {
   memo,
   type ReactNode,
@@ -38,6 +37,7 @@ import {
 import { PromptInputButton } from "@/components/ai-elements/prompt-input";
 import { McpInstallDialogs } from "@/components/chat/mcp-install-dialogs";
 import { RuntimeCapableIndicator } from "@/components/chat/runtime-capable-indicator";
+import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { platformOwnedStyles } from "@/components/scope-vocabulary";
 import { Button } from "@/components/ui/button";

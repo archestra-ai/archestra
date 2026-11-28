@@ -8,7 +8,6 @@ import {
   ChevronRight,
   Download,
 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useState } from "react";
 import { CreatedByCell } from "@/components/created-by-cell";
 import {
@@ -37,6 +36,7 @@ import {
   useAgentAdoptionMembers,
   useExportAgentAdoptionMembers,
 } from "@/lib/connected-client.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
 import { AgentIcon, agentLabel } from "./agent-icon";

@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import {
   setOAuthCatalogId,

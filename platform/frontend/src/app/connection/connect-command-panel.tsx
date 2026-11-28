@@ -31,8 +31,6 @@ import {
   TimerOff,
   TriangleAlert,
 } from "lucide-react";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import {
   type ComponentProps,
   useCallback,
@@ -49,6 +47,7 @@ import {
 import { CreditWarningNotice } from "@/components/connection/credit-warning-notice";
 import { CreateLlmProviderApiKeyDialog } from "@/components/create-llm-provider-api-key-dialog";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import Link from "@/components/link";
 import { PROVIDER_CONFIG } from "@/components/llm-provider-api-key-form";
 import { LlmProviderSelectItems } from "@/components/llm-provider-select-items";
 import { ProviderIcon } from "@/components/provider-icon";
@@ -100,6 +99,7 @@ import {
   useAvailableLlmProviderApiKeys,
   useCreateLlmProviderApiKey,
 } from "@/lib/llm-provider-api-keys.query";
+import { useSearchParams } from "@/lib/navigation";
 import {
   organizationSubscriptionName,
   organizationSubscriptionSubtitle,

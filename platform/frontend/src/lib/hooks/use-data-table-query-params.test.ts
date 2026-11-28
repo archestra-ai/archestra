@@ -1,13 +1,13 @@
 "use client";
 
 import { act, renderHook } from "@testing-library/react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useDataTableQueryParams } from "./use-data-table-query-params";
 
 const mockPush = vi.fn();
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 function setSearchParams(params: URLSearchParams) {
   vi.mocked(useSearchParams).mockReturnValue(

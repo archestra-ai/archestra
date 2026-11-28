@@ -20,7 +20,6 @@ import {
   Slack,
   Star,
 } from "lucide-react";
-import { usePathname, useSearchParams } from "next/navigation";
 import React from "react";
 import { ChatSidebarSection } from "@/app/_parts/chat-sidebar-section";
 import { getCostsNavigationUrl } from "@/app/_parts/costs-navigation";
@@ -72,6 +71,7 @@ import { useGithubStars } from "@/lib/github/github.query";
 import { useAppIconLogo } from "@/lib/hooks/use-app-name";
 import { useConnectNavigation } from "@/lib/hooks/use-connect-navigation";
 import { useOnce } from "@/lib/hooks/use-once";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import type { NavDotKey } from "@/lib/onboarding/nav-onboarding";
 import { useNavOnboarding } from "@/lib/onboarding/use-nav-onboarding";
 import { cn } from "@/lib/utils/tailwind";
@@ -756,7 +756,6 @@ function SidebarPrefetchLink(
       {...props}
       // The registry is a dynamic page without a loading boundary: only a
       // full prefetch fetches its own payload and JavaScript before the click.
-      fullPrefetch={isRegistryHref(props.href)}
       onPrefetch={(href) => {
         // Route prefetch doesn't mount client query hooks. Start the matching
         // first page alongside it, not after the destination's JavaScript loads.

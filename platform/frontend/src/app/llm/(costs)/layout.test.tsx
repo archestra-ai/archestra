@@ -1,11 +1,11 @@
 import { render, screen } from "@testing-library/react";
-import { usePathname } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { usePermissionMap } from "@/lib/auth/auth.query";
 import { useTeamLimitAccess } from "@/lib/limits-access";
+import { usePathname } from "@/lib/navigation";
 import CostsLayout from "./layout";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/limits-access");
 

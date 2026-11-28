@@ -37,6 +37,9 @@ import { pristineFetch } from "./worker-globals";
 assertPortsBound();
 
 // Disable Sentry for tests - set BEFORE any config modules are loaded
+// The port the backend reaches itself on. Fixed, so a test that stubs the
+// platform's own endpoints names one address on every machine.
+process.env.ARCHESTRA_PORT = "9000";
 process.env.ARCHESTRA_SENTRY_BACKEND_DSN = "";
 process.env.ARCHESTRA_SENTRY_ENVIRONMENT = "test";
 // Silence backend pino output during unit tests while preserving logger calls for spies/assertions.

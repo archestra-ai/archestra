@@ -102,7 +102,7 @@ const {
   navigate: vi.fn(),
 }));
 
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   useRouter: () => ({ push: navigate }),
 }));
 

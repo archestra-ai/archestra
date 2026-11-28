@@ -1,5 +1,4 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { NetworkPolicyFields } from "@/components/network-policy-fields";
 import { useFeature } from "@/lib/config/config.query";
@@ -11,6 +10,7 @@ import {
   useK8sCapabilities,
   useUpdateEnvironment,
 } from "@/lib/environment.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
   useOrganization,
@@ -18,7 +18,7 @@ import {
 } from "@/lib/organization.query";
 import { EnvironmentsSection } from "./environments-section";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/environment.query", () => ({

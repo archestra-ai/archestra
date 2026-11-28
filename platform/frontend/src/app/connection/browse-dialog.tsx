@@ -2,8 +2,8 @@
 
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 import { BookOpen, Puzzle, Search, Server } from "lucide-react";
-import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
+import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { SCOPE_META } from "@/components/scope-vocabulary";
 import { Button } from "@/components/ui/button";

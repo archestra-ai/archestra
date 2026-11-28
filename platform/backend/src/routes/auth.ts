@@ -63,7 +63,7 @@ import {
   isLoopbackRedirectUri,
   loopbackRedirectUriMatchesIgnoringPort,
 } from "@/utils/network";
-import { isPublicOAuthCorsPath } from "./oauth-cors";
+import { isPublicOAuthCorsPath, isSamlAssertionPost } from "./oauth-cors";
 import { getPublicRequestOrigin } from "./request-origin";
 
 /**
@@ -1564,8 +1564,6 @@ function shouldSkipForwardedAuthHeader(headerName: string): boolean {
  *   server-to-server, with no Origin. Better Auth's CSRF check rejects any
  *   state-changing request that lacks an Origin with `MISSING_OR_NULL_ORIGIN`
  *   before it ever consults `trustedOrigins`, so without this those flows 403.
- *   This mirrors what the frontend proxy already does for the browser path
- *   (`frontend/src/app/api/auth/[...path]/route.ts`, `frontend/src/proxy.ts`).
  *   Scoped to the same public OAuth paths as the permissive CORS policy so the
  *   carve-out is visible and symmetric: the credentialed browser routes (sign-in,
  *   consent, authorize) keep Better Auth's full origin-based CSRF protection.
@@ -1577,6 +1575,7 @@ function buildBetterAuthForwardedHeaders(
     headers: Record<string, unknown>;
     ip?: string | null;
     url: string;
+    method?: string;
   },
   skipHeader?: (headerName: string) => boolean,
 ): Headers {
@@ -1596,7 +1595,10 @@ function buildBetterAuthForwardedHeaders(
   // on Better Auth's full origin-based CSRF protection — a missing Origin on
   // those must stay missing rather than be back-filled with the frontend origin.
   const origin = headers.get("origin");
-  if ((!origin || origin === "null") && isPublicOAuthCorsPath(request.url)) {
+  if (
+    (!origin || origin === "null") &&
+    (isPublicOAuthCorsPath(request.url) || isSamlAssertionPost(request))
+  ) {
     headers.set("origin", config.frontendBaseUrl);
   }
   return headers;

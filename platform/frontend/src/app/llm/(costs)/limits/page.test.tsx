@@ -39,12 +39,12 @@ const mockDeleteDefaultUserLimit = vi.fn();
 const mockDefaultUserLimits: never[] = [];
 
 // The ?edit= dialog deep-link syncs open state to the URL through
-// useDialogUrlParam, which reads next/navigation hooks. Bare vi.mock resolves
-// to the root-level __mocks__/next/navigation.ts (all hooks are vi.fn()s,
+// useDialogUrlParam, which reads the navigation hooks. Bare vi.mock resolves
+// to src/lib/__mocks__/navigation.ts (all hooks are vi.fn()s,
 // configured in beforeEach).
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
-vi.mock("next/link", () => ({
+vi.mock("@/components/link", () => ({
   default: ({
     href,
     children,
@@ -165,11 +165,11 @@ vi.mock("@/lib/hooks/use-data-table-query-params", () => ({
 
 vi.mock("@/lib/auth/auth.query");
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useHasPermissions,
   useMissingPermissions,
 } from "@/lib/auth/auth.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { useMyTeams, useTeams } from "@/lib/teams/team.query";
 

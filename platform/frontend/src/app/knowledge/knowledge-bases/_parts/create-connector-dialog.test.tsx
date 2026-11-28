@@ -7,9 +7,9 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useSettingsAreaAccess } from "@/app/_parts/use-settings-area-access";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { connectorSupportsAutoSync } from "./connector-dialog-config";
 import { CreateConnectorDialog } from "./create-connector-dialog";
 
@@ -60,7 +60,7 @@ Element.prototype.releasePointerCapture = vi.fn();
 const mockMutateAsync = vi.fn();
 
 vi.mock("@/app/_parts/use-settings-area-access");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 const mockStartGoogleDriveOAuth = vi.fn();
 const MOCK_VAF_ADD_ON_DOWNLOAD_URL =

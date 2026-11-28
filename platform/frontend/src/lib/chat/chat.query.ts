@@ -12,7 +12,6 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { usePathname } from "next/navigation";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { agentCatalogToolsQueryKey } from "@/lib/agent-query-keys";
@@ -33,6 +32,7 @@ import {
   encryptedChatRequestHeaders,
   storeEncryptedChatKey,
 } from "@/lib/chat/encrypted-chat";
+import { usePathname } from "@/lib/navigation";
 import { PERSISTED_QUERY_META } from "@/lib/query-persistence";
 import { invalidateToolAssignmentQueries } from "@/lib/use-invalidate-tool-assignment-queries";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";

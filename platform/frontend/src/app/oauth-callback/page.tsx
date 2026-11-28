@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { AuthCallbackLayout } from "@/components/auth-callback-layout";
 import { trackEvent } from "@/lib/analytics";
@@ -30,6 +29,7 @@ import {
   useInstallMcpServer,
   useReauthenticateMcpServer,
 } from "@/lib/mcp/mcp-server.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { replaceBrowserUrl } from "@/lib/utils/browser-redirect";
 import { OAuthCallbackStatus } from "./oauth-callback-status";
 import {

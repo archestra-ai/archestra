@@ -60,6 +60,7 @@ import config, {
   // SPDX-SnippetEnd
   parseK8sResourceQuantity,
   parseKeepAliveTimeoutMs,
+  parseListenPorts,
   parseLlmProxyPlugins,
   parseLogContentMode,
   parseLogFormat,
@@ -880,6 +881,78 @@ describe("parseBodyLimit", () => {
   });
 });
 
+describe("parseListenPorts", () => {
+  const unset = {
+    port: undefined,
+    deprecatedApiPort: undefined,
+    internalApiBaseUrl: undefined,
+  };
+
+  test("listens on 3000 alone by default", () => {
+    expect(parseListenPorts(unset)).toEqual({
+      port: 3000,
+      deprecatedPorts: [],
+    });
+  });
+
+  test("ARCHESTRA_PORT chooses the port", () => {
+    expect(parseListenPorts({ ...unset, port: " 8080 " }).port).toBe(8080);
+  });
+
+  test("the deprecated API port is a further port", () => {
+    expect(parseListenPorts({ ...unset, deprecatedApiPort: "9000" })).toEqual({
+      port: 3000,
+      deprecatedPorts: [9000],
+    });
+  });
+
+  // A deployment set up when this URL decided the API's port keeps that port.
+  test("the internal API URL's port is a further port", () => {
+    expect(
+      parseListenPorts({
+        ...unset,
+        internalApiBaseUrl: "http://archestra.default.svc:9000",
+      }).deprecatedPorts,
+    ).toEqual([9000]);
+  });
+
+  test("a port is listened on once, and never besides the main port", () => {
+    expect(
+      parseListenPorts({
+        port: "3000",
+        deprecatedApiPort: "9000",
+        internalApiBaseUrl: "http://127.0.0.1:9000",
+      }).deprecatedPorts,
+    ).toEqual([9000]);
+    expect(
+      parseListenPorts({
+        port: "9000",
+        deprecatedApiPort: "9000",
+        internalApiBaseUrl: "http://127.0.0.1:9000",
+      }),
+    ).toEqual({ port: 9000, deprecatedPorts: [] });
+  });
+
+  test.each(["https://api.example.com", "not a url", ""])(
+    "an internal API URL that names no port (%j) adds none",
+    (url) => {
+      expect(
+        parseListenPorts({ ...unset, internalApiBaseUrl: url }).deprecatedPorts,
+      ).toEqual([]);
+    },
+  );
+
+  test.each([
+    ["ARCHESTRA_PORT", { ...unset, port: "http" }],
+    ["ARCHESTRA_PORT", { ...unset, port: "0" }],
+    ["ARCHESTRA_DEPRECATED_API_PORT", { ...unset, deprecatedApiPort: "70000" }],
+  ])("refuses a %s that is not a port", (name, env) => {
+    expect(() => parseListenPorts(env)).toThrow(
+      `${name} must be a port number`,
+    );
+  });
+});
+
 describe("parseKeepAliveTimeoutMs", () => {
   const DEFAULT_VALUE = 620_000;
 
@@ -899,8 +972,8 @@ describe("parseKeepAliveTimeoutMs", () => {
   });
 
   // Zero cannot express "never close" downstream — Fastify coerces a falsy
-  // keepAliveTimeout back to its own 72s default and the Next.js standalone
-  // server ignores it — so honouring 0 would quietly apply a timeout the
+  // keepAliveTimeout back to its own 72s default — so honouring 0 would
+  // quietly apply a timeout the
   // operator did not ask for. Fall back to the documented default instead.
   test.each([["0"], ["-1"], ["-620000"]])(
     "falls back to the default for non-positive input %s",

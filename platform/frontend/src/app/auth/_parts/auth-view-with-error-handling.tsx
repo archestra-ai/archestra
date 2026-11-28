@@ -15,8 +15,6 @@ import {
   ShieldAlert,
   XCircle,
 } from "lucide-react";
-import dynamic from "next/dynamic";
-import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -51,7 +49,9 @@ import {
   usePublicEnterpriseCoreActive,
 } from "@/lib/config/config.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
+import dynamic from "@/lib/dynamic";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useSearchParams } from "@/lib/navigation";
 import {
   RequirePendingTwoFactorChallenge,
   RequireSession,

@@ -1,7 +1,7 @@
 "use client";
 
 import { Laptop } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/link";
 import { openMcpBridgeSetup } from "@/components/mcp-bridge-setup";
 import { badgeVariants } from "@/components/ui/badge";
 import { UnstyledButton } from "@/components/ui/unstyled-button";

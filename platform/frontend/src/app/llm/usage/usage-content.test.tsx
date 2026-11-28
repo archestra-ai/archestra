@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
 import type { ReactNode } from "react";
+import { BrowserRouter } from "react-router";
 import {
   afterAll,
   afterEach,
@@ -69,13 +70,15 @@ vi.mock("recharts", async (importOriginal) => {
 
 const render = (ui: ReactNode) =>
   renderUi(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      {ui}
-    </QueryClientProvider>,
+    <BrowserRouter>
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        {ui}
+      </QueryClientProvider>
+    </BrowserRouter>,
   );
 
 const server = setupServer();

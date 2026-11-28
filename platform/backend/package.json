@@ -115,6 +115,7 @@
     "@fastify/formbody": "^8.0.2",
     "@fastify/http-proxy": "^11.4.4",
     "@fastify/otel": "^0.17.1",
+    "@fastify/static": "^10.1.12",
     "@fastify/swagger": "^9.7.0",
     "@gitbeaker/rest": "^43.8.0",
     "@google/genai": "^1.44.0",
@@ -224,9 +225,9 @@
     "knip": "^6.43.0",
     "msw": "^2.14.6",
     "tsdown": "^0.21.0",
+    "tsrs": "catalog:",
     "tsx": "^4.21.0",
     "typescript": "catalog:",
-    "typescript-7": "catalog:",
     "vitest": "^4.1.11"
   }
 }

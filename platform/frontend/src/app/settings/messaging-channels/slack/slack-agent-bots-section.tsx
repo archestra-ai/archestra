@@ -14,14 +14,13 @@ import {
   MoreHorizontal,
   Plus,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AgentIcon } from "@/components/agent-icon";
 import { AgentSelector } from "@/components/agent-selector";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { FormDialog } from "@/components/form-dialog";
+import Link from "@/components/link";
 import { SlackBotEditDialog } from "@/components/slack-bot-edit-dialog";
 import { SlackSetupDialog } from "@/components/slack-setup-dialog";
 import { Button } from "@/components/ui/button";
@@ -70,6 +69,7 @@ import {
 } from "@/lib/chatops/chatops-config.query";
 import { useAllChatOpsBindings } from "@/lib/chatops/chatops.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 
 type ConnectionMode = "socket" | "webhook";

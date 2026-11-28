@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   impersonateUser: vi.fn(),
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/member.query", () => ({
@@ -48,7 +48,6 @@ vi.mock("@/components/search-input", () => ({
 }));
 vi.mock("../layout", () => ({ useSetSettingsAction: () => vi.fn() }));
 
-import { useSearchParams } from "next/navigation";
 import {
   useAllPermissions,
   useHasPermissions,
@@ -56,6 +55,7 @@ import {
 } from "@/lib/auth/auth.query";
 import { useDisableInvitations } from "@/lib/config/config.query";
 import { type Member, useMembersPaginated } from "@/lib/member.query";
+import { useSearchParams } from "@/lib/navigation";
 import {
   useActiveOrganizationId,
   useDeletePendingSignupMember,

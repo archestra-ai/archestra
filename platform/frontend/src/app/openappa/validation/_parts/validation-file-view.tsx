@@ -15,7 +15,6 @@ import {
   Save,
   Trash2,
 } from "lucide-react";
-import Link from "next/link";
 import {
   type FormEvent,
   type ReactNode,
@@ -24,6 +23,7 @@ import {
   useRef,
   useState,
 } from "react";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

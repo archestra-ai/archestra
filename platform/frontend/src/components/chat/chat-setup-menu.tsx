@@ -37,7 +37,6 @@ import {
   VideoIcon,
   WrenchIcon,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -76,6 +75,7 @@ import type { LlmModel } from "@/lib/llm-models.query";
 import type { LlmProviderApiKey } from "@/lib/llm-provider-api-keys.query";
 import type { AvailableModelPool } from "@/lib/model-pools.query";
 import { formatPricePerMillion } from "@/lib/model-price-format";
+import { useRouter } from "@/lib/navigation";
 import {
   isOrganizationSubscription,
   ORGANIZATION_SUBSCRIPTIONS_HEADING,

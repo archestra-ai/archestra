@@ -2,10 +2,10 @@
 
 import { DocsPage, getDocsUrl, providerSupportsChat } from "@archestra/shared";
 import { X } from "lucide-react";
-import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useOpenAppaSetupState } from "@/app/openappa/_parts/use-openappa-setup-state";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import Link from "@/components/link";
 import { LlmModelSearchableSelect } from "@/components/llm-model-select";
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
 import { SettingsBlock } from "@/components/settings/settings-block";

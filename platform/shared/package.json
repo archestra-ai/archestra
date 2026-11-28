@@ -36,6 +36,9 @@
     "./oauth": "./oauth.ts",
     "./opencode-provider-routes": "./opencode-provider-routes.ts",
     "./permission.types": "./permission.types.ts",
+    "./route-table": "./route-table.ts",
+    "./document-boot": "./document-boot.ts",
+    "./document-seed": "./document-seed.ts",
     "./roles": "./roles.ts",
     "./sso-template-helpers": "./sso-template-helpers.ts",
     "./subscription-credentials": "./subscription-credentials.ts",
@@ -73,8 +76,8 @@
     "@hey-api/openapi-ts": "^0.97.3",
     "@types/node": "^25",
     "knip": "^6.43.0",
+    "tsrs": "catalog:",
     "typescript": "catalog:",
-    "typescript-7": "catalog:",
     "vitest": "^4.1.11"
   }
 }

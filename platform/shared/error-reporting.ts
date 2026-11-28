@@ -66,8 +66,7 @@ export function resolveErrorReporting(params: {
 
 /**
  * Sentry's `dataCollection` option with every collection category off, for
- * every Sentry client (backend, and the Next.js browser, server and edge
- * runtimes).
+ * every Sentry client (the backend and the browser).
  *
  * This is Sentry's replacement for the deprecated `sendDefaultPii`, which is
  * removed in SDK v11. Setting `dataCollection` at all switches the SDK's

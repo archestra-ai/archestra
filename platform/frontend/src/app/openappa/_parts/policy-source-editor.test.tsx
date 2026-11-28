@@ -10,7 +10,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -21,12 +20,13 @@ import {
   vi,
 } from "vitest";
 import { authClient } from "@/lib/clients/auth/auth-client";
+import { useRouter } from "@/lib/navigation";
 import { invalidatePolicyViews } from "@/lib/openappa-policy-views";
 import { makeSession, makeUserPermissions } from "@/mocks/data/auth";
 import { PolicySourceEditor } from "./policy-source-editor";
 
 vi.mock("@/components/editor");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/clients/auth/auth-client");
 const mockRouterPush = vi.fn();

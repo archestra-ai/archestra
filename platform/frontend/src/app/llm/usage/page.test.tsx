@@ -1,10 +1,10 @@
 import { render, screen } from "@testing-library/react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useMyStatistics, useMyUsageBreakdown } from "@/lib/statistics.query";
 import MyUsagePage from "./page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/statistics.query");
 
 vi.mock("@/components/my-usage-summary", () => ({

@@ -24,7 +24,7 @@ declare global {
 }
 
 const MSW_ENABLED =
-  process.env.NEXT_PUBLIC_API_MOCKING === "enabled" &&
+  import.meta.env.VITE_API_MOCKING === "enabled" &&
   process.env.NODE_ENV !== "production";
 
 export function MswInit({ children }: { children: React.ReactNode }) {
@@ -54,7 +54,7 @@ function initMswOnce(): Promise<void> {
       ]);
     await worker.start({
       // Strict mode: any unmocked API request is tracked and asserted at
-      // test teardown. Non-API requests (Next.js internals, telemetry,
+      // test teardown. Non-API requests (dev server internals, telemetry,
       // fonts, source maps) silently bypass — they aren't the contract
       // these tests verify. See src/mocks/match.ts for the predicate.
       onUnhandledRequest(req) {

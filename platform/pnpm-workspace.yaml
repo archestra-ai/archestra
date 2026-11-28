@@ -20,12 +20,12 @@ catalog:
   "@better-auth/core": 1.7.7
   "@better-auth/oauth-provider": 1.7.7
   "@better-auth/sso": 1.6.22
-  # TypeScript 7 ships a `tsc` binary but no programmatic API until 7.1.
+  # tsrs, the Rust port of the TypeScript 7 compiler, runs `pnpm type-check`
+  # (scripts/type-check.ts). Its version names the TypeScript release it ports.
+  tsrs: 7.1.0-beta.tsrs4
   # @hey-api/openapi-ts and next import the compiler as a library, so `typescript`
-  # stays on the 6.x API via a shim whose binary is renamed `tsc6` — two packages
-  # cannot both install a `tsc` bin.
+  # stays on the 6.x API via a shim whose binary is named `tsc6`.
   typescript: "npm:@typescript/typescript6@^6.0.0"
-  typescript-7: "npm:typescript@7.0.1-rc"
   zod: ^4.6.6
 overrides:
   # Keep the OAuth-only SSO compatibility patch on Better Auth 1.7's
@@ -60,11 +60,10 @@ overrides:
   # GHSA-j3f2-48v5-ccww (infinite loop in .proto option parsing) in 8.6.6.
   protobufjs: '>=8.6.6'
   '@protobufjs/utf8': '>=1.1.1'
-  # CVE-2026-112942 (HIGH, command injection) affects >=7.0.0 <=7.3.6 and is
-  # fixed in 7.3.7. Transitive-only (vitest, @vitest/mocker and
-  # vite-tsconfig-paths resolve it), so the override is the only way to lift
-  # every resolution past the vulnerable range.
-  vite: 7.3.7
+  # One Vite for every workspace: the frontend's, and the one vitest,
+  # @vitest/mocker and vite-tsconfig-paths resolve. CVE-2026-112942 (HIGH,
+  # command injection) affects >=7.0.0 <=7.3.6, so nothing may resolve there.
+  vite: 8.3.8
   # GHSA-395f-4hp3-45gv (HIGH): quadratic-complexity DoS in shell-quote's
   # parse(), fixed in 1.9.0. GHSA-pqg4-j6r4-53mv (CVE-2026-102422, CRITICAL):
   # command injection in quote() via a line terminator after a { comment }

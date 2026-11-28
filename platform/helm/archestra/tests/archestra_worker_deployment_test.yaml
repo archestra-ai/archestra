@@ -202,7 +202,7 @@ tests:
           value: "true"
       - equal:
           path: spec.template.metadata.annotations["prometheus.io/port"]
-          value: "9000"
+          value: "3000"
       - equal:
           path: spec.template.metadata.annotations["prometheus.io/path"]
           value: "/metrics"

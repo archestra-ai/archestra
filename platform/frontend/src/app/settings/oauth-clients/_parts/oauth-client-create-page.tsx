@@ -1,7 +1,6 @@
 "use client";
 
 import { ArrowLeft, ArrowRight } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import {
@@ -34,6 +33,7 @@ import { WizardFooter } from "@/components/wizard-footer";
 import { WizardStepper } from "@/components/wizard-stepper";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
+import { useRouter } from "@/lib/navigation";
 import { useCreateOauthClient } from "@/lib/oauth-clients.query";
 
 type StepId = "details" | "access";

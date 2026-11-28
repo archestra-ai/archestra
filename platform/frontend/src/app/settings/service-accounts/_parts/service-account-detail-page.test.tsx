@@ -21,7 +21,7 @@ Element.prototype.hasPointerCapture = vi.fn().mockReturnValue(false);
 Element.prototype.setPointerCapture = vi.fn();
 Element.prototype.releasePointerCapture = vi.fn();
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/organization.query");
@@ -53,13 +53,13 @@ function HeaderAction() {
   return <>{node as ReactNode}</>;
 }
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useAllPermissions,
   useHasPermissions,
   useScopedCapabilities,
 } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useAppearanceSettings,
   useOrganization,

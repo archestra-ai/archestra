@@ -57,7 +57,7 @@ fi
 usermod -aG docker "$user"
 systemctl enable --now docker
 
-step "file watch limits (kind, Tilt, Next.js hot reload)"
+step "file watch limits (kind, Tilt, frontend hot reload)"
 cat > /etc/sysctl.d/90-archestra-dev.conf <<'EOF'
 fs.inotify.max_user_watches = 1048576
 fs.inotify.max_user_instances = 8192

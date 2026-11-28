@@ -38,13 +38,14 @@ Upgrading from v{{ $from.Major }}.{{ $from.Minor }} to v{{ $to.Major }}.{{ $to.M
 {{- if not $frontendUrl }}
 To access the platform, run the following commands:
 
-  # Forward the backend API (port 9000) and frontend (port 3000)
-  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "archestra-platform.fullname" . }} 9000:9000 3000:3000
+  # Forward the platform (web app and API, port 3000)
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "archestra-platform.fullname" . }} 3000:3000
 {{- end }}
 
 Then visit:
-  - Backend API: http://localhost:9000
-  - Frontend: {{ $frontendUrl | default "http://localhost:3000" }}
+  {{ $frontendUrl | default "http://localhost:3000" }}
+The API is on the same address. Port 9000, the API's former port, still
+answers but is deprecated.
 
 {{- if .Values.archestra.worker.enabled }}
 

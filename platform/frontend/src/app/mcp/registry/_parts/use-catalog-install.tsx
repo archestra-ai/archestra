@@ -6,7 +6,6 @@ import {
   MCP_CATALOG_INSTALL_TEAM_QUERY_PARAM,
 } from "@archestra/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   type ReactNode,
   useCallback,
@@ -58,6 +57,7 @@ import {
   setPendingInstall,
 } from "@/lib/mcp/pending-install";
 import { buildRemoteInstallCredentialPayload } from "@/lib/mcp/remote-install-payload";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import websocketService from "@/lib/websocket/websocket";
 import { DesktopMcpInstallDialog } from "./desktop-mcp-install-dialog";
 import { selectInstallSuccessToastIds } from "./install-success-toasts";

@@ -1,12 +1,12 @@
 "use client";
 
 import { act, renderHook } from "@testing-library/react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useCursorPagination } from "./use-cursor-pagination";
 import { useDataTableQueryParams } from "./use-data-table-query-params";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 /** The page's URL: `router.push` writes it, `useSearchParams` reads it. */
 let url = new URLSearchParams();

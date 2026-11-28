@@ -1,8 +1,8 @@
 "use client";
 
-import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useMemo } from "react";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { usePolicyDeclarations } from "@/lib/openappa-batteries.query";
 import {
   useAppaGithubSync,

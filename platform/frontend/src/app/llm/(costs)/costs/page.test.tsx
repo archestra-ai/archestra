@@ -11,7 +11,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { delay, HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter, useSearchParams } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -25,9 +24,10 @@ import {
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useTeamLimitAccess } from "@/lib/limits-access";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import OrganizationCostsPage from "./page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/limits-access");
 vi.mock("@/lib/hooks/use-app-name");
 vi.mock("@/lib/auth/auth.query");

@@ -2,11 +2,11 @@
 
 import type { archestraApiTypes } from "@archestra/shared";
 import { Info, Unlink, Waypoints } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { CopyButton } from "@/components/copy-button";
 import { EncryptedChatContentUnavailableLabel } from "@/components/encrypted-chat-content-unavailable";
 import { ExecutedAsBadge } from "@/components/executed-as-badge";
+import Link from "@/components/link";
 import {
   Fact,
   FactSub,

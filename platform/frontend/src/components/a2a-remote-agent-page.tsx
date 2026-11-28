@@ -1,7 +1,6 @@
 "use client";
 
 import { PackageX, Power, Trash2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 import {
   A2aRemoteAgentForm,
@@ -45,6 +44,7 @@ import {
   useUpdateA2aRemoteAgent,
 } from "@/lib/a2a-remote-agents.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
 
 const CREATE_BACK_HREF = "/agents/new";
 const LIST_HREF = "/agents";

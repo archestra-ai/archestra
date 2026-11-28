@@ -17,8 +17,6 @@ import {
   TerminalSquare,
   Trash2,
 } from "lucide-react";
-import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { buildCreateConversationInput } from "@/app/chat/chat-initial-state";
@@ -44,6 +42,7 @@ import { SelectableFileList } from "@/components/chat/selectable-file-list";
 import { CreatedByCell } from "@/components/created-by-cell";
 import { FileDropZone } from "@/components/files/file-drop-zone";
 import { FormDialog } from "@/components/form-dialog";
+import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { EditProjectDialog } from "@/components/projects/edit-project-dialog";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -67,6 +66,7 @@ import { setPendingProjectChatHandoff } from "@/lib/chat/pending-project-chat-ha
 import { useFileDeletion } from "@/lib/chat/use-file-deletion";
 import { useDialogFlagUrlParam } from "@/lib/hooks/use-dialog-url-param";
 import { useIsMobile } from "@/lib/hooks/use-mobile";
+import { useParams, useRouter } from "@/lib/navigation";
 import {
   canDeleteProject,
   canManageProject,

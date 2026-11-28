@@ -3,12 +3,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter } from "next/navigation";
 import { StrictMode } from "react";
 import { rememberGitHubConnectionReturn } from "@/lib/github-connection-return";
+import { useRouter } from "@/lib/navigation";
 import GitHubConnectionCallback from "./page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 const server = setupServer();
 const replace = vi.fn();

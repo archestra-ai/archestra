@@ -1,12 +1,12 @@
 "use client";
 
 import { Puzzle } from "lucide-react";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { DownloadFilesButton } from "@/components/file-workspace/download-files-button";
+import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useSearchParams } from "@/lib/navigation";
 import { usePluginSkill } from "@/lib/skills/skill.query";
 import { SkillContentEditor } from "../../_parts/skill-content-editor";
 import { skillArchiveFiles } from "../../_parts/skill-draft";

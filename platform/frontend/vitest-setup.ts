@@ -1,6 +1,5 @@
 // https://testing-library.com/docs/svelte-testing-library/setup/#vitest
 import "@testing-library/jest-dom/vitest";
-import { AsyncLocalStorage } from "node:async_hooks";
 import { cleanup } from "@testing-library/react";
 import { afterAll, afterEach, vi } from "vitest";
 
@@ -24,12 +23,6 @@ const FILE_TIMERS = Symbol.for("archestra.vitest.fileTimers");
 const FILE_FRAMES = Symbol.for("archestra.vitest.fileFrames");
 const FILE_FRAME_CANCEL = Symbol.for("archestra.vitest.fileFrameCancel");
 const MOCK_REGISTRY = Symbol.for("archestra.vitest.mockRegistry");
-// Next's server modules expect the AsyncLocalStorage global that its server
-// entry installs, and otherwise throw from deferred work (often after the
-// test that started it). Installed here as Next installs it, it is part of
-// the baseline below.
-(globalThis as { AsyncLocalStorage?: unknown }).AsyncLocalStorage ??=
-  AsyncLocalStorage;
 if (process.env.ARCHESTRA_VITEST_SHARED_WINDOW === "true") trackFileTimers();
 const windowBaseline =
   process.env.ARCHESTRA_VITEST_SHARED_WINDOW === "true"
@@ -67,8 +60,8 @@ afterAll(async () => {
   }
 });
 
-// Disable Sentry for tests - prevent sending test data to Sentry
-process.env.NEXT_PUBLIC_ARCHESTRA_SENTRY_FRONTEND_DSN = "";
+// Error reporting needs a DSN from the document the backend serves, which a
+// test's document never carries. Analytics is switched off here.
 process.env.ARCHESTRA_ANALYTICS = "disabled";
 
 function createTestStorage(): Storage {

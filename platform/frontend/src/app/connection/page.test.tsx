@@ -12,12 +12,12 @@ import {
   fireEvent,
   render as rtlRender,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useSearchParams } from "next/navigation";
 import type { ReactElement, ReactNode } from "react";
 import {
   afterAll,
@@ -44,6 +44,7 @@ import {
   useAllCatalogTools,
   useInternalMcpCatalog,
 } from "@/lib/mcp/internal-mcp-catalog.query";
+import { useSearchParams } from "@/lib/navigation";
 import { organizationKeys, useOrganization } from "@/lib/organization.query";
 import { usePlugins } from "@/lib/plugins/plugin.query";
 import { markShellSeeded } from "@/lib/shell-deferral";
@@ -62,12 +63,12 @@ const { catalogHookMock, rowsByIdsCache } = vi.hoisted(() => ({
   rowsByIdsCache: new WeakMap<object, Map<string, unknown>>(),
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 // The page loads each view as its own chunk. Resolve both before the tests
 // render, so a test sees the view on its first render, as a server-rendered
 // document does.
 const dynamicViews = vi.hoisted(() => [] as Promise<unknown>[]);
-vi.mock("next/dynamic", () => ({
+vi.mock("@/lib/dynamic", () => ({
   default: (load: () => Promise<React.ComponentType<object>>) => {
     let View: React.ComponentType<object> | null = null;
     dynamicViews.push(
@@ -1766,10 +1767,14 @@ describe("ConnectPage after copying the command", () => {
     userEvent.click(screen.getByRole("button", { name: /^(Copy|Copied)$/ }));
   const status = () =>
     screen.queryByRole("region", { name: "Connection status" });
-  const approveElsewhere = async () => {
-    postConnected();
-    await screen.findByText(/^Connected\./);
-  };
+  // The page starts to listen in an effect, a moment after the copy that
+  // makes it wait. An approval sent before then is lost, so send it until
+  // the page has heard one.
+  const approveElsewhere = () =>
+    waitFor(() => {
+      postConnected();
+      expect(screen.getByText(/^Connected\./)).toBeVisible();
+    });
 
   it("waits for approval once the command is copied, then offers the welcome prompt", async () => {
     show(["cursor"]);

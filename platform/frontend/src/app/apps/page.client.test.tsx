@@ -6,12 +6,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FilterBar } from "@/components/filter-bar";
 import { BulkActionsScope } from "@/components/ui/bulk-actions-context";
 import { takePendingProjectChatHandoff } from "@/lib/chat/pending-project-chat-handoff";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import AppsPage, { AppSection, matchesKind } from "./page.client";
 
 type AppListItem = archestraApiTypes.GetAppsResponses["200"]["data"][number];
@@ -27,9 +27,9 @@ const { appAccessState, mocks } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
-vi.mock("next/link", () => ({
+vi.mock("@/components/link", () => ({
   default: ({ children, ...props }: { children: ReactNode }) => (
     <a {...props}>{children}</a>
   ),

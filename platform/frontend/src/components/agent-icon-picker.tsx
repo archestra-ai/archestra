@@ -15,8 +15,6 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import dynamic from "next/dynamic";
-import Image from "next/image";
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AgentIcon, type AgentIconVariant } from "@/components/agent-icon";
@@ -24,6 +22,7 @@ import {
   isAgentImageIcon,
   isBuiltInServiceIcon,
 } from "@/components/agent-icon.utils";
+import Image from "@/components/image";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -32,6 +31,7 @@ import {
 } from "@/components/ui/popover";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
+import dynamic from "@/lib/dynamic";
 import { cn } from "@/lib/utils/tailwind";
 import { ServiceLogoPicker } from "./service-logo-picker";
 

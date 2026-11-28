@@ -5,8 +5,8 @@ import {
   type StatisticsTimeFrame,
   StatisticsTimeFrameSchema,
 } from "@archestra/shared";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   ALL_TIME_RANGE,
   isAllTime,

@@ -5,10 +5,10 @@ import {
   QueryClientProvider,
 } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, test, vi } from "vitest";
 import { conversationsQueryKey } from "@/lib/chat/conversations-query-key";
+import { usePathname } from "@/lib/navigation";
 import {
   clearPersistedQueryCache,
   restorePersistedQueryCache,
@@ -52,7 +52,7 @@ vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   resolveChatMcpElicitation: vi.fn(),
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 const wsHandlers: Record<string, (msg: unknown) => void> = {};
 vi.mock("@/lib/websocket/websocket", () => ({

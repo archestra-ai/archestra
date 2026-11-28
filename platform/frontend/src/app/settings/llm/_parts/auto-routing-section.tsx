@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import Link from "@/components/link";
 import { WithPermissions } from "@/components/roles/with-permissions";
 import { SettingsSaveBar } from "@/components/settings/settings-block";
 import { Switch } from "@/components/ui/switch";

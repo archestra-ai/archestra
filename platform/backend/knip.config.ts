@@ -43,8 +43,8 @@ const config: KnipConfig = {
   // not part of the backend module graph.
   ignore: ["src/static/**"],
   ignoreDependencies: [
-    // Provides tsc, which scripts/type-check.ts runs for `pnpm type-check`.
-    "typescript-7",
+    // Provides tsrs, which scripts/type-check.ts runs for `pnpm type-check`.
+    "tsrs",
   ],
   ignoreBinaries: [
     // oxlint and oxfmt are in root package.json

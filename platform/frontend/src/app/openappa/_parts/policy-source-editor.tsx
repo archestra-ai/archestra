@@ -3,10 +3,9 @@
 import { DocsPage, getDocsUrl } from "@archestra/shared";
 import type { OnMount } from "@monaco-editor/react";
 import { ExternalLink, LockKeyhole, TriangleAlert } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { Editor } from "@/components/editor";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
@@ -15,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useGuardrailsPolicy } from "@/lib/guardrails-policy.query";
+import { useRouter } from "@/lib/navigation";
 import {
   type PolicyDeclarations,
   useEffectivePolicy,

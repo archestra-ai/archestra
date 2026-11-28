@@ -20,7 +20,6 @@ import {
   Trash2,
   UsersRound,
 } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ChatListSkeleton } from "@/app/_parts/chat-list-skeleton";
 import { ConversationProjectActions } from "@/app/_parts/conversation-project-actions";
@@ -107,6 +106,7 @@ import { groupConversationsByDay } from "@/lib/chat/group-conversations-by-date"
 import { buildPinnedSidebarItems } from "@/lib/chat/pinned-sidebar-items";
 import { useFeature } from "@/lib/config/config.query";
 import type { Once } from "@/lib/hooks/use-once";
+import { usePathname, useRouter } from "@/lib/navigation";
 import {
   SIDEBAR_PINNED_PROJECTS_QUERY,
   useCreateProject,

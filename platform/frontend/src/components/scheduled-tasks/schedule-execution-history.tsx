@@ -1,9 +1,9 @@
 "use client";
 
 import { Bot, ChevronDown, ChevronRight, FileText } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode, UIEventHandler } from "react";
 import { useEffect, useRef, useState } from "react";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

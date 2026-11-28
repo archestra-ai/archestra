@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/hooks/use-app-name");
 // The scope check behind the save row asks which teams the caller belongs to.
@@ -45,7 +45,6 @@ vi.mock("../_parts/github-sync-panel", () => ({
   GithubSnapshotNotice: () => <div data-testid="github-snapshot-notice" />,
 }));
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useHasPermissions,
   useMissingPermissions,
@@ -53,6 +52,7 @@ import {
   useSession,
 } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useSkill, useUpdateSkill } from "@/lib/skills/skill.query";
 import { useMyTeams } from "@/lib/teams/team.query";
 import { SkillDetailPage } from "./page.client";

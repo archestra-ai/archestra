@@ -5,8 +5,8 @@ const config: KnipConfig = {
   project: ["**/*.ts"],
   ignore: [],
   ignoreDependencies: [
-    // Provides tsc, which scripts/type-check.ts runs for `pnpm type-check`.
-    "typescript-7",
+    // Provides tsrs, which scripts/type-check.ts runs for `pnpm type-check`.
+    "tsrs",
   ],
   ignoreBinaries: [
     // oxlint, oxfmt and tsx are in the workspace root package.json

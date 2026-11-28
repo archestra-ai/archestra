@@ -1,7 +1,7 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
+import dynamic from "@/lib/dynamic";
 
 const RoleCreatePage = dynamic(() =>
   // oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time

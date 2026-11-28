@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { useEnvironments } from "@/lib/environment.query";
 import EnvironmentsPageClient from "./page.client";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/environment.query", () => ({ useEnvironments: vi.fn() }));
 
@@ -50,7 +50,7 @@ describe("EnvironmentsPageClient action buttons", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     const { useRouter, useSearchParams, usePathname } =
-      await import("next/navigation");
+      await import("@/lib/navigation");
     vi.mocked(useRouter).mockReturnValue({
       replace,
     } as unknown as ReturnType<typeof useRouter>);

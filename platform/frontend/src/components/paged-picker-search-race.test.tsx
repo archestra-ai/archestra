@@ -18,7 +18,7 @@ import { SubagentsView } from "@/components/chat/agent-quick-edit/subagents-view
 import { RemoteUserSelect } from "@/components/remote-user-select";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 const origin = "http://localhost:9000";
 const server = setupServer();

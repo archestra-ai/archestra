@@ -7,8 +7,8 @@ import {
   Settings,
   SquareArrowOutUpRight,
 } from "lucide-react";
-import Link from "next/link";
 import type React from "react";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { PermissionButton } from "@/components/ui/permission-button";
 import {

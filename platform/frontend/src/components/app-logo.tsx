@@ -2,7 +2,7 @@
 "use client";
 
 import { useTheme } from "next-themes";
-import Image from "next/image";
+import Image from "@/components/image";
 import config from "@/lib/config/config";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useOrgTheme } from "@/lib/use-org-theme";
@@ -29,7 +29,6 @@ export function AppLogo() {
       // the width of its container, and in a container sized by its content
       // that width is zero, so the logo would not show at all.
       <div className="mx-auto w-[200px] max-w-full space-y-1 text-center">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={effectiveLogo}
           alt={`${appName} logo`}

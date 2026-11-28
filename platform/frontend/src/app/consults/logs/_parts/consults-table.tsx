@@ -7,7 +7,6 @@ import {
   Loader2,
   Megaphone,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useCallback, useMemo } from "react";
 import { useLogsHeaderAction } from "@/app/_parts/logs-section-layout";
 import { yellHref } from "@/app/openappa/_parts/yell-row";
@@ -26,6 +25,7 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useCursorPagination } from "@/lib/hooks/use-cursor-pagination";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDateTimeRangePicker } from "@/lib/hooks/use-date-time-range-picker";
+import { useRouter } from "@/lib/navigation";
 import { useResolveOpenAppaYell } from "@/lib/openappa-yells.query";
 import {
   type ExternalConsultOutcome,

@@ -20,6 +20,9 @@ vi.mock("@sentry/node", () => ({
   setUser: vi.fn(),
 }));
 
+/** The route of a request some route matched: none of the frontend's. */
+const MATCHED_ROUTE = { url: "/matched", config: {} };
+
 describe("Authnz", () => {
   const authnz = new Authnz();
 
@@ -29,6 +32,7 @@ describe("Authnz", () => {
         url: "/.well-known/acme-challenge/test-token",
         method: "GET",
         headers: {},
+        routeOptions: MATCHED_ROUTE,
       } as FastifyRequest;
 
       const mockReply = {
@@ -56,6 +60,7 @@ describe("Authnz", () => {
           url,
           method: "GET",
           headers: {},
+          routeOptions: MATCHED_ROUTE,
         } as FastifyRequest;
 
         const mockReply = {
@@ -75,6 +80,7 @@ describe("Authnz", () => {
         url: "/some/protected/path",
         method: "OPTIONS",
         headers: {},
+        routeOptions: MATCHED_ROUTE,
       } as FastifyRequest;
 
       const mockReply = {
@@ -110,6 +116,7 @@ describe("Authnz", () => {
           url,
           method: "GET",
           headers: {},
+          routeOptions: MATCHED_ROUTE,
         } as FastifyRequest;
 
         const mockReply = {
@@ -130,6 +137,7 @@ describe("Authnz", () => {
           url: `${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/darwin-arm64`,
           method,
           headers: {},
+          routeOptions: MATCHED_ROUTE,
         } as FastifyRequest;
         const reply = {
           status: vi.fn().mockReturnThis(),
@@ -154,6 +162,7 @@ describe("Authnz", () => {
         url: OAUTH_CALLBACK_PATH,
         method: "POST",
         headers: {},
+        routeOptions: MATCHED_ROUTE,
       } as FastifyRequest;
       const reply = {
         status: vi.fn().mockReturnThis(),
@@ -180,6 +189,7 @@ describe("Authnz", () => {
             url,
             method: "POST",
             headers: {},
+            routeOptions: MATCHED_ROUTE,
           } as FastifyRequest;
 
           const mockReply = {
@@ -217,6 +227,7 @@ describe("Authnz", () => {
           url,
           method: "POST",
           headers: {},
+          routeOptions: MATCHED_ROUTE,
         } as FastifyRequest;
 
         const mockReply = {
@@ -238,6 +249,7 @@ describe("Authnz", () => {
         url: publicSsoProviderUrl,
         method: "GET",
         headers: {},
+        routeOptions: MATCHED_ROUTE,
       } as FastifyRequest;
 
       const mockReply = {
@@ -262,7 +274,12 @@ describe("Authnz", () => {
           send: vi.fn(),
         } as unknown as FastifyReply;
         await authnz.handle(
-          { url, method: "GET", headers: {} } as FastifyRequest,
+          {
+            url,
+            method: "GET",
+            headers: {},
+            routeOptions: MATCHED_ROUTE,
+          } as FastifyRequest,
           mockReply,
         );
         expect(mockReply.status).not.toHaveBeenCalled();
@@ -274,6 +291,7 @@ describe("Authnz", () => {
             url: "/api/agent-identity/spiffe/keys",
             method: "POST",
             headers: {},
+            routeOptions: MATCHED_ROUTE,
           } as FastifyRequest,
           {
             status: vi.fn().mockReturnThis(),
@@ -289,6 +307,7 @@ describe("Authnz", () => {
         url: "/api/config/public",
         method: "GET",
         headers: {},
+        routeOptions: MATCHED_ROUTE,
       } as FastifyRequest;
 
       const mockReply = {
@@ -359,6 +378,7 @@ describe("Authnz", () => {
         url: publicAppearanceUrl,
         method: "GET",
         headers: {},
+        routeOptions: MATCHED_ROUTE,
       } as FastifyRequest;
 
       const mockReply = {
@@ -440,6 +460,7 @@ describe("Authnz", () => {
           url,
           method: "POST",
           headers: {},
+          routeOptions: MATCHED_ROUTE,
         } as FastifyRequest;
 
         const mockReply = {
@@ -489,6 +510,7 @@ describe("Authnz", () => {
           url,
           method: "GET",
           headers: {},
+          routeOptions: MATCHED_ROUTE,
         } as FastifyRequest;
 
         const mockReply = {
@@ -514,6 +536,7 @@ describe("Authnz", () => {
           url,
           method: "GET",
           headers: {},
+          routeOptions: MATCHED_ROUTE,
         } as FastifyRequest;
 
         const mockReply = {
@@ -542,6 +565,7 @@ describe("Authnz", () => {
           method: "GET",
           headers: {},
           routeOptions: {
+            ...MATCHED_ROUTE,
             schema: {
               operationId: "SomeProtectedRoute",
             },
@@ -777,6 +801,7 @@ describe("Authnz", () => {
         url: CONNECTOR_URL,
         method: "POST",
         headers: { authorization: "Bearer connector-token" },
+        routeOptions: MATCHED_ROUTE,
       } as FastifyRequest;
       const mockReply = makeReply();
 
@@ -793,6 +818,7 @@ describe("Authnz", () => {
         url: CONNECTOR_URL,
         method: "POST",
         headers: { host: "localhost:9000" },
+        routeOptions: MATCHED_ROUTE,
       } as FastifyRequest;
       const mockReply = makeReply();
 

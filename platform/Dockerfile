@@ -325,21 +325,6 @@ COPY archestra-rs/router-rs/package.json archestra-rs/router-rs/
 # Install all dependencies
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile
 
-# CVE-2026-33671: Next.js bundles picomatch 4.0.3 at dist/compiled/picomatch/.
-# pnpm overrides cannot reach this vendored copy; upstream has not re-vendored
-# yet (tracked at vercel/next.js#92950). Replace it with the 4.0.4 package tree.
-# The path resolves through the symlink frontend/node_modules/next → .pnpm/next@.../node_modules/next,
-# so overwriting once updates every reference.
-RUN set -eux; \
-    cd /tmp; \
-    wget -q -O picomatch-4.0.4.tgz https://registry.npmjs.org/picomatch/-/picomatch-4.0.4.tgz; \
-    echo "515b5ab666558ed9a117483a310892aede54a68dd78f2d8db6604513e578571c  picomatch-4.0.4.tgz" | sha256sum -c -; \
-    target=/app/frontend/node_modules/next/dist/compiled/picomatch; \
-    rm -rf "$target"/*; \
-    tar -xzf picomatch-4.0.4.tgz --strip-components=1 -C "$target"; \
-    rm -f picomatch-4.0.4.tgz; \
-    grep -q '"version": "4.0.4"' "$target/package.json"
-
 # <----- Rust dependency cache ----->
 # Alpine's packaged rustc lags platform/rust-toolchain.toml; take that release from the official musl image.
 FROM rust:1.97.1-alpine3.23@sha256:c4a364ddbf684fe038e6fa6a4f25b30c8dc85247423e0e660676ece0d17be4a2 AS rust-toolchain
@@ -435,9 +420,6 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
          --filter @archestra/openappa-rs \
          --filter @archestra/router-rs build
 
-# The constrained frontend build uses the dev-lite Bash entrypoint.
-RUN apk add --no-cache bash
-
 # VERSION is intentionally declared after the native RUN. Build args implicitly
 # participate in following RUN cache keys, and every staging commit has a new
 # VERSION even when the Rust workspace is unchanged.
@@ -454,8 +436,6 @@ COPY patches ./patches
 COPY backend ./backend
 COPY frontend ./frontend
 COPY shared ./shared
-
-ENV NEXT_TELEMETRY_DISABLED=1
 
 # VERSION is exported as env var for child processes (used by Sentry source map upload)
 ENV VERSION=${VERSION}
@@ -486,11 +466,13 @@ FROM builder-base AS builder
 # copied. Include shared's synthetic build task so its source remains in the
 # backend/frontend Turbo cache keys while excluding the four N-API tasks.
 RUN --mount=type=cache,target=/app/.turbo \
-    --mount=type=cache,target=/app/frontend/.next/cache \
     --mount=type=secret,id=sentry_auth_token,env=SENTRY_AUTH_TOKEN \
     SENTRY_URL=https://de.sentry.io/ \
     pnpm exec turbo build --filter=@backend --filter=@frontend \
-      --filter=@archestra/shared --only
+      --filter=@archestra/shared --only \
+    # The frontend's source maps are for error reporting, uploaded by its
+    # build; no browser is served one, so the image carries none.
+    && find frontend/dist -name '*.map' -delete
 
 # Assemble the production backend with `pnpm deploy` — pnpm's recommended
 # monorepo packaging step (https://pnpm.io/cli/deploy). It produces a
@@ -511,15 +493,14 @@ RUN --mount=type=cache,target=/app/.turbo \
 # injecting would copy workspace packages into node_modules instead of
 # symlinking them, changing the dev/Tilt layout and breaking the NAPI crates'
 # watch-mode rebuilds. --legacy scopes the deploy semantics to this build step
-# only, leaving local development untouched. The frontend is intentionally not
-# deployed here: `next build` already emits a self-contained standalone server
-# (frontend/.next/standalone), which we copy directly below.
+# only, leaving local development untouched. The frontend needs no deploy step:
+# its build (frontend/dist) is static files, copied below.
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
     pnpm deploy --filter=@backend --prod --legacy /prod/backend
 
 # Trim the deployed tree to what the server loads: drop the optional peers
-# pnpm resolved for better-auth and drizzle-orm (Next.js with its SWC binary,
-# Vitest with msw/vite/TypeScript, PGlite), plus every third-party source map
+# pnpm resolved for better-auth and drizzle-orm (Vitest with
+# msw/vite/TypeScript, PGlite), plus every third-party source map
 # and type declaration. The server keeps its own dist/*.map for
 # ARCHESTRA_NODE_SOURCE_MAPS=true. About 700 MB of the 1.4 GB tree; the script fails the
 # build if the bundle ever imports a package it removes.
@@ -527,7 +508,7 @@ COPY docker/scripts/prune-backend-deploy.mjs /tmp/prune-backend-deploy.mjs
 RUN node /tmp/prune-backend-deploy.mjs /prod/backend
 
 # <----- Runtime stage (shared by both published images) ----->
-# Everything both images run: the backend, the frontend, the Node supervisor
+# Everything both images run: the backend, the built frontend it serves, the Node supervisor
 # (docker/scripts/supervisor.mjs), git, kubectl and the Dagger CLI. Two images
 # are built on it:
 #   unified-slim  the Kubernetes image (archestra/platform:<version>-slim, the
@@ -563,25 +544,23 @@ ARG VERSION=dev
 ARG TARGETARCH
 
 ENV NODE_ENV=production
-# disable telemetry for next.js
-ENV NEXT_TELEMETRY_DISABLED=1
 
 ENV ARCHESTRA_VERSION=${VERSION}
-# 127.0.0.1, not `localhost`: the API and the Next.js server both bind IPv4
-# only (backend config.ts pins the API to 0.0.0.0; supervisor.mjs starts Next with
-# HOSTNAME=0.0.0.0), while `localhost` resolves to ::1 first — getaddrinfo
+# The server's own address inside the container: one server answers the web
+# app and the API on port 3000.
+#
+# 127.0.0.1, not `localhost`: the server binds IPv4 only (backend config.ts
+# pins it to 0.0.0.0), while `localhost` resolves to ::1 first — getaddrinfo
 # applies RFC 6724 precedence regardless of /etc/hosts order, and musl has no
-# /etc/gai.conf to retune it. Naming it would start every hop to the backend on
+# /etc/gai.conf to retune it. Naming it would start every in-container call on
 # an address with no listener. See issues #4917 and #6933, and LOOPBACK_HOST in
 # shared/consts.ts.
-#
-# This is read at runtime by the SSR/API-route consumers (frontend proxy.ts,
-# the generated API client, lib/config/config.ts). The Next.js `rewrites()`
-# destination is NOT one of them: with output "standalone" it is resolved
-# during `pnpm build` in the builder stage — where this variable does not
-# exist — and frozen into .next/routes-manifest.json, so that path is governed
-# by DEFAULT_INTERNAL_API_BASE_URL in shared/consts.ts instead.
-ENV ARCHESTRA_INTERNAL_API_BASE_URL="http://127.0.0.1:9000"
+ENV ARCHESTRA_INTERNAL_API_BASE_URL="http://127.0.0.1:3000"
+# The API's former port. The same server still answers on it, so probes,
+# ingresses and clients configured for 9000 keep working; it logs a
+# deprecation warning and will be removed in a later release. Empty turns it
+# off.
+ENV ARCHESTRA_DEPRECATED_API_PORT="9000"
 ENV ARCHESTRA_API_BASE_URL=""
 # Empty, so analytics follows its default: on in this production image, off
 # when ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED is "true". Operators override it.
@@ -591,9 +570,7 @@ ENV ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING="false"
 ENV ARCHESTRA_SENTRY_FRONTEND_DSN=""
 ENV ARCHESTRA_SENTRY_ENVIRONMENT=""
 
-# Idle keep-alive window (ms) for both HTTP servers in this image: the Fastify
-# API reads it directly, and supervisor.mjs maps it onto KEEP_ALIVE_TIMEOUT for the
-# Next.js standalone server, which otherwise falls back to Node's 5s default.
+# Idle keep-alive window (ms) of the HTTP server in this image.
 # It has to stay above the keep-alive timeout of whatever proxies the container
 # (a cloud load balancer holds pooled connections far longer than 5s), so
 # declaring it here gives every deployment a safe value while leaving it
@@ -692,7 +669,7 @@ VOLUME /app/data
 
 # Runtime files. The backend and its full node_modules arrive as a single
 # self-contained tree from the builder's `pnpm deploy` output (copied below),
-# and the frontend ships as Next's standalone server, so no package manifests
+# and the frontend is static files the backend serves, so no package manifests
 # or `pnpm install` are needed in this stage.
 COPY docker/scripts/docker-entrypoint.sh /docker-entrypoint.sh
 COPY docker/scripts/docker-banner.mjs docker/scripts/entrypoint.mjs \
@@ -723,33 +700,31 @@ COPY --from=vaf-add-on-builder /out/ ./mfiles-vaf-add-on/
 # computers from this directory. It is empty while the lock pins no release.
 COPY --from=archestra-cli-release /out/ ./archestra-cli/
 
-# Copy built frontend
-COPY --from=builder /app/frontend/public ./frontend/public
-COPY --from=builder /app/frontend/.next/standalone ./
-# Next.js writes optimized images here at runtime, also as a non-root user.
-RUN mkdir -p /app/frontend/.next/cache && \
-    chown 10001:0 /app/frontend/.next/cache && \
-    chmod 0775 /app/frontend/.next/cache
+# The built frontend, which the backend serves from ../frontend/dist.
+#
+# A browser tab left open across a deployment asks for the previous release's
+# content-hashed files, so those are kept beside the new ones: the previous
+# release's first (from the CI build context), this build's on top. File
+# names carry a hash of their content, so the two never collide.
+COPY docker/prev-static-assets/ ./frontend/dist/assets/
+# Vite's assets folder is flat. The release before this one kept its assets
+# in subfolders, which nothing asks for any more; this line can go once no
+# previous release has them.
+RUN find /app/frontend/dist/assets -mindepth 1 -type d -prune -exec rm -rf {} +
+COPY --from=builder /app/frontend/dist ./frontend/dist
 
-# Copy previous version's static assets first (from CI build context)
-# Content-hashed filenames ensure no conflicts between versions
-COPY docker/prev-static-assets/ ./frontend/.next/static/
-
-# Copy current build's assets on top
-COPY --from=builder /app/frontend/.next/static ./frontend/.next/static
-
-# Keep a clean copy of ONLY this build's assets (not accumulated)
-# CI will extract from this path for the NEXT deployment
-COPY --from=builder /app/frontend/.next/static /static-assets-source/
+# Only this build's hashed files (not the accumulated set), which CI extracts
+# for the next release's build.
+COPY --from=builder /app/frontend/dist/assets /static-assets-source/
 
 RUN chmod +x /docker-entrypoint.sh
 
 # Expose ports
-EXPOSE 9000 9050 3000
+EXPOSE 3000 9050 9000
 
-# Health check. Probes a static public file rather than `/`: `/` redirects to
-# /chat, and rendering a page fetches appearance settings from the backend,
-# which put two request log lines into `docker logs` every 30 seconds.
+# Health check. Probes a static public file rather than `/` or `/health`: it
+# is answered only once the server serves the app, and writes no request log
+# line into `docker logs` every 30 seconds.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
     CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/default-favicon.ico || exit 1
 
@@ -787,9 +762,9 @@ COPY --from=slim-rootfs /rootfs/ /
 # The runtime stage's environment, which a new base does not inherit. Keep the
 # two lists equal (.github/scripts/test_platform_dockerfile.py checks it).
 ENV NODE_ENV=production
-ENV NEXT_TELEMETRY_DISABLED=1
 ENV ARCHESTRA_VERSION=${VERSION}
-ENV ARCHESTRA_INTERNAL_API_BASE_URL="http://127.0.0.1:9000"
+ENV ARCHESTRA_INTERNAL_API_BASE_URL="http://127.0.0.1:3000"
+ENV ARCHESTRA_DEPRECATED_API_PORT="9000"
 ENV ARCHESTRA_API_BASE_URL=""
 ENV ARCHESTRA_ANALYTICS=""
 ENV ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED="false"
@@ -801,7 +776,7 @@ ENV NODE_EXTRA_CA_CERTS="/etc/ssl/certs/cloud-database-ca-bundle.pem"
 ENV _EXPERIMENTAL_DAGGER_CLI_BIN=/usr/local/bin/dagger
 WORKDIR /app
 VOLUME /app/data
-EXPOSE 9000 9050 3000
+EXPOSE 3000 9050 9000
 # Same probe as the docker run image, without wget.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
     CMD ["node", "-e", "fetch('http://127.0.0.1:3000/default-favicon.ico', { signal: AbortSignal.timeout(8000) }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]

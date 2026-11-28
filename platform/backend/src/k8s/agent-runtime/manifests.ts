@@ -105,9 +105,9 @@ export function buildAgentRuntimeTurnScript(
         throw new Error("Invalid runtime environment variable name");
       return `export ${name}=${shellQuote(value)}`;
     }),
-    ...(spec.renewableCredentials
-      ? [waitForCredentialProjection(spec.taskId)]
-      : []),
+    // Every turn has a bundle, and the image's credential readers reject one
+    // that belongs to another turn, so static credentials wait for it too.
+    waitForCredentialProjection(spec.taskId),
     resolveEntrypoint(spec.command),
   ].join("\n");
 }
@@ -597,7 +597,10 @@ function buildResourceRequirements(
   };
 }
 
-/** A continuation must not launch against the previous turn's projected Secret. */
+/**
+ * A continuation must not launch against the previous turn's projected Secret:
+ * the file is empty after a release, or still names the previous turn.
+ */
 function waitForCredentialProjection(taskId: string): string {
   return [
     "credential_polls=0",

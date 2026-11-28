@@ -10,6 +10,7 @@ import {
   beforeAll,
   beforeEach,
   expect,
+  type Mock,
   test,
   vi,
 } from "vitest";
@@ -158,14 +159,18 @@ function readOnly() {
   );
 }
 
-type Hold = ReturnType<typeof held>;
 /** A request that waits in its handler until the test releases it. */
-function held() {
+type Hold = {
+  arrived: Mock<() => void>;
+  release: () => void;
+  wait: () => Promise<void>;
+};
+function held(): Hold {
   let release = () => {};
   const released = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const arrived = vi.fn();
+  const arrived = vi.fn<() => void>();
   const hold = {
     arrived,
     release,

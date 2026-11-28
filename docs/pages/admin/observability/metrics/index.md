@@ -17,11 +17,11 @@ Each process serves its own registry, so scrape every pod:
 | Process | Endpoint | Emits |
 | --- | --- | --- |
 | Web | `http://<pod>:9050/metrics` | Requests served by the web tier: LLM, MCP, Guardrails, chat, coding agents, HTTP |
-| Worker | `http://<pod>:9000/metrics` | Knowledge Base syncs and embeddings, the task queue, scheduled tasks, and the LLM and MCP calls they make |
+| Worker | `http://<pod>:3000/metrics` | Knowledge Base syncs and embeddings, the task queue, scheduled tasks, and the LLM and MCP calls they make |
 
 The Helm chart runs the worker as its own Deployment by default. Sum counters across web and worker pods: an agent run from a schedule reports its LLM metrics from a worker pod.
 
-[`ARCHESTRA_METRICS_PORT`](/docs/admin/deployment/configuration#ARCHESTRA_METRICS_PORT) changes the web port. Worker pods serve metrics on their API port, `9000`.
+[`ARCHESTRA_METRICS_PORT`](/docs/admin/deployment/configuration#ARCHESTRA_METRICS_PORT) changes the web port. Worker pods serve metrics on their API port, `3000`. Port 9000 still answers there and is deprecated.
 
 ### Authentication
 
@@ -49,7 +49,7 @@ archestra:
     prometheus.io/path: /metrics
 ```
 
-The chart rewrites `prometheus.io/port` to `9000` on worker pods.
+The chart rewrites `prometheus.io/port` to `3000` on worker pods.
 
 To check a pod, run `curl -s http://<pod>:9050/metrics | grep "# HELP llm_"`. Add `-H "Authorization: Bearer <secret>"` when a secret is set.
 

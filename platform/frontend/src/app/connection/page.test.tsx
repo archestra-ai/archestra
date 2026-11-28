@@ -12,6 +12,7 @@ import {
   fireEvent,
   render as rtlRender,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -1591,10 +1592,14 @@ describe("ConnectPage after copying the command", () => {
     userEvent.click(screen.getByRole("button", { name: /^(Copy|Copied)$/ }));
   const status = () =>
     screen.queryByRole("region", { name: "Connection status" });
-  const approveElsewhere = async () => {
-    postConnected();
-    await screen.findByText(/^Connected\./);
-  };
+  // The page starts to listen in an effect, a moment after the copy that
+  // makes it wait. An approval sent before then is lost, so send it until
+  // the page has heard one.
+  const approveElsewhere = () =>
+    waitFor(() => {
+      postConnected();
+      expect(screen.getByText(/^Connected\./)).toBeVisible();
+    });
 
   it("waits for approval once the command is copied, then offers the welcome prompt", async () => {
     show(["cursor"]);

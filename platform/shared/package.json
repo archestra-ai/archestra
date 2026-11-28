@@ -36,6 +36,8 @@
     "./oauth": "./oauth.ts",
     "./opencode-provider-routes": "./opencode-provider-routes.ts",
     "./permission.types": "./permission.types.ts",
+    "./route-table": "./route-table.ts",
+    "./document-boot": "./document-boot.ts",
     "./roles": "./roles.ts",
     "./sso-template-helpers": "./sso-template-helpers.ts",
     "./subscription-credentials": "./subscription-credentials.ts",

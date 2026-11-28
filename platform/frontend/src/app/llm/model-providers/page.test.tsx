@@ -43,7 +43,7 @@ function urlState(query = "") {
 }
 
 vi.mock("@/app/_parts/use-settings-area-access");
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({
     alt,
     ...props
@@ -67,7 +67,7 @@ vi.mock("@/components/page-layout", () => ({
   ),
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/auth/auth.query");
 
@@ -377,9 +377,9 @@ vi.mock("@/components/ui/select", () => ({
 }));
 vi.mock("@/lib/entity-labels.query");
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import ApiKeysPage from "./page";
 

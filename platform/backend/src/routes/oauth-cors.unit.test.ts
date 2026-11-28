@@ -6,6 +6,7 @@ import {
   createOAuthAwareCorsDelegate,
   isOAuthAuthorizePath,
   isPublicOAuthCorsPath,
+  isSamlAssertionPost,
 } from "./oauth-cors";
 
 describe("isPublicOAuthCorsPath", () => {
@@ -146,5 +147,25 @@ describe("createOAuthAwareCorsDelegate (wired into @fastify/cors)", () => {
       response.headers["access-control-allow-credentials"],
     ).toBeUndefined();
     await app.close();
+  });
+});
+
+describe("isSamlAssertionPost", () => {
+  test("is the identity provider's form post to the ACS endpoint", () => {
+    expect(
+      isSamlAssertionPost({
+        method: "POST",
+        url: "/api/auth/sso/saml2/sp/acs/okta?RelayState=x",
+      }),
+    ).toBe(true);
+  });
+
+  test.each([
+    { method: "GET", url: "/api/auth/sso/saml2/sp/acs/okta" },
+    { method: "POST", url: "/api/auth/sign-in/email" },
+    { method: "POST", url: "/api/auth/sso/saml2/sp/metadata" },
+    { method: "POST", url: "/x/api/auth/sso/saml2/sp/acs/okta" },
+  ])("is not $method $url", (request) => {
+    expect(isSamlAssertionPost(request)).toBe(false);
   });
 });

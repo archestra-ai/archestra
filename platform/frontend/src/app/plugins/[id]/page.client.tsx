@@ -10,7 +10,6 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
   useEffect,
@@ -45,6 +44,7 @@ import {
 import { WizardFooter } from "@/components/wizard-footer";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { formatPermissionConstraint } from "@/lib/auth/auth.utils";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   type PluginDetail,
   usePlugin,

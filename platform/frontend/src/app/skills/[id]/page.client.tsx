@@ -2,7 +2,6 @@
 
 import { E2eTestId, GIT_PROVIDER_LABELS } from "@archestra/shared";
 import { History, Info, Loader2, MoreHorizontal, Trash2 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
   useEffect,
@@ -41,6 +40,7 @@ import {
   notYoursToChange,
 } from "@/lib/design/resource-lexicon";
 import { useAppIconLogo } from "@/lib/hooks/use-app-name";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { parseManifestFields } from "@/lib/skills/manifest-compose";
 import type { SkillManifestProblem } from "@/lib/skills/manifest-problem";
 import { useSkill, useUpdateSkill } from "@/lib/skills/skill.query";

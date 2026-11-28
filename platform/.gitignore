@@ -1,7 +1,6 @@
 # compiled output
 dist
 # dev/run-backend-dev.sh build staging (moved over backend/dist on success)
-.dist-next.*
 .dist-old.*
 .dist-swap.lock*
 node_modules
@@ -11,9 +10,6 @@ target
 *.node.tmp
 # scripts/napi-prebuilt.mjs: which prebuilt addon a package holds, and its lock
 .napi-prebuilt*
-.next
-.next-*
-next-env.d.ts
 
 # Logs
 *.log

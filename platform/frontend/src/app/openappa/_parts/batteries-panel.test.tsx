@@ -15,7 +15,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSyncExternalStore } from "react";
 import {
   afterAll,
@@ -27,6 +26,7 @@ import {
   vi,
 } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   type OpenAppaBatteryChange,
   resolveOpenAppaBatteryChangesPrompt,
@@ -41,7 +41,7 @@ vi.mock("@/components/editor", () => ({
   Editor: ({ value }: { value: string }) => <pre>{value}</pre>,
 }));
 vi.mock("@/lib/auth/auth.query");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 // Radix Select uses scrollIntoView and pointer capture, which jsdom lacks.
 Element.prototype.scrollIntoView = vi.fn();

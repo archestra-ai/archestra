@@ -1,8 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { useRouter } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
 import { type TableRowAction, TableRowActions } from "./table-row-actions";
 
 // Only the permission answer is stubbed. The sibling suite stands PermissionButton
@@ -10,7 +10,7 @@ import { type TableRowAction, TableRowActions } from "./table-row-actions";
 // refusal that no longer refuses can hide, so this suite wires the real button,
 // the real Button styling and the real tooltip together and clicks the result.
 vi.mock("@/lib/auth/auth.query");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 const prefetch = vi.fn();
 

@@ -9,8 +9,8 @@ is not changed.
 ```
  Mac                                   Lima VM (Ubuntu, own disk)
  ───────────────────────               ─────────────────────────────────
- browser  localhost:13000  ──────────▶ :3000  frontend (next dev)  ┐ first
-          localhost:19000  ──────────▶ :9000  backend              │ checkout's
+ browser  localhost:13000  ──────────▶ :3000  app and API          ┐ first
+          localhost:19000  ──────────▶ :9000  API, deprecated port │ checkout's
           localhost:20350  ──────────▶ :10350 Tilt UI              ┘ stack
           localhost:13001… ──────────▶ :13001… next checkouts' stacks, same ports
  checkout ── Mutagen, one way ───────▶ ~/sync/<folder> (no .git)

@@ -2,7 +2,6 @@
 
 import { LLM_PROXY_OAUTH_SCOPE } from "@archestra/shared";
 import { KeyRound, Plus, ShieldCheck, Waypoints } from "lucide-react";
-import Link from "next/link";
 import { type ReactNode, useId, useState } from "react";
 import {
   getProxyEndpointProviders,
@@ -10,6 +9,7 @@ import {
 } from "@/app/connection/connection-flow.utils";
 import { OauthTokenRequest } from "@/components/connect-rail";
 import { IdentityProviderSelect } from "@/components/identity-provider-select";
+import Link from "@/components/link";
 import { LlmConnectionDialogs } from "@/components/llm-connect-steps";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";

@@ -21,17 +21,16 @@ async function openWebSetup(page: Page) {
 // Exercise the deployment-configured public endpoint, as production does.
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
-    let runtimeEnv: Record<string, string>;
-    Object.defineProperty(window, "__ENV", {
-      configurable: true,
-      get: () => runtimeEnv,
-      set: (value: Record<string, string>) => {
-        runtimeEnv = {
-          ...value,
-          NEXT_PUBLIC_ARCHESTRA_API_BASE_URL: "https://gateway.example.test",
-        };
+    // What the backend writes into the document it serves.
+    (window as unknown as Record<string, unknown>).__ARCHESTRA_BOOT__ = {
+      env: {
+        apiBaseUrl: "https://gateway.example.test",
+        enterpriseLicenseActivated: false,
+        fullWhiteLabeling: false,
       },
-    });
+      hasSessionCookie: false,
+      shell: null,
+    };
   });
 });
 

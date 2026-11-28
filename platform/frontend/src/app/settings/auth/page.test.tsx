@@ -26,7 +26,7 @@ vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/clients/auth/auth-client");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/hooks/use-app-name");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/role.query", () => ({
   useRoles: vi.fn(() => ({
@@ -50,7 +50,6 @@ vi.mock("@/lib/role.query", () => ({
   })),
 }));
 
-import { useSearchParams } from "next/navigation";
 import {
   useAllPermissions,
   useHasPermissions,
@@ -63,6 +62,7 @@ import {
   useSmallTeamTier,
 } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useSearchParams } from "@/lib/navigation";
 import {
   useOrganization,
   useUpdateAuthSettings,

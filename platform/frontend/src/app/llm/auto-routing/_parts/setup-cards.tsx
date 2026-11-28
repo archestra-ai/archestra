@@ -7,8 +7,8 @@ import {
   Layers,
   Sparkles,
 } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
+import Link from "@/components/link";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,

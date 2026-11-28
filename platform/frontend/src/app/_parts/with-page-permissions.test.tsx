@@ -1,7 +1,6 @@
 import type { Permissions } from "@archestra/shared";
 import { predefinedPermissionsMap } from "@archestra/shared/access-control";
 import { render, screen } from "@testing-library/react";
-import { usePathname, useRouter } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   useHasAnyPagePermissions,
@@ -11,10 +10,11 @@ import {
 import { hasPagePermissions } from "@/lib/auth/auth.utils";
 import { useFeature } from "@/lib/config/config.query";
 import { useTeamLimitAccess } from "@/lib/limits-access";
+import { usePathname, useRouter } from "@/lib/navigation";
 import { useServerRulesAccess } from "@/lib/openappa-github-sync.query";
 import { WithPagePermissions } from "./with-page-permissions";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/limits-access");

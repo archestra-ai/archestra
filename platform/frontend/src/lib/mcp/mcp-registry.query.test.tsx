@@ -169,7 +169,7 @@ describe("registry early requests", () => {
   it("hand the page and the index the requests already in flight, without sending them again", async () => {
     searchMcpRegistryMock.mockResolvedValue(page);
     getIssueIndexMock.mockResolvedValue(index);
-    startMcpRegistryEarlyRequests({ page: body, index: true });
+    startMcpRegistryEarlyRequests({ page: body });
     expect(searchMcpRegistryMock).toHaveBeenCalledTimes(1);
     expect(getIssueIndexMock).toHaveBeenCalledTimes(1);
 
@@ -190,7 +190,7 @@ describe("registry early requests", () => {
     getIssueIndexMock
       .mockResolvedValueOnce({ error: { status: 401 } })
       .mockResolvedValue(index);
-    startMcpRegistryEarlyRequests({ page: body, index: true });
+    startMcpRegistryEarlyRequests({ page: body });
 
     const { result } = renderRegistry();
 
@@ -205,7 +205,7 @@ describe("registry early requests", () => {
   it("are taken once: a later mount fetches its own", async () => {
     searchMcpRegistryMock.mockResolvedValue(page);
     getIssueIndexMock.mockResolvedValue(index);
-    startMcpRegistryEarlyRequests({ page: body, index: true });
+    startMcpRegistryEarlyRequests({ page: body });
     const first = renderRegistry();
     await waitFor(() =>
       expect(first.result.current.page.data?.data[0]?.id).toBe("cat-a"),
@@ -219,23 +219,11 @@ describe("registry early requests", () => {
     expect(searchMcpRegistryMock).toHaveBeenCalledTimes(2);
   });
 
-  it("leave out the index when the document already carries it", async () => {
-    searchMcpRegistryMock.mockResolvedValue(page);
-
-    startMcpRegistryEarlyRequests({ page: body, index: false });
-
-    expect(searchMcpRegistryMock).toHaveBeenCalledTimes(1);
-    expect(getIssueIndexMock).not.toHaveBeenCalled();
-  });
-
   it("drop an earlier load's requests when a page load starts its own", async () => {
     searchMcpRegistryMock.mockResolvedValue(page);
     getIssueIndexMock.mockResolvedValue(index);
-    startMcpRegistryEarlyRequests({ page: body, index: false });
-    startMcpRegistryEarlyRequests({
-      page: { ...body, offset: 10 },
-      index: false,
-    });
+    startMcpRegistryEarlyRequests({ page: body });
+    startMcpRegistryEarlyRequests({ page: { ...body, offset: 10 } });
 
     // The first load's page was never taken and is gone: mounting it fetches.
     const { result } = renderRegistry();

@@ -6,7 +6,6 @@ import {
   PredefinedRoleNameSchema,
 } from "@archestra/shared";
 import { ShieldCheck } from "lucide-react";
-import dynamic from "next/dynamic";
 import {
   AccountRow,
   AccountRowMuted,
@@ -24,6 +23,7 @@ import {
 } from "@/components/ui/tooltip";
 import { useSession } from "@/lib/auth/auth.query";
 import { usePermissionSources } from "@/lib/auth/permission-sources.query";
+import dynamic from "@/lib/dynamic";
 import { useActiveMemberRole } from "@/lib/organization.query";
 import { useMyTeams } from "@/lib/teams/team.query";
 

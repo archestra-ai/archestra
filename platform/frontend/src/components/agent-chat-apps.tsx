@@ -13,7 +13,6 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useSettingsAreaAccess } from "@/app/_parts/use-settings-area-access";
@@ -27,6 +26,7 @@ import { AgentSlackBotSection } from "@/components/agent-slack-bot-section";
 import { ChannelIcon } from "@/components/channel-icon";
 import { CopyButton } from "@/components/copy-button";
 import { FormDialog } from "@/components/form-dialog";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { SettingsSection } from "@/components/settings-section";
 import { Badge } from "@/components/ui/badge";

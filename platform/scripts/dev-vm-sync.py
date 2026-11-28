@@ -376,7 +376,6 @@ def vm_settings(stack):
         settings = {
             "ARCHESTRA_DATABASE_URL": "postgresql://archestra:archestra_dev_password@localhost:%d/archestra_dev?schema=public" % p["postgres"],
             "ARCHESTRA_INTERNAL_API_BASE_URL": "http://localhost:%d" % p["api"],
-            "NEXT_PUBLIC_ARCHESTRA_INTERNAL_API_BASE_URL": "http://localhost:%d" % p["api"],
             "ARCHESTRA_METRICS_PORT": str(p["metrics"]),
             "ARCHESTRA_K8S_NAMESPACE": ns,
             "ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE": ns,

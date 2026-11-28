@@ -1,6 +1,5 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import { useEffect } from "react";
 import { LoadingState } from "@/components/loading";
 import { PageLayout } from "@/components/page-layout";
@@ -9,6 +8,7 @@ import { useDefaultMcpGateway } from "@/lib/agent.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { useLlmProxy } from "@/lib/llm-proxy.query";
+import { useSearchParams } from "@/lib/navigation";
 import { organizationKeys, useOrganization } from "@/lib/organization.query";
 import { useDocumentSeedFresh } from "@/lib/shell-deferral";
 import { CONNECT_CLIENTS } from "./clients";

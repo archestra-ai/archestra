@@ -13,12 +13,12 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import type { Invitation } from "better-auth/plugins/organization";
-import { useRouter } from "next/navigation";
 import { useContext, useMemo } from "react";
 import { toast } from "sonner";
 import { awaitBootstrapSeed, useSession } from "@/lib/auth/auth.query";
 import { usePermissionSources } from "@/lib/auth/permission-sources.query";
 import { authClient } from "@/lib/clients/auth/auth-client";
+import { useRouter } from "@/lib/navigation";
 import {
   flushPersistedQueryCache,
   PERSISTED_QUERY_META,

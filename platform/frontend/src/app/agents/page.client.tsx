@@ -14,7 +14,6 @@ import type {
   SortingState,
 } from "@tanstack/react-table";
 import { Bot, Code, Plus, Trash2, Upload } from "lucide-react";
-import { useRouter } from "next/navigation";
 import {
   createContext,
   type ReactNode,
@@ -140,6 +139,7 @@ import { useAppIconLogo, useAppName } from "@/lib/hooks/use-app-name";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useQueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
+import { useRouter } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
   useOrganization,

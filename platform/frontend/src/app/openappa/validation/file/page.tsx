@@ -1,7 +1,6 @@
 "use client";
 
 import { TriangleAlert } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
@@ -15,6 +14,7 @@ import {
   useUnsavedChangesGuard,
 } from "@/components/unsaved-changes-guard";
 import { useListReturnHref } from "@/lib/hooks/use-list-return-url";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   type PolicyTestCollection,
   type PolicyTestPreview,

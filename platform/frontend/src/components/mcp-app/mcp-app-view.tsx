@@ -423,7 +423,7 @@ export const McpAppRuntime = function McpAppRuntime({
       {
         // white-label-ok: wire identifier, not copy
         name: "Archestra",
-        version: process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0",
+        version: import.meta.env.VITE_APP_VERSION ?? "0.0.0",
       },
       { openLinks: {}, logging: {}, serverResources: {}, serverTools: {} },
       {
@@ -444,7 +444,7 @@ export const McpAppRuntime = function McpAppRuntime({
           locale: navigator.language,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           // white-label-ok: wire identifier, not copy
-          userAgent: `Archestra/${process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0"}`,
+          userAgent: `Archestra/${import.meta.env.VITE_APP_VERSION ?? "0.0.0"}`,
           styles: {
             variables: buildMcpUiStyleVariables(),
             css: { fonts: collectFontFacesCss() },

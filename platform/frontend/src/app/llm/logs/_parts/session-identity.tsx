@@ -6,7 +6,7 @@ import {
   type InteractionSource,
 } from "@archestra/shared";
 import { Bot, Cpu, Globe, KeyRound, Users, UserX } from "lucide-react";
-import Image from "next/image";
+import Image from "@/components/image";
 import { ClientIcon } from "@/components/provider-icon";
 import { SourceIcon } from "@/components/source-badge";
 import {

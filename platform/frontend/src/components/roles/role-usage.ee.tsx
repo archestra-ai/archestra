@@ -10,8 +10,8 @@ import {
   UserRound,
   Users,
 } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import Link from "@/components/link";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

@@ -1,9 +1,9 @@
 "use client";
 
 import { MessageSquare, PanelTop, Type } from "lucide-react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+import Link from "@/components/link";
 import { SectionSubnavLink } from "@/components/section-nav";
+import { usePathname } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import { APPEARANCE_PAGES } from "./appearance-pages";
 

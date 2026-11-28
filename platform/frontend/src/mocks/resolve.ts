@@ -1,15 +1,8 @@
 // Resolves a request against the mock handler chain directly, without any
-// network interception.
-//
-// The browser half of the harness runs MSW as a service worker, which is
-// reliable. The server half used to run `setupServer()` inside the Next.js dev
-// process and depend on its global `fetch`/http patches surviving every
-// on-demand route compile. They did not always survive, and a server component
-// whose fetch escaped the patch silently fell through to the unreachable
-// backend origin — which surfaced as a wrong-looking page rather than an
-// error. Server-side mocking now goes over real HTTP to the catch-all route at
-// `/internal-test/api/[...path]`, which calls into this module. Nothing global
-// is patched, so nothing can be un-patched.
+// network interception. The integration tests' dev server answers its mock
+// backend endpoints through this module (tests-integration/
+// mock-backend-plugin.ts); the browser runs the same handlers in MSW's
+// service worker.
 
 import type { DefaultBodyType, HttpHandler, StrictRequest } from "msw";
 import { handlers } from "./handlers";

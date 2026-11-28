@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/mcp/internal-mcp-catalog.query");
 vi.mock("@/lib/hooks/use-app-name", () => ({
@@ -27,11 +27,11 @@ vi.mock("../_parts/mcp-catalog-form", () => ({
   ),
 }));
 
-import { usePathname, useSearchParams } from "next/navigation";
 import {
   useCreateInternalMcpCatalogItem,
   useInternalMcpCatalog,
 } from "@/lib/mcp/internal-mcp-catalog.query";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import NewMcpCatalogItemPage from "./page.client";
 

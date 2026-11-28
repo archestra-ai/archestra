@@ -5,11 +5,11 @@ import { act, cleanup, render } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-let usePathname: typeof import("next/navigation").usePathname;
+let usePathname: typeof import("@/lib/navigation").usePathname;
 let useSession: typeof import("@/lib/auth/auth.query").useSession;
 let usePublicConfig: typeof import("@/lib/config/config.query").usePublicConfig;
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 
@@ -18,7 +18,7 @@ vi.mock("@/lib/config/config.query");
 describe("RUM web-vitals listener lifetime", () => {
   beforeEach(async () => {
     vi.resetModules();
-    ({ usePathname } = await import("next/navigation"));
+    ({ usePathname } = await import("@/lib/navigation"));
     ({ useSession } = await import("@/lib/auth/auth.query"));
     ({ usePublicConfig } = await import("@/lib/config/config.query"));
     vi.useFakeTimers();

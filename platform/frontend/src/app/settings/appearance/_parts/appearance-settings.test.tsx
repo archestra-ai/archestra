@@ -11,7 +11,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -23,12 +22,13 @@ import {
   vi,
 } from "vitest";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import { usePathname, useRouter } from "@/lib/navigation";
 import { organizationKeys } from "@/lib/organization.query";
 import { makeSession } from "@/mocks/data/auth";
 import { makeOrganization } from "@/mocks/data/organization";
 import { AppearanceSettings } from "./appearance-settings";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/hooks/use-app-name");

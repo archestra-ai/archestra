@@ -20,7 +20,7 @@ import { ClaudeCodeInferenceSettings } from "./claude-code-inference-settings";
 import { ClaudeSubscriptionModelPicker } from "./claude-connection-pickers";
 
 vi.mock("sonner");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 const origin = "http://localhost:9000";
 const accountUrl = `${origin}/api/agents/agent-1/runtime/claude-code/account`;

@@ -9,7 +9,6 @@ import {
 } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -19,12 +18,13 @@ import {
   it,
   vi,
 } from "vitest";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import type { ExternalConsult } from "@/lib/openappa/external-consults.query";
 import { ConsultPayloads } from "./consult-detail-sheet";
 import { toConsultView } from "./consult-details";
 import { ConsultsTable } from "./consults-table";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 
 const origin = "http://localhost:9000";

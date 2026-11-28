@@ -1,6 +1,7 @@
 "use client";
 
 import { archestraApiClient } from "@archestra/shared";
+import type { DocumentShellSeed } from "@archestra/shared/document-boot";
 import {
   hashKey,
   QueryClient,
@@ -14,7 +15,6 @@ import {
   useAllPermissions,
   useSession,
 } from "@/lib/auth/auth.query";
-import type { ShellSeed } from "@/lib/auth/shell-seed.server";
 import { signedOutRefusal } from "@/lib/auth/signed-out-refusal";
 import {
   clearPersistedQueryCache,
@@ -23,7 +23,6 @@ import {
   startPersistingQueryCache,
   syncPersistedQueryCacheScope,
 } from "@/lib/query-persistence";
-import { markShellSeeded } from "@/lib/shell-deferral";
 
 export const ArchestraQueryClientProvider = ({
   children,
@@ -31,11 +30,11 @@ export const ArchestraQueryClientProvider = ({
 }: {
   children: React.ReactNode;
   /**
-   * The session and bootstrap the server resolved for this document, when
-   * its page renders on the server. Seeded before anything renders, so the
-   * shell's gates pass on the server and on the first browser render alike.
+   * The session and bootstrap the backend resolved for this document, for a
+   * signed-in visitor. Seeded before anything renders, so the shell's gates
+   * pass on the first render.
    */
-  shellSeed?: ShellSeed | null;
+  shellSeed?: DocumentShellSeed | null;
 }) => {
   const [queryClient] = useState(() => {
     const client = new QueryClient({
@@ -50,11 +49,7 @@ export const ArchestraQueryClientProvider = ({
       },
     });
     if (shellSeed) {
-      markShellSeeded(client);
       seedShellQueries(client, shellSeed);
-      for (const { queryKey, data } of shellSeed.queries) {
-        client.setQueryData(queryKey, data);
-      }
     }
     return client;
   });

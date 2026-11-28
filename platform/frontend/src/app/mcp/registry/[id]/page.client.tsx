@@ -15,8 +15,6 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   type ReactNode,
   useCallback,
@@ -26,6 +24,7 @@ import {
   useState,
 } from "react";
 import { BetaBadge } from "@/components/beta-badge";
+import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { OpenAppaIcon } from "@/components/openappa-icon";
 import type { OverviewFact } from "@/components/overview-summary";
@@ -77,6 +76,7 @@ import {
 import type { McpServerIssue } from "@/lib/mcp/mcp-server-issues";
 import { useMcpDeploymentPermission } from "@/lib/mcp/use-mcp-deployment-permission";
 import { useMcpServerIssues } from "@/lib/mcp/use-mcp-server-issues";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
   useOrganization,

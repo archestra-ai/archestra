@@ -29,7 +29,6 @@ import {
   UserRound,
   Users,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import {
@@ -85,6 +84,7 @@ import { useUpdateInternalMcpCatalogItem } from "@/lib/mcp/internal-mcp-catalog.
 import { useInternalMcpCatalogItem } from "@/lib/mcp/mcp-registry.query";
 import { useDeleteMcpServer, useMcpServers } from "@/lib/mcp/mcp-server.query";
 import { useCanReauthenticate } from "@/lib/mcp/use-can-reauthenticate";
+import { useRouter } from "@/lib/navigation";
 import { useMyTeams } from "@/lib/teams/team.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";

@@ -15,7 +15,6 @@ import {
   withAgentRuntimeDefaults,
 } from "@archestra/shared";
 import { Bot, Code, Laptop, MessageSquare, Network } from "lucide-react";
-import Image from "next/image";
 import type { ReactNode } from "react";
 import type { AgentFormInitialValues } from "@/components/agent-form";
 import { AgentIcon } from "@/components/agent-icon";
@@ -25,6 +24,7 @@ import { CatalogSourceCard } from "@/components/catalog-source-card";
 import { ChannelIcon } from "@/components/channel-icon";
 import { ClientMarkTile } from "@/components/client-mark-tile";
 import { CATALOG_AGENT_MARKS } from "@/components/client-marks";
+import Image from "@/components/image";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import { runtimeTemplatePosition } from "@/lib/agent-runtime-template-order";

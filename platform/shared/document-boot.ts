@@ -1,0 +1,55 @@
+import type { GetBootstrapResponses } from "./hey-api/clients/api/types.gen";
+
+/**
+ * The contract between the backend, which serves the app's HTML document, and
+ * the frontend that boots from it. The backend replaces
+ * {@link DOCUMENT_HEAD_PLACEHOLDER} in the built `index.html` with the
+ * document's head tags and a script that assigns {@link DocumentBoot} to
+ * `window[DOCUMENT_BOOT_GLOBAL]`.
+ */
+export const DOCUMENT_BOOT_GLOBAL = "__ARCHESTRA_BOOT__";
+
+/** The comment in `index.html` the backend replaces with the head tags. */
+export const DOCUMENT_HEAD_PLACEHOLDER = "<!--archestra-document-head-->";
+
+/**
+ * The opening tag in `index.html` the backend replaces to add the theme's
+ * class to the root element.
+ */
+export const DOCUMENT_HTML_OPEN_TAG = '<html lang="en">';
+
+/** The id of the favicon `<link>` the backend writes and the app updates. */
+export const DOCUMENT_FAVICON_LINK_ID = "app-favicon";
+
+/** Deployment settings the browser needs before it can call the API. */
+export interface DocumentPublicEnv {
+  /** Comma-separated public API base URLs, as `ARCHESTRA_API_BASE_URL`. */
+  apiBaseUrl?: string;
+  /** The backend's in-cluster address, as `ARCHESTRA_INTERNAL_API_BASE_URL`. */
+  internalApiBaseUrl?: string;
+  sentryFrontendDsn?: string;
+  sentryEnvironment?: string;
+  enterpriseLicenseActivated: boolean;
+  fullWhiteLabeling: boolean;
+}
+
+/**
+ * The signed-in shell's first data: what the app waits on before it renders a
+ * page. The session keeps only the fields the app reads; the token never
+ * reaches the document.
+ */
+export interface DocumentShellSeed {
+  session: { user: unknown; session: Record<string, unknown> };
+  bootstrap: GetBootstrapResponses["200"];
+}
+
+export interface DocumentBoot {
+  env: DocumentPublicEnv;
+  /**
+   * Whether the request carried a session cookie. Presence only: the cookie
+   * is not readable from scripts, and nothing is validated for this flag.
+   */
+  hasSessionCookie: boolean;
+  /** Null for a visitor who is not signed in, or when the read failed. */
+  shell: DocumentShellSeed | null;
+}

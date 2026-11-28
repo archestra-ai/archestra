@@ -10,8 +10,8 @@ import {
   LoaderCircle,
   MessageCircle,
 } from "lucide-react";
-import Link from "next/link";
 import { type ReactNode, useState } from "react";
+import Link from "@/components/link";
 import { OpenAppaAlertIcon } from "@/components/openappa-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

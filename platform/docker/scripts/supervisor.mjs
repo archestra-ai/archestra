@@ -1,14 +1,13 @@
 // Runs the platform image's processes in one container, in place of
 // supervisord (which needed Python): the bundled PostgreSQL (full image, no
-// ARCHESTRA_DATABASE_URL), the backend, the frontend, and the one-shot startup
-// banner. docker-entrypoint.sh (docker run image) prepares the environment and
+// ARCHESTRA_DATABASE_URL), the backend (which also serves the web app), and
+// the one-shot startup banner. docker-entrypoint.sh (docker run image) prepares the environment and
 // starts this; entrypoint.mjs (Kubernetes image) runs its programs in process.
 //
 // - Each process inherits the container's stdout and stderr.
 // - A process that exits on its own is started again, after a delay that
 //   doubles from 1s to 30s while it keeps failing within a minute of starting.
-// - SIGTERM or SIGINT stops the frontend and the backend together, then
-//   PostgreSQL. Each gets SIGTERM, then SIGKILL to its whole process group if
+// - SIGTERM or SIGINT stops the backend, then PostgreSQL. Each gets SIGTERM, then SIGKILL to its whole process group if
 //   it is still running after its stop timeout (the backend's comes from
 //   shutdown-budget.mjs, through ARCHESTRA_SERVER_SUPERVISOR_STOP_SECONDS).
 //   The supervisor exits 0 once all have stopped.
@@ -61,15 +60,6 @@ export function platformPrograms({ env, bundledPostgres }) {
         env.ARCHESTRA_SERVER_SUPERVISOR_STOP_SECONDS,
         90,
       ),
-      restart: true,
-      stage: "first",
-    },
-    {
-      name: "frontend",
-      command: ["node", "server.js"],
-      cwd: "/app/frontend",
-      env: frontendEnv(env),
-      stopSeconds: 10,
       restart: true,
       stage: "first",
     },
@@ -188,29 +178,6 @@ export class Supervisor {
 
 const RESET_AFTER_MS = 60_000;
 const MAX_RESTART_DELAY_MS = 30_000;
-
-/**
- * The Next.js standalone server's own variable names, mapped from the
- * container's ARCHESTRA_* settings. HOSTNAME=0.0.0.0 makes it bind every
- * interface (otherwise only the container's IP, which breaks
- * `kubectl port-forward`); KEEP_ALIVE_TIMEOUT is its idle keep-alive window,
- * shared with the backend through ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS.
- */
-function frontendEnv(env) {
-  return {
-    HOSTNAME: "0.0.0.0",
-    KEEP_ALIVE_TIMEOUT: env.ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS ?? "",
-    NEXT_PUBLIC_ARCHESTRA_API_BASE_URL: env.ARCHESTRA_API_BASE_URL ?? "",
-    NEXT_PUBLIC_ARCHESTRA_SENTRY_FRONTEND_DSN:
-      env.ARCHESTRA_SENTRY_FRONTEND_DSN ?? "",
-    NEXT_PUBLIC_ARCHESTRA_SENTRY_ENVIRONMENT:
-      env.ARCHESTRA_SENTRY_ENVIRONMENT ?? "",
-    NEXT_PUBLIC_ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED:
-      env.ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED ?? "",
-    NEXT_PUBLIC_ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING:
-      env.ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING ?? "",
-  };
-}
 
 function systemUser(name) {
   const line = readFileSync("/etc/passwd", "utf8")

@@ -278,23 +278,64 @@ export const getDatabaseUrl = (): string => {
 };
 
 /**
- * Parse port from ARCHESTRA_INTERNAL_API_BASE_URL if provided
+ * The ports the server listens on.
+ *
+ * `port` answers the web app and the API: 3000, or ARCHESTRA_PORT.
+ *
+ * `deprecatedPorts` are further ports the same server answers on, so that a
+ * deployment set up when the API had a port of its own keeps working: the
+ * port named by ARCHESTRA_DEPRECATED_API_PORT (the container image sets
+ * 9000, the API's former port), and the port in
+ * ARCHESTRA_INTERNAL_API_BASE_URL, which used to decide the API's port. See
+ * `server/deprecated-port.ts`.
+ * @public — exported for testability
  */
-const getPortFromUrl = (): number => {
-  const url = process.env.ARCHESTRA_INTERNAL_API_BASE_URL;
-  const defaultPort = 9000;
+export function parseListenPorts(env: {
+  port: string | undefined;
+  deprecatedApiPort: string | undefined;
+  internalApiBaseUrl: string | undefined;
+}): { port: number; deprecatedPorts: number[] } {
+  const port = parsePort("ARCHESTRA_PORT", env.port) ?? 3000;
+  const candidates = [
+    parsePort("ARCHESTRA_DEPRECATED_API_PORT", env.deprecatedApiPort),
+    portOfUrl(env.internalApiBaseUrl),
+  ];
+  const deprecatedPorts = [
+    ...new Set(
+      candidates.filter(
+        (candidate): candidate is number =>
+          candidate !== undefined && candidate !== port,
+      ),
+    ),
+  ];
+  return { port, deprecatedPorts };
+}
 
-  if (!url) {
-    return defaultPort;
+function parsePort(name: string, rawValue: string | undefined) {
+  const trimmed = rawValue?.trim();
+  if (!trimmed) return undefined;
+  const port = Number(trimmed);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`${name} must be a port number, got "${rawValue}"`);
   }
+  return port;
+}
 
+function portOfUrl(rawValue: string | undefined): number | undefined {
+  if (!rawValue?.trim()) return undefined;
   try {
-    const parsedUrl = new URL(url);
-    return parsedUrl.port ? Number.parseInt(parsedUrl.port, 10) : defaultPort;
+    const { port } = new URL(rawValue);
+    return port ? Number.parseInt(port, 10) : undefined;
   } catch {
-    return defaultPort;
+    return undefined;
   }
-};
+}
+
+const listenPorts = parseListenPorts({
+  port: process.env.ARCHESTRA_PORT,
+  deprecatedApiPort: process.env.ARCHESTRA_DEPRECATED_API_PORT,
+  internalApiBaseUrl: process.env.ARCHESTRA_INTERNAL_API_BASE_URL,
+});
 
 /**
  * Networking & Origin Validation Strategy
@@ -488,8 +529,8 @@ export const parseBodyLimit = (
  * network, frequent enough to interrupt long agent sessions.
  *
  * Only a positive integer is honoured. Zero cannot express "never close" here
- * (Fastify coerces a falsy `keepAliveTimeout` back to its own default, and the
- * Next.js standalone server likewise ignores `0`), so any non-positive or
+ * (Fastify coerces a falsy `keepAliveTimeout` back to its own default), so any
+ * non-positive or
  * unparsable value falls back to the default rather than silently producing a
  * different timeout than the operator asked for.
  *
@@ -543,8 +584,7 @@ export const parseKeepAliveTimeoutMs = (
 const DEFAULT_BODY_LIMIT = 70 * 1024 * 1024;
 
 /**
- * Idle keep-alive window for every HTTP server we run (the Fastify API and, via
- * `KEEP_ALIVE_TIMEOUT`, the Next.js server).
+ * Idle keep-alive window for the HTTP server, on every port it listens on.
  *
  * Node's own default is 5s and Fastify's is 72s — both below the keep-alive
  * timeout used by common load balancers, which is what makes the reuse race
@@ -1319,10 +1359,8 @@ export function parseActiveChatRunPollIntervalMs(params: {
  * headers are trusted. Always contains the frontend origin (`frontendBaseUrl`,
  * which defaults to http://localhost:3000 when ARCHESTRA_FRONTEND_URL is
  * unset) plus every URL in `ARCHESTRA_API_BASE_URL` — the same
- * comma-separated list the frontend's `getExternalProxyUrls` reads (after
- * the image's supervisor re-exports it as `NEXT_PUBLIC_ARCHESTRA_API_BASE_URL` for the
- * Next.js process). The backend inherits the canonical `ARCHESTRA_API_BASE_URL`
- * directly, so we read that here.
+ * comma-separated list the frontend's `getExternalProxyUrls` reads from the
+ * document this server writes.
  *
  * Returned as a set of normalized `host` strings (lowercased; default ports
  * stripped — i.e. matching what `new URL(...).host` produces).
@@ -1363,8 +1401,8 @@ export const getConnectionBaseUrlSources = (): string[] => {
  *     so a public entry is preferred over a cluster-internal one.
  *  2. Any `ARCHESTRA_API_BASE_URL` entry.
  *  3. `frontendBaseUrl` (`ARCHESTRA_FRONTEND_URL`) — the origin the browser
- *     actually loads the app on, and whose Next.js rewrite proxies `/_sandbox/*`
- *     to the backend. Falling back here (rather than to a loopback API origin)
+ *     actually loads the app on, which also answers `/_sandbox/*`. Falling
+ *     back here (rather than to a loopback API origin)
  *     keeps the assets same-origin with the page, so the browser's Private
  *     Network Access policy never blocks them when the app is served over a
  *     tunnel or any public origin. The old loopback fallback only ever loaded
@@ -1419,7 +1457,7 @@ export const getMCPGatewayOauthPublicHostSchemes = (): Map<string, string> =>
   parsePublicHostSchemes([
     frontendBaseUrl,
 
-    // In local development the Next.js dev server always serves on
+    // In local development the app is served on
     // http://localhost:3000, even when ARCHESTRA_FRONTEND_URL points elsewhere
     // (e.g. an ngrok tunnel configured for webhooks). Allow-list it so an MCP
     // client connecting to the local origin can still complete the gateway
@@ -2635,7 +2673,9 @@ const config = {
   },
   api: {
     host: isDevelopment ? "127.0.0.1" : "0.0.0.0",
-    port: getPortFromUrl(),
+    /** See {@link parseListenPorts}. */
+    port: listenPorts.port,
+    deprecatedPorts: listenPorts.deprecatedPorts,
     name: DEFAULT_APP_NAME,
     version: normalizeVersion(appVersion),
     corsOrigins: getCorsOrigins(),
@@ -2655,9 +2695,7 @@ const config = {
      * How long an idle keep-alive connection is held open before the server
      * closes it. Must stay above the keep-alive timeout of anything proxying
      * this server — see {@link parseKeepAliveTimeoutMs}. Configurable via
-     * ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS, which also drives the Next.js
-     * server (mapped to KEEP_ALIVE_TIMEOUT by the container's supervisor
-     * config) so both processes share one setting.
+     * ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS.
      */
     keepAliveTimeoutMs: parseKeepAliveTimeoutMs(
       process.env.ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS,
@@ -3552,6 +3590,29 @@ const config = {
       process.env.ARCHESTRA_CHAT_ATTACHMENT_INLINE_BYTES_LIMIT,
       DEFAULT_CHAT_ATTACHMENT_INLINE_BYTES,
     ),
+  },
+  /**
+   * The frontend this server serves (see `server/spa`). A deployment serves
+   * the built files in `distDir`. In development, `devServerUrl` names the
+   * frontend's dev server instead: the browser still talks to this server,
+   * which fetches the app's files from the dev server, and the page list
+   * comes from the source folder.
+   */
+  frontend: {
+    /**
+     * `false` starts a process that serves the API only: no pages and no
+     * built files. For a harness that never opens the app.
+     */
+    enabled: process.env.ARCHESTRA_FRONTEND_ENABLED !== "false",
+    distDir:
+      process.env.ARCHESTRA_FRONTEND_DIST_DIR?.trim() ||
+      path.resolve(process.cwd(), "../frontend/dist"),
+    devServerUrl:
+      process.env.ARCHESTRA_FRONTEND_DEV_SERVER_URL?.trim().replace(
+        /\/+$/,
+        "",
+      ) || undefined,
+    sourceDir: path.resolve(process.cwd(), "../frontend"),
   },
   enterpriseFeatures: {
     core: process.env.ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED === "true",

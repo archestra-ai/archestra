@@ -1,11 +1,11 @@
 "use client";
 
-import Image from "next/image";
-import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
+import Image from "@/components/image";
 import { Button } from "@/components/ui/button";
 import { useLinkTelegramAccount } from "@/lib/chatops/chatops-config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useSearchParams } from "@/lib/navigation";
 
 /**
  * Landing page for the bot's /start sign-in link. The code in the URL proves

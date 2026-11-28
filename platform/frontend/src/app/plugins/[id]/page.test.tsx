@@ -3,7 +3,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/plugins/plugin.query");
 vi.mock("@/lib/git-credentials.query");
@@ -26,10 +26,10 @@ vi.mock("@/components/resource-access-section", () => ({
   ),
 }));
 
-import { useRouter, useSearchParams } from "next/navigation";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useGitCredentials } from "@/lib/git-credentials.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useAppearanceSettings } from "@/lib/organization.query";
 import {
   type PluginDetail,

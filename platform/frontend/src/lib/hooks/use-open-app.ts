@@ -1,10 +1,10 @@
 "use client";
 
 import type { archestraApiTypes } from "@archestra/shared";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useOpenAppInChat, useOpenExternalAppInChat } from "@/lib/app.query";
 import { setPendingProjectChatHandoff } from "@/lib/chat/pending-project-chat-handoff";
+import { useRouter } from "@/lib/navigation";
 
 type AppListItem = archestraApiTypes.GetAppsResponses["200"]["data"][number];
 

@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import {
   type InitialPermissionGrant,
@@ -13,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { useCreateApp } from "@/lib/app.query";
 import { appRunUrl } from "@/lib/apps/app-run-url";
+import { useRouter } from "@/lib/navigation";
 
 type CreateFormValues = {
   name: string;

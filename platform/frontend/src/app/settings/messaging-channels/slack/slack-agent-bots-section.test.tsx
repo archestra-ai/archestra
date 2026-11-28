@@ -4,7 +4,6 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useSearchParams } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -30,6 +29,7 @@ import {
   useUpdateSlackChatOpsConfig,
 } from "@/lib/chatops/chatops-config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useSearchParams } from "@/lib/navigation";
 import { SlackAgentBotsSection } from "./slack-agent-bots-section";
 
 const optionRequests: string[] = [];
@@ -91,7 +91,7 @@ function QueryBoundary({ children }: { children: React.ReactNode }) {
 }
 
 const router = vi.hoisted(() => ({ replace: vi.fn() }));
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   useRouter: () => router,
   useSearchParams: vi.fn(),
 }));

@@ -35,7 +35,7 @@ const navigation = vi.hoisted(() => ({
   search: new URLSearchParams(),
   replace: (() => {}) as (href: string, options?: object) => void,
 }));
-vi.mock("next/navigation", () => {
+vi.mock("@/lib/navigation", () => {
   const router = {
     replace: (href: string, options?: object) =>
       navigation.replace(href, options),

@@ -2,13 +2,13 @@
 
 import type { CostExportSchedule } from "@archestra/shared";
 import { AlertTriangle, Plus } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useRef } from "react";
 import {
   BlobProviderLogo,
   blobProviderLocation,
 } from "@/components/blob-provider-logo";
 import { FormDialog } from "@/components/form-dialog";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import {
   DialogBody,

@@ -6,7 +6,7 @@ const mockShellReady = vi.fn(() => true);
 vi.mock("@/lib/shell-deferral", () => ({
   useShellReady: () => mockShellReady(),
 }));
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
 
@@ -25,8 +25,8 @@ vi.mock("@/lib/onboarding/onboarding.query", () => ({
   useMarkNavItemsSeen: () => ({ mutate: markMutate }),
 }));
 
-import { usePathname } from "next/navigation";
 import { useHasPermissions, usePermissionMap } from "@/lib/auth/auth.query";
+import { usePathname } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { useNavOnboarding } from "./use-nav-onboarding";
 

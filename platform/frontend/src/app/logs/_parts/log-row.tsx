@@ -12,10 +12,10 @@ import {
   Sparkles,
   Wrench,
 } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { AgentIdenticon, PersonAvatar } from "@/app/llm/logs/_parts/hue-avatar";
 import { MakerDisc } from "@/app/llm/logs/_parts/maker-disc";
+import Link from "@/components/link";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   formatCost,

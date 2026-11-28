@@ -20,8 +20,6 @@ const {
 
 export type McpRegistryRow =
   archestraApiTypes.SearchMcpRegistryResponses["200"]["data"][number];
-type McpRegistryPageResponse =
-  archestraApiTypes.SearchMcpRegistryResponses["200"];
 export type McpRegistryPageParams = NonNullable<
   archestraApiTypes.SearchMcpRegistryData["body"]
 >;
@@ -92,8 +90,6 @@ export const mcpRegistryIssueIndexQueryKey = [
  */
 export function startMcpRegistryEarlyRequests(params: {
   page: McpRegistryPageParams | null;
-  /** False when the document already carries the index (the shell seed). */
-  index: boolean;
 }): void {
   // One page load's requests; nothing from an earlier one is still wanted.
   earlyRequests.clear();
@@ -103,47 +99,11 @@ export function startMcpRegistryEarlyRequests(params: {
       searchMcpRegistry({ body: params.page }),
     );
   }
-  if (params.index) {
-    keepEarlyRequest(
-      hashKey(mcpRegistryIssueIndexQueryKey),
-      getMcpRegistryIssueIndex(),
-    );
-  }
+  keepEarlyRequest(
+    hashKey(mcpRegistryIssueIndexQueryKey),
+    getMcpRegistryIssueIndex(),
+  );
 }
-
-/**
- * Put a server-rendered first page and issue index into a query cache under
- * the keys the page's hooks read, so the page renders them without asking
- * again. The page's installs go where `useMcpRegistryPage` puts them.
- */
-export function seedMcpRegistryQueries(
-  queryClient: QueryClient,
-  seed: {
-    request: McpRegistryPageParams | null;
-    page: McpRegistryPageResponse | null;
-    index: McpRegistryIssueIndexWire | null;
-  },
-): void {
-  if (seed.request && seed.page) {
-    queryClient.setQueryData(
-      registryPageQueryKey(seed.request, "all"),
-      seed.page,
-    );
-    queryClient.setQueryData(
-      mcpServersForCatalogsQueryKey(seed.page.data.map((row) => row.id)),
-      seed.page.installs,
-    );
-  }
-  if (seed.index) {
-    queryClient.setQueryData(mcpRegistryIssueIndexQueryKey, seed.index);
-  }
-}
-
-/**
- * Marks a document whose server render seeded the registry's queries, so the
- * route does not send the same requests again as it loads.
- */
-export const MCP_REGISTRY_SEED_MARKER = "data-mcp-registry-seeded";
 
 /** One page of the registry list. */
 export function useMcpRegistryPage(

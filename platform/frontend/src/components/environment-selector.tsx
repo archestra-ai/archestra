@@ -5,8 +5,8 @@ import {
   EnvironmentDeployKindSchema,
   type Resource,
 } from "@archestra/shared";
-import Link from "next/link";
 import { type ReactNode, useId } from "react";
+import Link from "@/components/link";
 import { FieldDescription } from "@/components/ui/field-description";
 import { Label } from "@/components/ui/label";
 import { MultiSelectCombobox } from "@/components/ui/multi-select-combobox";

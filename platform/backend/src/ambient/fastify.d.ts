@@ -7,6 +7,16 @@ import type {
 } from "@/types/service-account";
 
 declare module "fastify" {
+  interface FastifyContextConfig {
+    /**
+     * A route that serves the frontend to anyone: a page's HTML document or
+     * a built static file. Set only by `server/spa`; the auth hook lets these
+     * routes through without a session, because the document itself holds
+     * nothing private unless the visitor's own session seeds it.
+     */
+    publicFrontendRoute?: true;
+  }
+
   interface FastifyRequest {
     user: User;
     organizationId: string;

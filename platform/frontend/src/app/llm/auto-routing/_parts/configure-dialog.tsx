@@ -2,10 +2,10 @@
 
 import { providerSupportsChat } from "@archestra/shared";
 import { Loader2, TriangleAlert } from "lucide-react";
-import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { Controller, type UseFormReturn, useForm } from "react-hook-form";
 import { FormDialog } from "@/components/form-dialog";
+import Link from "@/components/link";
 import {
   LlmModelSearchableSelect,
   type LlmModelSelectOption,

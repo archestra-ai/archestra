@@ -5,10 +5,10 @@ import {
   IDENTITY_PROVIDER_ID,
   type IdentityProviderId,
 } from "@archestra/shared";
-import { useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { useIdentityProviders } from "@/lib/auth/identity-provider.query.ee";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { useSearchParams } from "@/lib/navigation";
 import { CreateIdentityProviderDialog } from "./create-identity-provider-dialog.ee";
 import { EditIdentityProviderDialog } from "./edit-identity-provider-dialog.ee";
 import type { IdentityProviderDialogSection } from "./identity-provider-dialog-shell.ee";

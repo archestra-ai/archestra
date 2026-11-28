@@ -4,7 +4,6 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -15,6 +14,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { makeSession } from "@/mocks/data/auth";
 import { makeConfig } from "@/mocks/data/config";
 import { AgentRuntimeCredentialPrompt } from "./agent-run-credential-prompt";
@@ -23,7 +23,7 @@ import {
   AgentRuntimeCredentialsDialog,
 } from "./agent-runtime-credentials-dialog";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 
 const origin = "http://localhost:9000";

@@ -51,7 +51,6 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import Link from "next/link";
 import {
   type ReactNode,
   useCallback,
@@ -156,6 +155,7 @@ import {
   type KnowledgeSourceOption,
   KnowledgeSourcesEditor,
 } from "@/components/knowledge-sources-editor";
+import Link from "@/components/link";
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
 import { McpConflictServerList } from "@/components/mcp-conflict-server-list";
 import { PageHeaderBanner } from "@/components/page-header-banner";

@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
-import { useSearchParams } from "next/navigation";
 import { beforeEach, expect, it, vi } from "vitest";
+import { useSearchParams } from "@/lib/navigation";
 import {
   decodeCostExplorer,
   EXPLORER_URL_KEYS,
@@ -8,7 +8,7 @@ import {
 } from "./explorer-url-state";
 import { useExplorerUrlState } from "./use-explorer-url-state";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 beforeEach(() => {
   window.history.replaceState(
     null,

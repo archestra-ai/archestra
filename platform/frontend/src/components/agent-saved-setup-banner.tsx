@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import { agentEditHref } from "@/components/agent-pages/agent-page-config";
 import { adminOnlyDescription } from "@/components/agent-run-credential-prompt";
@@ -9,6 +8,7 @@ import {
   AgentSetupBanner,
   type AgentSetupItem,
 } from "@/components/agent-setup-banner";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";

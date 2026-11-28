@@ -15,9 +15,9 @@ import {
   Sparkles,
   TriangleAlert,
 } from "lucide-react";
-import Image from "next/image";
 import { useMemo } from "react";
 import { PromptInputButton } from "@/components/ai-elements/prompt-input";
+import Image from "@/components/image";
 import { PROVIDER_CONFIG } from "@/components/llm-provider-api-key-form";
 import { SubscriptionBrandIcon } from "@/components/subscription-brand-icon";
 import { SubscriptionReconnectNotice } from "@/components/subscription-reconnect-notice";

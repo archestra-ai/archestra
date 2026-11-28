@@ -2,7 +2,6 @@
 
 import type { archestraApiTypes } from "@archestra/shared";
 import { Info } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -14,6 +13,7 @@ import { SmallTeamTierBanner } from "@/components/small-team-tier-banner";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { usePathname, useRouter } from "@/lib/navigation";
 import {
   useOrganization,
   useUpdateAppearanceSettings,

@@ -67,7 +67,7 @@ vi.mock("@/lib/agent-options.query", () => ({
   },
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@uidotdev/usehooks", () => ({
   useDebounce: (value: string) => value,
@@ -247,12 +247,12 @@ import {
   predefinedPermissionsMap,
   requiredPagePermissionsMap,
 } from "@archestra/shared/access-control";
-import { usePathname, useRouter } from "next/navigation";
 // Import component after mocks
 import { act } from "react";
 import { useHasPermissions, usePermissionMap } from "@/lib/auth/auth.query";
 import { hasPagePermissions } from "@/lib/auth/auth.utils";
 import { useFeature } from "@/lib/config/config.query";
+import { usePathname, useRouter } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { ConversationSearchPalette } from "./conversation-search-palette";
 

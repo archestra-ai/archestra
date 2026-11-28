@@ -2491,6 +2491,16 @@ function parseOpenAppaReviewSummary({
   return { provider: supportedProvider, model: trimmedModel };
 }
 
+/**
+ * Sandboxes as plain Kubernetes pods, being tried on selected deployments:
+ * code sandboxes run one unprivileged pod each instead of on a Dagger engine,
+ * and Agent Runtime sandboxes are reconciled by the platform instead of the
+ * Agent Sandbox controller. Off, everything runs as before.
+ */
+const podSandboxes =
+  process.env.ARCHESTRA_EXPERIMENTAL_POD_SANDBOXES?.trim().toLowerCase() ===
+  "true";
+
 // The code execution sandbox (run_command / upload_file / download_file, plus
 // skill activation-mounts) runs on a Dagger engine. Two ways it turns on:
 //   1. An explicit ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST — an operator-
@@ -2519,7 +2529,11 @@ const skillsSandboxEnabled = isCodeRuntimeEnabled({
 // Read before the config object so the sandbox ceiling can be checked against it.
 const daggerEngineMemoryRequest =
   process.env.ARCHESTRA_DAGGER_RUNTIME_ENGINE_MEMORY_REQUEST || "6Gi";
-const daggerRuntimeRunnerHost = skillsSandboxDaggerRunnerHost;
+const codeRuntimeBackend: "dagger" | "pod" = podSandboxes ? "pod" : "dagger";
+// A runner host names a Dagger engine. Pod sandboxes have none, so every run
+// routes to its own target as it does with no host set.
+const daggerRuntimeRunnerHost =
+  codeRuntimeBackend === "pod" ? undefined : skillsSandboxDaggerRunnerHost;
 const daggerRuntimeEnabled = skillsSandboxEnabled;
 
 // persistent "My Files" byte storage backend; the root is validated (required +
@@ -2795,6 +2809,15 @@ const config = {
    * cluster serves the Agent Sandbox API (see `k8s/agent-runtime/sandbox-api`).
    */
   agentRuntime: {
+    /**
+     * What turns a run's Sandbox object into a pod. `upstream` is the Agent
+     * Sandbox controller, installed in the cluster with its CRDs. `builtin` is
+     * the platform itself, for clusters where that controller cannot be
+     * installed: it needs no CRD and no controller.
+     */
+    sandboxController: (podSandboxes ? "builtin" : "upstream") as
+      | "upstream"
+      | "builtin",
     /**
      * Namespace for Agent Runtime pods whose Agent's Environment sets none,
      * so runs can live apart from MCP servers. An Environment's own namespace
@@ -3758,6 +3781,52 @@ const config = {
   daggerRuntime: {
     enabled: daggerRuntimeEnabled,
     runnerHost: daggerRuntimeRunnerHost,
+    /**
+     * What runs sandbox commands. `dagger` is a Dagger engine; `pod` is one
+     * unprivileged Kubernetes pod per sandbox, with no engine, no privileged
+     * container and no volume.
+     */
+    backend: codeRuntimeBackend,
+    pod: {
+      /**
+       * Image of a pod sandbox. It must be the baked sandbox base: a pod runs
+       * as an unprivileged user, so nothing can be installed into it at start.
+       * It ships with each release, at the platform's version.
+       */
+      image:
+        process.env.ARCHESTRA_CODE_RUNTIME_POD_IMAGE?.trim() ||
+        pinReleaseImage({
+          image: `ghcr.io/archestra-ai/sandbox-base:${appVersion}`,
+          digests: releaseImageDigests,
+        }),
+      /**
+       * Spare pods kept running per environment, so a new sandbox takes one
+       * without waiting for a pod to start. 0 starts every pod on demand.
+       */
+      warmPoolSize: parseNonNegativeInt(
+        process.env.ARCHESTRA_CODE_RUNTIME_POD_WARM_POOL_SIZE,
+        1,
+      ),
+      /**
+       * How long a sandbox's pod waits for its next command before it exits.
+       * Its files live as long as the pod, so the next command after this
+       * rebuilds them by running the sandbox's commands again. Pods that sit
+       * idle reserve little, and the idlest give way when a node is full.
+       */
+      idleTimeoutMinutes: parsePositiveInt(
+        process.env.ARCHESTRA_CODE_RUNTIME_POD_IDLE_TIMEOUT_MINUTES,
+        60,
+      ),
+      /**
+       * What each sandbox pod reserves on its node. A sandbox sits idle
+       * between commands for up to its idle timeout, so the default is small:
+       * reservations, not use, decide how many sandboxes a node takes.
+       */
+      cpuRequest:
+        process.env.ARCHESTRA_CODE_RUNTIME_POD_CPU_REQUEST?.trim() || "10m",
+      memoryRequest:
+        process.env.ARCHESTRA_CODE_RUNTIME_POD_MEMORY_REQUEST?.trim() || "64Mi",
+    },
     /**
      * Namespace for the code sandbox's Dagger engines, apart from MCP
      * servers. Engines run privileged, and Pod Security is per namespace, so

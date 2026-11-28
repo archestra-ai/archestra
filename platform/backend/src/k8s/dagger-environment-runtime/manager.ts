@@ -22,6 +22,7 @@ import {
 } from "@/k8s/shared";
 import logger from "@/logging";
 import { AgentModel, EnvironmentModel, OrganizationModel } from "@/models";
+import { podSandboxBackend } from "@/sandbox-runtime/pod-backend";
 import { resolveEffectiveNetworkPolicy } from "@/services/environments/network-policy";
 import {
   type Environment,
@@ -32,9 +33,11 @@ import { uuidv5 } from "@/utils/uuid";
 import {
   buildDaggerEgressPolicies,
   buildDaggerEngineIngressPolicy,
+  CODE_SANDBOX_POD_LABELS,
   type DaggerEgressPolicyObject,
   daggerEngineDeploymentName,
   daggerEnginePodLabels,
+  sandboxPolicyMarkerName,
 } from "./network-policy";
 
 type PolicyKind = DaggerEgressPolicyObject["kind"];
@@ -583,6 +586,52 @@ class DaggerEnvironmentRuntimeManager {
     const clients = createK8sClients(kubeConfig, namespace);
     const name = daggerEngineDeploymentName(engineId);
 
+    podSandboxBackend.forget({ environmentId: engineId, namespace });
+    // Pod sandboxes go first: with the marker gone no new one can start, and
+    // the running ones must end before their egress policy is removed below.
+    const markerRemoved = await this.deleteIfPresent(
+      "ConfigMap",
+      namespace,
+      sandboxPolicyMarkerName(engineId),
+      () =>
+        clients.coreApi.deleteNamespacedConfigMap({
+          name: sandboxPolicyMarkerName(engineId),
+          namespace,
+        }),
+    );
+    if (!markerRemoved) return;
+    const sandboxPodsRemoved = await this.deleteIfPresent(
+      "Pod",
+      namespace,
+      `sandboxes of ${engineId}`,
+      async () => {
+        // The chart's Role grants delete on pods, not deletecollection.
+        const pods = await clients.coreApi.listNamespacedPod({
+          namespace,
+          labelSelector: Object.entries({
+            ...daggerEnginePodLabels(engineId),
+            ...CODE_SANDBOX_POD_LABELS,
+          })
+            .map(([key, value]) => `${key}=${value}`)
+            .join(","),
+        });
+        for (const pod of pods.items) {
+          const podName = pod.metadata?.name;
+          if (!podName) continue;
+          try {
+            await clients.coreApi.deleteNamespacedPod({
+              name: podName,
+              namespace,
+              gracePeriodSeconds: 0,
+            });
+          } catch (error) {
+            if (!isK8sNotFoundError(error)) throw error;
+          }
+        }
+      },
+    );
+    if (!sandboxPodsRemoved) return;
+
     const workloadRemoved = await this.deleteIfPresent(
       "StatefulSet",
       namespace,
@@ -690,21 +739,26 @@ class DaggerEnvironmentRuntimeManager {
       namespace,
       buildDaggerEngineIngressPolicy(owner ? { [OWNER_LABEL]: owner } : {}),
     );
-    // Must precede the StatefulSet: a new engine pod mounts this ConfigMap and
-    // would be stuck in ContainerCreating (failed mount) if it didn't exist yet.
-    await this.applyEngineConfig(
-      clients.coreApi,
-      engineId,
-      namespace,
-      ownershipLabels,
-    );
-    await this.applyEngineStatefulSet(
-      clients.appsApi,
-      engineId,
-      namespace,
-      await this.resolveEngineScheduling(),
-      ownershipLabels,
-    );
+    // Pod sandboxes need no engine: only the policies below, which select the
+    // same labels a sandbox pod carries.
+    const usesPods = config.daggerRuntime.backend === "pod";
+    if (!usesPods) {
+      // Must precede the StatefulSet: a new engine pod mounts this ConfigMap and
+      // would be stuck in ContainerCreating (failed mount) if it didn't exist yet.
+      await this.applyEngineConfig(
+        clients.coreApi,
+        engineId,
+        namespace,
+        ownershipLabels,
+      );
+      await this.applyEngineStatefulSet(
+        clients.appsApi,
+        engineId,
+        namespace,
+        await this.resolveEngineScheduling(),
+        ownershipLabels,
+      );
+    }
 
     const effectivePolicy = await this.resolveEngineEffectivePolicy(target);
     const capabilities = (await getK8sCapabilities()).networkPolicy;
@@ -732,6 +786,16 @@ class DaggerEnvironmentRuntimeManager {
     const desiredKinds = new Set(policies.map((p) => p.kind));
     await this.pruneStalePolicies(clients, namespace, policyName, desiredKinds);
     await this.applyEgressPolicies(clients, namespace, policies);
+    if (usesPods) {
+      // Last, so its presence means every policy above is in place.
+      await this.applySandboxPolicyMarker(
+        clients.coreApi,
+        engineId,
+        namespace,
+        ownershipLabels,
+      );
+      podSandboxBackend.prewarm({ environmentId: engineId, namespace });
+    }
 
     logger.info(
       {
@@ -939,6 +1003,24 @@ class DaggerEnvironmentRuntimeManager {
     } catch (error) {
       if (!isConflict(error)) throw error;
       await coreApi.replaceNamespacedConfigMap({ name, namespace, body });
+    }
+  }
+
+  private async applySandboxPolicyMarker(
+    coreApi: k8s.CoreV1Api,
+    engineId: string,
+    namespace: string,
+    ownershipLabels: Record<string, string>,
+  ): Promise<void> {
+    const name = sandboxPolicyMarkerName(engineId);
+    const body: k8s.V1ConfigMap = {
+      metadata: { name, namespace, labels: ownershipLabels },
+      data: {},
+    };
+    try {
+      await coreApi.createNamespacedConfigMap({ namespace, body });
+    } catch (error) {
+      if (!isConflict(error)) throw error;
     }
   }
 

@@ -1,9 +1,14 @@
 import type * as k8s from "@kubernetes/client-node";
 import { PatchStrategy } from "@kubernetes/client-node";
 import { eq } from "drizzle-orm";
-import { describe, expect, vi } from "vitest";
+import { afterEach, describe, expect, vi } from "vitest";
 import db, { schema } from "@/database";
+import { podSandboxBackend } from "@/sandbox-runtime/pod-backend";
 import { beforeEach, test as it } from "@/test";
+
+vi.mock("@/sandbox-runtime/pod-backend", () => ({
+  podSandboxBackend: { prewarm: vi.fn(), forget: vi.fn() },
+}));
 
 vi.mock("@/k8s/shared", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/k8s/shared")>()),
@@ -653,6 +658,8 @@ describe("reconcileOrganizationDefault", () => {
         replaceNamespacedConfigMap: vi.fn().mockResolvedValue({}),
         deleteNamespacedConfigMap: vi.fn().mockResolvedValue({}),
         deleteNamespacedPersistentVolumeClaim: vi.fn().mockResolvedValue({}),
+        listNamespacedPod: vi.fn().mockResolvedValue({ items: [] }),
+        deleteNamespacedPod: vi.fn().mockResolvedValue({}),
       },
       appsApi: {
         createNamespacedStatefulSet: vi.fn().mockResolvedValue({}),
@@ -717,6 +724,99 @@ describe("reconcileOrganizationDefault", () => {
     } finally {
       (config.skillsSandbox as { enabled: boolean }).enabled = originalEnabled;
     }
+  });
+
+  // Pod sandboxes run on no engine. They are held to the same egress policy,
+  // and may only start once it is applied: the marker is what a pod mounts.
+  describe("with pod sandboxes", () => {
+    const original = config.daggerRuntime.backend;
+    beforeEach(() => {
+      (config.daggerRuntime as { backend: string }).backend = "pod";
+    });
+    afterEach(() => {
+      (config.daggerRuntime as { backend: string }).backend = original;
+    });
+
+    it("applies the egress policy and its marker, and no engine", async () => {
+      const environment = makeEnv({ namespace: "release-ns" });
+      await reconcilePersistedEnvironment(environment);
+
+      expect(
+        clients.appsApi.createNamespacedStatefulSet,
+      ).not.toHaveBeenCalled();
+      expect(
+        clients.networkingApi.createNamespacedNetworkPolicy,
+      ).toHaveBeenCalled();
+      expect(clients.coreApi.createNamespacedConfigMap).toHaveBeenCalledTimes(
+        1,
+      );
+      expect(clients.coreApi.createNamespacedConfigMap).toHaveBeenCalledWith(
+        expect.objectContaining({
+          namespace: "release-ns",
+          body: expect.objectContaining({
+            metadata: expect.objectContaining({
+              name: `code-sandbox-policy-${environment.id}`,
+            }),
+          }),
+        }),
+      );
+      const policyApplied = Math.max(
+        ...clients.networkingApi.createNamespacedNetworkPolicy.mock
+          .invocationCallOrder,
+      );
+      const markerWritten =
+        clients.coreApi.createNamespacedConfigMap.mock.invocationCallOrder[0];
+      expect(markerWritten).toBeGreaterThan(policyApplied);
+      // Spare pods start only now, with the policy that will hold them in place.
+      expect(podSandboxBackend.prewarm).toHaveBeenCalledWith({
+        environmentId: environment.id,
+        namespace: "release-ns",
+      });
+    });
+
+    it("writes no marker when the egress policy could not be applied", async () => {
+      clients.networkingApi.createNamespacedNetworkPolicy.mockRejectedValue(
+        new Error("admission webhook denied the request"),
+      );
+      await reconcilePersistedEnvironment(
+        makeEnv({ namespace: "release-ns" }),
+      ).catch(() => {});
+      expect(clients.coreApi.createNamespacedConfigMap).not.toHaveBeenCalled();
+      expect(podSandboxBackend.prewarm).not.toHaveBeenCalled();
+    });
+
+    it("ends an environment's sandbox pods before removing its egress policy", async () => {
+      const environment = makeEnv({ namespace: "env-ns" });
+      clients.coreApi.listNamespacedPod.mockResolvedValue({
+        items: [{ metadata: { name: "code-sandbox-abc" } }],
+      });
+      await daggerEnvironmentRuntimeManager.teardownEnvironmentEngine(
+        environment,
+      );
+
+      expect(clients.coreApi.deleteNamespacedConfigMap).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: `code-sandbox-policy-${environment.id}`,
+          namespace: "env-ns",
+        }),
+      );
+      expect(clients.coreApi.listNamespacedPod).toHaveBeenCalledWith(
+        expect.objectContaining({
+          namespace: "env-ns",
+          labelSelector: `app=dagger-engine,dagger-environment-id=${environment.id},archestra.io/resource=code-sandbox`,
+        }),
+      );
+      expect(clients.coreApi.deleteNamespacedPod).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "code-sandbox-abc" }),
+      );
+      const podRemoved =
+        clients.coreApi.deleteNamespacedPod.mock.invocationCallOrder[0];
+      const policyRemoved = Math.min(
+        ...clients.networkingApi.deleteNamespacedNetworkPolicy.mock
+          .invocationCallOrder,
+      );
+      expect(podRemoved).toBeLessThan(policyRemoved);
+    });
   });
 
   // A bring-your-own runner host serves every unbound run, so an org-default

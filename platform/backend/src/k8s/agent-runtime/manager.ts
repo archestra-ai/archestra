@@ -121,6 +121,10 @@ import {
 import { agentRuntimeClassDetector } from "./runtime-class";
 import { agentSandboxApi } from "./sandbox-api";
 import {
+  agentSandboxOwnerReference,
+  inheritedSandboxOwnerReferences,
+} from "./sandbox-owner";
+import {
   type AgentRuntimeStartupProgress,
   type AgentRuntimeStartupProgressReporter,
   attachingProgress,
@@ -597,16 +601,10 @@ class AgentRuntimeManager {
             labels: {
               [AGENT_RUNTIME_WORKSPACE_LABEL]: params.session.workloadName,
             },
-            ownerReferences: sandbox.metadata.uid
-              ? [
-                  {
-                    apiVersion: sandbox.apiVersion,
-                    kind: sandbox.kind,
-                    name: sandbox.metadata.name ?? params.session.workloadName,
-                    uid: sandbox.metadata.uid,
-                  },
-                ]
-              : undefined,
+            ownerReferences: ownedBySandbox(
+              sandbox,
+              params.session.workloadName,
+            ),
           },
           type: "Opaque",
           stringData: {
@@ -1854,7 +1852,7 @@ class AgentRuntimeManager {
       taskId,
       frozenName: params.spec.frozenName,
       namespace: params.spec.runtimeScope,
-      ownerReferences: params.sandbox.metadata.ownerReferences,
+      ownerReferences: inheritedSandboxOwnerReferences(params.sandbox),
     };
     const clusterDnsIps = await clusterDnsResolver.getClusterDnsIps(
       clients.coreApi,
@@ -2332,6 +2330,14 @@ interface RunningContainer {
  * kubelet: no running container). Denied access, throttling and an
  * unreachable API server are not.
  */
+function ownedBySandbox(
+  sandbox: AgentSandbox,
+  fallbackName: string,
+): k8s.V1OwnerReference[] | undefined {
+  const owner = agentSandboxOwnerReference(sandbox, fallbackName);
+  return owner ? [owner] : undefined;
+}
+
 function mayMeanContainerExit(error: unknown): boolean {
   if (error instanceof AgentRuntimeCommandFailedError) return true;
   return (

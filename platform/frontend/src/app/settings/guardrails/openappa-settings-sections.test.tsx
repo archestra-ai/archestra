@@ -45,6 +45,8 @@ let clientAction: "bypass" | "block";
 let revision: number;
 let updates: Update[];
 let warnings: string[];
+let holds: Hold[];
+let clients: QueryClient[];
 function deployment() {
   return {
     mode,
@@ -63,6 +65,25 @@ function deployment() {
     annotatorLlmApiKeyId: null,
   };
 }
+const respondDeployment = () => HttpResponse.json(deployment());
+async function respondSave({ request }: { request: Request }) {
+  const update = (await request.json()) as Update;
+  updates.push(update);
+  mode = update.mode ?? mode;
+  personApproval = update.personApproval ?? personApproval;
+  enforcedMarks = update.enforcedMarks ?? enforcedMarks;
+  clientAction = update.unsupportedClientAction ?? clientAction;
+  return HttpResponse.json({ ...deployment(), warnings });
+}
+const respondPolicy = () =>
+  HttpResponse.json({
+    organizationId: "org",
+    revision,
+    content: "",
+    contentHash: "hash",
+    updatedBy: null,
+    updatedAt: null,
+  });
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 beforeEach(() => {
   // The Guardrails status is read only while OpenAPPA is on.
@@ -87,34 +108,29 @@ beforeEach(() => {
   revision = 1;
   updates = [];
   warnings = [];
+  holds = [];
+  clients = [];
   server.use(
-    http.get(`${api}/guardrails-deployment`, () =>
-      HttpResponse.json(deployment()),
-    ),
-    http.put(`${api}/guardrails-deployment`, async ({ request }) => {
-      const update = (await request.json()) as Update;
-      updates.push(update);
-      mode = update.mode ?? mode;
-      personApproval = update.personApproval ?? personApproval;
-      enforcedMarks = update.enforcedMarks ?? enforcedMarks;
-      clientAction = update.unsupportedClientAction ?? clientAction;
-      return HttpResponse.json({ ...deployment(), warnings });
-    }),
-    http.get(`${api}/guardrails-policy`, () =>
-      HttpResponse.json({
-        organizationId: "org",
-        revision,
-        content: "",
-        contentHash: "hash",
-        updatedBy: null,
-        updatedAt: null,
-      }),
-    ),
+    http.get(`${api}/guardrails-deployment`, respondDeployment),
+    http.put(`${api}/guardrails-deployment`, respondSave),
+    http.get(`${api}/guardrails-policy`, respondPolicy),
   );
 });
-afterEach(() => {
-  server.resetHandlers();
-  vi.restoreAllMocks();
+afterEach(async () => {
+  // A test that fails mid-way must not carry a save or a request into the next.
+  try {
+    for (const hold of holds) hold.release();
+    await waitFor(() => {
+      for (const client of clients) {
+        expect(client.isMutating()).toBe(0);
+        expect(client.isFetching()).toBe(0);
+      }
+    });
+  } finally {
+    for (const client of clients) client.clear();
+    server.resetHandlers();
+    vi.restoreAllMocks();
+  }
 });
 afterAll(() => {
   server.close();
@@ -124,6 +140,7 @@ function show(content: React.ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  clients.push(client);
   return {
     client,
     ...render(
@@ -141,6 +158,7 @@ function readOnly() {
   );
 }
 
+type Hold = ReturnType<typeof held>;
 /** A request that waits in its handler until the test releases it. */
 function held() {
   let release = () => {};
@@ -148,7 +166,7 @@ function held() {
     release = resolve;
   });
   const arrived = vi.fn();
-  return {
+  const hold = {
     arrived,
     release,
     wait: () => {
@@ -156,6 +174,8 @@ function held() {
       return released;
     },
   };
+  holds.push(hold);
+  return hold;
 }
 
 async function markInput() {
@@ -191,7 +211,7 @@ test("a saved mode shows what the refetch reads, never the save's response", asy
   server.use(
     http.get(`${api}/guardrails-deployment`, async () => {
       if (updates.length > 0) await refetch.wait();
-      return HttpResponse.json(deployment());
+      return respondDeployment();
     }),
     http.put(`${api}/guardrails-deployment`, async ({ request }) => {
       updates.push((await request.json()) as Update);
@@ -216,14 +236,7 @@ test("the mode waits for the policy before leaving Off, then goes Off → Enforc
   server.use(
     http.get(`${api}/guardrails-policy`, async () => {
       await policy.wait();
-      return HttpResponse.json({
-        organizationId: "org",
-        revision,
-        content: "",
-        contentHash: "hash",
-        updatedBy: null,
-        updatedAt: null,
-      });
+      return respondPolicy();
     }),
   );
   show(<OpenAppaEnforcementSetting />);
@@ -240,30 +253,33 @@ test("the mode waits for the policy before leaving Off, then goes Off → Enforc
   expect(updates).toEqual([{ mode: "enforce" }, { mode: "off" }]);
 });
 
-test.each([
+test.each<[string, string, RegExp, string, Update]>([
   [
     "an Approvals save locks the mode",
     "Approvals",
     /^Always automatic/,
     "Guardrails mode",
+    { personApproval: "auto_everywhere" },
   ],
-  ["a mode save locks Approvals", "Guardrails mode", /^Observe/, "Approvals"],
-])("%s until it and its refetch finish", async (_name, saved, option, locked) => {
+  [
+    "a mode save locks Approvals",
+    "Guardrails mode",
+    /^Observe/,
+    "Approvals",
+    { mode: "observe" },
+  ],
+])("%s until it and its refetch finish", async (_name, saved, option, locked, body) => {
   mode = "enforce";
   const put = held();
   const refetch = held();
   server.use(
     http.get(`${api}/guardrails-deployment`, async () => {
       if (updates.length > 0) await refetch.wait();
-      return HttpResponse.json(deployment());
+      return respondDeployment();
     }),
-    http.put(`${api}/guardrails-deployment`, async ({ request }) => {
+    http.put(`${api}/guardrails-deployment`, async (info) => {
       await put.wait();
-      const update = (await request.json()) as Update;
-      updates.push(update);
-      mode = update.mode ?? mode;
-      personApproval = update.personApproval ?? personApproval;
-      return HttpResponse.json({ ...deployment(), warnings });
+      return respondSave(info);
     }),
   );
   show(
@@ -282,7 +298,7 @@ test.each([
   expect(other).toBeDisabled();
   refetch.release();
   await waitFor(() => expect(other).toBeEnabled());
-  expect(updates).toHaveLength(1);
+  expect(updates).toEqual([body]);
 });
 
 test("a save's warnings show as toasts", async () => {
@@ -407,33 +423,58 @@ test.each([
   const { client } = show(<OpenAppaEnforcedMarksSetting />);
   const input = await markInput();
   fireEvent.change(input, { target: { value: "secrets" } });
-  fireEvent.keyDown(input, { key: "Enter", ...composing });
-  expect(client.isMutating()).toBe(0);
-  expect(input).toHaveValue("secrets");
+  const composingNotPrevented = fireEvent.keyDown(input, {
+    key: "Enter",
+    ...composing,
+  });
+  const savingAfterComposing = client.isMutating();
+  const draftAfterComposing = (input as HTMLInputElement).value;
   fireEvent.keyDown(input, { key: "Enter" });
-  expect(client.isMutating()).toBe(1);
-  await waitFor(() => expect(input).toHaveValue(""));
+  const savingAfterEnter = client.isMutating();
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(composingNotPrevented).toBe(true);
+  expect(savingAfterComposing).toBe(0);
+  expect(draftAfterComposing).toBe("secrets");
+  expect(savingAfterEnter).toBe(1);
+  expect(input).toHaveValue("");
   expect(updates).toEqual([{ enforcedMarks: ["secrets"] }]);
 });
 
 test("a rejected mark keeps the draft", async () => {
-  const rejected = vi.fn(() =>
-    HttpResponse.json(
-      { error: { message: "rejected", type: "api_validation_error" } },
-      { status: 400 },
-    ),
+  server.use(
+    http.put(`${api}/guardrails-deployment`, async ({ request }) => {
+      updates.push((await request.json()) as Update);
+      return HttpResponse.json(
+        { error: { message: "rejected", type: "api_validation_error" } },
+        { status: 400 },
+      );
+    }),
   );
-  server.use(http.put(`${api}/guardrails-deployment`, rejected));
   vi.mocked(toast.error).mockClear();
   const { client } = show(<OpenAppaEnforcedMarksSetting />);
   const input = await markInput();
-  fireEvent.change(input, { target: { value: "secrets" } });
+  fireEvent.change(input, { target: { value: "  secrets  " } });
   fireEvent.keyDown(input, { key: "Enter" });
   await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalledOnce());
   await waitFor(() => expect(client.isMutating()).toBe(0));
   await waitFor(() => expect(input).toBeEnabled());
-  expect(rejected).toHaveBeenCalledOnce();
-  expect(input).toHaveValue("secrets");
+  expect(updates).toEqual([{ enforcedMarks: ["secrets"] }]);
+  expect(input).toHaveValue("  secrets  ");
+});
+
+test("the 64th mark is saved", async () => {
+  vi.mocked(toast.error).mockClear();
+  const { client } = show(<OpenAppaEnforcedMarksSetting />);
+  const input = await markInput();
+  const saved = Array.from({ length: 63 }, (_, i) => `m${i}`);
+  // Only the save's own read sees the server's list.
+  enforcedMarks = saved;
+  fireEvent.change(input, { target: { value: "m63" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(updates).toEqual([{ enforcedMarks: [...saved, "m63"] }]);
+  expect(vi.mocked(toast.error)).not.toHaveBeenCalled();
+  expect(input).toHaveValue("");
 });
 
 test.each([

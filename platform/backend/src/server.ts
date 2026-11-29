@@ -179,6 +179,7 @@ import { msTeamsWebhookRoutes } from "./routes/chatops";
 import { publicConfigRoutes } from "./routes/config";
 import { createOAuthAwareCorsDelegate } from "./routes/oauth-cors";
 import { HEALTH_PATH } from "./routes/route-paths";
+import { registerApiCompression } from "./server/api-compression";
 import { deprecatedPortListeners } from "./server/deprecated-port";
 import {
   beginLlmProxyDrain,
@@ -885,6 +886,8 @@ const startWebServer = async () => {
   await initAuditRegistry();
   await initAuditDecisions();
   registerAuditLogHook(fastify);
+  // After the hooks that read a response body as text.
+  registerApiCompression(fastify);
 
   try {
     // Large upgrades may outlast Kubernetes' startup probe budget. Serve only

@@ -941,6 +941,7 @@ const layerTable = [
           "src/middleware/audit-log-registry.ts",
           "src/middleware/browser-api-document.ts",
           "src/ngrok-tunnel-manager.ts",
+          "src/server/api-compression.ts",
           "src/server/deprecated-port.ts",
           "src/server/error-handler.ts",
           "src/server/llm-proxy-drain.ts",

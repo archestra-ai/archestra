@@ -454,6 +454,45 @@ describe("Appearance settings", () => {
     );
   });
 
+  it("refuses a favicon larger than a favicon needs to be, and says what to do", async () => {
+    renderSettings();
+    await screen.findByRole("textbox", { name: "App Name" });
+    const input = screen.getByLabelText("Favicon", { exact: true });
+
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File([new Uint8Array(1_250_000)], "favicon.png", {
+            type: "image/png",
+          }),
+        ],
+      },
+    });
+
+    expect(
+      screen.getByText(
+        "This image is 1.2 MB; the limit is 100 KB. Resize it to 64 × 64 px.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Replace Favicon" }),
+    ).not.toBeInTheDocument();
+
+    // A file within the limit clears the message and is staged.
+    fireEvent.change(input, {
+      target: {
+        files: [new File(["icon"], "favicon.png", { type: "image/png" })],
+      },
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Replace Favicon" }),
+      ).toBeVisible(),
+    );
+    expect(screen.queryByText(/the limit is 100 KB/)).not.toBeInTheDocument();
+  });
+
   it("retains a notification draft after a failed save and can retry", async () => {
     const user = userEvent.setup();
     vi.mocked(usePathname).mockReturnValue("/settings/appearance/other");

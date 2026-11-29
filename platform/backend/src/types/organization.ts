@@ -7,6 +7,7 @@ import {
   ContextualRetrievalModeSchema,
   EmbeddingDimensionsSchema,
   KnowledgeConnectorOverridesSchema,
+  MAX_FAVICON_SIZE_BYTES,
   MessagingChannelOverridesSchema,
   ModelProviderOverridesSchema,
   OAUTH_ACCESS_TOKEN_MAX_LIFETIME_SECONDS,
@@ -104,6 +105,22 @@ const Base64PngSchema = z
       });
     }
   });
+
+/**
+ * A favicon: a PNG as above, and no larger than a favicon needs to be (see
+ * `MAX_FAVICON_SIZE_BYTES`). Only a favicon being set is checked, so one
+ * stored before the limit stays until it is replaced.
+ */
+const FaviconSchema = Base64PngSchema.superRefine((val, ctx) => {
+  if (val === null || !val.startsWith(DATA_URI_PREFIX)) return;
+  const bytes = Buffer.from(val.slice(DATA_URI_PREFIX.length), "base64").length;
+  if (bytes > MAX_FAVICON_SIZE_BYTES) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `Favicon must be ${MAX_FAVICON_SIZE_BYTES / 1024} KB or smaller`,
+    });
+  }
+});
 
 /**
  * Validates a Base64-encoded PNG or SVG data URI. SVGs are sanitized (script
@@ -479,7 +496,7 @@ export const UpdateAppearanceSettingsSchema = z.object({
   customFont: OrganizationCustomFontSchema.optional(),
   logo: Base64LogoSchema.optional(),
   logoDark: Base64LogoSchema.optional(),
-  favicon: Base64PngSchema.optional(),
+  favicon: FaviconSchema.optional(),
   iconLogo: Base64LogoSchema.optional(),
   iconLogoDark: Base64LogoSchema.optional(),
   appName: AppNameSchema.nullable().optional(),

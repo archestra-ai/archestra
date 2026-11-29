@@ -1,6 +1,6 @@
 "use client";
 
-import { getThemeItemById } from "@archestra/shared";
+import { getThemeItemById, MAX_FAVICON_SIZE_BYTES } from "@archestra/shared";
 import { Check, ChevronDown, ChevronUp, Info, Upload, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -33,8 +33,8 @@ export function BrandingAssets({
       <div className="space-y-2">
         <Label id="appearance-assets-label">Logos</Label>
         <FieldDescription id="appearance-assets-description">
-          Click an asset to upload or replace it. PNG or SVG, up to 2 MB.
-          Favicon accepts PNG only.
+          Click an asset to upload or replace it. PNG or SVG, up to 2 MB. The
+          favicon accepts PNG only, up to {MAX_FAVICON_SIZE_BYTES / 1024} KB.
         </FieldDescription>
       </div>
       <fieldset
@@ -242,6 +242,12 @@ function AssetTile({
             );
             return;
           }
+          if (field === "favicon" && file.size > MAX_FAVICON_SIZE_BYTES) {
+            setError(
+              `This image is ${formatFileSize(file.size)}; the limit is ${MAX_FAVICON_SIZE_BYTES / 1024} KB. Resize it to 64 × 64 px.`,
+            );
+            return;
+          }
           if (file.size > 2 * 1024 * 1024) {
             setError("File size must be less than 2 MB.");
             return;
@@ -260,6 +266,13 @@ function AssetTile({
       )}
     </div>
   );
+}
+
+/** A file's size as a person reads it: "1.2 MB", "340 KB". */
+function formatFileSize(bytes: number): string {
+  return bytes >= 1024 * 1024
+    ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
+    : `${Math.ceil(bytes / 1024)} KB`;
 }
 
 const ASSETS: {

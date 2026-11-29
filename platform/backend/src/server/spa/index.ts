@@ -117,6 +117,10 @@ function configuredFrontend(): FrontendSource {
  * that is not a file of the build falls through to the not-found handler.
  * `index.html` and the route manifest are inputs of this module, not files
  * to serve.
+ *
+ * The build leaves a Brotli and a gzip copy beside each text file
+ * (`preCompressed`): a browser that accepts one gets it under the file's own
+ * URL, and a file without copies is sent as it is.
  */
 async function registerStaticFiles(
   fastify: FastifyInstance,
@@ -131,7 +135,14 @@ async function registerStaticFiles(
       root: path.resolve(root),
       wildcard: false,
       index: false,
-      globIgnore: ["index.html", "routes.json", "**/*.map"],
+      globIgnore: [
+        "index.html",
+        "routes.json",
+        "**/*.map",
+        "**/*.br",
+        "**/*.gz",
+      ],
+      preCompressed: true,
       cacheControl: false,
       dotfiles: "ignore",
       setHeaders: (reply, filePath) => {

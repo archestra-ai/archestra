@@ -429,7 +429,17 @@ export class GitHostClient {
   async json<T>(url: string, init?: RequestOptions): Promise<T> {
     const response = await this.request(url, init);
     if (!response.ok) throw await toError(response, url);
-    return (await response.json()) as T;
+    // A success with an empty or non-JSON body is the host, or a proxy or
+    // sign-in page in front of it, answering something else than its API.
+    // That is the host's failure to report, not a defect to crash on.
+    try {
+      return (await response.json()) as T;
+    } catch {
+      throw new GitHostError(
+        502,
+        `${new URL(this.host.apiUrl).host} answered with something that is not JSON. Check the API URL of this Git host.`,
+      );
+    }
   }
 
   async request(url: string, init: RequestOptions = {}): Promise<Response> {

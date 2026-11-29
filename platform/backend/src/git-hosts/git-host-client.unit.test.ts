@@ -1,7 +1,11 @@
 import { HttpResponse, http } from "msw";
 import { describe, expect, test } from "vitest";
 import { useMswServer } from "@/test/msw";
-import { GitHostClient, gitReadFailureCode } from "./git-host-client";
+import {
+  GitHostClient,
+  GitHostError,
+  gitReadFailureCode,
+} from "./git-host-client";
 
 // biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle fixture, not a React hook
 const server = useMswServer();
@@ -163,6 +167,32 @@ describe("host failures", () => {
     );
     expect(gitReadFailureCode(missing)).toBeNull();
     expect(gitReadFailureCode(new Error("anything else"))).toBeNull();
+  });
+
+  test("a success that is not JSON is the host's failure, not a crash", async () => {
+    const gitlab = new GitHostClient(
+      {
+        provider: "gitlab",
+        apiUrl: "https://gitlab.example.com/api/v4",
+        webUrl: "https://gitlab.example.com",
+      },
+      "token",
+    );
+    for (const body of ["", "<html>Sign in</html>"]) {
+      server.use(
+        http.get("https://gitlab.example.com/api/v4/groups", () =>
+          HttpResponse.text(body, { status: 200 }),
+        ),
+      );
+
+      const failure = await gitlab
+        .gitlabNamespaces()
+        .catch((error: Error) => error);
+
+      expect(failure).toBeInstanceOf(GitHostError);
+      expect((failure as GitHostError).status).toBe(502);
+      expect((failure as GitHostError).message).toContain("gitlab.example.com");
+    }
   });
 
   test("a refused read still names the credential", async () => {

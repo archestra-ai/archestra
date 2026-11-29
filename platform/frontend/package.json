@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "node ../scripts/check-workspace.mjs build && pnpm run sentry:sourcemaps && node scripts/precompress.mjs",
+    "analyze": "ARCHESTRA_FRONTEND_BUNDLE_REPORT_DIR=.bundle-report ARCHESTRA_FRONTEND_SOURCE_MAPS=false vite build --outDir .bundle-report/dist --emptyOutDir && node scripts/bundle-report.mjs",
     "sentry:sourcemaps": "if [ -n \"$SENTRY_AUTH_TOKEN\" ]; then sentry-cli --url https://de.sentry.io/ sourcemaps inject --org archestra --project archestra-platform-frontend ./dist/assets && sentry-cli --url https://de.sentry.io/ sourcemaps upload --org archestra --project archestra-platform-frontend --release \"${VERSION:-dev}\" ./dist/assets; else echo 'Skipping Sentry source map upload (SENTRY_AUTH_TOKEN not set)'; fi",
     "preview": "vite preview",
     "lint": "biome check",
@@ -132,6 +133,7 @@
     "highlight.js": "^11.11.1",
     "knip": "^6.43.0",
     "msw": "^2.14.6",
+    "rollup-plugin-visualizer": "^7.1.3",
     "semver": "^7.7.4",
     "tailwindcss": "^4",
     "tsrs": "catalog:",

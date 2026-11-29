@@ -1,6 +1,7 @@
 import { globSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import react from "@vitejs/plugin-react";
+import { visualizer } from "rollup-plugin-visualizer";
 import { defineConfig, type Plugin } from "vite";
 import platformPackage from "../package.json" with { type: "json" };
 import {
@@ -14,6 +15,13 @@ import {
 import { serviceIcons } from "./service-icons-plugin";
 import { mockBackend } from "./tests-integration/mock-backend-plugin";
 
+/**
+ * `pnpm --dir frontend analyze` sets this: the build then also writes what
+ * each chunk is made of, as a treemap to open in a browser and as JSON to
+ * query, into this folder. A normal build writes neither.
+ */
+const bundleReportDir = process.env.ARCHESTRA_FRONTEND_BUNDLE_REPORT_DIR;
+
 /** The dev server the integration tests open directly, with mocked APIs. */
 const apiMocking = process.env.VITE_API_MOCKING === "enabled";
 
@@ -23,6 +31,22 @@ export default defineConfig({
     routeManifest(),
     serviceIcons(),
     ...(apiMocking ? [mockBackend()] : []),
+    ...(bundleReportDir
+      ? [
+          visualizer({
+            filename: path.join(bundleReportDir, "treemap.html"),
+            template: "treemap",
+            gzipSize: true,
+            brotliSize: true,
+          }),
+          visualizer({
+            filename: path.join(bundleReportDir, "modules.json"),
+            template: "raw-data",
+            gzipSize: true,
+            brotliSize: true,
+          }),
+        ]
+      : []),
   ],
   resolve: {
     alias: { "@": path.resolve(import.meta.dirname, "./src") },

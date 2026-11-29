@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node ../scripts/check-workspace.mjs build && pnpm run sentry:sourcemaps",
+    "build": "node ../scripts/check-workspace.mjs build && pnpm run sentry:sourcemaps && node scripts/precompress.mjs",
     "sentry:sourcemaps": "if [ -n \"$SENTRY_AUTH_TOKEN\" ]; then sentry-cli --url https://de.sentry.io/ sourcemaps inject --org archestra --project archestra-platform-frontend ./dist/assets && sentry-cli --url https://de.sentry.io/ sourcemaps upload --org archestra --project archestra-platform-frontend --release \"${VERSION:-dev}\" ./dist/assets; else echo 'Skipping Sentry source map upload (SENTRY_AUTH_TOKEN not set)'; fi",
     "preview": "vite preview",
     "lint": "oxlint && oxfmt --check",
@@ -115,7 +115,7 @@
     "@sentry/cli": "^3.3.3",
     "@tailwindcss/postcss": "^4",
     "@testing-library/dom": "^10.4.1",
-    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.0",
     "@testing-library/user-event": "^14.6.1",
     "@types/d3-dsv": "3.0.7",
@@ -128,8 +128,8 @@
     "@types/semver": "^7.7.1",
     "@types/ua-parser-js": "^0.7.39",
     "@vitejs/plugin-react": "^6.3.0",
+    "happy-dom": "^21.0.4",
     "highlight.js": "^11.11.1",
-    "jsdom": "^29.0.0",
     "knip": "^6.43.0",
     "msw": "^2.14.6",
     "semver": "^7.7.4",
@@ -139,7 +139,7 @@
     "typescript": "catalog:",
     "vite": "^8.3.8",
     "vite-tsconfig-paths": "^6.1.1",
-    "vitest": "^4.1.11"
+    "vitest": "^5.1.1"
   },
   "msw": {
     "workerDirectory": [

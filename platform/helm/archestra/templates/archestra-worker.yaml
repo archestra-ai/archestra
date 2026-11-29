@@ -64,6 +64,11 @@ spec:
             - name: http
               containerPort: 3000
               protocol: TCP
+            # Deprecated: the same server on the former port. Collectors that
+            # find worker pods by this port number keep scraping /metrics.
+            - name: api-deprecated
+              containerPort: 9000
+              protocol: TCP
           env:
             {{- include "archestra-platform.env" . | nindent 12 }}
             {{- include "archestra-platform.nodeMemoryEnv" (dict "resources" $workerResources "containerName" (printf "%s-worker" .Chart.Name)) | nindent 12 }}

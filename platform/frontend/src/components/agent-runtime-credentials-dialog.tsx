@@ -240,22 +240,29 @@ export function AgentRuntimeCredentialsDialog({
     !complete && !credentialsHidden && editable.length > 0;
   const savePending = accountPending || credentialsEditable;
   const saving = save.isPending || saveAccountChoice.isPending;
+  const [savedOption, setSavedOption] = useState<string | null>(null);
   const saveAccount = () => {
     if (!accountChange) return;
     const { option } = accountChange;
     // A failure is reported by the mutation and shows in the account
     // section; the selection stays.
     saveAccountChoice.mutate(accountChange.choice, {
-      // The section remounts on the saved choice; focus moves to the chosen
-      // option instead of falling to the page.
-      onSuccess: () =>
-        requestAnimationFrame(() =>
-          document
-            .querySelector<HTMLElement>(`[data-account-option="${option}"]`)
-            ?.focus({ preventScroll: true }),
-        ),
+      onSuccess: () => setSavedOption(option),
     });
   };
+  // The section remounts on the saved choice; focus moves to the chosen
+  // option instead of falling to the page. The options are disabled while
+  // anything is saving, and a disabled one takes no focus, so this waits
+  // for a credential saved alongside the account.
+  useEffect(() => {
+    if (saving || !savedOption) return;
+    setSavedOption(null);
+    requestAnimationFrame(() =>
+      document
+        .querySelector<HTMLElement>(`[data-account-option="${savedOption}"]`)
+        ?.focus({ preventScroll: true }),
+    );
+  }, [saving, savedOption]);
 
   // One credential asked for by name: the dialog is about it, so its name is
   // the title and its field needs no second label.

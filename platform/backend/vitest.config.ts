@@ -186,6 +186,9 @@ export default defineConfig({
     // stub left behind by one test file poisons later files sharing the worker.
     unstubGlobals: true,
     unstubEnvs: true,
+    // Mocks keep their recorded calls between tests unless a test clears
+    // them, as before Vitest 5 made clearing the default.
+    clearMocks: false,
 
     // Projects copy this value and would ignore `--maxWorkers` on the CLI.
     ...(cliSetsMaxWorkers() ? {} : { maxWorkers: MAX_WORKERS }),
@@ -206,7 +209,7 @@ export default defineConfig({
 
     // Persist transformed modules between local reruns. CI instead uses its
     // workflow caches, and avoids the experimental cache path entirely.
-    experimental: { fsModuleCache: !isCI },
+    fsModuleCache: !isCI,
 
     sequence: {
       // Shuffle files and tests, to balance load and surface order

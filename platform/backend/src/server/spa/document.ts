@@ -59,6 +59,8 @@ export function renderDocument(params: {
   boot: DocumentBoot;
   /** URL of the built font file for a font family, when the build has one. */
   fontUrl: (family: string) => string | undefined;
+  /** URLs of the built scripts and stylesheets the page runs. */
+  preloads?: string[];
 }): string {
   const { template, appearance, boot } = params;
   const parsedTheme = OrganizationThemeSchema.safeParse(appearance.theme);
@@ -70,6 +72,15 @@ export function renderDocument(params: {
   const font = fontFamily ? params.fontUrl(fontFamily) : undefined;
 
   const head = [
+    // The page's own code. Otherwise the browser learns of it only once the
+    // app's entry has been fetched and run, and fetches it then. `crossorigin`
+    // matches how the app asks for these files later; without it the browser
+    // would not reuse what it preloaded.
+    ...(params.preloads ?? []).map((url) =>
+      url.endsWith(".css")
+        ? `<link rel="preload" as="style" crossorigin href="${escapeAttribute(url)}">`
+        : `<link rel="modulepreload" crossorigin href="${escapeAttribute(url)}">`,
+    ),
     // Otherwise the browser finds the font only once the stylesheet applies.
     font &&
       `<link rel="preload" as="font" type="font/woff2" href="${escapeAttribute(font)}" crossorigin="anonymous">`,

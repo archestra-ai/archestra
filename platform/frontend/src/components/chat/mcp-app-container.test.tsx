@@ -2708,7 +2708,9 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
             </div>
           );
         }
-        render(<ControlledGuestForm />, { container: reactMount });
+        const guestForm = render(<ControlledGuestForm />, {
+          container: reactMount,
+        });
         (restoreState.controls as Record<string, Record<string, unknown>>)[
           "#react-checkbox"
         ] = {
@@ -2876,6 +2878,8 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
           .filter((o) => o.selected)
           .map((o) => o.value);
         expect(selectedMultiValues).toEqual(["a", "b", "c", "d", "e"]);
+        // The frame's document goes with the frame, so the form leaves first.
+        guestForm.unmount();
       } finally {
         reloadFrame.remove();
       }

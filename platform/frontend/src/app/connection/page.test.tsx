@@ -493,7 +493,7 @@ describe("ConnectPage saved agent order", () => {
 
   it("keeps saved order in the overflow search when tiles do not fit", async () => {
     const width = vi
-      .spyOn(Element.prototype, "clientWidth", "get")
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
       .mockReturnValue(320);
     try {
       vi.mocked(useSearchParams).mockReturnValue(

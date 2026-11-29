@@ -107,9 +107,10 @@ type OpenAiToolResultContent = string | OpenAiToolResultContentBlock[];
 // EMBEDDING REQUEST ADAPTER
 // =============================================================================
 
-export class OpenAIEmbeddingRequestAdapter
-  implements LLMRequestAdapter<OpenAiEmbeddingRequest, OpenAiMessages>
-{
+export class OpenAIEmbeddingRequestAdapter implements LLMRequestAdapter<
+  OpenAiEmbeddingRequest,
+  OpenAiMessages
+> {
   readonly provider: SupportedProvider;
   private request: OpenAiEmbeddingRequest;
   private modifiedModel: string | null = null;
@@ -190,9 +191,7 @@ export class OpenAIEmbeddingRequestAdapter
 // EMBEDDING RESPONSE ADAPTER
 // =============================================================================
 
-export class OpenAIEmbeddingResponseAdapter
-  implements LLMResponseAdapter<OpenAiEmbeddingResponse>
-{
+export class OpenAIEmbeddingResponseAdapter implements LLMResponseAdapter<OpenAiEmbeddingResponse> {
   readonly provider: SupportedProvider;
   private response: OpenAiEmbeddingResponse;
 
@@ -246,9 +245,10 @@ export class OpenAIEmbeddingResponseAdapter
   }
 }
 
-export class OpenAIEmbeddingStreamAdapter
-  implements LLMStreamAdapter<never, OpenAiEmbeddingResponse>
-{
+export class OpenAIEmbeddingStreamAdapter implements LLMStreamAdapter<
+  never,
+  OpenAiEmbeddingResponse
+> {
   readonly provider: SupportedProvider;
   readonly state: StreamAccumulatorState = {
     responseId: "",
@@ -304,8 +304,7 @@ export class OpenAIEmbeddingStreamAdapter
 // Exported for reuse by OpenAI-compatible providers (Mistral, etc.)
 export class OpenAIRequestAdapter<
   TRequest extends Omit<OpenAiRequest, "response_format"> = OpenAiRequest,
-> implements LLMRequestAdapter<TRequest, OpenAiMessages>
-{
+> implements LLMRequestAdapter<TRequest, OpenAiMessages> {
   readonly provider: SupportedProvider;
   private request: TRequest;
   private modifiedModel: string | null = null;
@@ -887,9 +886,7 @@ export function stripImageBlocksFromContent(content: unknown): string {
 // =============================================================================
 
 // Exported for reuse by OpenAI-compatible providers (Mistral, etc.)
-export class OpenAIResponseAdapter
-  implements LLMResponseAdapter<OpenAiResponse>
-{
+export class OpenAIResponseAdapter implements LLMResponseAdapter<OpenAiResponse> {
   readonly provider: SupportedProvider;
   private response: OpenAiResponse;
   private readonly reasoningOutsideCompletion: boolean;
@@ -1075,9 +1072,10 @@ type OpenAiStreamUsageRequest = {
   stream_options?: { include_usage?: boolean | null } | null;
 };
 
-export class OpenAIStreamAdapter
-  implements LLMStreamAdapter<OpenAiStreamChunk, OpenAiResponse>
-{
+export class OpenAIStreamAdapter implements LLMStreamAdapter<
+  OpenAiStreamChunk,
+  OpenAiResponse
+> {
   readonly provider: SupportedProvider;
   readonly state: StreamAccumulatorState;
   private currentToolCallIndices = new Map<number, number>();

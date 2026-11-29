@@ -85,45 +85,46 @@ describe("native Grok Responses factory", () => {
     return captured;
   }
 
-  test.each([
-    "models",
-    "settings",
-    "login-config",
-    "user",
-  ] as const)("metadata selects the fixed native %s endpoint", async (name) => {
-    const captured = await stubNative(() => ({
-      status: 200,
-      body: '{"data":[]}',
-    }));
-    await fetchNativeGrokMetadata({
-      name,
-      headers,
-      signal: AbortSignal.timeout(1000),
-    });
-    expect(captured.map((request) => request.url)).toEqual([
-      `/native/v1/${name}`,
-    ]);
-  });
+  test.each(["models", "settings", "login-config", "user"] as const)(
+    "metadata selects the fixed native %s endpoint",
+    async (name) => {
+      const captured = await stubNative(() => ({
+        status: 200,
+        body: '{"data":[]}',
+      }));
+      await fetchNativeGrokMetadata({
+        name,
+        headers,
+        signal: AbortSignal.timeout(1000),
+      });
+      expect(captured.map((request) => request.url)).toEqual([
+        `/native/v1/${name}`,
+      ]);
+    },
+  );
 
   test.each([
     "../user",
     "https://other.example",
     "models?extra=1",
     "__proto__",
-  ])("metadata refuses an unsupported runtime name before fetching (%s)", async (name) => {
-    const captured = await stubNative(() => ({
-      status: 200,
-      body: "{}",
-    }));
-    await expect(
-      fetchNativeGrokMetadata({
-        name: name as "models",
-        headers,
-        signal: AbortSignal.timeout(1000),
-      }),
-    ).rejects.toMatchObject({ statusCode: 400 });
-    expect(captured).toEqual([]);
-  });
+  ])(
+    "metadata refuses an unsupported runtime name before fetching (%s)",
+    async (name) => {
+      const captured = await stubNative(() => ({
+        status: 200,
+        body: "{}",
+      }));
+      await expect(
+        fetchNativeGrokMetadata({
+          name: name as "models",
+          headers,
+          signal: AbortSignal.timeout(1000),
+        }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      expect(captured).toEqual([]);
+    },
+  );
 
   test("explicit native mode supplies the upstream auth header and keeps only allowlisted headers", async () => {
     const captured = await stubNative(() => ({
@@ -245,17 +246,17 @@ describe("native Grok Responses factory", () => {
     expect(adapter.isSubscriptionCredential?.(NATIVE)).toBe(false);
   });
 
-  test.each([
-    "xai-console-key",
-    "sk-synthetic",
-  ])("rejects API-key prefix %s before any upstream request", (token) => {
-    expect(() =>
-      nativeGrokSessionAdapter(
-        { ...headers, authorization: `Bearer ${token}` },
-        "responses",
-      ),
-    ).toThrow(/API keys cannot authenticate/);
-  });
+  test.each(["xai-console-key", "sk-synthetic"])(
+    "rejects API-key prefix %s before any upstream request",
+    (token) => {
+      expect(() =>
+        nativeGrokSessionAdapter(
+          { ...headers, authorization: `Bearer ${token}` },
+          "responses",
+        ),
+      ).toThrow(/API keys cannot authenticate/);
+    },
+  );
 
   test("rejects a provider key and a non-native upstream", async () => {
     const adapter = responsesAdapter();
@@ -374,18 +375,19 @@ describe("native Grok Responses factory", () => {
     expect(captured.every(({ method }) => method === "GET")).toBe(true);
   });
 
-  test.each([
-    401, 403,
-  ])("preserves metadata authentication failure %s without exposing its body", async (status) => {
-    await stubNative(() => ({ status, body: "private upstream detail" }));
-    const result = resolveNativeGrokDefault({
-      model: "archestra-native-default",
-      headers,
-      apiBackend: "responses",
-    });
-    await expect(result).rejects.toMatchObject({ statusCode: status });
-    await expect(result).rejects.not.toThrow("private upstream detail");
-  });
+  test.each([401, 403])(
+    "preserves metadata authentication failure %s without exposing its body",
+    async (status) => {
+      await stubNative(() => ({ status, body: "private upstream detail" }));
+      const result = resolveNativeGrokDefault({
+        model: "archestra-native-default",
+        headers,
+        apiBackend: "responses",
+      });
+      await expect(result).rejects.toMatchObject({ statusCode: status });
+      await expect(result).rejects.not.toThrow("private upstream detail");
+    },
+  );
 
   test("preserves explicit pins without metadata calls", async () => {
     const captured = await stubNative(() => ({ status: 503, body: "{}" }));

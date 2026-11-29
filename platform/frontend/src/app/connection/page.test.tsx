@@ -29,8 +29,8 @@ import {
   it,
   vi,
 } from "vitest";
-import { useDefaultMcpGateway, useProfile } from "@/lib/agent.query";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
+import { useDefaultMcpGateway, useProfile } from "@/lib/agent.query";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -372,39 +372,42 @@ describe("ConnectPage gateway footprint", () => {
   it.each([
     [11732, "~11.7K tokens"],
     [0, "~0 tokens"],
-  ])("shows provider total %i instead of summing fallback estimates", async (total, label) => {
-    api.use(
-      http.get(previewUrl, () =>
-        HttpResponse.json({
-          ...listed(8443),
-          tokenCount: {
-            total,
-            source: "claude-provider",
-            model: "claude-sonnet-5-5",
-            observedAt: "2026-10-09T12:00:00.000Z",
-          },
-        }),
-      ),
-    );
-    show();
-    await requestToolCounts();
-    const summary = screen.getByRole("complementary", {
-      name: "What Claude Code gets",
-    });
-    expect(await within(summary).findByText(label)).toBeVisible();
-    await userEvent.hover(
-      within(summary).getByRole("button", { name: "How tools load" }),
-    );
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Last matching provider count for claude-sonnet-5-5",
-    );
-    await userEvent.click(
-      within(summary).getByRole("button", { name: "1 MCP server" }),
-    );
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Example server")).toBeVisible();
-    expect(within(dialog).queryByText(/16\.9K tokens/)).toBeNull();
-  });
+  ])(
+    "shows provider total %i instead of summing fallback estimates",
+    async (total, label) => {
+      api.use(
+        http.get(previewUrl, () =>
+          HttpResponse.json({
+            ...listed(8443),
+            tokenCount: {
+              total,
+              source: "claude-provider",
+              model: "claude-sonnet-5-5",
+              observedAt: "2026-10-09T12:00:00.000Z",
+            },
+          }),
+        ),
+      );
+      show();
+      await requestToolCounts();
+      const summary = screen.getByRole("complementary", {
+        name: "What Claude Code gets",
+      });
+      expect(await within(summary).findByText(label)).toBeVisible();
+      await userEvent.hover(
+        within(summary).getByRole("button", { name: "How tools load" }),
+      );
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Last matching provider count for claude-sonnet-5-5",
+      );
+      await userEvent.click(
+        within(summary).getByRole("button", { name: "1 MCP server" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText("Example server")).toBeVisible();
+      expect(within(dialog).queryByText(/16\.9K tokens/)).toBeNull();
+    },
+  );
 
   it("links each server name to its registry page and lists no tool names", async () => {
     api.use(http.get(previewUrl, () => HttpResponse.json(listed(1200))));
@@ -631,25 +634,26 @@ describe("ConnectPage guardrails chip", () => {
     ).toHaveTextContent("Blocked");
   });
 
-  it.each(
-    Object.entries(NATIVE_SESSION_CLIENT_LABELS),
-  )("marks %s as supporting guardrails even before enforcement is enabled", async (clientId, label) => {
-    setup(clientId, { active: false, unsupportedClientAction: "block" });
-    const clientLabel = clientId === "codex" ? "Codex CLI" : label;
-    const tile = screen.getByRole("button", {
-      name: new RegExp(`${clientLabel}$`),
-    });
-    const badge = within(tile).getByRole("img", {
-      name: "Supports LLM proxy guardrails",
-    });
-    expect(badge).toBeVisible();
-    // Separate from the label text so the shield does not shift the agent name.
-    expect(within(tile).getByText(clientLabel)).not.toContainElement(badge);
-    await userEvent.hover(badge);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Enforcement depends on your organization's settings.",
-    );
-  });
+  it.each(Object.entries(NATIVE_SESSION_CLIENT_LABELS))(
+    "marks %s as supporting guardrails even before enforcement is enabled",
+    async (clientId, label) => {
+      setup(clientId, { active: false, unsupportedClientAction: "block" });
+      const clientLabel = clientId === "codex" ? "Codex CLI" : label;
+      const tile = screen.getByRole("button", {
+        name: new RegExp(`${clientLabel}$`),
+      });
+      const badge = within(tile).getByRole("img", {
+        name: "Supports LLM proxy guardrails",
+      });
+      expect(badge).toBeVisible();
+      // Separate from the label text so the shield does not shift the agent name.
+      expect(within(tile).getByText(clientLabel)).not.toContainElement(badge);
+      await userEvent.hover(badge);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Enforcement depends on your organization's settings.",
+      );
+    },
+  );
 
   it("stacks the last connected mark below the guardrails mark in the same corner", async () => {
     archestraApiClient.setConfig({ baseUrl: "http://localhost:9000" });
@@ -701,44 +705,45 @@ describe("ConnectPage guardrails chip", () => {
     expect(tile).toHaveAccessibleDescription("Supports LLM proxy guardrails");
   });
 
-  it.each(
-    Object.keys(NATIVE_SESSION_CLIENT_LABELS),
-  )("omits the supported-client notice for %s", async (clientId) => {
-    setup(clientId, { active: true, unsupportedClientAction: "block" });
-    await userEvent.hover(
-      screen.getByRole("button", { name: "What the guardrails do" }),
-    );
-    expect(await screen.findByRole("tooltip")).not.toHaveTextContent(
-      "LLM proxy guardrails support only",
-    );
-  });
+  it.each(Object.keys(NATIVE_SESSION_CLIENT_LABELS))(
+    "omits the supported-client notice for %s",
+    async (clientId) => {
+      setup(clientId, { active: true, unsupportedClientAction: "block" });
+      await userEvent.hover(
+        screen.getByRole("button", { name: "What the guardrails do" }),
+      );
+      expect(await screen.findByRole("tooltip")).not.toHaveTextContent(
+        "LLM proxy guardrails support only",
+      );
+    },
+  );
 
-  it.each([
-    "block",
-    "bypass",
-  ] as const)("lists the supported clients for an unrecognized agent (%s)", async (unsupportedClientAction) => {
-    setup("n8n", { active: true, unsupportedClientAction });
-    await userEvent.hover(
-      screen.getByRole("button", { name: "What the guardrails do" }),
-    );
-    const tooltip = await screen.findByRole("tooltip");
-    expect(tooltip).toHaveTextContent("LLM proxy guardrails support only");
-    for (const label of Object.values(NATIVE_SESSION_CLIENT_LABELS)) {
-      expect(tooltip).toHaveTextContent(label);
-    }
-    expect(within(tooltip).getAllByRole("link")[0]).toHaveAttribute(
-      "href",
-      getDocsUrl(DocsPage.PlatformAiToolGuardrailsClients),
-    );
-    expect(
-      within(tooltip).getByRole("link", {
-        name: "add APPA session headers",
-      }),
-    ).toHaveAttribute(
-      "href",
-      getDocsUrl(DocsPage.PlatformAiToolGuardrailsClients, "session-headers"),
-    );
-  });
+  it.each(["block", "bypass"] as const)(
+    "lists the supported clients for an unrecognized agent (%s)",
+    async (unsupportedClientAction) => {
+      setup("n8n", { active: true, unsupportedClientAction });
+      await userEvent.hover(
+        screen.getByRole("button", { name: "What the guardrails do" }),
+      );
+      const tooltip = await screen.findByRole("tooltip");
+      expect(tooltip).toHaveTextContent("LLM proxy guardrails support only");
+      for (const label of Object.values(NATIVE_SESSION_CLIENT_LABELS)) {
+        expect(tooltip).toHaveTextContent(label);
+      }
+      expect(within(tooltip).getAllByRole("link")[0]).toHaveAttribute(
+        "href",
+        getDocsUrl(DocsPage.PlatformAiToolGuardrailsClients),
+      );
+      expect(
+        within(tooltip).getByRole("link", {
+          name: "add APPA session headers",
+        }),
+      ).toHaveAttribute(
+        "href",
+        getDocsUrl(DocsPage.PlatformAiToolGuardrailsClients, "session-headers"),
+      );
+    },
+  );
 
   it("says guardrails are not enforced for an allowed unrecognized agent", () => {
     expect(
@@ -822,50 +827,49 @@ describe("ConnectPage (no connect request)", () => {
     );
   });
 
-  it.each([
-    true,
-    false,
-    undefined,
-  ])("shows the settings link only with read access (%s)", (allowed) => {
-    vi.mocked(useHasPermissions).mockImplementation(
-      (permissions) =>
-        ({
-          data: permissions.organizationSettings?.includes("read")
-            ? allowed
-            : false,
-        }) as ReturnType<typeof useHasPermissions>,
-    );
-    mockOrganization({});
-    render(<ConnectionPage />);
-    const link = screen.queryByRole("link", { name: "Settings" });
-    if (allowed) {
-      expect(link).toHaveAttribute("href", "/settings/connection");
-    } else {
-      expect(link).not.toBeInTheDocument();
-    }
-  });
+  it.each([true, false, undefined])(
+    "shows the settings link only with read access (%s)",
+    (allowed) => {
+      vi.mocked(useHasPermissions).mockImplementation(
+        (permissions) =>
+          ({
+            data: permissions.organizationSettings?.includes("read")
+              ? allowed
+              : false,
+          }) as ReturnType<typeof useHasPermissions>,
+      );
+      mockOrganization({});
+      render(<ConnectionPage />);
+      const link = screen.queryByRole("link", { name: "Settings" });
+      if (allowed) {
+        expect(link).toHaveAttribute("href", "/settings/connection");
+      } else {
+        expect(link).not.toBeInTheDocument();
+      }
+    },
+  );
 
-  it.each([
-    true,
-    false,
-  ])("shows the Statistics link only to client connection admins (%s)", (allowed) => {
-    vi.mocked(useHasPermissions).mockImplementation(
-      (permissions) =>
-        ({
-          data: permissions.clientConnection?.includes("admin")
-            ? allowed
-            : false,
-        }) as ReturnType<typeof useHasPermissions>,
-    );
-    mockOrganization({});
-    render(<ConnectionPage />);
-    const link = screen.queryByRole("link", { name: "Statistics" });
-    if (allowed) {
-      expect(link).toHaveAttribute("href", "/connections/logs");
-    } else {
-      expect(link).not.toBeInTheDocument();
-    }
-  });
+  it.each([true, false])(
+    "shows the Statistics link only to client connection admins (%s)",
+    (allowed) => {
+      vi.mocked(useHasPermissions).mockImplementation(
+        (permissions) =>
+          ({
+            data: permissions.clientConnection?.includes("admin")
+              ? allowed
+              : false,
+          }) as ReturnType<typeof useHasPermissions>,
+      );
+      mockOrganization({});
+      render(<ConnectionPage />);
+      const link = screen.queryByRole("link", { name: "Statistics" });
+      if (allowed) {
+        expect(link).toHaveAttribute("href", "/connections/logs");
+      } else {
+        expect(link).not.toBeInTheDocument();
+      }
+    },
+  );
 
   it("offers only the agents the admin shows", () => {
     mockOrganization({ data: { connectionShownClientIds: ["cursor"] } });

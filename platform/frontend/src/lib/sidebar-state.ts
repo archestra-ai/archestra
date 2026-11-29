@@ -17,7 +17,7 @@ export function readSidebarOpenCookie(): string | null {
 export function rememberSidebarOpenCookie(open: boolean) {
   try {
     // Read back on the next page load (see readSidebarOpenCookie).
-    // biome-ignore lint/suspicious/noDocumentCookie: non-sensitive layout preference
+    // oxlint-disable-next-line unicorn/no-document-cookie -- non-sensitive layout preference
     document.cookie = `${SIDEBAR_COOKIE_NAME}=${open}; path=/; max-age=${60 * 60 * 24 * 7}; samesite=lax`;
   } catch {
     // The in-memory choice still works when browser storage is unavailable.

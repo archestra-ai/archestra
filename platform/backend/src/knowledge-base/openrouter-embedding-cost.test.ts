@@ -18,7 +18,6 @@ import {
 const BASE = "https://openrouter.test/api/v1";
 let reportCost = true;
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper, not a React hook
 useMswServer(
   http.get("https://models.dev/api.json", () => HttpResponse.json({})),
   http.get(`${BASE}/models`, () =>
@@ -67,57 +66,59 @@ useMswServer(
 test.for([
   ["the synced list price when OpenRouter reports no cost", false, 0.13],
   ["the cost OpenRouter reports", true, 0.12],
-] as const)("an OpenRouter embedding records %s", async ([
-  ,
-  withCost,
-  expected,
-], { makeOrganization, makeSecret, makeLlmProviderApiKey }) => {
-  reportCost = withCost;
-  modelsDevClient.clearFetchCache();
-  const org = await makeOrganization();
-  const secret = await makeSecret({ secret: { apiKey: "or-key" } });
-  const key = await makeLlmProviderApiKey(org.id, secret.id, {
-    provider: "openrouter",
-  });
-  await modelSyncService.syncModelsForApiKey({
-    apiKeyId: key.id,
-    provider: "openrouter",
-    apiKeyValue: "or-key",
-    baseUrl: BASE,
-  });
+] as const)(
+  "an OpenRouter embedding records %s",
+  async (
+    [, withCost, expected],
+    { makeOrganization, makeSecret, makeLlmProviderApiKey },
+  ) => {
+    reportCost = withCost;
+    modelsDevClient.clearFetchCache();
+    const org = await makeOrganization();
+    const secret = await makeSecret({ secret: { apiKey: "or-key" } });
+    const key = await makeLlmProviderApiKey(org.id, secret.id, {
+      provider: "openrouter",
+    });
+    await modelSyncService.syncModelsForApiKey({
+      apiKeyId: key.id,
+      provider: "openrouter",
+      apiKeyValue: "or-key",
+      baseUrl: BASE,
+    });
 
-  const model = "openai/text-embedding-3-large";
-  await withKbObservability({
-    operationName: "embedding",
-    provider: "openrouter",
-    model,
-    source: "knowledge:embedding",
-    type: "openai:embeddings",
-    callback: () =>
-      callEmbedding({
-        inputs: ["hello"],
-        model,
-        apiKey: "or-key",
-        baseUrl: BASE,
-        dimensions: 3,
-        provider: "openrouter",
-      }),
-    buildInteraction: (response) =>
-      buildEmbeddingInteraction({
-        model,
-        input: "hello",
-        dimensions: 3,
-        response,
-      }),
-  });
+    const model = "openai/text-embedding-3-large";
+    await withKbObservability({
+      operationName: "embedding",
+      provider: "openrouter",
+      model,
+      source: "knowledge:embedding",
+      type: "openai:embeddings",
+      callback: () =>
+        callEmbedding({
+          inputs: ["hello"],
+          model,
+          apiKey: "or-key",
+          baseUrl: BASE,
+          dimensions: 3,
+          provider: "openrouter",
+        }),
+      buildInteraction: (response) =>
+        buildEmbeddingInteraction({
+          model,
+          input: "hello",
+          dimensions: 3,
+          response,
+        }),
+    });
 
-  await expect
-    .poll(async () => {
-      const [row] = await db
-        .select()
-        .from(schema.interactionsTable)
-        .where(eq(schema.interactionsTable.source, "knowledge:embedding"));
-      return row ? Number(row.cost) : null;
-    })
-    .toBeCloseTo(expected, 6);
-});
+    await expect
+      .poll(async () => {
+        const [row] = await db
+          .select()
+          .from(schema.interactionsTable)
+          .where(eq(schema.interactionsTable.source, "knowledge:embedding"));
+        return row ? Number(row.cost) : null;
+      })
+      .toBeCloseTo(expected, 6);
+  },
+);

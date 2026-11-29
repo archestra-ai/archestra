@@ -268,38 +268,43 @@ describe("credential setup deep links", () => {
   it.each([
     "?section=advanced&setup=credentials",
     "?tab=overview#runtime-credentials",
-  ])("prompts for every missing credential from %s and saves both", async (query) => {
-    window.history.replaceState(null, "", `/agents/agent-1${query}`);
-    const user = userEvent.setup();
-    show();
-    await user.type(
-      await screen.findByLabelText("GitHub token"),
-      "example-github-secret",
-    );
-    await user.type(
-      screen.getByLabelText("Service token"),
-      "example-service-secret",
-    );
-    expect(screen.queryByLabelText("Optional token")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Save credentials" }));
-    expect(
-      await screen.findByText(/All required credentials are configured/),
-    ).toBeVisible();
-    expect(writes).toEqual(
-      expect.arrayContaining([
-        { key: "GITHUB_TOKEN", value: "example-github-secret" },
-        { key: "SERVICE_TOKEN", value: "example-service-secret" },
-      ]),
-    );
-    expect(writes).toHaveLength(2);
-    await user.click(screen.getByRole("button", { name: "Done" }));
-    expect(replace).toHaveBeenCalledWith(
-      query.includes("section")
-        ? "/agents/agent-1?section=advanced"
-        : "/agents/agent-1",
-      { scroll: false },
-    );
-  });
+  ])(
+    "prompts for every missing credential from %s and saves both",
+    async (query) => {
+      window.history.replaceState(null, "", `/agents/agent-1${query}`);
+      const user = userEvent.setup();
+      show();
+      await user.type(
+        await screen.findByLabelText("GitHub token"),
+        "example-github-secret",
+      );
+      await user.type(
+        screen.getByLabelText("Service token"),
+        "example-service-secret",
+      );
+      expect(screen.queryByLabelText("Optional token")).not.toBeInTheDocument();
+      await user.click(
+        screen.getByRole("button", { name: "Save credentials" }),
+      );
+      expect(
+        await screen.findByText(/All required credentials are configured/),
+      ).toBeVisible();
+      expect(writes).toEqual(
+        expect.arrayContaining([
+          { key: "GITHUB_TOKEN", value: "example-github-secret" },
+          { key: "SERVICE_TOKEN", value: "example-service-secret" },
+        ]),
+      );
+      expect(writes).toHaveLength(2);
+      await user.click(screen.getByRole("button", { name: "Done" }));
+      expect(replace).toHaveBeenCalledWith(
+        query.includes("section")
+          ? "/agents/agent-1?section=advanced"
+          : "/agents/agent-1",
+        { scroll: false },
+      );
+    },
+  );
 
   it("only retries failed credentials after a partial save", async () => {
     failKey = "SERVICE_TOKEN";
@@ -624,59 +629,60 @@ describe("credential setup deep links", () => {
   });
 });
 
-it.each([
-  1, 2,
-])("opens the same setup from chat for %s missing credentials", async (count) => {
-  const missing = declarations.slice(0, count).map((credential) => ({
-    ...credential,
-    description: "Agent-specific setup instructions.",
-  }));
-  server.use(
-    http.get(`${origin}/api/credentials`, () =>
-      HttpResponse.json([
-        {
-          key: "github",
-          name: "GitHub",
-          description: "Repository access",
-          kind: "github_app_user",
-          allowPersonal: true,
-        },
-      ]),
-    ),
-    http.get(`${origin}/api/agents/agent-1/runtime/preflight`, () =>
-      HttpResponse.json({
-        configured: [],
-        missing,
-        misconfigured: [],
-        incompatible: null,
-        ready: false,
-      }),
-    ),
-  );
-  const user = userEvent.setup();
-  render(
-    <QueryClientProvider client={queryClient}>
-      <AgentRuntimeCredentialPrompt
-        agentId="agent-1"
-        missing={missing}
-        declarations={missing}
-        onConnected={vi.fn()}
-      />
-    </QueryClientProvider>,
-  );
-  await user.click(screen.getByRole("button", { name: "Connect" }));
-  if (count === 1) {
-    expect(
-      await screen.findByRole("dialog", { name: "Connect GitHub" }),
-    ).toHaveTextContent("Repository access");
-  } else {
-    expect(await screen.findByLabelText("Service token")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Connect GitHub" }));
-    expect(
-      screen.getByRole("dialog", { name: "Connect GitHub" }),
-    ).toBeVisible();
-  }
-});
+it.each([1, 2])(
+  "opens the same setup from chat for %s missing credentials",
+  async (count) => {
+    const missing = declarations.slice(0, count).map((credential) => ({
+      ...credential,
+      description: "Agent-specific setup instructions.",
+    }));
+    server.use(
+      http.get(`${origin}/api/credentials`, () =>
+        HttpResponse.json([
+          {
+            key: "github",
+            name: "GitHub",
+            description: "Repository access",
+            kind: "github_app_user",
+            allowPersonal: true,
+          },
+        ]),
+      ),
+      http.get(`${origin}/api/agents/agent-1/runtime/preflight`, () =>
+        HttpResponse.json({
+          configured: [],
+          missing,
+          misconfigured: [],
+          incompatible: null,
+          ready: false,
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AgentRuntimeCredentialPrompt
+          agentId="agent-1"
+          missing={missing}
+          declarations={missing}
+          onConnected={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    if (count === 1) {
+      expect(
+        await screen.findByRole("dialog", { name: "Connect GitHub" }),
+      ).toHaveTextContent("Repository access");
+    } else {
+      expect(await screen.findByLabelText("Service token")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Connect GitHub" }));
+      expect(
+        screen.getByRole("dialog", { name: "Connect GitHub" }),
+      ).toBeVisible();
+    }
+  },
+);
 
 it("asks to reconnect GitHub when the stored connection no longer works", async () => {
   const missing = [{ ...declarations[0], reconnect: true }];

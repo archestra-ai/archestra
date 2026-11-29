@@ -338,7 +338,6 @@ const AgentToolsEditorContent = forwardRef<
     new Map(),
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pendingVersion triggers re-computation when pendingChangesRef updates
   const catalogItems = useMemo(() => {
     const byId = new Map<string, InternalMcpCatalogItem>();
     for (const row of assignedCatalogs.data) byId.set(row.id, row);
@@ -349,6 +348,7 @@ const AgentToolsEditorContent = forwardRef<
       if (!byId.has(row.id)) byId.set(row.id, row);
     }
     return [...byId.values()];
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- pendingVersion triggers re-computation when pendingChangesRef updates
   }, [assignedCatalogs.data, catalogPage.data, pendingVersion]);
   // Only the first load: a later change of the assigned catalogs keeps the
   // rows already known on screen while it loads.
@@ -522,7 +522,6 @@ const AgentToolsEditorContent = forwardRef<
   // Effective current selection across every catalog: the pending edit when the
   // user has touched a catalog, otherwise its saved assignments. Reported to the
   // dialog so the exclusions editor's seed reflects unsaved Custom-tab edits.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pendingVersion triggers re-computation when pendingChangesRef updates
   const effectiveSelectedToolIds = useMemo(() => {
     const ids = new Set<string>();
     for (const catalog of catalogItems) {
@@ -535,6 +534,7 @@ const AgentToolsEditorContent = forwardRef<
       }
     }
     return ids;
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- pendingVersion triggers re-computation when pendingChangesRef updates
   }, [catalogItems, assignedToolsByCatalog, pendingVersion]);
 
   // Report only when the CONTENT changes. The memo's inputs get fresh
@@ -554,7 +554,6 @@ const AgentToolsEditorContent = forwardRef<
   // so the host's unsaved-changes state agrees with what Save does. Every
   // mounted pill registers its (unchanged) state as a pending entry, so the
   // map's size alone says nothing; only the diff does.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pendingVersion triggers re-computation when pendingChangesRef updates
   const hasPendingChanges = useMemo(
     () =>
       buildBulkToolUpdate({
@@ -564,6 +563,7 @@ const AgentToolsEditorContent = forwardRef<
         isNewAgent: !agentId,
         creationDefaultToolIds: creationDefaultTools ?? undefined,
       }).hasChanges,
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- pendingVersion triggers re-computation when pendingChangesRef updates
     [agentId, assignedToolsByCatalog, creationDefaultTools, pendingVersion],
   );
   useEffect(() => {
@@ -634,7 +634,6 @@ const AgentToolsEditorContent = forwardRef<
   }));
 
   // Compute which catalog IDs are "selected" (have tools assigned or pending)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pendingVersion triggers re-computation when pendingChangesRef updates
   const selectedCatalogIds = useMemo(() => {
     const ids: string[] = [];
     for (const catalog of sortedCatalogItems) {
@@ -649,6 +648,7 @@ const AgentToolsEditorContent = forwardRef<
       }
     }
     return ids;
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- pendingVersion triggers re-computation when pendingChangesRef updates
   }, [sortedCatalogItems, assignedToolsByCatalog, pendingVersion]);
 
   // Catalogs that are selected but don't belong to the agent's environment.
@@ -760,7 +760,6 @@ const AgentToolsEditorContent = forwardRef<
   );
 
   // Build combobox items
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pendingVersion triggers re-computation when pendingChangesRef updates
   const comboboxItems: AssignmentComboboxItem[] = useMemo(() => {
     return visibleCatalogItems.map((catalog) => {
       const pending = pendingChangesRef.current.get(catalog.id);
@@ -811,6 +810,7 @@ const AgentToolsEditorContent = forwardRef<
             : gate.disabledReason,
       };
     });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- pendingVersion triggers re-computation when pendingChangesRef updates
   }, [
     visibleCatalogItems,
     assignedToolsByCatalog,
@@ -1141,7 +1141,10 @@ function McpServerPill({
     assignmentScope,
     assignmentTeamIds,
   });
-  const mcpServers = credentials?.[catalogItem.id] ?? [];
+  const mcpServers = useMemo(
+    () => credentials?.[catalogItem.id] ?? [],
+    [credentials, catalogItem.id],
+  );
   const prefersEnterpriseManaged = catalogItem.enterpriseManaged;
 
   // Static assignments show their pinned connection; everything else —
@@ -1173,7 +1176,6 @@ function McpServerPill({
   const prevAssignedToolIdsKeyRef = useRef(currentAssignedToolIdsKey);
 
   // Reset local state only when assigned tools actually change (e.g., after save)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only reset when assigned tools change, not when credentials or callbacks change
   useEffect(() => {
     if (currentAssignedToolIdsKey === prevAssignedToolIdsKeyRef.current) return;
     prevAssignedToolIdsKeyRef.current = currentAssignedToolIdsKey;
@@ -1183,6 +1185,7 @@ function McpServerPill({
       : [];
     setSelectedToolIds(new Set(ids));
     onClearPendingChanges(catalogItem.id);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only reset when assigned tools change, not when credentials or callbacks change
   }, [currentAssignedToolIdsKey]);
 
   useEffect(() => {
@@ -1425,7 +1428,6 @@ function ExpandableDescription({ description }: { description: string }) {
   const descriptionRef = useRef<HTMLDivElement>(null);
   const [isTruncated, setIsTruncated] = useState(false);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-check truncation when description changes
   useEffect(() => {
     const el = descriptionRef.current;
     if (el) {
@@ -1643,9 +1645,9 @@ export function ToolChecklist({
   if (initialSelectedRef.current.size === 0 && selectedToolIds.size > 0) {
     initialSelectedRef.current = selectedToolIds;
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: selectedToolIds.size > 0 triggers re-sort when selection transitions from empty to populated
   const filteredTools = useMemo(
     () => sortAndFilterTools(tools, initialSelectedRef.current, searchQuery),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- selectedToolIds.size > 0 triggers re-sort when selection transitions from empty to populated
     [tools, searchQuery, selectedToolIds.size > 0],
   );
 

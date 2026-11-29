@@ -26,13 +26,13 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
-import { OAuthClientApis } from "@/components/oauth-client/apis";
-import { oauthCapabilities } from "@/components/oauth-client/configuration-fields";
 import {
   type CreatedCredentials,
   OAuthClientCreatedDialog,
 } from "@/components/oauth-client-created-dialog";
 import { OAuthClientPermissions } from "@/components/oauth-client-permissions";
+import { OAuthClientApis } from "@/components/oauth-client/apis";
+import { oauthCapabilities } from "@/components/oauth-client/configuration-fields";
 import { QueryLoadError } from "@/components/query-load-error";
 import {
   RESOURCE_ACCESS_FILTER_PARAMS,
@@ -128,11 +128,11 @@ function OauthClientsList() {
   const [revealed, setRevealed] = useState<CreatedCredentials | null>(null);
   const filtered = Boolean(
     search ||
-      labels ||
-      providerApiKeyId ||
-      capability ||
-      grantType ||
-      hasActiveScopeFilters,
+    labels ||
+    providerApiKeyId ||
+    capability ||
+    grantType ||
+    hasActiveScopeFilters,
   );
   const clearFilters = useCallback(
     () =>

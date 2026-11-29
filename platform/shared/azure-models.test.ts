@@ -16,14 +16,17 @@ describe("Azure backing-model evidence", () => {
     ["gpt-4o-transcribe-diarize", "audio", ["audio-transcription"]],
     ["text-embedding-3-small", "embedding", ["embedding"]],
     ["DeepSeek-V4-Pro", "text", ["chat", "responses"]],
-  ])("classifies the provider-reported backing model %s", (underlyingModelName, kind, operations) => {
-    expect(
-      azureModelEvidence({
-        underlyingModelName: String(underlyingModelName),
-        source: "deployment",
-      }),
-    ).toMatchObject({ kind, operations });
-  });
+  ])(
+    "classifies the provider-reported backing model %s",
+    (underlyingModelName, kind, operations) => {
+      expect(
+        azureModelEvidence({
+          underlyingModelName: String(underlyingModelName),
+          source: "deployment",
+        }),
+      ).toMatchObject({ kind, operations });
+    },
+  );
 
   test("Claude backing models serve only Responses, whatever they advertise", () => {
     // Foundry lists Claude with chat_completion: true but answers Chat

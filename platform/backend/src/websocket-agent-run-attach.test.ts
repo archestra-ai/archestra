@@ -338,56 +338,56 @@ describe("websocket Agent run attach ownership", () => {
     expect(pending).toHaveLength(0);
   });
 
-  test.each([
-    "old first",
-    "new first",
-  ])("keeps the newest terminal when overlapping attaches finish %s", async (order) => {
-    const old = await startAttach();
-    const current = await startAttach();
-    for (const attachment of order === "old first"
-      ? [old, current]
-      : [current, old]) {
-      attachment.resolve();
-      await attachment.done;
-    }
-    expect(messages().map(({ type }) => type)).toEqual([
-      "agent_run_attach_started",
-    ]);
-    expect(old.socket.close).toHaveBeenCalledOnce();
-    expect(current.socket.close).not.toHaveBeenCalled();
+  test.each(["old first", "new first"])(
+    "keeps the newest terminal when overlapping attaches finish %s",
+    async (order) => {
+      const old = await startAttach();
+      const current = await startAttach();
+      for (const attachment of order === "old first"
+        ? [old, current]
+        : [current, old]) {
+        attachment.resolve();
+        await attachment.done;
+      }
+      expect(messages().map(({ type }) => type)).toEqual([
+        "agent_run_attach_started",
+      ]);
+      expect(old.socket.close).toHaveBeenCalledOnce();
+      expect(current.socket.close).not.toHaveBeenCalled();
 
-    await service.handleMessage(
-      { type: "agent_run_attach_input", payload: { runId, data: "hello" } },
-      ws,
-    );
-    expect(old.input).toEqual([]);
-    expect(current.input).toEqual(["hello"]);
-    current.params.stdout.write("hello");
-    expect(messages().at(-1)).toEqual({
-      type: "agent_run_attach_output",
-      payload: { runId, data: "hello" },
-    });
-  });
-
-  test.each([
-    "unsubscribe",
-    "disconnect",
-  ])("closes a pending attach that completes after %s", async (action) => {
-    const attachment = await startAttach();
-    if (action === "disconnect") {
-      service.cleanupAgentRunSubscriptions(ws);
-      service.clientContexts.delete(ws);
-    } else {
       await service.handleMessage(
-        { type: "unsubscribe_agent_run_attach", payload: { runId } },
+        { type: "agent_run_attach_input", payload: { runId, data: "hello" } },
         ws,
       );
-    }
-    attachment.resolve();
-    await attachment.done;
-    expect(attachment.socket.close).toHaveBeenCalledOnce();
-    expect(send).not.toHaveBeenCalled();
-  });
+      expect(old.input).toEqual([]);
+      expect(current.input).toEqual(["hello"]);
+      current.params.stdout.write("hello");
+      expect(messages().at(-1)).toEqual({
+        type: "agent_run_attach_output",
+        payload: { runId, data: "hello" },
+      });
+    },
+  );
+
+  test.each(["unsubscribe", "disconnect"])(
+    "closes a pending attach that completes after %s",
+    async (action) => {
+      const attachment = await startAttach();
+      if (action === "disconnect") {
+        service.cleanupAgentRunSubscriptions(ws);
+        service.clientContexts.delete(ws);
+      } else {
+        await service.handleMessage(
+          { type: "unsubscribe_agent_run_attach", payload: { runId } },
+          ws,
+        );
+      }
+      attachment.resolve();
+      await attachment.done;
+      expect(attachment.socket.close).toHaveBeenCalledOnce();
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
 
   test("ignores an obsolete attach rejection after a replacement is live", async () => {
     const old = await startAttach();

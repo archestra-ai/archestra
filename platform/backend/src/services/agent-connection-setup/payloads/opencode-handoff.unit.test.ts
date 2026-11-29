@@ -33,56 +33,59 @@ const ctx: StartupGuardContext = {
 test.each([
   defaultRuntimeHandoffInstructions("Archestra"),
   'Custom handoff.\n"quoted" $HOME',
-])("handoff guidance reaches roots but not tool-free or nested children", async (instructions) => {
-  const home = await mkdtemp(path.join(tmpdir(), "opencode handoff "));
-  const plugin = path.join(home, "guard.handoff.mjs");
-  const prompt = path.join(home, "guard.prompt.md");
-  try {
-    await writeFile(plugin, OPENCODE_HANDOFF_PLUGIN);
-    await writeFile(prompt, instructions);
-    const module = await import(pathToFileURL(plugin).href);
-    const get = vi.fn(async ({ path: { id } }: { path: { id: string } }) => ({
-      data: {
-        id,
-        ...(id === "root"
-          ? {}
-          : { parentID: id === "nested" ? "child" : "root" }),
-      },
-    }));
-    const hooks = await module.RuntimeHandoff({
-      client: { session: { get } },
-      directory: home,
-    });
-    const transform = hooks["experimental.chat.system.transform"];
-    // A child can be the first request handled by the process.
-    for (const sessionID of ["child", "nested"]) {
-      const output = { system: ["Return exactly CHILD ONLY."] };
-      await transform({ sessionID }, output);
-      expect(output.system).toEqual(["Return exactly CHILD ONLY."]);
+])(
+  "handoff guidance reaches roots but not tool-free or nested children",
+  async (instructions) => {
+    const home = await mkdtemp(path.join(tmpdir(), "opencode handoff "));
+    const plugin = path.join(home, "guard.handoff.mjs");
+    const prompt = path.join(home, "guard.prompt.md");
+    try {
+      await writeFile(plugin, OPENCODE_HANDOFF_PLUGIN);
+      await writeFile(prompt, instructions);
+      const module = await import(pathToFileURL(plugin).href);
+      const get = vi.fn(async ({ path: { id } }: { path: { id: string } }) => ({
+        data: {
+          id,
+          ...(id === "root"
+            ? {}
+            : { parentID: id === "nested" ? "child" : "root" }),
+        },
+      }));
+      const hooks = await module.RuntimeHandoff({
+        client: { session: { get } },
+        directory: home,
+      });
+      const transform = hooks["experimental.chat.system.transform"];
+      // A child can be the first request handled by the process.
+      for (const sessionID of ["child", "nested"]) {
+        const output = { system: ["Return exactly CHILD ONLY."] };
+        await transform({ sessionID }, output);
+        expect(output.system).toEqual(["Return exactly CHILD ONLY."]);
+      }
+      const root = { system: ["Existing project instructions."] };
+      await transform({ sessionID: "root" }, root);
+      await transform({ sessionID: "root" }, root);
+      expect(root.system).toEqual([
+        "Existing project instructions.",
+        instructions,
+      ]);
+      expect(get).toHaveBeenCalledWith({
+        path: { id: "root" },
+        query: { directory: home },
+        throwOnError: true,
+      });
+      await writeFile(prompt, "Updated root guidance.");
+      const resumedRoot = { system: ["Existing project instructions."] };
+      await transform({ sessionID: "root" }, resumedRoot);
+      expect(resumedRoot.system).toEqual([
+        "Existing project instructions.",
+        "Updated root guidance.",
+      ]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
     }
-    const root = { system: ["Existing project instructions."] };
-    await transform({ sessionID: "root" }, root);
-    await transform({ sessionID: "root" }, root);
-    expect(root.system).toEqual([
-      "Existing project instructions.",
-      instructions,
-    ]);
-    expect(get).toHaveBeenCalledWith({
-      path: { id: "root" },
-      query: { directory: home },
-      throwOnError: true,
-    });
-    await writeFile(prompt, "Updated root guidance.");
-    const resumedRoot = { system: ["Existing project instructions."] };
-    await transform({ sessionID: "root" }, resumedRoot);
-    expect(resumedRoot.system).toEqual([
-      "Existing project instructions.",
-      "Updated root guidance.",
-    ]);
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 test("missing or unresolved native identity never gets root guidance", async () => {
   const home = await mkdtemp(path.join(tmpdir(), "opencode handoff "));

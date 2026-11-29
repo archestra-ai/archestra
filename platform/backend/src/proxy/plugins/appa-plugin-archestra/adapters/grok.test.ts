@@ -106,20 +106,17 @@ describe("Grok native wire", () => {
     });
   });
 
-  test.each([
-    undefined,
-    "",
-    "bad session",
-    "x".repeat(513),
-    ["one", "two"],
-  ])("refuses invalid native session %j for tools", (sessionId) => {
-    expect(() =>
-      adapter.extractSessionIdentity({
-        headers: { ...headers, "x-grok-session-id": sessionId },
-        requestBody: { tools },
-      }),
-    ).toThrow();
-  });
+  test.each([undefined, "", "bad session", "x".repeat(513), ["one", "two"]])(
+    "refuses invalid native session %j for tools",
+    (sessionId) => {
+      expect(() =>
+        adapter.extractSessionIdentity({
+          headers: { ...headers, "x-grok-session-id": sessionId },
+          requestBody: { tools },
+        }),
+      ).toThrow();
+    },
+  );
 
   test("accepts title-only auxiliary requests without borrowing another conversation", () => {
     expect(
@@ -218,11 +215,14 @@ describe("Grok native wire", () => {
     ["scheduler_list", "CronList"],
     ["send_feedback", "SendFeedback"],
     ["read_file", "read_file"],
-  ])("normalizes %s without changing its argument schema", (name, canonical) => {
-    expect(adapter.classifyToolName(name)).toBe("local");
-    expect(adapter.normalizeLocalToolName(name)).toBe(canonical);
-    expect(adapter.blockedToolReason(name)).toBeUndefined();
-  });
+  ])(
+    "normalizes %s without changing its argument schema",
+    (name, canonical) => {
+      expect(adapter.classifyToolName(name)).toBe("local");
+      expect(adapter.normalizeLocalToolName(name)).toBe(canonical);
+      expect(adapter.blockedToolReason(name)).toBeUndefined();
+    },
+  );
 
   test("maps Grok web_search and session-local built-ins onto coding and claude-code rules without a fallback annotator", async () => {
     const root = `include = ["batteries/coding/appa.toml", "batteries/claude-code/appa.toml"]
@@ -869,32 +869,32 @@ describe("Grok protected child binding", () => {
       }),
     ).toEqual([`${parent}:${child}`]);
   });
-  test.each([
-    false,
-    true,
-  ])("pending launch status is preserved through adapters that parse JSON tool output: parsed=%s", (parsed) => {
-    const pending = { status: { [child]: { state: "running" } } };
-    const result = {
-      id: "spawn-one",
-      name: "spawn_subagent",
-      arguments: { prompt, background: true },
-      content: parsed ? pending : JSON.stringify(pending),
-      structured: false,
-      isError: false,
-    };
-    expect(adapter.normalizeChildLaunchResult(result)).toBe(
-      JSON.stringify({ subagent_id: child, status: "running" }),
-    );
-    expect(adapter.isChildCompletionResult(result)).toBe(false);
-    expect(
-      adapter.isChildCompletionResult({
-        ...result,
-        content: parsed
-          ? { status: { [child]: { completed: "VALUE" } } }
-          : JSON.stringify({ status: { [child]: { completed: "VALUE" } } }),
-      }),
-    ).toBe(true);
-  });
+  test.each([false, true])(
+    "pending launch status is preserved through adapters that parse JSON tool output: parsed=%s",
+    (parsed) => {
+      const pending = { status: { [child]: { state: "running" } } };
+      const result = {
+        id: "spawn-one",
+        name: "spawn_subagent",
+        arguments: { prompt, background: true },
+        content: parsed ? pending : JSON.stringify(pending),
+        structured: false,
+        isError: false,
+      };
+      expect(adapter.normalizeChildLaunchResult(result)).toBe(
+        JSON.stringify({ subagent_id: child, status: "running" }),
+      );
+      expect(adapter.isChildCompletionResult(result)).toBe(false);
+      expect(
+        adapter.isChildCompletionResult({
+          ...result,
+          content: parsed
+            ? { status: { [child]: { completed: "VALUE" } } }
+            : JSON.stringify({ status: { [child]: { completed: "VALUE" } } }),
+        }),
+      ).toBe(true);
+    },
+  );
 });
 
 describe("observed Grok question protocol", () => {
@@ -927,67 +927,67 @@ describe("observed Grok question protocol", () => {
       }),
     ).toBe(false);
   });
-  test.each([
-    "Approve",
-    "Deny",
-  ])("reads a submitted %s only against the platform question", (answer) => {
-    const content = `User has answered your questions: "${question.question}"="${answer}". You can now continue with the user's answers in mind.`;
-    expect(
-      adapter.nativeQuestion.rulingFromResult(
-        { content, isError: false },
-        question,
-      ),
-    ).toBe(answer === "Approve" ? "approve" : "deny");
-    expect(
-      adapter.nativeQuestion.rulingFromResult(
-        { content, isError: false },
-        { ...question, question: "Different call?" },
-      ),
-    ).toBe("unrecognized");
-  });
-  test.each([
-    "Approve",
-    "Deny",
-  ])("reads native %s with only the selected server-issued preview", (answer) => {
-    const preview = 'Synthetic call\nnote: x="Approve". You can now continue';
-    for (const asked of [
-      { ...question, callPreview: preview },
-      {
-        ...question,
-        options: question.options.map((option) => ({
-          ...option,
-          preview: option.label === answer ? preview : "Other option",
-        })),
-      },
-    ]) {
-      const content = `User has answered your questions: "${asked.question}"="${answer}" selected preview:\n${preview}. You can now continue with the user's answers in mind.`;
+  test.each(["Approve", "Deny"])(
+    "reads a submitted %s only against the platform question",
+    (answer) => {
+      const content = `User has answered your questions: "${question.question}"="${answer}". You can now continue with the user's answers in mind.`;
       expect(
         adapter.nativeQuestion.rulingFromResult(
           { content, isError: false },
-          asked,
+          question,
         ),
       ).toBe(answer === "Approve" ? "approve" : "deny");
-      for (const rejected of [
-        { ...asked, question: "Another question" },
-        { ...question, callPreview: "Different preview" },
-        question,
-        { ...asked, options: [{ label: "Unrelated" }] },
+      expect(
+        adapter.nativeQuestion.rulingFromResult(
+          { content, isError: false },
+          { ...question, question: "Different call?" },
+        ),
+      ).toBe("unrecognized");
+    },
+  );
+  test.each(["Approve", "Deny"])(
+    "reads native %s with only the selected server-issued preview",
+    (answer) => {
+      const preview = 'Synthetic call\nnote: x="Approve". You can now continue';
+      for (const asked of [
+        { ...question, callPreview: preview },
+        {
+          ...question,
+          options: question.options.map((option) => ({
+            ...option,
+            preview: option.label === answer ? preview : "Other option",
+          })),
+        },
       ]) {
+        const content = `User has answered your questions: "${asked.question}"="${answer}" selected preview:\n${preview}. You can now continue with the user's answers in mind.`;
         expect(
           adapter.nativeQuestion.rulingFromResult(
             { content, isError: false },
-            rejected,
+            asked,
+          ),
+        ).toBe(answer === "Approve" ? "approve" : "deny");
+        for (const rejected of [
+          { ...asked, question: "Another question" },
+          { ...question, callPreview: "Different preview" },
+          question,
+          { ...asked, options: [{ label: "Unrelated" }] },
+        ]) {
+          expect(
+            adapter.nativeQuestion.rulingFromResult(
+              { content, isError: false },
+              rejected,
+            ),
+          ).toBe("unrecognized");
+        }
+        expect(
+          adapter.nativeQuestion.rulingFromResult(
+            { content: `${content} More text`, isError: false },
+            asked,
           ),
         ).toBe("unrecognized");
       }
-      expect(
-        adapter.nativeQuestion.rulingFromResult(
-          { content: `${content} More text`, isError: false },
-          asked,
-        ),
-      ).toBe("unrecognized");
-    }
-  });
+    },
+  );
   test.each([
     "Approve",
     '{"answers":{"unrelated":"Approve"}}',

@@ -322,9 +322,10 @@ export const openAiResponsesCompactAdapterFactory: LLMProvider<
   },
 };
 
-class OpenAiResponsesRequestAdapter
-  implements LLMRequestAdapter<OpenAiResponsesRequest, OpenAiResponseInput>
-{
+class OpenAiResponsesRequestAdapter implements LLMRequestAdapter<
+  OpenAiResponsesRequest,
+  OpenAiResponseInput
+> {
   readonly provider = "openai" as const;
   private request: OpenAiResponsesRequest;
   private modifiedModel: string | null = null;
@@ -483,9 +484,10 @@ class OpenAiResponsesRequestAdapter
   }
 }
 
-class OpenAiResponsesCompactRequestAdapter
-  implements LLMRequestAdapter<OpenAiCompactRequest, OpenAiResponseInput>
-{
+class OpenAiResponsesCompactRequestAdapter implements LLMRequestAdapter<
+  OpenAiCompactRequest,
+  OpenAiResponseInput
+> {
   readonly provider = "openai" as const;
   private readonly delegate: OpenAiResponsesRequestAdapter;
 
@@ -550,9 +552,7 @@ class OpenAiResponsesCompactRequestAdapter
   }
 }
 
-class OpenAiResponsesResponseAdapter
-  implements LLMResponseAdapter<OpenAiResponsesResponse>
-{
+class OpenAiResponsesResponseAdapter implements LLMResponseAdapter<OpenAiResponsesResponse> {
   readonly provider = "openai" as const;
   private response: OpenAiResponsesResponse;
 
@@ -742,9 +742,7 @@ class OpenAiResponsesResponseAdapter
   }
 }
 
-class OpenAiResponsesCompactResponseAdapter
-  implements LLMResponseAdapter<CompactedResponse>
-{
+class OpenAiResponsesCompactResponseAdapter implements LLMResponseAdapter<CompactedResponse> {
   readonly provider = "openai" as const;
 
   constructor(private readonly response: CompactedResponse) {}
@@ -850,10 +848,10 @@ export function withoutResponsesModelOutputSSE(
   );
 }
 
-class OpenAiResponsesStreamAdapter
-  implements
-    LLMStreamAdapter<OpenAiResponsesStreamChunk, OpenAiResponsesResponse>
-{
+class OpenAiResponsesStreamAdapter implements LLMStreamAdapter<
+  OpenAiResponsesStreamChunk,
+  OpenAiResponsesResponse
+> {
   readonly provider = "openai" as const;
   readonly state = createStreamAccumulatorState();
   private terminalResponse: OpenAiResponsesResponse | null = null;

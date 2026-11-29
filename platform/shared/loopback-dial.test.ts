@@ -65,33 +65,37 @@ describe("loopback dial hygiene", () => {
   // runner sharing its disk with the rest of the matrix — and because the three
   // scanned trees are turbo inputs, this only runs on the PRs that touch them,
   // where the checkout is coldest.
-  it("has no source file dialling the platform's own API port by name", {
-    timeout: 60_000,
-  }, () => {
-    const platformRoot = resolve(import.meta.dirname, "..");
-    const offenders: string[] = [];
+  it(
+    "has no source file dialling the platform's own API port by name",
+    {
+      timeout: 60_000,
+    },
+    () => {
+      const platformRoot = resolve(import.meta.dirname, "..");
+      const offenders: string[] = [];
 
-    for (const root of SCANNED_ROOTS) {
-      for (const file of sourceFiles(join(platformRoot, root))) {
-        const contents = readFileSync(file, "utf-8");
-        for (const [index, line] of contents.split("\n").entries()) {
-          if (SELF_DIAL_BY_NAME.test(line)) {
-            offenders.push(
-              `${relative(platformRoot, file)}:${index + 1}: ${line.trim()}`,
-            );
+      for (const root of SCANNED_ROOTS) {
+        for (const file of sourceFiles(join(platformRoot, root))) {
+          const contents = readFileSync(file, "utf-8");
+          for (const [index, line] of contents.split("\n").entries()) {
+            if (SELF_DIAL_BY_NAME.test(line)) {
+              offenders.push(
+                `${relative(platformRoot, file)}:${index + 1}: ${line.trim()}`,
+              );
+            }
           }
         }
       }
-    }
 
-    expect(
-      offenders,
-      "These URLs reach the platform's own API, which listens on IPv4 only, " +
-        `through a name that resolves to ::1 first. Use LOOPBACK_HOST / ` +
-        `DEFAULT_INTERNAL_API_BASE_URL from @archestra/shared/consts:\n` +
-        offenders.join("\n"),
-    ).toEqual([]);
-  });
+      expect(
+        offenders,
+        "These URLs reach the platform's own API, which listens on IPv4 only, " +
+          `through a name that resolves to ::1 first. Use LOOPBACK_HOST / ` +
+          `DEFAULT_INTERNAL_API_BASE_URL from @archestra/shared/consts:\n` +
+          offenders.join("\n"),
+      ).toEqual([]);
+    },
+  );
 });
 
 /** Every non-test TypeScript file under `dir`, recursively. */

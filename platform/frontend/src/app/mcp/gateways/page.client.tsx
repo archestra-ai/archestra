@@ -616,9 +616,9 @@ function McpGateways() {
 
   const hasActiveFilters = Boolean(
     nameFilter ||
-      scopeFilter.hasActiveScopeFilters ||
-      labelsFromUrl ||
-      isDeletedView,
+    scopeFilter.hasActiveScopeFilters ||
+    labelsFromUrl ||
+    isDeletedView,
   );
   const clearFilters = () =>
     updateQueryParams({

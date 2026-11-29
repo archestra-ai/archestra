@@ -1079,7 +1079,7 @@ describe("mcp server inspect route", () => {
         connectAndGetToolsMock.mock.calls[0]?.[0] as {
           secrets?: Record<string, unknown>;
         }
-      ).secrets,
+      )?.secrets,
     ).not.toHaveProperty("unknown_key");
   });
 

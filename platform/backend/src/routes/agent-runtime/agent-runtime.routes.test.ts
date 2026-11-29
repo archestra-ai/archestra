@@ -52,7 +52,6 @@ vi.mock("@/services/agent-runtime/start-task", () => ({
   startDetachedAgentTask: vi.fn(),
 }));
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const oauthServer = useMswServer();
 // Transfer tickets live in the shared cache so any replica can redeem them.
 setupTestCacheManager();
@@ -323,37 +322,38 @@ describe("Agent Runtime routes", () => {
   test.for([
     { anthropic: { hidden: true } },
     { anthropic: { plans: { personal: { hidden: true } } } },
-  ])("refuses a new Claude Code sign-in when %j turns Claude Code off", async (modelProviderOverrides, {
-    makeAgent,
-  }) => {
-    assert(agent.runtime);
-    const claudeAgent = await makeAgent({
-      organizationId,
-      authorId: user.id,
-      agentType: "agent",
-      runtime: {
-        ...agent.runtime,
-        command: ["archestra-claude-code"],
-        inferenceProtocol: "anthropic",
-        credentials: [],
-        claudeCode: { authentication: "subscription" },
-      },
-    });
-    await OrganizationModel.patch(organizationId, { modelProviderOverrides });
+  ])(
+    "refuses a new Claude Code sign-in when %j turns Claude Code off",
+    async (modelProviderOverrides, { makeAgent }) => {
+      assert(agent.runtime);
+      const claudeAgent = await makeAgent({
+        organizationId,
+        authorId: user.id,
+        agentType: "agent",
+        runtime: {
+          ...agent.runtime,
+          command: ["archestra-claude-code"],
+          inferenceProtocol: "anthropic",
+          credentials: [],
+          claudeCode: { authentication: "subscription" },
+        },
+      });
+      await OrganizationModel.patch(organizationId, { modelProviderOverrides });
 
-    for (const url of [
-      "/api/agent-runtime/claude-code/account",
-      `/api/agents/${claudeAgent.id}/runtime/claude-code/account`,
-    ]) {
-      const started = await app.inject({ method: "POST", url });
-      expect(started.statusCode, url).toBe(400);
-      expect(started.json().error.message).toContain("turned off");
-      // Disconnecting stays possible.
-      expect((await app.inject({ method: "DELETE", url })).statusCode).toBe(
-        200,
-      );
-    }
-  });
+      for (const url of [
+        "/api/agent-runtime/claude-code/account",
+        `/api/agents/${claudeAgent.id}/runtime/claude-code/account`,
+      ]) {
+        const started = await app.inject({ method: "POST", url });
+        expect(started.statusCode, url).toBe(400);
+        expect(started.json().error.message).toContain("turned off");
+        // Disconnecting stays possible.
+        expect((await app.inject({ method: "DELETE", url })).statusCode).toBe(
+          200,
+        );
+      }
+    },
+  );
 
   test("still starts a Claude Code sign-in when only Anthropic API keys are off", async () => {
     await OrganizationModel.patch(organizationId, {

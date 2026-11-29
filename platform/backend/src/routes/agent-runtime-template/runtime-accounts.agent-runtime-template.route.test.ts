@@ -727,277 +727,282 @@ describe("a runtime's account rule", () => {
     ["the maintained Claude Code runtime", "subscription", "maintained"],
     ["a custom Claude runtime", "provider", "custom"],
     ["a custom Claude runtime", "subscription", "custom"],
-  ] as const)("is not the Claude account %s stores without one (%s)", (_name, legacy, which) => {
-    const other = legacy === "provider" ? "subscription" : "provider";
-    const workspace = makeTemplate({
-      name: "Claude workspace",
-      position: 2,
-      runtime: {
-        ...makeTemplate().runtime,
-        image: "example.com/claude-workspace:latest",
-        command: ["claude-workspace"],
-        inferenceProtocol: "anthropic",
-        claudeCode: { authentication: legacy },
-      },
-    });
-    const runtimeId = which === "maintained" ? "claude-code" : workspace.id;
-    let anthropic: Awaited<ReturnType<typeof connections>>;
-
-    /** The runtime's settings are saved with its Claude account and no rule. */
-    const store = (settings: { ttlHours?: number } = {}) =>
-      saved(
-        which === "maintained"
-          ? builtInWith("claude-code", {
-              ...settings,
-              claudeCode: { authentication: legacy },
-            })
-          : {
-              templates: [
-                custom,
-                {
-                  ...workspace,
-                  runtime: { ...workspace.runtime, ...settings },
-                },
-              ],
-            },
-      );
-    /** An agent's runtime here that names a Claude account and a lock. */
-    const onRuntime = (own: {
-      authentication?: "provider" | "subscription";
-      accountLock?: AgentRuntime["accountLock"];
-    }) => {
-      const base =
-        which === "maintained"
-          ? maintained("claude-code")
-          : ({
-              ...workspace.runtime,
-              tier: null,
-              maxTier: null,
-            } as AgentRuntime);
-      const { claudeCode, ...unnamed } = base;
-      return {
-        ...unnamed,
-        ...(own.authentication && {
-          claudeCode: { ...claudeCode, authentication: own.authentication },
-        }),
-        ...(own.accountLock !== undefined && { accountLock: own.accountLock }),
-      } as AgentRuntime;
-    };
-    const behind = async () =>
-      (
-        await ctx.app.inject({
-          method: "GET",
-          url: `/api/agent-runtime-templates/${runtimeId}/apply-to-agents`,
-        })
-      ).json().agents;
-
-    beforeEach(async () => {
-      anthropic = await connections("anthropic", [
-        "claude-sonnet-4-5",
-        "claude-opus-4-5",
-        "claude-haiku-4-5",
-      ]);
-      await store();
-      if (which === "custom") {
-        await grantRuntime({
-          organizationId: ctx.organizationId,
-          scope: workspace.id,
-          userId: ctx.member.id,
-          actions: ["read", "use"],
-        });
-      }
-    });
-
-    test("someone who may only use the runtime gives their agent either Claude account and any lock, stored as sent", async () => {
-      ctx.caller = ctx.member;
-      const sent = [
-        { authentication: other, accountLock: null },
-        { authentication: legacy, accountLock: null },
-        { authentication: "provider", accountLock: "key" },
-        { authentication: "subscription", accountLock: "subscription" },
-      ] as const;
-      const ids: string[] = [];
-      for (const own of sent) {
-        const created = await create({
-          runtime: onRuntime(own),
-          ...pair(anthropic.shared),
-        });
-        expect(created.statusCode, created.body).toBe(200);
-        ids.push(created.json().id);
-        expect(await stored(created.json().id)).toMatchObject({
-          ...pair(anthropic.shared),
-          runtime: {
-            claudeCode: { authentication: own.authentication },
-            accountLock: own.accountLock,
-          },
-        });
-      }
-
-      // A lock and a Claude account they named stay theirs to change.
-      for (const own of [sent[2], sent[3], sent[0]]) {
-        const changed = await update(ids[0], { runtime: onRuntime(own) });
-        expect(changed.statusCode, changed.body).toBe(200);
-        expect(await stored(ids[0])).toMatchObject({
-          runtime: {
-            claudeCode: { authentication: own.authentication },
-            accountLock: own.accountLock,
-          },
-        });
-      }
-      // Their copy is a new agent of theirs: each person chooses.
-      const copied = await copy(ids[2]);
-      expect(copied.statusCode, copied.body).toBe(200);
-      expect(await stored(copied.json().id)).toMatchObject({
+  ] as const)(
+    "is not the Claude account %s stores without one (%s)",
+    (_name, legacy, which) => {
+      const other = legacy === "provider" ? "subscription" : "provider";
+      const workspace = makeTemplate({
+        name: "Claude workspace",
+        position: 2,
         runtime: {
-          claudeCode: { authentication: "provider" },
-          accountLock: null,
+          ...makeTemplate().runtime,
+          image: "example.com/claude-workspace:latest",
+          command: ["claude-workspace"],
+          inferenceProtocol: "anthropic",
+          claudeCode: { authentication: legacy },
         },
       });
-    });
+      const runtimeId = which === "maintained" ? "claude-code" : workspace.id;
+      let anthropic: Awaited<ReturnType<typeof connections>>;
 
-    test("their new agent that names no Claude account starts on the account agents there always ran on", async () => {
-      ctx.caller = ctx.member;
-
-      const created = await create({
-        runtime: onRuntime({}),
-        ...pair(anthropic.shared),
-      });
-
-      // The maintained runtime ran its agents on the stored account; a custom
-      // image ran every agent on its company API key, whatever was stored.
-      expect(created.statusCode, created.body).toBe(200);
-      expect(await stored(created.json().id)).toMatchObject({
-        runtime: {
-          claudeCode: {
-            authentication: which === "custom" ? "provider" : legacy,
-          },
-          accountLock: null,
-        },
-      });
-    });
-
-    test("an existing agent on the other Claude account keeps running as it always did, for the account route, the preflight and the launch", async ({
-      makeAgent,
-    }) => {
-      // Stored as before agents carried an account lock: none named.
-      const agent = await makeAgent({
-        organizationId: ctx.organizationId,
-        authorId: ctx.admin.id,
-        agentType: "agent",
-        name: "On its own account",
-        ...pair(anthropic.shared),
-        runtime: onRuntime({ authentication: other }),
-      });
-      const before = await stored(agent.id);
-      // The maintained runtime ran it on its own account; a custom image ran
-      // every agent on its company API key, whatever it stored.
-      const ranOn = which === "custom" ? "provider" : other;
-      const onItsOwn =
-        ranOn === "subscription"
-          ? { subscription: true, boundKeyIds: [] }
-          : { subscription: false, boundKeyIds: [anthropic.shared.key.id] };
-
-      // Saved again since, as the old dialog saved it.
-      await store();
-
-      for (const person of [ctx.member, ctx.admin]) {
-        expect(await accountOf(agent.id, person)).toMatchObject({
-          lock: ranOn === "subscription" ? "subscription" : "key",
-          agentAccount: { authentication: ranOn },
-        });
-        expect(await preflightOf(agent.id, person)).toMatchObject({
-          ready: true,
-          accountError: null,
-        });
-        expect(await launchOf(agent.id, person)).toMatchObject(onItsOwn);
-      }
-      expect(await stored(agent.id)).toEqual(before);
-    });
-
-    test("a copy of an existing agent starts on the Claude account its source runs on", async ({
-      makeAgent,
-    }) => {
-      // Stored as before agents carried an account lock: none named.
-      const source = await makeAgent({
-        organizationId: ctx.organizationId,
-        authorId: ctx.member.id,
-        agentType: "agent",
-        name: "Source",
-        ...pair(anthropic.shared),
-        runtime: onRuntime({ authentication: other }),
-      });
-      ctx.caller = ctx.member;
-
-      const copied = await copy(source.id);
-
-      expect(copied.statusCode, copied.body).toBe(200);
-      // A custom image ran its agents on the company API key, whatever they
-      // stored; the maintained runtime on the account they stored.
-      expect(await stored(copied.json().id)).toMatchObject({
-        runtime: {
-          claudeCode: {
-            authentication: which === "custom" ? "provider" : other,
-          },
-        },
-      });
-    });
-
-    test("applying the runtime's settings changes no agent's account, and none is behind for it", async ({
-      makeAgent,
-    }) => {
-      // Agents on each Claude account, the first saved before agents
-      // carried an account lock.
-      const agents = await Promise.all(
-        (
-          [
-            { authentication: other },
-            { authentication: other, accountLock: null },
-            { authentication: legacy, accountLock: null },
-            { authentication: "provider", accountLock: "key" },
-            { authentication: "subscription", accountLock: "subscription" },
-          ] as const
-        ).map((own, index) =>
-          makeAgent({
-            organizationId: ctx.organizationId,
-            agentType: "agent",
-            name: `Claude worker ${index}`,
-            ...pair(anthropic.shared),
-            runtime: onRuntime(own),
+      /** The runtime's settings are saved with its Claude account and no rule. */
+      const store = (settings: { ttlHours?: number } = {}) =>
+        saved(
+          which === "maintained"
+            ? builtInWith("claude-code", {
+                ...settings,
+                claudeCode: { authentication: legacy },
+              })
+            : {
+                templates: [
+                  custom,
+                  {
+                    ...workspace,
+                    runtime: { ...workspace.runtime, ...settings },
+                  },
+                ],
+              },
+        );
+      /** An agent's runtime here that names a Claude account and a lock. */
+      const onRuntime = (own: {
+        authentication?: "provider" | "subscription";
+        accountLock?: AgentRuntime["accountLock"];
+      }) => {
+        const base =
+          which === "maintained"
+            ? maintained("claude-code")
+            : ({
+                ...workspace.runtime,
+                tier: null,
+                maxTier: null,
+              } as AgentRuntime);
+        const { claudeCode, ...unnamed } = base;
+        return {
+          ...unnamed,
+          ...(own.authentication && {
+            claudeCode: { ...claudeCode, authentication: own.authentication },
           }),
-        ),
-      );
-      const before = await Promise.all(agents.map(({ id }) => stored(id)));
-      const apply = () =>
-        ctx.app.inject({
-          method: "POST",
-          url: `/api/agent-runtime-templates/${runtimeId}/apply-to-agents`,
+          ...(own.accountLock !== undefined && {
+            accountLock: own.accountLock,
+          }),
+        } as AgentRuntime;
+      };
+      const behind = async () =>
+        (
+          await ctx.app.inject({
+            method: "GET",
+            url: `/api/agent-runtime-templates/${runtimeId}/apply-to-agents`,
+          })
+        ).json().agents;
+
+      beforeEach(async () => {
+        anthropic = await connections("anthropic", [
+          "claude-sonnet-4-5",
+          "claude-opus-4-5",
+          "claude-haiku-4-5",
+        ]);
+        await store();
+        if (which === "custom") {
+          await grantRuntime({
+            organizationId: ctx.organizationId,
+            scope: workspace.id,
+            userId: ctx.member.id,
+            actions: ["read", "use"],
+          });
+        }
+      });
+
+      test("someone who may only use the runtime gives their agent either Claude account and any lock, stored as sent", async () => {
+        ctx.caller = ctx.member;
+        const sent = [
+          { authentication: other, accountLock: null },
+          { authentication: legacy, accountLock: null },
+          { authentication: "provider", accountLock: "key" },
+          { authentication: "subscription", accountLock: "subscription" },
+        ] as const;
+        const ids: string[] = [];
+        for (const own of sent) {
+          const created = await create({
+            runtime: onRuntime(own),
+            ...pair(anthropic.shared),
+          });
+          expect(created.statusCode, created.body).toBe(200);
+          ids.push(created.json().id);
+          expect(await stored(created.json().id)).toMatchObject({
+            ...pair(anthropic.shared),
+            runtime: {
+              claudeCode: { authentication: own.authentication },
+              accountLock: own.accountLock,
+            },
+          });
+        }
+
+        // A lock and a Claude account they named stay theirs to change.
+        for (const own of [sent[2], sent[3], sent[0]]) {
+          const changed = await update(ids[0], { runtime: onRuntime(own) });
+          expect(changed.statusCode, changed.body).toBe(200);
+          expect(await stored(ids[0])).toMatchObject({
+            runtime: {
+              claudeCode: { authentication: own.authentication },
+              accountLock: own.accountLock,
+            },
+          });
+        }
+        // Their copy is a new agent of theirs: each person chooses.
+        const copied = await copy(ids[2]);
+        expect(copied.statusCode, copied.body).toBe(200);
+        expect(await stored(copied.json().id)).toMatchObject({
+          runtime: {
+            claudeCode: { authentication: "provider" },
+            accountLock: null,
+          },
         });
-      ctx.caller = ctx.admin;
+      });
 
-      expect(await behind()).toBe(0);
-      const nothing = await apply();
-      expect(nothing.statusCode, nothing.body).toBe(200);
-      expect(nothing.json()).toEqual({ updated: 0 });
-      expect(await Promise.all(agents.map(({ id }) => stored(id)))).toEqual(
-        before,
-      );
+      test("their new agent that names no Claude account starts on the account agents there always ran on", async () => {
+        ctx.caller = ctx.member;
 
-      // Its other settings still reach every agent, account untouched.
-      await store({ ttlHours: 6 });
-      expect(await behind()).toBe(agents.length);
-      const applied = await apply();
-      expect(applied.statusCode, applied.body).toBe(200);
-      expect(applied.json()).toEqual({ updated: agents.length });
-      const after = await Promise.all(agents.map(({ id }) => stored(id)));
-      expect(after.map(({ runtime }) => runtime)).toEqual(
-        before.map(({ runtime }) => ({ ...runtime, ttlHours: 6 })),
-      );
-      expect(
-        after.map(({ llmApiKeyId, modelId }) => ({ llmApiKeyId, modelId })),
-      ).toEqual(agents.map(() => pair(anthropic.shared)));
-      expect(await behind()).toBe(0);
-    });
-  });
+        const created = await create({
+          runtime: onRuntime({}),
+          ...pair(anthropic.shared),
+        });
+
+        // The maintained runtime ran its agents on the stored account; a custom
+        // image ran every agent on its company API key, whatever was stored.
+        expect(created.statusCode, created.body).toBe(200);
+        expect(await stored(created.json().id)).toMatchObject({
+          runtime: {
+            claudeCode: {
+              authentication: which === "custom" ? "provider" : legacy,
+            },
+            accountLock: null,
+          },
+        });
+      });
+
+      test("an existing agent on the other Claude account keeps running as it always did, for the account route, the preflight and the launch", async ({
+        makeAgent,
+      }) => {
+        // Stored as before agents carried an account lock: none named.
+        const agent = await makeAgent({
+          organizationId: ctx.organizationId,
+          authorId: ctx.admin.id,
+          agentType: "agent",
+          name: "On its own account",
+          ...pair(anthropic.shared),
+          runtime: onRuntime({ authentication: other }),
+        });
+        const before = await stored(agent.id);
+        // The maintained runtime ran it on its own account; a custom image ran
+        // every agent on its company API key, whatever it stored.
+        const ranOn = which === "custom" ? "provider" : other;
+        const onItsOwn =
+          ranOn === "subscription"
+            ? { subscription: true, boundKeyIds: [] }
+            : { subscription: false, boundKeyIds: [anthropic.shared.key.id] };
+
+        // Saved again since, as the old dialog saved it.
+        await store();
+
+        for (const person of [ctx.member, ctx.admin]) {
+          expect(await accountOf(agent.id, person)).toMatchObject({
+            lock: ranOn === "subscription" ? "subscription" : "key",
+            agentAccount: { authentication: ranOn },
+          });
+          expect(await preflightOf(agent.id, person)).toMatchObject({
+            ready: true,
+            accountError: null,
+          });
+          expect(await launchOf(agent.id, person)).toMatchObject(onItsOwn);
+        }
+        expect(await stored(agent.id)).toEqual(before);
+      });
+
+      test("a copy of an existing agent starts on the Claude account its source runs on", async ({
+        makeAgent,
+      }) => {
+        // Stored as before agents carried an account lock: none named.
+        const source = await makeAgent({
+          organizationId: ctx.organizationId,
+          authorId: ctx.member.id,
+          agentType: "agent",
+          name: "Source",
+          ...pair(anthropic.shared),
+          runtime: onRuntime({ authentication: other }),
+        });
+        ctx.caller = ctx.member;
+
+        const copied = await copy(source.id);
+
+        expect(copied.statusCode, copied.body).toBe(200);
+        // A custom image ran its agents on the company API key, whatever they
+        // stored; the maintained runtime on the account they stored.
+        expect(await stored(copied.json().id)).toMatchObject({
+          runtime: {
+            claudeCode: {
+              authentication: which === "custom" ? "provider" : other,
+            },
+          },
+        });
+      });
+
+      test("applying the runtime's settings changes no agent's account, and none is behind for it", async ({
+        makeAgent,
+      }) => {
+        // Agents on each Claude account, the first saved before agents
+        // carried an account lock.
+        const agents = await Promise.all(
+          (
+            [
+              { authentication: other },
+              { authentication: other, accountLock: null },
+              { authentication: legacy, accountLock: null },
+              { authentication: "provider", accountLock: "key" },
+              { authentication: "subscription", accountLock: "subscription" },
+            ] as const
+          ).map((own, index) =>
+            makeAgent({
+              organizationId: ctx.organizationId,
+              agentType: "agent",
+              name: `Claude worker ${index}`,
+              ...pair(anthropic.shared),
+              runtime: onRuntime(own),
+            }),
+          ),
+        );
+        const before = await Promise.all(agents.map(({ id }) => stored(id)));
+        const apply = () =>
+          ctx.app.inject({
+            method: "POST",
+            url: `/api/agent-runtime-templates/${runtimeId}/apply-to-agents`,
+          });
+        ctx.caller = ctx.admin;
+
+        expect(await behind()).toBe(0);
+        const nothing = await apply();
+        expect(nothing.statusCode, nothing.body).toBe(200);
+        expect(nothing.json()).toEqual({ updated: 0 });
+        expect(await Promise.all(agents.map(({ id }) => stored(id)))).toEqual(
+          before,
+        );
+
+        // Its other settings still reach every agent, account untouched.
+        await store({ ttlHours: 6 });
+        expect(await behind()).toBe(agents.length);
+        const applied = await apply();
+        expect(applied.statusCode, applied.body).toBe(200);
+        expect(applied.json()).toEqual({ updated: agents.length });
+        const after = await Promise.all(agents.map(({ id }) => stored(id)));
+        expect(after.map(({ runtime }) => runtime)).toEqual(
+          before.map(({ runtime }) => ({ ...runtime, ttlHours: 6 })),
+        );
+        expect(
+          after.map(({ llmApiKeyId, modelId }) => ({ llmApiKeyId, modelId })),
+        ).toEqual(agents.map(() => pair(anthropic.shared)));
+        expect(await behind()).toBe(0);
+      });
+    },
+  );
 
   describe("leaves to the agent, then to each person, what it does not set of the company API key", () => {
     const pick = (
@@ -1564,71 +1569,73 @@ describe("a runtime's account rule", () => {
           }),
         named: true,
       },
-    ])("a fixed connection $what stops the company option, and never widens to the agent's own", async ({
-      breakIt,
-      named,
-    }) => {
-      const { company, shared } = await connections("anthropic", [
-        "claude-sonnet-4-5",
-        "claude-opus-4-5",
-        "claude-haiku-4-5",
-      ]);
-      const agent = (
-        await as(ctx.admin, () =>
-          create({
-            runtime: { ...maintained("claude-code"), accountLock: null },
-            ...pair(shared),
+    ])(
+      "a fixed connection $what stops the company option, and never widens to the agent's own",
+      async ({ breakIt, named }) => {
+        const { company, shared } = await connections("anthropic", [
+          "claude-sonnet-4-5",
+          "claude-opus-4-5",
+          "claude-haiku-4-5",
+        ]);
+        const agent = (
+          await as(ctx.admin, () =>
+            create({
+              runtime: { ...maintained("claude-code"), accountLock: null },
+              ...pair(shared),
+            }),
+          )
+        ).json();
+        await saved(builtInWith("claude-code", { accounts: pair(company) }));
+        await choose(agent.id, ctx.member, "provider");
+        expect(await launchOf(agent.id, ctx.member)).toMatchObject({
+          boundKeyIds: [company.key.id],
+        });
+
+        await breakIt(company);
+
+        const broken =
+          "The connection the Claude Code runtime runs its agents on no longer works. Someone who can configure the runtime must choose another.";
+        expect(await preflightOf(agent.id, ctx.member)).toMatchObject({
+          ready: false,
+          accountError: broken,
+          accountErrorFromChoice: false,
+        });
+        await expect(launchOf(agent.id, ctx.member)).rejects.toMatchObject({
+          statusCode: 409,
+          message: broken,
+        });
+        const editor = await as(ctx.admin, () =>
+          ctx.app.inject({
+            method: "GET",
+            url: "/api/agent-runtime-templates/settings",
           }),
-        )
-      ).json();
-      await saved(builtInWith("claude-code", { accounts: pair(company) }));
-      await choose(agent.id, ctx.member, "provider");
-      expect(await launchOf(agent.id, ctx.member)).toMatchObject({
-        boundKeyIds: [company.key.id],
-      });
-
-      await breakIt(company);
-
-      const broken =
-        "The connection the Claude Code runtime runs its agents on no longer works. Someone who can configure the runtime must choose another.";
-      expect(await preflightOf(agent.id, ctx.member)).toMatchObject({
-        ready: false,
-        accountError: broken,
-        accountErrorFromChoice: false,
-      });
-      await expect(launchOf(agent.id, ctx.member)).rejects.toMatchObject({
-        statusCode: 409,
-        message: broken,
-      });
-      const editor = await as(ctx.admin, () =>
-        ctx.app.inject({
-          method: "GET",
-          url: "/api/agent-runtime-templates/settings",
-        }),
-      );
-      expect(editor.json().builtIns["claude-code"].settings.accounts).toEqual({
-        ...pair(company),
-        keyMissing: true,
-        ...(named && {
-          keyName: company.key.name,
-          keyProvider: "anthropic",
-          modelName: "claude-sonnet-4-5",
-        }),
-        ...(!named && { modelName: "claude-sonnet-4-5" }),
-      });
-      await stillRunsOnASubscription(agent.id);
-      // The runtime's other settings still save with the rule as it is.
-      const resaved = await saved(
-        builtInWith("claude-code", {
-          ...editor.json().builtIns["claude-code"].settings,
+        );
+        expect(editor.json().builtIns["claude-code"].settings.accounts).toEqual(
+          {
+            ...pair(company),
+            keyMissing: true,
+            ...(named && {
+              keyName: company.key.name,
+              keyProvider: "anthropic",
+              modelName: "claude-sonnet-4-5",
+            }),
+            ...(!named && { modelName: "claude-sonnet-4-5" }),
+          },
+        );
+        await stillRunsOnASubscription(agent.id);
+        // The runtime's other settings still save with the rule as it is.
+        const resaved = await saved(
+          builtInWith("claude-code", {
+            ...editor.json().builtIns["claude-code"].settings,
+            ttlHours: 6,
+          }),
+        );
+        expect(resaved.builtIns["claude-code"].settings).toMatchObject({
           ttlHours: 6,
-        }),
-      );
-      expect(resaved.builtIns["claude-code"].settings).toMatchObject({
-        ttlHours: 6,
-        accounts: { keyMissing: true },
-      });
-    });
+          accounts: { keyMissing: true },
+        });
+      },
+    );
 
     test("a fixed model deleted since stops the company option, and never widens to any model", async () => {
       const { company, shared } = await connections("anthropic", [

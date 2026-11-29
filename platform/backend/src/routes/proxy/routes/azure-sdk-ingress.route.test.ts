@@ -185,36 +185,36 @@ describe("Azure SDK ingress over HTTP", () => {
     );
   });
 
-  test.each([
-    false,
-    true,
-  ])("classic AzureOpenAI works with URL/key changes (agent path: %s)", async (withAgent) => {
-    const client = new AzureOpenAI({
-      endpoint: `${endpoint}/v1/azure${withAgent ? `/${agentId}` : ""}`,
-      apiKey: token,
-      apiVersion: "2025-01-01-preview",
-      maxRetries: 0,
-    });
-    const response = await client.chat.completions.create({
-      model: "sdk-deployment",
-      messages: [{ role: "user", content: "Reply READY." }],
-    });
-    expect(response.choices[0].message.content).toBe("READY");
-    expect(requests).toHaveLength(1);
-    expect(requests[0].headers["api-key"]).toBe("controlled-upstream-key");
-    expect(JSON.stringify(requests[0].headers)).not.toContain(token);
-    expect(requests[0].url).toBe(
-      "/openai/deployments/sdk-deployment/chat/completions?api-version=2025-01-01-preview",
-    );
-    const interactions =
-      await InteractionModel.getAllInteractionsForProfile(agentId);
-    expect(interactions.at(-1)).toMatchObject({
-      model: "sdk-deployment",
-      type: "azure:chatCompletions",
-      inputTokens: 5,
-      outputTokens: 1,
-    });
-  });
+  test.each([false, true])(
+    "classic AzureOpenAI works with URL/key changes (agent path: %s)",
+    async (withAgent) => {
+      const client = new AzureOpenAI({
+        endpoint: `${endpoint}/v1/azure${withAgent ? `/${agentId}` : ""}`,
+        apiKey: token,
+        apiVersion: "2025-01-01-preview",
+        maxRetries: 0,
+      });
+      const response = await client.chat.completions.create({
+        model: "sdk-deployment",
+        messages: [{ role: "user", content: "Reply READY." }],
+      });
+      expect(response.choices[0].message.content).toBe("READY");
+      expect(requests).toHaveLength(1);
+      expect(requests[0].headers["api-key"]).toBe("controlled-upstream-key");
+      expect(JSON.stringify(requests[0].headers)).not.toContain(token);
+      expect(requests[0].url).toBe(
+        "/openai/deployments/sdk-deployment/chat/completions?api-version=2025-01-01-preview",
+      );
+      const interactions =
+        await InteractionModel.getAllInteractionsForProfile(agentId);
+      expect(interactions.at(-1)).toMatchObject({
+        model: "sdk-deployment",
+        type: "azure:chatCompletions",
+        inputTokens: 5,
+        outputTokens: 1,
+      });
+    },
+  );
 
   test("OpenAI bearer client keeps canonical behavior", async () => {
     const client = new OpenAI({
@@ -367,46 +367,46 @@ describe("Azure SDK ingress over HTTP", () => {
     ).toBe("a/b c");
   });
 
-  test.each([
-    "2024-02-01",
-    "2025-01-01-preview",
-  ])("token parameter compatibility uses caller API version %s", async (apiVersion) => {
-    await clientFor({ apiVersion }).chat.completions.create({
-      ...payload,
-      model: "gpt-4.1",
-      max_tokens: 16,
-    });
-    expect(
-      new URL(requests[0].url, "http://upstream").searchParams.get(
-        "api-version",
-      ),
-    ).toBe(apiVersion);
-    expect(requests[0].body).toMatchObject(
-      apiVersion === "2024-02-01"
-        ? { max_tokens: 16 }
-        : { max_completion_tokens: 16 },
-    );
-    expect(requests[0].body).not.toHaveProperty(
-      apiVersion === "2024-02-01" ? "max_completion_tokens" : "max_tokens",
-    );
-  });
+  test.each(["2024-02-01", "2025-01-01-preview"])(
+    "token parameter compatibility uses caller API version %s",
+    async (apiVersion) => {
+      await clientFor({ apiVersion }).chat.completions.create({
+        ...payload,
+        model: "gpt-4.1",
+        max_tokens: 16,
+      });
+      expect(
+        new URL(requests[0].url, "http://upstream").searchParams.get(
+          "api-version",
+        ),
+      ).toBe(apiVersion);
+      expect(requests[0].body).toMatchObject(
+        apiVersion === "2024-02-01"
+          ? { max_tokens: 16 }
+          : { max_completion_tokens: 16 },
+      );
+      expect(requests[0].body).not.toHaveProperty(
+        apiVersion === "2024-02-01" ? "max_completion_tokens" : "max_tokens",
+      );
+    },
+  );
 
-  test.each([
-    "api-key",
-    "authorization",
-  ])("invalid %s virtual key never reaches upstream", async (header) => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/v1/azure/chat/completions",
-      headers: {
-        [header]:
-          header === "authorization" ? "Bearer arch_invalid" : "arch_invalid",
-      },
-      payload,
-    });
-    expect(response.statusCode).toBe(401);
-    expect(requests).toHaveLength(0);
-  });
+  test.each(["api-key", "authorization"])(
+    "invalid %s virtual key never reaches upstream",
+    async (header) => {
+      const response = await app.inject({
+        method: "POST",
+        url: "/v1/azure/chat/completions",
+        headers: {
+          [header]:
+            header === "authorization" ? "Bearer arch_invalid" : "arch_invalid",
+        },
+        payload,
+      });
+      expect(response.statusCode).toBe(401);
+      expect(requests).toHaveLength(0);
+    },
+  );
 
   test("expired and revoked keys fail before upstream", async () => {
     await VirtualApiKeyModel.update({
@@ -460,34 +460,31 @@ describe("Azure SDK ingress over HTTP", () => {
     expect(requests).toHaveLength(1);
   });
 
-  test.each([
-    "sdk%2Fother",
-    "%2e%2e",
-    "%5cother",
-    "%00bad",
-    "%ZZ",
-  ])("rejects encoded deployment %s", async (deployment) => {
-    const response = await new Promise<number>((resolve, reject) => {
-      const target = new URL(endpoint);
-      const request = httpRequest(
-        {
-          hostname: target.hostname,
-          port: target.port,
-          path: `/v1/azure/openai/deployments/${deployment}/chat/completions`,
-          method: "POST",
-          headers: { "content-type": "application/json", "api-key": token },
-        },
-        (response) => {
-          response.resume();
-          response.on("end", () => resolve(response.statusCode ?? 0));
-        },
-      );
-      request.on("error", reject);
-      request.end(JSON.stringify(payload));
-    });
-    expect(response).toBe(400);
-    expect(requests).toHaveLength(0);
-  });
+  test.each(["sdk%2Fother", "%2e%2e", "%5cother", "%00bad", "%ZZ"])(
+    "rejects encoded deployment %s",
+    async (deployment) => {
+      const response = await new Promise<number>((resolve, reject) => {
+        const target = new URL(endpoint);
+        const request = httpRequest(
+          {
+            hostname: target.hostname,
+            port: target.port,
+            path: `/v1/azure/openai/deployments/${deployment}/chat/completions`,
+            method: "POST",
+            headers: { "content-type": "application/json", "api-key": token },
+          },
+          (response) => {
+            response.resume();
+            response.on("end", () => resolve(response.statusCode ?? 0));
+          },
+        );
+        request.on("error", reject);
+        request.end(JSON.stringify(payload));
+      });
+      expect(response).toBe(400);
+      expect(requests).toHaveLength(0);
+    },
+  );
 
   test("repeated authentication headers fail before credential resolution", async () => {
     const result = await new Promise<number>((resolve, reject) => {
@@ -605,15 +602,16 @@ describe("Azure SDK ingress over HTTP", () => {
     expect(requests).toHaveLength(0);
   });
 
-  test.each([
-    401, 403, 404, 429, 500,
-  ])("upstream %s stays an SDK error without proxy retries", async (code) => {
-    status = code;
-    await expect(
-      clientFor().chat.completions.create(payload),
-    ).rejects.toMatchObject({ status: code });
-    expect(requests).toHaveLength(1);
-  });
+  test.each([401, 403, 404, 429, 500])(
+    "upstream %s stays an SDK error without proxy retries",
+    async (code) => {
+      status = code;
+      await expect(
+        clientFor().chat.completions.create(payload),
+      ).rejects.toMatchObject({ status: code });
+      expect(requests).toHaveLength(1);
+    },
+  );
 
   test("SDK cancellation closes the controlled upstream request", async () => {
     stall = true;

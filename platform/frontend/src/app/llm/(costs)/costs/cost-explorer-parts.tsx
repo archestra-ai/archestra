@@ -358,7 +358,7 @@ export function PivotChart({
             />
             {segs.map((_, j) => (
               <Bar
-                // biome-ignore lint/suspicious/noArrayIndexKey: series slot
+                // oxlint-disable-next-line react/no-array-index-key -- series slot
                 key={j}
                 dataKey={`p${j}`}
                 onMouseEnter={() => setHovered(`p${j}`)}

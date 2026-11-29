@@ -199,7 +199,6 @@ describe("BudgetFields spend cap input", () => {
 });
 
 function legend(label: string) {
-  // biome-ignore lint/style/noNonNullAssertion: the legend item must exist
   return screen.getByText(label).closest("div")!;
 }
 

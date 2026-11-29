@@ -67,21 +67,21 @@ describe("RUM web-vitals listener lifetime", () => {
     vi.unstubAllGlobals();
   });
 
-  it.each([
-    "disabled",
-    "signed out",
-  ])("does not subscribe when %s", async (state) => {
-    if (state === "disabled") setEnabled(false);
-    else setSignedIn(false);
-    const addListener = vi.spyOn(window, "addEventListener");
-    const { RumTracker } = await import("./rum-tracker.ee");
-    render(<RumTracker />);
-    await settle();
-    expect(BrowserPerformanceObserver.instances).toHaveLength(0);
-    expect(
-      addListener.mock.calls.filter(([type]) => type === "pageshow"),
-    ).toHaveLength(0);
-  });
+  it.each(["disabled", "signed out"])(
+    "does not subscribe when %s",
+    async (state) => {
+      if (state === "disabled") setEnabled(false);
+      else setSignedIn(false);
+      const addListener = vi.spyOn(window, "addEventListener");
+      const { RumTracker } = await import("./rum-tracker.ee");
+      render(<RumTracker />);
+      await settle();
+      expect(BrowserPerformanceObserver.instances).toHaveLength(0);
+      expect(
+        addListener.mock.calls.filter(([type]) => type === "pageshow"),
+      ).toHaveLength(0);
+    },
+  );
 
   it("does not subscribe if sign-out happens while the library is loading", async () => {
     const { RumTracker } = await import("./rum-tracker.ee");

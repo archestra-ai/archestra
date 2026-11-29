@@ -17,7 +17,6 @@ import { drainBackgroundWork } from "@/utils/background-work";
 import { kubernetesAgentRuntimeBackendDriver as backend } from "./backends/kubernetes";
 import { runTaskInAgentRuntime } from "./pod-run";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 
 test("background drain waits for a failed launch's title request, logged in the run's LLM session, and persisted title", async ({

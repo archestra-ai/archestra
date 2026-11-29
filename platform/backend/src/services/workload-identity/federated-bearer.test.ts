@@ -34,7 +34,6 @@ let publicJwk: JWK;
 let issuerRequests: string[];
 let issuerDown: boolean;
 
-// biome-ignore lint/correctness/useHookAtTopLevel: registers test lifecycle hooks, not a React hook
 useMswServer(
   http.get(`${ISSUER}/.well-known/openid-configuration`, ({ request }) => {
     issuerRequests.push(request.url);

@@ -196,6 +196,7 @@ export const MCP_SERVER_TOOL_NAME_SEPARATOR = "__";
  * DB cascade. Must match the `${archestra.*}` placeholder syntax in the
  * backend's k8s-yaml-generator (pinned by a backend test).
  */
+// oxlint-disable-next-line no-template-curly-in-string -- a literal placeholder, substituted later
 export const SERVER_NAME_PLACEHOLDER = "${archestra.server_name}";
 
 export const WEBSITE_URL = "https://archestra.ai";

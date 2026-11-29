@@ -751,31 +751,36 @@ describe("ModelsPage", () => {
       "Sign in with Microsoft",
     ],
     ["xai", "x-premium", "SuperGrok", "Sign in with Grok"],
-  ])("opens %s reconnect in place", async (provider, subscriptionKind, name, signInLabel) => {
-    keyCreated = true;
-    server.use(
-      http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
-        HttpResponse.json([
-          {
-            ...providerKey,
-            provider,
-            subscriptionKind,
-            name,
-            requiresReauthentication: true,
-          },
-        ]),
-      ),
-    );
-    const user = userEvent.setup();
-    renderPage();
-    await user.click(await screen.findByRole("button", { name: "Reconnect" }));
-    expect(
-      await screen.findByRole("heading", { name: `Reconnect ${name}` }),
-    ).toBeVisible();
-    expect(screen.getByRole("button", { name: signInLabel })).toBeVisible();
-    expect(screen.queryByText("Advanced settings")).not.toBeInTheDocument();
-    expect(routerPush).not.toHaveBeenCalled();
-  });
+  ])(
+    "opens %s reconnect in place",
+    async (provider, subscriptionKind, name, signInLabel) => {
+      keyCreated = true;
+      server.use(
+        http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
+          HttpResponse.json([
+            {
+              ...providerKey,
+              provider,
+              subscriptionKind,
+              name,
+              requiresReauthentication: true,
+            },
+          ]),
+        ),
+      );
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(
+        await screen.findByRole("button", { name: "Reconnect" }),
+      );
+      expect(
+        await screen.findByRole("heading", { name: `Reconnect ${name}` }),
+      ).toBeVisible();
+      expect(screen.getByRole("button", { name: signInLabel })).toBeVisible();
+      expect(screen.queryByText("Advanced settings")).not.toBeInTheDocument();
+      expect(routerPush).not.toHaveBeenCalled();
+    },
+  );
 
   it("adds a provider key from the empty state and loads its models", async () => {
     const user = userEvent.setup();
@@ -902,33 +907,36 @@ describe("ModelsPage", () => {
     ["gemini-2.5-flash-image", "Nano Banana", "nano-banana"],
     ["gemini-nano-banana-2.1", "Nano Banana 2.1", "banana 2.1"],
     ["gemini-2.5-flash-image", "Nano Banana", "2.5-flash-image"],
-  ])("finds %s by its visible name or API id", async (modelId, description, search) => {
-    keyCreated = true;
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams({ search }) as unknown as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    server.use(
-      http.get(`${API_ORIGIN}/api/llm-models`, () =>
-        HttpResponse.json([
-          {
-            ...model,
-            id: "image-model",
-            provider: "gemini",
-            modelId,
-            description,
-          },
-          model,
-        ]),
-      ),
-    );
-    renderPage();
+  ])(
+    "finds %s by its visible name or API id",
+    async (modelId, description, search) => {
+      keyCreated = true;
+      vi.mocked(useSearchParams).mockReturnValue(
+        new URLSearchParams({ search }) as unknown as ReturnType<
+          typeof useSearchParams
+        >,
+      );
+      server.use(
+        http.get(`${API_ORIGIN}/api/llm-models`, () =>
+          HttpResponse.json([
+            {
+              ...model,
+              id: "image-model",
+              provider: "gemini",
+              modelId,
+              description,
+            },
+            model,
+          ]),
+        ),
+      );
+      renderPage();
 
-    expect(await screen.findByText(modelId)).toBeVisible();
-    expect(screen.getByText(description)).toBeVisible();
-    expect(screen.queryByText(model.modelId)).not.toBeInTheDocument();
-  });
+      expect(await screen.findByText(modelId)).toBeVisible();
+      expect(screen.getByText(description)).toBeVisible();
+      expect(screen.queryByText(model.modelId)).not.toBeInTheDocument();
+    },
+  );
 
   it("syncs the search filter to the URL query params", async () => {
     keyCreated = true;

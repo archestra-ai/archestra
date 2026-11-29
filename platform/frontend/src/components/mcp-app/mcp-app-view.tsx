@@ -412,7 +412,6 @@ export const McpAppRuntime = function McpAppRuntime({
   // handled by drain-at-send, newer-version reset, and conversation switch.
 
   // Create bridge + fetch HTML (once per endpoint/resourceUri — callbacks via refs)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: callbacks accessed via stable refs
   useEffect(() => {
     let cancelled = false;
     fetchCancelledRef.current = false;
@@ -688,7 +687,7 @@ export const McpAppRuntime = function McpAppRuntime({
     }
 
     appBridge.onloggingmessage = (params) => {
-      // biome-ignore lint/suspicious/noConsole: intentional — surfaces MCP App logs from sandboxed iframe
+      // oxlint-disable-next-line no-console -- intentional — surfaces MCP App logs from sandboxed iframe
       console.debug("[MCP App]", params.level, params.data);
     };
 
@@ -817,6 +816,7 @@ export const McpAppRuntime = function McpAppRuntime({
     // The iframe reconnects automatically since SandboxIframe's connect effect
     // keys on the bridge identity — remounting only the iframe would instead
     // reconnect the already-connected bridge and throw.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- callbacks accessed via stable refs
   }, [endpointKey, toolResourceUri, reloadNonce]);
 
   // If preloadedResource arrives as a prop update after initial mount (race
@@ -1186,9 +1186,9 @@ function SandboxIframe({
   );
   const cspSerialized = JSON.stringify(csp ?? null);
   const permissionsSerialized = JSON.stringify(permissions ?? null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: stabilize by serialized value so identical refreshes do not re-send sandbox-resource-ready
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- stabilize by serialized value so identical refreshes do not re-send sandbox-resource-ready
   const stableCsp = useMemo(() => csp, [cspSerialized]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: stabilize by serialized value so identical refreshes do not re-send sandbox-resource-ready
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- stabilize by serialized value so identical refreshes do not re-send sandbox-resource-ready
   const stablePermissions = useMemo(() => permissions, [permissionsSerialized]);
 
   useEffect(() => {
@@ -1611,7 +1611,7 @@ function SandboxIframe({
     if (!ready || !initialized || !toolResult) return;
     try {
       // Cast needed: our McpCallToolResult is looser than the SDK's strict union type
-      // biome-ignore lint/suspicious/noExplicitAny: McpCallToolResult is structurally compatible but TypeScript can't prove it
+      // oxlint-disable-next-line typescript/no-explicit-any -- McpCallToolResult is structurally compatible but TypeScript can't prove it
       appBridge.sendToolResult(toolResult as any);
     } catch (err) {
       console.warn(

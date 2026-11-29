@@ -450,7 +450,7 @@ describe("pass-through logging", () => {
       truncated: true,
     });
     expect(
-      (byPath.get("/files/large")?.response as { body?: unknown }).body,
+      (byPath.get("/files/large")?.response as { body?: unknown })?.body,
     ).toBeUndefined();
     expect(byPath.get("/files/gzip")?.response).toMatchObject({
       status: 200,

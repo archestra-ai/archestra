@@ -144,33 +144,34 @@ describe("useSession", () => {
     expect(result.current.showNavigation).toBe(true);
   });
 
-  it.each([
-    null,
-    401,
-    403,
-  ])("clears the cached session when signed out or explicitly unauthorized (%s)", async (status) => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    queryClient.setQueryData(authQueryKeys.session(), {
-      user: { id: "viewer" },
-      session: { id: "viewer-session", activeOrganizationId: "org-1" },
-    });
-    const wrapper = ({ children }: { children: React.ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    const { result } = renderHook(() => useSession(), { wrapper });
-    expect(result.current.data?.user).toBeDefined();
-    vi.mocked(authClient.getSession).mockResolvedValue({
-      data: null,
-      error: status === null ? null : { status, statusText: "Unauthorized" },
-    } as Awaited<ReturnType<typeof authClient.getSession>>);
-    await act(async () => {
-      await result.current.refetch();
-    });
-    await waitFor(() => expect(result.current.data).toBeNull());
-    expect(result.current.isSuccess).toBe(true);
-  });
+  it.each([null, 401, 403])(
+    "clears the cached session when signed out or explicitly unauthorized (%s)",
+    async (status) => {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      queryClient.setQueryData(authQueryKeys.session(), {
+        user: { id: "viewer" },
+        session: { id: "viewer-session", activeOrganizationId: "org-1" },
+      });
+      const wrapper = ({ children }: { children: React.ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      );
+      const { result } = renderHook(() => useSession(), { wrapper });
+      expect(result.current.data?.user).toBeDefined();
+      vi.mocked(authClient.getSession).mockResolvedValue({
+        data: null,
+        error: status === null ? null : { status, statusText: "Unauthorized" },
+      } as Awaited<ReturnType<typeof authClient.getSession>>);
+      await act(async () => {
+        await result.current.refetch();
+      });
+      await waitFor(() => expect(result.current.data).toBeNull());
+      expect(result.current.isSuccess).toBe(true);
+    },
+  );
 
   it("should return session data", async () => {
     const mockSession = {

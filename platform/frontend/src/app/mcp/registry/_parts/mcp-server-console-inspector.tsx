@@ -439,7 +439,7 @@ export function InspectorBody({ inspector }: { inspector: Inspector }) {
             {selectedTool ? (
               <>
                 <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
-                  {/* biome-ignore lint/a11y/noStaticElementInteractions: keyboard shortcut scope for ⌘↵ */}
+                  {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- keyboard shortcut scope for ⌘↵ */}
                   <div onKeyDown={onFormKey}>
                     <div className="border-b border-slate-800 px-4 py-4 sm:px-5">
                       <h3 className="font-mono text-sm font-semibold text-slate-50">

@@ -21,19 +21,13 @@ import {
   readInteractionRow,
   readMcpToolCallRow,
 } from "./audit-rows";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed; the funnel's non-encrypted-chat branch IS the at-rest layer
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; the funnel's non-encrypted-chat branch IS the at-rest layer
 import { runContentEncryptionBackfill } from "./backfill.ee";
 import { decryptEncryptedChatValue } from "./encrypted-chat";
-import {
-  _resetContentKeys,
-  decryptContentValue,
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed code under test
-} from "./index.ee";
-import {
-  decryptInteractionRow,
-  decryptMcpToolCallRow,
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed code under test
-} from "./rows.ee";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
+import { _resetContentKeys, decryptContentValue } from "./index.ee";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
+import { decryptInteractionRow, decryptMcpToolCallRow } from "./rows.ee";
 
 const SERVER_SECRET = "audit-rows-server-secret-0123456789";
 const CONVERSATION_ID = "11111111-1111-4111-8111-111111111111";

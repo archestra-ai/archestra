@@ -48,7 +48,7 @@ import { secretManager } from "@/secrets-manager";
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import { spiffeIdForAgent } from "@/services/identity-providers/enterprise-managed/spiffe-issuer";
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 // SPDX-SnippetEnd
 import { beforeEach, describe, expect, mustExist, test } from "@/test";
@@ -75,7 +75,7 @@ const mockSetNotificationHandler = vi.fn();
 const mockTransportClose = vi.fn();
 
 vi.mock("@modelcontextprotocol/sdk/client/index.js", () => ({
-  // biome-ignore lint/suspicious/noExplicitAny: test..
+  // oxlint-disable-next-line typescript/no-explicit-any -- test..
   Client: vi.fn(function (this: any) {
     this.connect = vi.fn((transport: unknown) => {
       this.transport = transport;
@@ -814,39 +814,39 @@ describe("McpClient", () => {
     });
   });
 
-  test.each([
-    false,
-    true,
-  ])("persists processing latency for an upstream call (failure=%s)", async (failure) => {
-    const tool = await ToolModel.createToolIfNotExists({
-      name: "github-mcp-server__list_repos",
-      description: "List repos",
-      parameters: {},
-      catalogId,
-    });
-    await AgentToolModel.create(agentId, tool.id, { mcpServerId });
-    let now = 1000;
-    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
-    mockCallTool.mockImplementation(async () => {
-      now += 386;
-      if (failure) throw new Error("Invalid tool arguments");
-      return { content: [{ type: "text", text: "ok" }], isError: false };
-    });
-    try {
-      const result = await mcpClient.executeToolCallForOwner(
-        { id: "timed-call", name: tool.name, arguments: {} },
-        agentOwner(agentId),
-      );
-      expect(result.isError).toBe(failure);
-      const [row] = await db
-        .select()
-        .from(schema.mcpToolCallsTable)
-        .where(eq(schema.mcpToolCallsTable.agentId, agentId));
-      expect(row.durationMs).toBe(386);
-    } finally {
-      clock.mockRestore();
-    }
-  });
+  test.each([false, true])(
+    "persists processing latency for an upstream call (failure=%s)",
+    async (failure) => {
+      const tool = await ToolModel.createToolIfNotExists({
+        name: "github-mcp-server__list_repos",
+        description: "List repos",
+        parameters: {},
+        catalogId,
+      });
+      await AgentToolModel.create(agentId, tool.id, { mcpServerId });
+      let now = 1000;
+      const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      mockCallTool.mockImplementation(async () => {
+        now += 386;
+        if (failure) throw new Error("Invalid tool arguments");
+        return { content: [{ type: "text", text: "ok" }], isError: false };
+      });
+      try {
+        const result = await mcpClient.executeToolCallForOwner(
+          { id: "timed-call", name: tool.name, arguments: {} },
+          agentOwner(agentId),
+        );
+        expect(result.isError).toBe(failure);
+        const [row] = await db
+          .select()
+          .from(schema.mcpToolCallsTable)
+          .where(eq(schema.mcpToolCallsTable.agentId, agentId));
+        expect(row.durationMs).toBe(386);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
 
   test("rethrows an aborted call instead of retrying it", async () => {
     const tool = await ToolModel.createToolIfNotExists({
@@ -949,9 +949,8 @@ describe("McpClient", () => {
       },
     });
 
-    const { StreamableHTTPClientTransport } = await import(
-      "@modelcontextprotocol/sdk/client/streamableHttp.js"
-    );
+    const { StreamableHTTPClientTransport } =
+      await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
     const [, options] =
       vi.mocked(StreamableHTTPClientTransport).mock.calls.at(-1) ?? [];
     const headers =
@@ -970,9 +969,8 @@ describe("McpClient", () => {
     const catalogItem = await InternalMcpCatalogModel.findById(catalogId);
     if (!catalogItem) throw new Error("expected catalog item");
 
-    const { StreamableHTTPError } = await import(
-      "@modelcontextprotocol/sdk/client/streamableHttp.js"
-    );
+    const { StreamableHTTPError } =
+      await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
 
     // Both attempts close their client, so this must outlive the first one.
     mockClose.mockResolvedValue(undefined);
@@ -1075,9 +1073,8 @@ describe("McpClient", () => {
       secrets: { access_token: "skills-token" },
     });
 
-    const { Client } = await import(
-      "@modelcontextprotocol/sdk/client/index.js"
-    );
+    const { Client } =
+      await import("@modelcontextprotocol/sdk/client/index.js");
     const options = vi.mocked(Client).mock.calls.at(-1)?.[1] as
       | { capabilities?: { extensions?: Record<string, unknown> } }
       | undefined;
@@ -1133,9 +1130,8 @@ describe("McpClient", () => {
   test("reports the upstream HTTP status and safe Bearer code without the response body", async () => {
     const catalogItem = await InternalMcpCatalogModel.findById(catalogId);
     if (!catalogItem) throw new Error("expected catalog item");
-    const { StreamableHTTPClientTransport, StreamableHTTPError } = await import(
-      "@modelcontextprotocol/sdk/client/streamableHttp.js"
-    );
+    const { StreamableHTTPClientTransport, StreamableHTTPError } =
+      await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
     const upstreamBody = '{"result":{"tools":[{"name":"looks-successful"}]}}';
 
     mockListTools.mockImplementationOnce(async () => {
@@ -1198,9 +1194,8 @@ describe("McpClient", () => {
       };
     };
     const rateLimited = async () => {
-      const { StreamableHTTPError } = await import(
-        "@modelcontextprotocol/sdk/client/streamableHttp.js"
-      );
+      const { StreamableHTTPError } =
+        await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
       return new StreamableHTTPError(
         429,
         "Error POSTing to endpoint: The MCP server returned HTTP 429 (Too Many Requests).",
@@ -1268,9 +1263,8 @@ describe("McpClient", () => {
 
     test("does not try a refused credential again", async () => {
       const catalogItem = await remoteCatalogItem();
-      const { StreamableHTTPError } = await import(
-        "@modelcontextprotocol/sdk/client/streamableHttp.js"
-      );
+      const { StreamableHTTPError } =
+        await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
       mockListTools.mockRejectedValue(
         new StreamableHTTPError(401, "Error POSTing to endpoint: no"),
       );
@@ -1306,24 +1300,30 @@ describe("McpClient", () => {
     test.each([
       [401, "invalid_token"],
       [403, "Forbidden"],
-    ])("fails a Skills server that refuses the credential with HTTP %i, instead of installing it with no tools", async (status, body) => {
-      const catalogItem = await remoteCatalogItem();
-      mockConnect.mockImplementationOnce(async (transport) =>
-        declareSkillsExtension(transport),
-      );
-      const { StreamableHTTPError } = await import(
-        "@modelcontextprotocol/sdk/client/streamableHttp.js"
-      );
-      // The server turned down who is asking. It said nothing about whether
-      // it has a tool list.
-      mockListTools.mockRejectedValueOnce(
-        new StreamableHTTPError(status, `Error POSTing to endpoint: ${body}`),
-      );
+    ])(
+      "fails a Skills server that refuses the credential with HTTP %i, instead of installing it with no tools",
+      async (status, body) => {
+        const catalogItem = await remoteCatalogItem();
+        mockConnect.mockImplementationOnce(async (transport) =>
+          declareSkillsExtension(transport),
+        );
+        const { StreamableHTTPError } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+        // The server turned down who is asking. It said nothing about whether
+        // it has a tool list.
+        mockListTools.mockRejectedValueOnce(
+          new StreamableHTTPError(status, `Error POSTing to endpoint: ${body}`),
+        );
 
-      await expect(
-        mcpClient.connectAndGetTools({ catalogItem, mcpServerId, secrets: {} }),
-      ).rejects.toThrow(`HTTP ${status}`);
-    });
+        await expect(
+          mcpClient.connectAndGetTools({
+            catalogItem,
+            mcpServerId,
+            secrets: {},
+          }),
+        ).rejects.toThrow(`HTTP ${status}`);
+      },
+    );
 
     test("fails a Skills server whose error reply is about the credential, instead of installing it with no tools", async () => {
       const catalogItem = await remoteCatalogItem();
@@ -3484,9 +3484,8 @@ describe("McpClient", () => {
           mcpServerId: localMcpServerId,
         });
 
-        const { McpServerDeploymentFailedError } = await import(
-          "@/k8s/mcp-server-runtime"
-        );
+        const { McpServerDeploymentFailedError } =
+          await import("@/k8s/mcp-server-runtime");
         mockEnsureAwake.mockRejectedValue(
           new McpServerDeploymentFailedError(
             'Deployment mcp-mt-9f1c2ab3-local-streamable-http-server failed: ImagePullBackOff - Back-off pulling image "ghcr.io/example/mcp:v3"',
@@ -4501,9 +4500,8 @@ describe("McpClient", () => {
           mcpServerId: personalServer.id,
         });
 
-        const { UnauthorizedError } = await import(
-          "@modelcontextprotocol/sdk/client/auth.js"
-        );
+        const { UnauthorizedError } =
+          await import("@modelcontextprotocol/sdk/client/auth.js");
         mockCallTool.mockRejectedValueOnce(new UnauthorizedError());
         mockConnect.mockResolvedValue(undefined);
 
@@ -4620,9 +4618,8 @@ describe("McpClient", () => {
         expect(result).toMatchObject({ isError: false });
         expect(result?._meta?.archestraError).toBeUndefined();
 
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
           .calls;
         expect(transportCalls.length).toBeGreaterThan(0);
@@ -4713,9 +4710,8 @@ describe("McpClient", () => {
           },
         );
 
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
           .calls;
         const lastCall = transportCalls[transportCalls.length - 1];
@@ -4819,9 +4815,8 @@ describe("McpClient", () => {
           "subject_token=external-idp-jwt",
         );
 
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const [, options] =
           vi.mocked(StreamableHTTPClientTransport).mock.calls.at(-1) ?? [];
         const headers =
@@ -4962,9 +4957,8 @@ describe("McpClient", () => {
         );
         expect(String(requestInit?.body)).not.toContain("okta-gateway-jwt");
 
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const [, options] =
           vi.mocked(StreamableHTTPClientTransport).mock.calls.at(-1) ?? [];
         const headers =
@@ -5188,9 +5182,8 @@ describe("McpClient", () => {
           callerUserId: user.id,
         });
 
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const [, options] =
           vi.mocked(StreamableHTTPClientTransport).mock.calls.at(-1) ?? [];
         const headers =
@@ -5428,9 +5421,8 @@ describe("McpClient", () => {
 
         expect(result.isError).toBe(false);
 
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const [, options] =
           vi.mocked(StreamableHTTPClientTransport).mock.calls.at(-1) ?? [];
         const headers =
@@ -7079,9 +7071,8 @@ describe("McpClient", () => {
         });
 
         // Mock callTool to throw UnauthorizedError
-        const { UnauthorizedError } = await import(
-          "@modelcontextprotocol/sdk/client/auth.js"
-        );
+        const { UnauthorizedError } =
+          await import("@modelcontextprotocol/sdk/client/auth.js");
         mockCallTool.mockRejectedValueOnce(new UnauthorizedError());
         mockConnect.mockResolvedValue(undefined);
 
@@ -7180,9 +7171,8 @@ describe("McpClient", () => {
           mcpServerId: mcpServer.id,
         });
 
-        const { UnauthorizedError } = await import(
-          "@modelcontextprotocol/sdk/client/auth.js"
-        );
+        const { UnauthorizedError } =
+          await import("@modelcontextprotocol/sdk/client/auth.js");
         mockCallTool.mockRejectedValueOnce(new UnauthorizedError());
         mockConnect.mockResolvedValue(undefined);
 
@@ -7344,9 +7334,8 @@ describe("McpClient", () => {
           mcpServerId: mcpServer.id,
         });
 
-        const { UnauthorizedError } = await import(
-          "@modelcontextprotocol/sdk/client/auth.js"
-        );
+        const { UnauthorizedError } =
+          await import("@modelcontextprotocol/sdk/client/auth.js");
         mockCallTool.mockRejectedValueOnce(new UnauthorizedError());
         mockConnect.mockResolvedValue(undefined);
 
@@ -7419,9 +7408,8 @@ describe("McpClient", () => {
         });
 
         // Mock callTool to throw StreamableHTTPError with 401
-        const { StreamableHTTPError } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPError } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         mockCallTool.mockRejectedValueOnce(
           new StreamableHTTPError(401, "Unauthorized"),
         );
@@ -7491,9 +7479,8 @@ describe("McpClient", () => {
           mcpServerId: mcpServer.id,
         });
 
-        const { UnauthorizedError } = await import(
-          "@modelcontextprotocol/sdk/client/auth.js"
-        );
+        const { UnauthorizedError } =
+          await import("@modelcontextprotocol/sdk/client/auth.js");
         mockCallTool.mockRejectedValueOnce(new UnauthorizedError());
         mockConnect.mockResolvedValue(undefined);
 
@@ -7564,9 +7551,8 @@ describe("McpClient", () => {
 
         // Mock callTool to throw StreamableHTTPError with non-401 code but auth message
         // (this is what GitHub actually does - returns error with "unauthorized" in body)
-        const { StreamableHTTPError } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPError } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         mockCallTool.mockRejectedValueOnce(
           new StreamableHTTPError(
             500,
@@ -7653,9 +7639,8 @@ describe("McpClient", () => {
           mcpServerId: mcpServer.id,
         });
 
-        const { UnauthorizedError } = await import(
-          "@modelcontextprotocol/sdk/client/auth.js"
-        );
+        const { UnauthorizedError } =
+          await import("@modelcontextprotocol/sdk/client/auth.js");
         mockCallTool.mockRejectedValueOnce(new UnauthorizedError());
         mockConnect.mockResolvedValue(undefined);
 
@@ -7722,9 +7707,8 @@ describe("McpClient", () => {
 
         // Make StreamableHTTPClientTransport mock store sessionId from options
         // so getOrCreateClient can detect stored sessions via `transport.sessionId`
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         vi.mocked(StreamableHTTPClientTransport).mockImplementation(function (
           this: { sessionId?: string },
           _url: URL,
@@ -7732,14 +7716,13 @@ describe("McpClient", () => {
         ) {
           this.sessionId = options?.sessionId;
         } as
-          // biome-ignore lint/suspicious/noExplicitAny: cast required for mock constructor
+          // oxlint-disable-next-line typescript/no-explicit-any -- cast required for mock constructor
           any);
       });
 
       test("uses stored endpoint URL when resuming HTTP session", async () => {
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
 
         const tool = await ToolModel.createToolIfNotExists({
           name: "stale-session-server__stored_endpoint",
@@ -7903,9 +7886,8 @@ describe("McpClient", () => {
       });
 
       test("retries when callTool throws StreamableHTTPError with 'Session not found'", async () => {
-        const { StreamableHTTPError } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPError } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
 
         const tool = await ToolModel.createToolIfNotExists({
           name: "stale-session-server__http_error_retry",
@@ -7976,9 +7958,8 @@ describe("McpClient", () => {
       });
 
       test("skips the stale-session retry when the call is aborted", async () => {
-        const { StreamableHTTPError } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPError } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
 
         const tool = await ToolModel.createToolIfNotExists({
           name: "stale-session-server__aborted_no_retry",
@@ -8283,9 +8264,8 @@ describe("McpClient", () => {
         });
 
         // Verify the transport was created with the upstream GitHub token, NOT the Keycloak JWT
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
           .calls;
         expect(transportCalls.length).toBeGreaterThan(0);
@@ -8343,9 +8323,8 @@ describe("McpClient", () => {
         });
 
         // Verify the transport was created with the Keycloak JWT (fallback)
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
           .calls;
         expect(transportCalls.length).toBeGreaterThan(0);
@@ -8408,9 +8387,8 @@ describe("McpClient", () => {
         });
 
         // Verify raw_access_token was used (not the JWT)
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
           .calls;
         expect(transportCalls.length).toBeGreaterThan(0);
@@ -8493,9 +8471,8 @@ describe("McpClient", () => {
         );
 
         expect(result.isError).toBe(false);
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const lastCall = vi
           .mocked(StreamableHTTPClientTransport)
           .mock.calls.at(-1);
@@ -8575,9 +8552,8 @@ describe("McpClient", () => {
           },
         );
 
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const lastCall = vi
           .mocked(StreamableHTTPClientTransport)
           .mock.calls.at(-1);
@@ -8640,9 +8616,8 @@ describe("McpClient", () => {
           agentOwner(agentId),
         );
 
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
           .calls;
         const lastCall = transportCalls[transportCalls.length - 1];
@@ -8706,9 +8681,8 @@ describe("McpClient", () => {
           agentOwner(agentId),
         );
 
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
           .calls;
         const lastCall = transportCalls[transportCalls.length - 1];
@@ -8774,9 +8748,8 @@ describe("McpClient", () => {
           agentOwner(agentId),
         );
 
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
           .calls;
         const lastCall = transportCalls[transportCalls.length - 1];
@@ -8849,9 +8822,8 @@ describe("McpClient", () => {
           agentOwner(agentId),
         );
 
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
           .calls;
         const lastCall = transportCalls[transportCalls.length - 1];
@@ -8893,9 +8865,8 @@ describe("McpClient", () => {
         });
 
         // Verify upstream credentials are used (unchanged behavior)
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
           .calls;
         expect(transportCalls.length).toBeGreaterThan(0);
@@ -8971,9 +8942,8 @@ describe("McpClient", () => {
         });
 
         // Verify the dynamically resolved server credentials were used
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
           .calls;
         expect(transportCalls.length).toBeGreaterThan(0);
@@ -9052,9 +9022,8 @@ describe("McpClient", () => {
         });
 
         // Verify local server used upstream credentials, not JWT
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
           .calls;
         expect(transportCalls.length).toBeGreaterThan(0);
@@ -9157,9 +9126,8 @@ describe("McpClient", () => {
           },
         );
 
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
           .calls;
         expect(transportCalls.length).toBeGreaterThan(0);
@@ -9205,9 +9173,8 @@ describe("McpClient", () => {
           },
         );
 
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
           .calls;
         expect(transportCalls.length).toBeGreaterThan(0);
@@ -9391,9 +9358,8 @@ describe("McpClient", () => {
           });
 
           expect(result.resources).toEqual([{ uri: "resource://example" }]);
-          const { StreamableHTTPClientTransport } = await import(
-            "@modelcontextprotocol/sdk/client/streamableHttp.js"
-          );
+          const { StreamableHTTPClientTransport } =
+            await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
           const [, options] =
             vi.mocked(StreamableHTTPClientTransport).mock.calls.at(-1) ?? [];
           const headers =
@@ -9527,9 +9493,8 @@ describe("McpClient", () => {
           expect(rotatedResult.resources).toEqual([
             { uri: "resource://exchange-rotated" },
           ]);
-          const { StreamableHTTPClientTransport } = await import(
-            "@modelcontextprotocol/sdk/client/streamableHttp.js"
-          );
+          const { StreamableHTTPClientTransport } =
+            await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
           const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
             .calls;
           const [, firstOptions] = transportCalls.at(-2) ?? [];
@@ -9558,143 +9523,140 @@ describe("McpClient", () => {
     });
 
     describe("oauth client credentials", () => {
-      test.for([
-        "allow",
-        "redirect",
-        "denied-token",
-        "denied-base",
-      ])("enforced client credentials %s runs through the outbound guard before MCP transport", async (mode, {
-        makeOrganization,
-        makeInternalMcpCatalog,
-        makeMcpServer,
-      }) => {
-        const originalEnforcement = config.mcpOAuth.enforceOutboundValidation;
-        const originalProduction = config.production;
-        const originalE2e = config.test.enableE2eTestEndpoints;
-        config.mcpOAuth.enforceOutboundValidation = true;
-        config.production = false;
-        config.test.enableE2eTestEndpoints = false;
-        let tokenPosts = 0;
-        let canary = 0;
-        let received = "";
-        const server = createServer(async (req, res) => {
-          if (req.url === "/canary") {
-            canary++;
-            res.end("bad");
-            return;
-          }
-          tokenPosts++;
-          for await (const chunk of req) received += chunk;
-          if (mode === "redirect") {
-            res.writeHead(307, { location: "/canary" }).end();
-            return;
-          }
-          res.end(
-            JSON.stringify({
-              access_token: createJwt({ exp: futureExpSeconds() }),
-              expires_in: 3600,
-            }),
+      test.for(["allow", "redirect", "denied-token", "denied-base"])(
+        "enforced client credentials %s runs through the outbound guard before MCP transport",
+        async (
+          mode,
+          { makeOrganization, makeInternalMcpCatalog, makeMcpServer },
+        ) => {
+          const originalEnforcement = config.mcpOAuth.enforceOutboundValidation;
+          const originalProduction = config.production;
+          const originalE2e = config.test.enableE2eTestEndpoints;
+          config.mcpOAuth.enforceOutboundValidation = true;
+          config.production = false;
+          config.test.enableE2eTestEndpoints = false;
+          let tokenPosts = 0;
+          let canary = 0;
+          let received = "";
+          const server = createServer(async (req, res) => {
+            if (req.url === "/canary") {
+              canary++;
+              res.end("bad");
+              return;
+            }
+            tokenPosts++;
+            for await (const chunk of req) received += chunk;
+            if (mode === "redirect") {
+              res.writeHead(307, { location: "/canary" }).end();
+              return;
+            }
+            res.end(
+              JSON.stringify({
+                access_token: createJwt({ exp: futureExpSeconds() }),
+                expires_in: 3600,
+              }),
+            );
+          });
+          await new Promise<void>((resolve) =>
+            server.listen(0, "127.0.0.1", resolve),
           );
-        });
-        await new Promise<void>((resolve) =>
-          server.listen(0, "127.0.0.1", resolve),
-        );
-        try {
-          const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-          const org = await makeOrganization();
-          const environment = await EnvironmentModel.create({
-            organizationId: org.id,
-            name: "oauth-test",
-            networkPolicy: {
-              egressMode: "restricted",
-              domainPreset: "none",
-              allowedDomains: ["api.example.com"],
-              allowedCidrs: ["127.0.0.0/8"],
-            },
-          });
-          const catalog = await makeInternalMcpCatalog({
-            organizationId: org.id,
-            environmentId: environment.id,
-            serverType: "remote",
-            serverUrl:
-              mode === "denied-base"
-                ? "https://denied.example/mcp"
-                : "https://api.example.com/mcp",
-            oauthConfig: {
-              name: "Synthetic",
-              server_url: base,
-              grant_type: "client_credentials",
-              client_id: "synthetic-client",
-              client_secret: "synthetic-secret",
-              redirect_uris: [],
-              scopes: [],
-              default_scopes: [],
-              supports_resource_metadata: false,
-              token_endpoint:
-                mode === "denied-token"
-                  ? "https://denied.example/token"
-                  : `${base}/token`,
-            },
-          });
-          // Keep agent and catalog in the same environment so this reaches OAuth.
-          await AgentModel.update(agentId, { environmentId: environment.id });
-          const secret = await secretManager().createSecret(
-            {
-              client_id: "synthetic-client",
-              client_secret: "synthetic-secret",
-            },
-            "synthetic-client-credentials",
-          );
-          const install = await makeMcpServer({
-            catalogId: catalog.id,
-            secretId: secret.id,
-            serverType: "remote",
-          });
-          const tool = await ToolModel.createToolIfNotExists({
-            name: "synthetic_oauth__read",
-            description: "Read",
-            parameters: {},
-            catalogId: catalog.id,
-          });
-          await AgentToolModel.create(agentId, tool.id, {
-            mcpServerId: install.id,
-          });
-          mockCallTool.mockResolvedValue({
-            content: [{ type: "text", text: "ok" }],
-            isError: false,
-          });
-          const result = await mcpClient.executeToolCallForOwner(
-            {
-              id: "oauth-enforced",
+          try {
+            const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+            const org = await makeOrganization();
+            const environment = await EnvironmentModel.create({
+              organizationId: org.id,
+              name: "oauth-test",
+              networkPolicy: {
+                egressMode: "restricted",
+                domainPreset: "none",
+                allowedDomains: ["api.example.com"],
+                allowedCidrs: ["127.0.0.0/8"],
+              },
+            });
+            const catalog = await makeInternalMcpCatalog({
+              organizationId: org.id,
+              environmentId: environment.id,
+              serverType: "remote",
+              serverUrl:
+                mode === "denied-base"
+                  ? "https://denied.example/mcp"
+                  : "https://api.example.com/mcp",
+              oauthConfig: {
+                name: "Synthetic",
+                server_url: base,
+                grant_type: "client_credentials",
+                client_id: "synthetic-client",
+                client_secret: "synthetic-secret",
+                redirect_uris: [],
+                scopes: [],
+                default_scopes: [],
+                supports_resource_metadata: false,
+                token_endpoint:
+                  mode === "denied-token"
+                    ? "https://denied.example/token"
+                    : `${base}/token`,
+              },
+            });
+            // Keep agent and catalog in the same environment so this reaches OAuth.
+            await AgentModel.update(agentId, { environmentId: environment.id });
+            const secret = await secretManager().createSecret(
+              {
+                client_id: "synthetic-client",
+                client_secret: "synthetic-secret",
+              },
+              "synthetic-client-credentials",
+            );
+            const install = await makeMcpServer({
+              catalogId: catalog.id,
+              secretId: secret.id,
+              serverType: "remote",
+            });
+            const tool = await ToolModel.createToolIfNotExists({
               name: "synthetic_oauth__read",
-              arguments: {},
-            },
-            agentOwner(agentId),
-          );
-          expect(result.isError, result.error).toBe(mode !== "allow");
-          expect(canary).toBe(0);
-          expect(tokenPosts).toBe(mode.startsWith("denied") ? 0 : 1);
-          const stored = (await secretManager().getSecret(secret.id))?.secret;
-          expect(stored?.client_secret).toBe("synthetic-secret");
-          if (mode === "allow") {
-            expect(stored?.access_token).toBeTruthy();
-            expect(new URLSearchParams(received).get("grant_type")).toBe(
-              "client_credentials",
+              description: "Read",
+              parameters: {},
+              catalogId: catalog.id,
+            });
+            await AgentToolModel.create(agentId, tool.id, {
+              mcpServerId: install.id,
+            });
+            mockCallTool.mockResolvedValue({
+              content: [{ type: "text", text: "ok" }],
+              isError: false,
+            });
+            const result = await mcpClient.executeToolCallForOwner(
+              {
+                id: "oauth-enforced",
+                name: "synthetic_oauth__read",
+                arguments: {},
+              },
+              agentOwner(agentId),
             );
-          } else {
-            expect(result.error).toContain(
-              "MCP OAuth outbound request refused",
-            );
-            expect(stored?.access_token).toBeUndefined();
+            expect(result.isError, result.error).toBe(mode !== "allow");
+            expect(canary).toBe(0);
+            expect(tokenPosts).toBe(mode.startsWith("denied") ? 0 : 1);
+            const stored = (await secretManager().getSecret(secret.id))?.secret;
+            expect(stored?.client_secret).toBe("synthetic-secret");
+            if (mode === "allow") {
+              expect(stored?.access_token).toBeTruthy();
+              expect(new URLSearchParams(received).get("grant_type")).toBe(
+                "client_credentials",
+              );
+            } else {
+              expect(result.error).toContain(
+                "MCP OAuth outbound request refused",
+              );
+              expect(stored?.access_token).toBeUndefined();
+            }
+          } finally {
+            config.mcpOAuth.enforceOutboundValidation = originalEnforcement;
+            config.production = originalProduction;
+            config.test.enableE2eTestEndpoints = originalE2e;
+            server.closeAllConnections();
+            await new Promise<void>((resolve) => server.close(() => resolve()));
           }
-        } finally {
-          config.mcpOAuth.enforceOutboundValidation = originalEnforcement;
-          config.production = originalProduction;
-          config.test.enableE2eTestEndpoints = originalE2e;
-          server.closeAllConnections();
-          await new Promise<void>((resolve) => server.close(() => resolve()));
-        }
-      });
+        },
+      );
       test("exchanges stored client credentials for a bearer token on remote MCP calls", async ({
         makeUser,
       }) => {
@@ -9820,9 +9782,8 @@ describe("McpClient", () => {
         expect(requestBody.get("client_secret")).toBe("shared-client-secret");
         expect(requestBody.get("audience")).toBe("https://service.example.com");
 
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const [, options] =
           vi.mocked(StreamableHTTPClientTransport).mock.calls.at(-1) ?? [];
         const headers =
@@ -10181,9 +10142,8 @@ describe("McpClient", () => {
             ),
           );
 
-        const { UnauthorizedError } = await import(
-          "@modelcontextprotocol/sdk/client/auth.js"
-        );
+        const { UnauthorizedError } =
+          await import("@modelcontextprotocol/sdk/client/auth.js");
         mockCallTool
           .mockRejectedValueOnce(new UnauthorizedError())
           .mockResolvedValueOnce({
@@ -10210,9 +10170,8 @@ describe("McpClient", () => {
         expect(fetchMock).toHaveBeenCalledTimes(2);
         expect(mockCallTool).toHaveBeenCalledTimes(2);
 
-        const { StreamableHTTPClientTransport } = await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        );
+        const { StreamableHTTPClientTransport } =
+          await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
         const transportCalls = vi.mocked(StreamableHTTPClientTransport).mock
           .calls;
         const firstHeaders =
@@ -11848,9 +11807,8 @@ describe("x-mcp-header mirroring (SEP-2243)", () => {
   }
 
   async function lastTransportHeaders(): Promise<Headers> {
-    const { StreamableHTTPClientTransport } = await import(
-      "@modelcontextprotocol/sdk/client/streamableHttp.js"
-    );
+    const { StreamableHTTPClientTransport } =
+      await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
     const calls = vi.mocked(StreamableHTTPClientTransport).mock.calls;
     expect(calls.length).toBeGreaterThan(0);
     return calls[calls.length - 1][1]?.requestInit?.headers as Headers;
@@ -11948,7 +11906,7 @@ describe("x-mcp-header mirroring (SEP-2243)", () => {
       this.headers = options?.requestInit?.headers;
       this.close = mockTransportClose;
     } as
-      // biome-ignore lint/suspicious/noExplicitAny: cast required for mock constructor
+      // oxlint-disable-next-line typescript/no-explicit-any -- cast required for mock constructor
       any);
   }
 
@@ -11976,9 +11934,8 @@ describe("x-mcp-header mirroring (SEP-2243)", () => {
     mockCallTool.mockReset();
     mockTransportClose.mockReset();
 
-    const { StreamableHTTPClientTransport } = await import(
-      "@modelcontextprotocol/sdk/client/streamableHttp.js"
-    );
+    const { StreamableHTTPClientTransport } =
+      await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
     mockCandidateTransports(StreamableHTTPClientTransport);
 
     let releaseFirstConnect!: () => void;
@@ -12056,9 +12013,8 @@ describe("x-mcp-header mirroring (SEP-2243)", () => {
     mockCallTool.mockReset();
     mockTransportClose.mockReset();
 
-    const { StreamableHTTPClientTransport } = await import(
-      "@modelcontextprotocol/sdk/client/streamableHttp.js"
-    );
+    const { StreamableHTTPClientTransport } =
+      await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
     mockCandidateTransports(StreamableHTTPClientTransport);
 
     mockConnect.mockResolvedValue(undefined);

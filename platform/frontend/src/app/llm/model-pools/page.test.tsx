@@ -208,50 +208,49 @@ describe("ModelPoolsPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it.each([
-    "Gemini API key",
-    "Vertex AI (Gemini)",
-  ])("allows pool creation with the existing shared %s credential", async (name) => {
-    providerKeys = [
-      {
-        id: "gemini-key",
-        name,
-        provider: "gemini",
-        userId: null,
-        secretId: name.startsWith("Vertex") ? null : "secret",
-        isSystem: name.startsWith("Vertex"),
-      },
-    ];
-    renderPage();
-    expect(
-      await screen.findByRole("button", { name: "Create a pool" }),
-    ).toBeEnabled();
-    expect(
-      screen.queryByRole("button", { name: "Add model provider" }),
-    ).not.toBeInTheDocument();
-  });
+  it.each(["Gemini API key", "Vertex AI (Gemini)"])(
+    "allows pool creation with the existing shared %s credential",
+    async (name) => {
+      providerKeys = [
+        {
+          id: "gemini-key",
+          name,
+          provider: "gemini",
+          userId: null,
+          secretId: name.startsWith("Vertex") ? null : "secret",
+          isSystem: name.startsWith("Vertex"),
+        },
+      ];
+      renderPage();
+      expect(
+        await screen.findByRole("button", { name: "Create a pool" }),
+      ).toBeEnabled();
+      expect(
+        screen.queryByRole("button", { name: "Add model provider" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
-  it.each([
-    "github-copilot",
-    "openai",
-    "xai",
-  ])("allows pool creation with an owned %s subscription", async (provider) => {
-    providerKeys = [
-      {
-        id: "subscription-key",
-        name: "Subscription",
-        provider,
-        userId: "owner",
-      },
-    ];
-    renderPage();
-    expect(
-      await screen.findByRole("button", { name: "Create a pool" }),
-    ).toBeEnabled();
-    expect(
-      screen.queryByRole("button", { name: "Add model provider" }),
-    ).not.toBeInTheDocument();
-  });
+  it.each(["github-copilot", "openai", "xai"])(
+    "allows pool creation with an owned %s subscription",
+    async (provider) => {
+      providerKeys = [
+        {
+          id: "subscription-key",
+          name: "Subscription",
+          provider,
+          userId: "owner",
+        },
+      ];
+      renderPage();
+      expect(
+        await screen.findByRole("button", { name: "Create a pool" }),
+      ).toBeEnabled();
+      expect(
+        screen.queryByRole("button", { name: "Add model provider" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("does not offer another user's subscription as the first pool connection", async () => {
     providerKeys = [

@@ -4,9 +4,9 @@
 
 import { policyLineHref } from "@/app/openappa/_parts/policy-line-href";
 import { readMcpToolCall } from "@/lib/mcp-logs/tool-call-content";
+import type { OpenAppaYell } from "@/lib/openappa-yells.query";
 import type { ExternalConsult } from "@/lib/openappa/external-consults.query";
 import type { LabelChangeRecord } from "@/lib/openappa/label-changes.query";
-import type { OpenAppaYell } from "@/lib/openappa-yells.query";
 import {
   type Timeline,
   type ToolCallSpan,

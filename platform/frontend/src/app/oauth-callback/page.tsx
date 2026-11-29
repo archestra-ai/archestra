@@ -3,7 +3,6 @@
 import { Suspense, useEffect, useState } from "react";
 import { AuthCallbackLayout } from "@/components/auth-callback-layout";
 import { trackEvent } from "@/lib/analytics";
-import { useHandleOAuthCallback } from "@/lib/auth/oauth.query";
 import {
   clearCallbackProcessing,
   clearInstallContext,
@@ -25,12 +24,14 @@ import {
   setOAuthInstallChatResume,
   setOAuthReauthChatResume,
 } from "@/lib/auth/oauth-session";
+import { useHandleOAuthCallback } from "@/lib/auth/oauth.query";
 import {
   useInstallMcpServer,
   useReauthenticateMcpServer,
 } from "@/lib/mcp/mcp-server.query";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { replaceBrowserUrl } from "@/lib/utils/browser-redirect";
+import { OAuthCallbackStatus } from "./oauth-callback-status";
 import {
   buildOAuthCallbackPayload,
   extractOAuthCallbackParams,
@@ -39,14 +40,13 @@ import {
   type OAuthCallbackErrorState,
   toInternalReturnPath,
 } from "./oauth-callback.utils";
-import { OAuthCallbackStatus } from "./oauth-callback-status";
 
 function OAuthCallbackContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const installMutation = useInstallMcpServer();
-  const reauthMutation = useReauthenticateMcpServer();
-  const callbackMutation = useHandleOAuthCallback();
+  const { mutateAsync: installServer } = useInstallMcpServer();
+  const { mutateAsync: reauthenticateServer } = useReauthenticateMcpServer();
+  const { mutateAsync: exchangeCallback } = useHandleOAuthCallback();
   const [callbackError, setCallbackError] =
     useState<OAuthCallbackErrorState | null>(null);
   const [errorReturnPath, setErrorReturnPath] = useState<string | null>(null);
@@ -91,10 +91,9 @@ function OAuthCallbackContent() {
 
       try {
         // Exchange authorization code for access token
-        const { catalogId, name, secretId } =
-          await callbackMutation.mutateAsync(
-            buildOAuthCallbackPayload({ code, state, iss }),
-          );
+        const { catalogId, name, secretId } = await exchangeCallback(
+          buildOAuthCallbackPayload({ code, state, iss }),
+        );
 
         // Check if this is a re-authentication flow
         const mcpServerId = getOAuthMcpServerId();
@@ -103,7 +102,7 @@ function OAuthCallbackContent() {
           // Re-authentication: update existing server with new secret
           const returnUrl = getOAuthReturnUrl();
 
-          await reauthMutation.mutateAsync({
+          await reauthenticateServer({
             id: mcpServerId,
             secretId,
             name,
@@ -140,7 +139,7 @@ function OAuthCallbackContent() {
           const userConfigValues = getOAuthUserConfigValues();
 
           // Install the MCP server with the secret reference
-          const installResult = await installMutation.mutateAsync({
+          const installResult = await installServer({
             name,
             catalogId,
             secretId,
@@ -227,10 +226,10 @@ function OAuthCallbackContent() {
     handleOAuthCallback();
   }, [
     searchParams,
-    callbackMutation.mutateAsync,
-    installMutation.mutateAsync,
-    reauthMutation.mutateAsync,
-    router.replace,
+    exchangeCallback,
+    installServer,
+    reauthenticateServer,
+    router,
   ]);
 
   if (callbackError) {

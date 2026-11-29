@@ -20,9 +20,7 @@ const OKTA_SECRET_TOKEN_TYPE = "urn:okta:params:oauth:token-type:secret";
 const OKTA_SERVICE_ACCOUNT_TOKEN_TYPE =
   "urn:okta:params:oauth:token-type:service-account";
 
-class OktaManagedCredentialExchangeStrategy
-  implements EnterpriseCredentialExchangeStrategy
-{
+class OktaManagedCredentialExchangeStrategy implements EnterpriseCredentialExchangeStrategy {
   async exchangeCredential(
     params: EnterpriseCredentialExchangeParams,
   ): Promise<EnterpriseManagedCredentialResult> {

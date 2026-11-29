@@ -18,12 +18,12 @@ import type {
   EnvVarDraft,
 } from "@/components/environment-variable-dialog";
 import Link from "@/components/link";
-import { RuntimeCredentialDefinitionDialog } from "@/components/settings/runtime-credential-definition-dialog";
 import { useCredentialsPageHref } from "@/components/settings-link";
 import {
   SettingsSection,
   SettingsSectionGroup,
 } from "@/components/settings-section";
+import { RuntimeCredentialDefinitionDialog } from "@/components/settings/runtime-credential-definition-dialog";
 import { FieldDescription } from "@/components/ui/field-description";
 import {
   InlineNotice,
@@ -905,27 +905,23 @@ function toCommand(commandValue: string, argumentsValue: string) {
 
 function toEnvironmentDrafts(config: AgentRuntimeConfig): EnvVarDraft[] {
   return [
-    ...(config.environment ?? []).map(
-      ({ key, value }): EnvVarDraft => ({
-        key,
-        type: "plain_text",
-        scope: "static",
-        required: false,
-        description: "",
-        value,
-      }),
-    ),
-    ...(config.credentials ?? []).map(
-      (credential): EnvVarDraft => ({
-        key: credential.key,
-        type: "secret",
-        scope: credential.scope === "per_user" ? "installation" : "static",
-        required: credential.required,
-        description: credential.description ?? "",
-        value: "",
-        credentialId: credential.credentialId,
-      }),
-    ),
+    ...(config.environment ?? []).map(({ key, value }): EnvVarDraft => ({
+      key,
+      type: "plain_text",
+      scope: "static",
+      required: false,
+      description: "",
+      value,
+    })),
+    ...(config.credentials ?? []).map((credential): EnvVarDraft => ({
+      key: credential.key,
+      type: "secret",
+      scope: credential.scope === "per_user" ? "installation" : "static",
+      required: credential.required,
+      description: credential.description ?? "",
+      value: "",
+      credentialId: credential.credentialId,
+    })),
   ];
 }
 

@@ -716,7 +716,7 @@ function RepositoryState({
   return (
     <div className="space-y-1 text-sm leading-5 text-muted-foreground">
       {lines.map((line, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: two fixed sentences
+        // oxlint-disable-next-line react/no-array-index-key -- two fixed sentences
         <p key={index}>{line}</p>
       ))}
     </div>

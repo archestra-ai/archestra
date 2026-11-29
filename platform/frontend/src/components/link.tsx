@@ -2,8 +2,10 @@ import type { AnchorHTMLAttributes, Ref } from "react";
 import { Link as RouterLink, useInRouterContext } from "react-router";
 import { keepsScrollPosition, scrollStateOf } from "@/lib/navigation";
 
-export interface LinkProps
-  extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href"> {
+export interface LinkProps extends Omit<
+  AnchorHTMLAttributes<HTMLAnchorElement>,
+  "href"
+> {
   href: string;
   /** Replace the current history entry instead of adding one. */
   replace?: boolean;
@@ -35,6 +37,7 @@ export default function Link({
   prefetch: _prefetch,
   onNavigate,
   onClick,
+  children,
   ...props
 }: LinkProps) {
   const inRouter = useInRouterContext();
@@ -43,7 +46,11 @@ export default function Link({
     isExternalHref(href) ||
     (props.target && props.target !== "_self")
   ) {
-    return <a {...props} href={href} onClick={onClick} />;
+    return (
+      <a {...props} href={href} onClick={onClick}>
+        {children}
+      </a>
+    );
   }
   return (
     <RouterLink
@@ -62,7 +69,9 @@ export default function Link({
       }}
       preventScrollReset={keepsScrollPosition(href, { scroll })}
       state={scrollStateOf({ scroll })}
-    />
+    >
+      {children}
+    </RouterLink>
   );
 }
 

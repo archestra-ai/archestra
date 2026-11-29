@@ -26,13 +26,13 @@ import { useCursorPagination } from "@/lib/hooks/use-cursor-pagination";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDateTimeRangePicker } from "@/lib/hooks/use-date-time-range-picker";
 import { useRouter } from "@/lib/navigation";
+import { useResolveOpenAppaYell } from "@/lib/openappa-yells.query";
 import {
   type ExternalConsultOutcome,
   type GuardrailEventFilters,
   useExportExternalConsults,
   useGuardrailEvents,
 } from "@/lib/openappa/external-consults.query";
-import { useResolveOpenAppaYell } from "@/lib/openappa-yells.query";
 import { toConsultView } from "./consult-details";
 import { ALL_OUTCOMES, OUTCOME_LABEL } from "./consult-outcome-badge";
 import {
@@ -113,15 +113,14 @@ export function ConsultsTable() {
 
   const rows = useMemo(
     () =>
-      (response?.data ?? []).map(
-        (event): GuardrailLogRow =>
-          event.type === "consult"
-            ? {
-                kind: "consult",
-                id: event.consult.id,
-                view: toConsultView(event.consult),
-              }
-            : { kind: "yell", id: event.yell.id, yell: event.yell },
+      (response?.data ?? []).map((event): GuardrailLogRow =>
+        event.type === "consult"
+          ? {
+              kind: "consult",
+              id: event.consult.id,
+              view: toConsultView(event.consult),
+            }
+          : { kind: "yell", id: event.yell.id, yell: event.yell },
       ),
     [response],
   );

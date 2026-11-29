@@ -883,31 +883,33 @@ describe("transformFormToApiData", () => {
       ]);
     });
 
-    it.each([
-      "rename",
-      "delete",
-    ])("does not resurrect an imported header after %s and reload", (action) => {
-      const values = transformCatalogItemToFormValues(authFieldsItem as never);
-      values.additionalHeaders =
-        action === "delete"
-          ? []
-          : values.additionalHeaders?.map((header) => ({
-              ...header,
-              headerName: "X-Renamed-Key",
-            }));
-      const saved = transformFormToApiData(values, authFieldsItem.authFields);
-      const reloaded = transformCatalogItemToFormValues({
-        ...authFieldsItem,
-        ...saved,
-      } as never);
-      expect(
-        reloaded.additionalHeaders?.map((header) => header.headerName),
-      ).toEqual(action === "delete" ? [] : ["X-Renamed-Key"]);
-      expect(saved.authFields).toContainEqual(authFieldsItem.authFields[1]);
-      expect(
-        saved.authFields?.some((field) => field.name === "X-API-Key"),
-      ).toBe(false);
-    });
+    it.each(["rename", "delete"])(
+      "does not resurrect an imported header after %s and reload",
+      (action) => {
+        const values = transformCatalogItemToFormValues(
+          authFieldsItem as never,
+        );
+        values.additionalHeaders =
+          action === "delete"
+            ? []
+            : values.additionalHeaders?.map((header) => ({
+                ...header,
+                headerName: "X-Renamed-Key",
+              }));
+        const saved = transformFormToApiData(values, authFieldsItem.authFields);
+        const reloaded = transformCatalogItemToFormValues({
+          ...authFieldsItem,
+          ...saved,
+        } as never);
+        expect(
+          reloaded.additionalHeaders?.map((header) => header.headerName),
+        ).toEqual(action === "delete" ? [] : ["X-Renamed-Key"]);
+        expect(saved.authFields).toContainEqual(authFieldsItem.authFields[1]);
+        expect(
+          saved.authFields?.some((field) => field.name === "X-API-Key"),
+        ).toBe(false);
+      },
+    );
 
     it("preserves required and optional auth fields independently", () => {
       const values = transformCatalogItemToFormValues({

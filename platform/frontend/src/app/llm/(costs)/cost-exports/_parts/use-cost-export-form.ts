@@ -40,13 +40,13 @@ export function useCostExportForm({
   const [failure, setFailure] = useState<string | null>(null);
 
   // A fresh form each time the dialog opens.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: read when the dialog opens.
   useEffect(() => {
     if (!open) return;
     setValues(toForm(costExport, initialBlobProviderId));
     setSession((current) => current + 1);
     setSubmitted(false);
     setFailure(null);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- read when the dialog opens.
   }, [open]);
 
   // Preselect the only provider there is.

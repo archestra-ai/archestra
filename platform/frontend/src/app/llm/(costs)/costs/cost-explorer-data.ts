@@ -560,7 +560,6 @@ export function usePivotCube(
   }, [proxyBy, proxyQ.data, labelQ.data, q.labelKey, providerCatalog]);
 
   const tf = String(timeframe);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: lists the query fields the cube reads; the query objects themselves change on every render
   return useMemo(() => {
     const metric = q.metric;
     const primary =
@@ -1035,6 +1034,7 @@ export function usePivotCube(
         };
       }
     }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- lists the query fields the cube reads; the query objects themselves change on every render
   }, [
     q.metric,
     q.group,

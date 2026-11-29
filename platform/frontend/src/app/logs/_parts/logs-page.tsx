@@ -471,9 +471,9 @@ function PageFetcher({
   onLoaded: (data: LogEventsPage) => void;
 }) {
   const { data, isPlaceholderData } = useLogEvents(query);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: report each page once
   useEffect(() => {
     if (data && !isPlaceholderData) onLoaded(data);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- report each page once
   }, [data, isPlaceholderData]);
   return null;
 }

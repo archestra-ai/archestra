@@ -38,8 +38,8 @@ import {
 import { useEnterpriseFeature } from "@/lib/config/config.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
-import { account, baseHandlers, origin } from "./service-account.test-data";
 import { ServiceAccountEditPage } from "./service-account-edit-page";
+import { account, baseHandlers, origin } from "./service-account.test-data";
 
 const updates: unknown[] = [];
 const server = setupServer(

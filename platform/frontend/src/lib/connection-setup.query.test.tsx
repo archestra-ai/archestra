@@ -84,54 +84,48 @@ describe("connection setup mutations", () => {
     vi.clearAllMocks();
   });
 
-  it.each(
-    mutationCases,
-  )("refreshes active organization settings after a disabled Connect feature denial for $name", async ({
-    sdkMock,
-    useMutation,
-    body,
-  }) => {
-    sdkMock.mockResolvedValue(
-      apiError(
-        "Connecting plugins is disabled for this organization",
-        "api_authorization_error",
-        403,
-      ),
-    );
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
-    const { result } = renderMutation(useMutation, queryClient);
+  it.each(mutationCases)(
+    "refreshes active organization settings after a disabled Connect feature denial for $name",
+    async ({ sdkMock, useMutation, body }) => {
+      sdkMock.mockResolvedValue(
+        apiError(
+          "Connecting plugins is disabled for this organization",
+          "api_authorization_error",
+          403,
+        ),
+      );
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+      const { result } = renderMutation(useMutation, queryClient);
 
-    await expect(result.current.mutateAsync(body)).resolves.toBeNull();
+      await expect(result.current.mutateAsync(body)).resolves.toBeNull();
 
-    expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: organizationKeys.details(),
-      refetchType: "active",
-    });
-    expect(handleApiErrorMock).toHaveBeenCalledTimes(1);
-  });
+      expect(invalidateQueries).toHaveBeenCalledWith({
+        queryKey: organizationKeys.details(),
+        refetchType: "active",
+      });
+      expect(handleApiErrorMock).toHaveBeenCalledTimes(1);
+    },
+  );
 
-  it.each(
-    mutationCases,
-  )("does not refresh organization settings for an unrelated $name failure", async ({
-    sdkMock,
-    useMutation,
-    body,
-  }) => {
-    sdkMock.mockResolvedValue(
-      apiError("Provider key is unavailable", "api_validation_error", 400),
-    );
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
-    const { result } = renderMutation(useMutation, queryClient);
+  it.each(mutationCases)(
+    "does not refresh organization settings for an unrelated $name failure",
+    async ({ sdkMock, useMutation, body }) => {
+      sdkMock.mockResolvedValue(
+        apiError("Provider key is unavailable", "api_validation_error", 400),
+      );
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+      const { result } = renderMutation(useMutation, queryClient);
 
-    await expect(result.current.mutateAsync(body)).resolves.toBeNull();
+      await expect(result.current.mutateAsync(body)).resolves.toBeNull();
 
-    expect(invalidateQueries).not.toHaveBeenCalled();
-    expect(handleApiErrorMock).toHaveBeenCalledTimes(1);
-  });
+      expect(invalidateQueries).not.toHaveBeenCalled();
+      expect(handleApiErrorMock).toHaveBeenCalledTimes(1);
+    },
+  );
 });

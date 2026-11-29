@@ -1315,10 +1315,9 @@ async function getGoogleHostedDomainHint(): Promise<string | undefined> {
     return undefined;
   }
 
-  const { default: IdentityProviderModel } = await import(
-    // biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
-    "@/models/identity-provider.ee"
-  );
+  const { default: IdentityProviderModel } =
+    // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+    await import("@/models/identity-provider.ee");
   const provider = await IdentityProviderModel.findByProviderId(
     IDENTITY_PROVIDER_ID.GOOGLE,
   );

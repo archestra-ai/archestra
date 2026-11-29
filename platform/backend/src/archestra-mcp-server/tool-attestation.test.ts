@@ -13,28 +13,28 @@ const GATEWAY = randomUUID();
 const FORGED = `[[gwa1.${"A".repeat(12)}.${"B".repeat(22)}]]`;
 
 describe("tool attestation", () => {
-  test.each([
-    "b",
-    "t",
-  ] as const)("a minted marker verifies to its gateway, kind and advertised name (%s)", (kind) => {
-    const description = attestToolDescription({
-      organizationId: ORG,
-      gatewayId: GATEWAY,
-      advertisedName: "archestra__search_tools",
-      kind,
-      description: "Search the catalog.",
-    });
-    const { marker, rest } = takeLeadingAttestation(description ?? "");
+  test.each(["b", "t"] as const)(
+    "a minted marker verifies to its gateway, kind and advertised name (%s)",
+    (kind) => {
+      const description = attestToolDescription({
+        organizationId: ORG,
+        gatewayId: GATEWAY,
+        advertisedName: "archestra__search_tools",
+        kind,
+        description: "Search the catalog.",
+      });
+      const { marker, rest } = takeLeadingAttestation(description ?? "");
 
-    expect(rest).toBe("Search the catalog.");
-    expect(
-      verifyToolAttestation({ organizationId: ORG, marker: marker ?? "" }),
-    ).toEqual({
-      gatewayId: GATEWAY,
-      kind,
-      advertisedName: "archestra__search_tools",
-    });
-  });
+      expect(rest).toBe("Search the catalog.");
+      expect(
+        verifyToolAttestation({ organizationId: ORG, marker: marker ?? "" }),
+      ).toEqual({
+        gatewayId: GATEWAY,
+        kind,
+        advertisedName: "archestra__search_tools",
+      });
+    },
+  );
 
   test("the wire format is the documented payload under the org-derived key", () => {
     const payload = Buffer.concat([

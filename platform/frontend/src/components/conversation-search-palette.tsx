@@ -58,14 +58,14 @@ import { useApps } from "@/lib/app.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useIsAuthenticated } from "@/lib/auth/use-is-authenticated";
 import {
+  getConversationDisplayTitle,
+  getConversationShareTooltip,
+} from "@/lib/chat/chat-utils";
+import {
   useConversations,
   useDeleteConversation,
   usePinConversation,
 } from "@/lib/chat/chat.query";
-import {
-  getConversationDisplayTitle,
-  getConversationShareTooltip,
-} from "@/lib/chat/chat-utils";
 import { conversationHref } from "@/lib/chat/conversation-href";
 import { getDateBucketLabel } from "@/lib/chat/group-conversations-by-date";
 import { buildPinnedSidebarItems } from "@/lib/chat/pinned-sidebar-items";
@@ -86,7 +86,7 @@ import { useTeams } from "@/lib/teams/team.query";
  * Includes all messages (user + AI) to provide search context.
  */
 function extractTextFromMessages(
-  // biome-ignore lint/suspicious/noExplicitAny: UIMessage structure from AI SDK is dynamic
+  // oxlint-disable-next-line typescript/no-explicit-any -- UIMessage structure from AI SDK is dynamic
   messages?: any[],
 ): string {
   if (!messages || messages.length === 0) return "";
@@ -559,7 +559,6 @@ export function ConversationSearchPalette({
   // Reset state on every open/close transition.
   // Clearing on open handles stale chars from macOS dead keys (e.g. Option+N inserts ˜
   // via a composition event AFTER the dialog closes, bypassing the close cleanup).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally reacting to open changes to reset all dialog state
   useEffect(() => {
     setSearchQuery("");
     setSelectedValue("");
@@ -568,7 +567,6 @@ export function ConversationSearchPalette({
   }, [open]);
 
   // Reset pending deletion when selection or search query changes
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally reacting to selectedValue/searchQuery changes to clear stale deletion state
   useEffect(() => {
     setIsPendingDeletion(null);
   }, [selectedValue, searchQuery]);
@@ -577,7 +575,6 @@ export function ConversationSearchPalette({
   // only auto-selects the first item when the value is falsy — a stale
   // selection leaves the fresh list with no selected option, so ArrowUp and
   // Enter dead-end (WCAG 2.1.1). Clear it as soon as the query changes.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally reacting to searchQuery changes to reset the selection
   useEffect(() => {
     setSelectedValue("");
   }, [searchQuery]);
@@ -702,7 +699,7 @@ export function ConversationSearchPalette({
 
   /** Generates a contextual preview snippet with search term context */
   const getPreviewText = (
-    // biome-ignore lint/suspicious/noExplicitAny: UIMessage structure from AI SDK is dynamic
+    // oxlint-disable-next-line typescript/no-explicit-any -- UIMessage structure from AI SDK is dynamic
     messages?: any[],
     query?: string,
   ): string => {
@@ -740,7 +737,6 @@ export function ConversationSearchPalette({
     let lastIndex = 0;
     let match: RegExpExecArray | null;
 
-    // biome-ignore lint/suspicious/noAssignInExpressions: Standard regex exec pattern
     while ((match = regex.exec(text)) !== null) {
       if (match.index > lastIndex) {
         parts.push(text.slice(lastIndex, match.index));

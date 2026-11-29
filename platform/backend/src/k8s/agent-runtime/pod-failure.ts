@@ -213,7 +213,7 @@ function containerMemoryLimit(
 
 function diagnosticText(value: string | undefined): string {
   const text = stripVTControlCharacters(value ?? "")
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: Kubernetes termination text must not inject terminal control characters
+    // oxlint-disable-next-line no-control-regex -- Kubernetes termination text must not inject terminal control characters
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")
     .trim();
   return text.length > 1600

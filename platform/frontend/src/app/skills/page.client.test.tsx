@@ -132,7 +132,7 @@ function mockSkills(data: unknown[]) {
     isFetching: false,
     isLoadingError: false,
     refetch: vi.fn(),
-    // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
   } as any);
   vi.mocked(useSkillsPaginated).mockReturnValue({
     data: { data, pagination: { total: data.length } },
@@ -140,7 +140,7 @@ function mockSkills(data: unknown[]) {
     isFetching: false,
     isLoadingError: false,
     refetch: vi.fn(),
-    // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
   } as any);
 }
 
@@ -170,7 +170,7 @@ function mockPermissions({ skillAdmin }: { skillAdmin: boolean }) {
         actions.includes("admin") || actions.includes("team-admin");
       return {
         data: asksForOversight ? skillAdmin : true,
-        // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+        // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
       } as any;
     },
   );
@@ -187,7 +187,7 @@ const permanentDeleteMutateAsync = vi.fn();
 function mockReaderWhoCannotListDeleted() {
   vi.mocked(useHasPermissions).mockImplementation(
     (_permissions: Record<string, string[]>, scope?: string) =>
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
       ({ data: scope !== "*", isPending: false }) as any,
   );
 }
@@ -213,7 +213,7 @@ describe("SkillsPage rows", () => {
     vi.mocked(useAppName).mockReturnValue("Archestra");
     vi.mocked(useSession).mockReturnValue({
       data: { user: { id: "user-1" } },
-      // biome-ignore lint/suspicious/noExplicitAny: partial session is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial session is enough
     } as any);
     // Every RBAC answer is yes except the two oversight grants, so anything
     // still refused below was refused by the ownership check and by nothing
@@ -222,7 +222,7 @@ describe("SkillsPage rows", () => {
     vi.mocked(useMissingPermissions).mockReturnValue({});
     vi.mocked(useMyTeams).mockReturnValue({
       data: [],
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     vi.mocked(useIsGlobalAdmin).mockReturnValue({
       isGlobalAdmin: false,
@@ -230,31 +230,31 @@ describe("SkillsPage rows", () => {
     });
     vi.mocked(useSkillSourceRepos).mockReturnValue({
       data: { repos: [] },
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     vi.mocked(useRestoreSkill).mockReturnValue({
       mutateAsync: restoreMutateAsync,
-      // biome-ignore lint/suspicious/noExplicitAny: partial mutation is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial mutation is enough
     } as any);
     vi.mocked(useBulkRestoreSkills).mockReturnValue({
       mutateAsync: bulkRestoreMutateAsync,
       isPending: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial mutation is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial mutation is enough
     } as any);
     vi.mocked(usePermanentlyDeleteSkills).mockReturnValue({
       mutateAsync: permanentDeleteMutateAsync,
       isPending: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial mutation is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial mutation is enough
     } as any);
     vi.mocked(usePluginSkills).mockReturnValue({
       data: [],
       isFetching: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     vi.mocked(useExternalMcpSkills).mockReturnValue({
       data: [],
       isFetching: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     mockSkills([MINE]);
   });
@@ -301,7 +301,7 @@ describe("SkillsPage rows", () => {
           },
         ],
         isFetching: false,
-        // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+        // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
       } as any);
       render(<SkillsPage />);
 
@@ -313,7 +313,7 @@ describe("SkillsPage rows", () => {
         (permissions: Record<string, string[]>) =>
           ({
             data: !(permissions.skill ?? []).includes("create"),
-            // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+            // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
           }) as any,
       );
       render(<SkillsPage />);
@@ -331,7 +331,7 @@ describe("SkillsPage rows", () => {
           ({
             data: undefined,
             isPending: (permissions.skill ?? []).includes("create"),
-            // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+            // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
           }) as any,
       );
       render(<SkillsPage />);
@@ -372,7 +372,7 @@ describe("SkillsPage rows", () => {
     vi.mocked(usePluginSkills).mockReturnValue({
       data: [PLUGIN_SKILL],
       isFetching: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
 
     render(<SkillsPage />);
@@ -467,12 +467,12 @@ describe("SkillsPage rows", () => {
         },
       ],
       isFetching: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     vi.mocked(usePluginSkills).mockReturnValue({
       data: [PLUGIN_SKILL],
       isFetching: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
 
     render(<SkillsPage />);
@@ -517,7 +517,7 @@ describe("SkillsPage rows", () => {
     vi.mocked(usePluginSkills).mockReturnValue({
       data: [PLUGIN_SKILL],
       isFetching: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     vi.mocked(useScopedCapabilities).mockReturnValue({
       data: [
@@ -569,7 +569,7 @@ describe("SkillsPage rows", () => {
       (permissions: Record<string, string[]>) =>
         ({
           data: !permissions.plugin?.includes("read"),
-          // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+          // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
         }) as any,
     );
     vi.mocked(useScopedCapabilities).mockReturnValue({
@@ -587,7 +587,7 @@ describe("SkillsPage rows", () => {
     vi.mocked(usePluginSkills).mockReturnValue({
       data: [PLUGIN_SKILL],
       isFetching: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
 
     render(<SkillsPage />);
@@ -616,7 +616,7 @@ describe("SkillsPage rows", () => {
     vi.mocked(usePluginSkills).mockReturnValue({
       data: [PLUGIN_SKILL],
       isFetching: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
 
     render(<SkillsPage />);
@@ -640,7 +640,7 @@ describe("SkillsPage rows", () => {
     vi.mocked(usePluginSkills).mockReturnValue({
       data: [PLUGIN_SKILL],
       isFetching: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
 
     render(<SkillsPage />);
@@ -663,7 +663,7 @@ describe("SkillsPage rows", () => {
     vi.mocked(usePluginSkills).mockReturnValue({
       data: [PLUGIN_SKILL],
       isFetching: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
 
     render(<SkillsPage />);
@@ -700,7 +700,7 @@ describe("SkillsPage rows", () => {
       isFetching: false,
       isLoadingError: false,
       refetch: vi.fn(),
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
 
     render(<SkillsPage />);
@@ -873,7 +873,7 @@ describe("SkillsPage rows", () => {
     );
     vi.mocked(useHasPermissions).mockImplementation(
       (_permissions: Record<string, string[]>, scope?: string) =>
-        // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+        // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
         ({ data: scope !== "*", isPending: scope === "*" }) as any,
     );
     render(<SkillsPage />);
@@ -898,7 +898,7 @@ describe("SkillsPage rows", () => {
       isLoadingError: true,
       error: refused,
       refetch: vi.fn(),
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     render(<SkillsPage />);
 
@@ -924,7 +924,7 @@ describe("SkillsPage rows", () => {
       isLoadingError: true,
       error: new Error("Failed to fetch"),
       refetch,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     render(<SkillsPage />);
 

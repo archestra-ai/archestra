@@ -21,32 +21,30 @@ const schema = {
 };
 
 describe("Responses output format translation", () => {
-  test.for([
-    "invalid",
-    [],
-    42,
-  ])("rejects malformed text configuration %j", (text) => {
-    expect(() => responsesToOpenaiChat(request(text))).toThrowError(
-      expect.objectContaining({ statusCode: 400 }),
-    );
-  });
+  test.for(["invalid", [], 42])(
+    "rejects malformed text configuration %j",
+    (text) => {
+      expect(() => responsesToOpenaiChat(request(text))).toThrowError(
+        expect.objectContaining({ statusCode: 400 }),
+      );
+    },
+  );
 
-  test.each([
-    false,
-    null,
-    undefined,
-  ])("preserves optional strict value %s", (strict) => {
-    const definition = {
-      name: "status_result",
-      schema,
-      ...(strict === undefined ? {} : { strict }),
-    };
-    const input = request({ format: { type: "json_schema", ...definition } });
-    expect(responsesToOpenaiChat(input).chatBody.response_format).toEqual({
-      type: "json_schema",
-      json_schema: definition,
-    });
-  });
+  test.each([false, null, undefined])(
+    "preserves optional strict value %s",
+    (strict) => {
+      const definition = {
+        name: "status_result",
+        schema,
+        ...(strict === undefined ? {} : { strict }),
+      };
+      const input = request({ format: { type: "json_schema", ...definition } });
+      expect(responsesToOpenaiChat(input).chatBody.response_format).toEqual({
+        type: "json_schema",
+        json_schema: definition,
+      });
+    },
+  );
 
   test.each([
     { type: "text" },
@@ -58,22 +56,25 @@ describe("Responses output format translation", () => {
       strict: true,
       schema,
     },
-  ])("preserves $type output constraints on the Chat Completions wire", (format) => {
-    const { chatBody } = responsesToOpenaiChat(request({ format }));
-    expect(chatBody.response_format).toEqual(
-      format.type === "json_schema"
-        ? {
-            type: "json_schema",
-            json_schema: {
-              name: "status_result",
-              description: "Synthetic status",
-              strict: true,
-              schema,
-            },
-          }
-        : format,
-    );
-  });
+  ])(
+    "preserves $type output constraints on the Chat Completions wire",
+    (format) => {
+      const { chatBody } = responsesToOpenaiChat(request({ format }));
+      expect(chatBody.response_format).toEqual(
+        format.type === "json_schema"
+          ? {
+              type: "json_schema",
+              json_schema: {
+                name: "status_result",
+                description: "Synthetic status",
+                strict: true,
+                schema,
+              },
+            }
+          : format,
+      );
+    },
+  );
 
   test.for([
     null,
@@ -98,12 +99,12 @@ describe("Responses output format translation", () => {
     );
   });
 
-  test.each([
-    {},
-    { verbosity: "low" },
-  ])("keeps the default text behavior without a format (%j)", (text) => {
-    expect(responsesToOpenaiChat(request(text)).chatBody).not.toHaveProperty(
-      "response_format",
-    );
-  });
+  test.each([{}, { verbosity: "low" }])(
+    "keeps the default text behavior without a format (%j)",
+    (text) => {
+      expect(responsesToOpenaiChat(request(text)).chatBody).not.toHaveProperty(
+        "response_format",
+      );
+    },
+  );
 });

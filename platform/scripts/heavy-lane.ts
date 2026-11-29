@@ -3,7 +3,7 @@
  *
  * Side by side, tools that each fit take a small Agent Runtime pod past its
  * memory limit, and the kernel then kills every process in it: the frontend's
- * `check:commit` ran the type check, knip and biome at once (3.4 GiB, each alone at most
+ * `check:commit` ran the type check, knip and the linter at once (3.4 GiB, each alone at most
  * 2.8), the root `commit:check` every package's at once, a pod's first type
  * check next to the dev stack's build. At one or two CPUs nothing is gained by
  * running them together. So below `HEAVY_LANE_BELOW_BYTES` every heavy command

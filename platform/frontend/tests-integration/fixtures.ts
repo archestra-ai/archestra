@@ -6,10 +6,10 @@ import { LlmProviderApiKeysPage } from "./pages/llm-provider-api-keys-page";
 import { McpRegistryPage } from "./pages/mcp-registry-page";
 import { SkillsNewPage } from "./pages/skills-new-page";
 
-// Biome's useImportType rule otherwise rewrites these to `import type` because
-// the class identifiers only appear in `new X(page)` positions, which it
-// classifies as type-shaped. The runtime constructors are required at fixture
-// build time — keep value imports.
+// The consistent-type-imports lint rule otherwise rewrites these to
+// `import type` because the class identifiers only appear in `new X(page)`
+// positions, which it classifies as type-shaped. The runtime constructors are
+// required at fixture build time — keep value imports.
 void AgentsPage;
 void LlmLogsPage;
 void LlmProviderApiKeysPage;
@@ -31,7 +31,7 @@ type AutoFixtures = {
   //   3. Server-side unhandled API request — the mock backend route that
   //      answers SSR fetches had no matching handler.
   // Any of the three means MSW coverage has a gap and the test passed by luck.
-  // biome-ignore lint/suspicious/noConfusingVoidType: Playwright auto-fixture convention is `void`.
+  // oxlint-disable-next-line typescript/no-invalid-void-type -- Playwright auto-fixture convention is `void`.
   _backendLeakGuard: void;
 };
 

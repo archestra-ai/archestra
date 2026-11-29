@@ -33,16 +33,10 @@ import {
 } from "@/components/chat/mcp-elicitation-fields";
 import { collectArchestraToolInvalidations } from "@/lib/chat/archestra-tool-invalidations";
 import {
-  fetchConversation,
-  useClearChatErrors,
-  useGenerateConversationTitle,
-  useResolveChatMcpElicitation,
-} from "@/lib/chat/chat.query";
-import { useUpdateChatMessage } from "@/lib/chat/chat-message.query";
-import {
   chatMessageQueue,
   useConversationMessageQueue,
 } from "@/lib/chat/chat-message-queue";
+import { useUpdateChatMessage } from "@/lib/chat/chat-message.query";
 import {
   isRetryableError,
   parseStructuredChatError,
@@ -58,6 +52,12 @@ import {
   isPlaceholderTitle,
   resolveCanonicalMessageId,
 } from "@/lib/chat/chat-utils";
+import {
+  fetchConversation,
+  useClearChatErrors,
+  useGenerateConversationTitle,
+  useResolveChatMcpElicitation,
+} from "@/lib/chat/chat.query";
 import { reconcileContextWindowBreakdown } from "@/lib/chat/context-window-status";
 import { encryptedChatRequestHeaders } from "@/lib/chat/encrypted-chat";
 import { getQueueInterruptBlockedReason } from "@/lib/chat/queue-interrupt";
@@ -1009,7 +1009,6 @@ export default function ChatSessionHook({
   });
   // Keyed on the stall alone: re-running on identity changes of `stop` would
   // start a second recovery for the same stall.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: fires once per stall
   useEffect(() => {
     const recovery = stallRecoveryRef.current;
     if (!isTransportStalled || recovery.attempts >= MAX_STALL_RECOVERIES) {
@@ -1025,6 +1024,7 @@ export default function ChatSessionHook({
     // through the transport's own abort.
     void stop();
     transport.abortReconnect();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- fires once per stall
   }, [isTransportStalled]);
 
   // Ends a recovery whose run already finished: shows the stored conversation
@@ -1533,7 +1533,6 @@ export default function ChatSessionHook({
   // Sync to the shared sessions map and notify consumers.
   // All chat state values are listed as deps so the effect fires when any value
   // changes, even though we read them through the ref for the latest snapshot.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentional — deps trigger the sync, ref provides the snapshot
   useEffect(() => {
     sessionsRef.current.set(conversationId, sessionRef.current);
     notifySessionUpdate({ conversationId, status });

@@ -556,19 +556,22 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ["virtual-key", "openai-chat", true],
       ["virtual-key", "openai-responses", false],
       ["virtual-key", "openai-responses", true],
-    ] as const)("signed setup URL does not bypass APPA for a %s unknown client with no session id (%s, stream=%s)", async (auth, family, stream) => {
-      const token = issueFor(
-        auth === "passthrough" ? passthroughKeyId : virtualKeyId,
-      );
-      const response = await postSetup({
-        family,
-        stream,
-        auth,
-        token,
-        deferred: true,
-      });
-      expectAdmissionBlocked(response);
-    });
+    ] as const)(
+      "signed setup URL does not bypass APPA for a %s unknown client with no session id (%s, stream=%s)",
+      async (auth, family, stream) => {
+        const token = issueFor(
+          auth === "passthrough" ? passthroughKeyId : virtualKeyId,
+        );
+        const response = await postSetup({
+          family,
+          stream,
+          auth,
+          token,
+          deferred: true,
+        });
+        expectAdmissionBlocked(response);
+      },
+    );
 
     test("signed setup URL does not bypass a malformed session id or a known client that sends no session id", async () => {
       const token = issueFor(passthroughKeyId);

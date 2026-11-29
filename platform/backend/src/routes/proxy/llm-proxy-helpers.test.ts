@@ -114,22 +114,21 @@ describe("planDispatchModeToolCallRewrites", () => {
 
   // A call to a tool without parameters can stream no argument text, or only
   // whitespace: it is re-addressed with empty tool_args like any other call.
-  test.each([
-    "",
-    " ",
-    "\n",
-  ])("re-addresses a direct call with argument text %j as empty tool_args", (text) => {
-    const result = planDispatchModeToolCallRewrites({
-      toolCalls: [{ id: "call_1", name: "gh__list", arguments: text }],
-      enabledToolNames: DISPATCH_PAIR,
-    });
+  test.each(["", " ", "\n"])(
+    "re-addresses a direct call with argument text %j as empty tool_args",
+    (text) => {
+      const result = planDispatchModeToolCallRewrites({
+        toolCalls: [{ id: "call_1", name: "gh__list", arguments: text }],
+        enabledToolNames: DISPATCH_PAIR,
+      });
 
-    expect(result?.[0].name).toBe("archestra__run_tool");
-    expect(JSON.parse(result?.[0].arguments ?? "")).toEqual({
-      tool_name: "gh__list",
-      tool_args: {},
-    });
-  });
+      expect(result?.[0].name).toBe("archestra__run_tool");
+      expect(JSON.parse(result?.[0].arguments ?? "")).toEqual({
+        tool_name: "gh__list",
+        tool_args: {},
+      });
+    },
+  );
 
   test("rewrites only the direct calls in a mixed batch, keeping order", () => {
     const result = planDispatchModeToolCallRewrites({
@@ -282,28 +281,31 @@ describe("planDispatchModeToolCallRewrites", () => {
   test.each([
     [{ name: "mcp__gw__archestra__run_tool" }],
     [{ name: "archestra__run_tool", namespace: "mcp__gw" }],
-  ])("addresses the rewrite to run_tool as the client declared it (%o)", (spelling) => {
-    const result = planDispatchModeToolCallRewrites({
-      toolCalls: [{ id: "a", name: "gh__read", arguments: '{"n":1}' }],
-      enabledToolNames: DISPATCH_PAIR,
-      toolIdentity: {
-        canonicalize: (name) => name,
-        spellingOf: (canonicalName) =>
-          canonicalName === "archestra__run_tool" ? spelling : undefined,
-        attestationOf: () => undefined,
-      },
-    });
-    expect(result).toEqual([
-      {
-        id: "a",
-        ...spelling,
-        arguments: JSON.stringify({
-          tool_name: "gh__read",
-          tool_args: { n: 1 },
-        }),
-      },
-    ]);
-  });
+  ])(
+    "addresses the rewrite to run_tool as the client declared it (%o)",
+    (spelling) => {
+      const result = planDispatchModeToolCallRewrites({
+        toolCalls: [{ id: "a", name: "gh__read", arguments: '{"n":1}' }],
+        enabledToolNames: DISPATCH_PAIR,
+        toolIdentity: {
+          canonicalize: (name) => name,
+          spellingOf: (canonicalName) =>
+            canonicalName === "archestra__run_tool" ? spelling : undefined,
+          attestationOf: () => undefined,
+        },
+      });
+      expect(result).toEqual([
+        {
+          id: "a",
+          ...spelling,
+          arguments: JSON.stringify({
+            tool_name: "gh__read",
+            tool_args: { n: 1 },
+          }),
+        },
+      ]);
+    },
+  );
 
   test("returns null when the request's run_tool spelling is ambiguous", () => {
     expect(
@@ -360,35 +362,38 @@ describe("planDispatchModeToolCallRewrites", () => {
       { name: "archestra__run_tool", namespace: "mcp__gw" },
       { name: "github__list_repos", namespace: "mcp__gw" },
     ],
-  ])("hands run_tool a decorated direct call without the client's proven decoration (%s)", async (_client, runTool, call) => {
-    const identity = await attestedIdentity([
-      attested(runTool, "archestra__run_tool"),
-      attested(
+  ])(
+    "hands run_tool a decorated direct call without the client's proven decoration (%s)",
+    async (_client, runTool, call) => {
+      const identity = await attestedIdentity([
+        attested(runTool, "archestra__run_tool"),
+        attested(
+          {
+            ...runTool,
+            name: runTool.name.replace("run_tool", "search_tools"),
+          },
+          "archestra__search_tools",
+        ),
+      ]);
+
+      const result = planDispatchModeToolCallRewrites({
+        toolCalls: [{ id: "a", ...call, arguments: '{"owner":"acme"}' }],
+        enabledToolNames: DISPATCH_PAIR,
+        toolIdentity: identity,
+      });
+
+      expect(result).toEqual([
         {
+          id: "a",
           ...runTool,
-          name: runTool.name.replace("run_tool", "search_tools"),
+          arguments: JSON.stringify({
+            tool_name: "github__list_repos",
+            tool_args: { owner: "acme" },
+          }),
         },
-        "archestra__search_tools",
-      ),
-    ]);
-
-    const result = planDispatchModeToolCallRewrites({
-      toolCalls: [{ id: "a", ...call, arguments: '{"owner":"acme"}' }],
-      enabledToolNames: DISPATCH_PAIR,
-      toolIdentity: identity,
-    });
-
-    expect(result).toEqual([
-      {
-        id: "a",
-        ...runTool,
-        arguments: JSON.stringify({
-          tool_name: "github__list_repos",
-          tool_args: { owner: "acme" },
-        }),
-      },
-    ]);
-  });
+      ]);
+    },
+  );
 
   test("strips only the decoration the attested run_tool carries", async () => {
     const identity = await attestedIdentity([

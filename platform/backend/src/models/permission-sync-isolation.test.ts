@@ -179,7 +179,7 @@ describe("permission-sync runtime isolation", () => {
         payload: { connectorId: "c1" },
       });
 
-      // biome-ignore lint/suspicious/noExplicitAny: exercise the private poll.
+      // oxlint-disable-next-line typescript/no-explicit-any -- exercise the private poll.
       await (service as any).doPoll();
 
       // The permission lane ran its task even though the content lane is

@@ -312,65 +312,60 @@ class ConnectedClientModel {
       ORDER BY page.occurred_at DESC, page.id DESC
     `);
 
-    const events = rows.map(
-      (row): ConnectionEvent => ({
-        id: row.id,
-        action: row.action,
-        occurredAt: toUtcDate(row.occurred_at),
-        userId: row.user_id,
-        userName: row.user_name,
-        userEmail: row.user_email,
-        ...(row.oauth_client_id
+    const events = rows.map((row): ConnectionEvent => ({
+      id: row.id,
+      action: row.action,
+      occurredAt: toUtcDate(row.occurred_at),
+      userId: row.user_id,
+      userName: row.user_name,
+      userEmail: row.user_email,
+      ...(row.oauth_client_id
+        ? {
+            via: "oauthSignIn" as const,
+            ...renameIdentity(
+              oauthAgentIdentity({
+                user_id: row.user_id,
+                oauth_client_id: row.oauth_client_id,
+                name: row.oauth_client_name,
+                redirect_uris: row.redirect_uris,
+              }),
+            ),
+          }
+        : row.signed_in_client_id
           ? {
               via: "oauthSignIn" as const,
-              ...renameIdentity(
-                oauthAgentIdentity({
-                  user_id: row.user_id,
-                  oauth_client_id: row.oauth_client_id,
-                  name: row.oauth_client_name,
-                  redirect_uris: row.redirect_uris,
-                }),
-              ),
+              ...signedInAgent(row.signed_in_client_id, row.oauth_client_name),
             }
-          : row.signed_in_client_id
-            ? {
-                via: "oauthSignIn" as const,
-                ...signedInAgent(
-                  row.signed_in_client_id,
-                  row.oauth_client_name,
-                ),
-              }
-            : {
-                via: "setup" as const,
-                clientId: row.client_id,
-                agentName: row.client_id
-                  ? INSTALLER_CLIENT_LABELS[row.client_id]
-                  : "Unknown agent",
-              }),
-        platform: row.platform,
-        deviceName: row.device_name,
-        mcpGateway:
-          row.mcp_gateway_id && row.mcp_gateway_name
-            ? { id: row.mcp_gateway_id, name: row.mcp_gateway_name }
-            : null,
-        llmProxy: row.llm_proxy_id
+          : {
+              via: "setup" as const,
+              clientId: row.client_id,
+              agentName: row.client_id
+                ? INSTALLER_CLIENT_LABELS[row.client_id]
+                : "Unknown agent",
+            }),
+      platform: row.platform,
+      deviceName: row.device_name,
+      mcpGateway:
+        row.mcp_gateway_id && row.mcp_gateway_name
+          ? { id: row.mcp_gateway_id, name: row.mcp_gateway_name }
+          : null,
+      llmProxy: row.llm_proxy_id
+        ? {
+            id: row.llm_proxy_id,
+            name: row.llm_proxy_name ?? "Deleted proxy",
+          }
+        : null,
+      includeSkills: row.include_skills,
+      skillCount: row.skill_count ?? 0,
+      // Only an admin acting on someone else's client is worth naming.
+      disconnectedBy:
+        row.actor_user_id && row.actor_user_id !== row.user_id
           ? {
-              id: row.llm_proxy_id,
-              name: row.llm_proxy_name ?? "Deleted proxy",
+              id: row.actor_user_id,
+              name: row.actor_name ?? row.actor_email ?? "Deleted user",
             }
           : null,
-        includeSkills: row.include_skills,
-        skillCount: row.skill_count ?? 0,
-        // Only an admin acting on someone else's client is worth naming.
-        disconnectedBy:
-          row.actor_user_id && row.actor_user_id !== row.user_id
-            ? {
-                id: row.actor_user_id,
-                name: row.actor_name ?? row.actor_email ?? "Deleted user",
-              }
-            : null,
-      }),
-    );
+    }));
     return createCursorPaginatedResult(events, pagination, (event) => ({
       value: event.occurredAt.toISOString(),
       id: event.id,

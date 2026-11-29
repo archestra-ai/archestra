@@ -51,21 +51,19 @@ export function usePolicyWorkspace() {
   const validationFiles = useMemo<PolicyFile[]>(() => {
     if (!suite || scoped) return [];
     const states = validationFileStates(suite.files, suite.history.data ?? []);
-    return suite.files.map(
-      (file): PolicyFile => ({
-        key: validationEntry(file.path),
-        entry: validationEntry(file.path),
-        path: file.path,
-        name: baseName(file.path),
-        kind: "validation",
-        label: file.path,
-        validation: {
-          status: states.get(file.path)?.status ?? "not_run",
-          title: validationName(file),
-        },
-        disabled: false,
-      }),
-    );
+    return suite.files.map((file): PolicyFile => ({
+      key: validationEntry(file.path),
+      entry: validationEntry(file.path),
+      path: file.path,
+      name: baseName(file.path),
+      kind: "validation",
+      label: file.path,
+      validation: {
+        status: states.get(file.path)?.status ?? "not_run",
+        title: validationName(file),
+      },
+      disabled: false,
+    }));
   }, [suite, scoped]);
 
   const activeEntry = searchParams.get("entry");
@@ -89,20 +87,18 @@ export function usePolicyWorkspace() {
 
   const files = useMemo<PolicyFile[]>(() => {
     if (scoped)
-      return serverRules.files.map(
-        (file): PolicyFile => ({
-          key: file.path,
-          entry: file.path,
-          path: file.path,
-          name: baseName(file.path),
-          kind: "repository",
-          label: file.path,
-          mcpServerRules: true,
-          servers: file.servers,
-          canEdit: file.canEdit,
-          disabled: false,
-        }),
-      );
+      return serverRules.files.map((file): PolicyFile => ({
+        key: file.path,
+        entry: file.path,
+        path: file.path,
+        name: baseName(file.path),
+        kind: "repository",
+        label: file.path,
+        mcpServerRules: true,
+        servers: file.servers,
+        canEdit: file.canEdit,
+        disabled: false,
+      }));
     const data = declarations.data;
     const root: PolicyFile = {
       key: "root",
@@ -133,20 +129,18 @@ export function usePolicyWorkspace() {
         };
       }),
       // The repository's files the root folds in, in include order.
-      ...data.repositoryFiles.map(
-        (file): PolicyFile => ({
-          key: file.path,
-          entry: file.path,
-          path: file.path,
-          name: baseName(file.path),
-          kind: "repository",
-          label: file.path,
-          mcpServerRules: Boolean(
-            serversFolder && file.path.startsWith(serversFolder),
-          ),
-          disabled: false,
-        }),
-      ),
+      ...data.repositoryFiles.map((file): PolicyFile => ({
+        key: file.path,
+        entry: file.path,
+        path: file.path,
+        name: baseName(file.path),
+        kind: "repository",
+        label: file.path,
+        mcpServerRules: Boolean(
+          serversFolder && file.path.startsWith(serversFolder),
+        ),
+        disabled: false,
+      })),
       ...validationFiles,
     ];
   }, [

@@ -597,7 +597,6 @@ function useScrollEdges(
         : { atStart, atEnd },
     );
   }, [ref]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure when the card count changes
   useEffect(() => {
     const el = ref.current;
     if (!el) return;

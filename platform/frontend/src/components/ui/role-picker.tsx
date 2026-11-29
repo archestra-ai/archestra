@@ -113,7 +113,6 @@ export function RolePicker(props: RolePickerProps) {
 
   // Only on open and on drill changes; following every focus change would
   // fight the person's own scrolling.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   useEffect(() => {
     if (!open) return;
     const frame = requestAnimationFrame(() => {
@@ -132,6 +131,7 @@ export function RolePicker(props: RolePickerProps) {
       }
     });
     return () => cancelAnimationFrame(frame);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- see above
   }, [open, drilled, compact]);
 
   useEffect(

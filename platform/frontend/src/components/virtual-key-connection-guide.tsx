@@ -1271,18 +1271,18 @@ function HighlightedCurl({ code }: { code: string }) {
     const [, indent, command, rest] =
       line.match(/^(\s*)(curl|-H|-d)?(.*)$/) ?? [];
     return (
-      // biome-ignore lint/suspicious/noArrayIndexKey: lines are positional and never reorder
+      // oxlint-disable-next-line react/no-array-index-key -- lines are positional and never reorder
       <span key={lineIndex}>
         <span>{indent}</span>
         {command && <span className="text-primary">{command}</span>}
         {rest.split(/("[^"]*"|'[^']*')/).map((part, partIndex) =>
           /^["']/.test(part) ? (
-            // biome-ignore lint/suspicious/noArrayIndexKey: parts are positional and never reorder
+            // oxlint-disable-next-line react/no-array-index-key -- parts are positional and never reorder
             <span key={partIndex} className="text-terminal-success">
               {part}
             </span>
           ) : (
-            // biome-ignore lint/suspicious/noArrayIndexKey: parts are positional and never reorder
+            // oxlint-disable-next-line react/no-array-index-key -- parts are positional and never reorder
             <span key={partIndex}>{part}</span>
           ),
         )}

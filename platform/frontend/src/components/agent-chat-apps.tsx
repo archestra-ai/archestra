@@ -43,12 +43,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useSession } from "@/lib/auth/auth.query";
+import { useSlackAgentBots } from "@/lib/chatops/chatops-config.query";
 import {
   useAllChatOpsBindings,
   useApplyChatOpsBindingPlan,
   useChatOpsStatus,
 } from "@/lib/chatops/chatops.query";
-import { useSlackAgentBots } from "@/lib/chatops/chatops-config.query";
 import { useAgentEmailAddress } from "@/lib/chatops/incoming-email.query";
 import { useConfig } from "@/lib/config/config.query";
 import { useMessagingChannelCatalog } from "@/lib/integration-overrides";
@@ -1111,9 +1111,8 @@ function AddChannelPicker({
                   </UnstyledButton>
                 </>
               ) : blocked.length >
-                0 ? /* Something did match, so "no channels match" would be a lie —
-                   and the group below already names them and says why. */
-              null : normalized ? (
+                0 /* Something did match, so "no channels match" would be a lie —
+                   and the group below already names them and says why. */ ? null : normalized ? (
                 "No channels match."
               ) : (
                 "Every channel here is already assigned to this agent."

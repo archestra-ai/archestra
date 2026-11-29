@@ -139,9 +139,8 @@ describe("GET /api/connection-setups/script/:token", () => {
       (request as typeof request & { user: User }).user = user;
     });
 
-    const { default: connectionSetupRoutes } = await import(
-      "./connection-setup.routes"
-    );
+    const { default: connectionSetupRoutes } =
+      await import("./connection-setup.routes");
     await app.register(connectionSetupRoutes);
   });
 
@@ -782,59 +781,56 @@ describe("GET /api/connection-setups/script/:token", () => {
     expect((await fetchScript(rawToken)).statusCode).toBe(410);
   });
 
-  test.for([
-    "one",
-    "all",
-    "none",
-  ] as const)("Pi delivers exactly the selected shared skills: %s", async (selection, {
-    makeAgent,
-  }) => {
-    const gateway = await makeAgent({
-      organizationId,
-      agentType: "mcp_gateway",
-    });
-    const first = await seedSkill({ organizationId, name: "native-checks" });
-    const second = await seedSkill({ organizationId, name: "native-format" });
-    const ids =
-      selection === "all"
-        ? [first.id, second.id]
-        : selection === "one"
-          ? [first.id]
-          : [];
-    const { rawToken } = await createSetup({
-      clientId: "pi",
-      baseUrl: "http://localhost:9000/v1",
-      mcpGatewayId: gateway.id,
-      provider: "openai",
-      proxyAuth: "provider-key",
-      attributePassthrough: true,
-      model: "openai:gpt-6.1-sol",
-      ...(ids.length ? { skills: { skillIds: ids, ttlDays: 30 } } : {}),
-    });
-    const response = await fetchScript(rawToken);
-    expect(response.statusCode, response.body).toBe(200);
-    const links = await SkillShareLinkModel.listByOrganization({
-      organizationId,
-    });
-    expect(links).toHaveLength(ids.length ? 1 : 0);
-    if (ids.length) {
-      expect(links[0].skills.map((item) => item.id).sort()).toEqual(
-        [...ids].sort(),
-      );
-      expect(response.body).toContain("archestra_skl_");
-    } else {
-      expect(response.body).not.toMatch(/archestra_skl_[A-Za-z0-9_-]{32}/);
-    }
-    // Pi uses a share link, so it must not create a shared-marketplace repo
-    // row with a name the client never registers.
-    expect(
-      await SkillMarketplaceRepoModel.findForViewer({
+  test.for(["one", "all", "none"] as const)(
+    "Pi delivers exactly the selected shared skills: %s",
+    async (selection, { makeAgent }) => {
+      const gateway = await makeAgent({
         organizationId,
-        userId: user.id,
-      }),
-    ).toBeNull();
-    expect((await fetchScript(rawToken)).statusCode).toBe(410);
-  });
+        agentType: "mcp_gateway",
+      });
+      const first = await seedSkill({ organizationId, name: "native-checks" });
+      const second = await seedSkill({ organizationId, name: "native-format" });
+      const ids =
+        selection === "all"
+          ? [first.id, second.id]
+          : selection === "one"
+            ? [first.id]
+            : [];
+      const { rawToken } = await createSetup({
+        clientId: "pi",
+        baseUrl: "http://localhost:9000/v1",
+        mcpGatewayId: gateway.id,
+        provider: "openai",
+        proxyAuth: "provider-key",
+        attributePassthrough: true,
+        model: "openai:gpt-6.1-sol",
+        ...(ids.length ? { skills: { skillIds: ids, ttlDays: 30 } } : {}),
+      });
+      const response = await fetchScript(rawToken);
+      expect(response.statusCode, response.body).toBe(200);
+      const links = await SkillShareLinkModel.listByOrganization({
+        organizationId,
+      });
+      expect(links).toHaveLength(ids.length ? 1 : 0);
+      if (ids.length) {
+        expect(links[0].skills.map((item) => item.id).sort()).toEqual(
+          [...ids].sort(),
+        );
+        expect(response.body).toContain("archestra_skl_");
+      } else {
+        expect(response.body).not.toMatch(/archestra_skl_[A-Za-z0-9_-]{32}/);
+      }
+      // Pi uses a share link, so it must not create a shared-marketplace repo
+      // row with a name the client never registers.
+      expect(
+        await SkillMarketplaceRepoModel.findForViewer({
+          organizationId,
+          userId: user.id,
+        }),
+      ).toBeNull();
+      expect((await fetchScript(rawToken)).statusCode).toBe(410);
+    },
+  );
 
   for (const [platform, withSkills] of [
     ["linux", false],
@@ -1497,87 +1493,87 @@ describe("GET /api/connection-setups/script/:token", () => {
     expect(allowed.body).toContain("codex mcp add 'gate'");
   });
 
-  test.each([
-    "claude-code",
-    "grok-build",
-  ] as const)("%s excludes unsupported plugins or re-validates the use grant before rendering executable hooks", async (clientId) => {
-    const plugin = await PluginModel.create({
-      organizationId,
-      userId: user.id,
-      input: {
-        displayName: "Revalidated plugin",
-        description: "Permission revalidation test",
-        clientType: "claude-code",
-        files: [
-          {
-            path: "hooks/hooks.json",
-            content: "{}\n",
-            encoding: "utf8",
-            mode: "100644",
-          },
-        ],
-      },
-    });
-    if (!plugin) throw new Error("failed to seed plugin");
-    const { rawToken } = await ConnectionSetupModel.create({
-      organizationId,
-      userId: user.id,
-      clientId,
-      platform: "macos",
-      baseUrl: "http://localhost:9000/v1",
-      mcpGatewayId: null,
-      llmProxyId: null,
-      provider: null,
-      proxyAuth: "provider-key",
-      model: null,
-      virtualApiKeyId: null,
-      includeSkills: false,
-      skillLinkTtlDays: null,
-      pluginIds: [plugin.id],
-      expiresAt: new Date(Date.now() + 60_000),
-    });
+  test.each(["claude-code", "grok-build"] as const)(
+    "%s excludes unsupported plugins or re-validates the use grant before rendering executable hooks",
+    async (clientId) => {
+      const plugin = await PluginModel.create({
+        organizationId,
+        userId: user.id,
+        input: {
+          displayName: "Revalidated plugin",
+          description: "Permission revalidation test",
+          clientType: "claude-code",
+          files: [
+            {
+              path: "hooks/hooks.json",
+              content: "{}\n",
+              encoding: "utf8",
+              mode: "100644",
+            },
+          ],
+        },
+      });
+      if (!plugin) throw new Error("failed to seed plugin");
+      const { rawToken } = await ConnectionSetupModel.create({
+        organizationId,
+        userId: user.id,
+        clientId,
+        platform: "macos",
+        baseUrl: "http://localhost:9000/v1",
+        mcpGatewayId: null,
+        llmProxyId: null,
+        provider: null,
+        proxyAuth: "provider-key",
+        model: null,
+        virtualApiKeyId: null,
+        includeSkills: false,
+        skillLinkTtlDays: null,
+        pluginIds: [plugin.id],
+        expiresAt: new Date(Date.now() + 60_000),
+      });
 
-    mockUserHasPermission.mockResolvedValue(true);
-    if (clientId === "grok-build") {
-      const response = await fetchScript(rawToken);
-      expect(response.statusCode, response.body).toBe(200);
-      expect(response.body).not.toContain(plugin.pluginSlug);
-      return;
-    }
-    // The creator still reads the plugin but may no longer use it.
-    const policyKey = {
-      organizationId,
-      resource: "plugin" as const,
-      scope: plugin.id,
-    };
-    const policy = await ResourcePermissionPolicyModel.find(policyKey);
-    if (!policy) throw new Error("Missing plugin policy");
-    const readOnly = await ResourcePermissionPolicyModel.replace({
-      ...policyKey,
-      revision: policy.revision,
-      grants: [{ subject: { type: "user", id: user.id }, actions: ["read"] }],
-    });
-    expect((await fetchScript(rawToken)).statusCode).toBe(410);
+      mockUserHasPermission.mockResolvedValue(true);
+      if (clientId === "grok-build") {
+        const response = await fetchScript(rawToken);
+        expect(response.statusCode, response.body).toBe(200);
+        expect(response.body).not.toContain(plugin.pluginSlug);
+        return;
+      }
+      // The creator still reads the plugin but may no longer use it.
+      const policyKey = {
+        organizationId,
+        resource: "plugin" as const,
+        scope: plugin.id,
+      };
+      const policy = await ResourcePermissionPolicyModel.find(policyKey);
+      if (!policy) throw new Error("Missing plugin policy");
+      const readOnly = await ResourcePermissionPolicyModel.replace({
+        ...policyKey,
+        revision: policy.revision,
+        grants: [{ subject: { type: "user", id: user.id }, actions: ["read"] }],
+      });
+      expect((await fetchScript(rawToken)).statusCode).toBe(410);
 
-    if (!readOnly) throw new Error("Policy did not change");
-    await ResourcePermissionPolicyModel.replace({
-      ...policyKey,
-      revision: readOnly.revision,
-      grants: policy.grants,
-    });
-    const { OrganizationModel } = await import("@/models");
-    await OrganizationModel.patch(organizationId, {
-      connectionPluginsEnabled: false,
-    });
-    expect((await fetchScript(rawToken)).statusCode).toBe(410);
+      if (!readOnly) throw new Error("Policy did not change");
+      await ResourcePermissionPolicyModel.replace({
+        ...policyKey,
+        revision: readOnly.revision,
+        grants: policy.grants,
+      });
+      const { OrganizationModel } = await import("@/models");
+      await OrganizationModel.patch(organizationId, {
+        connectionPluginsEnabled: false,
+      });
+      expect((await fetchScript(rawToken)).statusCode).toBe(410);
 
-    await OrganizationModel.patch(organizationId, {
-      connectionPluginsEnabled: true,
-    });
-    const allowed = await fetchScript(rawToken);
-    expect(allowed.statusCode).toBe(200);
-    expect(allowed.body).toContain(plugin.pluginSlug);
-  });
+      await OrganizationModel.patch(organizationId, {
+        connectionPluginsEnabled: true,
+      });
+      const allowed = await fetchScript(rawToken);
+      expect(allowed.statusCode).toBe(200);
+      expect(allowed.body).toContain(plugin.pluginSlug);
+    },
+  );
 
   test("410s when the creator's org membership is gone", async ({
     makeAgent,

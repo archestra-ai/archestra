@@ -11,8 +11,9 @@ const config: KnipConfig = {
     "tsrs",
   ],
   ignoreBinaries: [
-    // biome and tsx are in the workspace root package.json
-    "biome",
+    // oxlint, oxfmt and tsx are in the workspace root package.json
+    "oxlint",
+    "oxfmt",
     "tsx",
   ],
   rules: {

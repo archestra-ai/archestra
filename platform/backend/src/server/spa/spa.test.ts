@@ -249,20 +249,23 @@ describe("URLs that are not pages", () => {
   test.each([
     { "sec-fetch-dest": "document" },
     { accept: "text/html,application/xhtml+xml" },
-  ])("a browser opening an unknown URL gets the app, as not found (%j)", async (headers) => {
-    await start();
+  ])(
+    "a browser opening an unknown URL gets the app, as not found (%j)",
+    async (headers) => {
+      await start();
 
-    const response = await app.inject({
-      method: "GET",
-      url: "/no-such-page?x=1",
-      headers,
-    });
+      const response = await app.inject({
+        method: "GET",
+        url: "/no-such-page?x=1",
+        headers,
+      });
 
-    expect(response.statusCode).toBe(404);
-    expect(response.headers["cache-control"]).toBe("private, no-store");
-    expect(response.body).toContain("/assets/app-abc12345.js");
-    expect(bootOf(response.body)).toMatchObject({ shell: null });
-  });
+      expect(response.statusCode).toBe(404);
+      expect(response.headers["cache-control"]).toBe("private, no-store");
+      expect(response.body).toContain("/assets/app-abc12345.js");
+      expect(bootOf(response.body)).toMatchObject({ shell: null });
+    },
+  );
 
   test.each([
     ["/assets/app-gone1234.js", { "sec-fetch-dest": "script", accept: "*/*" }],
@@ -302,14 +305,17 @@ describe("URLs that are not pages", () => {
     "/api%2Fno-such-route",
     "/%61pi/no-such-route",
     "/api/%E0%A4%A",
-  ])("an unknown URL in a backend namespace (%s) never gets a page", async (url) => {
-    await start();
+  ])(
+    "an unknown URL in a backend namespace (%s) never gets a page",
+    async (url) => {
+      await start();
 
-    const response = await app.inject({ method: "GET", url });
+      const response = await app.inject({ method: "GET", url });
 
-    expect(response.statusCode).toBeGreaterThanOrEqual(400);
-    expect(response.headers["content-type"]).toContain("application/json");
-  });
+      expect(response.statusCode).toBeGreaterThanOrEqual(400);
+      expect(response.headers["content-type"]).toContain("application/json");
+    },
+  );
 
   test("a write to an unknown URL is refused as an API call", async () => {
     await start();

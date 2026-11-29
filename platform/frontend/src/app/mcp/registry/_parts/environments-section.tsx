@@ -123,7 +123,10 @@ type EnvironmentTableRow =
 
 export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
   const { data: environmentList, isFetching: isLoading } = useEnvironments();
-  const environments = environmentList?.environments ?? [];
+  const environments = useMemo(
+    () => environmentList?.environments ?? [],
+    [environmentList?.environments],
+  );
   const defaultAssignedCatalogCount =
     environmentList?.defaultAssignedCatalogCount ?? 0;
   const { data: capabilities } = useK8sCapabilities(canEdit);

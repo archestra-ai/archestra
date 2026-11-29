@@ -257,11 +257,11 @@ export default function ModelsPage() {
 
   const hasActiveFilters = Boolean(
     search ||
-      apiKeyFilter !== "all" ||
-      modelTypeFilter !== "all" ||
-      (canFilterFreeModels && freeOnly) ||
-      labelsFilter ||
-      hasActiveScopeFilters,
+    apiKeyFilter !== "all" ||
+    modelTypeFilter !== "all" ||
+    (canFilterFreeModels && freeOnly) ||
+    labelsFilter ||
+    hasActiveScopeFilters,
   );
   const clearFilters = useCallback(() => {
     setFilters({

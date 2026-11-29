@@ -973,9 +973,9 @@ async function handleObservedLLMProxy<
     !authOverride &&
     Boolean(
       passthroughVirtualKeyId &&
-        passthroughUserId &&
-        rawApiKey &&
-        rawApiKey === passthroughVirtualKeyToken,
+      passthroughUserId &&
+      rawApiKey &&
+      rawApiKey === passthroughVirtualKeyToken,
     );
   if (
     rawApiKeyMatchesPassthrough &&
@@ -3057,12 +3057,11 @@ function assertVerificationResponse(value: unknown): void {
       "Codex connection verification does not permit model tool calls.",
     );
   }
+  const responseOutput = asRecord(record.response)?.output;
   const items = [
     ...(record.item !== undefined ? [record.item] : []),
     ...(Array.isArray(record.output) ? record.output : []),
-    ...(Array.isArray(asRecord(record.response)?.output)
-      ? (asRecord(record.response)?.output as unknown[])
-      : []),
+    ...(Array.isArray(responseOutput) ? (responseOutput as unknown[]) : []),
   ];
   if (
     items.some(

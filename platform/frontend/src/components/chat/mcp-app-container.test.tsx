@@ -431,10 +431,9 @@ describe("McpAppContainer (via McpAppSection)", () => {
   it("shows close button after switching to fullscreen mode", async () => {
     const user = userEvent.setup();
 
-    const { AppBridge } = await import(
-      "@modelcontextprotocol/ext-apps/app-bridge"
-    );
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    const { AppBridge } =
+      await import("@modelcontextprotocol/ext-apps/app-bridge");
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     (AppBridge as ReturnType<typeof vi.fn>).mockImplementation(function (
       this: Record<string, unknown>,
@@ -506,10 +505,9 @@ describe("McpAppContainer (via McpAppSection)", () => {
     // out (Escape is swallowed by iframe focus) short of reloading the page.
     const user = userEvent.setup();
 
-    const { AppBridge } = await import(
-      "@modelcontextprotocol/ext-apps/app-bridge"
-    );
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    const { AppBridge } =
+      await import("@modelcontextprotocol/ext-apps/app-bridge");
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     (AppBridge as ReturnType<typeof vi.fn>).mockImplementation(function (
       this: Record<string, unknown>,
@@ -594,10 +592,9 @@ describe("McpAppContainer inline height (via McpAppSection)", () => {
       configurable: true,
     });
 
-    const { AppBridge } = await import(
-      "@modelcontextprotocol/ext-apps/app-bridge"
-    );
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    const { AppBridge } =
+      await import("@modelcontextprotocol/ext-apps/app-bridge");
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     (AppBridge as ReturnType<typeof vi.fn>).mockImplementation(function (
       this: Record<string, unknown>,
@@ -662,7 +659,7 @@ describe("McpAppContainer inline height (via McpAppSection)", () => {
     return Number.parseFloat(iframe.style.height);
   }
 
-  // biome-ignore lint/suspicious/noExplicitAny: reading mock call args
+  // oxlint-disable-next-line typescript/no-explicit-any -- reading mock call args
   function lastGuestContainerDimensions(bridge: any): unknown {
     const calls = bridge.setHostContext.mock.calls;
     return calls[calls.length - 1]?.[0]?.containerDimensions;
@@ -734,9 +731,8 @@ describe("McpAppContainer sandbox timeout recovery", () => {
   });
 
   async function renderTimedApp(connect: () => Promise<void>) {
-    const { AppBridge } = await import(
-      "@modelcontextprotocol/ext-apps/app-bridge"
-    );
+    const { AppBridge } =
+      await import("@modelcontextprotocol/ext-apps/app-bridge");
     await act(async () => {
       render(
         <McpAppSection
@@ -2017,7 +2013,7 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
     clearMcpAppGuestState();
   });
 
-  // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+  // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
   function installBridgeCollector(bridgeInstances: any[]) {
     (AppBridge as ReturnType<typeof vi.fn>).mockImplementation(function (
       this: Record<string, unknown>,
@@ -2061,7 +2057,7 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
 
   it("forwards captured guest filter/parameter state to the new sandbox on top-left Reload app click", async () => {
     const user = userEvent.setup();
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     installBridgeCollector(bridgeInstances);
 
@@ -2154,7 +2150,7 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
   });
 
   it("preserves guest filter state across remounts of the same app instance without leaking to other tool-call instances or resources", async () => {
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     installBridgeCollector(bridgeInstances);
 
@@ -3113,10 +3109,10 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
 
   it("does not send a duplicate sendSandboxResourceReady when reload resources/read returns identical HTML/CSP, and keeps outgoing iframe visible until mcp-apps:guest-ready", async () => {
     const user = userEvent.setup();
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     installBridgeCollector(bridgeInstances);
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const transportInstances: any[] = [];
     (PostMessageTransport as ReturnType<typeof vi.fn>).mockImplementation(
       function (this: Record<string, unknown>) {
@@ -3259,7 +3255,7 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
     const user = userEvent.setup({
       advanceTimers: vi.advanceTimersByTime.bind(vi),
     });
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     installBridgeCollector(bridgeInstances);
 
@@ -3400,7 +3396,7 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
 
   it("exposes the Reload app button on the inline surface and shows progress until guest-ready", async () => {
     const user = userEvent.setup();
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     installBridgeCollector(bridgeInstances);
 
@@ -3449,7 +3445,7 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
 
   it("buffers intermediate height reductions on the hidden incoming iframe during inline reload and applies the final settled height on mcp-apps:guest-ready", async () => {
     const user = userEvent.setup();
-    // biome-ignore lint/suspicious/noExplicitAny: accessing mock internals
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing mock internals
     const bridgeInstances: any[] = [];
     installBridgeCollector(bridgeInstances);
 

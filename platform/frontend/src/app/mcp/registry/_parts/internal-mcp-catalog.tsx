@@ -57,7 +57,6 @@ import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { TablePagination } from "@/components/ui/table-pagination";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
-import { useInitiateOAuth } from "@/lib/auth/oauth.query";
 import {
   setOAuthCatalogId,
   setOAuthMcpServerId,
@@ -66,6 +65,7 @@ import {
   setOAuthState,
   setOAuthTeamId,
 } from "@/lib/auth/oauth-session";
+import { useInitiateOAuth } from "@/lib/auth/oauth.query";
 import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useEnvironments } from "@/lib/environment.query";
 import { useBulkCardSelection } from "@/lib/hooks/use-bulk-card-selection";
@@ -88,6 +88,12 @@ import {
   useMcpServersForCatalogs,
 } from "@/lib/mcp/mcp-registry.query";
 import {
+  attentionCatalogIds,
+  attentionRankTiers,
+  type McpServerAttentionFacet,
+  type McpServerIssue,
+} from "@/lib/mcp/mcp-server-issues";
+import {
   type McpDeploymentFeedState,
   useBulkUninstallMcpServers,
   useMcpDeploymentStatuses,
@@ -95,12 +101,6 @@ import {
   useReauthenticateMcpServer,
   useReinstallMcpServer,
 } from "@/lib/mcp/mcp-server.query";
-import {
-  attentionCatalogIds,
-  attentionRankTiers,
-  type McpServerAttentionFacet,
-  type McpServerIssue,
-} from "@/lib/mcp/mcp-server-issues";
 import { buildRemoteInstallCredentialPayload } from "@/lib/mcp/remote-install-payload";
 import { useCanReauthenticateInputsReady } from "@/lib/mcp/use-can-reauthenticate";
 import { useMcpServerIssues } from "@/lib/mcp/use-mcp-server-issues";
@@ -377,9 +377,9 @@ export function InternalMCPCatalog() {
   // Optional &scope=personal|team|org (and &team={teamId} for team scope)
   // pre-target the connection — used by the item detail page's add-connection
   // actions. Owned by the shared install hook.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only trigger on searchParams changes, installFromSearchParams is a stable callback
   useEffect(() => {
     install.installFromSearchParams();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only trigger on searchParams changes, installFromSearchParams is a stable callback
   }, [searchParams]);
 
   // Deep-link: handle ?reauth={catalogId} with optional ?server={serverId}.
@@ -390,7 +390,6 @@ export function InternalMCPCatalog() {
   // (Next integrates history updates with the router), so the hook sees the
   // param; deleting the reauth param first makes the re-fired effect
   // early-return instead of looping.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: run only on searchParams and issue-index changes; router/pathname are stable, and handleDeepLinkReauth is recreated each render but only called inline here, so it is not a dependency
   useEffect(() => {
     const reauthCatalogIdParam = searchParams.get(
       MCP_CATALOG_REAUTH_QUERY_PARAM,
@@ -426,6 +425,7 @@ export function InternalMCPCatalog() {
         issueIndex?.servers.find((server) => server.id === serverIdParam),
       );
     }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- run only on searchParams and issue-index changes; router/pathname are stable, and handleDeepLinkReauth is recreated each render but only called inline here, so it is not a dependency
   }, [searchParams, issueIndex, isIssueIndexError]);
 
   // Called to re-authenticate a highlighted credential in-place (preserves tool assignments)
@@ -950,7 +950,10 @@ export function InternalMCPCatalog() {
     serverAttentionTiers,
     liveAttentionTiers,
   ]);
-  const pageItems = registryPage?.data ?? [];
+  const pageItems = useMemo(
+    () => registryPage?.data ?? [],
+    [registryPage?.data],
+  );
   // While a search settles (the pause before the request, then the request
   // itself), the rows already on screen narrow by name at once, with the
   // same match the server applies; the server's page replaces them when it
@@ -1084,9 +1087,9 @@ export function InternalMCPCatalog() {
     );
     const currentUserHasPersonalInstallation = Boolean(
       currentUserId &&
-        catalogServers.some(
-          (server) => server.ownerId === currentUserId && !server.teamId,
-        ),
+      catalogServers.some(
+        (server) => server.ownerId === currentUserId && !server.teamId,
+      ),
     );
     const currentUserLocalServerInstallation = currentUserId
       ? localServers.find((server) => server.ownerId === currentUserId)
@@ -1164,8 +1167,8 @@ export function InternalMCPCatalog() {
   const hasLabelFilters = parsedLabels && Object.keys(parsedLabels).length > 0;
   const hasActiveFilters = Boolean(
     ownershipFilters.hasActiveScopeFilters ||
-      searchQueryFromUrl.trim() ||
-      hasLabelFilters,
+    searchQueryFromUrl.trim() ||
+    hasLabelFilters,
   );
   // A selected attention facet is the list's current view, not an applied
   // control within the bar. Keep it in place when clearing the narrower

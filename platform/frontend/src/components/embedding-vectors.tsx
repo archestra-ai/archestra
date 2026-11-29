@@ -33,7 +33,7 @@ export function EmbeddingVectors({ data }: { data: EmbeddingPartData }) {
         {data.vectors.map((vector, index) => (
           <figure
             // Vectors have no id; their order is the response's order.
-            // biome-ignore lint/suspicious/noArrayIndexKey: stable order
+            // oxlint-disable-next-line react/no-array-index-key -- stable order
             key={index}
             className="space-y-1"
           >
@@ -92,7 +92,7 @@ function VectorStrip({ values }: { values: number[] }) {
         className="fill-border"
       />
       {strip.columns.map(([low, high], column) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: one column per bin
+        // oxlint-disable-next-line react/no-array-index-key -- one column per bin
         <g key={column} className="fill-chart-1">
           {high > 0 ? (
             <rect

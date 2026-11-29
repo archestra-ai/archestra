@@ -44,9 +44,8 @@ describe("POST /api/microsoft-365-copilot-auth/device/start", () => {
       (request as typeof request & { user: User }).user = user;
     });
 
-    const { default: microsoft365CopilotAuthRoutes } = await import(
-      "./microsoft-365-copilot-auth.routes"
-    );
+    const { default: microsoft365CopilotAuthRoutes } =
+      await import("./microsoft-365-copilot-auth.routes");
     await app.register(microsoft365CopilotAuthRoutes);
   });
 
@@ -55,23 +54,24 @@ describe("POST /api/microsoft-365-copilot-auth/device/start", () => {
     vi.unstubAllGlobals();
   });
 
-  test.each([
-    { "microsoft-365-copilot": { hidden: true } },
-  ])("refuses to start a sign-in when %j turns Microsoft 365 Copilot off", async (modelProviderOverrides) => {
-    await OrganizationModel.patch(organizationId, { modelProviderOverrides });
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
+  test.each([{ "microsoft-365-copilot": { hidden: true } }])(
+    "refuses to start a sign-in when %j turns Microsoft 365 Copilot off",
+    async (modelProviderOverrides) => {
+      await OrganizationModel.patch(organizationId, { modelProviderOverrides });
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
 
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/microsoft-365-copilot-auth/device/start",
-    });
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/microsoft-365-copilot-auth/device/start",
+      });
 
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain("turned off");
-    // Nothing reaches the vendor for a sign-in that cannot lead to a key.
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.message).toContain("turned off");
+      // Nothing reaches the vendor for a sign-in that cannot lead to a key.
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
 
   test("requests a device code from Entra with a form-encoded body and the Graph scopes", async () => {
     const fetchMock = vi.fn().mockResolvedValue(

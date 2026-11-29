@@ -78,7 +78,6 @@ import {
 } from "@/components/ui/tooltip";
 import { useProfile } from "@/lib/agent.query";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
-import { useCancelChatMcpTask, useConversation } from "@/lib/chat/chat.query";
 import { useUpdateChatMessage } from "@/lib/chat/chat-message.query";
 import {
   getToolErrorText,
@@ -89,6 +88,7 @@ import {
   getMessageFeedback,
   PERSISTED_MESSAGE_ID_METADATA_KEY,
 } from "@/lib/chat/chat-utils";
+import { useCancelChatMcpTask, useConversation } from "@/lib/chat/chat.query";
 import { isActionAvailableForConversation } from "@/lib/chat/encrypted-chat";
 import { useChatSessionSnapshot } from "@/lib/chat/global-chat.context";
 import {
@@ -243,14 +243,14 @@ type TimelineItem =
     };
 
 // Type guards for tool parts
-// biome-ignore lint/suspicious/noExplicitAny: AI SDK message parts have dynamic structure
+// oxlint-disable-next-line typescript/no-explicit-any -- AI SDK message parts have dynamic structure
 function isToolPart(part: any): part is {
   type: string;
   state?: string;
   toolCallId?: string;
-  // biome-ignore lint/suspicious/noExplicitAny: Tool inputs are dynamic based on tool schema
+  // oxlint-disable-next-line typescript/no-explicit-any -- Tool inputs are dynamic based on tool schema
   input?: any;
-  // biome-ignore lint/suspicious/noExplicitAny: Tool outputs are dynamic based on tool execution
+  // oxlint-disable-next-line typescript/no-explicit-any -- Tool outputs are dynamic based on tool execution
   output?: any;
   errorText?: string;
 } {
@@ -360,7 +360,10 @@ export function ChatMessages({
   const session = useChatSessionSnapshot(conversationId);
   const earlyToolUiStarts = session?.earlyToolUiStarts || {};
   const contextCompaction = session?.contextCompaction;
-  const pendingMcpElicitations = session?.pendingMcpElicitations ?? [];
+  const pendingMcpElicitations = useMemo(
+    () => session?.pendingMcpElicitations ?? [],
+    [session?.pendingMcpElicitations],
+  );
   const hasPendingMcpElicitation = pendingMcpElicitations.length > 0;
   const toolCallOrderInMessages = useMemo(() => {
     const order = new Map<string, number>();
@@ -1551,7 +1554,7 @@ export function ChatMessages({
                           // in the parts array to find the matching input/output parts so
                           // a single <MessageTool> covers the full lifecycle.
                           if (part.type?.startsWith("data-tool-ui-start")) {
-                            // biome-ignore lint/suspicious/noExplicitAny: data-tool-ui-start shape is dynamic
+                            // oxlint-disable-next-line typescript/no-explicit-any -- data-tool-ui-start shape is dynamic
                             const earlyPart = part as any;
                             const tcId = earlyPart.data?.toolCallId as
                               | string
@@ -1562,7 +1565,7 @@ export function ChatMessages({
                             if (!tcId || !toolName) return null;
 
                             // Find the matching tool-* parts (may or may not exist yet)
-                            // biome-ignore lint/suspicious/noExplicitAny: part shape varies
+                            // oxlint-disable-next-line typescript/no-explicit-any -- part shape varies
                             const allParts = (message.parts ?? []) as any[];
                             const inputPart = allParts.find(
                               (p) =>
@@ -1637,7 +1640,7 @@ export function ChatMessages({
                             const toolName = part.type.replace("tool-", "");
 
                             // Look ahead for tool result (same tool call ID)
-                            // biome-ignore lint/suspicious/noExplicitAny: Tool result structure varies by tool type
+                            // oxlint-disable-next-line typescript/no-explicit-any -- Tool result structure varies by tool type
                             let toolResultPart: any = null;
                             const nextPart = message.parts?.[i + 1];
                             if (
@@ -2074,11 +2077,11 @@ const MessageTool = memo(
     const hasNestedToolCalls = Boolean(nestedToolCalls);
     const hasContent = Boolean(
       hasInput ||
-        errorText ||
-        isApprovalRequested ||
-        hasNestedToolCalls ||
-        (toolResultPart && Boolean(toolResultPart.output)) ||
-        (!toolResultPart && Boolean(part.output)),
+      errorText ||
+      isApprovalRequested ||
+      hasNestedToolCalls ||
+      (toolResultPart && Boolean(toolResultPart.output)) ||
+      (!toolResultPart && Boolean(part.output)),
     );
     const credentialSetup =
       getToolShortName(toolName) === "request_runtime_credential_setup" &&

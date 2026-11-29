@@ -949,9 +949,8 @@ describe("clone agent route", () => {
       name: "Excluding Agent",
       accessAllTools: true,
     });
-    const { agentToolExclusionsService } = await import(
-      "@/services/agent-tool-exclusions"
-    );
+    const { agentToolExclusionsService } =
+      await import("@/services/agent-tool-exclusions");
     await agentToolExclusionsService.replaceExclusions({
       agentId: sourceAgent.id,
       organizationId,
@@ -988,9 +987,8 @@ describe("clone agent route", () => {
       accessAllTools: true,
       knowledgeBaseIds: [knowledgeBase.id],
     });
-    const { agentKnowledgeSourceExclusionsService } = await import(
-      "@/services/agent-knowledge-source-exclusions"
-    );
+    const { agentKnowledgeSourceExclusionsService } =
+      await import("@/services/agent-knowledge-source-exclusions");
     await agentKnowledgeSourceExclusionsService.replaceExclusions({
       agentId: sourceAgent.id,
       organizationId,

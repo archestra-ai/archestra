@@ -18,7 +18,6 @@ import { useMswServer } from "@/test/msw";
 import { azureCapabilityConfigurationHash } from "@/utils/azure-capability-scope";
 import modelRouterProxyRoutes from "./model-router";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper, not a React hook.
 const server = useMswServer();
 
 const AZURE_BASE_URL = "https://router-test.services.ai.azure.com/openai/v1";
@@ -378,74 +377,75 @@ test.for([
     apiVersion: "2024-02-01",
     expected: { max_tokens: 512 },
   },
-])("sends Azure OpenAI deployments max_completion_tokens on $name", async ({
-  baseUrl,
-  upstreamUrl,
-  apiVersion,
-  expected,
-}, { makeOrganization, makeAgent, makeSecret, makeLlmProviderApiKey }) => {
-  // A newer GPT family that the AI SDK's reasoning-name list does not know,
-  // so clients send `max_tokens`, which Azure rejects for reasoning models.
-  const modelId = "gpt-6-luna";
-  const { agent, value } = await setUpAzureRouter({
-    modelId,
-    makeOrganization,
-    makeAgent,
-    makeSecret,
-    makeLlmProviderApiKey,
-  });
-  config.llm.azure.baseUrl = baseUrl;
-  const originalApiVersion = config.llm.azure.apiVersion;
-  config.llm.azure.apiVersion = apiVersion;
-  let upstream: Record<string, unknown> | undefined;
-  server.use(
-    http.post(upstreamUrl, async ({ request }) => {
-      upstream = (await request.json()) as Record<string, unknown>;
-      return HttpResponse.json({
-        id: "chatcmpl_azure",
-        object: "chat.completion",
-        created: 1,
-        model: modelId,
-        choices: [
-          {
-            index: 0,
-            finish_reason: "stop",
-            message: { role: "assistant", content: "Done." },
-          },
-        ],
-        usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
-      });
-    }),
-  );
-  const app = Fastify().withTypeProvider<ZodTypeProvider>();
-  app.setValidatorCompiler(validatorCompiler);
-  app.setSerializerCompiler(serializerCompiler);
-  await app.register(modelRouterProxyRoutes);
-  try {
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/model-router/${agent.id}/chat/completions`,
-      headers: {
-        authorization: `Bearer ${value}`,
-        "user-agent": "test-client",
-      },
-      payload: {
-        model: `azure:${modelId}`,
-        max_tokens: 512,
-        messages: [{ role: "user", content: "Hello" }],
-      },
+])(
+  "sends Azure OpenAI deployments max_completion_tokens on $name",
+  async (
+    { baseUrl, upstreamUrl, apiVersion, expected },
+    { makeOrganization, makeAgent, makeSecret, makeLlmProviderApiKey },
+  ) => {
+    // A newer GPT family that the AI SDK's reasoning-name list does not know,
+    // so clients send `max_tokens`, which Azure rejects for reasoning models.
+    const modelId = "gpt-6-luna";
+    const { agent, value } = await setUpAzureRouter({
+      modelId,
+      makeOrganization,
+      makeAgent,
+      makeSecret,
+      makeLlmProviderApiKey,
     });
+    config.llm.azure.baseUrl = baseUrl;
+    const originalApiVersion = config.llm.azure.apiVersion;
+    config.llm.azure.apiVersion = apiVersion;
+    let upstream: Record<string, unknown> | undefined;
+    server.use(
+      http.post(upstreamUrl, async ({ request }) => {
+        upstream = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({
+          id: "chatcmpl_azure",
+          object: "chat.completion",
+          created: 1,
+          model: modelId,
+          choices: [
+            {
+              index: 0,
+              finish_reason: "stop",
+              message: { role: "assistant", content: "Done." },
+            },
+          ],
+          usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
+        });
+      }),
+    );
+    const app = Fastify().withTypeProvider<ZodTypeProvider>();
+    app.setValidatorCompiler(validatorCompiler);
+    app.setSerializerCompiler(serializerCompiler);
+    await app.register(modelRouterProxyRoutes);
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/model-router/${agent.id}/chat/completions`,
+        headers: {
+          authorization: `Bearer ${value}`,
+          "user-agent": "test-client",
+        },
+        payload: {
+          model: `azure:${modelId}`,
+          max_tokens: 512,
+          messages: [{ role: "user", content: "Hello" }],
+        },
+      });
 
-    expect(response.statusCode, response.body).toBe(200);
-    expect(upstream).toMatchObject({ model: modelId, ...expected });
-    const replaced =
-      "max_tokens" in expected ? "max_completion_tokens" : "max_tokens";
-    expect(upstream).not.toHaveProperty(replaced);
-  } finally {
-    config.llm.azure.apiVersion = originalApiVersion;
-    await app.close();
-  }
-});
+      expect(response.statusCode, response.body).toBe(200);
+      expect(upstream).toMatchObject({ model: modelId, ...expected });
+      const replaced =
+        "max_tokens" in expected ? "max_completion_tokens" : "max_tokens";
+      expect(upstream).not.toHaveProperty(replaced);
+    } finally {
+      config.llm.azure.apiVersion = originalApiVersion;
+      await app.close();
+    }
+  },
+);
 
 // === Helpers ===
 

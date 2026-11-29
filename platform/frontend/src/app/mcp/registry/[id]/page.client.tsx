@@ -67,13 +67,13 @@ import { DESKTOP_MCP_COPY } from "@/lib/mcp/desktop-mcp";
 import { useRefreshInternalMcpCatalogImage } from "@/lib/mcp/internal-mcp-catalog.query";
 import { useMcpUsageSummary } from "@/lib/mcp/mcp-agent-usage.query";
 import { useInternalMcpCatalogItem } from "@/lib/mcp/mcp-registry.query";
+import type { McpServerIssue } from "@/lib/mcp/mcp-server-issues";
 import {
   type McpDeploymentFeedState,
   useMcpDeploymentStatuses,
   useMcpInstallationStatusCacheSync,
   useMcpServers,
 } from "@/lib/mcp/mcp-server.query";
-import type { McpServerIssue } from "@/lib/mcp/mcp-server-issues";
 import { useMcpDeploymentPermission } from "@/lib/mcp/use-mcp-deployment-permission";
 import { useMcpServerIssues } from "@/lib/mcp/use-mcp-server-issues";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";

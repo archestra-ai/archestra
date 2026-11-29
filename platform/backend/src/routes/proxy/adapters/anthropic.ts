@@ -89,9 +89,10 @@ type AnthropicToolResultContentBlock =
 // REQUEST ADAPTER
 // =============================================================================
 
-class AnthropicRequestAdapter
-  implements LLMRequestAdapter<AnthropicRequest, AnthropicMessages>
-{
+class AnthropicRequestAdapter implements LLMRequestAdapter<
+  AnthropicRequest,
+  AnthropicMessages
+> {
   private request: AnthropicRequest;
   private modifiedModel: string | null = null;
   private toolResultUpdates: Record<string, string> = {};
@@ -536,9 +537,7 @@ function convertMcpImageBlocksToAnthropic(
 // RESPONSE ADAPTER
 // =============================================================================
 
-class AnthropicResponseAdapter
-  implements LLMResponseAdapter<AnthropicResponse>
-{
+class AnthropicResponseAdapter implements LLMResponseAdapter<AnthropicResponse> {
   private response: AnthropicResponse;
 
   constructor(
@@ -673,9 +672,10 @@ class AnthropicResponseAdapter
 // STREAM ADAPTER
 // =============================================================================
 
-class AnthropicStreamAdapter
-  implements LLMStreamAdapter<AnthropicStreamChunk, AnthropicResponse>
-{
+class AnthropicStreamAdapter implements LLMStreamAdapter<
+  AnthropicStreamChunk,
+  AnthropicResponse
+> {
   readonly state: StreamAccumulatorState;
   /** Upstream content-block index → position in `state.toolCalls`. */
   private toolCallByBlockIndex = new Map<number, number>();

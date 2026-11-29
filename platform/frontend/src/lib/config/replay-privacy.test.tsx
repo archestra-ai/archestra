@@ -8,12 +8,23 @@ import {
   MouseInteractions,
   record,
 } from "posthog-js/rrweb";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import config from "./config";
 
 let stopRecording: (() => void) | undefined;
 
+// The recorder takes its MutationObserver from a frame it adds and removes,
+// to get one no page script has patched. In the test DOM an observer from a
+// removed frame reports nothing; with no frame window the recorder uses the
+// page's own.
+beforeEach(() => {
+  vi.spyOn(HTMLIFrameElement.prototype, "contentWindow", "get").mockReturnValue(
+    null,
+  );
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   stopRecording?.();
   stopRecording = undefined;
   document.body.replaceChildren();

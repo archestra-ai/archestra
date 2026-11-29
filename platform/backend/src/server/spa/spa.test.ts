@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import {
   DOCUMENT_BOOT_GLOBAL,
   type DocumentBoot,
@@ -93,6 +94,39 @@ describe("pages", () => {
 
     expect(response.headers["cache-control"]).toBe("private, no-store");
     expect(response.headers["x-content-type-options"]).toBe("nosniff");
+  });
+
+  test("the document is compressed for a browser that accepts it", async () => {
+    // A document the size of a real one: a tiny one is sent as it is.
+    const dist = writeBuild();
+    fs.writeFileSync(
+      path.join(dist, "index.html"),
+      INDEX_HTML.replace(
+        "<body>",
+        `<body><!-- ${"page data ".repeat(300)} -->`,
+      ),
+    );
+    await start(builtFrontend(dist));
+
+    const [brotli, gzip, plain] = await Promise.all(
+      ["br, gzip", "gzip", ""].map((accept) =>
+        app.inject({
+          method: "GET",
+          url: "/chat",
+          headers: accept ? { "accept-encoding": accept } : {},
+        }),
+      ),
+    );
+
+    expect(brotli.headers["content-encoding"]).toBe("br");
+    expect(gzip.headers["content-encoding"]).toBe("gzip");
+    expect(plain.headers["content-encoding"]).toBeUndefined();
+    expect(brotliDecompressSync(brotli.rawPayload).toString()).toBe(plain.body);
+    expect(gunzipSync(gzip.rawPayload).toString()).toBe(plain.body);
+    for (const response of [brotli, gzip, plain]) {
+      expect(response.headers.vary).toBe("Accept-Encoding");
+      expect(response.headers["cache-control"]).toBe("private, no-store");
+    }
   });
 
   test("a session cookie that names no session gets the document without a seed", async () => {

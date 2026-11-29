@@ -1,8 +1,7 @@
 import { getAuthSessionCookieNames } from "@archestra/shared/consts";
-import {
-  type DocumentBoot,
-  type DocumentShellSeed,
-  shareFavicon,
+import type {
+  DocumentBoot,
+  DocumentShellSeed,
 } from "@archestra/shared/document-boot";
 import {
   type DocumentSeedEntry,
@@ -145,7 +144,7 @@ async function readShellSeed(
     const [session, bootstrap] = core;
     if (!isSession(session) || !isBootstrap(bootstrap)) return null;
     await Promise.race([seedReads, deadline]);
-    return shareFavicon({
+    return {
       session: {
         user: session.user,
         session: Object.fromEntries(
@@ -157,7 +156,7 @@ async function readShellSeed(
       bootstrap,
       // A copy: a read that answers after the deadline no longer changes it.
       seeds: [...seeds],
-    });
+    };
   } catch (error) {
     logger.warn({ err: error }, "Document sent without its session seed");
     return null;

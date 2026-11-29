@@ -43,12 +43,6 @@ export interface DocumentShellSeed {
   session: { user: unknown; session: Record<string, unknown> };
   bootstrap: GetBootstrapResponses["200"];
   /**
-   * True when `bootstrap.appearance.favicon` was left out because it equals
-   * `bootstrap.organization.favicon`: the image is stored as text and can be
-   * large, so the document carries it once. See `withSharedFavicon`.
-   */
-  faviconShared?: boolean;
-  /**
    * What else the page's first screen shows (see `document-seed.ts`). A read
    * that failed, was refused or ran late is absent, and the app makes it.
    */
@@ -64,39 +58,4 @@ export interface DocumentBoot {
   hasSessionCookie: boolean;
   /** Null for a visitor who is not signed in, or when the read failed. */
   shell: DocumentShellSeed | null;
-}
-
-/**
- * The seed as the app reads it: with the appearance's favicon put back where
- * the document carried it once (`faviconShared`).
- */
-export function withSharedFavicon(seed: DocumentShellSeed): DocumentShellSeed {
-  const { organization, appearance } = seed.bootstrap;
-  if (!seed.faviconShared || !organization || !appearance) return seed;
-  return {
-    ...seed,
-    bootstrap: {
-      ...seed.bootstrap,
-      appearance: { ...appearance, favicon: organization.favicon },
-    },
-  };
-}
-
-/**
- * The seed as the document carries it: the favicon once when the appearance
- * and the organization hold the same one. Undone by `withSharedFavicon`.
- */
-export function shareFavicon(seed: DocumentShellSeed): DocumentShellSeed {
-  const { organization, appearance } = seed.bootstrap;
-  if (!appearance?.favicon || appearance.favicon !== organization?.favicon) {
-    return seed;
-  }
-  return {
-    ...seed,
-    faviconShared: true,
-    bootstrap: {
-      ...seed.bootstrap,
-      appearance: { ...appearance, favicon: null },
-    },
-  };
 }

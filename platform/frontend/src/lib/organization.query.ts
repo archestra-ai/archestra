@@ -87,6 +87,8 @@ export const organizationKeys = {
   activeMemberRole: (organizationId: string | undefined) =>
     [...organizationKeys.activeOrg(), "member-role", organizationId] as const,
   details: () => [...organizationKeys.all, "details"] as const,
+  detailsWithImages: () =>
+    [...organizationKeys.all, "details", "with-images"] as const,
   defaultModel: () => [...organizationKeys.all, "default-model"] as const,
   onboardingStatus: () =>
     [...organizationKeys.all, "onboarding-status"] as const,
@@ -371,7 +373,9 @@ export function useOrganization(
     queryFn: async ({ client }) => {
       const seed = await awaitBootstrapSeed(client);
       if (seed?.organization) return seed.organization;
-      const { data, error } = await archestraApiSdk.getOrganization();
+      const { data, error } = await archestraApiSdk.getOrganization({
+        query: { images: "omit" },
+      });
       throwOnApiError(error, { toastOnError: false });
       return data;
     },
@@ -446,6 +450,27 @@ export function useOrganizationOnboardingStatus(enabled: boolean) {
 }
 
 /**
+ * The organization with its logos and favicon, for the page that edits them.
+ * Read fresh on every mount: the other settings mutations do not keep this
+ * copy current.
+ */
+export function useOrganizationWithImages(enabled = true) {
+  return useQuery({
+    queryKey: organizationKeys.detailsWithImages(),
+    queryFn: async () => {
+      const { data, error } = await archestraApiSdk.getOrganization();
+      throwOnApiError(error, { toastOnError: false });
+      return data;
+    },
+    enabled,
+    retry: false,
+    throwOnError: false,
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+}
+
+/**
  * Update appearance settings
  */
 export function useUpdateAppearanceSettings(
@@ -470,6 +495,10 @@ export function useUpdateAppearanceSettings(
     onSuccess: (updatedOrganization, variables) => {
       if (!updatedOrganization) return;
       queryClient.setQueryData(organizationKeys.details(), updatedOrganization);
+      queryClient.setQueryData(
+        organizationKeys.detailsWithImages(),
+        updatedOrganization,
+      );
       queryClient.setQueryData(appearanceKeys.public(), {
         theme: updatedOrganization.theme,
         customFont: updatedOrganization.customFont,

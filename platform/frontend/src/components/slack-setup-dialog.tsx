@@ -28,7 +28,7 @@ import {
 import { usePublicBaseUrl } from "@/lib/config/config.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useAppName } from "@/lib/hooks/use-app-name";
-import { useOrganization } from "@/lib/organization.query";
+import { useAppearanceSettings } from "@/lib/organization.query";
 // The walkthrough videos are served from cdn.archestra.dev (archestra-ai/infra,
 // gcp/cloud-run/cdn), not from frontend/public: see setupVideoUrl.
 import { setupVideoUrl } from "@/lib/setup-videos";
@@ -242,8 +242,8 @@ export function SlackSetupDialog({
 
 function StepAppearanceAndConnect({ stepNumber }: { stepNumber: number }) {
   const configuredAppName = useAppName();
-  const { data: organization } = useOrganization();
-  const logoUrl = organization?.iconLogo ?? "/logo-slack.png";
+  const { data: appearance } = useAppearanceSettings();
+  const logoUrl = appearance?.iconLogo ?? "/logo-slack.png";
   return (
     <div
       className="grid flex-1 gap-4"

@@ -15,7 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { usePathname, useRouter } from "@/lib/navigation";
 import {
-  useOrganization,
+  useOrganizationWithImages,
   useUpdateAppearanceSettings,
 } from "@/lib/organization.query";
 import {
@@ -57,7 +57,7 @@ export function AppearanceSettings() {
   const { data: canEdit } = useHasPermissions({
     organizationSettings: ["update"],
   });
-  const organization = useOrganization(canRead === true);
+  const organization = useOrganizationWithImages(canRead === true);
   const notification = useSiteNotification({ enabled: canRead === true });
   if (canRead === false)
     return (

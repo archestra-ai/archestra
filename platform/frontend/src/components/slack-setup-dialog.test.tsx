@@ -15,7 +15,7 @@ import {
 } from "vitest";
 import { usePublicBaseUrl } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
-import { useOrganization } from "@/lib/organization.query";
+import { useAppearanceSettings } from "@/lib/organization.query";
 import { SlackSetupDialog } from "./slack-setup-dialog";
 
 vi.mock("sonner");
@@ -37,9 +37,9 @@ beforeAll(() => {
 beforeEach(() => {
   vi.mocked(useAppName).mockReturnValue("Archestra");
   vi.mocked(usePublicBaseUrl).mockReturnValue("https://app.example.com");
-  vi.mocked(useOrganization).mockReturnValue({
+  vi.mocked(useAppearanceSettings).mockReturnValue({
     data: undefined,
-  } as ReturnType<typeof useOrganization>);
+  } as ReturnType<typeof useAppearanceSettings>);
   class MockObserver {
     observe() {}
     unobserve() {}

@@ -78,6 +78,6 @@
     "knip": "^6.43.0",
     "tsrs": "catalog:",
     "typescript": "catalog:",
-    "vitest": "^4.1.11"
+    "vitest": "^5.1.1"
   }
 }

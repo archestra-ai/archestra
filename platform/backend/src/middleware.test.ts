@@ -38,7 +38,7 @@ const createTestFastify = () => {
   return fastify;
 };
 
-describe.sequential("enterpriseLicenseMiddleware", () => {
+describe("enterpriseLicenseMiddleware", () => {
   let fastify: ReturnType<typeof createTestFastify>;
   const originalValue = config.enterpriseFeatures.core;
 

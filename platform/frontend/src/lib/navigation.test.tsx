@@ -75,10 +75,11 @@ describe("a URL written in place", () => {
     act(() => window.history.pushState(null, "", "/list?page=2"));
 
     await act(async () => {
-      window.history.back();
-      await new Promise((resolve) =>
+      const back = new Promise((resolve) =>
         window.addEventListener("popstate", resolve, { once: true }),
       );
+      window.history.back();
+      await back;
     });
 
     expect(shown()).toBe("list /list page=1");

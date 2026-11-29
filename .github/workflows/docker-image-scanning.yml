@@ -107,12 +107,7 @@ jobs:
           sentry-auth-token: ${{ (matrix.image == 'platform' || matrix.image == 'platform-slim') && secrets.PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN || '' }}
           cache-from: type=registry,ref=ghcr.io/archestra-ai/ci/${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}:buildcache-${{ matrix.arch }}
       - name: Seal candidate bytes for scanning
-        run: |
-          skopeo copy --override-os linux --override-arch "$IMAGE_ARCH" \
-            "oci-archive:$CANDIDATE_DIR/image.oci.tar" "docker-archive:$CANDIDATE_DIR/image.scan.tar:$IMAGE_REFERENCE"
-          docker load --input "$CANDIDATE_DIR/image.scan.tar"
-          python3 .github/scripts/release-candidate.py seal
-          rm "$CANDIDATE_DIR/image.scan.tar"
+        run: python3 .github/scripts/release-candidate.py seal
       - name: Verify candidate bytes
         id: image
         run: python3 .github/scripts/release-candidate.py verify

@@ -23,7 +23,7 @@ catalog:
   # tsrs, the Rust port of the TypeScript 7 compiler, runs `pnpm type-check`
   # (scripts/type-check.ts). Its version names the TypeScript release it ports.
   tsrs: 7.1.0-beta.tsrs4
-  # @hey-api/openapi-ts and next import the compiler as a library, so `typescript`
+  # @hey-api/openapi-ts imports the compiler as a library, so `typescript`
   # stays on the 6.x API via a shim whose binary is named `tsc6`.
   typescript: "npm:@typescript/typescript6@^6.0.0"
   zod: ^4.6.6
@@ -76,11 +76,10 @@ overrides:
   # CVE-2026-54466 (GHSA-xv26-6w52-cph6, message corruption via protocol
   # length-header abuse) fixed in 0.7.5, the package's latest release.
   websocket-driver: '>=0.7.5'
-  # GHSA-vcvr-r3jv-pc5j (CRITICAL) fixed in 16.3.6; CVE-2026-94483 (HIGH, SSRF)
-  # fixed in 16.3.8; GHSA-673q-mjm6-r5xr and GHSA-2464-fhr4-w9xw (CRITICAL)
-  # fixed in 16.4.1.
-  # 16.4.5 also fixes cache isolation, response forwarding, and image validation.
-  next: 16.4.5
+  # Nothing here uses Next.js. better-auth names it as an optional peer, and
+  # pnpm would install it for that alone: about 300 MB with its compiler
+  # binary. `-` leaves it out of the dependency graph.
+  next: '-'
   # form-data 3.0.5 / 4.0.6 fix CVE-2026-12143 (HIGH). Floors rather than exact
   # pins, and bounded per major so a <4 consumer is not jumped onto 4.x.
   form-data@>=4: '>=4.0.6'

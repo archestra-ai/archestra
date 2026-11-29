@@ -6,6 +6,7 @@ import { describe, expect, test } from "@/test";
 import { projectService } from "./project";
 import {
   createScheduleTrigger,
+  createScheduleTriggerWithProject,
   SERVICE_ACCOUNT_SCHEDULE_NEEDS_RUNTIME,
   updateScheduleTrigger,
 } from "./schedule-trigger-management";
@@ -134,6 +135,45 @@ describe("projects and schedules owned by a service account", () => {
     expect((await ScheduleTriggerModel.findById(trigger.id))?.agentId).toBe(
       runtimeAgent.id,
     );
+  });
+
+  test("a schedule made without a project gets a project the account owns", async ({
+    makeOrganization,
+    makeServiceAccount,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const account = await makeServiceAccount(org.id, { role: "admin" });
+    const userId = serviceAccountUserId(account.id);
+    const agent = await makeInternalAgent({ organizationId: org.id, runtime });
+
+    const { trigger, created } = await createScheduleTriggerWithProject({
+      organizationId: org.id,
+      userId,
+      body: { ...schedule, agentId: agent.id },
+    });
+
+    expect(created).toBe(true);
+    expect(trigger.actorUserId).toBe(userId);
+    const project = await projectService.get({
+      id: trigger.projectId as string,
+      organizationId: org.id,
+      userId,
+    });
+    expect(project).toMatchObject({
+      name: schedule.name,
+      viewerRole: "owner",
+    });
+    // The same request again reuses it: an apply that is retried makes no twin.
+    const again = await createScheduleTriggerWithProject({
+      organizationId: org.id,
+      userId,
+      body: { ...schedule, agentId: agent.id },
+    });
+    expect(again).toMatchObject({
+      created: false,
+      trigger: { id: trigger.id },
+    });
   });
 
   test("deleting the account removes its projects and schedules", async ({

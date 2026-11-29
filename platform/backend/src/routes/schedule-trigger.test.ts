@@ -231,7 +231,7 @@ describe("schedule trigger routes", () => {
     );
   });
 
-  test("POST create rejects a payload without a project", async ({
+  test("POST create without a project makes a private project that holds the schedule", async ({
     makeInternalAgent,
   }) => {
     const agent = await makeInternalAgent({
@@ -249,8 +249,41 @@ describe("schedule trigger routes", () => {
         timezone: "UTC",
       },
     });
+    expect(response.statusCode).toBe(200);
+    const trigger = response.json();
+    expect(trigger).toMatchObject({
+      name: "No project",
+      agentId: agent.id,
+      actorUserId: adminUser.id,
+      projectId: expect.any(String),
+    });
+    const project = await projectService.get({
+      id: trigger.projectId,
+      organizationId,
+      userId: adminUser.id,
+    });
+    expect(project).toMatchObject({ name: "No project", viewerRole: "owner" });
+    const { content } = await projectService.getInstructions({
+      id: trigger.projectId,
+      organizationId,
+      userId: adminUser.id,
+    });
+    expect(content).toBe("go");
+  });
+
+  test("POST create without a project and without an agent is refused", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/schedule-triggers",
+      payload: {
+        name: "No project, no agent",
+        messageTemplate: "go",
+        cronExpression: "* * * * *",
+        timezone: "UTC",
+      },
+    });
     expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain("projectId");
+    expect(response.json().error.message).toContain("agentId");
   });
 
   test("POST create associates the trigger with its project", async ({

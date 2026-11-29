@@ -62,19 +62,27 @@ export const ScheduleTriggerConfigurationSchema =
     validateScheduleTriggerFields,
   );
 
+// `actorUserId` is the actor as a principal id (a user's id, or
+// `service-account:<id>`). The two columns it is computed from are the
+// model's business and stay out of every shape.
 export const SelectScheduleTriggerSchema = createSelectSchema(
   schema.scheduleTriggersTable,
-).extend({
-  actor: ScheduleTriggerActorSummarySchema.nullable().optional(),
-  agent: ScheduleTriggerAgentSummarySchema.nullable().optional(),
-});
+)
+  .omit({ actingUserId: true, actingServiceAccountId: true })
+  .extend({
+    actor: ScheduleTriggerActorSummarySchema.nullable().optional(),
+    agent: ScheduleTriggerAgentSummarySchema.nullable().optional(),
+  });
 
 export const InsertScheduleTriggerSchema = createInsertSchema(
   schema.scheduleTriggersTable,
 )
+  .extend({ actorUserId: z.string().min(1) })
   .omit({
     id: true,
     createdAt: true,
+    actingUserId: true,
+    actingServiceAccountId: true,
   })
   .superRefine(validateScheduleTriggerFields);
 
@@ -84,6 +92,9 @@ export const UpdateScheduleTriggerSchema = createUpdateSchema(
   .omit({
     id: true,
     createdAt: true,
+    // The actor is set at creation and never moves.
+    actingUserId: true,
+    actingServiceAccountId: true,
   })
   .superRefine((data, ctx) => {
     if (data.cronExpression !== undefined || data.timezone !== undefined) {

@@ -144584,7 +144584,10 @@ export type CreateScheduleTriggerData = {
     body: {
         name: string;
         agentId?: string;
-        projectId: string;
+        /**
+         * Project that holds the schedule. Omit to create a private project named after the schedule; agentId is then required.
+         */
+        projectId?: string;
         enabled?: boolean;
         cronExpression: string;
         timezone: string;

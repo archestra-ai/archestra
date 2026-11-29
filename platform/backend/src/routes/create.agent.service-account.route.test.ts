@@ -94,17 +94,20 @@ describe("Resource creation with service-account authentication", () => {
     await app.close();
   });
 
-  test("rejects personal project ownership with a clear client error", async () => {
+  test("creates a project the service account owns", async () => {
     const response = await app.inject({
       method: "POST",
       url: "/api/projects",
       headers: { authorization },
-      payload: { name: "Personal project" },
+      payload: { name: "Automation project" },
     });
-    expect(response.statusCode, response.body).toBe(400);
-    expect(response.json().error.message).toBe(
-      "Projects require a personal user account.",
-    );
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({
+      name: "Automation project",
+      viewerRole: "owner",
+      // Its own grant is ownership, not sharing.
+      visibility: null,
+    });
   });
 
   test.each([

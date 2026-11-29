@@ -1,5 +1,6 @@
 import { KubeConfig } from "@kubernetes/client-node";
 import { HttpResponse, http } from "msw";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import config from "@/config";
 import { agentSandboxApi } from "@/k8s/agent-runtime/sandbox-api";
 import {
@@ -28,12 +29,18 @@ afterEach(() => {
 
 // Exercise the scheduler, task lifecycle, launch-spec construction and real DB.
 // Only the external container driver and model-provider network are replaced.
-test.for(["succeeded", "failed"] as const)(
-  "scheduled runtime launches once and records %s only after the workload settles",
+test.for([
+  ["succeeded", "user"],
+  ["failed", "user"],
+  // A service account owns the project and the schedule, and the run is its.
+  ["succeeded", "serviceAccount"],
+] as const)(
+  "scheduled runtime launches once and records %s only after the workload settles (run as a %s)",
   async (
-    outcome,
+    [outcome, actorKind],
     {
       makeOrganization,
+      makeServiceAccount,
       makeAdmin,
       makeMember,
       makeSecret,
@@ -124,15 +131,23 @@ test.for(["succeeded", "failed"] as const)(
         idleTimeoutMinutes: null,
       },
     });
+    const serviceAccount =
+      actorKind === "serviceAccount"
+        ? await makeServiceAccount(org.id, { role: "admin" })
+        : null;
+    const scheduleActorId = serviceAccount
+      ? serviceAccountUserId(serviceAccount.id)
+      : actor.id;
     const project = await ProjectModel.create({
       organizationId: org.id,
-      userId: actor.id,
+      userId: scheduleActorId,
       name: "Dependency maintenance",
     });
+    expect(project.userId).toBe(scheduleActorId);
     const trigger = await makeScheduleTrigger({
       organizationId: org.id,
       agentId: agent.id,
-      actorUserId: actor.id,
+      actorUserId: scheduleActorId,
       projectId: project.id,
       enabled: false,
     });
@@ -158,8 +173,11 @@ test.for(["succeeded", "failed"] as const)(
     expect(launch.mock.calls[0][0].env.ARCHESTRA_AGENT_RUNTIME_MODE).toBe(
       "one_shot",
     );
+    expect(trigger.actorUserId).toBe(scheduleActorId);
     expect(await AgentRunModel.findByTaskId(taskId)).toMatchObject({
-      actorUserId: actor.id,
+      actorKind,
+      actorId: serviceAccount?.id ?? actor.id,
+      actorUserId: serviceAccount ? null : actor.id,
       projectId: project.id,
     });
 

@@ -10,7 +10,13 @@ import { registryPageRequestFromUrl } from "./_parts/registry-list-query";
 // cache instead of asking only after the shell renders. A client-side
 // navigation needs none of this: the link that started it prefetched the
 // first page.
-if (window.location.pathname === "/mcp/registry" && !appLifecycle.hasRendered) {
+// With the API mocked, the mock worker starts only once the app mounts: a
+// request sent before that would reach the dev server instead of the mocks.
+if (
+  window.location.pathname === "/mcp/registry" &&
+  !appLifecycle.hasRendered &&
+  import.meta.env.VITE_API_MOCKING !== "enabled"
+) {
   startMcpRegistryEarlyRequests({
     page: registryPageRequestFromUrl(
       new URLSearchParams(window.location.search),

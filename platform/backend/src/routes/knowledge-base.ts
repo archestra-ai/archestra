@@ -72,7 +72,10 @@ import {
   verifyGoogleDriveOAuthState,
 } from "@/knowledge-base/connectors/gdrive/gdrive-oauth";
 import { reconcileP4ShimForConnector } from "@/knowledge-base/connectors/perforce/p4-shim-service";
-import { getConnector } from "@/knowledge-base/connectors/registry";
+import {
+  connectorSupportsPermissionSync,
+  getConnector,
+} from "@/knowledge-base/connectors/registry";
 import {
   githubRepositorySettingsWriteError,
   githubSyncConfigurationChanged,
@@ -1239,7 +1242,7 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
       });
       if (salesforceViolation) throw new ApiError(400, salesforceViolation);
       // Validate connector config
-      const connectorImpl = getConnector(body.connectorType);
+      const connectorImpl = await getConnector(body.connectorType);
       const validation = await connectorImpl.validateConfig(body.config);
       if (!validation.valid) {
         throw new ApiError(
@@ -1779,9 +1782,8 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
           connector.connectorType === "github") &&
         body.config
       ) {
-        const validation = await getConnector(
-          connector.connectorType,
-        ).validateConfig(body.config);
+        const connectorImpl = await getConnector(connector.connectorType);
+        const validation = await connectorImpl.validateConfig(body.config);
         if (!validation.valid)
           throw new ApiError(
             400,
@@ -2444,7 +2446,7 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "Permission sync only applies to auto-sync-permissions connectors",
         );
       }
-      if (!getConnector(connector.connectorType).supportsPermissionSync) {
+      if (!connectorSupportsPermissionSync(connector.connectorType)) {
         throw new ApiError(
           400,
           `Permission sync is not supported for ${connector.connectorType} connectors`,
@@ -2930,7 +2932,7 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
       });
 
       // Get the connector implementation and test
-      const connectorImpl = getConnector(connector.connectorType);
+      const connectorImpl = await getConnector(connector.connectorType);
       const result = await connectorImpl.testConnection({
         config: connector.config as Record<string, unknown>,
         credentials,

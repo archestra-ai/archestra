@@ -5,8 +5,11 @@ import { defineConfig, type Plugin } from "vite";
 import platformPackage from "../package.json" with { type: "json" };
 import {
   pagePatterns,
+  parseRouteFile,
   ROUTE_MANIFEST_FILE,
   type RouteManifest,
+  routeFilesOfPage,
+  routePattern,
 } from "../shared/route-table";
 import { serviceIcons } from "./service-icons-plugin";
 import { mockBackend } from "./tests-integration/mock-backend-plugin";
@@ -73,26 +76,90 @@ export default defineConfig({
 /**
  * Writes `routes.json` next to the built `index.html`: the URL pattern of
  * every page, which is the list of URLs the backend answers with the app's
- * document.
+ * document, and for each page the built files its code is in, which the
+ * document tells the browser to fetch at once.
  */
 function routeManifest(): Plugin {
   let outDir: string;
+  let chunks: BuiltChunk[] = [];
   return {
     name: "archestra-route-manifest",
     apply: "build",
     configResolved(config) {
       outDir = path.resolve(config.root, config.build.outDir);
     },
+    generateBundle(_options, bundle) {
+      chunks = Object.values(bundle).filter((file) => file.type === "chunk");
+    },
     closeBundle() {
-      const files = globSync("src/app/**/page.tsx", {
+      const files = globSync("src/app/**/{page,layout}.tsx", {
         cwd: import.meta.dirname,
       });
       mkdirSync(outDir, { recursive: true });
-      const manifest: RouteManifest = { pages: pagePatterns(files) };
+      const manifest: RouteManifest = {
+        pages: pagePatterns(files),
+        preloads: pagePreloads(files, chunks),
+      };
       writeFileSync(
         path.join(outDir, ROUTE_MANIFEST_FILE),
         `${JSON.stringify(manifest, null, 2)}\n`,
       );
     },
   };
+}
+
+/** What this plugin reads of a chunk the build wrote. */
+interface BuiltChunk {
+  fileName: string;
+  isEntry: boolean;
+  /** The chunks this one imports statically, by file name. */
+  imports: string[];
+  moduleIds: string[];
+  viteMetadata?: { importedCss: Set<string> };
+}
+
+/**
+ * For each page's URL pattern, the URLs of the built files that hold the page
+ * and the layouts around it, with everything those import. Files the entry
+ * loads are left out: `index.html` names them already.
+ */
+function pagePreloads(
+  files: string[],
+  chunks: BuiltChunk[],
+): Record<string, string[]> {
+  const byFileName = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
+  const filesOf = (start: BuiltChunk[]): Set<string> => {
+    const found = new Set<string>();
+    const pending = [...start];
+    for (let chunk = pending.pop(); chunk; chunk = pending.pop()) {
+      if (found.has(chunk.fileName)) continue;
+      found.add(chunk.fileName);
+      for (const css of chunk.viteMetadata?.importedCss ?? []) found.add(css);
+      for (const name of chunk.imports) {
+        const imported = byFileName.get(name);
+        if (imported) pending.push(imported);
+      }
+    }
+    return found;
+  };
+  const chunkOf = (file: string) => {
+    const id = path.resolve(import.meta.dirname, file);
+    return chunks.find((chunk) => chunk.moduleIds.includes(id));
+  };
+
+  const entryFiles = filesOf(chunks.filter((chunk) => chunk.isEntry));
+  const preloads: Record<string, string[]> = {};
+  for (const file of files) {
+    const route = parseRouteFile(file);
+    if (route?.kind !== "page") continue;
+    const routeChunks = routeFilesOfPage(file, files)
+      .map(chunkOf)
+      .filter((chunk) => chunk !== undefined);
+    const urls = [...filesOf(routeChunks)]
+      .filter((name) => !entryFiles.has(name))
+      .sort()
+      .map((name) => `/${name}`);
+    if (urls.length > 0) preloads[routePattern(route.folders)] = urls;
+  }
+  return preloads;
 }

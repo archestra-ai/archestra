@@ -113,6 +113,23 @@ describe("renderDocument", () => {
     );
   });
 
+  it("names the page's code for the browser to fetch at once", () => {
+    const html = render({
+      preloads: ["/assets/page-abc12345.js", "/assets/page-abc12345.css"],
+    });
+
+    expect(html).toContain(
+      '<link rel="modulepreload" crossorigin href="/assets/page-abc12345.js">',
+    );
+    expect(html).toContain(
+      '<link rel="preload" as="style" crossorigin href="/assets/page-abc12345.css">',
+    );
+    // Before the boot data, which can be large.
+    expect(html.indexOf("modulepreload")).toBeLessThan(
+      html.indexOf(DOCUMENT_BOOT_GLOBAL),
+    );
+  });
+
   it("refuses an index.html it cannot fill", () => {
     expect(() => render({ template: "<html><head></head></html>" })).toThrow(
       /lacks the root tag or head placeholder/,

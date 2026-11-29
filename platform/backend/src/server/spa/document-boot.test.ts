@@ -1,3 +1,4 @@
+import { withSharedFavicon } from "@archestra/shared/document-boot";
 import type { DocumentSeedId } from "@archestra/shared/document-seed";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, describe, expect, test } from "vitest";
@@ -160,6 +161,47 @@ describe("resolveDocumentBoot", () => {
     expect(
       boot.shell?.seeds.find(({ id }) => id === "siteNotification"),
     ).toEqual({ id: "siteNotification", data: null });
+  });
+
+  test("a favicon the organization and its appearance share is carried once", async () => {
+    const favicon = `data:image/png;base64,${"A".repeat(4000)}`;
+    await startApi({
+      "/api/bootstrap": () => ({
+        config: { features: {} },
+        organization: { id: "o1", favicon },
+        appearance: { theme: "caffeine", favicon },
+      }),
+    });
+
+    const boot = await bootFor("/chat");
+
+    expect(boot.shell?.faviconShared).toBe(true);
+    expect(boot.shell?.bootstrap.appearance?.favicon).toBeNull();
+    expect(JSON.stringify(boot).split(favicon).length - 1).toBe(1);
+    // The app reads it back in both places.
+    expect(
+      boot.shell && withSharedFavicon(boot.shell).bootstrap.appearance?.favicon,
+    ).toBe(favicon);
+  });
+
+  test("favicons that differ are both kept", async () => {
+    await startApi({
+      "/api/bootstrap": () => ({
+        config: { features: {} },
+        organization: { id: "o1", favicon: "data:image/png;base64,AAAA" },
+        appearance: { theme: "caffeine", favicon: null },
+      }),
+    });
+
+    const boot = await bootFor("/chat");
+
+    expect(boot.shell?.faviconShared).toBeUndefined();
+    expect(boot.shell?.bootstrap.organization?.favicon).toBe(
+      "data:image/png;base64,AAAA",
+    );
+    expect(
+      boot.shell && withSharedFavicon(boot.shell).bootstrap.appearance?.favicon,
+    ).toBeNull();
   });
 
   test("a refused session gets no seed at all", async () => {

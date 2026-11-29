@@ -1,7 +1,10 @@
 "use client";
 
 import { archestraApiClient } from "@archestra/shared";
-import type { DocumentShellSeed } from "@archestra/shared/document-boot";
+import {
+  type DocumentShellSeed,
+  withSharedFavicon,
+} from "@archestra/shared/document-boot";
 import {
   hashKey,
   QueryClient,
@@ -51,7 +54,7 @@ export const ArchestraQueryClientProvider = ({
       },
     });
     if (shellSeed) {
-      seedShellQueries(client, shellSeed);
+      seedShellQueries(client, withSharedFavicon(shellSeed));
       applyDocumentSeeds(client, shellSeed.seeds);
       // The page's first data is in the cache: the shell need not wait for
       // a first wave of requests before it starts its deferred ones.

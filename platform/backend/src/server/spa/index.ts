@@ -5,6 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import config from "@/config";
 import logger from "@/logging";
 import OrganizationModel from "@/models/organization";
+import { compressText } from "./compress";
 import { proxyToDevServer } from "./dev-server-proxy";
 import {
   DEFAULT_FAVICON_PATH,
@@ -188,21 +189,22 @@ async function sendDocument(
     OrganizationModel.getAppearanceSettings(),
     resolveDocumentBoot(fastify, request),
   ]);
+  // A signed-in visitor's document carries the page's first data, which can
+  // run to megabytes; nothing in front of the backend compresses it.
+  const { body, encoding } = await compressText(
+    renderDocument({ template, appearance, boot, fontUrl: frontend.fontUrl }),
+    request.headers["accept-encoding"],
+  );
+  if (encoding) void reply.header("Content-Encoding", encoding);
   return (
     reply
       // The document can carry the visitor's session and permissions: no
       // shared cache may keep it, and the browser asks again every time.
       .header("Cache-Control", "private, no-store")
+      .header("Vary", "Accept-Encoding")
       .header("X-Content-Type-Options", "nosniff")
       .type("text/html; charset=utf-8")
-      .send(
-        renderDocument({
-          template,
-          appearance,
-          boot,
-          fontUrl: frontend.fontUrl,
-        }),
-      )
+      .send(body)
   );
 }
 

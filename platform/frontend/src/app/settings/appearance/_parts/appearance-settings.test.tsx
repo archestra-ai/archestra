@@ -524,6 +524,42 @@ describe("Appearance settings", () => {
     );
   });
 
+  it("says in place of the hint why an onboarding page's image was refused", async () => {
+    const user = userEvent.setup();
+    vi.mocked(usePathname).mockReturnValue("/settings/appearance/other");
+    renderSettings();
+    await user.click(await screen.findByRole("button", { name: "Add page" }));
+    const input = screen.getByLabelText("Onboarding page image");
+
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File([new Uint8Array(3 * 1024 * 1024)], "page.png", {
+            type: "image/png",
+          }),
+        ],
+      },
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "3.0 MB is too large. Max 2 MB.",
+    );
+    expect(
+      screen.queryByText("Optional · PNG or GIF · 2 MB max"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(input, {
+      target: {
+        files: [new File(["page"], "page.png", { type: "image/png" })],
+      },
+    });
+
+    expect(
+      await screen.findByRole("button", { name: "Replace image" }),
+    ).toBeVisible();
+    expect(screen.getByText("Optional · PNG or GIF · 2 MB max")).toBeVisible();
+  });
+
   it("stages onboarding pages in the dialog and rejects empty pages", async () => {
     const user = userEvent.setup();
     vi.mocked(usePathname).mockReturnValue("/settings/appearance/other");

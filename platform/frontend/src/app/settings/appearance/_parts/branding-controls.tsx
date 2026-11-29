@@ -13,6 +13,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
+import { formatBytes } from "@/lib/utils/format-bytes";
 import { cn } from "@/lib/utils/tailwind";
 import { themes } from "@/themes";
 
@@ -254,12 +255,12 @@ function AssetTile({
           }
           if (field === "favicon" && file.size > MAX_FAVICON_SIZE_BYTES) {
             setError(
-              `${formatFileSize(file.size)} is too large. Max ${MAX_FAVICON_SIZE_BYTES / 1024} KB.`,
+              `${formatBytes(file.size)} is too large. Max ${MAX_FAVICON_SIZE_BYTES / 1024} KB.`,
             );
             return;
           }
           if (file.size > 2 * 1024 * 1024) {
-            setError(`${formatFileSize(file.size)} is too large. Max 2 MB.`);
+            setError(`${formatBytes(file.size)} is too large. Max 2 MB.`);
             return;
           }
           setError(null);
@@ -270,13 +271,6 @@ function AssetTile({
       />
     </div>
   );
-}
-
-/** A file's size as a person reads it: "1.2 MB", "340 KB". */
-function formatFileSize(bytes: number): string {
-  return bytes >= 1024 * 1024
-    ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
-    : `${Math.ceil(bytes / 1024)} KB`;
 }
 
 const ASSETS: {

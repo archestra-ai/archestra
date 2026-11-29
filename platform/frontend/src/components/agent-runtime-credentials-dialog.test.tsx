@@ -205,7 +205,8 @@ describe("credential setup deep links", () => {
     expect(
       screen.queryByRole("button", { name: "Save credentials" }),
     ).not.toBeInTheDocument();
-    vi.stubGlobal("location", { ...window.location, assign });
+    const { pathname, search, hash, href } = window.location;
+    vi.stubGlobal("location", { origin, pathname, search, hash, href, assign });
     await user.click(connect);
     await waitFor(() => expect(assign).toHaveBeenCalledWith(authorizationUrl));
     expect(starts).toBe(1);

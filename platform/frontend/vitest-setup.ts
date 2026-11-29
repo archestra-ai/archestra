@@ -3,8 +3,8 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterAll, afterEach, vi } from "vitest";
 
-// Files in the jsdom-shared project (see vitest.config.ts) run one after
-// another in a worker that keeps its modules and its jsdom window. This file
+// Files in the dom-shared project (see vitest.config.ts) run one after
+// another in a worker that keeps its modules and its window. This file
 // runs before each of them, so it puts back what one file can leave for the
 // next. Testing Library registers its own cleanup only when it is first
 // imported, which such a worker does once, so it is registered here too.
@@ -28,7 +28,7 @@ const windowBaseline =
   process.env.ARCHESTRA_VITEST_SHARED_WINDOW === "true"
     ? captureWindowBaseline()
     : null;
-// JSDOM has no layout engine or ResizeObserver. Components can subscribe to
+// The test DOM has no layout engine or working ResizeObserver. Components can subscribe to
 // size changes; tests that exercise resizing supply their own observer callback.
 globalThis.ResizeObserver = class {
   observe() {}
@@ -38,9 +38,9 @@ globalThis.ResizeObserver = class {
 
 // Radix focus scopes dispatch an event on a zero-delay timer after a dialog
 // unmounts. When a file's last test closes one, that timer can fire after the
-// jsdom environment is torn down and fail the run with an unhandled
+// DOM environment is torn down and fail the run with an unhandled
 // "dispatchEvent ... not of type 'Event'". One real tick after the file's
-// tests lets those timers run while jsdom is still alive; the reference is
+// tests lets those timers run while the window is still alive; the reference is
 // captured here so a test's fake timers cannot stall it.
 const realSetTimeout = globalThis.setTimeout;
 afterAll(async () => {
@@ -195,6 +195,10 @@ if (typeof HTMLCanvasElement !== "undefined") {
 
 // ===== Shared-worker reset =====
 
+interface HappyDomWindow {
+  happyDOM: { setURL(url: string): void };
+}
+
 interface WindowBaseline {
   href: string;
   env: Record<string, string | undefined>;
@@ -262,6 +266,9 @@ function restoreWindowBaseline(baseline: WindowBaseline): void {
       }
     }
     for (const [key, descriptor] of descriptors) {
+      // The DOM keeps its own state under symbols (the document's selection
+      // and style caches); an old copy of it must not come back.
+      if (typeof key === "symbol") continue;
       const current = Object.getOwnPropertyDescriptor(target, key);
       if (current && sameDescriptor(current, descriptor)) continue;
       try {
@@ -277,11 +284,17 @@ function restoreWindowBaseline(baseline: WindowBaseline): void {
   for (const cookie of document.cookie.split(";")) {
     const name = cookie.split("=")[0]?.trim();
     if (name)
-      // biome-ignore lint/suspicious/noDocumentCookie: expiring jsdom's cookies is the reset
+      // biome-ignore lint/suspicious/noDocumentCookie: expiring the cookies is the reset
       document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
   }
   if (window.location.href !== baseline.href) {
-    window.history.replaceState(null, "", baseline.href);
+    try {
+      window.history.replaceState(null, "", baseline.href);
+    } catch {
+      // replaceState refuses a URL of another origin, which is where a test
+      // that replaced the location can leave the page.
+      (window as unknown as HappyDomWindow).happyDOM.setURL(baseline.href);
+    }
   }
   document.head.innerHTML = "";
   document.documentElement.removeAttribute("class");
@@ -348,7 +361,7 @@ function sameDescriptor(a: PropertyDescriptor, b: PropertyDescriptor): boolean {
  * What `isolate: true` does before each file, without the fresh worker:
  * forget this file's module mocks and evaluated source modules, so the next
  * file imports the app again under its own mocks. Externalized packages
- * (React, Testing Library, Radix) stay in Node's import cache, and the jsdom
+ * (React, Testing Library, Radix) stay in Node's import cache, and the
  * window stays up; re-creating those per file was most of the cost.
  */
 function resetModuleGraph(): void {
@@ -429,7 +442,7 @@ function trackFileTimers(): void {
     pending.delete(handle);
     clearInterval(handle);
   }) as typeof globalThis.clearInterval;
-  // jsdom runs animation frames on its own clock. A callback that schedules
+  // Animation frames run on their own clock. A callback that schedules
   // the next frame (an animation loop) would run through every later file
   // and keep the file that started it, modules and all, in memory.
   if (typeof window !== "undefined" && window.requestAnimationFrame) {

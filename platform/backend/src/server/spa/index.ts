@@ -5,6 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import config from "@/config";
 import logger from "@/logging";
 import OrganizationModel from "@/models/organization";
+import { compressText } from "./compress";
 import { proxyToDevServer } from "./dev-server-proxy";
 import {
   DEFAULT_FAVICON_PATH,
@@ -73,7 +74,7 @@ export async function registerSpa(
             return sendNotFound(fastify, frontend, request, reply);
           }
         }
-        return sendDocument(fastify, frontend, request, reply);
+        return sendDocument({ fastify, frontend, pattern, request, reply });
       },
     );
   }
@@ -119,6 +120,10 @@ function configuredFrontend(): FrontendSource {
  * that is not a file of the build falls through to the not-found handler.
  * `index.html` and the route manifest are inputs of this module, not files
  * to serve.
+ *
+ * The build leaves a Brotli and a gzip copy beside each text file
+ * (`preCompressed`): a browser that accepts one gets it under the file's own
+ * URL, and a file without copies is sent as it is.
  */
 async function registerStaticFiles(
   fastify: FastifyInstance,
@@ -133,7 +138,14 @@ async function registerStaticFiles(
       root: path.resolve(root),
       wildcard: false,
       index: false,
-      globIgnore: ["index.html", "routes.json", "**/*.map"],
+      globIgnore: [
+        "index.html",
+        "routes.json",
+        "**/*.map",
+        "**/*.br",
+        "**/*.gz",
+      ],
+      preCompressed: true,
       cacheControl: false,
       dotfiles: "ignore",
       setHeaders: (reply, filePath) => {
@@ -179,34 +191,54 @@ function registerFavicon(fastify: FastifyInstance): void {
   );
 }
 
-async function sendDocument(
-  fastify: FastifyInstance,
-  frontend: FrontendSource,
-  request: FastifyRequest,
-  reply: FastifyReply,
-  statusCode = 200,
-): Promise<FastifyReply> {
+async function sendDocument(params: {
+  fastify: FastifyInstance;
+  frontend: FrontendSource;
+  /**
+   * The page's URL pattern, which names the code its document preloads.
+   * Null for a URL that is no page: the app's not-found page preloads none.
+   */
+  pattern: string | null;
+  request: FastifyRequest;
+  reply: FastifyReply;
+  statusCode?: number;
+}): Promise<FastifyReply> {
+  const {
+    fastify,
+    frontend,
+    pattern,
+    request,
+    reply,
+    statusCode = 200,
+  } = params;
   const [template, appearance, boot] = await Promise.all([
     frontend.readTemplate(),
     OrganizationModel.getAppearanceSettings(),
     resolveDocumentBoot(fastify, request),
   ]);
+  // A signed-in visitor's document carries the page's first data, which can
+  // run to megabytes; nothing in front of the backend compresses it.
+  const { body, encoding } = await compressText(
+    renderDocument({
+      template,
+      appearance,
+      boot,
+      fontUrl: frontend.fontUrl,
+      preloads: pattern === null ? [] : frontend.preloads(pattern),
+    }),
+    request.headers["accept-encoding"],
+  );
+  if (encoding) void reply.header("Content-Encoding", encoding);
   return (
     reply
       .code(statusCode)
       // The document can carry the visitor's session and permissions: no
       // shared cache may keep it, and the browser asks again every time.
       .header("Cache-Control", "private, no-store")
+      .header("Vary", "Accept-Encoding")
       .header("X-Content-Type-Options", "nosniff")
       .type("text/html; charset=utf-8")
-      .send(
-        renderDocument({
-          template,
-          appearance,
-          boot,
-          fontUrl: frontend.fontUrl,
-        }),
-      )
+      .send(body)
   );
 }
 
@@ -225,7 +257,14 @@ function sendNotFound(
   reply: FastifyReply,
 ): FastifyReply | Promise<FastifyReply> {
   if (isPageNavigation(request)) {
-    return sendDocument(fastify, frontend, request, reply, 404);
+    return sendDocument({
+      fastify,
+      frontend,
+      pattern: null,
+      request,
+      reply,
+      statusCode: 404,
+    });
   }
   return reply
     .code(404)

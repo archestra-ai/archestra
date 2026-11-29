@@ -21,6 +21,11 @@ export interface FrontendSource {
   devServerUrl?: string;
   /** URL of the built font file for a font family, when the build has one. */
   fontUrl(family: string): string | undefined;
+  /**
+   * URLs of the built files the page at `pattern` runs, for its document to
+   * preload. Empty when the build names none, and with a dev server.
+   */
+  preloads(pattern: string): string[];
 }
 
 /**
@@ -39,11 +44,13 @@ export function builtFrontend(distDir: string): FrontendSource {
     readFileSync(path.join(distDir, ROUTE_MANIFEST_FILE), "utf8"),
   ) as RouteManifest;
   const fonts = builtFontUrls(path.join(distDir, ASSETS_DIR));
+  const preloads = builtPreloads(manifest);
   return {
     pages: manifest.pages,
     readTemplate: async () => template,
     staticRoot: distDir,
     fontUrl: (family) => fonts.get(family),
+    preloads: (pattern) => preloads.get(pattern) ?? [],
   };
 }
 
@@ -78,6 +85,7 @@ export function devServerFrontend(params: {
       return response.text();
     },
     fontUrl: () => undefined,
+    preloads: () => [],
   };
 }
 
@@ -97,6 +105,28 @@ const PRELOADED_FONT_FILE_BY_FAMILY: Record<string, string> = {
   Geist: "Geist-Variable",
   Inter: "Inter-Variable-latin",
 };
+
+/**
+ * Only a URL that names a script or stylesheet in the build's hashed folder
+ * is kept: these are written into every document of the page.
+ */
+const PRELOADABLE_URL = new RegExp(
+  `^/${ASSETS_DIR}/[A-Za-z0-9_.-]+\\.(js|css)$`,
+);
+
+function builtPreloads(manifest: RouteManifest): Map<string, string[]> {
+  const preloads = new Map<string, string[]>();
+  for (const [pattern, urls] of Object.entries(manifest.preloads ?? {})) {
+    if (!Array.isArray(urls)) continue;
+    preloads.set(
+      pattern,
+      urls.filter(
+        (url) => typeof url === "string" && PRELOADABLE_URL.test(url),
+      ),
+    );
+  }
+  return preloads;
+}
 
 function builtFontUrls(assetsDir: string): Map<string, string> {
   const files = readdirSync(assetsDir);

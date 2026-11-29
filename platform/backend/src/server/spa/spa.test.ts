@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import zlib, { brotliDecompressSync, gunzipSync } from "node:zlib";
 import {
   DOCUMENT_BOOT_GLOBAL,
   type DocumentBoot,
@@ -39,13 +40,23 @@ afterEach(async () => {
 });
 
 /** A frontend build as `vite build` leaves it. */
-function writeBuild(pages: string[] = PAGES): string {
+function writeBuild(
+  pages: string[] = PAGES,
+  preloads?: Record<string, string[]>,
+): string {
   const dist = path.join(dir, "dist");
   fs.mkdirSync(path.join(dist, "assets"), { recursive: true });
   fs.writeFileSync(path.join(dist, "index.html"), INDEX_HTML);
-  fs.writeFileSync(path.join(dist, "routes.json"), JSON.stringify({ pages }));
+  fs.writeFileSync(
+    path.join(dist, "routes.json"),
+    JSON.stringify({ pages, preloads }),
+  );
   fs.writeFileSync(path.join(dist, "assets/app-abc12345.js"), "app();");
   fs.writeFileSync(path.join(dist, "assets/app-abc12345.js.map"), "{}");
+  fs.writeFileSync(
+    path.join(dist, "assets/app-abc12345.js.br"),
+    zlib.brotliCompressSync("app();"),
+  );
   fs.writeFileSync(path.join(dist, "logo.svg"), "<svg/>");
   return dist;
 }
@@ -86,6 +97,35 @@ describe("pages", () => {
     });
   });
 
+  test("a page's document names that page's code, and no other's", async () => {
+    await start(
+      builtFrontend(
+        writeBuild(PAGES, {
+          "/chat/:id": [
+            "/assets/conversation-abc12345.js",
+            "/assets/conversation-abc12345.css",
+            // Not a built script or stylesheet: never written into a page.
+            'https://example.com/x.js"><script>alert(1)</script>',
+            "/api/private",
+          ],
+          "/chat": ["/assets/new-chat-abc12345.js"],
+        }),
+      ),
+    );
+
+    const response = await app.inject({ method: "GET", url: "/chat/abc" });
+
+    expect(response.body).toContain(
+      '<link rel="modulepreload" crossorigin href="/assets/conversation-abc12345.js">',
+    );
+    expect(response.body).toContain(
+      '<link rel="preload" as="style" crossorigin href="/assets/conversation-abc12345.css">',
+    );
+    expect(response.body).not.toContain("new-chat-abc12345.js");
+    expect(response.body).not.toContain("example.com");
+    expect(response.body).not.toContain('href="/api/private"');
+  });
+
   test("no cache keeps a document, which can carry a visitor's session", async () => {
     await start();
 
@@ -93,6 +133,39 @@ describe("pages", () => {
 
     expect(response.headers["cache-control"]).toBe("private, no-store");
     expect(response.headers["x-content-type-options"]).toBe("nosniff");
+  });
+
+  test("the document is compressed for a browser that accepts it", async () => {
+    // A document the size of a real one: a tiny one is sent as it is.
+    const dist = writeBuild();
+    fs.writeFileSync(
+      path.join(dist, "index.html"),
+      INDEX_HTML.replace(
+        "<body>",
+        `<body><!-- ${"page data ".repeat(300)} -->`,
+      ),
+    );
+    await start(builtFrontend(dist));
+
+    const [brotli, gzip, plain] = await Promise.all(
+      ["br, gzip", "gzip", ""].map((accept) =>
+        app.inject({
+          method: "GET",
+          url: "/chat",
+          headers: accept ? { "accept-encoding": accept } : {},
+        }),
+      ),
+    );
+
+    expect(brotli.headers["content-encoding"]).toBe("br");
+    expect(gzip.headers["content-encoding"]).toBe("gzip");
+    expect(plain.headers["content-encoding"]).toBeUndefined();
+    expect(brotliDecompressSync(brotli.rawPayload).toString()).toBe(plain.body);
+    expect(gunzipSync(gzip.rawPayload).toString()).toBe(plain.body);
+    for (const response of [brotli, gzip, plain]) {
+      expect(response.headers.vary).toBe("Accept-Encoding");
+      expect(response.headers["cache-control"]).toBe("private, no-store");
+    }
   });
 
   test("a session cookie that names no session gets the document without a seed", async () => {
@@ -265,6 +338,40 @@ describe("built files", () => {
     expect(response.headers["x-content-type-options"]).toBe("nosniff");
   });
 
+  test("a browser that accepts Brotli gets the build's compressed copy", async () => {
+    await start();
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/assets/app-abc12345.js",
+      headers: { "accept-encoding": "gzip, br" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-encoding"]).toBe("br");
+    expect(response.headers["content-type"]).toContain("javascript");
+    expect(response.headers["cache-control"]).toBe(
+      "public, max-age=31536000, immutable",
+    );
+    expect(zlib.brotliDecompressSync(response.rawPayload).toString()).toBe(
+      "app();",
+    );
+  });
+
+  test("a file the build left no compressed copy of is sent as it is", async () => {
+    await start();
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/logo.svg",
+      headers: { "accept-encoding": "gzip, br" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-encoding"]).toBeUndefined();
+    expect(response.body).toBe("<svg/>");
+  });
+
   test("a public file is cached for a while", async () => {
     await start();
 
@@ -276,6 +383,7 @@ describe("built files", () => {
 
   test.each([
     "/assets/app-abc12345.js.map",
+    "/assets/app-abc12345.js.br",
     "/index.html",
     "/routes.json",
     "/assets/../routes.json",

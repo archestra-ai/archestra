@@ -4,7 +4,7 @@ import {
   QueryClient,
   QueryClientProvider,
 } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
@@ -17,8 +17,10 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from "vitest";
+import { PROVIDER_KEY_CONFIRM_DELAY_MS } from "@/components/llm-provider-key-delete";
 import type { AgentRuntimeAccount } from "@/lib/agent-runtime-account.query";
 import { makeSession } from "@/mocks/data/auth";
 import { makeLlmProviderApiKey } from "@/mocks/data/llm-keys";
@@ -1944,7 +1946,16 @@ describe("the account row on an agent's page", () => {
         return HttpResponse.json({ success: true });
       }),
     );
-    const user = userEvent.setup();
+    // The dialog holds its confirm button for a few seconds; a faked clock
+    // steps over that wait while requests and renders keep their real time.
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: ["setTimeout", "clearTimeout"],
+    });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     renderRow({
       runtime: {
         command: ["archestra-codex"],
@@ -1965,7 +1976,11 @@ describe("the account row on an agent's page", () => {
     expect(deletedKeys).toEqual([]);
 
     const confirm = dialog.getByRole("button", { name: "Disconnect" });
-    await waitFor(() => expect(confirm).toBeEnabled(), { timeout: 5000 });
+    expect(confirm).toBeDisabled();
+    act(() => {
+      vi.advanceTimersByTime(PROVIDER_KEY_CONFIRM_DELAY_MS);
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
     await user.click(confirm);
     expect(
       await screen.findByRole("button", { name: "Sign in" }),

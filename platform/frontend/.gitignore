@@ -2,3 +2,6 @@ test-results/
 playwright-report/
 blob-report/
 tests-integration/.results/
+
+# pnpm --dir frontend analyze
+.bundle-report/

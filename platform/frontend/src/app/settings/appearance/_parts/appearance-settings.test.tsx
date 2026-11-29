@@ -436,7 +436,7 @@ describe("Appearance settings", () => {
         files: [new File(["bad"], "image.jpg", { type: "image/jpeg" })],
       },
     });
-    expect(screen.getByText("Upload a PNG or SVG file.")).toBeVisible();
+    expect(screen.getByText("Not a PNG or SVG file.")).toBeVisible();
     fireEvent.change(input, {
       target: {
         files: [new File(["image"], "image.png", { type: "image/png" })],
@@ -452,6 +452,41 @@ describe("Appearance settings", () => {
     await waitFor(() =>
       expect(patches).toEqual([{ logo: "data:image/png;base64,aW1hZ2U=" }]),
     );
+  });
+
+  it("refuses a favicon larger than a favicon needs to be, and says what to do", async () => {
+    renderSettings();
+    await screen.findByRole("textbox", { name: "App Name" });
+    const input = screen.getByLabelText("Favicon", { exact: true });
+
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File([new Uint8Array(1_250_000)], "favicon.png", {
+            type: "image/png",
+          }),
+        ],
+      },
+    });
+
+    expect(screen.getByText("1.2 MB is too large. Max 100 KB.")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Replace Favicon" }),
+    ).not.toBeInTheDocument();
+
+    // A file within the limit clears the message and is staged.
+    fireEvent.change(input, {
+      target: {
+        files: [new File(["icon"], "favicon.png", { type: "image/png" })],
+      },
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Replace Favicon" }),
+      ).toBeVisible(),
+    );
+    expect(screen.queryByText(/is too large/)).not.toBeInTheDocument();
   });
 
   it("retains a notification draft after a failed save and can retry", async () => {
@@ -487,6 +522,42 @@ describe("Appearance settings", () => {
         screen.queryByRole("button", { name: "Save" }),
       ).not.toBeInTheDocument(),
     );
+  });
+
+  it("says in place of the hint why an onboarding page's image was refused", async () => {
+    const user = userEvent.setup();
+    vi.mocked(usePathname).mockReturnValue("/settings/appearance/other");
+    renderSettings();
+    await user.click(await screen.findByRole("button", { name: "Add page" }));
+    const input = screen.getByLabelText("Onboarding page image");
+
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File([new Uint8Array(3 * 1024 * 1024)], "page.png", {
+            type: "image/png",
+          }),
+        ],
+      },
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "3.0 MB is too large. Max 2 MB.",
+    );
+    expect(
+      screen.queryByText("Optional · PNG or GIF · 2 MB max"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(input, {
+      target: {
+        files: [new File(["page"], "page.png", { type: "image/png" })],
+      },
+    });
+
+    expect(
+      await screen.findByRole("button", { name: "Replace image" }),
+    ).toBeVisible();
+    expect(screen.getByText("Optional · PNG or GIF · 2 MB max")).toBeVisible();
   });
 
   it("stages onboarding pages in the dialog and rejects empty pages", async () => {

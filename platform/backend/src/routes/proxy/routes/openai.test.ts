@@ -1555,7 +1555,13 @@ describe("OpenAI Responses proxy", () => {
     expect(JSON.stringify(interactions)).not.toContain(accessToken);
   });
 
-  test.for(["codex_exec", "Codex Desktop", "codex_work_desktop"])(
+  test.for([
+    "codex_exec",
+    "Codex Desktop",
+    "codex_work_desktop",
+    // A host that embeds `codex app-server` sends its own client name.
+    "openbot",
+  ])(
     "routes a %s ChatGPT bearer to the subscription backend",
     async (originator, { makeAgent, makeMember, makeUser }) => {
       const app = createOpenAiRouteTestApp();
@@ -1784,6 +1790,7 @@ describe("OpenAI Responses proxy", () => {
       billingMode: "metered",
     });
 
+    // A JWT without a ChatGPT account ID is not a ChatGPT login.
     capturedApiKey = undefined;
     const unrelated = await app.inject({
       method: "POST",
@@ -1792,7 +1799,6 @@ describe("OpenAI Responses proxy", () => {
         "content-type": "application/json",
         authorization: `Bearer ${accessToken}`,
         "x-archestra-virtual-key": passthroughToken,
-        "chatgpt-account-id": "account_123",
         originator: "codex_app_server",
       },
       payload: { model: "gpt-4o", input: "Hello!" },
@@ -1973,7 +1979,7 @@ describe("OpenAI Responses proxy", () => {
     },
   );
 
-  test.for(["codex_cli_rs", "codex_work_desktop"])(
+  test.for(["codex_cli_rs", "codex_work_desktop", "openbot"])(
     "does not forward a %s ChatGPT bearer without proxy access",
     async (originator, { makeAgent }) => {
       const app = createOpenAiRouteTestApp();
@@ -1998,7 +2004,7 @@ describe("OpenAI Responses proxy", () => {
     },
   );
 
-  test.for(["codex_cli_rs", "codex_work_desktop"])(
+  test.for(["codex_cli_rs", "codex_work_desktop", "openbot"])(
     "lists %s subscription models only for a caller with proxy access",
     async (originator, { makeAgent, makeMember, makeUser }) => {
       const app = createOpenAiRouteTestApp();

@@ -20,7 +20,7 @@ assertPortsBound();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-async function generateOpenApiSpec() {
+export async function generateOpenApiSpec() {
   logger.info("📄 Generating OpenAPI specification...");
 
   // Routes are not purely declarative: some run a query while registering (the

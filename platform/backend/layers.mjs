@@ -1037,22 +1037,10 @@ export default {
           ", ",
         )} files. Move the imported code down, the importing code up, or invert the dependency (layers.mjs).`,
       // A file belongs to the first layer whose pattern matches it.
-      from: {
-        path: layer.path,
-        pathNot: [TESTS, ...layers.slice(0, index).map((lower) => lower.path)],
-      },
-      to: {
-        path: layers
-          .slice(index + 1)
-          .map((higher) => higher.path)
-          .join("|"),
-        // A file of a higher layer's directory may sit in a lower layer
-        // (e.g. utils/uuid.ts in schema): it is not above the importer.
-        pathNot: [
-          TESTS,
-          ...layers.slice(0, index + 1).map((lower) => lower.path),
-        ],
-      },
+      from: filesOfLayers({ first: index, end: index + 1 }),
+      // A file of a higher layer's directory may sit in a lower layer
+      // (e.g. utils/uuid.ts in schema): it is not above the importer.
+      to: filesOfLayers({ first: index + 1, end: layerTable.length }),
     })),
     {
       name: "source-file-in-a-layer",
@@ -1061,7 +1049,12 @@ export default {
         "Every backend source file belongs to a layer, so the order covers it. Add its directory to a layer in layers.mjs.",
       from: {
         path: "^src/",
-        pathNot: [TESTS, "^src/static/", ...layers.map((layer) => layer.path)],
+        pathNot: [
+          TESTS,
+          "^src/static/",
+          `^(?:${PINNED})$`,
+          `^(?:${directoriesOf(layerTable)})`,
+        ],
       },
       to: {},
     },
@@ -1100,6 +1093,55 @@ export default {
     skipAnalysisNotInRules: true,
   },
 };
+
+/**
+ * A rule condition that matches the files whose layer is one of
+ * `layerTable[first]` to `layerTable[end - 1]`, a file's layer being the
+ * first one that pins it or, for a file no layer pins, the first whose
+ * `path` matches it.
+ *
+ * The same files as joining those layers' own patterns and excluding the
+ * patterns of the layers before them, written so the list of pinned files
+ * appears once per condition instead of once per layer: dependency-cruiser
+ * parses every pattern for safety at startup, and that list is long.
+ */
+function filesOfLayers({ first, end }) {
+  const own = layerTable.slice(first, end);
+  const lower = layerTable.slice(0, first);
+  const ownFiles = pinnedFilesOf(own);
+  const ownDirectories = directoriesOf(own);
+  const lowerFiles = pinnedFilesOf(lower);
+  const lowerDirectories = directoriesOf(lower);
+  return {
+    path: [
+      ...(ownFiles ? [`^(?:${ownFiles})$`] : []),
+      ...(ownDirectories
+        ? [
+            `^(?!(?:${PINNED})$)${
+              lowerDirectories ? `(?!(?:${lowerDirectories}))` : ""
+            }(?:${ownDirectories})`,
+          ]
+        : []),
+    ],
+    pathNot: [TESTS, ...(lowerFiles ? [`^(?:${lowerFiles})$`] : [])],
+  };
+}
+
+/** The files `layerRows` pin, as regex alternatives; empty for none. */
+function pinnedFilesOf(layerRows) {
+  return layerRows
+    .flatMap((layer) => layer.files ?? [])
+    .map(escapeRegex)
+    .join("|");
+}
+
+/** The `path` patterns of `layerRows`, as regex alternatives; empty for none. */
+function directoriesOf(layerRows) {
+  return layerRows
+    .filter((layer) => layer.path)
+    .map((layer) => `(?:${layer.path})`)
+    .join("|");
+}
 
 function escapeRegex(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

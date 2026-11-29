@@ -16,7 +16,6 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
-import { toast } from "sonner";
 import { AgentIcon, type AgentIconVariant } from "@/components/agent-icon";
 import {
   isAgentImageIcon,
@@ -32,6 +31,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import dynamic from "@/lib/dynamic";
+import { formatBytes } from "@/lib/utils/format-bytes";
 import { cn } from "@/lib/utils/tailwind";
 import { ServiceLogoPicker } from "./service-logo-picker";
 
@@ -74,6 +74,7 @@ export function AgentIconPicker({
   fallbackType = "agent",
 }: AgentIconPickerProps) {
   const [open, setOpen] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isImage = isAgentImageIcon(value);
@@ -97,18 +98,23 @@ export function AgentIconPicker({
   const handleFileUpload = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
+      // Reset input so same file can be selected again
+      e.target.value = "";
       if (!file) return;
 
       if (!file.type.startsWith("image/")) {
-        toast.error("Please upload an image file");
+        setUploadError("Not an image file.");
         return;
       }
 
       if (file.size > MAX_IMAGE_SIZE) {
-        toast.error("Image must be smaller than 512 KB");
+        setUploadError(
+          `${formatBytes(file.size)} is too large. Max ${MAX_IMAGE_SIZE / 1024} KB.`,
+        );
         return;
       }
 
+      setUploadError(null);
       const reader = new FileReader();
       reader.onload = (event) => {
         const base64 = event.target?.result as string;
@@ -116,9 +122,6 @@ export function AgentIconPicker({
         setOpen(false);
       };
       reader.readAsDataURL(file);
-
-      // Reset input so same file can be selected again
-      e.target.value = "";
     },
     [onChange],
   );
@@ -153,7 +156,9 @@ export function AgentIconPicker({
     <Popover
       open={disabled ? false : open}
       onOpenChange={(next) => {
-        if (!disabled) setOpen(next);
+        if (disabled) return;
+        setOpen(next);
+        if (!next) setUploadError(null);
       }}
     >
       <PopoverTrigger asChild>
@@ -254,7 +259,12 @@ export function AgentIconPicker({
           </TabsContent>
           <TabsContent value="upload" className="m-0 p-4">
             <div className="flex flex-col items-center gap-3 py-6">
-              <div className="flex h-16 w-16 items-center justify-center rounded-lg border-2 border-dashed">
+              <div
+                className={cn(
+                  "flex h-16 w-16 items-center justify-center rounded-lg border-2 border-dashed",
+                  uploadError && "border-destructive",
+                )}
+              >
                 {value && isImage ? (
                   <Image
                     src={value}
@@ -267,9 +277,19 @@ export function AgentIconPicker({
                   <Upload className="h-6 w-6 text-muted-foreground" />
                 )}
               </div>
-              <p className="text-sm text-muted-foreground text-center">
-                PNG, JPG, SVG or GIF. Max 512 KB.
-              </p>
+              {/* A refused file takes the hint's place, so nothing moves. */}
+              {uploadError ? (
+                <p
+                  role="alert"
+                  className="text-center text-sm font-medium text-destructive"
+                >
+                  {uploadError}
+                </p>
+              ) : (
+                <p className="text-sm text-muted-foreground text-center">
+                  PNG, JPG, SVG or GIF. Max 512 KB.
+                </p>
+              )}
               <Button
                 type="button"
                 variant="outline"

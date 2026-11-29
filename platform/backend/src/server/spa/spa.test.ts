@@ -230,7 +230,7 @@ describe("pages", () => {
 });
 
 describe("URLs that are not pages", () => {
-  test("an unknown URL gets the not-found page, whatever it says it accepts", async () => {
+  test("an unknown URL that is not opened as a page gets the static not-found page", async () => {
     await start();
 
     const response = await app.inject({
@@ -242,6 +242,41 @@ describe("URLs that are not pages", () => {
     expect(response.statusCode).toBe(404);
     expect(response.headers["content-type"]).toBe("text/html; charset=utf-8");
     expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.body).toContain("Page Not Found");
+    expect(response.body).not.toContain(DOCUMENT_BOOT_GLOBAL);
+  });
+
+  test.each([
+    { "sec-fetch-dest": "document" },
+    { accept: "text/html,application/xhtml+xml" },
+  ])(
+    "a browser opening an unknown URL gets the app, as not found (%j)",
+    async (headers) => {
+      await start();
+
+      const response = await app.inject({
+        method: "GET",
+        url: "/no-such-page?x=1",
+        headers,
+      });
+
+      expect(response.statusCode).toBe(404);
+      expect(response.headers["cache-control"]).toBe("private, no-store");
+      expect(response.body).toContain("/assets/app-abc12345.js");
+      expect(bootOf(response.body)).toMatchObject({ shell: null });
+    },
+  );
+
+  test.each([
+    ["/assets/app-gone1234.js", { "sec-fetch-dest": "script", accept: "*/*" }],
+    ["/assets/app-gone1234.js", { accept: "text/html" }],
+    ["/no-such-page", { "sec-fetch-dest": "image", accept: "text/html" }],
+  ])("a missing file never gets the app (%s, %j)", async (url, headers) => {
+    await start();
+
+    const response = await app.inject({ method: "GET", url, headers });
+
+    expect(response.statusCode).toBe(404);
     expect(response.body).not.toContain(DOCUMENT_BOOT_GLOBAL);
   });
 

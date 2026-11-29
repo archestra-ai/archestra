@@ -38,7 +38,7 @@ vi.mock("@modelcontextprotocol/ext-apps/app-bridge", async (importActual) => ({
     this.sendToolInput = vi.fn().mockReturnValue(Promise.resolve());
     this.sendToolInputPartial = vi.fn().mockReturnValue(Promise.resolve());
     this.sendToolResult = vi.fn().mockReturnValue(Promise.resolve());
-    this.setHostContext = vi.fn();
+    this.sendHostContextChange = vi.fn().mockResolvedValue(undefined);
     this.teardownResource = vi.fn().mockReturnValue(Promise.resolve());
   }),
   PostMessageTransport: vi.fn(),
@@ -459,7 +459,7 @@ describe("McpAppContainer (via McpAppSection)", () => {
       this.sendToolInput = vi.fn().mockReturnValue(Promise.resolve());
       this.sendToolInputPartial = vi.fn().mockReturnValue(Promise.resolve());
       this.sendToolResult = vi.fn().mockReturnValue(Promise.resolve());
-      this.setHostContext = vi.fn();
+      this.sendHostContextChange = vi.fn().mockResolvedValue(undefined);
       this.teardownResource = vi.fn().mockReturnValue(Promise.resolve());
       bridgeInstances.push(this);
     });
@@ -533,7 +533,7 @@ describe("McpAppContainer (via McpAppSection)", () => {
       this.sendToolInput = vi.fn().mockReturnValue(Promise.resolve());
       this.sendToolInputPartial = vi.fn().mockReturnValue(Promise.resolve());
       this.sendToolResult = vi.fn().mockReturnValue(Promise.resolve());
-      this.setHostContext = vi.fn();
+      this.sendHostContextChange = vi.fn().mockResolvedValue(undefined);
       this.teardownResource = vi.fn().mockReturnValue(Promise.resolve());
       bridgeInstances.push(this);
     });
@@ -618,7 +618,7 @@ describe("McpAppContainer inline height (via McpAppSection)", () => {
       this.sendToolInput = vi.fn().mockReturnValue(Promise.resolve());
       this.sendToolInputPartial = vi.fn().mockReturnValue(Promise.resolve());
       this.sendToolResult = vi.fn().mockReturnValue(Promise.resolve());
-      this.setHostContext = vi.fn();
+      this.sendHostContextChange = vi.fn().mockResolvedValue(undefined);
       this.teardownResource = vi.fn().mockReturnValue(Promise.resolve());
       bridgeInstances.push(this);
     });
@@ -650,6 +650,9 @@ describe("McpAppContainer inline height (via McpAppSection)", () => {
     if (typeof bridge?.onsizechange !== "function") {
       throw new Error("onsizechange was not bound after sandbox-ready");
     }
+    await act(async () => {
+      bridge.oninitialized();
+    });
     return bridge;
   }
 
@@ -661,8 +664,11 @@ describe("McpAppContainer inline height (via McpAppSection)", () => {
 
   // oxlint-disable-next-line typescript/no-explicit-any -- reading mock call args
   function lastGuestContainerDimensions(bridge: any): unknown {
-    const calls = bridge.setHostContext.mock.calls;
-    return calls[calls.length - 1]?.[0]?.containerDimensions;
+    const calls = bridge.sendHostContextChange.mock.calls;
+    return calls.findLast(
+      (call: [{ containerDimensions?: unknown }]) =>
+        call[0].containerDimensions !== undefined,
+    )?.[0]?.containerDimensions;
   }
 
   it("grows the inline app to its reported height", async () => {
@@ -1731,7 +1737,7 @@ describe("McpAppRuntime auth banner recovery", () => {
       this.sendToolInput = vi.fn().mockResolvedValue(undefined);
       this.sendToolInputPartial = vi.fn().mockResolvedValue(undefined);
       this.sendToolResult = vi.fn().mockResolvedValue(undefined);
-      this.setHostContext = vi.fn();
+      this.sendHostContextChange = vi.fn().mockResolvedValue(undefined);
       this.teardownResource = vi.fn().mockResolvedValue(undefined);
       bridges.push(this as CapturedBridge);
     });
@@ -2037,7 +2043,7 @@ describe("McpAppSection filter and parameter state preservation on reload", () =
       this.sendToolInput = vi.fn().mockReturnValue(Promise.resolve());
       this.sendToolInputPartial = vi.fn().mockReturnValue(Promise.resolve());
       this.sendToolResult = vi.fn().mockReturnValue(Promise.resolve());
-      this.setHostContext = vi.fn();
+      this.sendHostContextChange = vi.fn().mockResolvedValue(undefined);
       this.teardownResource = vi.fn().mockReturnValue(Promise.resolve());
       bridgeInstances.push(this);
     });

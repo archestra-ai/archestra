@@ -2,6 +2,9 @@ import {
   ADMIN_EMAIL,
   DEFAULT_TEAM_NAME,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
+  ORGANIZATION_USE_GRANT,
+  UI_BASE_URL,
+  WIREMOCK_INTERNAL_URL,
 } from "../consts";
 import { goToPage } from "../fixtures";
 import {
@@ -140,6 +143,99 @@ const FULLSCREEN_PROBE_HTML = `<!DOCTYPE html>
   </script>
 </body>
 </html>`;
+
+test("chat apps wait for the bridge before syncing host context", async ({
+  page,
+  request,
+  makeApiRequest,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  let releaseProxy = () => {};
+  const proxyReleased = new Promise<void>((resolve) => {
+    releaseProxy = resolve;
+  });
+  let proxyRequested = () => {};
+  const proxyStarted = new Promise<void>((resolve) => {
+    proxyRequested = resolve;
+  });
+  await page.route("**/_sandbox/mcp-sandbox-proxy.html", async (route) => {
+    proxyRequested();
+    await proxyReleased;
+    await route.continue();
+  });
+  const createRes = await makeApiRequest({
+    request,
+    method: "post",
+    urlSuffix: "/api/apps",
+    data: { name: `e2e-bridge-context-${Date.now()}` },
+  });
+  const app = (await createRes.json()) as { id: string };
+  const keyRes = await makeApiRequest({
+    request,
+    method: "post",
+    urlSuffix: "/api/llm-provider-api-keys",
+    data: {
+      name: `e2e-bridge-context-${Date.now()}`,
+      provider: "openai",
+      apiKey: "sk-synthetic-bridge-context",
+      shared: true,
+      initialGrants: [ORGANIZATION_USE_GRANT],
+      baseUrl: `${WIREMOCK_INTERNAL_URL}/openai/v1`,
+    },
+  });
+  const key = (await keyRes.json()) as { id: string };
+  try {
+    await makeApiRequest({
+      request,
+      method: "patch",
+      urlSuffix: `/api/apps/${app.id}`,
+      data: { html: FULLSCREEN_PROBE_HTML },
+    });
+    const openRes = await makeApiRequest({
+      request,
+      method: "post",
+      urlSuffix: `/api/apps/${app.id}/open-in-chat`,
+    });
+    const { conversationId } = (await openRes.json()) as {
+      conversationId: string;
+    };
+    await page.goto(`${UI_BASE_URL}/chat/${conversationId}`, {
+      waitUntil: "domcontentloaded",
+    });
+    await proxyStarted;
+    await page.evaluate(async () => {
+      document.documentElement.classList.add("dark");
+      await new Promise(requestAnimationFrame);
+    });
+    releaseProxy();
+    const appFrame = page.frameLocator("iframe").frameLocator("iframe");
+    await expect(appFrame.getByText("Ready.")).toBeVisible();
+    await page.getByRole("button", { name: "Enter fullscreen" }).click();
+    await expect(
+      page.getByRole("button", { name: "Exit fullscreen" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Exit fullscreen" }).click();
+    await page.getByRole("button", { name: "Reload app" }).click();
+    await expect(page.locator("iframe")).toHaveCount(1);
+    await expect(appFrame.getByText("Ready.")).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    releaseProxy();
+    await makeApiRequest({
+      request,
+      method: "delete",
+      urlSuffix: `/api/llm-provider-api-keys/${key.id}`,
+      ignoreStatusCheck: true,
+    });
+    await makeApiRequest({
+      request,
+      method: "delete",
+      urlSuffix: `/api/apps/${app.id}`,
+      ignoreStatusCheck: true,
+    });
+  }
+});
 
 test("an app whose default is fullscreen opens filling the page, with the sidebar still there", async ({
   page,

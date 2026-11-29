@@ -845,38 +845,6 @@ export const McpAppRuntime = function McpAppRuntime({
     bridge.sendToolInputPartial({ arguments: toolInput })?.catch(() => {});
   }, [bridge, toolInput, toolResult]);
 
-  // Sync display mode changes → bridge
-  useEffect(() => {
-    if (bridge) {
-      bridge.setHostContext({
-        displayMode,
-        availableDisplayModes: AVAILABLE_DISPLAY_MODES,
-        containerDimensions: containerDimensionsHint(
-          displayMode,
-          containerMaxHeight,
-        ),
-      });
-    }
-  }, [bridge, displayMode, containerMaxHeight]);
-
-  // Sync theme/style changes → bridge via MutationObserver on html[class].
-  // Covers both light/dark toggling (adds/removes "dark" class) and color-theme
-  // changes (swaps "theme-xxx" class), both of which alter CSS custom properties.
-  useEffect(() => {
-    if (!bridge) return;
-    const observer = new MutationObserver(() => {
-      bridge.setHostContext({
-        theme: readDocumentTheme(),
-        styles: { variables: buildMcpUiStyleVariables() },
-      });
-    });
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class"],
-    });
-    return () => observer.disconnect();
-  }, [bridge]);
-
   // Keep latestBridgeRef in sync so the teardown cleanup has the current bridge.
   useEffect(() => {
     latestBridgeRef.current = bridge;
@@ -959,6 +927,7 @@ export const McpAppRuntime = function McpAppRuntime({
           csp={appResource.csp}
           permissions={appResource.permissions}
           appBridge={bridge}
+          displayMode={displayMode}
           toolInput={toolInput}
           toolResult={toolResult}
           onError={onError}
@@ -1055,6 +1024,7 @@ function SandboxIframe({
   csp,
   permissions,
   appBridge,
+  displayMode,
   toolInput,
   toolResult,
   onError,
@@ -1080,6 +1050,7 @@ function SandboxIframe({
   csp?: McpUiResourceCsp;
   permissions?: McpUiResourcePermissions;
   appBridge: AppBridge;
+  displayMode: McpUiDisplayMode;
   toolInput?: Record<string, unknown>;
   toolResult?: McpCallToolResult;
   onError?: (error: Error) => void;
@@ -1589,6 +1560,36 @@ function SandboxIframe({
     stablePermissions,
     ownedApp,
   ]);
+
+  useEffect(() => {
+    if (!ready || !initialized) return;
+    appBridge
+      .sendHostContextChange({
+        displayMode,
+        availableDisplayModes: AVAILABLE_DISPLAY_MODES,
+        containerDimensions: containerDimensionsHint(displayMode, maxHeight),
+      })
+      ?.catch(() => {});
+  }, [ready, initialized, appBridge, displayMode, maxHeight]);
+
+  useEffect(() => {
+    if (!ready || !initialized) return;
+    const syncTheme = () => {
+      appBridge
+        .sendHostContextChange({
+          theme: readDocumentTheme(),
+          styles: { variables: buildMcpUiStyleVariables() },
+        })
+        ?.catch(() => {});
+    };
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+    return () => observer.disconnect();
+  }, [ready, initialized, appBridge]);
 
   // Send tool input when available
   useEffect(() => {

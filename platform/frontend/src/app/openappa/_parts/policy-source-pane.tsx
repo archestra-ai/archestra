@@ -110,13 +110,11 @@ export function PolicyPaneEditor({
         : [],
     [declarations],
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new path is a new model, which holds none of the old one's decorations
   useEffect(() => {
     if (!editor) return;
     const collection = editor.createDecorationsCollection(decorations);
     return () => collection.clear();
   }, [editor, decorations, path]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new path is a new model, where the line is yet to be revealed
   useEffect(() => {
     if (!editor) return;
     return focusPolicyLine(editor, focusLine);

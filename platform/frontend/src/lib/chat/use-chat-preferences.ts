@@ -417,7 +417,7 @@ export function getAgentSubscriptionConnection(params: {
     : null;
   const requiresConnection = Boolean(
     agent?.llmProviderRequiresPerUserCredential ||
-      pinnedSubscriptionKind != null,
+    pinnedSubscriptionKind != null,
   );
   if (!requiresConnection) {
     return { requiresConnection: false, isConnected: undefined };
@@ -431,14 +431,14 @@ export function getAgentSubscriptionConnection(params: {
   // key of the provider, because every key of that provider is per-user.
   const isConnected = Boolean(
     userId &&
-      credentials.some(
-        (credential) =>
-          credential.userId === userId &&
-          (pinnedSubscriptionKind != null
-            ? subscriptionKindFromKeyMetadata(credential) ===
-              pinnedSubscriptionKind
-            : credential.provider === provider),
-      ),
+    credentials.some(
+      (credential) =>
+        credential.userId === userId &&
+        (pinnedSubscriptionKind != null
+          ? subscriptionKindFromKeyMetadata(credential) ===
+            pinnedSubscriptionKind
+          : credential.provider === provider),
+    ),
   );
   return { requiresConnection, isConnected };
 }

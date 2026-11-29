@@ -200,7 +200,10 @@ function KnowledgeBasesList() {
     knowledgeBaseId: string;
   } | null>(null);
   const { startChat, isCreating: isChatCreating } = useChatWithKnowledgeBase();
-  const items = knowledgeBases?.data ?? [];
+  const items = useMemo(
+    () => knowledgeBases?.data ?? [],
+    [knowledgeBases?.data],
+  );
   const pagination = knowledgeBases?.pagination;
   // Status for the connectors on this page only; polls while one is syncing.
   const pageConnectorIds = useMemo(

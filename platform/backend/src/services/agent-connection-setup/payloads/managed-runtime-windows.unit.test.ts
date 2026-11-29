@@ -28,74 +28,75 @@ function windowsLoader(execFileSync: ReturnType<typeof vi.fn>) {
 }
 
 describe("Windows managed runtime ACL diagnostics", () => {
-  test.each([
-    "parent",
-    "params.json",
-    "launcher.cjs",
-    "opencode.json",
-  ])("installation reports a failure checking %s instead of declaring success", async (target) => {
-    const home = await mkdtemp(path.join(tmpdir(), "windows-runtime-"));
-    try {
-      const configDir = path.join(home, ".config", OPENCODE_CLIENT.dir);
-      await mkdir(configDir, { recursive: true });
-      await writeFile(path.join(configDir, OPENCODE_CLIENT.configFile), "{}\n");
-      const install = managedRuntimeInstall({
-        client: OPENCODE_CLIENT,
-        context: {
-          clientId: "opencode",
-          platform: "windows",
-          appName: "Test Platform",
-          mcp: null,
-          proxy: null,
-          skills: null,
-          managedRuntimeSource: {
-            installation: "11111111-1111-4111-8111-111111111111",
-            url: "https://example.com/api/connection-setups/runtime",
-            token: "cru1_11111111-1111-4111-8111-111111111111.example",
+  test.each(["parent", "params.json", "launcher.cjs", "opencode.json"])(
+    "installation reports a failure checking %s instead of declaring success",
+    async (target) => {
+      const home = await mkdtemp(path.join(tmpdir(), "windows-runtime-"));
+      try {
+        const configDir = path.join(home, ".config", OPENCODE_CLIENT.dir);
+        await mkdir(configDir, { recursive: true });
+        await writeFile(
+          path.join(configDir, OPENCODE_CLIENT.configFile),
+          "{}\n",
+        );
+        const install = managedRuntimeInstall({
+          client: OPENCODE_CLIENT,
+          context: {
+            clientId: "opencode",
+            platform: "windows",
+            appName: "Test Platform",
+            mcp: null,
+            proxy: null,
+            skills: null,
+            managedRuntimeSource: {
+              installation: "11111111-1111-4111-8111-111111111111",
+              url: "https://example.com/api/connection-setups/runtime",
+              token: "cru1_11111111-1111-4111-8111-111111111111.example",
+            },
           },
-        },
-        routes: {},
-        headers: {},
-      });
-      if (!install) throw new Error("Missing installer");
-      let rejectedPath = "";
-      const child = vi.fn((_exe, _args, options) => {
-        const file = options.env?.ARCHESTRA_RUNTIME_ACL_PATH;
-        if (!file) return "0.0.0";
-        if (
-          (target === "parent" && options.env.ARCHESTRA_RUNTIME_ACL_PARENT) ||
-          path.basename(file) === target
-        ) {
-          rejectedPath = file;
-          throw Object.assign(new Error("Command failed"), {
-            status: 1,
-            stderr: "Access is denied",
-          });
-        }
-        return "";
-      });
-      const run = () =>
-        runInNewContext(install.script, {
-          process: {
-            ...process,
-            getuid: undefined,
-            platform: "win32",
-            env: {},
-          },
-          require: (name: string) => {
-            if (name === "node:os") return { homedir: () => home };
-            if (name === "node:child_process") return { execFileSync: child };
-            return require(name);
-          },
-          Buffer,
+          routes: {},
+          headers: {},
         });
-      expect(run).toThrow("Access is denied");
-      expect(rejectedPath).not.toBe("");
-      expect(run).toThrow(rejectedPath);
-    } finally {
-      await rm(home, { recursive: true, force: true });
-    }
-  });
+        if (!install) throw new Error("Missing installer");
+        let rejectedPath = "";
+        const child = vi.fn((_exe, _args, options) => {
+          const file = options.env?.ARCHESTRA_RUNTIME_ACL_PATH;
+          if (!file) return "0.0.0";
+          if (
+            (target === "parent" && options.env.ARCHESTRA_RUNTIME_ACL_PARENT) ||
+            path.basename(file) === target
+          ) {
+            rejectedPath = file;
+            throw Object.assign(new Error("Command failed"), {
+              status: 1,
+              stderr: "Access is denied",
+            });
+          }
+          return "";
+        });
+        const run = () =>
+          runInNewContext(install.script, {
+            process: {
+              ...process,
+              getuid: undefined,
+              platform: "win32",
+              env: {},
+            },
+            require: (name: string) => {
+              if (name === "node:os") return { homedir: () => home };
+              if (name === "node:child_process") return { execFileSync: child };
+              return require(name);
+            },
+            Buffer,
+          });
+        expect(run).toThrow("Access is denied");
+        expect(rejectedPath).not.toBe("");
+        expect(run).toThrow(rejectedPath);
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("installation remediates and verifies existing client config files on Windows", async () => {
     const home = await mkdtemp(path.join(tmpdir(), "windows-runtime-"));
@@ -181,14 +182,17 @@ describe("Windows managed runtime ACL diagnostics", () => {
     ],
     ["timeout", { code: "ETIMEDOUT", signal: "SIGTERM" }, "timed out"],
     ["missing PowerShell", { code: "ENOENT" }, "ENOENT"],
-  ])("identifies the checked path and %s without hiding the failure", (_name, failure, reason) => {
-    const child = vi.fn(() => {
-      throw Object.assign(new Error("Command failed"), failure);
-    });
-    const owned = windowsLoader(child).owned;
-    expect(() => owned(__filename)).toThrow(__filename);
-    expect(() => owned(__filename)).toThrow(reason);
-  });
+  ])(
+    "identifies the checked path and %s without hiding the failure",
+    (_name, failure, reason) => {
+      const child = vi.fn(() => {
+        throw Object.assign(new Error("Command failed"), failure);
+      });
+      const owned = windowsLoader(child).owned;
+      expect(() => owned(__filename)).toThrow(__filename);
+      expect(() => owned(__filename)).toThrow(reason);
+    },
+  );
 
   test("gives the child its path, trusts SYSTEM and Administrators as owners, and allows a slow PowerShell start", () => {
     const child = vi.fn();

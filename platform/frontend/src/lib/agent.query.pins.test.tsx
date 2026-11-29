@@ -27,47 +27,47 @@ afterAll(() => {
 });
 
 describe("persisted pin sections", () => {
-  it.each([
-    true,
-    false,
-  ])("revalidates a fresh restored snapshot for pinned=%s", async (pinned) => {
-    const gateway = makeAgent({ agentType: "mcp_gateway" });
-    let rows = [gateway];
-    server.use(
-      http.get(`${API_ORIGIN}/api/agents`, () =>
-        HttpResponse.json(makeAgentsList({ agents: rows })),
-      ),
-    );
-    const mount = (client: QueryClient) =>
-      renderHook(
-        () => useProfilesPaginated({ agentTypes: ["mcp_gateway"], pinned }),
-        {
-          wrapper: ({ children }: { children: ReactNode }) => (
-            <QueryClientProvider client={client}>
-              {children}
-            </QueryClientProvider>
-          ),
-        },
+  it.each([true, false])(
+    "revalidates a fresh restored snapshot for pinned=%s",
+    async (pinned) => {
+      const gateway = makeAgent({ agentType: "mcp_gateway" });
+      let rows = [gateway];
+      server.use(
+        http.get(`${API_ORIGIN}/api/agents`, () =>
+          HttpResponse.json(makeAgentsList({ agents: rows })),
+        ),
       );
-    const options = {
-      defaultOptions: { queries: { staleTime: 60_000, retry: false } },
-    };
-    const original = new QueryClient(options);
-    const first = mount(original);
-    await waitFor(() =>
-      expect(first.result.current.data?.data).toHaveLength(1),
-    );
-    const snapshot = dehydrate(original);
-    first.unmount();
-    original.clear();
+      const mount = (client: QueryClient) =>
+        renderHook(
+          () => useProfilesPaginated({ agentTypes: ["mcp_gateway"], pinned }),
+          {
+            wrapper: ({ children }: { children: ReactNode }) => (
+              <QueryClientProvider client={client}>
+                {children}
+              </QueryClientProvider>
+            ),
+          },
+        );
+      const options = {
+        defaultOptions: { queries: { staleTime: 60_000, retry: false } },
+      };
+      const original = new QueryClient(options);
+      const first = mount(original);
+      await waitFor(() =>
+        expect(first.result.current.data?.data).toHaveLength(1),
+      );
+      const snapshot = dehydrate(original);
+      first.unmount();
+      original.clear();
 
-    // A pin/unpin completed, but a reload recovered the previous snapshot.
-    rows = [];
-    const restored = new QueryClient(options);
-    hydrate(restored, snapshot);
-    const second = mount(restored);
-    await waitFor(() => expect(second.result.current.data?.data).toEqual([]));
-    second.unmount();
-    restored.clear();
-  });
+      // A pin/unpin completed, but a reload recovered the previous snapshot.
+      rows = [];
+      const restored = new QueryClient(options);
+      hydrate(restored, snapshot);
+      const second = mount(restored);
+      await waitFor(() => expect(second.result.current.data?.data).toEqual([]));
+      second.unmount();
+      restored.clear();
+    },
+  );
 });

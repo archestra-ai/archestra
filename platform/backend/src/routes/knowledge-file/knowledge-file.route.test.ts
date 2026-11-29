@@ -37,9 +37,8 @@ describe("knowledge file routes", () => {
       ).organizationId = orgId;
       (request as typeof request & { user: User }).user = actor;
     });
-    const { default: knowledgeFileRoutes } = await import(
-      "./knowledge-file.routes"
-    );
+    const { default: knowledgeFileRoutes } =
+      await import("./knowledge-file.routes");
     await app.register(knowledgeFileRoutes);
   }
 
@@ -679,12 +678,10 @@ describe("knowledge file routes", () => {
         payload: { fileIds: [fileId], newKnowledgeBaseName: "Ops" },
       });
 
-      const { ResourcePermissions } = await import(
-        "@/services/resource-permissions"
-      );
-      const { default: ResourcePermissionPolicyModel } = await import(
-        "@/models/resource-permission-policy"
-      );
+      const { ResourcePermissions } =
+        await import("@/services/resource-permissions");
+      const { default: ResourcePermissionPolicyModel } =
+        await import("@/models/resource-permission-policy");
       const policy = await ResourcePermissionPolicyModel.find({
         organizationId,
         resource: "knowledgeFile",
@@ -936,9 +933,8 @@ describe("knowledge file audit records", () => {
       (request as typeof request & { user: User }).user = actor;
     });
     registerAuditLogHook(app);
-    const { default: knowledgeFileRoutes } = await import(
-      "./knowledge-file.routes"
-    );
+    const { default: knowledgeFileRoutes } =
+      await import("./knowledge-file.routes");
     await app.register(knowledgeFileRoutes);
   });
 

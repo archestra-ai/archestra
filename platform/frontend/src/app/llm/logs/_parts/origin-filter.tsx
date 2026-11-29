@@ -65,6 +65,7 @@ export function OriginFilter({
           size="sm"
           role="combobox"
           aria-label="Filter by apps and sources"
+          // oxlint-disable-next-line jsx-a11y/role-supports-aria-props -- aria-description is a global attribute (ARIA 1.3)
           aria-description={
             labels.length ? labels.join(", ") : "All apps and request sources"
           }

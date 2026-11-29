@@ -35,11 +35,11 @@ import {
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import type { QueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
 import { cn } from "@/lib/utils/tailwind";
-import { DATA_TABLE_SELECT_COLUMN_SIZE } from "./data-table.constants";
 import {
   type CursorPaginationState,
   DataTablePagination,
 } from "./data-table-pagination";
+import { DATA_TABLE_SELECT_COLUMN_SIZE } from "./data-table.constants";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
 
 const COMPACT_ICON_COLUMN_IDS = new Set(["icon", "avatar", "select"]);

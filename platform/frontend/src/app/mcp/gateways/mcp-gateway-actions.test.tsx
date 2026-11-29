@@ -61,19 +61,19 @@ describe("McpGatewayActions", () => {
     } as ReturnType<typeof useHasPermissions>);
   });
 
-  it.each([
-    null,
-    "2026-01-02T00:00:00.000Z",
-  ])("allows readers to toggle a personal pin from the row (pinnedAt=%s)", async (pinnedAt) => {
-    const agent = gateway({ pinnedAt });
-    const { onTogglePin } = renderActions(agent, false);
-    const pin = screen.getByRole("button", {
-      name: `${pinnedAt ? "Unpin" : "Pin"} billing-gateway`,
-    });
-    expect(pin).toHaveAttribute("aria-pressed", pinnedAt ? "true" : "false");
-    await userEvent.click(pin);
-    expect(onTogglePin).toHaveBeenCalledWith(agent);
-  });
+  it.each([null, "2026-01-02T00:00:00.000Z"])(
+    "allows readers to toggle a personal pin from the row (pinnedAt=%s)",
+    async (pinnedAt) => {
+      const agent = gateway({ pinnedAt });
+      const { onTogglePin } = renderActions(agent, false);
+      const pin = screen.getByRole("button", {
+        name: `${pinnedAt ? "Unpin" : "Pin"} billing-gateway`,
+      });
+      expect(pin).toHaveAttribute("aria-pressed", pinnedAt ? "true" : "false");
+      await userEvent.click(pin);
+      expect(onTogglePin).toHaveBeenCalledWith(agent);
+    },
+  );
 
   it("offers permanent delete on a gateway already in the trash", async () => {
     // Gateways are agent rows with their own trash view, and the permanent

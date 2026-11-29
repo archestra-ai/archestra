@@ -1375,153 +1375,152 @@ describe("GET /api/agents/:id/runtime/account", () => {
       fits: { provider: "kimi-code", modelId: "k3.1-pro" },
       unfit: { provider: "openai", modelId: "gpt-5.4" },
     },
-  ] as const)("an organization default on $runtimeName", ({
-    runtime,
-    fits,
-    unfit,
-  }) => {
-    let fitting: Awaited<ReturnType<typeof makeKeyWithModel>>;
-    let other: Awaited<ReturnType<typeof makeKeyWithModel>>;
+  ] as const)(
+    "an organization default on $runtimeName",
+    ({ runtime, fits, unfit }) => {
+      let fitting: Awaited<ReturnType<typeof makeKeyWithModel>>;
+      let other: Awaited<ReturnType<typeof makeKeyWithModel>>;
 
-    beforeEach(async () => {
-      await app.register(agentRoutes);
-      fitting = await makeKeyWithModel({
-        organizationId: ctx.organizationId,
-        ...fits,
-      });
-      other = await makeKeyWithModel({
-        organizationId: ctx.organizationId,
-        ...unfit,
-      });
-    });
-
-    const defaultTo = (set: typeof fitting) =>
-      OrganizationModel.patch(ctx.organizationId, {
-        defaultModelId: set.model.id,
-        defaultLlmApiKeyId: set.key.id,
-      });
-    /** An agent whose builder sets no connection and no model. */
-    const createEmpty = async () => {
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/agents",
-        payload: { agentType: "agent", name: "Worker", runtime: runtime() },
-      });
-      expect(created.statusCode, created.body).toBe(200);
-      expect(created.json()).toMatchObject({
-        llmApiKeyId: null,
-        modelId: null,
-      });
-      return created.json().id as string;
-    };
-    const preflight = async (agentId: string) =>
-      (
-        await app.inject({
-          method: "GET",
-          url: `/api/agents/${agentId}/runtime/preflight`,
-        })
-      ).json();
-
-    test("that the runtime cannot run counts as none: the agent saves, and its runs wait for a connection", async () => {
-      await defaultTo(other);
-
-      // Nothing was chosen, so nothing is refused: through the API, through
-      // a later change of the runtime alone, and through the MCP tool.
-      const id = await createEmpty();
-      const resaved = await app.inject({
-        method: "PUT",
-        url: `/api/agents/${id}`,
-        payload: { runtime: { ...runtime(), ttlHours: 4 } },
-      });
-      expect(resaved.statusCode, resaved.body).toBe(200);
-      const throughMcp = await executeArchestraTool(
-        `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}edit_agent`,
-        { id, llmApiKeyId: null, modelId: null },
-        {
-          agent: { id, name: "Worker" },
-          userId: ctx.user.id,
+      beforeEach(async () => {
+        await app.register(agentRoutes);
+        fitting = await makeKeyWithModel({
           organizationId: ctx.organizationId,
-        },
-      );
-      expect(throughMcp.isError, JSON.stringify(throughMcp.content)).toBe(
-        false,
-      );
+          ...fits,
+        });
+        other = await makeKeyWithModel({
+          organizationId: ctx.organizationId,
+          ...unfit,
+        });
+      });
 
-      // The default is no default here: the person has a connection to pick.
-      expect((await read(id)).json()).toMatchObject({
-        companyKey: false,
-        companyAccount: NO_COMPANY_ACCOUNT,
-      });
-      const chooseConnection =
-        "Choose a connection on the agent's page to run this agent.";
-      expect(await preflight(id)).toMatchObject({
-        ready: false,
-        incompatible: null,
-        accountError: chooseConnection,
-        accountErrorFromChoice: false,
-        accountErrorFromModel: false,
-        accountErrorFromConnection: true,
-      });
-      const run = await app.inject({
-        method: "POST",
-        url: `/api/agents/${id}/runs`,
-        payload: { message: "Start" },
-      });
-      expect(run.statusCode).toBe(409);
-      expect(run.json().error.message).toBe(chooseConnection);
+      const defaultTo = (set: typeof fitting) =>
+        OrganizationModel.patch(ctx.organizationId, {
+          defaultModelId: set.model.id,
+          defaultLlmApiKeyId: set.key.id,
+        });
+      /** An agent whose builder sets no connection and no model. */
+      const createEmpty = async () => {
+        const created = await app.inject({
+          method: "POST",
+          url: "/api/agents",
+          payload: { agentType: "agent", name: "Worker", runtime: runtime() },
+        });
+        expect(created.statusCode, created.body).toBe(200);
+        expect(created.json()).toMatchObject({
+          llmApiKeyId: null,
+          modelId: null,
+        });
+        return created.json().id as string;
+      };
+      const preflight = async (agentId: string) =>
+        (
+          await app.inject({
+            method: "GET",
+            url: `/api/agents/${agentId}/runtime/preflight`,
+          })
+        ).json();
 
-      const picked = await app.inject({
-        method: "PUT",
-        url: `/api/agents/${id}/runtime/account`,
-        payload: {
-          authentication: "provider",
-          llmApiKeyId: fitting.key.id,
-          modelId: fitting.model.id,
-        },
-      });
-      expect(picked.statusCode, picked.body).toBe(200);
-      expect(picked.json()).toMatchObject({
-        companyKey: true,
-        companyAccount: {
-          connection: { id: fitting.key.id, fixedBy: null },
-          model: { id: fitting.model.id, fixedBy: null },
-          usesOrganizationDefault: false,
-        },
-      });
-      expect(await preflight(id)).toMatchObject({
-        ready: true,
-        incompatible: null,
-        accountError: null,
-        accountErrorFromConnection: false,
-      });
-    });
+      test("that the runtime cannot run counts as none: the agent saves, and its runs wait for a connection", async () => {
+        await defaultTo(other);
 
-    test("that the runtime can run is what an agent with nothing set runs on", async () => {
-      await defaultTo(fitting);
-
-      const id = await createEmpty();
-
-      expect((await read(id)).json()).toMatchObject({
-        companyKey: true,
-        companyAccount: {
-          connection: {
-            id: fitting.key.id,
-            name: fitting.key.name,
-            provider: fits.provider,
-            fixedBy: null,
+        // Nothing was chosen, so nothing is refused: through the API, through
+        // a later change of the runtime alone, and through the MCP tool.
+        const id = await createEmpty();
+        const resaved = await app.inject({
+          method: "PUT",
+          url: `/api/agents/${id}`,
+          payload: { runtime: { ...runtime(), ttlHours: 4 } },
+        });
+        expect(resaved.statusCode, resaved.body).toBe(200);
+        const throughMcp = await executeArchestraTool(
+          `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}edit_agent`,
+          { id, llmApiKeyId: null, modelId: null },
+          {
+            agent: { id, name: "Worker" },
+            userId: ctx.user.id,
+            organizationId: ctx.organizationId,
           },
-          model: { id: fitting.model.id, name: fits.modelId, fixedBy: null },
-          usesOrganizationDefault: true,
-        },
+        );
+        expect(throughMcp.isError, JSON.stringify(throughMcp.content)).toBe(
+          false,
+        );
+
+        // The default is no default here: the person has a connection to pick.
+        expect((await read(id)).json()).toMatchObject({
+          companyKey: false,
+          companyAccount: NO_COMPANY_ACCOUNT,
+        });
+        const chooseConnection =
+          "Choose a connection on the agent's page to run this agent.";
+        expect(await preflight(id)).toMatchObject({
+          ready: false,
+          incompatible: null,
+          accountError: chooseConnection,
+          accountErrorFromChoice: false,
+          accountErrorFromModel: false,
+          accountErrorFromConnection: true,
+        });
+        const run = await app.inject({
+          method: "POST",
+          url: `/api/agents/${id}/runs`,
+          payload: { message: "Start" },
+        });
+        expect(run.statusCode).toBe(409);
+        expect(run.json().error.message).toBe(chooseConnection);
+
+        const picked = await app.inject({
+          method: "PUT",
+          url: `/api/agents/${id}/runtime/account`,
+          payload: {
+            authentication: "provider",
+            llmApiKeyId: fitting.key.id,
+            modelId: fitting.model.id,
+          },
+        });
+        expect(picked.statusCode, picked.body).toBe(200);
+        expect(picked.json()).toMatchObject({
+          companyKey: true,
+          companyAccount: {
+            connection: { id: fitting.key.id, fixedBy: null },
+            model: { id: fitting.model.id, fixedBy: null },
+            usesOrganizationDefault: false,
+          },
+        });
+        expect(await preflight(id)).toMatchObject({
+          ready: true,
+          incompatible: null,
+          accountError: null,
+          accountErrorFromConnection: false,
+        });
       });
-      expect(await preflight(id)).toMatchObject({
-        ready: true,
-        incompatible: null,
-        accountError: null,
-        accountErrorFromConnection: false,
+
+      test("that the runtime can run is what an agent with nothing set runs on", async () => {
+        await defaultTo(fitting);
+
+        const id = await createEmpty();
+
+        expect((await read(id)).json()).toMatchObject({
+          companyKey: true,
+          companyAccount: {
+            connection: {
+              id: fitting.key.id,
+              name: fitting.key.name,
+              provider: fits.provider,
+              fixedBy: null,
+            },
+            model: { id: fitting.model.id, name: fits.modelId, fixedBy: null },
+            usesOrganizationDefault: true,
+          },
+        });
+        expect(await preflight(id)).toMatchObject({
+          ready: true,
+          incompatible: null,
+          accountError: null,
+          accountErrorFromConnection: false,
+        });
       });
-    });
-  });
+    },
+  );
 
   // An agent that sets no model, run on each person's own subscription, where
   // the organization's default is a model the runtime cannot run or the
@@ -1576,144 +1575,142 @@ describe("GET /api/agents/:id/runtime/account", () => {
         apiKeyValue: "xai-subscription:example-subscription",
       },
     },
-  ] as const)("an organization default on $runtimeName", ({
-    runtime,
-    fits,
-    unfit,
-    subscription,
-  }) => {
-    let fitting: Awaited<ReturnType<typeof makeKeyWithModel>>;
-    let other: Awaited<ReturnType<typeof makeKeyWithModel>>;
+  ] as const)(
+    "an organization default on $runtimeName",
+    ({ runtime, fits, unfit, subscription }) => {
+      let fitting: Awaited<ReturnType<typeof makeKeyWithModel>>;
+      let other: Awaited<ReturnType<typeof makeKeyWithModel>>;
 
-    beforeEach(async () => {
-      await app.register(agentRoutes);
-      fitting = await makeKeyWithModel({
-        organizationId: ctx.organizationId,
-        ...fits,
-      });
-      other = await makeKeyWithModel({
-        organizationId: ctx.organizationId,
-        ...unfit,
-      });
-    });
-
-    const defaultTo = (set: typeof fitting) =>
-      OrganizationModel.patch(ctx.organizationId, {
-        defaultModelId: set.model.id,
-        defaultLlmApiKeyId: set.key.id,
-      });
-    const preflight = async (agentId: string) =>
-      (
-        await app.inject({
-          method: "GET",
-          url: `/api/agents/${agentId}/runtime/preflight`,
-        })
-      ).json();
-
-    test("that cannot run on it counts as none: the agent saves, and each person picks a model", async () => {
-      await defaultTo(other);
-
-      // Nothing was chosen, so nothing is refused: a new agent, an agent
-      // whose builder empties both, a later change of the runtime alone, and
-      // the MCP tool.
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/agents",
-        payload: { agentType: "agent", name: "Worker", runtime: runtime() },
-      });
-      expect(created.statusCode, created.body).toBe(200);
-      const id = created.json().id as string;
-      const full = await app.inject({
-        method: "POST",
-        url: "/api/agents",
-        payload: {
-          agentType: "agent",
-          name: "Worker with a model",
-          runtime: runtime(),
-          llmApiKeyId: fitting.key.id,
-          modelId: fitting.model.id,
-        },
-      });
-      expect(full.statusCode, full.body).toBe(200);
-      const emptied = await app.inject({
-        method: "PUT",
-        url: `/api/agents/${full.json().id}`,
-        payload: { runtime: runtime(), llmApiKeyId: null, modelId: null },
-      });
-      expect(emptied.statusCode, emptied.body).toBe(200);
-      expect(emptied.json()).toMatchObject({
-        llmApiKeyId: null,
-        modelId: null,
-      });
-      const resaved = await app.inject({
-        method: "PUT",
-        url: `/api/agents/${id}`,
-        payload: { runtime: { ...runtime(), ttlHours: 4 } },
-      });
-      expect(resaved.statusCode, resaved.body).toBe(200);
-      const throughMcp = await executeArchestraTool(
-        `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}edit_agent`,
-        { id, llmApiKeyId: null, modelId: null },
-        {
-          agent: { id, name: "Worker" },
-          userId: ctx.user.id,
+      beforeEach(async () => {
+        await app.register(agentRoutes);
+        fitting = await makeKeyWithModel({
           organizationId: ctx.organizationId,
-        },
-      );
-      expect(throughMcp.isError, JSON.stringify(throughMcp.content)).toBe(
-        false,
-      );
-
-      // The default is no model here. The person signs in to their
-      // subscription first: its models are what they pick from.
-      const signedOut = await preflight(id);
-      expect(signedOut).toMatchObject({
-        ready: false,
-        incompatible: null,
-        accountErrorFromModel: false,
-        missingSubscription: subscription.kind,
+          ...fits,
+        });
+        other = await makeKeyWithModel({
+          organizationId: ctx.organizationId,
+          ...unfit,
+        });
       });
-      expect(signedOut.accountError).toMatch(/^Connect your own /);
 
-      await makeKeyWithModel({
-        organizationId: ctx.organizationId,
-        provider: fits.provider,
-        modelId: `${fits.modelId}-own`,
-        userId: ctx.user.id,
-        apiKeyValue: subscription.apiKeyValue,
-      });
-      expect(await preflight(id)).toMatchObject({
-        ready: false,
-        incompatible: null,
-        accountError: "Choose a model on the agent's page to run this agent.",
-        accountErrorFromChoice: false,
-        accountErrorFromModel: true,
-        accountErrorFromConnection: false,
-        missingSubscription: null,
-      });
-    });
+      const defaultTo = (set: typeof fitting) =>
+        OrganizationModel.patch(ctx.organizationId, {
+          defaultModelId: set.model.id,
+          defaultLlmApiKeyId: set.key.id,
+        });
+      const preflight = async (agentId: string) =>
+        (
+          await app.inject({
+            method: "GET",
+            url: `/api/agents/${agentId}/runtime/preflight`,
+          })
+        ).json();
 
-    test("that runs on it is what an agent with nothing set runs", async () => {
-      await defaultTo(fitting);
+      test("that cannot run on it counts as none: the agent saves, and each person picks a model", async () => {
+        await defaultTo(other);
 
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/agents",
-        payload: { agentType: "agent", name: "Worker", runtime: runtime() },
-      });
-      expect(created.statusCode, created.body).toBe(200);
+        // Nothing was chosen, so nothing is refused: a new agent, an agent
+        // whose builder empties both, a later change of the runtime alone, and
+        // the MCP tool.
+        const created = await app.inject({
+          method: "POST",
+          url: "/api/agents",
+          payload: { agentType: "agent", name: "Worker", runtime: runtime() },
+        });
+        expect(created.statusCode, created.body).toBe(200);
+        const id = created.json().id as string;
+        const full = await app.inject({
+          method: "POST",
+          url: "/api/agents",
+          payload: {
+            agentType: "agent",
+            name: "Worker with a model",
+            runtime: runtime(),
+            llmApiKeyId: fitting.key.id,
+            modelId: fitting.model.id,
+          },
+        });
+        expect(full.statusCode, full.body).toBe(200);
+        const emptied = await app.inject({
+          method: "PUT",
+          url: `/api/agents/${full.json().id}`,
+          payload: { runtime: runtime(), llmApiKeyId: null, modelId: null },
+        });
+        expect(emptied.statusCode, emptied.body).toBe(200);
+        expect(emptied.json()).toMatchObject({
+          llmApiKeyId: null,
+          modelId: null,
+        });
+        const resaved = await app.inject({
+          method: "PUT",
+          url: `/api/agents/${id}`,
+          payload: { runtime: { ...runtime(), ttlHours: 4 } },
+        });
+        expect(resaved.statusCode, resaved.body).toBe(200);
+        const throughMcp = await executeArchestraTool(
+          `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}edit_agent`,
+          { id, llmApiKeyId: null, modelId: null },
+          {
+            agent: { id, name: "Worker" },
+            userId: ctx.user.id,
+            organizationId: ctx.organizationId,
+          },
+        );
+        expect(throughMcp.isError, JSON.stringify(throughMcp.content)).toBe(
+          false,
+        );
 
-      // The model is not what holds the run back: the person has not signed
-      // in to their subscription yet.
-      const ready = await preflight(created.json().id);
-      expect(ready).toMatchObject({
-        incompatible: null,
-        accountErrorFromModel: false,
-        accountErrorFromConnection: false,
+        // The default is no model here. The person signs in to their
+        // subscription first: its models are what they pick from.
+        const signedOut = await preflight(id);
+        expect(signedOut).toMatchObject({
+          ready: false,
+          incompatible: null,
+          accountErrorFromModel: false,
+          missingSubscription: subscription.kind,
+        });
+        expect(signedOut.accountError).toMatch(/^Connect your own /);
+
+        await makeKeyWithModel({
+          organizationId: ctx.organizationId,
+          provider: fits.provider,
+          modelId: `${fits.modelId}-own`,
+          userId: ctx.user.id,
+          apiKeyValue: subscription.apiKeyValue,
+        });
+        expect(await preflight(id)).toMatchObject({
+          ready: false,
+          incompatible: null,
+          accountError: "Choose a model on the agent's page to run this agent.",
+          accountErrorFromChoice: false,
+          accountErrorFromModel: true,
+          accountErrorFromConnection: false,
+          missingSubscription: null,
+        });
       });
-      expect(ready.accountError).toMatch(/^Connect your own /);
-    });
-  });
+
+      test("that runs on it is what an agent with nothing set runs", async () => {
+        await defaultTo(fitting);
+
+        const created = await app.inject({
+          method: "POST",
+          url: "/api/agents",
+          payload: { agentType: "agent", name: "Worker", runtime: runtime() },
+        });
+        expect(created.statusCode, created.body).toBe(200);
+
+        // The model is not what holds the run back: the person has not signed
+        // in to their subscription yet.
+        const ready = await preflight(created.json().id);
+        expect(ready).toMatchObject({
+          incompatible: null,
+          accountErrorFromModel: false,
+          accountErrorFromConnection: false,
+        });
+        expect(ready.accountError).toMatch(/^Connect your own /);
+      });
+    },
+  );
 
   test("refuses a person without use on the agent", async ({
     makeAgent,

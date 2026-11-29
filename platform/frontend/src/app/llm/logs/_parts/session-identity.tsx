@@ -181,7 +181,7 @@ export function SessionAvatar({
             </div>
             <ul className="space-y-1">
               {actor.names.map((name, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: two people can share a display name, and the list never reorders.
+                // oxlint-disable-next-line react/no-array-index-key -- two people can share a display name, and the list never reorders.
                 <li key={index} className="flex items-center gap-1.5">
                   <PersonAvatar name={name} size={18} ring={false} />
                   <span>{name}</span>

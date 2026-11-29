@@ -300,7 +300,7 @@ describe("PUT /api/internal_mcp_catalog/:id — rename", () => {
   test("a catalog whose deploymentSpecYaml references the serverName placeholder flags installs reinstallRequired", async ({
     makeMcpServer,
   }) => {
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal placeholder
+    // oxlint-disable-next-line no-template-curly-in-string -- literal placeholder
     const placeholder = "${archestra.server_name}";
     const catalog = await createCatalog({
       name: "yaml-placeholder",

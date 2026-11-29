@@ -1,7 +1,9 @@
 import type { CSSProperties, ImgHTMLAttributes, Ref } from "react";
 
-export interface ImageProps
-  extends Omit<ImgHTMLAttributes<HTMLImageElement>, "src" | "alt"> {
+export interface ImageProps extends Omit<
+  ImgHTMLAttributes<HTMLImageElement>,
+  "src" | "alt"
+> {
   src: string;
   /** Required: pass an empty string for a decorative image. */
   alt: string;

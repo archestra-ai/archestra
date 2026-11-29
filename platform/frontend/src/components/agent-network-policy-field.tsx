@@ -53,11 +53,11 @@ export function AgentNetworkPolicyField({
   // echo of this field's own edit, which would eat a just-typed newline.
   const valueKey = JSON.stringify(value);
   const emittedKey = useRef<string | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reseed on an outside value change only
   useEffect(() => {
     if (valueKey === emittedKey.current) return;
     setDomainsText(value?.allowedDomains.join("\n") ?? "");
     setCidrsText(value?.allowedCidrs.join("\n") ?? "");
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- reseed on an outside value change only
   }, [valueKey]);
 
   const locked = disabled || canUpdateEnvironments !== true;

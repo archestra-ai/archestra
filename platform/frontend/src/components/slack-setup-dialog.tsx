@@ -20,11 +20,11 @@ import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SecretInput } from "@/components/ui/secret-input";
-import { useChatOpsStatus } from "@/lib/chatops/chatops.query";
 import {
   useUpdateSlackAgentBot,
   useUpdateSlackChatOpsConfig,
 } from "@/lib/chatops/chatops-config.query";
+import { useChatOpsStatus } from "@/lib/chatops/chatops.query";
 import { usePublicBaseUrl } from "@/lib/config/config.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useAppName } from "@/lib/hooks/use-app-name";

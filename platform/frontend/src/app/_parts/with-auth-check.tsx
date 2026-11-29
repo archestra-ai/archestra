@@ -1,7 +1,7 @@
 "use client";
 
 import type React from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { LoadingState } from "@/components/loading";
 import { useSession } from "@/lib/auth/auth.query";
 import { usePublicConfig } from "@/lib/config/config.query";
@@ -85,10 +85,8 @@ export const WithAuthCheck: React.FC<
   const pathname = usePathname();
   // useSearchParams is intentionally not used here to avoid the need
   // to wrap whole app in Suspense which causes flickering
-  const searchParams =
-    typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search)
-      : new URLSearchParams();
+  const search = typeof window !== "undefined" ? window.location.search : "";
+  const searchParams = useMemo(() => new URLSearchParams(search), [search]);
   const [isMounted, setIsMounted] = useState(false);
 
   const {

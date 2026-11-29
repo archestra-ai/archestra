@@ -19,7 +19,7 @@ import {
 } from "@/lib/impersonation.query";
 
 const RolesListEnterprise = dynamic(() =>
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
+  // oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
   import("@/components/roles/roles-list.ee").then((m) => ({
     default: m.RolesList,
   })),

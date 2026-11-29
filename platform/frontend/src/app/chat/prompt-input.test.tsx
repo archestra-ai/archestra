@@ -1853,17 +1853,17 @@ describe("ArchestraPromptInput", () => {
     // an agent switch); the agentId prop below no longer affects the key.
     const draftKey = NEW_CHAT_DRAFT_STORAGE_KEY;
 
-    it.each([
-      "null",
-      "undefined",
-    ])("discards a serialized %s sentinel instead of painting it into the composer", (sentinel) => {
-      localStorage.setItem(draftKey, sentinel);
+    it.each(["null", "undefined"])(
+      "discards a serialized %s sentinel instead of painting it into the composer",
+      (sentinel) => {
+        localStorage.setItem(draftKey, sentinel);
 
-      render(<ArchestraPromptInput {...defaultProps} agentId={agentId} />);
+        render(<ArchestraPromptInput {...defaultProps} agentId={agentId} />);
 
-      expect(mockTextInputSetInput).toHaveBeenCalledWith("");
-      expect(localStorage.getItem(draftKey)).toBeNull();
-    });
+        expect(mockTextInputSetInput).toHaveBeenCalledWith("");
+        expect(localStorage.getItem(draftKey)).toBeNull();
+      },
+    );
 
     it("keeps the saved draft when the consumer rejects the submit", () => {
       const text = "draft text the user typed";

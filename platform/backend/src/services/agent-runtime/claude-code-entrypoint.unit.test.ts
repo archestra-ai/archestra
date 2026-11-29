@@ -113,103 +113,102 @@ while :; do sleep 0.1; done
     }
   });
 
-  test.each([
-    "subscription",
-    "provider",
-  ])("isolates %s authentication at CLI startup", async (authentication) => {
-    const root = await mkdtemp(path.join(tmpdir(), "claude-auth-env-"));
-    try {
-      const entrypoint = await makeFastImageEntrypoint(
-        root,
-        "archestra-claude-code",
-      );
-      const bin = path.join(root, "bin");
-      const runtime = path.join(root, "runtime");
-      await mkdir(bin);
-      await mkdir(runtime);
-      await writeExecutable(
-        path.join(bin, "claude"),
-        `#!/usr/bin/env python3
+  test.each(["subscription", "provider"])(
+    "isolates %s authentication at CLI startup",
+    async (authentication) => {
+      const root = await mkdtemp(path.join(tmpdir(), "claude-auth-env-"));
+      try {
+        const entrypoint = await makeFastImageEntrypoint(
+          root,
+          "archestra-claude-code",
+        );
+        const bin = path.join(root, "bin");
+        const runtime = path.join(root, "runtime");
+        await mkdir(bin);
+        await mkdir(runtime);
+        await writeExecutable(
+          path.join(bin, "claude"),
+          `#!/usr/bin/env python3
 import json, os
 from pathlib import Path
 Path(os.environ["ARCHESTRA_AGENT_RUNTIME_DIR"], "captured-env").write_text(json.dumps(dict(os.environ)))
 `,
-      );
-      await execFileAsync("bash", [entrypoint], {
-        cwd: root,
-        env: {
-          PATH: `${bin}:${process.env.PATH}`,
-          HOME: root,
-          ARCHESTRA_AGENT_RUNTIME_DIR: runtime,
-          ARCHESTRA_AGENT_RUNTIME_MODE: "interactive",
-          ARCHESTRA_AGENT_RUNTIME_CLAUDE_AUTH: authentication,
-          ARCHESTRA_LLM_PROXY_PROTOCOL: "anthropic",
-          ARCHESTRA_AGENT_RUNTIME_TASK: "Example task",
-          ARCHESTRA_AGENT_RUNTIME_TASK_ID: "test-task",
-          ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL: "test-model",
-          ARCHESTRA_MCP_GATEWAY_URL: "http://localhost:9000/v1/mcp/example",
-          ARCHESTRA_MCP_GATEWAY_TOKEN: "example-gateway-token",
-          CLAUDE_CODE_OAUTH_TOKEN: "example-subscription-token",
-          ANTHROPIC_AUTH_TOKEN: "example-proxy-token",
-          ANTHROPIC_API_KEY: "example-api-key",
-          ANTHROPIC_BASE_URL: "http://localhost:9000/example",
-          ANTHROPIC_CUSTOM_HEADERS:
-            "X-Archestra-Virtual-Key: example-passthrough-token",
-          CLAUDE_CODE_USE_VERTEX: "1",
-        },
-      });
-      const captured = JSON.parse(
-        await readFile(path.join(runtime, "captured-env"), "utf8"),
-      );
-      if (authentication === "subscription") {
-        expect(captured.CLAUDE_CODE_OAUTH_TOKEN).toBe(
-          "example-subscription-token",
         );
-        for (const key of [
-          "ANTHROPIC_API_KEY",
-          "ANTHROPIC_AUTH_TOKEN",
-          "CLAUDE_CODE_USE_VERTEX",
-        ])
-          expect(captured).not.toHaveProperty(key);
-        expect(captured.ANTHROPIC_BASE_URL).toBe(
-          "http://localhost:9000/example",
+        await execFileAsync("bash", [entrypoint], {
+          cwd: root,
+          env: {
+            PATH: `${bin}:${process.env.PATH}`,
+            HOME: root,
+            ARCHESTRA_AGENT_RUNTIME_DIR: runtime,
+            ARCHESTRA_AGENT_RUNTIME_MODE: "interactive",
+            ARCHESTRA_AGENT_RUNTIME_CLAUDE_AUTH: authentication,
+            ARCHESTRA_LLM_PROXY_PROTOCOL: "anthropic",
+            ARCHESTRA_AGENT_RUNTIME_TASK: "Example task",
+            ARCHESTRA_AGENT_RUNTIME_TASK_ID: "test-task",
+            ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL: "test-model",
+            ARCHESTRA_MCP_GATEWAY_URL: "http://localhost:9000/v1/mcp/example",
+            ARCHESTRA_MCP_GATEWAY_TOKEN: "example-gateway-token",
+            CLAUDE_CODE_OAUTH_TOKEN: "example-subscription-token",
+            ANTHROPIC_AUTH_TOKEN: "example-proxy-token",
+            ANTHROPIC_API_KEY: "example-api-key",
+            ANTHROPIC_BASE_URL: "http://localhost:9000/example",
+            ANTHROPIC_CUSTOM_HEADERS:
+              "X-Archestra-Virtual-Key: example-passthrough-token",
+            CLAUDE_CODE_USE_VERTEX: "1",
+          },
+        });
+        const captured = JSON.parse(
+          await readFile(path.join(runtime, "captured-env"), "utf8"),
         );
-      } else {
-        expect(captured).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
-        expect(captured.ANTHROPIC_AUTH_TOKEN).toBe("example-proxy-token");
+        if (authentication === "subscription") {
+          expect(captured.CLAUDE_CODE_OAUTH_TOKEN).toBe(
+            "example-subscription-token",
+          );
+          for (const key of [
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "CLAUDE_CODE_USE_VERTEX",
+          ])
+            expect(captured).not.toHaveProperty(key);
+          expect(captured.ANTHROPIC_BASE_URL).toBe(
+            "http://localhost:9000/example",
+          );
+        } else {
+          expect(captured).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
+          expect(captured.ANTHROPIC_AUTH_TOKEN).toBe("example-proxy-token");
+        }
+        // Without a workspace, the task names the session.
+        expect(captured.ANTHROPIC_CUSTOM_HEADERS).toBe(
+          "X-Archestra-Virtual-Key: example-passthrough-token\nX-Archestra-Session-Id: test-task\nX-Appa-Session-ID: test-task",
+        );
+      } finally {
+        await rm(root, { recursive: true, force: true });
       }
-      // Without a workspace, the task names the session.
-      expect(captured.ANTHROPIC_CUSTOM_HEADERS).toBe(
-        "X-Archestra-Virtual-Key: example-passthrough-token\nX-Archestra-Session-Id: test-task\nX-Appa-Session-ID: test-task",
-      );
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 
-  test.each([
-    "one_shot",
-    "interactive",
-  ] as const)("configures and starts %s run in the native TUI", async (mode) => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-claude-code-"));
-    try {
-      const entrypoint = await makeFastImageEntrypoint(
-        root,
-        "archestra-claude-code",
-      );
-      const bin = path.join(root, "bin");
-      const runtime = path.join(root, "runtime");
-      const workspace = path.join(root, "workspace");
-      const home = path.join(root, "home");
-      await Promise.all([
-        mkdir(bin, { recursive: true }),
-        mkdir(runtime, { recursive: true }),
-        mkdir(workspace, { recursive: true }),
-        mkdir(home, { recursive: true }),
-      ]);
-      await writeExecutable(
-        path.join(bin, "claude"),
-        `#!/bin/sh
+  test.each(["one_shot", "interactive"] as const)(
+    "configures and starts %s run in the native TUI",
+    async (mode) => {
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-claude-code-"));
+      try {
+        const entrypoint = await makeFastImageEntrypoint(
+          root,
+          "archestra-claude-code",
+        );
+        const bin = path.join(root, "bin");
+        const runtime = path.join(root, "runtime");
+        const workspace = path.join(root, "workspace");
+        const home = path.join(root, "home");
+        await Promise.all([
+          mkdir(bin, { recursive: true }),
+          mkdir(runtime, { recursive: true }),
+          mkdir(workspace, { recursive: true }),
+          mkdir(home, { recursive: true }),
+        ]);
+        await writeExecutable(
+          path.join(bin, "claude"),
+          `#!/bin/sh
 printf '%s\n' "$@" > "$ARCHESTRA_AGENT_RUNTIME_DIR/captured-args"
 if [ "$ARCHESTRA_AGENT_RUNTIME_MODE" = "one_shot" ]; then
   settings=""
@@ -231,249 +230,254 @@ if [ "$ARCHESTRA_AGENT_RUNTIME_MODE" = "one_shot" ]; then
   while :; do sleep 1; done
 fi
 `,
-      );
-
-      const result = await execFileAsync("bash", [entrypoint], {
-        cwd: workspace,
-        env: {
-          ...process.env,
-          HOME: home,
-          PATH: `${bin}:${process.env.PATH}`,
-          ARCHESTRA_LLM_PROXY_PROTOCOL: "anthropic",
-          ARCHESTRA_AGENT_RUNTIME_DIR: runtime,
-          ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL: "test-model",
-          ARCHESTRA_AGENT_RUNTIME_TASK_ID:
-            "12345678-abcd-4000-8000-123456789abc",
-          ARCHESTRA_AGENT_RUNTIME_WORKSPACE_ID: "agent-run-claude-12345678",
-          ARCHESTRA_AGENT_RUNTIME_TASK: "Run the task.",
-          ARCHESTRA_AGENT_RUNTIME_SYSTEM_PROMPT:
-            "Follow the configured Agent instructions.",
-          ARCHESTRA_AGENT_RUNTIME_MODE: mode,
-          ARCHESTRA_MCP_GATEWAY_URL: "http://localhost:9000/v1/mcp/test",
-          ARCHESTRA_MCP_GATEWAY_TOKEN: "test-token",
-          ANTHROPIC_AUTH_TOKEN: "test-key",
-          ANTHROPIC_BASE_URL: "http://localhost:9000/v1/unified-model/test",
-        },
-      });
-
-      const mcpConfig = JSON.parse(
-        await readFile(path.join(runtime, "claude-mcp.json"), "utf8"),
-      );
-      expect(mcpConfig.mcpServers.archestra.headers.Authorization).toBe(
-        "Bearer test-token",
-      );
-      // The workspace outlives a follow-up's new task, so OpenAPPA keeps one
-      // root for the whole conversation.
-      expect(mcpConfig.mcpServers.archestra.headers).toMatchObject({
-        "X-Archestra-Run-Id": "12345678-abcd-4000-8000-123456789abc",
-        "X-Archestra-Session-Id": "agent-run-claude-12345678",
-        "X-Appa-Session-ID": "agent-run-claude-12345678",
-      });
-
-      const args = (await readFile(path.join(runtime, "captured-args"), "utf8"))
-        .trim()
-        .split("\n");
-      expect(args).toContain("--strict-mcp-config");
-      expect(args.at(-1)).toBe("Run the task.");
-      expect(args.includes("--print")).toBe(false);
-      const settings = JSON.parse(
-        await readFile(path.join(runtime, "claude-settings.json"), "utf8"),
-      );
-      expect(settings.hooks.Stop[0].hooks[0].command).toBe(
-        path.join(runtime, "transcript-hook.sh"),
-      );
-
-      // Capture identity at startup, before a first response can be cancelled.
-      for (const sessionId of ["original-session", "unrelated-session"]) {
-        await execFileAsync(
-          "bash",
-          [
-            "-c",
-            'printf "%s" "$TEST_HOOK_PAYLOAD" | "$1"',
-            "hook-test",
-            settings.hooks.SessionStart[0].hooks[0].command,
-          ],
-          {
-            env: {
-              ...process.env,
-              ARCHESTRA_AGENT_RUNTIME_DIR: runtime,
-              TEST_HOOK_PAYLOAD: JSON.stringify({
-                hook_event_name: "SessionStart",
-                session_id: sessionId,
-              }),
-            },
-          },
         );
-        expect(
-          (
-            await readFile(path.join(runtime, "claude-session-id"), "utf8")
-          ).trim(),
-        ).toBe("original-session");
-      }
 
-      if (mode === "one_shot") {
-        expect(args).toContain("--settings");
-        expect(result.stdout).toContain("===ARCHESTRA-FINAL-ANSWER===");
-        expect(result.stdout).toContain("Claude finished the task.");
-        expect(
-          JSON.parse(
+        const result = await execFileAsync("bash", [entrypoint], {
+          cwd: workspace,
+          env: {
+            ...process.env,
+            HOME: home,
+            PATH: `${bin}:${process.env.PATH}`,
+            ARCHESTRA_LLM_PROXY_PROTOCOL: "anthropic",
+            ARCHESTRA_AGENT_RUNTIME_DIR: runtime,
+            ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL: "test-model",
+            ARCHESTRA_AGENT_RUNTIME_TASK_ID:
+              "12345678-abcd-4000-8000-123456789abc",
+            ARCHESTRA_AGENT_RUNTIME_WORKSPACE_ID: "agent-run-claude-12345678",
+            ARCHESTRA_AGENT_RUNTIME_TASK: "Run the task.",
+            ARCHESTRA_AGENT_RUNTIME_SYSTEM_PROMPT:
+              "Follow the configured Agent instructions.",
+            ARCHESTRA_AGENT_RUNTIME_MODE: mode,
+            ARCHESTRA_MCP_GATEWAY_URL: "http://localhost:9000/v1/mcp/test",
+            ARCHESTRA_MCP_GATEWAY_TOKEN: "test-token",
+            ANTHROPIC_AUTH_TOKEN: "test-key",
+            ANTHROPIC_BASE_URL: "http://localhost:9000/v1/unified-model/test",
+          },
+        });
+
+        const mcpConfig = JSON.parse(
+          await readFile(path.join(runtime, "claude-mcp.json"), "utf8"),
+        );
+        expect(mcpConfig.mcpServers.archestra.headers.Authorization).toBe(
+          "Bearer test-token",
+        );
+        // The workspace outlives a follow-up's new task, so OpenAPPA keeps one
+        // root for the whole conversation.
+        expect(mcpConfig.mcpServers.archestra.headers).toMatchObject({
+          "X-Archestra-Run-Id": "12345678-abcd-4000-8000-123456789abc",
+          "X-Archestra-Session-Id": "agent-run-claude-12345678",
+          "X-Appa-Session-ID": "agent-run-claude-12345678",
+        });
+
+        const args = (
+          await readFile(path.join(runtime, "captured-args"), "utf8")
+        )
+          .trim()
+          .split("\n");
+        expect(args).toContain("--strict-mcp-config");
+        expect(args.at(-1)).toBe("Run the task.");
+        expect(args.includes("--print")).toBe(false);
+        const settings = JSON.parse(
+          await readFile(path.join(runtime, "claude-settings.json"), "utf8"),
+        );
+        expect(settings.hooks.Stop[0].hooks[0].command).toBe(
+          path.join(runtime, "transcript-hook.sh"),
+        );
+
+        // Capture identity at startup, before a first response can be cancelled.
+        for (const sessionId of ["original-session", "unrelated-session"]) {
+          await execFileAsync(
+            "bash",
+            [
+              "-c",
+              'printf "%s" "$TEST_HOOK_PAYLOAD" | "$1"',
+              "hook-test",
+              settings.hooks.SessionStart[0].hooks[0].command,
+            ],
+            {
+              env: {
+                ...process.env,
+                ARCHESTRA_AGENT_RUNTIME_DIR: runtime,
+                TEST_HOOK_PAYLOAD: JSON.stringify({
+                  hook_event_name: "SessionStart",
+                  session_id: sessionId,
+                }),
+              },
+            },
+          );
+          expect(
+            (
+              await readFile(path.join(runtime, "claude-session-id"), "utf8")
+            ).trim(),
+          ).toBe("original-session");
+        }
+
+        if (mode === "one_shot") {
+          expect(args).toContain("--settings");
+          expect(result.stdout).toContain("===ARCHESTRA-FINAL-ANSWER===");
+          expect(result.stdout).toContain("Claude finished the task.");
+          expect(
+            JSON.parse(
+              await readFile(
+                path.join(runtime, "readable-transcript.json"),
+                "utf8",
+              ),
+            ),
+          ).toEqual({
+            version: 1,
+            provider: "claude-code",
+            entries: [
+              {
+                type: "message",
+                role: "user",
+                text: "Build the feature.",
+                timestamp: "2026-09-04T10:00:00Z",
+              },
+              {
+                type: "message",
+                role: "assistant",
+                text: "I will inspect the code.",
+                timestamp: "2026-09-04T10:00:01Z",
+              },
+              {
+                type: "tool_call",
+                name: "Read",
+                input: '{"file_path":"src/app.ts"}',
+                toolCallId: "tool-1",
+                timestamp: "2026-09-04T10:00:01Z",
+              },
+              {
+                type: "tool_result",
+                text: "export const ready = true;",
+                toolCallId: "tool-1",
+                timestamp: "2026-09-04T10:00:02Z",
+              },
+              {
+                type: "message",
+                role: "assistant",
+                text: "Claude finished the task.",
+                timestamp: "2026-09-04T10:00:03Z",
+              },
+            ],
+          });
+        }
+        // The native transcript is flushed asynchronously. A Stop payload must
+        // preserve its final response even when the JSONL ends at a tool result.
+        const laggingTranscript = path.join(runtime, "lagging.jsonl");
+        const finalText = "Final response from hook payload.";
+        for (const flushed of [false, true]) {
+          await rm(path.join(runtime, "turn-complete"), { force: true });
+          await writeFile(
+            laggingTranscript,
+            `${[
+              JSON.stringify({
+                type: "user",
+                message: { content: "Finish the task." },
+              }),
+              ...(flushed
+                ? [
+                    JSON.stringify({
+                      type: "assistant",
+                      message: { content: finalText },
+                    }),
+                  ]
+                : []),
+            ].join("\n")}\n`,
+          );
+          await execFileAsync(
+            "bash",
+            [
+              "-c",
+              'printf "%s" "$TEST_HOOK_PAYLOAD" | "$1"',
+              "hook-test",
+              path.join(runtime, "transcript-hook.sh"),
+            ],
+            {
+              env: {
+                ...process.env,
+                ARCHESTRA_AGENT_RUNTIME_DIR: runtime,
+                ARCHESTRA_AGENT_RUNTIME_MODE: mode,
+                TEST_HOOK_PAYLOAD: JSON.stringify({
+                  hook_event_name: "Stop",
+                  transcript_path: laggingTranscript,
+                  last_assistant_message: finalText,
+                  background_tasks: [],
+                  session_crons: [],
+                }),
+              },
+            },
+          );
+          const readable = JSON.parse(
             await readFile(
               path.join(runtime, "readable-transcript.json"),
               "utf8",
             ),
-          ),
-        ).toEqual({
-          version: 1,
-          provider: "claude-code",
-          entries: [
-            {
-              type: "message",
-              role: "user",
-              text: "Build the feature.",
-              timestamp: "2026-09-04T10:00:00Z",
-            },
-            {
-              type: "message",
-              role: "assistant",
-              text: "I will inspect the code.",
-              timestamp: "2026-09-04T10:00:01Z",
-            },
-            {
-              type: "tool_call",
-              name: "Read",
-              input: '{"file_path":"src/app.ts"}',
-              toolCallId: "tool-1",
-              timestamp: "2026-09-04T10:00:01Z",
-            },
-            {
-              type: "tool_result",
-              text: "export const ready = true;",
-              toolCallId: "tool-1",
-              timestamp: "2026-09-04T10:00:02Z",
-            },
-            {
-              type: "message",
-              role: "assistant",
-              text: "Claude finished the task.",
-              timestamp: "2026-09-04T10:00:03Z",
-            },
-          ],
-        });
-      }
-      // The native transcript is flushed asynchronously. A Stop payload must
-      // preserve its final response even when the JSONL ends at a tool result.
-      const laggingTranscript = path.join(runtime, "lagging.jsonl");
-      const finalText = "Final response from hook payload.";
-      for (const flushed of [false, true]) {
-        await rm(path.join(runtime, "turn-complete"), { force: true });
-        await writeFile(
-          laggingTranscript,
-          `${[
-            JSON.stringify({
-              type: "user",
-              message: { content: "Finish the task." },
-            }),
-            ...(flushed
-              ? [
-                  JSON.stringify({
-                    type: "assistant",
-                    message: { content: finalText },
-                  }),
-                ]
-              : []),
-          ].join("\n")}\n`,
-        );
-        await execFileAsync(
-          "bash",
-          [
-            "-c",
-            'printf "%s" "$TEST_HOOK_PAYLOAD" | "$1"',
-            "hook-test",
-            path.join(runtime, "transcript-hook.sh"),
-          ],
-          {
-            env: {
-              ...process.env,
-              ARCHESTRA_AGENT_RUNTIME_DIR: runtime,
-              ARCHESTRA_AGENT_RUNTIME_MODE: mode,
-              TEST_HOOK_PAYLOAD: JSON.stringify({
-                hook_event_name: "Stop",
-                transcript_path: laggingTranscript,
-                last_assistant_message: finalText,
-                background_tasks: [],
-                session_crons: [],
-              }),
-            },
-          },
-        );
-        const readable = JSON.parse(
-          await readFile(
-            path.join(runtime, "readable-transcript.json"),
-            "utf8",
-          ),
-        );
-        expect(readable.entries).toEqual([
-          { type: "message", role: "user", text: "Finish the task." },
-          { type: "message", role: "assistant", text: finalText },
-        ]);
-        if (mode === "one_shot") {
-          expect(
-            (
-              await readFile(path.join(runtime, "final-answer.txt"), "utf8")
-            ).trim(),
-          ).toBe(finalText);
+          );
+          expect(readable.entries).toEqual([
+            { type: "message", role: "user", text: "Finish the task." },
+            { type: "message", role: "assistant", text: finalText },
+          ]);
+          if (mode === "one_shot") {
+            expect(
+              (
+                await readFile(path.join(runtime, "final-answer.txt"), "utf8")
+              ).trim(),
+            ).toBe(finalText);
+          }
         }
+      } finally {
+        await rm(root, { recursive: true, force: true });
       }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 
   test.each([
     ["shell", "one_shot"],
     ["unknown-native-task", "one_shot"],
     ["cron", "one_shot"],
     ["subagent", "interactive"],
-  ] as const)("keeps the run open while a background %s runs in %s mode", async (type, mode) => {
-    await withClaudeHookSequence({
-      mode,
-      // A marker left by a killed run must not hold a later turn.
-      initialFiles: ["turn-waiting-background"],
-      payloads: {
-        TEST_WAITING_PAYLOAD: {
-          hook_event_name: "Stop",
-          last_assistant_message: "Waiting for the background agent.",
-          background_tasks:
-            type === "cron"
-              ? []
-              : [
-                  {
-                    id: "agent-1",
-                    type,
-                    status: "running",
-                    description: "Review the change",
-                  },
-                ],
-          session_crons:
-            type === "cron"
-              ? [
-                  {
-                    id: "cron-1",
-                    schedule: "* * * * *",
-                    recurring: true,
-                    prompt: "Check review progress",
-                  },
-                ]
-              : [],
+  ] as const)(
+    "keeps the run open while a background %s runs in %s mode",
+    async (type, mode) => {
+      await withClaudeHookSequence({
+        mode,
+        // A marker left by a killed run must not hold a later turn.
+        initialFiles: ["turn-waiting-background"],
+        payloads: {
+          TEST_WAITING_PAYLOAD: {
+            hook_event_name: "Stop",
+            last_assistant_message: "Waiting for the background agent.",
+            background_tasks:
+              type === "cron"
+                ? []
+                : [
+                    {
+                      id: "agent-1",
+                      type,
+                      status: "running",
+                      description: "Review the change",
+                    },
+                  ],
+            session_crons:
+              type === "cron"
+                ? [
+                    {
+                      id: "cron-1",
+                      schedule: "* * * * *",
+                      recurring: true,
+                      prompt: "Check review progress",
+                    },
+                  ]
+                : [],
+          },
+          TEST_DONE_PAYLOAD: {
+            hook_event_name: "Stop",
+            last_assistant_message: "All agents reported.",
+            background_tasks: [],
+            session_crons: [],
+          },
         },
-        TEST_DONE_PAYLOAD: {
-          hook_event_name: "Stop",
-          last_assistant_message: "All agents reported.",
-          background_tasks: [],
-          session_crons: [],
-        },
-      },
-      script: `held="$ARCHESTRA_AGENT_RUNTIME_DIR/held"
+        script: `held="$ARCHESTRA_AGENT_RUNTIME_DIR/held"
 printf '%s' "$TEST_WAITING_PAYLOAD" | "$stop_hook" >/dev/null
 for marker in turn-complete final-answer.txt; do
   if [ -e "$ARCHESTRA_AGENT_RUNTIME_DIR/$marker" ]; then echo "$marker" >> "$held"; fi
@@ -482,40 +486,41 @@ done
 printf '%s' '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' | "$attention_hook"
 cp "$ARCHESTRA_AGENT_RUNTIME_DIR/attention" "$ARCHESTRA_AGENT_RUNTIME_DIR/attention-while-waiting"
 printf '%s' "$TEST_DONE_PAYLOAD" | "$stop_hook" >/dev/null`,
-      verify: async ({ runtime, result }) => {
-        expect(result.code).toBe(0);
-        expect(result.killed).not.toBe(true);
-        const attention = await readFile(
-          path.join(runtime, "attention-while-waiting"),
-          "utf8",
-        );
-        if (mode === "interactive") {
-          // Interactive turns never complete the run, and an idle session waits
-          // for a person.
-          expect(attention.trim()).toBe("set Waiting for input");
-          for (const file of ["turn-complete", "final-answer.txt", "held"]) {
-            await expect(
-              readFile(path.join(runtime, file)),
-            ).rejects.toMatchObject({ code: "ENOENT" });
+        verify: async ({ runtime, result }) => {
+          expect(result.code).toBe(0);
+          expect(result.killed).not.toBe(true);
+          const attention = await readFile(
+            path.join(runtime, "attention-while-waiting"),
+            "utf8",
+          );
+          if (mode === "interactive") {
+            // Interactive turns never complete the run, and an idle session waits
+            // for a person.
+            expect(attention.trim()).toBe("set Waiting for input");
+            for (const file of ["turn-complete", "final-answer.txt", "held"]) {
+              await expect(
+                readFile(path.join(runtime, file)),
+              ).rejects.toMatchObject({ code: "ENOENT" });
+            }
+            return;
           }
-          return;
-        }
-        await expect(
-          readFile(path.join(runtime, "held")),
-        ).rejects.toMatchObject({
-          code: "ENOENT",
-        });
-        expect(attention.trim()).toBe("clear");
-        const answer = result.stdout
-          .split("===ARCHESTRA-FINAL-ANSWER===\n")[1]
-          ?.split("\n===ARCHESTRA-FINAL-ANSWER-END===")[0];
-        expect(answer?.trim()).toBe("All agents reported.");
-        await expect(
-          readFile(path.join(runtime, "turn-waiting-background")),
-        ).rejects.toMatchObject({ code: "ENOENT" });
-      },
-    });
-  });
+          await expect(
+            readFile(path.join(runtime, "held")),
+          ).rejects.toMatchObject({
+            code: "ENOENT",
+          });
+          expect(attention.trim()).toBe("clear");
+          const answer = result.stdout
+            .split("===ARCHESTRA-FINAL-ANSWER===\n")[1]
+            ?.split("\n===ARCHESTRA-FINAL-ANSWER-END===")[0];
+          expect(answer?.trim()).toBe("All agents reported.");
+          await expect(
+            readFile(path.join(runtime, "turn-waiting-background")),
+          ).rejects.toMatchObject({ code: "ENOENT" });
+        },
+      });
+    },
+  );
 
   test.each([
     ["background inventory missing", { session_crons: [] }],
@@ -620,32 +625,34 @@ printf '%s' '{"hook_event_name":"Stop","session_id":"main-session","last_assista
   test.each([
     ["Bash", { backgroundTaskId: "review-1" }],
     ["Agent", { isAsync: true, agentId: "review-1" }],
-  ])("waits for %s result delivery and a fresh answer after its inventory becomes empty", async (toolName, toolResponse) => {
-    await withClaudeHookSequence({
-      payloads: {
-        TEST_LAUNCH_PAYLOAD: {
-          hook_event_name: "PostToolUse",
-          tool_name: toolName,
-          tool_response: toolResponse,
+  ])(
+    "waits for %s result delivery and a fresh answer after its inventory becomes empty",
+    async (toolName, toolResponse) => {
+      await withClaudeHookSequence({
+        payloads: {
+          TEST_LAUNCH_PAYLOAD: {
+            hook_event_name: "PostToolUse",
+            tool_name: toolName,
+            tool_response: toolResponse,
+          },
+          TEST_WAITING_PAYLOAD: {
+            hook_event_name: "Stop",
+            last_assistant_message: "The result has not reached me yet.",
+            background_tasks: [],
+            session_crons: [],
+          },
+          TEST_UNRELATED_INPUT: {
+            hook_event_name: "UserPromptSubmit",
+            prompt:
+              "<task-notification><task-id>other-job</task-id></task-notification>",
+          },
+          TEST_RESULT_INPUT: {
+            hook_event_name: "UserPromptSubmit",
+            prompt:
+              "<task-notification><task-id>review-1</task-id><summary>Review complete.</summary></task-notification>",
+          },
         },
-        TEST_WAITING_PAYLOAD: {
-          hook_event_name: "Stop",
-          last_assistant_message: "The result has not reached me yet.",
-          background_tasks: [],
-          session_crons: [],
-        },
-        TEST_UNRELATED_INPUT: {
-          hook_event_name: "UserPromptSubmit",
-          prompt:
-            "<task-notification><task-id>other-job</task-id></task-notification>",
-        },
-        TEST_RESULT_INPUT: {
-          hook_event_name: "UserPromptSubmit",
-          prompt:
-            "<task-notification><task-id>review-1</task-id><summary>Review complete.</summary></task-notification>",
-        },
-      },
-      script: `run_hook "$TEST_LAUNCH_PAYLOAD"
+        script: `run_hook "$TEST_LAUNCH_PAYLOAD"
 run_hook "$TEST_WAITING_PAYLOAD"
 if [ -e "$ARCHESTRA_AGENT_RUNTIME_DIR/turn-complete" ]; then
   touch "$ARCHESTRA_AGENT_RUNTIME_DIR/premature-completion"
@@ -660,19 +667,20 @@ if [ -e "$ARCHESTRA_AGENT_RUNTIME_DIR/turn-complete" ]; then
   touch "$ARCHESTRA_AGENT_RUNTIME_DIR/premature-completion"
 fi
 run_hook '{"hook_event_name":"Stop","last_assistant_message":"I handled the completed review.","background_tasks":[],"session_crons":[]}'`,
-      verify: async ({ runtime, result }) => {
-        expect(result.code).toBe(0);
-        expect(result.killed).not.toBe(true);
-        await expect(
-          readFile(path.join(runtime, "premature-completion")),
-        ).rejects.toMatchObject({ code: "ENOENT" });
-        expect(result.stdout).toContain("I handled the completed review.");
-        expect(result.stdout).not.toContain(
-          "The result has not reached me yet.",
-        );
-      },
-    });
-  });
+        verify: async ({ runtime, result }) => {
+          expect(result.code).toBe(0);
+          expect(result.killed).not.toBe(true);
+          await expect(
+            readFile(path.join(runtime, "premature-completion")),
+          ).rejects.toMatchObject({ code: "ENOENT" });
+          expect(result.stdout).toContain("I handled the completed review.");
+          expect(result.stdout).not.toContain(
+            "The result has not reached me yet.",
+          );
+        },
+      });
+    },
+  );
 
   test("waits for a fresh answer after Claude acknowledges stopping a background task", async () => {
     await withClaudeHookSequence({
@@ -710,27 +718,26 @@ run_hook '{"hook_event_name":"Stop","last_assistant_message":"I stopped the revi
     });
   });
 
-  test.each([
-    false,
-    true,
-  ])("waits for nested results and fresh parent reports (repeated report: %s)", async (repeat) => {
-    await withClaudeHookSequence({
-      payloads: {
-        TEST_CHILD_LAUNCH: {
-          hook_event_name: "PostToolUse",
-          agent_id: "parent-agent",
-          tool_name: repeat ? "Agent" : "Bash",
-          tool_response: repeat
-            ? { isAsync: true, agentId: "child-job" }
-            : { backgroundTaskId: "child-job" },
+  test.each([false, true])(
+    "waits for nested results and fresh parent reports (repeated report: %s)",
+    async (repeat) => {
+      await withClaudeHookSequence({
+        payloads: {
+          TEST_CHILD_LAUNCH: {
+            hook_event_name: "PostToolUse",
+            agent_id: "parent-agent",
+            tool_name: repeat ? "Agent" : "Bash",
+            tool_response: repeat
+              ? { isAsync: true, agentId: "child-job" }
+              : { backgroundTaskId: "child-job" },
+          },
+          TEST_REPORT: {
+            hook_event_name: "UserPromptSubmit",
+            prompt:
+              "<task-notification><task-id>parent-agent</task-id></task-notification>",
+          },
         },
-        TEST_REPORT: {
-          hook_event_name: "UserPromptSubmit",
-          prompt:
-            "<task-notification><task-id>parent-agent</task-id></task-notification>",
-        },
-      },
-      script: `child_transcript="$ARCHESTRA_AGENT_RUNTIME_DIR/child.jsonl"
+        script: `child_transcript="$ARCHESTRA_AGENT_RUNTIME_DIR/child.jsonl"
 printf '%s\\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"launch-child-job"}]}}' > "$child_transcript"
 child_stop() {
   run_hook "$(jq -n --arg file "$child_transcript" '{hook_event_name:"SubagentStop",agent_id:"parent-agent",agent_transcript_path:$file}')"
@@ -762,18 +769,19 @@ assert_pending`
 }
 run_hook "$TEST_REPORT"
 run_hook '{"hook_event_name":"Stop","last_assistant_message":"The parent handled the final nested result.","background_tasks":[],"session_crons":[]}'`,
-      verify: async ({ runtime, result }) => {
-        expect(result.code).toBe(0);
-        await expect(
-          readFile(path.join(runtime, "premature-completion")),
-        ).rejects.toMatchObject({ code: "ENOENT" });
-        expect(result.stdout).toContain(
-          "The parent handled the final nested result.",
-        );
-        expect(result.stdout).not.toContain("An intermediate answer.");
-      },
-    });
-  });
+        verify: async ({ runtime, result }) => {
+          expect(result.code).toBe(0);
+          await expect(
+            readFile(path.join(runtime, "premature-completion")),
+          ).rejects.toMatchObject({ code: "ENOENT" });
+          expect(result.stdout).toContain(
+            "The parent handled the final nested result.",
+          );
+          expect(result.stdout).not.toContain("An intermediate answer.");
+        },
+      });
+    },
+  );
 
   test("ignores unrelated internal agents and cancels a stopped agent's descendants", async () => {
     await withClaudeHookSequence({
@@ -793,23 +801,21 @@ run_hook '{"hook_event_name":"Stop","last_assistant_message":"The delegated work
     });
   });
 
-  test.each([
-    "untracked",
-    "canceled",
-    "canceled owner",
-  ])("waits for a resumed agent report (%s)", async (previousState) => {
-    await withClaudeHookSequence({
-      payloads: {},
-      script: `${
-        previousState === "canceled owner"
-          ? `run_hook '{"hook_event_name":"PostToolUse","tool_name":"Agent","tool_response":{"isAsync":true,"agentId":"owner-agent"}}'
+  test.each(["untracked", "canceled", "canceled owner"])(
+    "waits for a resumed agent report (%s)",
+    async (previousState) => {
+      await withClaudeHookSequence({
+        payloads: {},
+        script: `${
+          previousState === "canceled owner"
+            ? `run_hook '{"hook_event_name":"PostToolUse","tool_name":"Agent","tool_response":{"isAsync":true,"agentId":"owner-agent"}}'
 run_hook '{"hook_event_name":"PostToolUse","agent_id":"owner-agent","tool_name":"Agent","tool_response":{"isAsync":true,"agentId":"resumed-agent"}}'
 run_hook '{"hook_event_name":"PostToolUse","tool_name":"TaskStop","tool_response":{"task_id":"owner-agent"}}'`
-          : previousState === "canceled"
-            ? `run_hook '{"hook_event_name":"PostToolUse","tool_name":"Agent","tool_response":{"isAsync":true,"agentId":"resumed-agent"}}'
+            : previousState === "canceled"
+              ? `run_hook '{"hook_event_name":"PostToolUse","tool_name":"Agent","tool_response":{"isAsync":true,"agentId":"resumed-agent"}}'
 run_hook '{"hook_event_name":"PostToolUse","tool_name":"TaskStop","tool_response":{"task_id":"resumed-agent"}}'`
-            : ""
-      }
+              : ""
+        }
 run_hook '{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_response":{"success":true,"resumedAgentId":"resumed-agent"}}'
 : > "$ARCHESTRA_AGENT_RUNTIME_DIR/resumed.jsonl"
 run_hook "$(jq -n --arg file "$ARCHESTRA_AGENT_RUNTIME_DIR/resumed.jsonl" '{hook_event_name:"SubagentStop",agent_id:"resumed-agent",agent_transcript_path:$file}')"
@@ -817,17 +823,20 @@ run_hook '{"hook_event_name":"Stop","last_assistant_message":"Waiting for the re
 if [ -e "$ARCHESTRA_AGENT_RUNTIME_DIR/turn-complete" ]; then touch "$ARCHESTRA_AGENT_RUNTIME_DIR/premature-completion"; fi
 run_hook '{"hook_event_name":"UserPromptSubmit","prompt":"<task-notification><task-id>resumed-agent</task-id></task-notification>"}'
 run_hook '{"hook_event_name":"Stop","last_assistant_message":"I handled the resumed agent report.","background_tasks":[],"session_crons":[]}'`,
-      verify: async ({ runtime, result }) => {
-        expect(result.code).toBe(0);
-        expect(result.killed).not.toBe(true);
-        await expect(
-          readFile(path.join(runtime, "premature-completion")),
-        ).rejects.toMatchObject({ code: "ENOENT" });
-        expect(result.stdout).toContain("I handled the resumed agent report.");
-        expect(result.stdout).not.toContain("Waiting for the resumed agent.");
-      },
-    });
-  });
+        verify: async ({ runtime, result }) => {
+          expect(result.code).toBe(0);
+          expect(result.killed).not.toBe(true);
+          await expect(
+            readFile(path.join(runtime, "premature-completion")),
+          ).rejects.toMatchObject({ code: "ENOENT" });
+          expect(result.stdout).toContain(
+            "I handled the resumed agent report.",
+          );
+          expect(result.stdout).not.toContain("Waiting for the resumed agent.");
+        },
+      });
+    },
+  );
 
   test("ignores historical nested reports after resuming an agent", async () => {
     await withClaudeHookSequence({

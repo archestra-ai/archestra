@@ -6,7 +6,6 @@ import { classifyAgentRunFailure } from "@/services/agent-runtime/run-failure";
 import { useMswServer } from "@/test/msw";
 import { agentRuntimeClassDetector } from "./runtime-class";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 
 const ORIGIN = "https://kubernetes.example.test";

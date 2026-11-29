@@ -40,13 +40,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RoleSelect } from "@/components/ui/role-select";
 import { SearchableSelect } from "@/components/ui/searchable-select";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { TablePagination } from "@/components/ui/table-pagination";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -61,11 +54,11 @@ import {
   parseRoleAssignmentBlocked,
   RoleAssignmentBlockedError,
 } from "@/lib/role-assignment-blocked";
-import { useTeams } from "@/lib/teams/team.query";
 import {
   formatTeamPath,
   getTeamDescendantIds,
 } from "@/lib/teams/team-hierarchy";
+import { useTeams } from "@/lib/teams/team.query";
 import { throwOnApiError } from "@/lib/utils/api";
 import { formatRoleName } from "@/lib/utils/role";
 import { cn } from "@/lib/utils/tailwind";
@@ -1159,7 +1152,7 @@ function useTeamSyncSection(syncAvailable: boolean): TeamSyncSectionComponent {
     let cancelled = false;
 
     async function loadEnterpriseSection() {
-      // biome-ignore lint/style/noRestrictedImports: conditional ee component with team sync
+      // oxlint-disable-next-line no-restricted-imports -- conditional ee component with team sync
       const module = await import("./team-sync-section.ee");
       if (!cancelled) {
         setSection(() => module.TeamSyncSection);

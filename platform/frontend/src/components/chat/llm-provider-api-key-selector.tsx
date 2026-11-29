@@ -250,7 +250,6 @@ export function LlmProviderApiKeySelector({
 
   // Reset auto-select tracking when conversation changes so auto-selection
   // re-runs for the new conversation.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally only resetting on conversationId
   useEffect(() => {
     autoSelectedForProviderRef.current = null;
   }, [conversationId]);
@@ -259,7 +258,6 @@ export function LlmProviderApiKeySelector({
   // Uses provider-based tracking instead of a boolean flag to allow re-selection when the
   // provider genuinely changes (e.g., user picks a model from a different provider) while
   // preventing infinite loops from our own mutations causing provider changes.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: adding updateConversationMutation as a dependency would cause a infinite loop
   useEffect(() => {
     // Skip if loading or no keys available
     if (suppressAutoSelect || isLoading || availableKeys.length === 0) return;
@@ -320,6 +318,7 @@ export function LlmProviderApiKeySelector({
         onApiKeyChange(keyToSelect.id);
       }
     }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- adding updateConversationMutation as a dependency would cause a infinite loop
   }, [
     availableKeys,
     currentConversationChatApiKeyId,

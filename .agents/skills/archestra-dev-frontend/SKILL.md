@@ -23,7 +23,7 @@ pnpm knip   # flags unused exports; part of frontend check:ci
 
 ## File and folder naming
 
-`platform/frontend/AGENTS.md`, "Conventions", holds the table: `_parts/` for route-private folders, `use-<thing>.ts` hooks beside their feature, kebab-case names, and the closed list of dot suffixes. Biome enforces it, so a misnamed file fails `pnpm lint`.
+`platform/frontend/AGENTS.md`, "Conventions", holds the table: `_parts/` for route-private folders, `use-<thing>.ts` hooks beside their feature, kebab-case names, and the closed list of dot suffixes. oxlint enforces it, so a misnamed file fails `pnpm lint`.
 
 ## Data fetching
 
@@ -59,7 +59,7 @@ pnpm knip   # flags unused exports; part of frontend check:ci
 
 ## Buttons
 
-Never use a raw `<button>`; use `Button` with a standard size. `tools/biome-plugins/no-raw-button.grit` fails the build on a raw `<button>` outside `components/ui/`, and its diagnostics cannot be suppressed.
+Never use a raw `<button>`; use `Button` with a standard size. The `archestra/no-raw-button` rule in `tools/oxlint-plugins/archestra.mjs` fails the build on a raw `<button>` outside `components/ui/`; do not suppress it.
 
 Pick the size by where the button sits:
 
@@ -74,7 +74,7 @@ Selects and toggles that sit beside buttons take the same height: `SelectTrigger
 A clickable surface that does not look like a button — a whole row, card, tile, listbox option, or a glyph inside a chip — uses `UnstyledButton` from `components/ui/unstyled-button.tsx`. Do not use it to dodge `Button`'s sizes.
 - Keep components small and focused, with extracted business logic where it improves clarity.
 - Keep frontend files flat where practical and avoid barrel files.
-- Import helpers from focused `@/lib/utils/*` modules (`tailwind` for `cn`, `api` for API errors, `date-time` for dates). The `@/lib/utils` barrel eagerly loads unrelated modules, including `date-fns`, in every test or server module that imports it. Biome rejects that barrel path.
+- Import helpers from focused `@/lib/utils/*` modules (`tailwind` for `cn`, `api` for API errors, `date-time` for dates). The `@/lib/utils` barrel eagerly loads unrelated modules, including `date-fns`, in every test or server module that imports it. oxlint rejects that barrel path.
 - Only export what is needed externally.
 
 ## Notices, warnings, and announcements
@@ -136,7 +136,7 @@ on page 3.
 
 Chrome page-translate re-parents bare text nodes into `<font>` wrappers. React still holds the original nodes, so deleting one — or inserting an element before it — throws `NotFoundError` and crashes the page (facebook/react#11538, no upstream fix). Never let React add, remove, or replace a **bare** text node: wrap conditional text in an element so only elements move.
 
-`tools/biome-plugins/no-conditional-bare-jsx-text.grit` fails the build on the shapes below, and its diagnostics cannot be suppressed with `biome-ignore` — write them wrapped in the first place:
+The `archestra/no-conditional-bare-jsx-text` rule in `tools/oxlint-plugins/archestra.mjs` fails the build on the shapes below; do not suppress it — write them wrapped in the first place:
 
 - `{cond ? <Icon /> : "More"}` → `{cond ? <Icon /> : <span>More</span>}`.
 - `{cond ? (<><Loader2 />Loading…</>) : ("Load more")}` → wrap both branches; the fragment's own bare text is deleted when the branch flips, so `<span>Loading…</span>` inside it and `<span>Load more</span>` for the string.

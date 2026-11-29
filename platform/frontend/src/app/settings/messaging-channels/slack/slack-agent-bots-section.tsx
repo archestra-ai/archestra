@@ -55,7 +55,6 @@ import {
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useSession } from "@/lib/auth/auth.query";
-import { useAllChatOpsBindings } from "@/lib/chatops/chatops.query";
 import {
   useConvertSlackAppToAgentBot,
   useCreateSlackAgentBotApp,
@@ -68,6 +67,7 @@ import {
   useUpdateSlackAgentBot,
   useUpdateSlackChatOpsConfig,
 } from "@/lib/chatops/chatops-config.query";
+import { useAllChatOpsBindings } from "@/lib/chatops/chatops.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";

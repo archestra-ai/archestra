@@ -34,14 +34,14 @@ import {
 import { IdentityFields } from "@/components/identity-fields";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import {
+  SettingsSection,
+  SettingsSectionGroup,
+} from "@/components/settings-section";
+import {
   type RuntimeAccountsChange,
   RuntimeAccountsField,
   runtimeAccountsAfter,
 } from "@/components/settings/runtime-accounts-field";
-import {
-  SettingsSection,
-  SettingsSectionGroup,
-} from "@/components/settings-section";
 import { TabbedDialogShell } from "@/components/tabbed-dialog-shell";
 import { Button } from "@/components/ui/button";
 import {
@@ -146,7 +146,6 @@ export function CustomRuntimeDialog({
   // was said on: another command or protocol shows its own.
   const [noAccount, setNoAccount] = useState(false);
   const cardsOf = `${runtime.command?.[0] ?? ""}:${runtime.inferenceProtocol}`;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the cards the runtime shows change
   useEffect(() => {
     setNoAccount(false);
   }, [cardsOf]);

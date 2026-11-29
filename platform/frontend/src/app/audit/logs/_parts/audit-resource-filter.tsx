@@ -84,7 +84,10 @@ export function AuditResourceFilter({
   const selected = search.selected;
   // Until the new type's (or search's) names arrive, the hook still holds the
   // previous ones; list none rather than show them under the wrong heading.
-  const options = search.isPreviousData ? [] : search.options;
+  const options = useMemo(
+    () => (search.isPreviousData ? [] : search.options),
+    [search.isPreviousData, search.options],
+  );
 
   // An event picked after the resource can rule its type out; drop the
   // resource then, or the two filters together match nothing.

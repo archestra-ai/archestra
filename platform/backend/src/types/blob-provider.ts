@@ -60,17 +60,15 @@ const S3BlobProviderConfigInputSchema = z
     message: "The assume role auth method needs a role ARN",
     path: ["roleArn"],
   })
-  .transform(
-    (config): z.infer<typeof S3BlobProviderConfigSchema> => ({
-      ...config,
-      keyPrefix: normalizeKeyPrefix(config.keyPrefix),
-      endpoint: config.endpoint || null,
-      roleArn:
-        config.authMethod === "assume_role" ? config.roleArn || null : null,
-      externalId:
-        config.authMethod === "assume_role" ? config.externalId || null : null,
-    }),
-  );
+  .transform((config): z.infer<typeof S3BlobProviderConfigSchema> => ({
+    ...config,
+    keyPrefix: normalizeKeyPrefix(config.keyPrefix),
+    endpoint: config.endpoint || null,
+    roleArn:
+      config.authMethod === "assume_role" ? config.roleArn || null : null,
+    externalId:
+      config.authMethod === "assume_role" ? config.externalId || null : null,
+  }));
 
 /** Secret part of an S3 provider: a static access key. */
 export const S3BlobProviderCredentialsSchema = z.object({
@@ -106,12 +104,10 @@ const GcsBlobProviderConfigInputSchema = z
     keyPrefix: keyPrefixInput(),
     authMethod: GcsAuthMethodSchema,
   })
-  .transform(
-    (config): z.infer<typeof GcsBlobProviderConfigSchema> => ({
-      ...config,
-      keyPrefix: normalizeKeyPrefix(config.keyPrefix),
-    }),
-  );
+  .transform((config): z.infer<typeof GcsBlobProviderConfigSchema> => ({
+    ...config,
+    keyPrefix: normalizeKeyPrefix(config.keyPrefix),
+  }));
 
 /** Secret part of a GCS provider: a service account JSON key. */
 export const GcsBlobProviderCredentialsSchema = z.object({
@@ -189,21 +185,19 @@ const AzureBlobProviderConfigInputSchema = z
       path: ["clientId"],
     },
   )
-  .transform(
-    (config): z.infer<typeof AzureBlobProviderConfigSchema> => ({
-      ...config,
-      keyPrefix: normalizeKeyPrefix(config.keyPrefix),
-      endpoint: config.endpoint ? config.endpoint.replace(/\/+$/, "") : null,
-      tenantId:
-        config.authMethod === "service_principal"
-          ? config.tenantId || null
-          : null,
-      clientId:
-        config.authMethod === "service_principal"
-          ? config.clientId || null
-          : null,
-    }),
-  );
+  .transform((config): z.infer<typeof AzureBlobProviderConfigSchema> => ({
+    ...config,
+    keyPrefix: normalizeKeyPrefix(config.keyPrefix),
+    endpoint: config.endpoint ? config.endpoint.replace(/\/+$/, "") : null,
+    tenantId:
+      config.authMethod === "service_principal"
+        ? config.tenantId || null
+        : null,
+    clientId:
+      config.authMethod === "service_principal"
+        ? config.clientId || null
+        : null,
+  }));
 
 /** Secret part of an Azure provider; which field depends on the auth method. */
 export const AzureBlobProviderCredentialsSchema = z.object({

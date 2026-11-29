@@ -168,24 +168,24 @@ it("keeps global permissions read-only for a policy reader", async () => {
   ).not.toBeInTheDocument();
   expect(writes).toHaveLength(0);
 });
-it.each([
-  "mcp",
-  "llm",
-])("opens the unified policy for a legacy %s deep link", async (kind) => {
-  vi.mocked(useSearchParams).mockReturnValue(
-    new URLSearchParams(
-      `permissions=all&permissionResource=${kind}OauthClient&search=example`,
-    ) as ReturnType<typeof useSearchParams>,
-  );
-  const replace = vi.fn();
-  vi.mocked(useRouter).mockReturnValue({ replace } as unknown as ReturnType<
-    typeof useRouter
-  >);
-  const user = renderEntry();
-  expect(await screen.findByText("OAuth reviewers")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Done" }));
-  expect(replace).toHaveBeenCalledWith(
-    "/settings/oauth-clients?search=example",
-    { scroll: false },
-  );
-});
+it.each(["mcp", "llm"])(
+  "opens the unified policy for a legacy %s deep link",
+  async (kind) => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams(
+        `permissions=all&permissionResource=${kind}OauthClient&search=example`,
+      ) as ReturnType<typeof useSearchParams>,
+    );
+    const replace = vi.fn();
+    vi.mocked(useRouter).mockReturnValue({ replace } as unknown as ReturnType<
+      typeof useRouter
+    >);
+    const user = renderEntry();
+    expect(await screen.findByText("OAuth reviewers")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(replace).toHaveBeenCalledWith(
+      "/settings/oauth-clients?search=example",
+      { scroll: false },
+    );
+  },
+);

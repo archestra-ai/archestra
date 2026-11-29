@@ -16,7 +16,7 @@ function Probe({ name }: { name: string }) {
   router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: counts mounts
+  // Counts mounts.
   useState(() => mounts++);
   return (
     <output>

@@ -80,9 +80,8 @@ describe("GET /api/skill-sandbox/artifacts/:artifactId", () => {
         organizationId;
     });
 
-    const { default: skillSandboxArtifactRoutes } = await import(
-      "./skill-sandbox-artifact"
-    );
+    const { default: skillSandboxArtifactRoutes } =
+      await import("./skill-sandbox-artifact");
     await app.register(skillSandboxArtifactRoutes);
   });
 
@@ -405,9 +404,8 @@ describe("GET /api/skill-sandbox/conversations/:conversationId/artifacts", () =>
       (request as typeof request & { organizationId: string }).organizationId =
         organizationId;
     });
-    const { default: skillSandboxArtifactRoutes } = await import(
-      "./skill-sandbox-artifact"
-    );
+    const { default: skillSandboxArtifactRoutes } =
+      await import("./skill-sandbox-artifact");
     await app.register(skillSandboxArtifactRoutes);
   });
   afterEach(async () => {
@@ -488,9 +486,8 @@ describe("project file cross-user access", () => {
       (request as typeof request & { organizationId: string }).organizationId =
         organizationId;
     });
-    const { default: skillSandboxArtifactRoutes } = await import(
-      "./skill-sandbox-artifact"
-    );
+    const { default: skillSandboxArtifactRoutes } =
+      await import("./skill-sandbox-artifact");
     await app.register(skillSandboxArtifactRoutes);
     await app.ready();
   });
@@ -675,9 +672,8 @@ describe("DELETE /api/skill-sandbox/artifacts/:artifactId", () => {
       (request as typeof request & { organizationId: string }).organizationId =
         organizationId;
     });
-    const { default: skillSandboxArtifactRoutes } = await import(
-      "./skill-sandbox-artifact"
-    );
+    const { default: skillSandboxArtifactRoutes } =
+      await import("./skill-sandbox-artifact");
     await app.register(skillSandboxArtifactRoutes);
     await app.ready();
   });
@@ -802,9 +798,8 @@ describe("conversation-artifacts route", () => {
       (request as typeof request & { organizationId: string }).organizationId =
         organizationId;
     });
-    const { default: skillSandboxArtifactRoutes } = await import(
-      "./skill-sandbox-artifact"
-    );
+    const { default: skillSandboxArtifactRoutes } =
+      await import("./skill-sandbox-artifact");
     await app.register(skillSandboxArtifactRoutes);
     await app.ready();
     return app;
@@ -867,9 +862,8 @@ describe("GET /api/skill-sandbox/artifacts/:artifactId — project admin oversig
       (request as typeof request & { organizationId: string }).organizationId =
         organizationId;
     });
-    const { default: skillSandboxArtifactRoutes } = await import(
-      "./skill-sandbox-artifact"
-    );
+    const { default: skillSandboxArtifactRoutes } =
+      await import("./skill-sandbox-artifact");
     await app.register(skillSandboxArtifactRoutes);
   });
 
@@ -968,9 +962,8 @@ describe("PUT /api/skill-sandbox/artifacts/:artifactId/content", () => {
       (request as typeof request & { organizationId: string }).organizationId =
         organizationId;
     });
-    const { default: skillSandboxArtifactRoutes } = await import(
-      "./skill-sandbox-artifact"
-    );
+    const { default: skillSandboxArtifactRoutes } =
+      await import("./skill-sandbox-artifact");
     await app.register(skillSandboxArtifactRoutes);
   });
 

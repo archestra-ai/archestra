@@ -62,7 +62,6 @@ export function ValidationRunMatrix({
   );
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-pin when the column count changes
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollLeft = el.scrollWidth;
@@ -128,7 +127,6 @@ export function ValidationRunMatrix({
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         {/* ---- The grid ---- */}
         <div className="min-w-0 flex-1 overflow-hidden rounded-xl border bg-card">
-          {/* biome-ignore lint/a11y/noStaticElementInteractions: leaving the grid only clears the hover preview */}
           <div
             ref={scrollRef}
             className="overflow-x-auto overscroll-x-contain"
@@ -1156,7 +1154,7 @@ function InlineCode({ text }: { text: string }) {
       {parts.map((part, index) =>
         part.startsWith("`") && part.endsWith("`") && part.length > 1 ? (
           <code
-            // biome-ignore lint/suspicious/noArrayIndexKey: static split of one string
+            // oxlint-disable-next-line react/no-array-index-key -- static split of one string
             key={index}
             className="rounded bg-muted px-1 py-px font-mono text-[0.85em]"
           >

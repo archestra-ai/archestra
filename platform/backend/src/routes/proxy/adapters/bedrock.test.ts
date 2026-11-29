@@ -1161,34 +1161,37 @@ describe("Bedrock sampling-param fallback", () => {
   test.each([
     "The model returned the following errors: `temperature` is deprecated for this model.",
     "This model doesn't support the temperature field. Remove temperature and try again.",
-  ])("retries without temperature while keeping other params: %s", async (message) => {
-    const request = createConverseRequest({
-      inferenceConfig: { temperature: 0.7, topP: 0.9, maxTokens: 100 },
-    });
-    const seenInferenceConfigs: Array<unknown> = [];
-    const client = {
-      converse: async (_modelId: string, input: Record<string, unknown>) => {
-        seenInferenceConfigs.push(input.inferenceConfig);
-        if (seenInferenceConfigs.length === 1) {
-          throw makeRejectedTemperatureError(message);
-        }
-        return okResponse;
-      },
-    };
+  ])(
+    "retries without temperature while keeping other params: %s",
+    async (message) => {
+      const request = createConverseRequest({
+        inferenceConfig: { temperature: 0.7, topP: 0.9, maxTokens: 100 },
+      });
+      const seenInferenceConfigs: Array<unknown> = [];
+      const client = {
+        converse: async (_modelId: string, input: Record<string, unknown>) => {
+          seenInferenceConfigs.push(input.inferenceConfig);
+          if (seenInferenceConfigs.length === 1) {
+            throw makeRejectedTemperatureError(message);
+          }
+          return okResponse;
+        },
+      };
 
-    const response = await bedrockAdapterFactory.execute(client, request);
+      const response = await bedrockAdapterFactory.execute(client, request);
 
-    // Retried exactly once; the first attempt sent temperature, the retry
-    // dropped only temperature and preserved topP + maxTokens.
-    expect(seenInferenceConfigs).toHaveLength(2);
-    expect(seenInferenceConfigs[0]).toEqual({
-      temperature: 0.7,
-      topP: 0.9,
-      maxTokens: 100,
-    });
-    expect(seenInferenceConfigs[1]).toEqual({ topP: 0.9, maxTokens: 100 });
-    expect(response.output?.message?.content?.[0]).toEqual({ text: "ok" });
-  });
+      // Retried exactly once; the first attempt sent temperature, the retry
+      // dropped only temperature and preserved topP + maxTokens.
+      expect(seenInferenceConfigs).toHaveLength(2);
+      expect(seenInferenceConfigs[0]).toEqual({
+        temperature: 0.7,
+        topP: 0.9,
+        maxTokens: 100,
+      });
+      expect(seenInferenceConfigs[1]).toEqual({ topP: 0.9, maxTokens: 100 });
+      expect(response.output?.message?.content?.[0]).toEqual({ text: "ok" });
+    },
+  );
 
   test("streaming retries Bedrock's rejected temperature before yielding events", async () => {
     const request = createConverseRequest({
@@ -1328,33 +1331,37 @@ describe("Bedrock structured-output fallback", () => {
     "The outputConfig field is not supported together with citations.",
   ];
 
-  test.each(
-    schemaErrors,
-  )("returns a refused schema to the caller without a retry: %s", async (message) => {
-    const converse = vi.fn().mockRejectedValue(makeBedrockError(message));
+  test.each(schemaErrors)(
+    "returns a refused schema to the caller without a retry: %s",
+    async (message) => {
+      const converse = vi.fn().mockRejectedValue(makeBedrockError(message));
 
-    await expect(
-      bedrockAdapterFactory.execute(
-        { converse },
-        createConverseRequest({ outputConfig }),
-      ),
-    ).rejects.toThrow(message);
-    expect(converse).toHaveBeenCalledTimes(1);
-  });
+      await expect(
+        bedrockAdapterFactory.execute(
+          { converse },
+          createConverseRequest({ outputConfig }),
+        ),
+      ).rejects.toThrow(message);
+      expect(converse).toHaveBeenCalledTimes(1);
+    },
+  );
 
-  test.each(
-    schemaErrors,
-  )("streaming returns a refused schema to the caller without a retry: %s", async (message) => {
-    const converseStream = vi.fn().mockRejectedValue(makeBedrockError(message));
+  test.each(schemaErrors)(
+    "streaming returns a refused schema to the caller without a retry: %s",
+    async (message) => {
+      const converseStream = vi
+        .fn()
+        .mockRejectedValue(makeBedrockError(message));
 
-    await expect(
-      bedrockAdapterFactory.executeStream(
-        { converseStream },
-        createConverseRequest({ outputConfig }),
-      ),
-    ).rejects.toThrow(message);
-    expect(converseStream).toHaveBeenCalledTimes(1);
-  });
+      await expect(
+        bedrockAdapterFactory.executeStream(
+          { converseStream },
+          createConverseRequest({ outputConfig }),
+        ),
+      ).rejects.toThrow(message);
+      expect(converseStream).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe("Bedrock replayed tool-call ids", () => {

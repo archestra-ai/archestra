@@ -102,45 +102,45 @@ describe("a custom runtime's Claude account", () => {
     expect(resolved.json().runtime).not.toHaveProperty("claudeCode");
   });
 
-  test.for([
-    "provider",
-    "subscription",
-  ] as const)("starts the agent of a builder who may use but not configure it on the runtime's account, and leaves them the one they name (%s)", async (authentication) => {
-    const template = claudeTemplate(authentication);
-    expect((await saveSettings([template])).statusCode).toBe(200);
-    await grantRuntime({
-      organizationId: ctx.organizationId,
-      scope: template.id,
-      userId: ctx.member.id,
-      actions: ["read", "use"],
-    });
-    ctx.caller = ctx.member;
-    const create = (runtime: object) =>
-      ctx.app.inject({
-        method: "POST",
-        url: "/api/agents",
-        payload: { agentType: "agent", name: "Worker", runtime },
+  test.for(["provider", "subscription"] as const)(
+    "starts the agent of a builder who may use but not configure it on the runtime's account, and leaves them the one they name (%s)",
+    async (authentication) => {
+      const template = claudeTemplate(authentication);
+      expect((await saveSettings([template])).statusCode).toBe(200);
+      await grantRuntime({
+        organizationId: ctx.organizationId,
+        scope: template.id,
+        userId: ctx.member.id,
+        actions: ["read", "use"],
       });
-    const other = authentication === "provider" ? "subscription" : "provider";
+      ctx.caller = ctx.member;
+      const create = (runtime: object) =>
+        ctx.app.inject({
+          method: "POST",
+          url: "/api/agents",
+          payload: { agentType: "agent", name: "Worker", runtime },
+        });
+      const other = authentication === "provider" ? "subscription" : "provider";
 
-    const named = await create({
-      ...template.runtime,
-      claudeCode: { authentication: other, model: "sonnet" },
-    });
-    const { claudeCode: _, ...unnamed } = template.runtime;
-    const started = await create(unnamed);
+      const named = await create({
+        ...template.runtime,
+        claudeCode: { authentication: other, model: "sonnet" },
+      });
+      const { claudeCode: _, ...unnamed } = template.runtime;
+      const started = await create(unnamed);
 
-    // The runtime's account is no rule: the one they name is stored as sent.
-    expect(named.statusCode, named.body).toBe(200);
-    expect(named.json().runtime.claudeCode).toEqual({
-      authentication: other,
-      model: "sonnet",
-    });
-    // An agent that names none starts on the runtime's.
-    expect(started.statusCode, started.body).toBe(200);
-    expect(started.json().runtime.claudeCode).toEqual({
-      authentication,
-      model: "opus",
-    });
-  });
+      // The runtime's account is no rule: the one they name is stored as sent.
+      expect(named.statusCode, named.body).toBe(200);
+      expect(named.json().runtime.claudeCode).toEqual({
+        authentication: other,
+        model: "sonnet",
+      });
+      // An agent that names none starts on the runtime's.
+      expect(started.statusCode, started.body).toBe(200);
+      expect(started.json().runtime.claudeCode).toEqual({
+        authentication,
+        model: "opus",
+      });
+    },
+  );
 });

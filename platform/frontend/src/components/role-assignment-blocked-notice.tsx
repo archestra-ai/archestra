@@ -110,7 +110,7 @@ function Item({ item }: { item: BlockedItem }) {
       {label}
     </Link>
   ) : (
-    // biome-ignore lint/a11y/noNoninteractiveTabindex: focus opens the tooltip naming the missing permissions.
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus opens the tooltip naming the missing permissions.
     <span tabIndex={0} className={className}>
       {label}
     </span>

@@ -36,9 +36,8 @@ describe("schedule trigger routes", () => {
       ).organizationId = organizationId;
     });
 
-    const { default: scheduleTriggerRoutes } = await import(
-      "./schedule-trigger"
-    );
+    const { default: scheduleTriggerRoutes } =
+      await import("./schedule-trigger");
     registerAuditLogHook(app);
     await app.register(scheduleTriggerRoutes);
   });

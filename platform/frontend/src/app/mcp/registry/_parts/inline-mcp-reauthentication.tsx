@@ -4,13 +4,13 @@ import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
-import { useInitiateOAuth } from "@/lib/auth/oauth.query";
 import {
   setOAuthCatalogId,
   setOAuthMcpServerId,
   setOAuthReturnUrl,
   setOAuthState,
 } from "@/lib/auth/oauth-session";
+import { useInitiateOAuth } from "@/lib/auth/oauth.query";
 import { useReauthenticateMcpServer } from "@/lib/mcp/mcp-server.query";
 import { buildRemoteInstallCredentialPayload } from "@/lib/mcp/remote-install-payload";
 import { LocalServerInstallDialog } from "./local-server-install-dialog";

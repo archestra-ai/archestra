@@ -4,13 +4,13 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useSession } from "@/lib/auth/auth.query";
 import {
-  IMPERSONATION_RETURN_MARGIN_MS,
-  useStopImpersonating,
-} from "@/lib/impersonation.query";
-import {
   IMPERSONATION_ENDED_TEXT,
   impersonationEndedNotice,
 } from "@/lib/impersonation-ended-notice";
+import {
+  IMPERSONATION_RETURN_MARGIN_MS,
+  useStopImpersonating,
+} from "@/lib/impersonation.query";
 
 /** How long after an attempt that did not bring the admin back the app tries again. */
 const RETURN_RETRY_MS = 15 * 1000;

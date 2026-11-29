@@ -751,7 +751,7 @@ function anthropicEventsToOpenAiChunks(ctx: {
   getUsage(): UsageView | null;
   stoppedOnSequence(): boolean;
 } {
-  // biome-ignore lint/suspicious/noExplicitAny: Anthropic SDK event union
+  // oxlint-disable-next-line typescript/no-explicit-any -- Anthropic SDK event union
   type Event = any;
   let nextToolIndex = 0;
   let toolIndexByBlock = new Map<number, number>();

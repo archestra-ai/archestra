@@ -218,9 +218,10 @@ function getAzureResponsesDefaultQuery(
     : undefined;
 }
 
-class AzureResponsesRequestAdapter
-  implements LLMRequestAdapter<AzureResponsesRequest, AzureResponseInput>
-{
+class AzureResponsesRequestAdapter implements LLMRequestAdapter<
+  AzureResponsesRequest,
+  AzureResponseInput
+> {
   readonly provider = "azure" as const;
   private request: AzureResponsesRequest;
   private modifiedModel: string | null = null;
@@ -377,9 +378,7 @@ class AzureResponsesRequestAdapter
   }
 }
 
-class AzureResponsesResponseAdapter
-  implements LLMResponseAdapter<AzureResponsesResponse>
-{
+class AzureResponsesResponseAdapter implements LLMResponseAdapter<AzureResponsesResponse> {
   readonly provider = "azure" as const;
   private response: AzureResponsesResponse;
 
@@ -515,9 +514,10 @@ class AzureResponsesResponseAdapter
   }
 }
 
-class AzureResponsesStreamAdapter
-  implements LLMStreamAdapter<AzureResponsesStreamChunk, AzureResponsesResponse>
-{
+class AzureResponsesStreamAdapter implements LLMStreamAdapter<
+  AzureResponsesStreamChunk,
+  AzureResponsesResponse
+> {
   readonly provider = "azure" as const;
   readonly state = createStreamAccumulatorState();
   private completedResponse: AzureResponsesResponse | null = null;

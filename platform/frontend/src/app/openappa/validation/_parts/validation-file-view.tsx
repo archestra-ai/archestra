@@ -319,7 +319,6 @@ function TerminalPane(props: ValidationFileViewProps) {
   const revealed = useStream(rows.length, streamKey, !run.running);
 
   // Follow the stream like a terminal.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when output grows
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -1227,7 +1226,6 @@ type FileRunStatus = ValidationFileViewProps["fileRuns"][number]["status"];
 function useStream(total: number, key: number, enabled: boolean) {
   const [revealed, setRevealed] = useState(0);
   const reduceMotion = usePrefersReducedMotion();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: restart on key
   useEffect(() => {
     setRevealed(0);
   }, [key]);

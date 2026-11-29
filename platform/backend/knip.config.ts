@@ -47,8 +47,9 @@ const config: KnipConfig = {
     "tsrs",
   ],
   ignoreBinaries: [
-    // biome is in root package.json
-    "biome",
+    // oxlint and oxfmt are in root package.json
+    "oxlint",
+    "oxfmt",
     // System tools that tests run where the machine has them.
     "kubectl",
     "unshare",

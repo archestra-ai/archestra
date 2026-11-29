@@ -583,11 +583,11 @@ export function SetupChecklist({
     if (include.state === "waiting") await settleInclude(read);
   }
   // Runs once, when the step is shown.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one run per showing
   useEffect(() => {
     if (started.current) return;
     started.current = true;
     void run();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- one run per showing
   }, []);
 
   // What the repository holds now, read again after each pull: a merge or an
@@ -642,7 +642,7 @@ export function SetupChecklist({
     if (includeView.state === "done")
       return (
         <span>
-          {policyFile} includes <code>{directory}/*.toml</code>.
+          {policyFile} includes <code>{`${directory}/*.toml`}</code>.
         </span>
       );
     // Merged is the only done: a pull request that carries the include waits
@@ -662,7 +662,8 @@ export function SetupChecklist({
           (setupPull?.number ?? status?.source?.setupPullRequestNumber)
             ? "carries the initial policy with"
             : "adds"}{" "}
-          <code>{directory}/*.toml</code> to {policyFile}: waiting for merge.
+          <code>{`${directory}/*.toml`}</code> to {policyFile}: waiting for
+          merge.
         </span>
       );
     if (includeView.state === "failed")
@@ -675,7 +676,7 @@ export function SetupChecklist({
     return (
       <span>
         Opening the pull request that starts <code>{directory}/</code> and adds{" "}
-        <code>{directory}/*.toml</code> to {policyFile}
+        <code>{`${directory}/*.toml`}</code> to {policyFile}
       </span>
     );
   })();

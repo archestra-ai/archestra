@@ -107,50 +107,50 @@ test.each([
     forwarded: ["--concurrency=2", "--", "run"],
     expected: ["--concurrency=2", "--", "run"],
   },
-])("$mode works without native TypeScript support and limits workspace concurrency", ({
-  mode,
-  task,
-  forwarded = [],
-  expected = ["--concurrency=1"],
-}) => {
-  const recorded = path.join(dir, "turbo-arguments");
-  const turbo = path.join(dir, "turbo");
-  fs.writeFileSync(
-    turbo,
-    `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(recorded)}, JSON.stringify(process.argv.slice(2)));\n`,
-  );
-  fs.chmodSync(turbo, 0o755);
-  const platform = path.resolve(__dirname, "../../..");
-  const result = spawnSync(
-    process.execPath,
-    [
-      ...(process.features.typescript ? ["--no-experimental-strip-types"] : []),
-      path.join(platform, "scripts/check-workspace.mjs"),
-      mode,
-      "--filter=@backend",
-      ...forwarded,
-    ],
-    {
-      cwd: platform,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PATH: `${dir}${path.delimiter}${process.env.PATH}`,
-        ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_LIMIT: "4Gi",
-        ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST: "1",
-        ARCHESTRA_DEV_LITE_STATE_DIR: path.join(dir, "dev-lite"),
-        ARCHESTRA_HEAVY_LANE: "held",
+])(
+  "$mode works without native TypeScript support and limits workspace concurrency",
+  ({ mode, task, forwarded = [], expected = ["--concurrency=1"] }) => {
+    const recorded = path.join(dir, "turbo-arguments");
+    const turbo = path.join(dir, "turbo");
+    fs.writeFileSync(
+      turbo,
+      `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(recorded)}, JSON.stringify(process.argv.slice(2)));\n`,
+    );
+    fs.chmodSync(turbo, 0o755);
+    const platform = path.resolve(__dirname, "../../..");
+    const result = spawnSync(
+      process.execPath,
+      [
+        ...(process.features.typescript
+          ? ["--no-experimental-strip-types"]
+          : []),
+        path.join(platform, "scripts/check-workspace.mjs"),
+        mode,
+        "--filter=@backend",
+        ...forwarded,
+      ],
+      {
+        cwd: platform,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${dir}${path.delimiter}${process.env.PATH}`,
+          ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_LIMIT: "4Gi",
+          ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST: "1",
+          ARCHESTRA_DEV_LITE_STATE_DIR: path.join(dir, "dev-lite"),
+          ARCHESTRA_HEAVY_LANE: "held",
+        },
       },
-    },
-  );
-  expect(result.error).toBeUndefined();
-  expect(result.status, result.stderr).toBe(0);
-  expect(JSON.parse(fs.readFileSync(recorded, "utf8"))).toEqual([
-    task,
-    "--filter=@backend",
-    ...expected,
-  ]);
-});
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(fs.readFileSync(recorded, "utf8"))).toEqual([
+      task,
+      "--filter=@backend",
+      ...expected,
+    ]);
+  },
+);
 
 test("a frontend build runs the bundler with the options it is given", () => {
   const recorded = path.join(dir, "vite-build");
@@ -197,68 +197,75 @@ function nodeCheck(
   };
 }
 
-test.each([
-  false,
-  true,
-])("shared checks run the compiler once with Turbo (%s)", (turbo) => {
-  const platform = path.join(dir, "shared checks");
-  const shared = path.join(platform, "shared");
-  const scripts = path.join(platform, "scripts");
-  fs.mkdirSync(shared, { recursive: true });
-  fs.mkdirSync(scripts);
-  fs.writeFileSync(
-    path.join(shared, "package.json"),
-    '{"name":"@archestra/shared"}',
-  );
-  const source = path.resolve(__dirname, "../../..");
-  fs.symlinkSync(
-    path.join(source, "node_modules"),
-    path.join(platform, "node_modules"),
-    "junction",
-  );
-  for (const file of [
-    "check-workspace.mjs",
-    "check-workspace.ts",
-    "check-sequence.ts",
-    "commit-scope.ts",
-    "heavy-lane.ts",
-  ]) {
-    fs.copyFileSync(
-      path.join(source, "scripts", file),
-      path.join(scripts, file),
+test.each([false, true])(
+  "shared checks run the compiler once with Turbo (%s)",
+  (turbo) => {
+    const platform = path.join(dir, "shared checks");
+    const shared = path.join(platform, "shared");
+    const scripts = path.join(platform, "scripts");
+    fs.mkdirSync(shared, { recursive: true });
+    fs.mkdirSync(scripts);
+    fs.writeFileSync(
+      path.join(shared, "package.json"),
+      '{"name":"@archestra/shared"}',
     );
-  }
-  fs.copyFileSync(
-    path.join(source, "vitest.resources.ts"),
-    path.join(platform, "vitest.resources.ts"),
-  );
-  const recorded = path.join(dir, "shared-tools");
-  const record = `require("node:fs").appendFileSync(${JSON.stringify(recorded)}, require("node:path").basename(process.argv[1]) + "\\n");`;
-  fs.writeFileSync(path.join(scripts, "type-check.ts"), record);
-  for (const tool of ["knip", "biome"]) {
-    fs.writeFileSync(path.join(dir, tool), `#!${process.execPath}\n${record}`);
-    fs.chmodSync(path.join(dir, tool), 0o755);
-  }
-  const result = spawnSync(
-    process.execPath,
-    [
-      ...(process.features.typescript ? ["--no-experimental-strip-types"] : []),
-      path.join(scripts, "check-workspace.mjs"),
-      "commit",
-    ],
-    {
-      cwd: shared,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PATH: `${dir}${path.delimiter}${process.env.PATH}`,
-        TURBO_HASH: turbo ? "task-hash" : "",
-        ARCHESTRA_HEAVY_LANE: "held",
+    const source = path.resolve(__dirname, "../../..");
+    fs.symlinkSync(
+      path.join(source, "node_modules"),
+      path.join(platform, "node_modules"),
+      "junction",
+    );
+    for (const file of [
+      "check-workspace.mjs",
+      "check-workspace.ts",
+      "check-sequence.ts",
+      "commit-scope.ts",
+      "heavy-lane.ts",
+    ]) {
+      fs.copyFileSync(
+        path.join(source, "scripts", file),
+        path.join(scripts, file),
+      );
+    }
+    fs.copyFileSync(
+      path.join(source, "vitest.resources.ts"),
+      path.join(platform, "vitest.resources.ts"),
+    );
+    const recorded = path.join(dir, "shared-tools");
+    const record = `require("node:fs").appendFileSync(${JSON.stringify(recorded)}, require("node:path").basename(process.argv[1]) + "\\n");`;
+    fs.writeFileSync(path.join(scripts, "type-check.ts"), record);
+    for (const tool of ["knip", "oxlint", "oxfmt"]) {
+      fs.writeFileSync(
+        path.join(dir, tool),
+        `#!${process.execPath}\n${record}`,
+      );
+      fs.chmodSync(path.join(dir, tool), 0o755);
+    }
+    const result = spawnSync(
+      process.execPath,
+      [
+        ...(process.features.typescript
+          ? ["--no-experimental-strip-types"]
+          : []),
+        path.join(scripts, "check-workspace.mjs"),
+        "commit",
+      ],
+      {
+        cwd: shared,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${dir}${path.delimiter}${process.env.PATH}`,
+          TURBO_HASH: turbo ? "task-hash" : "",
+          ARCHESTRA_HEAVY_LANE: "held",
+        },
       },
-    },
-  );
-  expect(result.status, result.stderr).toBe(0);
-  expect(fs.readFileSync(recorded, "utf8").trim().split("\n")).toEqual(
-    turbo ? ["knip", "biome"] : ["type-check.ts", "knip", "biome"],
-  );
-});
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(fs.readFileSync(recorded, "utf8").trim().split("\n")).toEqual(
+      turbo
+        ? ["knip", "oxlint", "oxfmt"]
+        : ["type-check.ts", "knip", "oxlint", "oxfmt"],
+    );
+  },
+);

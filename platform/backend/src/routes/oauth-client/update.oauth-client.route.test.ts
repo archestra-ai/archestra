@@ -12,7 +12,6 @@ import { useRouteTestApp } from "@/test/route-test-app";
 import { grantRoleEverywhere } from "@/test/wildcard-grants";
 import routes from "./oauth-client.routes";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest route fixture registration, not a React hook.
 const ctx = useRouteTestApp(routes);
 
 test("enabling needs wildcard authority, unchanged automatic access survives rename, and disabling restores only explicit mappings", async ({

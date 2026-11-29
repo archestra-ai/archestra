@@ -71,7 +71,6 @@ describe("memberTransport", () => {
   });
 
   test("sends the same wire as is, with the member's model id", async () => {
-    // biome-ignore lint/style/noNonNullAssertion: zhipuai is poolable
     const adapter = memberAdapter("zhipuai")!;
     const execute = vi
       .spyOn(adapter, "execute")
@@ -93,7 +92,6 @@ describe("memberTransport", () => {
   });
 
   test("answers a Claude Code request from an OpenAI-style member", async () => {
-    // biome-ignore lint/style/noNonNullAssertion: zhipuai is poolable
     const adapter = memberAdapter("zhipuai")!;
     const executeStream = vi.spyOn(adapter, "executeStream").mockResolvedValue(
       from([
@@ -201,7 +199,6 @@ describe("memberTransport", () => {
   });
 
   test("streams another Bedrock model back to a Claude Code request", async () => {
-    // biome-ignore lint/style/noNonNullAssertion: bedrock is poolable
     const adapter = memberAdapter("bedrock")!;
     const executeStream = vi.spyOn(adapter, "executeStream").mockResolvedValue(
       from([
@@ -259,7 +256,6 @@ describe("memberTransport", () => {
   });
 
   test("answers an OpenAI request from an Anthropic member, usage last", async () => {
-    // biome-ignore lint/style/noNonNullAssertion: anthropic is poolable
     const adapter = memberAdapter("anthropic")!;
     vi.spyOn(adapter, "executeStream").mockResolvedValue(
       from([
@@ -318,7 +314,6 @@ describe("memberTransport", () => {
   });
 
   test("errors on an Anthropic stream that was cut off", async () => {
-    // biome-ignore lint/style/noNonNullAssertion: anthropic is poolable
     const adapter = memberAdapter("anthropic")!;
     vi.spyOn(adapter, "executeStream").mockResolvedValue(
       from([
@@ -342,7 +337,6 @@ describe("memberTransport", () => {
   });
 });
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper
 const bedrockServer = useMswServer();
 for (const inbound of ["openai-chat", "anthropic", "gemini"] as const) {
   for (const stream of [false, true]) {

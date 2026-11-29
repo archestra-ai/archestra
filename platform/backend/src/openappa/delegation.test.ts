@@ -756,29 +756,29 @@ describe("stripping delegation markers", () => {
     });
   });
 
-  test.each([
-    "functions.spawn_agent",
-    "builtin:spawn_agent",
-  ])("strips markers from normalized Codex spawn name %s", (name) => {
-    const marker = mint();
-    const body = {
-      input: [
-        {
-          type: "function_call",
-          call_id: "c1",
-          name,
-          arguments: JSON.stringify({
-            message: `${PROMPT}\n\n${marker}`,
-          }),
-        },
-      ],
-    };
+  test.each(["functions.spawn_agent", "builtin:spawn_agent"])(
+    "strips markers from normalized Codex spawn name %s",
+    (name) => {
+      const marker = mint();
+      const body = {
+        input: [
+          {
+            type: "function_call",
+            call_id: "c1",
+            name,
+            arguments: JSON.stringify({
+              message: `${PROMPT}\n\n${marker}`,
+            }),
+          },
+        ],
+      };
 
-    stripDelegationMarkers({ family: "openai:responses", body });
+      stripDelegationMarkers({ family: "openai:responses", body });
 
-    expect(JSON.parse(body.input[0].arguments)).toEqual({ message: PROMPT });
-    expect(JSON.stringify(body)).not.toContain(marker);
-  });
+      expect(JSON.parse(body.input[0].arguments)).toEqual({ message: PROMPT });
+      expect(JSON.stringify(body)).not.toContain(marker);
+    },
+  );
 
   test("never forwards a marker-only user turn on any supported family", () => {
     const marker = mint();

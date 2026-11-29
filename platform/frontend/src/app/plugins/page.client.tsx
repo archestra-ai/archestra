@@ -253,15 +253,15 @@ function PluginsList() {
 
   const hasActiveFilters = Boolean(
     search ||
-      client !== "all" ||
-      platform !== "all" ||
-      source !== "all" ||
-      sourceRepo ||
-      searchParams.has("state") ||
-      scopeFilter.hasActiveScopeFilters ||
-      Boolean(labelsFilter) ||
-      // An empty trash is not "no plugins yet".
-      isDeletedRequested,
+    client !== "all" ||
+    platform !== "all" ||
+    source !== "all" ||
+    sourceRepo ||
+    searchParams.has("state") ||
+    scopeFilter.hasActiveScopeFilters ||
+    Boolean(labelsFilter) ||
+    // An empty trash is not "no plugins yet".
+    isDeletedRequested,
   );
 
   const clearFilters = useCallback(() => {

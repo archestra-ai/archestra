@@ -94,11 +94,11 @@ export function useParams<
 export function useScrollToTopOnNavigation(selector: string): void {
   const { pathname, state } = useLocation();
   const navigationType = useNavigationType();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per page change; the rest is read as of that change
   useEffect(() => {
     if (navigationType === "POP") return;
     if ((state as ScrollState | null)?.keepScroll) return;
     document.querySelector(selector)?.scrollTo({ top: 0 });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs once per page change; the rest is read as of that change
   }, [pathname]);
 }
 

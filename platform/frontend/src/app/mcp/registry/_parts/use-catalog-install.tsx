@@ -18,7 +18,6 @@ import {
   OAuthConfirmationDialog,
   type OAuthInstallResult,
 } from "@/components/oauth-confirmation-dialog";
-import { useInitiateOAuth } from "@/lib/auth/oauth.query";
 import {
   clearInstallationCompleteCatalogId,
   clearPendingAfterEnvVars,
@@ -35,6 +34,7 @@ import {
   setOAuthTeamId,
   setOAuthUserConfigValues,
 } from "@/lib/auth/oauth-session";
+import { useInitiateOAuth } from "@/lib/auth/oauth.query";
 import { useDialogs } from "@/lib/hooks/use-dialog";
 import { addDesktopMcpServer } from "@/lib/mcp/desktop-mcp";
 import {
@@ -712,7 +712,6 @@ export function useCatalogInstall(opts?: {
   // Optional &scope=personal|team|org (and &team={teamId} for team scope)
   // pre-target the connection — used by the item detail page's add-connection
   // actions.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only re-run on searchParams/catalogItems; install handlers are stable within a render
   const installFromSearchParams = useCallback(async () => {
     const installCatalogId = searchParams.get(MCP_CATALOG_INSTALL_QUERY_PARAM);
     if (!installCatalogId) return;
@@ -761,6 +760,7 @@ export function useCatalogInstall(opts?: {
       scopeParam ?? undefined,
       teamParam ?? undefined,
     );
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only re-run on searchParams/catalogItems; install handlers are stable within a render
   }, [searchParams, pathname, router]);
 
   // Durable re-open: if the deep-link dialog was lost before the user acted, the
@@ -768,7 +768,6 @@ export function useCatalogInstall(opts?: {
   // the deep link did NOT just open the dialog on this mount, re-open it — unless
   // the connection now exists (fulfilled) or a dialog is already up. Capped so a
   // genuinely un-openable intent or a close-loop cannot re-open forever.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: install handlers are stable within a render; only react to catalog/install data settling
   useEffect(() => {
     if (deepLinkHandledRef.current) return;
     if (!catalogItems || !installedServers) return;
@@ -807,10 +806,10 @@ export function useCatalogInstall(opts?: {
         }
       },
     );
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- install handlers are stable within a render; only react to catalog/install data settling
   }, [catalogItems, installedServers, isDialogOpened]);
 
   // Resume an enterprise-managed install after linking the configured IdP.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: consume the one-shot sessionStorage intent when catalog data becomes available
   useEffect(() => {
     if (!catalogItems) return;
 
@@ -820,6 +819,7 @@ export function useCatalogInstall(opts?: {
 
     clearPendingEnterpriseManagedInstall();
     void resumeEnterpriseManagedInstall(intent);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- consume the one-shot sessionStorage intent when catalog data becomes available
   }, [catalogItems]);
 
   const resumeEnterpriseManagedInstall = async (

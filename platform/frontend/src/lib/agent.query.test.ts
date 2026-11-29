@@ -180,15 +180,16 @@ describe("agent write mutations", () => {
         return queryClient;
       },
     },
-  ])("refetches the caller's capabilities after an agent $name", async ({
-    run,
-  }) => {
-    const queryClient = await run();
-    expect(
-      queryClient.getQueryState(authQueryKeys.scopedCapabilities())
-        ?.isInvalidated,
-    ).toBe(true);
-  });
+  ])(
+    "refetches the caller's capabilities after an agent $name",
+    async ({ run }) => {
+      const queryClient = await run();
+      expect(
+        queryClient.getQueryState(authQueryKeys.scopedCapabilities())
+          ?.isInvalidated,
+      ).toBe(true);
+    },
+  );
 
   it("shows a caller-specific message after an update succeeds", async () => {
     sdk.updateAgent.mockResolvedValue({

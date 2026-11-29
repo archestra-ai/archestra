@@ -154,7 +154,7 @@ export const ToolHeader = ({
         {identityBadge}
         {getStatusBadge(state, statusLabel)}
         {actionButton && (
-          // biome-ignore lint/a11y/noStaticElementInteractions: Wrapper needs to stop event propagation
+          // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Wrapper needs to stop event propagation
           <div
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}

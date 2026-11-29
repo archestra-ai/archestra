@@ -49,7 +49,6 @@ export function K8sYamlEditor({
   const validateYaml = useValidateDeploymentYaml();
 
   // Validate YAML on change (debounced)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: validateYaml.mutate is stable from useMutation
   useEffect(() => {
     onValidationChange?.(false);
     if (!value) {
@@ -79,6 +78,7 @@ export function K8sYamlEditor({
       active = false;
       clearTimeout(timeoutId);
     };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- validateYaml.mutate is stable from useMutation
   }, [value, catalogId, onValidationChange]);
 
   const handleEditorChange = useCallback(

@@ -281,7 +281,7 @@ function McpBody({ client, mcpUrl, token, serverName, isQuick }: McpBodyProps) {
     );
   }
 
-  // biome-ignore lint/style/noNonNullAssertion: buildConfig is required when reaching this branch (non-quick custom mcp)
+  // oxlint-disable-next-line typescript/no-non-null-assertion -- buildConfig is required when reaching this branch (non-quick custom mcp)
   const configCode = mcp.buildConfig!(ctaParams);
 
   return (

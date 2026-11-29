@@ -153,8 +153,8 @@ function RanOnStrip({
   layout: Layout;
 }) {
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a labelled strip, not a form group
     <div
+      // oxlint-disable-next-line archestra/use-semantic-elements -- a labelled strip, not a form group
       role="group"
       aria-label="Where this session ran"
       className={cn(

@@ -1,10 +1,10 @@
-import type { User } from "@/types/user";
-import type { AuditableRouteConfig } from "@/types/audit-route-config";
 import type { AuditEventName } from "@/types/audit-log";
+import type { AuditableRouteConfig } from "@/types/audit-route-config";
 import type {
   SelectServiceAccount,
   SelectServiceAccountToken,
 } from "@/types/service-account";
+import type { User } from "@/types/user";
 
 declare module "fastify" {
   interface FastifyContextConfig {

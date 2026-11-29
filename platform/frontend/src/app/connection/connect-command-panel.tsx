@@ -100,20 +100,20 @@ import {
   useCreateLlmProviderApiKey,
 } from "@/lib/llm-provider-api-keys.query";
 import { useSearchParams } from "@/lib/navigation";
-import { useOrganization } from "@/lib/organization.query";
 import {
   organizationSubscriptionName,
   organizationSubscriptionSubtitle,
 } from "@/lib/organization-subscription";
+import { useOrganization } from "@/lib/organization.query";
+import {
+  canUseAnyPlugin,
+  canUsePlugin,
+} from "@/lib/plugins/plugin-eligibility";
 import {
   isDeliverablePlugin,
   type PluginListItem,
   usePlugins,
 } from "@/lib/plugins/plugin.query";
-import {
-  canUseAnyPlugin,
-  canUsePlugin,
-} from "@/lib/plugins/plugin-eligibility";
 import {
   isDocumentSeedFresh,
   useDocumentSeedFresh,
@@ -153,13 +153,13 @@ import {
 import { GatewayLink } from "./gateway-link";
 import { GatewayServersSummary } from "./gateway-servers-summary";
 import { OsLogos } from "./os-logos";
+import { ConnectionPlatformToggle } from "./platform-select";
 import {
   type ConnectPlatformOption,
   detectPlatform,
   platformLabels,
   toPlatformOption,
 } from "./platform.utils";
-import { ConnectionPlatformToggle } from "./platform-select";
 import { SetupCommandLine } from "./setup-command-line";
 import { SetupSummaryRow } from "./setup-summary-row";
 import {
@@ -738,7 +738,6 @@ export function ConnectCommandPanel({
     client.id === "grok-build";
   const [modelChoice, setModelChoice] = useState<string | null>(null);
   const [grokCustomModel, setGrokCustomModel] = useState(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: provider is the reset trigger
   useEffect(() => {
     setModelChoice(null);
     setGrokCustomModel(false);
@@ -776,8 +775,11 @@ export function ConnectCommandPanel({
       ? !piModelKeyId || modelCatalog.isPlaceholderData
       : !!perUserModelKeyId &&
         (modelCatalog.isPending || modelCatalog.isPlaceholderData);
-  const modelsByProvider: Partial<typeof modelCatalog.modelsByProvider> =
-    boundCatalogPending ? {} : modelCatalog.modelsByProvider;
+  const catalogModelsByProvider = modelCatalog.modelsByProvider;
+  const modelsByProvider = useMemo<Partial<typeof catalogModelsByProvider>>(
+    () => (boundCatalogPending ? {} : catalogModelsByProvider),
+    [boundCatalogPending, catalogModelsByProvider],
+  );
   // The provider's models this client can run over the API its setup uses:
   // Copilot CLI's Responses setups leave out models served only on Chat
   // Completions, such as Claude on GitHub Copilot. Grok is not filtered here,
@@ -958,9 +960,9 @@ export function ConnectCommandPanel({
   );
   const hasRunnableAnything = Boolean(
     gateway ||
-      proxyActive ||
-      includeSkills ||
-      (pluginsEnabled && selectedPlugins.length),
+    proxyActive ||
+    includeSkills ||
+    (pluginsEnabled && selectedPlugins.length),
   );
   const hasAnything = Boolean(
     hasRunnableAnything || (pluginsEnabled && plugins.length > 0),

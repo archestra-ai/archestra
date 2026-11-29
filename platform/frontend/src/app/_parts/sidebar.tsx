@@ -176,8 +176,8 @@ function SidebarModeToggle({
   );
 
   return (
-    // biome-ignore lint/a11y/useSemanticElements: role="group" is the correct ARIA pattern for a segmented toggle; <fieldset> is for form inputs
     <div
+      // oxlint-disable-next-line archestra/use-semantic-elements -- role="group" is the correct ARIA pattern for a segmented toggle; <fieldset> is for form inputs
       role="group"
       aria-label="Sidebar view"
       className="flex gap-0.5 rounded-lg border border-sidebar-border bg-sidebar-track p-px group-data-[collapsible=icon]:hidden"

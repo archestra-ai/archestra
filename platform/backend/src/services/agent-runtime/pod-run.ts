@@ -6,9 +6,9 @@ import {
   toPlaceholderTitle,
   withClaudeAccountItRuns,
 } from "@archestra/shared";
+import type { A2AExecuteResult } from "@/agents/a2a-executor";
 import type { A2AActor } from "@/agents/a2a/a2a-base";
 import { settleFailedA2ATask } from "@/agents/a2a/a2a-task-settlement";
-import type { A2AExecuteResult } from "@/agents/a2a-executor";
 import config from "@/config";
 import {
   describeK8sApiError,

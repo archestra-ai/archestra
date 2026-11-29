@@ -168,7 +168,6 @@ function BuiltInRolesDialogBody({
   );
 
   const selectedValue = selected?.value;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the selection moves, to bring its row into view.
   useEffect(() => {
     if (!open) return;
     listRef.current
@@ -324,9 +323,9 @@ function BuiltInRolesDialogBody({
               {visible.map((section) => {
                 const headingId = `${baseId}-group-${section.id}`;
                 return (
-                  // biome-ignore lint/a11y/useSemanticElements: option groups inside the listbox above.
                   <div
                     key={section.id}
+                    // oxlint-disable-next-line archestra/use-semantic-elements -- option groups inside the listbox above.
                     role="group"
                     aria-labelledby={headingId}
                   >

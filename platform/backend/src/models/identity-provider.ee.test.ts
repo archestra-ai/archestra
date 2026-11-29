@@ -1395,7 +1395,7 @@ describe("IdentityProviderModel", () => {
 
       const updated = await IdentityProviderModel.update(
         inserted.id,
-        // biome-ignore lint/suspicious/noExplicitAny: test uses raw string for DB update
+        // oxlint-disable-next-line typescript/no-explicit-any -- test uses raw string for DB update
         { oidcConfig: newOidcConfig as any },
         org.id,
       );

@@ -352,51 +352,54 @@ describe("ChatMessages", () => {
     ["update_guardrails_policy", false],
     ["preview_guardrails_policy_change", true],
     ["update_guardrails_policy", true],
-  ] as const)("shows the request in the full %s card, as for any tool (wrapped: %s)", (shortName, wrapped) => {
-    const toolName = `sparky__${wrapped ? "run_tool" : shortName}`;
-    const args = {
-      expectedRevision: 3,
-      edits: [{ oldText: "old", newText: "new" }],
-    };
-    render(
-      <ChatMessages
-        conversationId="conv-1"
-        status="ready"
-        messages={
-          [
-            {
-              id: "assistant-policy",
-              role: "assistant",
-              parts: [
-                {
-                  type: `tool-${toolName}`,
-                  toolCallId: "policy",
-                  state: "approval-requested",
-                  approval: { id: "review" },
-                  input: wrapped
-                    ? { tool_name: `sparky__${shortName}`, tool_args: args }
-                    : args,
-                  output: {
-                    structuredContent: {
-                      stage: "preview",
-                      delivery: "revision",
-                      before: "old",
-                      after: "new",
+  ] as const)(
+    "shows the request in the full %s card, as for any tool (wrapped: %s)",
+    (shortName, wrapped) => {
+      const toolName = `sparky__${wrapped ? "run_tool" : shortName}`;
+      const args = {
+        expectedRevision: 3,
+        edits: [{ oldText: "old", newText: "new" }],
+      };
+      render(
+        <ChatMessages
+          conversationId="conv-1"
+          status="ready"
+          messages={
+            [
+              {
+                id: "assistant-policy",
+                role: "assistant",
+                parts: [
+                  {
+                    type: `tool-${toolName}`,
+                    toolCallId: "policy",
+                    state: "approval-requested",
+                    approval: { id: "review" },
+                    input: wrapped
+                      ? { tool_name: `sparky__${shortName}`, tool_args: args }
+                      : args,
+                    output: {
+                      structuredContent: {
+                        stage: "preview",
+                        delivery: "revision",
+                        before: "old",
+                        after: "new",
+                      },
                     },
                   },
-                },
-              ],
-            },
-          ] as unknown as UIMessage[]
-        }
-      />,
-    );
-    expect(screen.getByLabelText("Policy diff")).toBeVisible();
-    expect(screen.getByText(/expectedRevision/)).toHaveTextContent("3");
-    expect(
-      screen.queryByRole("button", { name: "Arguments" }),
-    ).not.toBeInTheDocument();
-  });
+                ],
+              },
+            ] as unknown as UIMessage[]
+          }
+        />,
+      );
+      expect(screen.getByLabelText("Policy diff")).toBeVisible();
+      expect(screen.getByText(/expectedRevision/)).toHaveTextContent("3");
+      expect(
+        screen.queryByRole("button", { name: "Arguments" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1330,61 +1333,61 @@ describe("ChatMessages", () => {
       notice: { state: "input-available" },
       status: "output-cancelled",
     },
-  ])("shows a subagent's blocked call in the state of a notice that $name", ({
-    notice,
-    status,
-  }) => {
-    const messages = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-workspace__helper",
-            toolCallId: "call-delegation",
-            state: "output-available",
-            input: { task: "tidy up" },
-            output: "done",
-          },
-          {
-            type: "data-subagent-tool-call",
-            data: {
-              parentToolCallId: "call-delegation",
-              toolCallId: "call-notice",
-              toolName: "sparky__get_remedy_plans",
-              input: {
-                tool: "workspace__delete_file",
-                arguments: { path: "/notes.md" },
-                ruling: "[appa] Blocked.",
-                notice: { v: 1, call_id: "call-notice" },
-              },
-              ...notice,
+  ])(
+    "shows a subagent's blocked call in the state of a notice that $name",
+    ({ notice, status }) => {
+      const messages = [
+        {
+          id: "assistant-1",
+          role: "assistant",
+          parts: [
+            {
+              type: "tool-workspace__helper",
+              toolCallId: "call-delegation",
+              state: "output-available",
+              input: { task: "tidy up" },
+              output: "done",
             },
-          },
-        ],
-      },
-    ] as unknown as UIMessage[];
+            {
+              type: "data-subagent-tool-call",
+              data: {
+                parentToolCallId: "call-delegation",
+                toolCallId: "call-notice",
+                toolName: "sparky__get_remedy_plans",
+                input: {
+                  tool: "workspace__delete_file",
+                  arguments: { path: "/notes.md" },
+                  ruling: "[appa] Blocked.",
+                  notice: { v: 1, call_id: "call-notice" },
+                },
+                ...notice,
+              },
+            },
+          ],
+        },
+      ] as unknown as UIMessage[];
 
-    render(
-      <ChatMessages
-        conversationId="conv-1"
-        messages={messages}
-        status="ready"
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "helper" }));
+      render(
+        <ChatMessages
+          conversationId="conv-1"
+          messages={messages}
+          status="ready"
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "helper" }));
 
-    // The subagent's notice is shown as the call it blocked. The turn has
-    // ended, so a notice without a result did not finish: it never reads as
-    // still running.
-    const blocked = screen.getByText("tool-workspace__delete_file");
-    expect(
-      within(blocked.parentElement as HTMLElement).getByTestId("tool-state"),
-    ).toHaveTextContent(status);
-    expect(
-      screen.queryByText("tool-sparky__get_remedy_plans"),
-    ).not.toBeInTheDocument();
-  });
+      // The subagent's notice is shown as the call it blocked. The turn has
+      // ended, so a notice without a result did not finish: it never reads as
+      // still running.
+      const blocked = screen.getByText("tool-workspace__delete_file");
+      expect(
+        within(blocked.parentElement as HTMLElement).getByTestId("tool-state"),
+      ).toHaveTextContent(status);
+      expect(
+        screen.queryByText("tool-sparky__get_remedy_plans"),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("renders a persisted ask_user result in its grouped transcript slot", () => {
     const messages = [
@@ -2792,16 +2795,19 @@ describe("owned-app inline rendering", () => {
     );
   }
 
-  it.each([
-    "edit_app",
-    "render_app",
-  ])("mounts the app-bound runtime for a branded %s result", (shortName) => {
-    renderAppToolPart({ type: `tool-sparky__${shortName}` });
+  it.each(["edit_app", "render_app"])(
+    "mounts the app-bound runtime for a branded %s result",
+    (shortName) => {
+      renderAppToolPart({ type: `tool-sparky__${shortName}` });
 
-    const section = screen.getByTestId("mcp-app-section");
-    expect(section).toHaveAttribute("data-app-id", APP_ID);
-    expect(section).toHaveAttribute("data-uri", `ui://archestra-app/${APP_ID}`);
-  });
+      const section = screen.getByTestId("mcp-app-section");
+      expect(section).toHaveAttribute("data-app-id", APP_ID);
+      expect(section).toHaveAttribute(
+        "data-uri",
+        `ui://archestra-app/${APP_ID}`,
+      );
+    },
+  );
 
   // scaffold_app only seeds the boilerplate template — it must not mount a
   // canvas (the template flash is noise); the first edit_app is what renders.
@@ -2810,23 +2816,23 @@ describe("owned-app inline rendering", () => {
     expect(screen.queryByTestId("mcp-app-section")).not.toBeInTheDocument();
   });
 
-  it.each([
-    "sparky__edit_app",
-    "edit_app",
-  ])("mounts the app-bound runtime for a run_tool dispatch targeting %s", (targetName) => {
-    renderAppToolPart({
-      type: "tool-sparky__run_tool",
-      input: {
-        tool_name: targetName,
-        tool_args: { name: "To Do App", html: "<h1>hi</h1>" },
-      },
-    });
+  it.each(["sparky__edit_app", "edit_app"])(
+    "mounts the app-bound runtime for a run_tool dispatch targeting %s",
+    (targetName) => {
+      renderAppToolPart({
+        type: "tool-sparky__run_tool",
+        input: {
+          tool_name: targetName,
+          tool_args: { name: "To Do App", html: "<h1>hi</h1>" },
+        },
+      });
 
-    expect(screen.getByTestId("mcp-app-section")).toHaveAttribute(
-      "data-app-id",
-      APP_ID,
-    );
-  });
+      expect(screen.getByTestId("mcp-app-section")).toHaveAttribute(
+        "data-app-id",
+        APP_ID,
+      );
+    },
+  );
 
   it("does not mount for a foreign-prefix edit_app result", () => {
     renderAppToolPart({ type: "tool-other__edit_app" });
@@ -2910,13 +2916,13 @@ describe("owned-app inline rendering", () => {
 
   // refine_app/validate_app return an app id but are not rendering tools: they
   // must not mount a canvas (would otherwise re-render the app on every refine).
-  it.each([
-    "refine_app",
-    "validate_app",
-  ])("does not mount for a branded %s result carrying the app id", (shortName) => {
-    renderAppToolPart({ type: `tool-sparky__${shortName}` });
-    expect(screen.queryByTestId("mcp-app-section")).not.toBeInTheDocument();
-  });
+  it.each(["refine_app", "validate_app"])(
+    "does not mount for a branded %s result carrying the app id",
+    (shortName) => {
+      renderAppToolPart({ type: `tool-sparky__${shortName}` });
+      expect(screen.queryByTestId("mcp-app-section")).not.toBeInTheDocument();
+    },
+  );
 
   it("does not mount when the id is not a UUID", () => {
     renderAppToolPart({

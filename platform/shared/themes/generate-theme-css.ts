@@ -1,6 +1,5 @@
+/* oxlint-disable no-console -- this is a script */
 /**
- * biome-ignore-all lint/suspicious/noConsole: this is a script
- *
  * Script to generate CSS from tweakcn-themes.json
  * This ensures the JSON file is the single source of truth for theme definitions
  *

@@ -1,10 +1,10 @@
 import { ChatErrorCode, type ChatErrorResponse } from "@archestra/shared";
 import type { UIMessageChunk } from "ai";
-import { A2AProtocolTaskState } from "@/agents/a2a/a2a-protocol";
 import {
   type A2AExecuteResult,
   executeA2AMessage,
 } from "@/agents/a2a-executor";
+import { A2AProtocolTaskState } from "@/agents/a2a/a2a-protocol";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { hasAnyAgentTypeAdminPermission } from "@/auth";
 import logger from "@/logging";

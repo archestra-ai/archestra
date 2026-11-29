@@ -3,7 +3,6 @@ import { describe, expect, test } from "vitest";
 import { useMswServer } from "@/test/msw";
 import { GitHostClient, gitReadFailureCode } from "./git-host-client";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle fixture, not a React hook
 const server = useMswServer();
 const client = new GitHostClient(
   {
@@ -58,30 +57,32 @@ describe("GitHub installation repository listing", () => {
     expect(pages).toEqual([1, 2, 3]);
   });
 
-  test.each([
-    157, 257,
-  ])("finds repository %i beyond the first page with case-insensitive search", async (number) => {
-    serveRepositories(257);
+  test.each([157, 257])(
+    "finds repository %i beyond the first page with case-insensitive search",
+    async (number) => {
+      serveRepositories(257);
 
-    expect(await client.listRepositories(`REPOSITORY-${number}`)).toEqual([
-      {
-        path: `example/repository-${number}`,
-        private: true,
-        defaultBranch: "main",
-      },
-    ]);
-  });
+      expect(await client.listRepositories(`REPOSITORY-${number}`)).toEqual([
+        {
+          path: `example/repository-${number}`,
+          private: true,
+          defaultBranch: "main",
+        },
+      ]);
+    },
+  );
 
-  test.each([
-    0, 99, 100, 200,
-  ])("terminates listing %i repositories, including an exact page boundary", async (count) => {
-    const { pages } = serveRepositories(count);
+  test.each([0, 99, 100, 200])(
+    "terminates listing %i repositories, including an exact page boundary",
+    async (count) => {
+      const { pages } = serveRepositories(count);
 
-    expect(await client.listRepositories()).toHaveLength(count);
-    expect(pages).toEqual(
-      Array.from({ length: Math.floor(count / 100) + 1 }, (_, i) => i + 1),
-    );
-  });
+      expect(await client.listRepositories()).toHaveLength(count);
+      expect(pages).toEqual(
+        Array.from({ length: Math.floor(count / 100) + 1 }, (_, i) => i + 1),
+      );
+    },
+  );
 
   test("reports a later-page failure instead of presenting a partial list", async () => {
     const { repositories } = serveRepositories(100);

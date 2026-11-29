@@ -173,7 +173,7 @@ const CLAUDE_LAYOUT: StarterLayout = {
       ],
     },
   }),
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: the client substitutes this variable
+  // oxlint-disable-next-line no-template-curly-in-string -- the client substitutes this variable
   pluginRoot: "${CLAUDE_PLUGIN_ROOT}",
   hookShellField: true,
   output: plainOutput,
@@ -212,7 +212,7 @@ const LAYOUTS: Record<PluginClientType, StarterLayout> = {
         ],
       },
     }),
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: the client substitutes this variable
+    // oxlint-disable-next-line no-template-curly-in-string -- the client substitutes this variable
     pluginRoot: "${PLUGIN_ROOT}",
     output: plainOutput,
     moreFolders: [

@@ -68,6 +68,10 @@ import {
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import {
+  useAgentDelegations,
+  useAllProfileTools,
+} from "@/lib/agent-tools.query";
+import {
   useAgentCredentialReadinessPages,
   useChatAgentPages,
   useChatAgentReferences,
@@ -77,10 +81,6 @@ import {
   useProfile,
   useUpdateProfile,
 } from "@/lib/agent.query";
-import {
-  useAgentDelegations,
-  useAllProfileTools,
-} from "@/lib/agent-tools.query";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -852,9 +852,9 @@ export const InitialAgentSelector = memo(function InitialAgentSelector({
                 </div>
               ) : (
                 agentGroups.map((group, groupIndex) => (
-                  // biome-ignore lint/a11y/useSemanticElements: a listbox groups its options with role="group"; a fieldset is for form controls
                   <div
                     key={group.label}
+                    // oxlint-disable-next-line archestra/use-semantic-elements -- a listbox groups its options with role="group"; a fieldset is for form controls
                     role="group"
                     aria-labelledby={`${groupIdPrefix}-${groupIndex}`}
                   >

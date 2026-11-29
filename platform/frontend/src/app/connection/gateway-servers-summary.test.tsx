@@ -15,9 +15,8 @@ vi.mock("@/lib/mcp/internal-mcp-catalog.query", () => ({
 }));
 // A gateway's own catalogs are read by id; answer from the catalog mock.
 vi.mock("@/lib/mcp/use-mcp-registry-rows-by-ids", async () => {
-  const { useInternalMcpCatalog } = await import(
-    "@/lib/mcp/internal-mcp-catalog.query"
-  );
+  const { useInternalMcpCatalog } =
+    await import("@/lib/mcp/internal-mcp-catalog.query");
   return {
     useMcpRegistryRowsByIds: (ids: string[]) => ({
       data: (

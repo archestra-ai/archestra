@@ -162,31 +162,30 @@ test.each([
     next: "https://second.example",
     same: false,
   },
-])("approved scope canonicalization: $first -> $next; same=$same", ({
-  first,
-  next,
-  same,
-}) => {
-  const current = fixture();
-  writeFileSync(
-    path.join(current.root, "gitconfig"),
-    `[url "${new URL(`file://${current.remote}/`).href}"]\n insteadOf = ${first}/old.git\n insteadOf = ${next}/new.git\n insteadOf = http://127.0.0.1:3300/old.git\n insteadOf = http://127.0.0.1:3300/new.git\n`,
-  );
-  const oldSource = {
-    ...current.source,
-    cloneUrl: `${first}/old.git`,
-    organizationId: "org-a",
-  };
-  const nextSource = { ...oldSource, cloneUrl: `${next}/new.git` };
-  const initial = current.run(oldSource, true);
-  expect(initial.status, initial.stderr).toBe(0);
-  const repeated = current.run(nextSource, true);
-  expect(repeated.status, repeated.stderr).toBe(0);
-  expect(repeated.stdout.trim() === initial.stdout.trim()).toBe(same);
-  expect(current.run(oldSource).status).toBe(0);
-  expect(current.run(nextSource).status).toBe(0);
-  expect(repeated.stdout).not.toContain("org-a");
-});
+])(
+  "approved scope canonicalization: $first -> $next; same=$same",
+  ({ first, next, same }) => {
+    const current = fixture();
+    writeFileSync(
+      path.join(current.root, "gitconfig"),
+      `[url "${new URL(`file://${current.remote}/`).href}"]\n insteadOf = ${first}/old.git\n insteadOf = ${next}/new.git\n insteadOf = http://127.0.0.1:3300/old.git\n insteadOf = http://127.0.0.1:3300/new.git\n`,
+    );
+    const oldSource = {
+      ...current.source,
+      cloneUrl: `${first}/old.git`,
+      organizationId: "org-a",
+    };
+    const nextSource = { ...oldSource, cloneUrl: `${next}/new.git` };
+    const initial = current.run(oldSource, true);
+    expect(initial.status, initial.stderr).toBe(0);
+    const repeated = current.run(nextSource, true);
+    expect(repeated.status, repeated.stderr).toBe(0);
+    expect(repeated.stdout.trim() === initial.stdout.trim()).toBe(same);
+    expect(current.run(oldSource).status).toBe(0);
+    expect(current.run(nextSource).status).toBe(0);
+    expect(repeated.stdout).not.toContain("org-a");
+  },
+);
 
 test("installs and refreshes named localhost skills through loopback without changing ownership", () => {
   const current = fixture();
@@ -224,15 +223,18 @@ test.each([
   "http://192.0.2.1/repo.git",
   "ftp://stack.localhost/repo.git",
   "file:///tmp/repo.git",
-])("rejects non-loopback HTTP and non-HTTP(S) skills sources: %s", (cloneUrl) => {
-  const current = fixture();
-  const rejected = current.run({ ...current.source, cloneUrl }, true);
-  expect(rejected.status).toBe(1);
-  expect(rejected.stderr).toContain(
-    "Shared skills require HTTPS or a local development connection.",
-  );
-  expect(existsSync(path.join(current.home, ".archestra"))).toBe(false);
-});
+])(
+  "rejects non-loopback HTTP and non-HTTP(S) skills sources: %s",
+  (cloneUrl) => {
+    const current = fixture();
+    const rejected = current.run({ ...current.source, cloneUrl }, true);
+    expect(rejected.status).toBe(1);
+    expect(rejected.stderr).toContain(
+      "Shared skills require HTTPS or a local development connection.",
+    );
+    expect(existsSync(path.join(current.home, ".archestra"))).toBe(false);
+  },
+);
 
 test("foreign dirty legacy data is left untouched while the new scoped checkout still refuses local edits", () => {
   const current = fixture();
@@ -357,15 +359,13 @@ test("refuses linked ancestors before writing outside the owned checkout", () =>
   expect(existsSync(path.join(outside, "team-skills"))).toBe(false);
 });
 
-test.each([
-  "unsafe:windows",
-  "../escape",
-  "con",
-  "bad.",
-])("rejects unsafe marketplace names on every platform: %s", (name) => {
-  const f = fixture();
-  expect(f.run({ ...f.source, marketplaceName: name }).status).toBe(1);
-});
+test.each(["unsafe:windows", "../escape", "con", "bad."])(
+  "rejects unsafe marketplace names on every platform: %s",
+  (name) => {
+    const f = fixture();
+    expect(f.run({ ...f.source, marketplaceName: name }).status).toBe(1);
+  },
+);
 
 test("rejects remote symlink entries before checkout; a corrected first installation can be retried", () => {
   const f = fixture();

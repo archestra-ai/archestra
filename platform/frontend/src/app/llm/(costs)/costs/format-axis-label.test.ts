@@ -32,26 +32,27 @@ const TIMEFRAME_SPAN_MINUTES: Record<string, number> = {
 };
 
 describe("formatStatisticsAxisLabel", () => {
-  it.each(
-    Object.keys(TIMEFRAME_SPAN_MINUTES),
-  )("gives every bucket across %s its own label", (timeframe) => {
-    const bucketMinutes = getStatisticsBucketIntervalMinutes(
-      timeframe as StatisticsTimeFrame,
-    );
-    const bucketCount = Math.ceil(
-      TIMEFRAME_SPAN_MINUTES[timeframe] / bucketMinutes,
-    );
-    const start = new Date("2026-01-01T00:00:00.000Z").getTime();
-
-    const labels = Array.from({ length: bucketCount }, (_, i) =>
-      formatStatisticsAxisLabel(
-        new Date(start + i * bucketMinutes * MINUTE_MS).toISOString(),
+  it.each(Object.keys(TIMEFRAME_SPAN_MINUTES))(
+    "gives every bucket across %s its own label",
+    (timeframe) => {
+      const bucketMinutes = getStatisticsBucketIntervalMinutes(
         timeframe as StatisticsTimeFrame,
-      ),
-    );
+      );
+      const bucketCount = Math.ceil(
+        TIMEFRAME_SPAN_MINUTES[timeframe] / bucketMinutes,
+      );
+      const start = new Date("2026-01-01T00:00:00.000Z").getTime();
 
-    expect(new Set(labels).size).toBe(labels.length);
-  });
+      const labels = Array.from({ length: bucketCount }, (_, i) =>
+        formatStatisticsAxisLabel(
+          new Date(start + i * bucketMinutes * MINUTE_MS).toISOString(),
+          timeframe as StatisticsTimeFrame,
+        ),
+      );
+
+      expect(new Set(labels).size).toBe(labels.length);
+    },
+  );
 
   it("gives every month of an all-time chart its own label", () => {
     // "all" aggregates by calendar month, however far back the data goes.

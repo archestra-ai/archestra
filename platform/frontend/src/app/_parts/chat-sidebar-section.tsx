@@ -91,14 +91,14 @@ import {
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useIsAuthenticated } from "@/lib/auth/use-is-authenticated";
 import {
+  getConversationDisplayTitle,
+  getConversationShareTooltip,
+} from "@/lib/chat/chat-utils";
+import {
   useConversations,
   useGenerateConversationTitle,
   useUpdateConversation,
 } from "@/lib/chat/chat.query";
-import {
-  getConversationDisplayTitle,
-  getConversationShareTooltip,
-} from "@/lib/chat/chat-utils";
 import { conversationHref } from "@/lib/chat/conversation-href";
 import { isActionAvailableForConversation } from "@/lib/chat/encrypted-chat";
 import { useGlobalChat } from "@/lib/chat/global-chat.context";
@@ -135,7 +135,8 @@ function ChatListFadeIn({
     fadeIn.pending() ? "animate-in fade-in-0 duration-300" : "",
   );
 
-  useEffect(() => fadeIn.done(), [fadeIn.done]);
+  const { done } = fadeIn;
+  useEffect(() => done(), [done]);
 
   return <div className={className}>{children}</div>;
 }

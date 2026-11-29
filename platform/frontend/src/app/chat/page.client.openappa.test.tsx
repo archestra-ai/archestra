@@ -252,43 +252,43 @@ test("a configuration agent launch uses ordinary creation and chat controls", as
   });
 });
 
-test.each([
-  "plain chat",
-  "configuration launch",
-])("a new %s lets the user switch away from the configuration agent", async (launch) => {
-  const user = userEvent.setup();
-  vi.mocked(useSearchParams).mockReturnValue(
-    new URLSearchParams(
-      launch === "configuration launch" ? { agentId: agent.id } : {},
-    ) as unknown as ReturnType<typeof useSearchParams>,
-  );
-  server.use(
-    http.get("/api/agents/chat-roster", () =>
-      HttpResponse.json([agent, otherAgent]),
-    ),
-    http.get(`/api/agents/${otherAgent.id}`, () =>
-      HttpResponse.json(otherAgent),
-    ),
-  );
-  renderChat();
+test.each(["plain chat", "configuration launch"])(
+  "a new %s lets the user switch away from the configuration agent",
+  async (launch) => {
+    const user = userEvent.setup();
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams(
+        launch === "configuration launch" ? { agentId: agent.id } : {},
+      ) as unknown as ReturnType<typeof useSearchParams>,
+    );
+    server.use(
+      http.get("/api/agents/chat-roster", () =>
+        HttpResponse.json([agent, otherAgent]),
+      ),
+      http.get(`/api/agents/${otherAgent.id}`, () =>
+        HttpResponse.json(otherAgent),
+      ),
+    );
+    renderChat();
 
-  await user.click(
-    await screen.findByRole("combobox", {
-      name:
-        launch === "configuration launch" ? "APPA Keeper" : "Research Agent",
-    }),
-  );
-  expect(
-    await screen.findByRole("option", { name: /APPA Keeper/ }),
-  ).toBeInTheDocument();
-  await user.click(
-    await screen.findByRole("option", { name: /Research Agent/ }),
-  );
-  expect(
-    await screen.findByRole("combobox", { name: "Research Agent" }),
-  ).toBeEnabled();
-  expect(createBodies).toHaveLength(0);
-});
+    await user.click(
+      await screen.findByRole("combobox", {
+        name:
+          launch === "configuration launch" ? "APPA Keeper" : "Research Agent",
+      }),
+    );
+    expect(
+      await screen.findByRole("option", { name: /APPA Keeper/ }),
+    ).toBeInTheDocument();
+    await user.click(
+      await screen.findByRole("option", { name: /Research Agent/ }),
+    );
+    expect(
+      await screen.findByRole("combobox", { name: "Research Agent" }),
+    ).toBeEnabled();
+    expect(createBodies).toHaveLength(0);
+  },
+);
 
 test("a fresh stack selects My Assistant while offering APPA Keeper in the picker", async () => {
   const user = userEvent.setup();

@@ -630,26 +630,26 @@ describe("AgentDetailPage", () => {
     ).toBe(true);
   });
 
-  it.each([
-    true,
-    false,
-  ])("keeps a Runs deep link while runtime configuration loads (enabled: %s)", (enabled) => {
-    vi.mocked(useFeature).mockReturnValue(undefined);
-    mockAgent({ ...baseAgent, runtime: savedRuntime });
-    mockSection("runs");
-    const { rerender } = render(<AgentDetailPage kind="agent" id="a1" />);
-    expect(replace).not.toHaveBeenCalled();
-
-    if (enabled) runtimeFeatureOn();
-    else vi.mocked(useFeature).mockReturnValue(false);
-    rerender(<AgentDetailPage kind="agent" id="a1" />);
-    if (enabled) {
-      expect(screen.getByText("run history")).toBeVisible();
+  it.each([true, false])(
+    "keeps a Runs deep link while runtime configuration loads (enabled: %s)",
+    (enabled) => {
+      vi.mocked(useFeature).mockReturnValue(undefined);
+      mockAgent({ ...baseAgent, runtime: savedRuntime });
+      mockSection("runs");
+      const { rerender } = render(<AgentDetailPage kind="agent" id="a1" />);
       expect(replace).not.toHaveBeenCalled();
-    } else {
-      expect(replace).toHaveBeenCalledWith("/agents/a1", { scroll: false });
-    }
-  });
+
+      if (enabled) runtimeFeatureOn();
+      else vi.mocked(useFeature).mockReturnValue(false);
+      rerender(<AgentDetailPage kind="agent" id="a1" />);
+      if (enabled) {
+        expect(screen.getByText("run history")).toBeVisible();
+        expect(replace).not.toHaveBeenCalled();
+      } else {
+        expect(replace).toHaveBeenCalledWith("/agents/a1", { scroll: false });
+      }
+    },
+  );
 
   it("offers Start run as a link, and as a disabled button with what to do while the reader's runs cannot start", async () => {
     runtimeFeatureOn();

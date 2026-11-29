@@ -1283,9 +1283,8 @@ async function executeMcpTool(ctx: ToolExecutionContext): Promise<{
   const startTime = Date.now();
 
   // For browser tools, ensure the correct conversation tab is selected first
-  const { browserStreamFeature } = await import(
-    "@/features/browser-stream/services/browser-stream.feature"
-  );
+  const { browserStreamFeature } =
+    await import("@/features/browser-stream/services/browser-stream.feature");
 
   if (
     isolationKey &&

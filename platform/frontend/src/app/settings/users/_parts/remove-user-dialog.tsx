@@ -20,13 +20,13 @@ import { Button } from "@/components/ui/button";
 import { DialogBody, DialogStickyFooter } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { useSession } from "@/lib/auth/auth.query";
+import { useMemberOptionsReferences } from "@/lib/member-options.query";
 import {
   type Member,
   type MemberOwnedResources,
   useMemberOwnedResources,
   useRemoveMember,
 } from "@/lib/member.query";
-import { useMemberOptionsReferences } from "@/lib/member-options.query";
 import { useOrganization } from "@/lib/organization.query";
 import { cn } from "@/lib/utils/tailwind";
 

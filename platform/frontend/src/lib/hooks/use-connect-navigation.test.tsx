@@ -125,18 +125,17 @@ it.each([
   { mcp: true, llm: false, visible: true },
   { mcp: false, llm: true, visible: true },
   { mcp: false, llm: false, visible: false },
-])("preserves the either-permission rule: %j", async ({
-  mcp,
-  llm,
-  visible,
-}) => {
-  vi.mocked(useHasPermissions).mockImplementation(
-    (permissions) =>
-      ({ data: "mcpGateway" in permissions ? mcp : llm }) as ReturnType<
-        typeof useHasPermissions
-      >,
-  );
-  const { result } = renderNavigation();
-  await waitFor(() => expect(result.current.navigation.ready).toBe(true));
-  expect(result.current.navigation.visible).toBe(visible);
-});
+])(
+  "preserves the either-permission rule: %j",
+  async ({ mcp, llm, visible }) => {
+    vi.mocked(useHasPermissions).mockImplementation(
+      (permissions) =>
+        ({ data: "mcpGateway" in permissions ? mcp : llm }) as ReturnType<
+          typeof useHasPermissions
+        >,
+    );
+    const { result } = renderNavigation();
+    await waitFor(() => expect(result.current.navigation.ready).toBe(true));
+    expect(result.current.navigation.visible).toBe(visible);
+  },
+);

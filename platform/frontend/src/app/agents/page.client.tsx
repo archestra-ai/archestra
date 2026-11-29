@@ -108,6 +108,10 @@ import {
   useExternalAgentCapabilities,
 } from "@/lib/a2a-remote-agents.query";
 import {
+  useAgentCatalog,
+  useAllMatchingAgentCatalog,
+} from "@/lib/agent-catalog.query";
+import {
   useBulkDeleteProfiles,
   useDefaultAgentId,
   useDeleteProfile,
@@ -118,10 +122,6 @@ import {
   useRestoreProfile,
   useUpdateDefaultAgentId,
 } from "@/lib/agent.query";
-import {
-  useAgentCatalog,
-  useAllMatchingAgentCatalog,
-} from "@/lib/agent-catalog.query";
 import {
   useHasPermissions,
   useScopedCapabilities,

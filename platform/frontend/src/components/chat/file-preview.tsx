@@ -524,7 +524,6 @@ function CsvPreview({
             <TableRow>
               {Array.from({ length: columnCount }, (_, i) => (
                 <TableHead
-                  // biome-ignore lint/suspicious/noArrayIndexKey: static CSV columns never reorder
                   key={`header-${i}`}
                   scope="col"
                   className="whitespace-pre px-4"
@@ -536,11 +535,10 @@ function CsvPreview({
           </TableHeader>
           <TableBody>
             {body.map((cells, r) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: static CSV rows never reorder
+              // oxlint-disable-next-line react/no-array-index-key -- static CSV rows never reorder
               <TableRow key={`row-${r}`} className="even:bg-muted/30">
                 {Array.from({ length: columnCount }, (_, i) => (
                   <TableCell
-                    // biome-ignore lint/suspicious/noArrayIndexKey: static CSV columns never reorder
                     key={`cell-${i}`}
                     className="whitespace-pre px-4 py-3 align-top tabular-nums"
                   >

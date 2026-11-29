@@ -39,16 +39,16 @@ import { typeRole } from "@/lib/design/type-scale";
 import { DESKTOP_MCP_COPY } from "@/lib/mcp/desktop-mcp";
 import { useReinstallInternalMcpCatalogItem } from "@/lib/mcp/internal-mcp-catalog.query";
 import {
-  type McpDeploymentFeedState,
-  useRestoreMcpServerAlerts,
-} from "@/lib/mcp/mcp-server.query";
-import {
   canFixInstall,
   canReinstallInstall,
   facetIssues,
   type McpServerAttentionFacet,
   type McpServerIssue,
 } from "@/lib/mcp/mcp-server-issues";
+import {
+  type McpDeploymentFeedState,
+  useRestoreMcpServerAlerts,
+} from "@/lib/mcp/mcp-server.query";
 import { useRouter } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import { useCanModifyCatalogItem } from "./catalog-edit-access";

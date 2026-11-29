@@ -1864,7 +1864,7 @@ describe("mapProviderError - Fallback behavior", () => {
     expect(result.originalError?.type).toBe("api_error");
     expect(
       JSON.parse(
-        (result.originalError?.raw as { responseBody: string }).responseBody,
+        (result.originalError?.raw as { responseBody: string })?.responseBody,
       ).error,
     ).toMatchObject({
       type: "api_error",

@@ -6,40 +6,39 @@ const base = "https://archestra.example.com/v1";
 const key = "arch_test123";
 
 describe("buildCurlExample", () => {
-  it.each([
-    "standard",
-    "passthrough",
-    "token",
-  ] as const)("shows native Gemini image generation with %s authentication", (keyType) => {
-    const example = buildCurlExample({
-      connectionBaseUrl: base,
-      target: { kind: "provider", provider: "gemini" },
-      keyType,
-      keyValue: key,
-      model: "gemini-nano-banana-2.1",
-      imageOperation: "generate",
-    });
-    expect(example).toContain(
-      `${base}/gemini/v1beta/models/gemini-nano-banana-2.1:generateContent`,
-    );
-    const credential = keyType === "passthrough" ? "$GEMINI_API_KEY" : key;
-    expect(example).toContain(
-      keyType === "token"
-        ? `Authorization: Bearer ${credential}`
-        : `x-goog-api-key: ${credential}`,
-    );
-    if (keyType === "passthrough")
-      expect(example).toContain(`X-Archestra-Virtual-Key: ${key}`);
-    const match = example?.match(/-d '([\s\S]*)'$/);
-    const body = JSON.parse(match?.[1] ?? "null");
-    expect(body.generationConfig).toEqual({
-      responseModalities: ["TEXT", "IMAGE"],
-    });
-    expect(body.contents[0].parts[0].text).toContain("Draw");
-    expect(body).not.toHaveProperty("messages");
-    expect(body).not.toHaveProperty("model");
-    expect(body.generationConfig).not.toHaveProperty("temperature");
-  });
+  it.each(["standard", "passthrough", "token"] as const)(
+    "shows native Gemini image generation with %s authentication",
+    (keyType) => {
+      const example = buildCurlExample({
+        connectionBaseUrl: base,
+        target: { kind: "provider", provider: "gemini" },
+        keyType,
+        keyValue: key,
+        model: "gemini-nano-banana-2.1",
+        imageOperation: "generate",
+      });
+      expect(example).toContain(
+        `${base}/gemini/v1beta/models/gemini-nano-banana-2.1:generateContent`,
+      );
+      const credential = keyType === "passthrough" ? "$GEMINI_API_KEY" : key;
+      expect(example).toContain(
+        keyType === "token"
+          ? `Authorization: Bearer ${credential}`
+          : `x-goog-api-key: ${credential}`,
+      );
+      if (keyType === "passthrough")
+        expect(example).toContain(`X-Archestra-Virtual-Key: ${key}`);
+      const match = example?.match(/-d '([\s\S]*)'$/);
+      const body = JSON.parse(match?.[1] ?? "null");
+      expect(body.generationConfig).toEqual({
+        responseModalities: ["TEXT", "IMAGE"],
+      });
+      expect(body.contents[0].parts[0].text).toContain("Draw");
+      expect(body).not.toHaveProperty("messages");
+      expect(body).not.toHaveProperty("model");
+      expect(body.generationConfig).not.toHaveProperty("temperature");
+    },
+  );
 
   it("does not offer an unimplemented Gemini edit example", () => {
     expect(
@@ -54,36 +53,35 @@ describe("buildCurlExample", () => {
     ).toBeNull();
   });
 
-  it.each([
-    "standard",
-    "passthrough",
-    "token",
-  ] as const)("shows native Azure image generation and multipart edits for %s credentials", (keyType) => {
-    const params = {
-      connectionBaseUrl: base,
-      target: { kind: "provider" as const, provider: "azure" as const },
-      keyType,
-      keyValue: key,
-      model: "gpt-image-1",
-    };
-    const generation = buildCurlExample({
-      ...params,
-      imageOperation: "generate",
-    });
-    expect(generation).toContain(`${base}/azure/images/generations`);
-    expect(generation).toContain('"prompt":');
-    expect(generation).not.toContain('"messages"');
-    const edit = buildCurlExample({ ...params, imageOperation: "edit" });
-    expect(edit).toContain(`${base}/azure/images/edits`);
-    expect(edit).toContain("--form-string 'model=gpt-image-1'");
-    expect(edit).toContain('-F "image[]=@edit.png"');
-    expect(edit).not.toContain("Content-Type:");
-    expect(edit).toContain(
-      `Authorization: Bearer ${keyType === "passthrough" ? "$AZURE_API_KEY" : key}`,
-    );
-    if (keyType === "passthrough")
-      expect(edit).toContain(`X-Archestra-Virtual-Key: ${key}`);
-  });
+  it.each(["standard", "passthrough", "token"] as const)(
+    "shows native Azure image generation and multipart edits for %s credentials",
+    (keyType) => {
+      const params = {
+        connectionBaseUrl: base,
+        target: { kind: "provider" as const, provider: "azure" as const },
+        keyType,
+        keyValue: key,
+        model: "gpt-image-1",
+      };
+      const generation = buildCurlExample({
+        ...params,
+        imageOperation: "generate",
+      });
+      expect(generation).toContain(`${base}/azure/images/generations`);
+      expect(generation).toContain('"prompt":');
+      expect(generation).not.toContain('"messages"');
+      const edit = buildCurlExample({ ...params, imageOperation: "edit" });
+      expect(edit).toContain(`${base}/azure/images/edits`);
+      expect(edit).toContain("--form-string 'model=gpt-image-1'");
+      expect(edit).toContain('-F "image[]=@edit.png"');
+      expect(edit).not.toContain("Content-Type:");
+      expect(edit).toContain(
+        `Authorization: Bearer ${keyType === "passthrough" ? "$AZURE_API_KEY" : key}`,
+      );
+      if (keyType === "passthrough")
+        expect(edit).toContain(`X-Archestra-Virtual-Key: ${key}`);
+    },
+  );
 
   it("does not advertise an Azure image request on the Unified Model API or another provider", () => {
     for (const target of [
@@ -153,37 +151,36 @@ describe("buildCurlExample", () => {
   -d '{"model": "openai:gpt-5.4", "messages": [{"role": "user", "content": "Hello!"}]}'`);
   });
 
-  it.each([
-    "standard",
-    "passthrough",
-    "token",
-  ] as const)("uses the Bedrock Converse body and %s authentication", (keyType) => {
-    const modelId = "us.anthropic.claude-sonnet-4-6";
-    const example = buildCurlExample({
-      connectionBaseUrl: base,
-      target: { kind: "provider", provider: "bedrock" },
-      keyType,
-      keyValue: key,
-      model: modelId,
-      compact: true,
-    });
+  it.each(["standard", "passthrough", "token"] as const)(
+    "uses the Bedrock Converse body and %s authentication",
+    (keyType) => {
+      const modelId = "us.anthropic.claude-sonnet-4-6";
+      const example = buildCurlExample({
+        connectionBaseUrl: base,
+        target: { kind: "provider", provider: "bedrock" },
+        keyType,
+        keyValue: key,
+        model: modelId,
+        compact: true,
+      });
 
-    expect(example).toContain(`curl ${base}/bedrock/converse`);
-    expect(example).toContain(
-      `Authorization: Bearer ${keyType === "passthrough" ? "$AWS_BEARER_TOKEN_BEDROCK" : key}`,
-    );
-    if (keyType === "passthrough") {
-      expect(example).toContain(`X-Archestra-Virtual-Key: ${key}`);
-    } else {
-      expect(example).not.toContain("X-Archestra-Virtual-Key");
-    }
-    expect(
-      JSON.parse(example?.match(/-d '([\s\S]*)'$/)?.[1] ?? "null"),
-    ).toEqual({
-      modelId,
-      messages: [{ role: "user", content: [{ text: "Hello!" }] }],
-    });
-  });
+      expect(example).toContain(`curl ${base}/bedrock/converse`);
+      expect(example).toContain(
+        `Authorization: Bearer ${keyType === "passthrough" ? "$AWS_BEARER_TOKEN_BEDROCK" : key}`,
+      );
+      if (keyType === "passthrough") {
+        expect(example).toContain(`X-Archestra-Virtual-Key: ${key}`);
+      } else {
+        expect(example).not.toContain("X-Archestra-Virtual-Key");
+      }
+      expect(
+        JSON.parse(example?.match(/-d '([\s\S]*)'$/)?.[1] ?? "null"),
+      ).toEqual({
+        modelId,
+        messages: [{ role: "user", content: [{ text: "Hello!" }] }],
+      });
+    },
+  );
 
   it("uses chat completions with a bearer token for OpenAI-wire providers", () => {
     const example = buildCurlExample({

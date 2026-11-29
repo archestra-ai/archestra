@@ -7,14 +7,12 @@ import {
 } from "./connection-setup";
 
 describe("Copilot CLI wire selection", () => {
-  it.each([
-    "openai",
-    "azure",
-    "github-copilot",
-    "xai",
-  ] as const)("selects the Responses API on %s, where the proxy serves it", (provider) => {
-    expect(copilotCliUsesResponsesWire(provider)).toBe(true);
-  });
+  it.each(["openai", "azure", "github-copilot", "xai"] as const)(
+    "selects the Responses API on %s, where the proxy serves it",
+    (provider) => {
+      expect(copilotCliUsesResponsesWire(provider)).toBe(true);
+    },
+  );
 
   it.each([
     "groq",
@@ -78,11 +76,14 @@ describe("connection model defaults", () => {
     [["gpt-5.3-codex", "gpt-6-sol", "gpt-6.1-terra"], "gpt-6.1-terra"],
     [["gpt-5.3-codex", "gpt-5.6-sol"], "gpt-5.3-codex"],
     [[], null],
-  ])("prefers GitHub Copilot's usual model, then the newest GPT line, from %j", (modelIds, expected) => {
-    expect(
-      defaultConnectionModel({ provider: "github-copilot", modelIds }),
-    ).toBe(expected);
-  });
+  ])(
+    "prefers GitHub Copilot's usual model, then the newest GPT line, from %j",
+    (modelIds, expected) => {
+      expect(
+        defaultConnectionModel({ provider: "github-copilot", modelIds }),
+      ).toBe(expected);
+    },
+  );
 
   it("does not apply OpenAI family preferences to another provider", () => {
     expect(

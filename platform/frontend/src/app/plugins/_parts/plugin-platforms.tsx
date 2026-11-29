@@ -1,10 +1,10 @@
 "use client";
 
+import { ConnectionPlatformMultiSelect } from "@/app/connection/platform-select";
 import {
   CONNECT_PLATFORM_OPTIONS,
   type ConnectPlatformOption,
 } from "@/app/connection/platform.utils";
-import { ConnectionPlatformMultiSelect } from "@/app/connection/platform-select";
 import { Label } from "@/components/ui/label";
 
 export type PluginPlatform = "posix" | "windows";

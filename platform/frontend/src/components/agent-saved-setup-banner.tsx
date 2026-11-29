@@ -12,8 +12,8 @@ import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { useProfile } from "@/lib/agent.query";
 import { useAgentRuntimePreflight } from "@/lib/agent-runtime.query";
+import { useProfile } from "@/lib/agent.query";
 
 export function AgentSavedSetupBanner({
   agentId,
@@ -81,31 +81,30 @@ export function AgentSavedSetupBanner({
     // The person's own Claude sign-in is not listed here: the Account strip
     // under "Give it work" offers it, next to what their runs use.
     .filter(({ key }) => key !== "CLAUDE_CODE_ACCOUNT")
-    .map(
-      ({ key, label, canConnect }): AgentSetupItem =>
-        canConnect === false
-          ? {
-              id: key,
-              label: `Ask an admin for ${label}`,
-              description: `This agent needs ${label} to run. Ask an admin to share it with you.`,
-              status: "now",
-            }
-          : {
-              id: key,
-              label,
-              description: `This agent needs ${label} in its container. Set a value, or connect it.`,
-              status: "now",
-              action: (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setCredentialKey(key)}
-                >
-                  Set up
-                </Button>
-              ),
-            },
+    .map(({ key, label, canConnect }): AgentSetupItem =>
+      canConnect === false
+        ? {
+            id: key,
+            label: `Ask an admin for ${label}`,
+            description: `This agent needs ${label} to run. Ask an admin to share it with you.`,
+            status: "now",
+          }
+        : {
+            id: key,
+            label,
+            description: `This agent needs ${label} in its container. Set a value, or connect it.`,
+            status: "now",
+            action: (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setCredentialKey(key)}
+              >
+                Set up
+              </Button>
+            ),
+          },
     );
   if (preflight.data.incompatible) {
     items.push({

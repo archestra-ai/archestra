@@ -75,7 +75,7 @@ export * from "./resource-access";
 export * from "./resource-permissions";
 export * from "./roles";
 export * from "./routes";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed taxonomy; inert without the feature
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed taxonomy; inert without the feature
 export * from "./rum.ee";
 export * from "./seeded-app-render";
 export * from "./slack";

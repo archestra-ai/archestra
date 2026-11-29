@@ -28,32 +28,32 @@ describe("BackendConnectivityStatus", () => {
     );
   });
 
-  it.each([
-    "initializing",
-    "checking",
-  ] as const)("keeps an indicator on screen while status is %s", (status) => {
-    // This wraps the whole auth column, and it sits between the session gate's
-    // indicator and the sign-in card. Rendering nothing here blanked the
-    // screen mid-boot — twice on one signed-out load — which reads as the page
-    // having thrown its content away rather than as a wait still in progress.
-    vi.mocked(useBackendConnectivity).mockReturnValue({
-      status,
-      attemptCount: 0,
-      estimatedTotalAttempts: 7,
-      elapsedMs: 0,
-      nextRetryInMs: null,
-      retry: mockRetry,
-    });
+  it.each(["initializing", "checking"] as const)(
+    "keeps an indicator on screen while status is %s",
+    (status) => {
+      // This wraps the whole auth column, and it sits between the session gate's
+      // indicator and the sign-in card. Rendering nothing here blanked the
+      // screen mid-boot — twice on one signed-out load — which reads as the page
+      // having thrown its content away rather than as a wait still in progress.
+      vi.mocked(useBackendConnectivity).mockReturnValue({
+        status,
+        attemptCount: 0,
+        estimatedTotalAttempts: 7,
+        elapsedMs: 0,
+        nextRetryInMs: null,
+        retry: mockRetry,
+      });
 
-    render(
-      <BackendConnectivityStatus>
-        <div data-testid="child-content">Login Form</div>
-      </BackendConnectivityStatus>,
-    );
+      render(
+        <BackendConnectivityStatus>
+          <div data-testid="child-content">Login Form</div>
+        </BackendConnectivityStatus>,
+      );
 
-    expect(screen.getByRole("status")).toBeInTheDocument();
-    expect(screen.queryByTestId("child-content")).not.toBeInTheDocument();
-  });
+      expect(screen.getByRole("status")).toBeInTheDocument();
+      expect(screen.queryByTestId("child-content")).not.toBeInTheDocument();
+    },
+  );
 
   it("renders children immediately when connected", () => {
     vi.mocked(useBackendConnectivity).mockReturnValue({

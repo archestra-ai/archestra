@@ -60,9 +60,8 @@ describe("provider key writes that fail after the secret is stored", () => {
     app.addHook("onRequest", async (request) => {
       Object.assign(request, { user, organizationId });
     });
-    const { default: llmProviderApiKeyRoutes } = await import(
-      "./llm-provider-api-keys"
-    );
+    const { default: llmProviderApiKeyRoutes } =
+      await import("./llm-provider-api-keys");
     await app.register(llmProviderApiKeyRoutes);
   });
 
@@ -76,33 +75,33 @@ describe("provider key writes that fail after the secret is stored", () => {
   test.for([
     ["the update conflicts", "conflict"],
     ["the key is gone", "gone"],
-  ] as const)("PATCH deletes the secret it stored for a key that had none when %s", async ([
-    _label,
-    effect,
-  ], { makeLlmProviderApiKey }) => {
-    const apiKey = await makeLlmProviderApiKey(organizationId, null, {
-      provider: "openai",
-    });
-    await interceptKeyRowUpdates(effect);
-    const secretsBefore = await db.$count(schema.secretsTable);
+  ] as const)(
+    "PATCH deletes the secret it stored for a key that had none when %s",
+    async ([_label, effect], { makeLlmProviderApiKey }) => {
+      const apiKey = await makeLlmProviderApiKey(organizationId, null, {
+        provider: "openai",
+      });
+      await interceptKeyRowUpdates(effect);
+      const secretsBefore = await db.$count(schema.secretsTable);
 
-    const response = await app.inject({
-      method: "PATCH",
-      url: `/api/llm-provider-api-keys/${apiKey.id}`,
-      payload: { apiKey: "sk-new-key", isPrimary: true },
-    });
+      const response = await app.inject({
+        method: "PATCH",
+        url: `/api/llm-provider-api-keys/${apiKey.id}`,
+        payload: { apiKey: "sk-new-key", isPrimary: true },
+      });
 
-    // Only the conflict has a fixed status. The "gone" trigger skips the
-    // update but keeps the row, so the route answers with it; a key that is
-    // really deleted answers 404. The secret count is what both cases pin.
-    if (effect === "conflict") {
-      expect(response.statusCode, response.body).toBe(409);
-    }
-    expect(await db.$count(schema.secretsTable)).toBe(secretsBefore);
-    expect((await LlmProviderApiKeyModel.findById(apiKey.id))?.secretId).toBe(
-      null,
-    );
-  });
+      // Only the conflict has a fixed status. The "gone" trigger skips the
+      // update but keeps the row, so the route answers with it; a key that is
+      // really deleted answers 404. The secret count is what both cases pin.
+      if (effect === "conflict") {
+        expect(response.statusCode, response.body).toBe(409);
+      }
+      expect(await db.$count(schema.secretsTable)).toBe(secretsBefore);
+      expect((await LlmProviderApiKeyModel.findById(apiKey.id))?.secretId).toBe(
+        null,
+      );
+    },
+  );
 
   test("reconnect deletes the secret it stored when the key is gone", async ({
     makeLlmProviderApiKey,

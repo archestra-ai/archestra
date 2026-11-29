@@ -132,7 +132,6 @@ export function ResizableRightPanel({
   }, [getMaxWidth]);
 
   const handle = (
-    // biome-ignore lint/a11y/useSemanticElements: This is a draggable resize handle, not a semantic separator
     <div
       className={cn(
         "absolute left-0 top-0 bottom-0 w-1 bg-transparent transition-all z-10",
@@ -140,6 +139,7 @@ export function ResizableRightPanel({
       )}
       onMouseDown={handleMouseDown}
       onKeyDown={handleKeyDown}
+      // oxlint-disable-next-line archestra/use-semantic-elements -- This is a draggable resize handle, not a semantic separator
       role="separator"
       aria-orientation="vertical"
       aria-label="Resize panel. Use arrow keys to resize, hold shift for larger steps."

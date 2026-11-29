@@ -162,66 +162,66 @@ describe("Resource creation with service-account authentication", () => {
       url: "/api/service-accounts",
       payload: { name: "Deployment assistant", role: "member" },
     },
-  ])("attributes service-account-created resources at $url", async ({
-    url,
-    payload,
-  }) => {
-    let requestPayload: Record<string, unknown> = payload;
-    if (url === "/api/llm-virtual-keys") {
-      const provider = await app.inject({
+  ])(
+    "attributes service-account-created resources at $url",
+    async ({ url, payload }) => {
+      let requestPayload: Record<string, unknown> = payload;
+      if (url === "/api/llm-virtual-keys") {
+        const provider = await app.inject({
+          method: "POST",
+          url: "/api/llm-provider-api-keys",
+          headers: { authorization },
+          payload: {
+            name: "Local provider",
+            provider: "ollama",
+            baseUrl: "http://127.0.0.1:1",
+            shared: true,
+          },
+        });
+        expect(provider.statusCode, provider.body).toBe(200);
+        requestPayload = {
+          ...payload,
+          providerApiKeys: [
+            { provider: "ollama", providerApiKeyId: provider.json().id },
+          ],
+        };
+      }
+      const response = await app.inject({
         method: "POST",
-        url: "/api/llm-provider-api-keys",
+        url,
         headers: { authorization },
-        payload: {
-          name: "Local provider",
-          provider: "ollama",
-          baseUrl: "http://127.0.0.1:1",
-          shared: true,
-        },
+        payload: requestPayload,
       });
-      expect(provider.statusCode, provider.body).toBe(200);
-      requestPayload = {
-        ...payload,
-        providerApiKeys: [
-          { provider: "ollama", providerApiKeyId: provider.json().id },
-        ],
-      };
-    }
-    const response = await app.inject({
-      method: "POST",
-      url,
-      headers: { authorization },
-      payload: requestPayload,
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    const resource = response.json();
-    expect(resource.createdBy).toMatchObject({
-      id: `service-account:${serviceAccountId}`,
-      name: "Local automation bot",
-      type: "service_account",
-      email: null,
-    });
-    if (url !== "/api/knowledge-directories") {
-      const read = await app.inject({
+      expect(response.statusCode, response.body).toBe(200);
+      const resource = response.json();
+      expect(resource.createdBy).toMatchObject({
+        id: `service-account:${serviceAccountId}`,
+        name: "Local automation bot",
+        type: "service_account",
+        email: null,
+      });
+      if (url !== "/api/knowledge-directories") {
+        const read = await app.inject({
+          method: "GET",
+          url: `${url}/${resource.id}`,
+          headers: { authorization },
+        });
+        expect(read.statusCode, read.body).toBe(200);
+        expect(read.json().createdBy).toEqual(resource.createdBy);
+      }
+      const list = await app.inject({
         method: "GET",
-        url: `${url}/${resource.id}`,
+        url,
         headers: { authorization },
       });
-      expect(read.statusCode, read.body).toBe(200);
-      expect(read.json().createdBy).toEqual(resource.createdBy);
-    }
-    const list = await app.inject({
-      method: "GET",
-      url,
-      headers: { authorization },
-    });
-    expect(list.statusCode, list.body).toBe(200);
-    const rows = Array.isArray(list.json()) ? list.json() : list.json().data;
-    expect(
-      rows.find((row: { id: string }) => row.id === resource.id)?.createdBy,
-      JSON.stringify(rows),
-    ).toEqual(resource.createdBy);
-  });
+      expect(list.statusCode, list.body).toBe(200);
+      const rows = Array.isArray(list.json()) ? list.json() : list.json().data;
+      expect(
+        rows.find((row: { id: string }) => row.id === resource.id)?.createdBy,
+        JSON.stringify(rows),
+      ).toEqual(resource.createdBy);
+    },
+  );
 
   test("creates a shared agent on a healthy generated-column schema and audits the real actor", async () => {
     const column = await db.execute(sql`

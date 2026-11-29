@@ -226,7 +226,8 @@ function staticChecks(workspace: string, tests: boolean): WorkspaceCheck[] {
           },
         ]
       : []),
-    { label: `biome (${workspace})`, command: "biome", args: ["ci"] },
+    { label: `oxlint (${workspace})`, command: "oxlint", args: [] },
+    { label: `oxfmt (${workspace})`, command: "oxfmt", args: ["--check"] },
   ];
   if (workspace === "backend") {
     checks.push(

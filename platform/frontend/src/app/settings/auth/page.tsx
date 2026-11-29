@@ -28,7 +28,7 @@ import {
   useUpdateAuthSettings,
 } from "@/lib/organization.query";
 import { clearPersistedQueryCache } from "@/lib/query-persistence";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed; reset is a no-op when RUM never started
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; reset is a no-op when RUM never started
 import { rumClient } from "@/lib/rum.ee";
 import { formatRoleName } from "@/lib/utils/role";
 import {

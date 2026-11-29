@@ -38,74 +38,78 @@ beforeEach(() => {
 });
 
 describe("ClaudeCodeAccount setup", () => {
-  it.each([
-    "row",
-    "compact",
-  ] as const)("takes an unconnected user from %s status straight to native sign-in", async (variant) => {
-    const user = userEvent.setup();
-    let started = false;
-    const status = () =>
-      started
-        ? {
-            state: "awaiting_code",
-            flowId: "flow-1",
-            authorizationUrl: "https://claude.ai/oauth/authorize",
-          }
-        : { state: "disconnected" };
-    server.use(
-      http.get(accountUrl, () => HttpResponse.json(status())),
-      http.post(accountUrl, () => {
-        started = true;
-        return HttpResponse.json(status());
-      }),
-    );
-    renderAccount(variant);
+  it.each(["row", "compact"] as const)(
+    "takes an unconnected user from %s status straight to native sign-in",
+    async (variant) => {
+      const user = userEvent.setup();
+      let started = false;
+      const status = () =>
+        started
+          ? {
+              state: "awaiting_code",
+              flowId: "flow-1",
+              authorizationUrl: "https://claude.ai/oauth/authorize",
+            }
+          : { state: "disconnected" };
+      server.use(
+        http.get(accountUrl, () => HttpResponse.json(status())),
+        http.post(accountUrl, () => {
+          started = true;
+          return HttpResponse.json(status());
+        }),
+      );
+      renderAccount(variant);
 
-    expect(await screen.findByText(SIGN_IN_STATUS[variant])).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(
-      screen.getByRole("dialog", { name: "Connect Claude Code" }),
-    ).toBeVisible();
+      expect(await screen.findByText(SIGN_IN_STATUS[variant])).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Sign in" }));
+      expect(
+        screen.getByRole("dialog", { name: "Connect Claude Code" }),
+      ).toBeVisible();
 
-    // The click that opened the dialog already started the flow.
-    expect(
-      await screen.findByRole("link", { name: "Open Claude" }),
-    ).toHaveAttribute("href", "https://claude.ai/oauth/authorize");
-    expect(
-      screen.queryByRole("button", { name: "Sign in with Claude" }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Authorization code")).toBeVisible();
-    expect(
-      screen.getByRole("button", { name: "Complete sign-in" }),
-    ).toBeDisabled();
-  });
+      // The click that opened the dialog already started the flow.
+      expect(
+        await screen.findByRole("link", { name: "Open Claude" }),
+      ).toHaveAttribute("href", "https://claude.ai/oauth/authorize");
+      expect(
+        screen.queryByRole("button", { name: "Sign in with Claude" }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Authorization code")).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: "Complete sign-in" }),
+      ).toBeDisabled();
+    },
+  );
 
-  it.each([
-    "row",
-    "compact",
-  ] as const)("lets an already-connected user manage their %s account without asking them to sign in again", async (variant) => {
-    const user = userEvent.setup();
-    server.use(
-      http.get(accountUrl, () => HttpResponse.json({ state: "connected" })),
-    );
-    renderAccount(variant);
+  it.each(["row", "compact"] as const)(
+    "lets an already-connected user manage their %s account without asking them to sign in again",
+    async (variant) => {
+      const user = userEvent.setup();
+      server.use(
+        http.get(accountUrl, () => HttpResponse.json({ state: "connected" })),
+      );
+      renderAccount(variant);
 
-    expect(await screen.findByText("Signed in for you")).toBeVisible();
-    if (variant === "compact") {
-      expect(screen.getByRole("status")).toHaveTextContent("Signed in for you");
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    }
-    expect(screen.queryByText(SIGN_IN_STATUS[variant])).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Manage" }));
-    expect(
-      screen.getByRole("dialog", { name: "Claude Code account" }),
-    ).toBeVisible();
-    expect(screen.getByText("Connected for you")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Disconnect" })).toBeEnabled();
-    expect(
-      screen.queryByRole("button", { name: "Sign in with Claude" }),
-    ).not.toBeInTheDocument();
-  });
+      expect(await screen.findByText("Signed in for you")).toBeVisible();
+      if (variant === "compact") {
+        expect(screen.getByRole("status")).toHaveTextContent(
+          "Signed in for you",
+        );
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      }
+      expect(
+        screen.queryByText(SIGN_IN_STATUS[variant]),
+      ).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Manage" }));
+      expect(
+        screen.getByRole("dialog", { name: "Claude Code account" }),
+      ).toBeVisible();
+      expect(screen.getByText("Connected for you")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Disconnect" })).toBeEnabled();
+      expect(
+        screen.queryByRole("button", { name: "Sign in with Claude" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 });
 
 const SIGN_IN_STATUS = {

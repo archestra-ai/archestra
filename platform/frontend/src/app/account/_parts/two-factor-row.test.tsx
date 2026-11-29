@@ -128,29 +128,29 @@ describe("TwoFactorRow", () => {
     ).toBeInTheDocument();
   });
 
-  it.each([
-    false,
-    true,
-  ])("keeps 2FA unchanged when its dialog is cancelled (enabled: %s)", async (enabled) => {
-    const user = userEvent.setup();
-    mockSession(enabled);
-    renderCard();
-    const toggle = await screen.findByRole("switch", {
-      name: "Two-factor authentication",
-    });
-    await waitFor(() => expect(toggle).toBeEnabled());
-    expect(toggle).toHaveAttribute("aria-checked", String(enabled));
-    await user.click(toggle);
-    expect(await screen.findByRole("dialog")).toBeVisible();
-    await user.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
-    expect(toggle).toBeEnabled();
-    expect(toggle).toHaveAttribute("aria-checked", String(enabled));
-    expect(authClient.twoFactor.enable).not.toHaveBeenCalled();
-    expect(authClient.twoFactor.disable).not.toHaveBeenCalled();
-  });
+  it.each([false, true])(
+    "keeps 2FA unchanged when its dialog is cancelled (enabled: %s)",
+    async (enabled) => {
+      const user = userEvent.setup();
+      mockSession(enabled);
+      renderCard();
+      const toggle = await screen.findByRole("switch", {
+        name: "Two-factor authentication",
+      });
+      await waitFor(() => expect(toggle).toBeEnabled());
+      expect(toggle).toHaveAttribute("aria-checked", String(enabled));
+      await user.click(toggle);
+      expect(await screen.findByRole("dialog")).toBeVisible();
+      await user.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+      expect(toggle).toBeEnabled();
+      expect(toggle).toHaveAttribute("aria-checked", String(enabled));
+      expect(authClient.twoFactor.enable).not.toHaveBeenCalled();
+      expect(authClient.twoFactor.disable).not.toHaveBeenCalled();
+    },
+  );
 
   it("disables 2FA with password confirmation", async () => {
     const user = userEvent.setup();

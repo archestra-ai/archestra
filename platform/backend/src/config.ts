@@ -981,11 +981,11 @@ export const parseAnthropicWifConfig = (env: {
 
   const anySet = Boolean(
     federationRuleId ||
-      organizationId ||
-      serviceAccountId ||
-      workspaceId ||
-      identityTokenFile ||
-      identityToken,
+    organizationId ||
+    serviceAccountId ||
+    workspaceId ||
+    identityTokenFile ||
+    identityToken,
   );
   if (!anySet) {
     return null;

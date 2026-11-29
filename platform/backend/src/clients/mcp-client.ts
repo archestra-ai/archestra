@@ -131,7 +131,7 @@ import { findExternalIdentityProviderById } from "@/services/identity-providers/
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 // SPDX-SnippetEnd
 import {
@@ -5397,9 +5397,8 @@ class McpClient {
           appId,
         )
       ) {
-        const { callerIsAppAdmin } = await import(
-          "@/services/apps/app-authorization"
-        );
+        const { callerIsAppAdmin } =
+          await import("@/services/apps/app-authorization");
         const app = await AppModel.findByIdForCaller({
           id: appId,
           action: "use",
@@ -5411,9 +5410,8 @@ class McpClient {
           ),
         });
         if (app) {
-          const { buildAppUiResource } = await import(
-            "@/routes/mcp-app-gateway.utils"
-          );
+          const { buildAppUiResource } =
+            await import("@/routes/mcp-app-gateway.utils");
           return buildAppUiResource(appId, uri, tokenAuth);
         }
       }
@@ -5816,9 +5814,8 @@ class McpClient {
     // even though the tool ran. Dynamic import avoids a static cycle with
     // archestra-mcp-server (which reaches this client through run_tool).
     if (!catalogId && tokenAuth?.userId && tokenAuth.organizationId) {
-      const { resolveDynamicToolByUiResource } = await import(
-        "@/archestra-mcp-server/dynamic-tools"
-      );
+      const { resolveDynamicToolByUiResource } =
+        await import("@/archestra-mcp-server/dynamic-tools");
       const dynamicTool = await resolveDynamicToolByUiResource({
         resourceUri: uri,
         agentId,
@@ -7068,7 +7065,7 @@ function buildStaticCredentialHeaders(params: {
   const headers: Record<string, string> = {};
   const tokenFieldUsesExplicitHeader = Boolean(
     catalogItem.userConfig?.access_token?.headerName ||
-      catalogItem.userConfig?.raw_access_token?.headerName,
+    catalogItem.userConfig?.raw_access_token?.headerName,
   );
 
   if (!catalogItem.userConfig) {

@@ -420,45 +420,48 @@ describe("personal subscriptions beside API keys", () => {
     }
   });
 
-  it.each(
-    providers,
-  )("turns off %s API keys and its personal subscription separately", (provider) => {
-    const personalOff = {
-      [provider]: { plans: { personal: { hidden: true } } },
-    };
-    const apiKeyOff = { [provider]: { plans: { apiKey: { hidden: true } } } };
+  it.each(providers)(
+    "turns off %s API keys and its personal subscription separately",
+    (provider) => {
+      const personalOff = {
+        [provider]: { plans: { personal: { hidden: true } } },
+      };
+      const apiKeyOff = { [provider]: { plans: { apiKey: { hidden: true } } } };
 
-    expect(isPersonalSubscriptionHidden(personalOff, provider)).toBe(true);
-    expect(isProviderApiKeyHidden(personalOff, provider)).toBe(false);
-    expect(isPersonalSubscriptionHidden(apiKeyOff, provider)).toBe(false);
-    expect(isProviderApiKeyHidden(apiKeyOff, provider)).toBe(true);
-    expect(ModelProviderOverridesSchema.safeParse(personalOff).success).toBe(
-      true,
-    );
-    expect(ModelProviderOverridesSchema.safeParse(apiKeyOff).success).toBe(
-      true,
-    );
-  });
+      expect(isPersonalSubscriptionHidden(personalOff, provider)).toBe(true);
+      expect(isProviderApiKeyHidden(personalOff, provider)).toBe(false);
+      expect(isPersonalSubscriptionHidden(apiKeyOff, provider)).toBe(false);
+      expect(isProviderApiKeyHidden(apiKeyOff, provider)).toBe(true);
+      expect(ModelProviderOverridesSchema.safeParse(personalOff).success).toBe(
+        true,
+      );
+      expect(ModelProviderOverridesSchema.safeParse(apiKeyOff).success).toBe(
+        true,
+      );
+    },
+  );
 
-  it.each(
-    providers,
-  )("reads a stored %s provider switch as both off", (provider) => {
-    const overrides = { [provider]: { hidden: true } };
-    expect(isProviderApiKeyHidden(overrides, provider)).toBe(true);
-    expect(isPersonalSubscriptionHidden(overrides, provider)).toBe(true);
-  });
+  it.each(providers)(
+    "reads a stored %s provider switch as both off",
+    (provider) => {
+      const overrides = { [provider]: { hidden: true } };
+      expect(isProviderApiKeyHidden(overrides, provider)).toBe(true);
+      expect(isPersonalSubscriptionHidden(overrides, provider)).toBe(true);
+    },
+  );
 
-  it.each(
-    providers,
-  )("refuses both %s plans off, which is the provider off", (provider) => {
-    expect(
-      ModelProviderOverridesSchema.safeParse({
-        [provider]: {
-          plans: { apiKey: { hidden: true }, personal: { hidden: true } },
-        },
-      }).success,
-    ).toBe(false);
-  });
+  it.each(providers)(
+    "refuses both %s plans off, which is the provider off",
+    (provider) => {
+      expect(
+        ModelProviderOverridesSchema.safeParse({
+          [provider]: {
+            plans: { apiKey: { hidden: true }, personal: { hidden: true } },
+          },
+        }).success,
+      ).toBe(false);
+    },
+  );
 
   it("hides each OpenAI and xAI key by its own plan's switch", () => {
     const chatgptOff = { openai: { plans: { personal: { hidden: true } } } };

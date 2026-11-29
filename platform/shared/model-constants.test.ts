@@ -85,18 +85,17 @@ describe("anthropicSupportsThinkingEffort", () => {
 });
 
 describe("anthropicEffortForThinkingEffort", () => {
-  test.each([
-    "low",
-    "medium",
-    "high",
-  ] as const)("%s maps to itself, because the null default carries 'unchanged' instead", (effort) => {
-    // Anthropic's own default is `high`, but a conversation nobody has
-    // touched has no depth and never reaches here — so the levels mean what
-    // they say rather than being shifted to keep one standing in for it.
-    expect(anthropicEffortForThinkingEffort("claude-opus-5", effort)).toBe(
-      effort,
-    );
-  });
+  test.each(["low", "medium", "high"] as const)(
+    "%s maps to itself, because the null default carries 'unchanged' instead",
+    (effort) => {
+      // Anthropic's own default is `high`, but a conversation nobody has
+      // touched has no depth and never reaches here — so the levels mean what
+      // they say rather than being shifted to keep one standing in for it.
+      expect(anthropicEffortForThinkingEffort("claude-opus-5", effort)).toBe(
+        effort,
+      );
+    },
+  );
 
   test("sends nothing for a model without a selectable depth", () => {
     expect(

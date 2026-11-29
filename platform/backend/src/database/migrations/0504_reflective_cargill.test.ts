@@ -58,27 +58,25 @@ describe("0504 progressive loading defaults", () => {
     expect(await db.select().from(schema.agentsTable)).toEqual(after);
   });
 
-  test.for([
-    "agent",
-    "mcp_gateway",
-  ] as const)("defaults direct inserts of new Manual %s to progressive loading", async (agentType, {
-    makeOrganization,
-  }) => {
-    const organization = await makeOrganization();
-    // Exercise the database default independently of Drizzle's application default.
-    await db.execute(
-      sql`ALTER TABLE agents ALTER COLUMN tool_exposure_mode SET DEFAULT 'full'`,
-    );
-    for (const statement of migrationSql.split("--> statement-breakpoint")) {
-      await db.execute(sql.raw(statement));
-    }
-    const result = await db.execute<{
-      access_all_tools: boolean;
-      tool_exposure_mode: string;
-    }>(sql`INSERT INTO agents (name, agent_type, organization_id)
+  test.for(["agent", "mcp_gateway"] as const)(
+    "defaults direct inserts of new Manual %s to progressive loading",
+    async (agentType, { makeOrganization }) => {
+      const organization = await makeOrganization();
+      // Exercise the database default independently of Drizzle's application default.
+      await db.execute(
+        sql`ALTER TABLE agents ALTER COLUMN tool_exposure_mode SET DEFAULT 'full'`,
+      );
+      for (const statement of migrationSql.split("--> statement-breakpoint")) {
+        await db.execute(sql.raw(statement));
+      }
+      const result = await db.execute<{
+        access_all_tools: boolean;
+        tool_exposure_mode: string;
+      }>(sql`INSERT INTO agents (name, agent_type, organization_id)
       VALUES (${`New ${agentType}`}, ${agentType}, ${organization.id})
       RETURNING access_all_tools, tool_exposure_mode`);
-    expect(result.rows[0].access_all_tools).toBe(false);
-    expect(result.rows[0].tool_exposure_mode).toBe("search_and_run_only");
-  });
+      expect(result.rows[0].access_all_tools).toBe(false);
+      expect(result.rows[0].tool_exposure_mode).toBe("search_and_run_only");
+    },
+  );
 });

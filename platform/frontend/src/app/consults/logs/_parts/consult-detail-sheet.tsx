@@ -11,14 +11,7 @@ import {
 } from "@/components/ui/collapsible";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Progress } from "@/components/ui/progress";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
-import { cn, formatDate } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import type {
   ConsultDiagnostics,
   ConsultView,
@@ -26,7 +19,6 @@ import type {
   JevCutoffLabel,
   JevDiagnostics,
 } from "./consult-details";
-import { ConsultOutcomeBadge } from "./consult-outcome-badge";
 
 /**
  * What the consult asked and answered: the request (or the tool call it was

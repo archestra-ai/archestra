@@ -11,7 +11,6 @@ import { useMswServer } from "@/test/msw";
 import type { ResolvedAgentRuntime } from "@/types";
 import { claudeCodeAccountManager as manager } from "./claude-code-account";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 beforeEach(() => {
   vi.spyOn(agentRuntimeManager, "isEnabled", "get").mockReturnValue(true);

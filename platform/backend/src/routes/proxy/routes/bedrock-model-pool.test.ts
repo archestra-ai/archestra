@@ -12,7 +12,6 @@ import { useMswServer } from "@/test/msw";
 import bedrockProxyRoutes from "./bedrock";
 
 // Actual Converse routes and pool logic; only synthetic upstream HTTP is stubbed.
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 setupTestCacheManager();
 const bedrockOrigin = "https://bedrock-fallback.example.test";
@@ -147,7 +146,7 @@ const poolTest = test.extend<{
 function decodeFrames(payload: Buffer) {
   const codec = new EventStreamCodec(toUtf8, fromUtf8);
   const frames = [];
-  for (let start = 0; start < payload.length; ) {
+  for (let start = 0; start < payload.length;) {
     const size = payload.readUInt32BE(start);
     const event = codec.decode(payload.subarray(start, start + size));
     // Ignore transport padding; decode and assert the AWS event fields.

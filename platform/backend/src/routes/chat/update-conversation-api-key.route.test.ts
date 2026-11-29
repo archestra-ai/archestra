@@ -157,7 +157,6 @@ describe("PATCH /api/chat/conversations/:id API key when switching agent", () =>
 });
 
 setupTestCacheManager();
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 const sharedOrigin = "https://chat-pool-shared.example.test/v1";
 

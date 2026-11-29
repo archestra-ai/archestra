@@ -15,7 +15,6 @@ import {
   vi,
 } from "vitest";
 import { useSession } from "@/lib/auth/auth.query";
-import { useAllChatOpsBindings } from "@/lib/chatops/chatops.query";
 import {
   useConvertSlackAppToAgentBot,
   useCreateSlackAgentBotApp,
@@ -28,6 +27,7 @@ import {
   useUpdateSlackAgentBot,
   useUpdateSlackChatOpsConfig,
 } from "@/lib/chatops/chatops-config.query";
+import { useAllChatOpsBindings } from "@/lib/chatops/chatops.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useSearchParams } from "@/lib/navigation";
 import { SlackAgentBotsSection } from "./slack-agent-bots-section";

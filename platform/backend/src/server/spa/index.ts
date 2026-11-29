@@ -69,7 +69,9 @@ export async function registerSpa(
           const value = (request.params as Record<string, string>)[
             allowed.param
           ];
-          if (!allowed.values.includes(value)) return sendNotFound(reply);
+          if (!allowed.values.includes(value)) {
+            return sendNotFound(fastify, frontend, request, reply);
+          }
         }
         return sendDocument(fastify, frontend, request, reply);
       },
@@ -81,9 +83,9 @@ export async function registerSpa(
     if (isUnknownPageRequest(request)) {
       return devServerUrl
         ? proxyToDevServer(devServerUrl, request, reply, () =>
-            sendNotFound(reply),
+            sendNotFound(fastify, frontend, request, reply),
           )
-        : sendNotFound(reply);
+        : sendNotFound(fastify, frontend, request, reply);
     }
     // Fastify's own answer for an unknown route, which API clients know.
     return reply.code(404).send({
@@ -182,6 +184,7 @@ async function sendDocument(
   frontend: FrontendSource,
   request: FastifyRequest,
   reply: FastifyReply,
+  statusCode = 200,
 ): Promise<FastifyReply> {
   const [template, appearance, boot] = await Promise.all([
     frontend.readTemplate(),
@@ -190,6 +193,7 @@ async function sendDocument(
   ]);
   return (
     reply
+      .code(statusCode)
       // The document can carry the visitor's session and permissions: no
       // shared cache may keep it, and the browser asks again every time.
       .header("Cache-Control", "private, no-store")
@@ -206,10 +210,42 @@ async function sendDocument(
   );
 }
 
-function sendNotFound(reply: FastifyReply): FastifyReply {
+/**
+ * The answer for a URL that is not a page. A browser opening it gets the app
+ * itself, with the status 404: the app has no page for the address either and
+ * shows its own not-found page, in the organization's theme and, for a
+ * signed-in visitor, inside the usual shell. Anything else (a script, a
+ * stylesheet or an image that is gone, a crawler, a probe) gets a small
+ * static page, which costs nothing to make.
+ */
+function sendNotFound(
+  fastify: FastifyInstance,
+  frontend: FrontendSource,
+  request: FastifyRequest,
+  reply: FastifyReply,
+): FastifyReply | Promise<FastifyReply> {
+  if (isPageNavigation(request)) {
+    return sendDocument(fastify, frontend, request, reply, 404);
+  }
   return reply
     .code(404)
     .header("Cache-Control", "no-store")
     .type("text/html; charset=utf-8")
     .send(NOT_FOUND_DOCUMENT);
+}
+
+/**
+ * Whether a browser is opening the URL as a page: it says so
+ * (`Sec-Fetch-Dest: document`) or, where it sends no such header, asks for
+ * HTML. A path that names a file (`/assets/app-1a2b.js`) is never a page.
+ * This only picks between two public not-found answers; what a request may
+ * read is decided elsewhere.
+ */
+function isPageNavigation(request: FastifyRequest): boolean {
+  if (request.method !== "GET") return false;
+  const pathname = request.url.split(/[?#]/)[0];
+  if (/\.[^/]+$/.test(pathname)) return false;
+  const destination = request.headers["sec-fetch-dest"];
+  if (destination !== undefined) return destination === "document";
+  return (request.headers.accept ?? "").includes("text/html");
 }

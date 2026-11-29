@@ -23,7 +23,7 @@ export async function proxyToDevServer(
   devServerUrl: string,
   request: FastifyRequest,
   reply: FastifyReply,
-  notFound: () => FastifyReply,
+  notFound: () => FastifyReply | Promise<FastifyReply>,
 ): Promise<FastifyReply> {
   // Only a path on the dev server: `//host/x` or an absolute URL would
   // otherwise name another host.

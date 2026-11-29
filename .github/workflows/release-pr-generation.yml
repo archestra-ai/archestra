@@ -133,7 +133,35 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.base.sha }}
           path: .generation-policy
+      # CI publishes a platform image for each tree it builds, keyed by a hash
+      # of the tree, and a release PR is never built: its version bumps give it
+      # a hash of its own, so the capture found no image and built one here,
+      # where nothing signs in to dhi.io for the base images (401). The image
+      # of the base commit is the same application: use it when the PR changes
+      # nothing in platform/ beyond what release-please writes. The e2e image
+      # carries no release version, so the bumps would not show either way.
+      - name: Find the platform image CI built for the base commit
+        id: platform-image
+        run: |
+          set -euo pipefail
+          other=$(diff -rq platform .generation-policy/platform \
+            | grep -Ev '^Files platform/(CHANGELOG\.md|\.env\.example|helm/archestra/values\.yaml|([a-z-]+/)?package\.json) and ' || true)
+          if [[ -n "$other" ]]; then
+            echo "::notice::The pull request changes more of platform/ than a release does; the capture resolves its own image."
+            printf '%s\n' "$other"
+            exit 0
+          fi
+          hash=$(cd .generation-policy && bash .github/scripts/e2e-image-input-hash.sh platform)
+          image="ghcr.io/archestra-ai/ci/platform:input-${hash}"
+          if docker manifest inspect "$image" > /dev/null 2>&1; then
+            echo "image=${image}" >> "$GITHUB_OUTPUT"
+            echo "Using ${image}, built for base ${BASE_SHA}"
+          else
+            echo "::notice::No image is published for base ${BASE_SHA} (${image}); the capture resolves its own image."
+          fi
       - uses: $/.github/actions/capture-docs-screenshots
+        with:
+          platform-image: ${{ steps.platform-image.outputs.image }}
       - name: Seal allowlisted screenshot output
         run: node .generation-policy/.github/scripts/release-pr-generation.mjs screenshots "$RUNNER_TEMP/screenshots.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -71,7 +71,7 @@ export async function registerSpa(
           ];
           if (!allowed.values.includes(value)) return sendNotFound(reply);
         }
-        return sendDocument(fastify, frontend, request, reply);
+        return sendDocument({ fastify, frontend, pattern, request, reply });
       },
     );
   }
@@ -177,12 +177,15 @@ function registerFavicon(fastify: FastifyInstance): void {
   );
 }
 
-async function sendDocument(
-  fastify: FastifyInstance,
-  frontend: FrontendSource,
-  request: FastifyRequest,
-  reply: FastifyReply,
-): Promise<FastifyReply> {
+async function sendDocument(params: {
+  fastify: FastifyInstance;
+  frontend: FrontendSource;
+  /** The page's URL pattern, which names the code its document preloads. */
+  pattern: string;
+  request: FastifyRequest;
+  reply: FastifyReply;
+}): Promise<FastifyReply> {
+  const { fastify, frontend, pattern, request, reply } = params;
   const [template, appearance, boot] = await Promise.all([
     frontend.readTemplate(),
     OrganizationModel.getAppearanceSettings(),
@@ -201,6 +204,7 @@ async function sendDocument(
           appearance,
           boot,
           fontUrl: frontend.fontUrl,
+          preloads: frontend.preloads(pattern),
         }),
       )
   );

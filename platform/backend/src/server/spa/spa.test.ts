@@ -39,11 +39,17 @@ afterEach(async () => {
 });
 
 /** A frontend build as `vite build` leaves it. */
-function writeBuild(pages: string[] = PAGES): string {
+function writeBuild(
+  pages: string[] = PAGES,
+  preloads?: Record<string, string[]>,
+): string {
   const dist = path.join(dir, "dist");
   fs.mkdirSync(path.join(dist, "assets"), { recursive: true });
   fs.writeFileSync(path.join(dist, "index.html"), INDEX_HTML);
-  fs.writeFileSync(path.join(dist, "routes.json"), JSON.stringify({ pages }));
+  fs.writeFileSync(
+    path.join(dist, "routes.json"),
+    JSON.stringify({ pages, preloads }),
+  );
   fs.writeFileSync(path.join(dist, "assets/app-abc12345.js"), "app();");
   fs.writeFileSync(path.join(dist, "assets/app-abc12345.js.map"), "{}");
   fs.writeFileSync(path.join(dist, "logo.svg"), "<svg/>");
@@ -84,6 +90,35 @@ describe("pages", () => {
       hasSessionCookie: false,
       shell: null,
     });
+  });
+
+  test("a page's document names that page's code, and no other's", async () => {
+    await start(
+      builtFrontend(
+        writeBuild(PAGES, {
+          "/chat/:id": [
+            "/assets/conversation-abc12345.js",
+            "/assets/conversation-abc12345.css",
+            // Not a built script or stylesheet: never written into a page.
+            'https://example.com/x.js"><script>alert(1)</script>',
+            "/api/private",
+          ],
+          "/chat": ["/assets/new-chat-abc12345.js"],
+        }),
+      ),
+    );
+
+    const response = await app.inject({ method: "GET", url: "/chat/abc" });
+
+    expect(response.body).toContain(
+      '<link rel="modulepreload" crossorigin href="/assets/conversation-abc12345.js">',
+    );
+    expect(response.body).toContain(
+      '<link rel="preload" as="style" crossorigin href="/assets/conversation-abc12345.css">',
+    );
+    expect(response.body).not.toContain("new-chat-abc12345.js");
+    expect(response.body).not.toContain("example.com");
+    expect(response.body).not.toContain('href="/api/private"');
   });
 
   test("no cache keeps a document, which can carry a visitor's session", async () => {

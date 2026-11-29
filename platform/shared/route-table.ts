@@ -107,6 +107,13 @@ export const ROUTE_MANIFEST_FILE = "routes.json";
 export interface RouteManifest {
   /** Every page's URL pattern, such as `/skills/:id/edit`. */
   pages: string[];
+  /**
+   * For a page's URL pattern, the URLs of the built files its code is in: the
+   * page, the layouts around it, and what they import that the app's entry
+   * does not already load. The document names them, so the browser fetches
+   * them beside the entry instead of after it has run.
+   */
+  preloads?: Record<string, string[]>;
 }
 
 /** Every page's URL pattern, sorted. */
@@ -116,6 +123,28 @@ export function pagePatterns(files: string[]): string[] {
     .filter((route): route is RouteFile => route?.kind === "page")
     .map((route) => routePattern(route.folders))
     .sort();
+}
+
+/**
+ * The route files whose code a page's document runs: the layouts of the
+ * page's ancestor folders, outermost first, then the page itself. The root
+ * layout is left out, as in {@link buildRouteTree}. Empty for a file that is
+ * not a page.
+ */
+export function routeFilesOfPage(pageFile: string, files: string[]): string[] {
+  const page = parseRouteFile(pageFile);
+  if (page?.kind !== "page") return [];
+  const layouts = files
+    .map((file) => ({ file, route: parseRouteFile(file) }))
+    .filter(
+      (entry): entry is { file: string; route: RouteFile } =>
+        entry.route?.kind === "layout" &&
+        entry.route.folders.length > 0 &&
+        entry.route.folders.length <= page.folders.length &&
+        entry.route.folders.every((folder, i) => folder === page.folders[i]),
+    )
+    .sort((a, b) => a.route.folders.length - b.route.folders.length);
+  return [...layouts.map((entry) => entry.file), pageFile];
 }
 
 // === Internal helpers

@@ -144,7 +144,11 @@ export default defineConfig({
       },
     },
     setupFiles: ["./vitest-setup.ts"],
-    testTimeout: 10_000,
+    // A test that takes half a second on an idle machine has taken over ten
+    // in CI, where this suite shares the runner's cores with every other
+    // package's checks and the Rust builds. The CI limit leaves room for that
+    // slowdown; the local one still catches a test that is slow by itself.
+    testTimeout: isCI ? 30_000 : 10_000,
     // DOM-heavy frontend tests need a larger worker heap on Node 24; inside
     // a container the heap ceiling is each fork's share of the container's
     // memory, because the kernel kills the container before V8 would give up.

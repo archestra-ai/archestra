@@ -52,18 +52,21 @@ function initMswOnce(): Promise<void> {
         import("msw"),
         import("@/mocks/build-handler"),
       ]);
-    await worker.start({
-      // Strict mode: any unmocked API request is tracked and asserted at
-      // test teardown. Non-API requests (dev server internals, telemetry,
-      // fonts, source maps) silently bypass — they aren't the contract
-      // these tests verify. See src/mocks/match.ts for the predicate.
-      onUnhandledRequest(req) {
-        if (!isApiRequest(req.url)) return;
-        window.__archestraUnhandledRequests ??= [];
-        window.__archestraUnhandledRequests.push(`${req.method} ${req.url}`);
-      },
-      serviceWorker: { url: "/mockServiceWorker.js" },
-    });
+    const restoreListeners = mockUntilThePageIsHidden();
+    await worker
+      .start({
+        // Strict mode: any unmocked API request is tracked and asserted at
+        // test teardown. Non-API requests (dev server internals, telemetry,
+        // fonts, source maps) silently bypass — they aren't the contract
+        // these tests verify. See src/mocks/match.ts for the predicate.
+        onUnhandledRequest(req) {
+          if (!isApiRequest(req.url)) return;
+          window.__archestraUnhandledRequests ??= [];
+          window.__archestraUnhandledRequests.push(`${req.method} ${req.url}`);
+        },
+        serviceWorker: { url: "/mockServiceWorker.js" },
+      })
+      .finally(restoreListeners);
     await applyOverridesFromRegistry(worker, msw, buildHandler);
     // The Playwright `MswControl` fixture calls these after every
     // use(...) / reset(). Apply pushes a single handler — no
@@ -77,6 +80,30 @@ function initMswOnce(): Promise<void> {
     };
   })();
   return mswInitPromise;
+}
+
+/**
+ * MSW stops mocking for a page on `beforeunload`, which a download link
+ * also fires while the page stays: every request after a download would go
+ * to the dev server. While the worker starts (nothing of the app is mounted
+ * yet), its `beforeunload` listener is put on `pagehide` instead, which only
+ * a page that is really leaving gets. Returns the function that ends this.
+ */
+function mockUntilThePageIsHidden(): () => void {
+  const addEventListener = window.addEventListener;
+  window.addEventListener = function (
+    this: Window,
+    type: string,
+    ...rest: [EventListenerOrEventListenerObject, ...unknown[]]
+  ) {
+    return Reflect.apply(addEventListener, this, [
+      type === "beforeunload" ? "pagehide" : type,
+      ...rest,
+    ]);
+  } as typeof window.addEventListener;
+  return () => {
+    window.addEventListener = addEventListener;
+  };
 }
 
 function MswInitInner({ children }: { children: React.ReactNode }) {

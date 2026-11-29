@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node ../scripts/check-workspace.mjs build && pnpm run sentry:sourcemaps",
+    "build": "node ../scripts/check-workspace.mjs build && pnpm run sentry:sourcemaps && node scripts/precompress.mjs",
     "sentry:sourcemaps": "if [ -n \"$SENTRY_AUTH_TOKEN\" ]; then sentry-cli --url https://de.sentry.io/ sourcemaps inject --org archestra --project archestra-platform-frontend ./dist/assets && sentry-cli --url https://de.sentry.io/ sourcemaps upload --org archestra --project archestra-platform-frontend --release \"${VERSION:-dev}\" ./dist/assets; else echo 'Skipping Sentry source map upload (SENTRY_AUTH_TOKEN not set)'; fi",
     "preview": "vite preview",
     "lint": "biome check",

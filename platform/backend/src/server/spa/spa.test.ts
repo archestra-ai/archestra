@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { brotliDecompressSync, gunzipSync } from "node:zlib";
+import zlib, { brotliDecompressSync, gunzipSync } from "node:zlib";
 import {
   DOCUMENT_BOOT_GLOBAL,
   type DocumentBoot,
@@ -47,6 +47,10 @@ function writeBuild(pages: string[] = PAGES): string {
   fs.writeFileSync(path.join(dist, "routes.json"), JSON.stringify({ pages }));
   fs.writeFileSync(path.join(dist, "assets/app-abc12345.js"), "app();");
   fs.writeFileSync(path.join(dist, "assets/app-abc12345.js.map"), "{}");
+  fs.writeFileSync(
+    path.join(dist, "assets/app-abc12345.js.br"),
+    zlib.brotliCompressSync("app();"),
+  );
   fs.writeFileSync(path.join(dist, "logo.svg"), "<svg/>");
   return dist;
 }
@@ -267,6 +271,40 @@ describe("built files", () => {
     expect(response.headers["x-content-type-options"]).toBe("nosniff");
   });
 
+  test("a browser that accepts Brotli gets the build's compressed copy", async () => {
+    await start();
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/assets/app-abc12345.js",
+      headers: { "accept-encoding": "gzip, br" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-encoding"]).toBe("br");
+    expect(response.headers["content-type"]).toContain("javascript");
+    expect(response.headers["cache-control"]).toBe(
+      "public, max-age=31536000, immutable",
+    );
+    expect(zlib.brotliDecompressSync(response.rawPayload).toString()).toBe(
+      "app();",
+    );
+  });
+
+  test("a file the build left no compressed copy of is sent as it is", async () => {
+    await start();
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/logo.svg",
+      headers: { "accept-encoding": "gzip, br" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-encoding"]).toBeUndefined();
+    expect(response.body).toBe("<svg/>");
+  });
+
   test("a public file is cached for a while", async () => {
     await start();
 
@@ -278,6 +316,7 @@ describe("built files", () => {
 
   test.each([
     "/assets/app-abc12345.js.map",
+    "/assets/app-abc12345.js.br",
     "/index.html",
     "/routes.json",
     "/assets/../routes.json",

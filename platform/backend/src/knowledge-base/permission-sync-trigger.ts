@@ -45,7 +45,8 @@ export async function enqueuePermissionSyncAfterContentSync(params: {
   if (!connector.syncPermissionsFromSource) return;
   // Defensive: a connector type without permission-sync support has no pass to
   // run (the route also forbids auto-sync for such types).
-  if (!getConnector(connector.connectorType).supportsPermissionSync) return;
+  if (!(await getConnector(connector.connectorType)).supportsPermissionSync)
+    return;
 
   const alreadyQueued = await TaskModel.hasPendingOrProcessing(
     "permission_sync",

@@ -77,7 +77,21 @@ export default defineConfig({
               name: "app",
               test: /\/src\/main\.tsx$/,
               includeDependenciesRecursively: true,
+              priority: 30,
             },
+            // Each icon is a module of its own, and each set of pages that
+            // share one would otherwise get a file for it.
+            {
+              name: "icons",
+              test: /\/node_modules\/lucide-react\//,
+              priority: 20,
+            },
+            // Code that at least this many pages use, in one file, instead
+            // of a file per combination of pages. Measured over every page:
+            // at 50 the median page asks for 23 files instead of 54 and the
+            // heaviest pages download no more than before; at 40 the file
+            // triples in size and every page pays for it.
+            { name: "shared", minShareCount: 50, priority: 10 },
           ],
         },
       },

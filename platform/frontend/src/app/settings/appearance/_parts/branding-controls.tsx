@@ -1,11 +1,10 @@
 "use client";
 
-import { getThemeItemById } from "@archestra/shared";
-import { Check, ChevronDown, ChevronUp, Info, Upload, X } from "lucide-react";
+import { getThemeItemById, MAX_FAVICON_SIZE_BYTES } from "@archestra/shared";
+import { Check, ChevronDown, ChevronUp, Upload, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FieldDescription } from "@/components/ui/field-description";
-import { InlineNotice } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -33,8 +32,8 @@ export function BrandingAssets({
       <div className="space-y-2">
         <Label id="appearance-assets-label">Logos</Label>
         <FieldDescription id="appearance-assets-description">
-          Click an asset to upload or replace it. PNG or SVG, up to 2 MB.
-          Favicon accepts PNG only.
+          Click an asset to upload or replace it. PNG or SVG, up to 2 MB. The
+          favicon accepts PNG only, up to {MAX_FAVICON_SIZE_BYTES / 1024} KB.
         </FieldDescription>
       </div>
       <fieldset
@@ -180,7 +179,8 @@ function AssetTile({
           disabled={disabled}
           onClick={() => input.current?.click()}
           className={cn(
-            "group relative flex h-14 w-full items-center justify-center overflow-hidden rounded-md border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+            "group relative flex h-14 w-full items-center justify-center overflow-hidden rounded-md border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+            error ? "border-destructive" : "border-border",
             dark ? "bg-zinc-950" : "bg-white",
           )}
         >
@@ -201,6 +201,16 @@ function AssetTile({
             <Upload className="size-3" />
           </span>
         </UnstyledButton>
+        {error && (
+          // Laid over the tile, so a refused file adds no height to the row.
+          // Clicks pass through to the tile, which opens the file picker.
+          <p
+            role="alert"
+            className="pointer-events-none absolute inset-px flex items-center justify-center rounded-[5px] bg-background/90 px-2 text-center text-[11px] font-medium leading-tight text-destructive"
+          >
+            {error}
+          </p>
+        )}
         {value && (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -237,13 +247,19 @@ function AssetTile({
           ) {
             setError(
               field === "favicon"
-                ? "Upload a PNG file."
-                : "Upload a PNG or SVG file.",
+                ? "Not a PNG file."
+                : "Not a PNG or SVG file.",
+            );
+            return;
+          }
+          if (field === "favicon" && file.size > MAX_FAVICON_SIZE_BYTES) {
+            setError(
+              `${formatFileSize(file.size)} is too large. Max ${MAX_FAVICON_SIZE_BYTES / 1024} KB.`,
             );
             return;
           }
           if (file.size > 2 * 1024 * 1024) {
-            setError("File size must be less than 2 MB.");
+            setError(`${formatFileSize(file.size)} is too large. Max 2 MB.`);
             return;
           }
           setError(null);
@@ -252,14 +268,15 @@ function AssetTile({
           reader.readAsDataURL(file);
         }}
       />
-      {error && (
-        <InlineNotice variant="error">
-          <Info />
-          <span className="font-medium">{error}</span>
-        </InlineNotice>
-      )}
     </div>
   );
+}
+
+/** A file's size as a person reads it: "1.2 MB", "340 KB". */
+function formatFileSize(bytes: number): string {
+  return bytes >= 1024 * 1024
+    ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
+    : `${Math.ceil(bytes / 1024)} KB`;
 }
 
 const ASSETS: {

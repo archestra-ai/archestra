@@ -201,6 +201,13 @@ export const SERVER_NAME_PLACEHOLDER = "${archestra.server_name}";
 export const WEBSITE_URL = "https://archestra.ai";
 export const GITHUB_REPO_URL = "https://github.com/archestra-ai/archestra";
 export const GITHUB_REPO_NEW_ISSUE_URL = `${GITHUB_REPO_URL}/issues/new`;
+
+/**
+ * Largest favicon an organization may set. A favicon is shown at 16 to 64 px,
+ * and it is sent with every page a signed-in visitor loads, so it is held far
+ * below the limit for logos.
+ */
+export const MAX_FAVICON_SIZE_BYTES = 100 * 1024;
 export const COMMUNITY_SLACK_URL = `${WEBSITE_URL}/join-slack`;
 
 // The override is a server setting. This module also loads in the browser,

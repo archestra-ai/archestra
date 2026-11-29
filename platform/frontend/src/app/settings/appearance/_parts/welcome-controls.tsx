@@ -30,6 +30,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
+import { formatBytes } from "@/lib/utils/format-bytes";
 import type {
   OnboardingWizardPageValue,
   OnboardingWizardValidationError,
@@ -379,16 +380,30 @@ function GuidePageDialog({
               <Upload />
               <span>{draft.image ? "Replace image" : "Attach image"}</span>
             </Button>
-            <FieldDescription id={`${id}-image-description`}>
-              Optional · PNG or GIF · 2 MB max
-            </FieldDescription>
+            {/* A refused file takes the hint's place, so the row keeps its height. */}
+            {imageError ? (
+              <p
+                id={`${id}-image-description`}
+                role="alert"
+                className="text-xs font-medium text-destructive"
+              >
+                {imageError}
+              </p>
+            ) : (
+              <FieldDescription id={`${id}-image-description`}>
+                Optional · PNG or GIF · 2 MB max
+              </FieldDescription>
+            )}
             {draft.image && (
               <Button
                 size="icon-xs"
                 variant="ghost"
                 aria-label="Remove image"
                 disabled={disabled}
-                onClick={() => setDraft({ ...draft, image: null })}
+                onClick={() => {
+                  setDraft({ ...draft, image: null });
+                  setImageError(null);
+                }}
               >
                 <X />
               </Button>
@@ -406,11 +421,13 @@ function GuidePageDialog({
                 event.target.value = "";
                 if (!file) return;
                 if (!["image/png", "image/gif"].includes(file.type)) {
-                  setImageError("Upload a PNG or GIF file.");
+                  setImageError("Not a PNG or GIF file.");
                   return;
                 }
                 if (file.size > 2 * 1024 * 1024) {
-                  setImageError("File size must be less than 2 MB.");
+                  setImageError(
+                    `${formatBytes(file.size)} is too large. Max 2 MB.`,
+                  );
                   return;
                 }
                 setImageError(null);
@@ -426,7 +443,6 @@ function GuidePageDialog({
               }}
             />
           </div>
-          {imageError && <ValidationMessage message={imageError} />}
         </div>
       </div>
     </StandardDialog>

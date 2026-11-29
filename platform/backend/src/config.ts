@@ -3950,6 +3950,15 @@ const config = {
         1.0,
       ),
       verboseTracing: process.env.ARCHESTRA_OTEL_VERBOSE_TRACING === "true",
+      /**
+       * Whether traces and logs are exported over OTLP: only when an endpoint
+       * is configured. Without one, spans for the OTLP pipeline are not
+       * recorded and nothing is sent; trace IDs still exist for log
+       * correlation.
+       */
+      exportEnabled: Boolean(
+        process.env.ARCHESTRA_OTEL_EXPORTER_OTLP_ENDPOINT?.trim(),
+      ),
       traceExporter: {
         url: getOtelExporterOtlpEndpoint(),
         headers: getOtlpAuthHeaders(),

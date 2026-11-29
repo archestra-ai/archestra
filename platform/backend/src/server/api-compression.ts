@@ -3,7 +3,13 @@ import {
   isApiRequestUrl,
   isJsonContentType,
 } from "@/middleware/browser-api-document";
-import { compressText } from "./spa/compress";
+import { compressTextSync } from "./spa/compress";
+
+/**
+ * Above this a body is sent as it is: compressing it would hold the event
+ * loop for more than a few milliseconds.
+ */
+const MAX_BYTES = 4 * 1024 * 1024;
 
 /**
  * Compresses the JSON the REST API answers with, for a client that accepts
@@ -18,6 +24,11 @@ import { compressText } from "./spa/compress";
  * Register it after the hooks that read a response body as text: `onSend`
  * hooks run in the order they were added, and those after this one are
  * handed the compressed bytes.
+ *
+ * The hook answers in the same tick, so it compresses on the event loop. A
+ * handler that calls `reply.send()` without returning the reply (the Better
+ * Auth relay does) resolves while an asynchronous `onSend` hook is still
+ * waiting; Fastify then sends a second, empty response in its place.
  */
 export function registerApiCompression(fastify: FastifyInstance): void {
   fastify.addHook("onSend", (request, reply, payload, done) => {
@@ -27,19 +38,23 @@ export function registerApiCompression(fastify: FastifyInstance): void {
     }
     // The answer depends on the request's Accept-Encoding, compressed or not.
     void reply.header("Vary", varyWithAcceptEncoding(reply.getHeader("vary")));
-    compressText(payload, request.headers["accept-encoding"]).then(
-      ({ body, encoding }) => {
-        if (!encoding) {
-          done();
-          return;
-        }
-        void reply.header("Content-Encoding", encoding);
-        void reply.removeHeader("content-length");
-        done(null, body);
-      },
+    try {
+      const { body, encoding } = compressTextSync(
+        payload,
+        request.headers["accept-encoding"],
+        MAX_BYTES,
+      );
+      if (!encoding) {
+        done();
+        return;
+      }
+      void reply.header("Content-Encoding", encoding);
+      void reply.removeHeader("content-length");
+      done(null, body);
+    } catch {
       // Compression must never turn an answer into an error.
-      () => done(),
-    );
+      done();
+    }
   });
 }
 

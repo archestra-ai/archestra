@@ -35,6 +35,19 @@ async function start(): Promise<FastifyInstanceWithZod> {
       .type("application/json")
       .send(JSON.stringify(ROWS)),
   );
+  // As the Better Auth relay answers: its own Content-Length, and `send`
+  // called without returning the reply.
+  app.get("/api/relayed", async (_request, reply) => {
+    const body = JSON.stringify(ROWS);
+    reply.header("content-type", "application/json");
+    reply.header("content-length", String(Buffer.byteLength(body)));
+    reply.send(body);
+  });
+  app.get("/api/huge", async (_request, reply) =>
+    reply
+      .type("application/json")
+      .send(JSON.stringify("x".repeat(4 * 1024 * 1024 + 1))),
+  );
   app.get("/v1/rows", async () => ROWS);
   await app.ready();
   return app;
@@ -88,6 +101,30 @@ describe("API response compression", () => {
     expect(response.headers["content-encoding"]).toBeUndefined();
     expect(response.headers.vary).toBe("Accept-Encoding");
     expect(response.json()).toEqual(ROWS);
+  });
+
+  test("a handler that sends without returning the reply is answered in full", async () => {
+    await start();
+    await app.listen({ port: 0 });
+    const { port } = app.server.address() as { port: number };
+
+    // Over a socket: the empty second response this guards against is written
+    // to the connection, which `inject` does not show.
+    const response = await fetch(`http://127.0.0.1:${port}/api/relayed`, {
+      headers: { "accept-encoding": "br" },
+    });
+
+    expect(response.headers.get("content-encoding")).toBe("br");
+    expect(await response.json()).toEqual(ROWS);
+  });
+
+  test("a body too large to compress in one tick is sent as it is", async () => {
+    await start();
+
+    const response = await get("/api/huge", "br");
+
+    expect(response.headers["content-encoding"]).toBeUndefined();
+    expect(response.json()).toHaveLength(4 * 1024 * 1024 + 1);
   });
 
   test("a small answer is not worth compressing", async () => {

@@ -1,5 +1,11 @@
 import { promisify } from "node:util";
-import { brotliCompress, constants, gzip } from "node:zlib";
+import {
+  brotliCompress,
+  brotliCompressSync,
+  constants,
+  gzip,
+  gzipSync,
+} from "node:zlib";
 
 const brotli = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
@@ -24,21 +30,49 @@ export async function compressText(
       ? null
       : preferredEncoding(acceptEncoding);
   if (encoding === "br") {
-    return {
-      encoding,
-      body: await brotli(body, {
-        params: {
-          [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
-          [constants.BROTLI_PARAM_QUALITY]: 4,
-          [constants.BROTLI_PARAM_SIZE_HINT]: Buffer.byteLength(body),
-        },
-      }),
-    };
+    return { encoding, body: await brotli(body, brotliOptions(body)) };
   }
   if (encoding === "gzip") {
-    return { encoding, body: await gzipAsync(body, { level: 6 }) };
+    return { encoding, body: await gzipAsync(body, GZIP_OPTIONS) };
   }
   return { encoding: null, body };
+}
+
+/**
+ * `compressText` without leaving the event loop, for a caller that cannot
+ * wait: a Fastify `onSend` hook has to answer in the same tick (see
+ * `api-compression.ts`). A body over `maxBytes` is returned as it is, so the
+ * time spent here stays bounded.
+ */
+export function compressTextSync(
+  body: string,
+  acceptEncoding: string | string[] | undefined,
+  maxBytes: number,
+): { body: string | Buffer; encoding: ContentEncoding | null } {
+  const bytes = Buffer.byteLength(body);
+  const encoding =
+    bytes < MIN_BYTES || bytes > maxBytes
+      ? null
+      : preferredEncoding(acceptEncoding);
+  if (encoding === "br") {
+    return { encoding, body: brotliCompressSync(body, brotliOptions(body)) };
+  }
+  if (encoding === "gzip") {
+    return { encoding, body: gzipSync(body, GZIP_OPTIONS) };
+  }
+  return { encoding: null, body };
+}
+
+const GZIP_OPTIONS = { level: 6 };
+
+function brotliOptions(body: string) {
+  return {
+    params: {
+      [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
+      [constants.BROTLI_PARAM_QUALITY]: 4,
+      [constants.BROTLI_PARAM_SIZE_HINT]: Buffer.byteLength(body),
+    },
+  };
 }
 
 /**

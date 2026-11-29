@@ -436,7 +436,7 @@ describe("Appearance settings", () => {
         files: [new File(["bad"], "image.jpg", { type: "image/jpeg" })],
       },
     });
-    expect(screen.getByText("Upload a PNG or SVG file.")).toBeVisible();
+    expect(screen.getByText("Not a PNG or SVG file.")).toBeVisible();
     fireEvent.change(input, {
       target: {
         files: [new File(["image"], "image.png", { type: "image/png" })],
@@ -469,11 +469,7 @@ describe("Appearance settings", () => {
       },
     });
 
-    expect(
-      screen.getByText(
-        "This image is 1.2 MB; the limit is 100 KB. Resize it to 64 × 64 px.",
-      ),
-    ).toBeVisible();
+    expect(screen.getByText("1.2 MB is too large. Max 100 KB.")).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Replace Favicon" }),
     ).not.toBeInTheDocument();
@@ -490,7 +486,7 @@ describe("Appearance settings", () => {
         screen.getByRole("button", { name: "Replace Favicon" }),
       ).toBeVisible(),
     );
-    expect(screen.queryByText(/the limit is 100 KB/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/is too large/)).not.toBeInTheDocument();
   });
 
   it("retains a notification draft after a failed save and can retry", async () => {

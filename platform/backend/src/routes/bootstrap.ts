@@ -149,7 +149,8 @@ const bootstrapRoutes: FastifyPluginAsyncZod = async (fastify) => {
           organizationId,
         }).then(withoutWildcardCoveredGrants),
         // SPDX-SnippetEnd
-        OrganizationModel.getById(organizationId),
+        // The appearance below carries the images; the organization need not.
+        OrganizationModel.getByIdWithoutImages(organizationId),
         getPublicConfigResponse(),
         OrganizationModel.getAppearanceSettings(),
         MemberModel.getDefaultAgentId(user.id, organizationId),

@@ -7,7 +7,6 @@ import {
   DOCUMENT_HEAD_PLACEHOLDER,
   type DocumentBoot,
   type DocumentShellSeed,
-  shareFavicon,
 } from "../../shared/document-boot";
 import {
   type DocumentSeedEntry,
@@ -263,11 +262,11 @@ async function shellSeed(
     const [session, bootstrap] = core;
     if (!isSession(session) || !isRecord(bootstrap)) return null;
     await Promise.race([seedReads, deadline]);
-    return shareFavicon({
+    return {
       session: { user: session.user, session: session.session },
       bootstrap: bootstrap as DocumentShellSeed["bootstrap"],
       seeds: [...seeds],
-    });
+    };
   } catch {
     return null;
   } finally {

@@ -132618,7 +132618,12 @@ export type UpdateRoleResponse = UpdateRoleResponses[keyof UpdateRoleResponses];
 export type GetOrganizationData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * `omit` returns the logos and the favicon as null. They can be megabytes; the appearance settings carry them.
+         */
+        images?: 'include' | 'omit';
+    };
     url: '/api/organization';
 };
 

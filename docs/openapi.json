@@ -514647,6 +514647,22 @@
           "Organization"
         ],
         "description": "Get organization details\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "parameters": [
+          {
+            "schema": {
+              "default": "include",
+              "type": "string",
+              "enum": [
+                "include",
+                "omit"
+              ]
+            },
+            "in": "query",
+            "name": "images",
+            "required": false,
+            "description": "`omit` returns the logos and the favicon as null. They can be megabytes; the appearance settings carry them."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Default Response",

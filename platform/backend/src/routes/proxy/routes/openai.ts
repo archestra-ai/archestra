@@ -319,8 +319,15 @@ const openAiProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
     const originator =
       typeof headers.originator === "string" ? headers.originator : undefined;
     const isCodex = isCodexOriginator(originator);
-    if (isCodex && originator && bearer && isJwtLike(bearer)) {
-      if (typeof headers["chatgpt-account-id"] !== "string") {
+    const accountId = headers["chatgpt-account-id"];
+    // A JWT bearer with an account ID is a ChatGPT login under any client
+    // name: a host that embeds `codex app-server` sends its own `originator`.
+    if (
+      bearer &&
+      isJwtLike(bearer) &&
+      (isCodex || typeof accountId === "string")
+    ) {
+      if (typeof accountId !== "string") {
         throw new ApiError(400, "Codex ChatGPT login requires an account ID.");
       }
       const passthroughToken = headers["x-archestra-virtual-key"];
@@ -362,8 +369,8 @@ const openAiProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const upstream = await fetch(url, {
         headers: {
           authorization: `Bearer ${bearer}`,
-          "chatgpt-account-id": headers["chatgpt-account-id"],
-          originator,
+          "chatgpt-account-id": accountId,
+          ...(originator ? { originator } : {}),
         },
         signal: AbortSignal.timeout(15_000),
       }).catch(() => {

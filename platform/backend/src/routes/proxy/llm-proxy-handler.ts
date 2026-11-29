@@ -313,6 +313,12 @@ function getProviderMessagesCount(messages: unknown): number | null {
   return null;
 }
 
+/**
+ * The subscription route follows the credential, not the client name: a JWT
+ * bearer with a `chatgpt-account-id` is a ChatGPT login whatever `originator`
+ * says. A host that embeds `codex app-server` sends its own name there, and
+ * api.openai.com rejects the login for every client.
+ */
 function resolveOpenAiCodexPassthrough(params: {
   provider: Pick<
     LLMProvider<unknown, unknown, unknown, unknown, unknown>,
@@ -340,12 +346,7 @@ function resolveOpenAiCodexPassthrough(params: {
     provider.interactionType !== "openai:responses" ||
     (readSingleHeader(headers, "x-archestra-opencode-oauth-bridge") !==
       "true" &&
-      !(
-        isCodexOriginator(originator) &&
-        accountId !== undefined &&
-        accessToken &&
-        isJwtLike(accessToken)
-      ))
+      !(accountId !== undefined && accessToken && isJwtLike(accessToken)))
   ) {
     return undefined;
   }
@@ -672,7 +673,9 @@ export async function handleLLMProxy<
     !passthroughVirtualKeyId &&
     provider.provider === "openai" &&
     provider.interactionType === "openai:responses" &&
-    isCodexOriginator(readSingleHeader(request.raw.headers, "originator")) &&
+    (isCodexOriginator(readSingleHeader(request.raw.headers, "originator")) ||
+      readSingleHeader(request.raw.headers, "chatgpt-account-id") !==
+        undefined) &&
     isJwtLike(
       readSingleHeader(request.raw.headers, "authorization")?.match(
         /^Bearer\s+([^\s]+)$/i,

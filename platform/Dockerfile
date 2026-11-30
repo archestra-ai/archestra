@@ -499,9 +499,10 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
     pnpm deploy --filter=@backend --prod --legacy /prod/backend
 
 # Trim the deployed tree to what the server loads: drop the optional peers
-# pnpm resolved for better-auth and drizzle-orm (Vitest with
-# msw/vite/TypeScript, PGlite), plus every third-party source map
-# and type declaration. The server keeps its own dist/*.map for
+# pnpm resolved for better-auth, drizzle-orm and ext-apps (Vitest with
+# msw/vite/TypeScript, PGlite, React), every third-party source map and
+# type declaration, and the Markdown, tests, docs and examples that
+# third-party packages publish. The server keeps its own dist/*.map for
 # ARCHESTRA_NODE_SOURCE_MAPS=true. About 700 MB of the 1.4 GB tree; the script fails the
 # build if the bundle ever imports a package it removes.
 COPY docker/scripts/prune-backend-deploy.mjs /tmp/prune-backend-deploy.mjs

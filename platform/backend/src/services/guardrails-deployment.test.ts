@@ -61,9 +61,9 @@ describe("readGuardrailsV2Activation", () => {
     setCore(false);
     try {
       await GuardrailsDeploymentModel.setEnabled(true);
-      enterpriseTier.setUserCountForTesting(29);
-      await expect(readGuardrailsV2Activation()).resolves.toBe("active");
       enterpriseTier.setUserCountForTesting(30);
+      await expect(readGuardrailsV2Activation()).resolves.toBe("active");
+      enterpriseTier.setUserCountForTesting(31);
       await expect(readGuardrailsV2Activation()).resolves.toBe("inactive");
       setCore(true);
       await expect(readGuardrailsV2Activation()).resolves.toBe("active");

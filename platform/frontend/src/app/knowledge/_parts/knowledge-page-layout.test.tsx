@@ -156,7 +156,7 @@ describe("KnowledgePageLayout", () => {
         screen.getByRole("button", { name: /licensing for this feature/i }),
       ).toBeInTheDocument();
       expect(
-        screen.queryByText(/within the free tier for teams under 30 users/),
+        screen.queryByText(/within the free tier for teams of up to 30 users/),
       ).not.toBeInTheDocument();
     });
 

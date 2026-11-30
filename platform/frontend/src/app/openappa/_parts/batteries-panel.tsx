@@ -16,8 +16,6 @@ import {
   Undo2,
   Unlink,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 import { useSettingsAreaAccess } from "@/app/_parts/use-settings-area-access";
 import { AgentNameCell } from "@/components/agent-name-cell";
@@ -32,6 +30,7 @@ import {
   FilterSelect,
   filterSearchClass,
 } from "@/components/filter-bar";
+import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { QueryLoadError } from "@/components/query-load-error";
 import {
@@ -72,6 +71,7 @@ import {
   useMcpServers,
   useReloadMcpServerTools,
 } from "@/lib/mcp/mcp-server.query";
+import { useRouter } from "@/lib/navigation";
 import {
   ATTACH_NOTES,
   type BatterySummary,

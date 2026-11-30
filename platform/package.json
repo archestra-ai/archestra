@@ -52,13 +52,11 @@
     "check:commit": "node scripts/check-workspace.mjs all-commit"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.4.6",
     "husky": "^9.1.7",
+    "oxfmt": "0.79.0",
+    "oxlint": "1.94.0",
     "tsx": "^4.21.0",
     "turbo": "^2.9.14"
   },
-  "packageManager": "pnpm@11.9.0",
-  "dependencies": {
-    "croner": "^10.0.1"
-  }
+  "packageManager": "pnpm@11.9.0"
 }

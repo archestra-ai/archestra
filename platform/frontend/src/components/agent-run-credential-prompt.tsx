@@ -2,10 +2,10 @@
 
 import type { SubscriptionCredentialKind } from "@archestra/shared";
 import { AlertTriangle, InfoIcon, KeyRound, Lock } from "lucide-react";
-import Link from "next/link";
 import { type ComponentProps, useState } from "react";
 import { SubscriptionSignInButton } from "@/components/account-subscription-controls";
 import { ClaudeCodeAccount } from "@/components/claude-code-account";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { getApiRefusal } from "@/lib/utils/api";

@@ -98,9 +98,11 @@ export function batteryPolicySourceQuery(
       entry,
     ],
     queryFn: async (): Promise<BatteryPolicySource> => {
-      const { data, error } = await (serverRules
-        ? archestraApiSdk.getOpenappaServerRulesSource
-        : archestraApiSdk.getOpenappaBatteryPolicySource)({
+      const { data, error } = await (
+        serverRules
+          ? archestraApiSdk.getOpenappaServerRulesSource
+          : archestraApiSdk.getOpenappaBatteryPolicySource
+      )({
         query: { entry },
       });
       throwOnApiError(error, { toastOnError: false });

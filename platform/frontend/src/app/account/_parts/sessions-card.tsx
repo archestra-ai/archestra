@@ -2,7 +2,6 @@
 
 import type { ColumnDef } from "@tanstack/react-table";
 import { KeyRound, Laptop, LogOut, Smartphone, Trash2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { UAParser } from "ua-parser-js";
 import { QueryLoadError } from "@/components/query-load-error";
 import { TableRowActions } from "@/components/table-row-actions";
@@ -27,6 +26,7 @@ import {
 } from "@/lib/auth/sessions.query";
 import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
+import { useRouter } from "@/lib/navigation";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 
 type AccountSession = NonNullable<

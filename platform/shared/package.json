@@ -36,6 +36,9 @@
     "./oauth": "./oauth.ts",
     "./opencode-provider-routes": "./opencode-provider-routes.ts",
     "./permission.types": "./permission.types.ts",
+    "./route-table": "./route-table.ts",
+    "./document-boot": "./document-boot.ts",
+    "./document-seed": "./document-seed.ts",
     "./roles": "./roles.ts",
     "./sso-template-helpers": "./sso-template-helpers.ts",
     "./subscription-credentials": "./subscription-credentials.ts",
@@ -49,12 +52,12 @@
     "./version": "./version.ts"
   },
   "scripts": {
-    "lint": "biome check",
-    "lint:fix": "biome check --write",
-    "lint:fix:unsafe": "biome check --write --unsafe",
+    "lint": "oxlint && oxfmt --check",
+    "lint:fix": "oxlint --fix && oxfmt",
+    "lint:fix:unsafe": "oxlint --fix --fix-suggestions --fix-dangerously && oxfmt",
     "type-check": "tsx ../scripts/type-check.ts --noEmit",
     "test": "node ../scripts/check-workspace.mjs test",
-    "codegen:api-client": "tsx hey-api/openapi-ts.ts && biome check --write ./hey-api/clients",
+    "codegen:api-client": "tsx hey-api/openapi-ts.ts && oxlint --fix ./hey-api/clients && oxfmt ./hey-api/clients",
     "codegen:theme-css": "tsx ./themes/generate-theme-css.ts",
     "codegen": "pnpm codegen:api-client && pnpm codegen:theme-css",
     "check:ci": "node ../scripts/check-workspace.mjs ci",
@@ -73,8 +76,8 @@
     "@hey-api/openapi-ts": "^0.97.3",
     "@types/node": "^25",
     "knip": "^6.43.0",
+    "tsrs": "catalog:",
     "typescript": "catalog:",
-    "typescript-7": "catalog:",
-    "vitest": "^4.1.11"
+    "vitest": "^5.1.1"
   }
 }

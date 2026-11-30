@@ -386,7 +386,7 @@ const organizationsTable = pgTable("organization", {
 
   /**
    * Per-URL metadata (description + default flag) for the externally configured
-   * proxy URLs (NEXT_PUBLIC_ARCHESTRA_API_BASE_URL). The URLs themselves are
+   * proxy URLs (ARCHESTRA_API_BASE_URL). The URLs themselves are
    * still env-driven — this table just augments them with admin context.
    */
   connectionBaseUrls: jsonb("connection_base_urls").$type<

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import Link from "next/link";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import Link from "@/components/link";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { PermissionButton } from "./permission-button";
 
@@ -93,7 +93,7 @@ describe("PermissionButton", () => {
   });
 
   it("renders a refused link action as a button with nothing to navigate to", () => {
-    // `asChild` hands the button's styling to a next/link anchor. `disabled`
+    // `asChild` hands the button's styling to a link anchor. `disabled`
     // means nothing on an anchor, so the refused control must not be one.
     setPermission(false);
     const onClick = vi.fn();

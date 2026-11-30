@@ -11,7 +11,6 @@ import {
   Info,
   X,
 } from "lucide-react";
-import Link from "next/link";
 import {
   type SetStateAction,
   useCallback,
@@ -20,6 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,13 +36,6 @@ import { useAppName } from "@/lib/hooks/use-app-name";
 import { useTeamLimitAccess } from "@/lib/limits-access";
 import { useProxyLabelKeys } from "@/lib/proxy-label-costs.query";
 import { cn } from "@/lib/utils/tailwind";
-import {
-  formatCompact,
-  formatCost,
-  useCostStatistics,
-  useCostsTimeRange,
-  useKpis,
-} from "./cost-explorer.query";
 import {
   DIM_IDS,
   DIMS,
@@ -72,6 +65,13 @@ import {
   Segmented,
   SummaryTable,
 } from "./cost-explorer-parts";
+import {
+  formatCompact,
+  formatCost,
+  useCostStatistics,
+  useCostsTimeRange,
+  useKpis,
+} from "./cost-explorer.query";
 import { getCostLimitsLabel, getCostLimitsLink } from "./cost-limit-link";
 import { fmtMetric, KpiTile } from "./cost-overview";
 import { ExplorerToolbar } from "./explorer-toolbar";

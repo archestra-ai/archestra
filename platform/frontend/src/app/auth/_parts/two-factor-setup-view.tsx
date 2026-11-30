@@ -1,6 +1,5 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import { useTwoFactorEnrollment } from "@/components/two-factor/two-factor-enrollment";
 import {
   Card,
@@ -10,6 +9,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { useSession } from "@/lib/auth/auth.query";
+import { useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { getValidatedRedirectPath } from "@/lib/utils/redirect-validation";
 

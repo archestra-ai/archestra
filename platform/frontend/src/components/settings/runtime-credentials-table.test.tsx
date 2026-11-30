@@ -4,7 +4,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSyncExternalStore } from "react";
 import {
   afterAll,
@@ -21,10 +20,11 @@ import {
   useScopedCapabilities,
 } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import type { RuntimeCredentialDefinition } from "@/lib/runtime-credentials.query";
 import { RuntimeCredentialsSection } from "./runtime-credentials-section";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/components/agent-icon-picker", () => ({

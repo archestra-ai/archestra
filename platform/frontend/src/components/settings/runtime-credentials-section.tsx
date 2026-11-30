@@ -2,7 +2,6 @@
 
 import type { ColumnDef } from "@tanstack/react-table";
 import { AlertTriangle, Plus } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { AccountPageAction } from "@/app/account/_parts/account-page-action";
 import { useSetSettingsAction } from "@/app/settings/layout";
@@ -14,6 +13,7 @@ import {
   FilterSelect,
   filterSearchClass,
 } from "@/components/filter-bar";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import {
   RESOURCE_ACCESS_FILTER_PARAMS,

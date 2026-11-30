@@ -20,7 +20,6 @@ import {
   UserRoundCheck,
   Users,
 } from "lucide-react";
-import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   MODEL_PROVIDERS_TITLE,
@@ -36,6 +35,7 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import Image from "@/components/image";
 import { useSelectedLabels } from "@/components/label-select";
 import { LabelTags } from "@/components/label-tags";
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
@@ -257,11 +257,11 @@ export default function ModelsPage() {
 
   const hasActiveFilters = Boolean(
     search ||
-      apiKeyFilter !== "all" ||
-      modelTypeFilter !== "all" ||
-      (canFilterFreeModels && freeOnly) ||
-      labelsFilter ||
-      hasActiveScopeFilters,
+    apiKeyFilter !== "all" ||
+    modelTypeFilter !== "all" ||
+    (canFilterFreeModels && freeOnly) ||
+    labelsFilter ||
+    hasActiveScopeFilters,
   );
   const clearFilters = useCallback(() => {
     setFilters({

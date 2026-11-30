@@ -356,28 +356,26 @@ describe("resource permission routes", () => {
     });
   }
 
-  test.each([
-    "agent",
-    "mcpGateway",
-    "skill",
-    "log",
-    "auditLog",
-  ] as const)("%s rejects retired team-relative scope", async (resource) => {
-    const key = { organizationId, resource, scope: "teams:*" };
-    const before = await ResourcePermissionPolicyModel.find(key);
-    const url = `/api/resource-permissions/${resource}/teams:*`;
-    expect((await app.inject({ method: "GET", url })).statusCode).toBe(400);
-    expect(
-      (await app.inject({ method: "GET", url: `${url}/subjects` })).statusCode,
-    ).toBe(400);
-    const response = await app.inject({
-      method: "PUT",
-      url,
-      payload: { revision: 0, grants: [] },
-    });
-    expect(response.statusCode, response.body).toBe(400);
-    expect(await ResourcePermissionPolicyModel.find(key)).toEqual(before);
-  });
+  test.each(["agent", "mcpGateway", "skill", "log", "auditLog"] as const)(
+    "%s rejects retired team-relative scope",
+    async (resource) => {
+      const key = { organizationId, resource, scope: "teams:*" };
+      const before = await ResourcePermissionPolicyModel.find(key);
+      const url = `/api/resource-permissions/${resource}/teams:*`;
+      expect((await app.inject({ method: "GET", url })).statusCode).toBe(400);
+      expect(
+        (await app.inject({ method: "GET", url: `${url}/subjects` }))
+          .statusCode,
+      ).toBe(400);
+      const response = await app.inject({
+        method: "PUT",
+        url,
+        payload: { revision: 0, grants: [] },
+      });
+      expect(response.statusCode, response.body).toBe(400);
+      expect(await ResourcePermissionPolicyModel.find(key)).toEqual(before);
+    },
+  );
 
   test("service accounts remain available for explicit all-resource grants", async () => {
     const account = await ServiceAccountModel.create({

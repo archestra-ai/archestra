@@ -15,11 +15,11 @@ import {
   type InterruptPrompt,
 } from "@/components/exec/exec-terminal";
 import type { ExecSessionProgress } from "@/components/exec/exec-terminal-progress";
-import { useProfile } from "@/lib/agent.query";
 import {
   useMyAgentRun,
   useUploadAgentRunTerminalFiles,
 } from "@/lib/agent-runtime.query";
+import { useProfile } from "@/lib/agent.query";
 import websocketService from "@/lib/websocket/websocket";
 
 /**

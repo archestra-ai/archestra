@@ -1,10 +1,7 @@
+import { useParams } from "@/lib/navigation";
 import { AuditEventDetailPage } from "./page.client";
 
-export default async function AuditEventDetailPageServer({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const id = (await params).id;
+export default function AuditEventDetailPageServer() {
+  const { id } = useParams<{ id: string }>();
   return <AuditEventDetailPage id={id} />;
 }

@@ -15,9 +15,9 @@ import {
 } from "drizzle-orm";
 import { alias, union } from "drizzle-orm/pg-core";
 import { type GatedCaller, hiddenAgentsAmong } from "@/auth/permission-gated";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed; no-ops when the feature is off
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; no-ops when the feature is off
 import { isContentEncryptionEnabled } from "@/content-encryption/index.ee";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed; no-ops when the feature is off
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; no-ops when the feature is off
 import { decryptMessageRow } from "@/content-encryption/rows.ee";
 import db, { schema, type Transaction } from "@/database";
 import { notDeletedConversation } from "@/database/schemas/conversation";

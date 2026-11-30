@@ -1,9 +1,8 @@
 "use client";
 
 import { ChevronDown } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import Link from "@/components/link";
 import { PageHeaderBannerSlotContext } from "@/components/page-header-banner";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,6 +11,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 
 // Helper to determine if a tab's href matches the current URL

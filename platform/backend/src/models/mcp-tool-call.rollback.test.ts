@@ -1,11 +1,6 @@
-import { randomBytes } from "node:crypto";
-import config from "@/config";
-import {
-  _resetContentKeys,
-  isContentDecryptionAvailable,
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed; picks which first-success branch runs
-} from "@/content-encryption/index.ee";
-import { afterEach, beforeEach, describe, expect, test } from "@/test";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; picks which first-success branch runs
+import { _resetContentKeys } from "@/content-encryption/index.ee";
+import { beforeEach, describe, expect, test } from "@/test";
 import AgentModel from "./agent";
 import AppModel from "./app";
 import McpToolCallModel from "./mcp-tool-call";

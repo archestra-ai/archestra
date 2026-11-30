@@ -12,10 +12,10 @@ import {
   Sparkles,
   Wrench,
 } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { AgentIdenticon, PersonAvatar } from "@/app/llm/logs/_parts/hue-avatar";
 import { MakerDisc } from "@/app/llm/logs/_parts/maker-disc";
+import Link from "@/components/link";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   formatCost,
@@ -157,7 +157,6 @@ export function SkeletonRows({ count }: { count: number }) {
     <div className="divide-y divide-border/60">
       {Array.from({ length: count }, (_, i) => (
         <div
-          // biome-ignore lint/suspicious/noArrayIndexKey: static placeholder rows
           key={i}
           className="flex h-[52px] items-center gap-3 pr-3 pl-3.5 @3xl:h-[34px]"
         >

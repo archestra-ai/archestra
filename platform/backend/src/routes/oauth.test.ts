@@ -1629,7 +1629,7 @@ describe("OAuth routes", () => {
         new Headers(refreshRequest?.[1]?.headers).get("authorization"),
       ).toBe(expectedAuthorization);
       expect(
-        (refreshRequest?.[1]?.body as URLSearchParams).has("client_secret"),
+        (refreshRequest?.[1]?.body as URLSearchParams)?.has("client_secret"),
       ).toBe(authMethod === "client_secret_post");
     });
   }

@@ -7,7 +7,7 @@ import { vi } from "vitest";
 import { executeArchestraTool } from "@/archestra-mcp-server";
 import { hasPermission } from "@/auth";
 import config from "@/config";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed; turns at-rest content encryption on
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; turns at-rest content encryption on
 import { _resetContentKeys } from "@/content-encryption/index.ee";
 import db, { schema } from "@/database";
 import {

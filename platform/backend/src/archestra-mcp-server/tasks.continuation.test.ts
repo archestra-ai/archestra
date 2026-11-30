@@ -26,7 +26,6 @@ import { useMswServer } from "@/test/msw";
 import type { Agent, ResolvedAgentRuntime } from "@/types";
 import { type ArchestraContext, executeArchestraTool } from ".";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const oauthServer = useMswServer();
 
 let agent: Agent;
@@ -86,38 +85,38 @@ beforeEach(
   },
 );
 
-test.for([
-  "initial",
-  "continuation",
-] as const)("%s reports a disconnected personal account before creating detached work", async (mode) => {
-  await connect({ ...runtime, image: "example.test/claude-code:previous" });
-  await claudeCodeAccountManager.disconnect({ runtime, userId });
-  const previous = mode === "continuation" ? await retainedRun() : null;
-  const result = await executeArchestraTool(
-    mode === "initial"
-      ? TOOL_START_AGENT_RUN_FULL_NAME
-      : TOOL_STEER_AGENT_RUN_FULL_NAME,
-    previous
-      ? { run_id: previous.taskId, message: "Revise the UI and demo it" }
-      : { agent_id: agent.id, message: "Implement the UI" },
-    context,
-  );
-  expect(result.isError).toBe(true);
-  expect(JSON.stringify(result.content)).toContain("CLAUDE_CODE_ACCOUNT");
-  // No `section`: the Agent detail page rewrites an unresolvable one through
-  // agentDetailHref, which rebuilds the URL from `section` alone and drops the
-  // `setup` that opens the dialog.
-  expect(JSON.stringify(result.content)).toContain(
-    `/agents/${agent.id}?setup=credentials&keys=CLAUDE_CODE_ACCOUNT`,
-  );
-  const tasks = await A2ATaskModel.listForActor({
-    actorKind: "user",
-    actorId: userId,
-    agentIds: [agent.id],
-    pageSize: 100,
-  });
-  expect(tasks.tasks).toHaveLength(previous ? 1 : 0);
-});
+test.for(["initial", "continuation"] as const)(
+  "%s reports a disconnected personal account before creating detached work",
+  async (mode) => {
+    await connect({ ...runtime, image: "example.test/claude-code:previous" });
+    await claudeCodeAccountManager.disconnect({ runtime, userId });
+    const previous = mode === "continuation" ? await retainedRun() : null;
+    const result = await executeArchestraTool(
+      mode === "initial"
+        ? TOOL_START_AGENT_RUN_FULL_NAME
+        : TOOL_STEER_AGENT_RUN_FULL_NAME,
+      previous
+        ? { run_id: previous.taskId, message: "Revise the UI and demo it" }
+        : { agent_id: agent.id, message: "Implement the UI" },
+      context,
+    );
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("CLAUDE_CODE_ACCOUNT");
+    // No `section`: the Agent detail page rewrites an unresolvable one through
+    // agentDetailHref, which rebuilds the URL from `section` alone and drops the
+    // `setup` that opens the dialog.
+    expect(JSON.stringify(result.content)).toContain(
+      `/agents/${agent.id}?setup=credentials&keys=CLAUDE_CODE_ACCOUNT`,
+    );
+    const tasks = await A2ATaskModel.listForActor({
+      actorKind: "user",
+      actorId: userId,
+      agentIds: [agent.id],
+      pageSize: 100,
+    });
+    expect(tasks.tasks).toHaveLength(previous ? 1 : 0);
+  },
+);
 
 test("an interactive resume starts the saved runtime without a new user instruction", async () => {
   await connect(runtime);
@@ -340,117 +339,119 @@ test("an external gateway steers the current turn using the original session han
   ).toHaveLength(2);
 });
 
-test.for([
-  "expired",
-  "deleted",
-] as const)("a %s session rejects steering without creating a replacement task", async (unavailable) => {
-  const previous = await retainedRun();
-  const retained = await executeArchestraTool(
-    TOOL_GET_AGENT_RUN_FULL_NAME,
-    { run_id: previous.taskId },
-    context,
-  );
-  expect(retained.structuredContent).toMatchObject({
-    workspace: { can_continue: true, continuation_error: null },
-  });
-  if (unavailable === "expired") {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    onTestFinished(() => {
-      vi.useRealTimers();
+test.for(["expired", "deleted"] as const)(
+  "a %s session rejects steering without creating a replacement task",
+  async (unavailable) => {
+    const previous = await retainedRun();
+    const retained = await executeArchestraTool(
+      TOOL_GET_AGENT_RUN_FULL_NAME,
+      { run_id: previous.taskId },
+      context,
+    );
+    expect(retained.structuredContent).toMatchObject({
+      workspace: { can_continue: true, continuation_error: null },
     });
-    vi.setSystemTime(Date.now() + 7200_000);
-  } else {
-    await AgentWorkspaceModel.transition({
-      id: previous.taskId,
-      from: "idle",
-      to: "deleted",
+    if (unavailable === "expired") {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      vi.setSystemTime(Date.now() + 7200_000);
+    } else {
+      await AgentWorkspaceModel.transition({
+        id: previous.taskId,
+        from: "idle",
+        to: "deleted",
+      });
+    }
+    const expired = await executeArchestraTool(
+      TOOL_GET_AGENT_RUN_FULL_NAME,
+      { run_id: previous.taskId },
+      context,
+    );
+    expect(expired.structuredContent).toMatchObject({
+      workspace: {
+        can_continue: false,
+        continuation_error: expect.stringContaining(
+          unavailable === "expired" ? "run expired" : "workspace was removed",
+        ),
+      },
     });
-  }
-  const expired = await executeArchestraTool(
-    TOOL_GET_AGENT_RUN_FULL_NAME,
-    { run_id: previous.taskId },
-    context,
-  );
-  expect(expired.structuredContent).toMatchObject({
-    workspace: {
-      can_continue: false,
-      continuation_error: expect.stringContaining(
-        unavailable === "expired" ? "run expired" : "workspace was removed",
-      ),
-    },
-  });
-  const result = await executeArchestraTool(
-    TOOL_STEER_AGENT_RUN_FULL_NAME,
-    { run_id: previous.taskId, message: "Continue the draft" },
-    context,
-  );
-  expect(result.isError).toBe(true);
-  expect(JSON.stringify(result.content)).toContain("No new run was started");
-  expect(
-    (
-      await A2ATaskModel.listForActor({
-        actorKind: "user",
-        actorId: userId,
-        agentIds: [agent.id],
-        pageSize: 100,
-      })
-    ).tasks,
-  ).toHaveLength(1);
-});
+    const result = await executeArchestraTool(
+      TOOL_STEER_AGENT_RUN_FULL_NAME,
+      { run_id: previous.taskId, message: "Continue the draft" },
+      context,
+    );
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("No new run was started");
+    expect(
+      (
+        await A2ATaskModel.listForActor({
+          actorKind: "user",
+          actorId: userId,
+          agentIds: [agent.id],
+          pageSize: 100,
+        })
+      ).tasks,
+    ).toHaveLength(1);
+  },
+);
 
 test.for([
   { minutesLeft: 5, continues: false },
   { minutesLeft: 10, continues: true },
   { minutesLeft: 15, continues: true },
-])("a finished run with $minutesLeft min of retention left takes a new turn: $continues", async ({
-  minutesLeft,
-  continues,
-}) => {
-  const previous = await retainedRun();
-  const workspace = await AgentWorkspaceModel.findById(previous.taskId);
-  if (!workspace) throw new Error("Missing workspace fixture");
-  vi.useFakeTimers({ toFake: ["Date"] });
-  onTestFinished(() => {
-    vi.useRealTimers();
-  });
-  vi.setSystemTime(workspace.expiresAt.getTime() - minutesLeft * 60_000);
-  const status = await executeArchestraTool(
-    TOOL_GET_AGENT_RUN_FULL_NAME,
-    { run_id: previous.taskId },
-    context,
-  );
-  expect(status.structuredContent).toMatchObject({
-    workspace: continues
-      ? { can_continue: true, continuation_error: null }
-      : {
-          can_continue: false,
-          continuation_error: expect.stringContaining(
-            "cannot take another turn",
-          ),
-        },
-  });
-  if (continues) return;
-  const continuation = vi.spyOn(backend, "continueRun");
-  const result = await executeArchestraTool(
-    TOOL_STEER_AGENT_RUN_FULL_NAME,
-    { run_id: previous.taskId, message: "Review the new commits" },
-    context,
-  );
-  expect(result.isError).toBe(true);
-  expect(JSON.stringify(result.content)).toContain("cannot take another turn");
-  expect(JSON.stringify(result.content)).toContain("No new turn was started");
-  expect(continuation).not.toHaveBeenCalled();
-  expect(
-    (
-      await A2ATaskModel.listForActor({
-        actorKind: "user",
-        actorId: userId,
-        agentIds: [agent.id],
-        pageSize: 100,
-      })
-    ).tasks,
-  ).toHaveLength(1);
-});
+])(
+  "a finished run with $minutesLeft min of retention left takes a new turn: $continues",
+  async ({ minutesLeft, continues }) => {
+    const previous = await retainedRun();
+    const workspace = await AgentWorkspaceModel.findById(previous.taskId);
+    if (!workspace) throw new Error("Missing workspace fixture");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    vi.setSystemTime(workspace.expiresAt.getTime() - minutesLeft * 60_000);
+    const status = await executeArchestraTool(
+      TOOL_GET_AGENT_RUN_FULL_NAME,
+      { run_id: previous.taskId },
+      context,
+    );
+    expect(status.structuredContent).toMatchObject({
+      workspace: continues
+        ? { can_continue: true, continuation_error: null }
+        : {
+            can_continue: false,
+            continuation_error: expect.stringContaining(
+              "cannot take another turn",
+            ),
+          },
+    });
+    if (continues) return;
+    const continuation = vi.spyOn(backend, "continueRun");
+    const result = await executeArchestraTool(
+      TOOL_STEER_AGENT_RUN_FULL_NAME,
+      { run_id: previous.taskId, message: "Review the new commits" },
+      context,
+    );
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain(
+      "cannot take another turn",
+    );
+    expect(JSON.stringify(result.content)).toContain("No new turn was started");
+    expect(continuation).not.toHaveBeenCalled();
+    expect(
+      (
+        await A2ATaskModel.listForActor({
+          actorKind: "user",
+          actorId: userId,
+          agentIds: [agent.id],
+          pageSize: 100,
+        })
+      ).tasks,
+    ).toHaveLength(1);
+  },
+);
 
 test("a live turn close to the retention deadline still takes steering", async () => {
   const previous = await retainedRun();

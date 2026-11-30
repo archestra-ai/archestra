@@ -15,9 +15,8 @@ vi.mock("@/lib/mcp/internal-mcp-catalog.query", () => ({
 }));
 // A gateway's own catalogs are read by id; answer from the catalog mock.
 vi.mock("@/lib/mcp/use-mcp-registry-rows-by-ids", async () => {
-  const { useInternalMcpCatalog } = await import(
-    "@/lib/mcp/internal-mcp-catalog.query"
-  );
+  const { useInternalMcpCatalog } =
+    await import("@/lib/mcp/internal-mcp-catalog.query");
   return {
     useMcpRegistryRowsByIds: (ids: string[]) => ({
       data: (
@@ -32,7 +31,7 @@ vi.mock("@/lib/mcp/use-mcp-registry-rows-by-ids", async () => {
 vi.mock("@/lib/auth/use-can-manage-gateway", () => ({
   useCanManageGateway: vi.fn(),
 }));
-// next/image + app-logo plumbing is irrelevant to the grouping/link behavior
+// The image and app-logo plumbing is irrelevant to the grouping/link behavior
 vi.mock("@/components/mcp-catalog-icon", () => ({
   McpCatalogIcon: () => null,
 }));

@@ -1,11 +1,11 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { AccessSection } from "@/app/account/_parts/access-section";
 import { ProfileSection } from "@/app/account/_parts/profile-section";
 import { SecuritySection } from "@/app/account/_parts/security-section";
 import { SettingsSectionGroup } from "@/components/settings-section";
+import { useRouter } from "@/lib/navigation";
 
 /**
  * The Account tab: one page, ruled into sections the way agent and MCP detail

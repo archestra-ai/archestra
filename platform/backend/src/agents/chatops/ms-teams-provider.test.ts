@@ -65,7 +65,7 @@ function createProvider(): MSTeamsProvider {
   });
   // Set adapter to truthy value so parseWebhookNotification doesn't bail early.
   // The adapter is only existence-checked (not called) during parsing.
-  // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
+  // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
   (provider as any).adapter = {};
   return provider;
 }
@@ -286,19 +286,19 @@ describe("MSTeamsProvider.parseWebhookNotification is mention-agnostic", () => {
   // level, not in this method — see chatops.ts. That gate matches on the exact
   // cleaned text, so a literal ":mute:"/":shushing_face:" message must reach it
   // unmangled, the same way any other un-mentioned channel text does.
-  test.each([
-    ":mute:",
-    ":shushing_face:",
-  ])("a literal %j message is parsed unmangled (mute gating happens at the route)", async (text) => {
-    const provider = createProvider();
-    const result = await provider.parseWebhookNotification(
-      makeActivity({ text, entities: [] }),
-      {},
-    );
+  test.each([":mute:", ":shushing_face:"])(
+    "a literal %j message is parsed unmangled (mute gating happens at the route)",
+    async (text) => {
+      const provider = createProvider();
+      const result = await provider.parseWebhookNotification(
+        makeActivity({ text, entities: [] }),
+        {},
+      );
 
-    expect(result).not.toBeNull();
-    expect(result?.text).toBe(text);
-  });
+      expect(result).not.toBeNull();
+      expect(result?.text).toBe(text);
+    },
+  );
 });
 
 describe("MSTeamsProvider conversation sessions", () => {
@@ -448,19 +448,22 @@ describe("MSTeamsProvider file attachment downloads", () => {
     "https://contoso.sharepoint.com:444/sites/Engineering/Documents/file.pdf",
     "https://contoso.sharepoint.com.evil.example/sites/Engineering/Documents/file.pdf",
     "https://graph.microsoft.com/v1.0/me/drive/root",
-  ])("rejects unsafe reference URL %s without requesting it", async (contentUrl) => {
-    const message = await createProvider().parseWebhookNotification(
-      makeActivity({
-        attachments: [
-          { contentType: "reference", contentUrl, name: "file.pdf" },
-        ],
-      }),
-      {},
-    );
-    expect(message?.attachments).toBeUndefined();
-    expect(message?.skippedAttachments?.[0].reason).toBe("download_failed");
-    expect(fetch).not.toHaveBeenCalled();
-  });
+  ])(
+    "rejects unsafe reference URL %s without requesting it",
+    async (contentUrl) => {
+      const message = await createProvider().parseWebhookNotification(
+        makeActivity({
+          attachments: [
+            { contentType: "reference", contentUrl, name: "file.pdf" },
+          ],
+        }),
+        {},
+      );
+      expect(message?.attachments).toBeUndefined();
+      expect(message?.skippedAttachments?.[0].reason).toBe("download_failed");
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
 
   test("rejects a redirect to an untrusted host before requesting it", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
@@ -1067,7 +1070,7 @@ describe("MSTeamsProvider.convertToThreadMessages file metadata", () => {
   test("includes file metadata from Graph API ChatMessage attachments", () => {
     const provider = createProvider();
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     const result = (provider as any).convertToThreadMessages(
       [
         {
@@ -1124,7 +1127,7 @@ describe("MSTeamsProvider.convertToThreadMessages file metadata", () => {
   test("excludes Adaptive Card attachments from file metadata", () => {
     const provider = createProvider();
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     const result = (provider as any).convertToThreadMessages(
       [
         {
@@ -1162,7 +1165,7 @@ describe("MSTeamsProvider.convertToThreadMessages file metadata", () => {
   test("retains a file-only (empty text) history message and exposes its files metadata", () => {
     const provider = createProvider();
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     const result = (provider as any).convertToThreadMessages(
       [
         {
@@ -1243,7 +1246,7 @@ describe("MSTeamsProvider.sendReply", () => {
         await callback({ sendActivity });
       },
     );
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock adapter
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock adapter
     (provider as any).adapter = { continueConversation };
 
     await provider.sendReply({
@@ -1353,49 +1356,49 @@ describe("MSTeamsProvider detached placeholders", () => {
     return { provider, message };
   }
 
-  test.each([
-    false,
-    true,
-  ])("finishes a detached placeholder with update failure=%s", async (updateFails) => {
-    const requests: Array<{ method: string; body?: unknown }> = [];
-    server.use(
-      http.put(
-        "https://smba.trafficmanager.net/amer/v3/conversations/chat/activities/placeholder",
-        async ({ request }) => {
-          requests.push({ method: "PUT", body: await request.json() });
-          return updateFails
-            ? HttpResponse.json({ error: "missing" }, { status: 404 })
-            : HttpResponse.json({ id: "placeholder" });
-        },
-      ),
-      http.post(
-        "https://smba.trafficmanager.net/amer/v3/conversations/chat/activities/msg-1",
-        async ({ request }) => {
-          requests.push({ method: "POST", body: await request.json() });
-          return HttpResponse.json({ id: "replacement" });
-        },
-      ),
-    );
-    const { provider, message } = await detachedReply();
+  test.each([false, true])(
+    "finishes a detached placeholder with update failure=%s",
+    async (updateFails) => {
+      const requests: Array<{ method: string; body?: unknown }> = [];
+      server.use(
+        http.put(
+          "https://smba.trafficmanager.net/amer/v3/conversations/chat/activities/placeholder",
+          async ({ request }) => {
+            requests.push({ method: "PUT", body: await request.json() });
+            return updateFails
+              ? HttpResponse.json({ error: "missing" }, { status: 404 })
+              : HttpResponse.json({ id: "placeholder" });
+          },
+        ),
+        http.post(
+          "https://smba.trafficmanager.net/amer/v3/conversations/chat/activities/msg-1",
+          async ({ request }) => {
+            requests.push({ method: "POST", body: await request.json() });
+            return HttpResponse.json({ id: "replacement" });
+          },
+        ),
+      );
+      const { provider, message } = await detachedReply();
 
-    const id = await provider.sendReply({
-      originalMessage: message,
-      text: "Finished",
-      conversationUrl: "https://example.com/chat/runs/session",
-    });
+      const id = await provider.sendReply({
+        originalMessage: message,
+        text: "Finished",
+        conversationUrl: "https://example.com/chat/runs/session",
+      });
 
-    expect(id).toBe(updateFails ? "replacement" : "placeholder");
-    expect(requests.map(({ method }) => method)).toEqual(
-      updateFails ? ["PUT", "POST"] : ["PUT"],
-    );
-    expect(requests.at(-1)?.body).toMatchObject({
-      type: "message",
-      text: "Finished\n\n---\n\n_[Open conversation](https://example.com/chat/runs/session)_",
-    });
-    if (!updateFails) {
-      expect(message.metadata?.placeholderActivityId).toBeUndefined();
-    }
-  });
+      expect(id).toBe(updateFails ? "replacement" : "placeholder");
+      expect(requests.map(({ method }) => method)).toEqual(
+        updateFails ? ["PUT", "POST"] : ["PUT"],
+      );
+      expect(requests.at(-1)?.body).toMatchObject({
+        type: "message",
+        text: "Finished\n\n---\n\n_[Open conversation](https://example.com/chat/runs/session)_",
+      });
+      if (!updateFails) {
+        expect(message.metadata?.placeholderActivityId).toBeUndefined();
+      }
+    },
+  );
 
   test("removes a detached placeholder when the agent stays silent", async () => {
     const deleted: string[] = [];
@@ -1450,7 +1453,7 @@ describe("MSTeamsProvider.addApprovalRequestForm", () => {
         await callback({ sendActivity });
       },
     );
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock adapter
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock adapter
     (provider as any).adapter = { continueConversation };
 
     await provider.addApprovalRequestForm({
@@ -1757,7 +1760,7 @@ describe("MSTeamsProvider inline images in thread history", () => {
       "<p>see above</p>",
     ].join("");
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     const result = (provider as any).convertToThreadMessages(
       [
         {
@@ -1962,157 +1965,161 @@ describe("MSTeamsProvider files sent in Teams messages", () => {
   test.each([
     "https://contoso-my.sharepoint.com/download.aspx?UniqueId=abc&tempauth=signed",
     "https://contoso-my.sharepoint.com/personal/alice_contoso_com/Documents/Microsoft%20Teams%20Chat%20Files/report.pdf?sig=signed",
-  ])("a DM file is downloaded directly from its supplied signed link %s", async (downloadUrl) => {
-    server.use(
-      // The page URL needs a SharePoint login the bot does not have.
-      http.get(
-        "https://contoso-my.sharepoint.com/personal/:user/:library/:folder/:file",
-        ({ request }) =>
-          new URL(request.url).searchParams.has("sig")
-            ? new HttpResponse(PDF_BYTES, {
-                headers: { "content-type": "application/octet-stream" },
-              })
-            : new HttpResponse(null, { status: 403 }),
-      ),
-      http.get(
-        "https://contoso-my.sharepoint.com/download.aspx",
-        ({ request }) =>
-          request.headers.get("authorization")
-            ? new HttpResponse(null, { status: 400 })
-            : new HttpResponse(PDF_BYTES, {
-                headers: { "content-type": "application/octet-stream" },
-              }),
-      ),
-    );
-    const provider = createProvider();
+  ])(
+    "a DM file is downloaded directly from its supplied signed link %s",
+    async (downloadUrl) => {
+      server.use(
+        // The page URL needs a SharePoint login the bot does not have.
+        http.get(
+          "https://contoso-my.sharepoint.com/personal/:user/:library/:folder/:file",
+          ({ request }) =>
+            new URL(request.url).searchParams.has("sig")
+              ? new HttpResponse(PDF_BYTES, {
+                  headers: { "content-type": "application/octet-stream" },
+                })
+              : new HttpResponse(null, { status: 403 }),
+        ),
+        http.get(
+          "https://contoso-my.sharepoint.com/download.aspx",
+          ({ request }) =>
+            request.headers.get("authorization")
+              ? new HttpResponse(null, { status: 400 })
+              : new HttpResponse(PDF_BYTES, {
+                  headers: { "content-type": "application/octet-stream" },
+                }),
+        ),
+      );
+      const provider = createProvider();
 
-    const message = await provider.parseWebhookNotification(
-      makeActivity({
-        text: "summarize this",
-        conversation: { id: "a:dm-1", conversationType: "personal" },
-        attachments: [
-          {
-            contentType: "application/vnd.microsoft.teams.file.download.info",
-            contentUrl:
-              "https://contoso-my.sharepoint.com/personal/alice_contoso_com/Documents/Microsoft Teams Chat Files/report.pdf",
-            name: "report.pdf",
-            content: {
-              downloadUrl,
-              uniqueId: "abc",
-              fileType: "pdf",
+      const message = await provider.parseWebhookNotification(
+        makeActivity({
+          text: "summarize this",
+          conversation: { id: "a:dm-1", conversationType: "personal" },
+          attachments: [
+            {
+              contentType: "application/vnd.microsoft.teams.file.download.info",
+              contentUrl:
+                "https://contoso-my.sharepoint.com/personal/alice_contoso_com/Documents/Microsoft Teams Chat Files/report.pdf",
+              name: "report.pdf",
+              content: {
+                downloadUrl,
+                uniqueId: "abc",
+                fileType: "pdf",
+              },
             },
-          },
-        ],
-      }),
-      {},
-    );
+          ],
+        }),
+        {},
+      );
 
-    expect(message?.attachments).toEqual([
-      {
-        contentType: "application/pdf",
-        contentBase64: PDF_BYTES.toString("base64"),
-        name: "report.pdf",
-      },
-    ]);
-  });
+      expect(message?.attachments).toEqual([
+        {
+          contentType: "application/pdf",
+          contentBase64: PDF_BYTES.toString("base64"),
+          name: "report.pdf",
+        },
+      ]);
+    },
+  );
 
   test.each([
     { mode: "post", reply: false },
     { mode: "thread reply", reply: true },
-  ])("a file sent in a channel $mode is read from SharePoint with the Graph token", async ({
-    reply,
-  }) => {
-    server.use(
-      http.get(
-        `https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels/:channelId/messages/${reply ? `${ROOT_MESSAGE_ID}/replies/${REPLY_MESSAGE_ID}` : REPLY_MESSAGE_ID}`,
-        () =>
-          HttpResponse.json({
-            id: REPLY_MESSAGE_ID,
-            attachments: [
-              {
-                id: "att-1",
-                contentType: "reference",
-                contentUrl:
-                  "https://contoso.sharepoint.com/sites/Engineering/Shared%20Documents/General/Design%20spec.pdf",
-                name: "Design spec.pdf",
-              },
-            ],
-          }),
-      ),
-      ...sharePointFile({
-        host: "contoso.sharepoint.com",
-        sitePath: "sites/Engineering",
-        libraryUrl:
-          "https://contoso.sharepoint.com/sites/Engineering/Shared%20Documents",
-        itemPath: "General/Design spec.pdf",
-      }),
-    );
-    const provider = makeGraphProvider();
-    await provider.initialize();
+  ])(
+    "a file sent in a channel $mode is read from SharePoint with the Graph token",
+    async ({ reply }) => {
+      server.use(
+        http.get(
+          `https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels/:channelId/messages/${reply ? `${ROOT_MESSAGE_ID}/replies/${REPLY_MESSAGE_ID}` : REPLY_MESSAGE_ID}`,
+          () =>
+            HttpResponse.json({
+              id: REPLY_MESSAGE_ID,
+              attachments: [
+                {
+                  id: "att-1",
+                  contentType: "reference",
+                  contentUrl:
+                    "https://contoso.sharepoint.com/sites/Engineering/Shared%20Documents/General/Design%20spec.pdf",
+                  name: "Design spec.pdf",
+                },
+              ],
+            }),
+        ),
+        ...sharePointFile({
+          host: "contoso.sharepoint.com",
+          sitePath: "sites/Engineering",
+          libraryUrl:
+            "https://contoso.sharepoint.com/sites/Engineering/Shared%20Documents",
+          itemPath: "General/Design spec.pdf",
+        }),
+      );
+      const provider = makeGraphProvider();
+      await provider.initialize();
 
-    const outcomes = await provider.downloadMessageFiles({
-      messageId: REPLY_MESSAGE_ID,
-      channelId: CHANNEL_ID,
-      workspaceId: TEAM_ID,
-      threadId: reply ? ROOT_MESSAGE_ID : undefined,
-      senderId: "user-1",
-      senderName: "Alice",
-      text: "",
-      rawText: "",
-      timestamp: new Date(),
-      isThreadReply: true,
-      metadata: { conversationType: "channel" },
-    });
+      const outcomes = await provider.downloadMessageFiles({
+        messageId: REPLY_MESSAGE_ID,
+        channelId: CHANNEL_ID,
+        workspaceId: TEAM_ID,
+        threadId: reply ? ROOT_MESSAGE_ID : undefined,
+        senderId: "user-1",
+        senderName: "Alice",
+        text: "",
+        rawText: "",
+        timestamp: new Date(),
+        isThreadReply: true,
+        metadata: { conversationType: "channel" },
+      });
 
-    expect(outcomes).toEqual([
-      {
-        status: "delivered",
-        attachment: {
-          contentType: "application/pdf",
-          contentBase64: PDF_BYTES.toString("base64"),
-          name: "Design spec.pdf",
+      expect(outcomes).toEqual([
+        {
+          status: "delivered",
+          attachment: {
+            contentType: "application/pdf",
+            contentBase64: PDF_BYTES.toString("base64"),
+            name: "Design spec.pdf",
+          },
         },
-      },
-    ]);
-  });
+      ]);
+    },
+  );
 
   test.each([
     { contentType: "reference", prefix: "" },
     { contentType: "application/pdf", prefix: "" },
     { contentType: "reference", prefix: "/:b:/r" },
-  ])("activity SharePoint files with $contentType and $prefix use Graph, including private-channel sites", async ({
-    contentType,
-    prefix,
-  }) => {
-    server.use(
-      ...sharePointFile({
-        host: "contoso.sharepoint.com",
-        sitePath: "sites/Engineering-Private",
-        libraryUrl:
-          "https://contoso.sharepoint.com/sites/Engineering-Private/Shared%20Documents",
-        itemPath: "General/Design spec.pdf",
-      }),
-    );
-    const provider = makeGraphProvider();
-    await provider.initialize();
-    const message = await provider.parseWebhookNotification(
-      makeActivity({
-        attachments: [
-          {
-            contentType,
-            contentUrl: `https://contoso.sharepoint.com${prefix}/sites/Engineering-Private/Shared%20Documents/General/Design%20spec.pdf`,
-            name: "Design spec.pdf",
-          },
-        ],
-      }),
-      {},
-    );
-    expect(message?.attachments?.[0]).toEqual({
-      contentType: "application/pdf",
-      contentBase64: PDF_BYTES.toString("base64"),
-      name: "Design spec.pdf",
-    });
-  });
+  ])(
+    "activity SharePoint files with $contentType and $prefix use Graph, including private-channel sites",
+    async ({ contentType, prefix }) => {
+      server.use(
+        ...sharePointFile({
+          host: "contoso.sharepoint.com",
+          sitePath: "sites/Engineering-Private",
+          libraryUrl:
+            "https://contoso.sharepoint.com/sites/Engineering-Private/Shared%20Documents",
+          itemPath: "General/Design spec.pdf",
+        }),
+      );
+      const provider = makeGraphProvider();
+      await provider.initialize();
+      const message = await provider.parseWebhookNotification(
+        makeActivity({
+          attachments: [
+            {
+              contentType,
+              contentUrl: `https://contoso.sharepoint.com${prefix}/sites/Engineering-Private/Shared%20Documents/General/Design%20spec.pdf`,
+              name: "Design spec.pdf",
+            },
+          ],
+        }),
+        {},
+      );
+      expect(message?.attachments?.[0]).toEqual({
+        contentType: "application/pdf",
+        contentBase64: PDF_BYTES.toString("base64"),
+        name: "Design spec.pdf",
+      });
+    },
+  );
 
   test("missing site consent reports a skipped file without fetching the SharePoint page", async () => {
     server.use(
@@ -2513,7 +2520,7 @@ describe("MSTeamsProvider group-chat files read with the sender's sign-in", () =
     const provider = makeProvider();
     await provider.initialize();
     const sent: Activity[] = [];
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
     (provider as any).adapter = {
       continueConversation: async (
         _appId: string,
@@ -2782,30 +2789,33 @@ describe("MSTeamsProvider channel files read with the sender's sign-in", () => {
       "https://contoso-my.sharepoint.com/personal/bob_contoso_com/Documents/Design%20spec.pdf",
       "sign_in_required",
     ],
-  ])("once the channel's folder is known, a denied file in %s gets %s", async (_where, fileUrl, reason) => {
-    // A signed-in sender's message shows the bot where the channel's folder is.
-    server.use(...channelFile({ fileUrl: CHANNEL_FILE, appGranted: false }));
-    await signInSender("openid https://graph.microsoft.com/Files.Read.All");
-    const provider = makeProvider();
-    await provider.initialize();
-    await provider.downloadMessageFiles(channelMessage());
+  ])(
+    "once the channel's folder is known, a denied file in %s gets %s",
+    async (_where, fileUrl, reason) => {
+      // A signed-in sender's message shows the bot where the channel's folder is.
+      server.use(...channelFile({ fileUrl: CHANNEL_FILE, appGranted: false }));
+      await signInSender("openid https://graph.microsoft.com/Files.Read.All");
+      const provider = makeProvider();
+      await provider.initialize();
+      await provider.downloadMessageFiles(channelMessage());
 
-    server.use(...channelFile({ fileUrl, appGranted: false }));
-    const outcomes = await provider.downloadMessageFiles({
-      ...channelMessage(),
-      senderId: "55555555-5555-4555-8555-555555555555",
-    });
+      server.use(...channelFile({ fileUrl, appGranted: false }));
+      const outcomes = await provider.downloadMessageFiles({
+        ...channelMessage(),
+        senderId: "55555555-5555-4555-8555-555555555555",
+      });
 
-    expect(outcomes).toEqual([
-      { status: "skipped", skipped: { name: "Design spec.pdf", reason } },
-    ]);
-  });
+      expect(outcomes).toEqual([
+        { status: "skipped", skipped: { name: "Design spec.pdf", reason } },
+      ]);
+    },
+  );
 
   test("the sign-in card in a channel asks Microsoft for every file the sender can open", async () => {
     const provider = makeProvider();
     await provider.initialize();
     const sent: Activity[] = [];
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
     (provider as any).adapter = {
       continueConversation: async (
         _appId: string,
@@ -2840,14 +2850,17 @@ test.each([
   ["Show available commands", "/help"],
   ["Stop the bot reading your group-chat files", "/sign-out"],
   ["Stop the bot reading your files", "/sign-out"],
-])("old menu text %s invokes %s after removing the mention", async (description, command) => {
-  const message = await createProvider().parseWebhookNotification(
-    makeActivity({ text: `<at>TestBot</at> ${description}` }),
-    {},
-  );
-  expect(message?.text).toBe(command);
-  expect(message?.rawText).toContain(description);
-});
+])(
+  "old menu text %s invokes %s after removing the mention",
+  async (description, command) => {
+    const message = await createProvider().parseWebhookNotification(
+      makeActivity({ text: `<at>TestBot</at> ${description}` }),
+      {},
+    );
+    expect(message?.text).toBe(command);
+    expect(message?.rawText).toContain(description);
+  },
+);
 
 test("ordinary prose mentioning agent selection stays ordinary prose", async () => {
   const message = await createProvider().parseWebhookNotification(

@@ -17,19 +17,18 @@ describe("buildAnthropicProviderOptions", () => {
     ).toBeUndefined();
   });
 
-  test.each([
-    "low",
-    "medium",
-    "high",
-  ] as const)("%s reaches the model unchanged", (thinkingEffort) => {
-    expect(
-      buildAnthropicProviderOptions({
-        ...base,
-        selectedModel: "claude-opus-5",
-        thinkingEffort,
-      }),
-    ).toEqual({ effort: thinkingEffort });
-  });
+  test.each(["low", "medium", "high"] as const)(
+    "%s reaches the model unchanged",
+    (thinkingEffort) => {
+      expect(
+        buildAnthropicProviderOptions({
+          ...base,
+          selectedModel: "claude-opus-5",
+          thinkingEffort,
+        }),
+      ).toEqual({ effort: thinkingEffort });
+    },
+  );
 
   test("no chosen depth sends no effort, leaving Anthropic's own in place", () => {
     // Anthropic defaults to `high`, so any level here — `medium` included —

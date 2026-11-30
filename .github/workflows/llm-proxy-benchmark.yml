@@ -153,7 +153,7 @@ jobs:
           workspaces: platform/archestra-rs
           shared-key: backend-unit-tests
           save-if: 'false'
-      - run: pnpm exec biome check benchmarks/*.mjs
+      - run: pnpm exec oxlint benchmarks/*.mjs && pnpm exec oxfmt --check benchmarks/*.mjs
       - name: Validate timing and reporting
         run: node --test benchmarks/*.test.mjs benchmarks/cross-proxy/*.test.mjs ../.github/scripts/*proxy-benchmark*.test.mjs
       - name: Validate server timing boundaries

@@ -128,7 +128,7 @@ describe("ScheduleTriggerModel.findDueTriggers", () => {
       cronExpression: "INVALID",
       timezone: "UTC",
       enabled: true,
-      actorUserId: user.id,
+      actingUserId: user.id,
     });
 
     // Should not throw

@@ -30,9 +30,8 @@ describe("site notification routes", () => {
       (request as typeof request & { user: User }).user = user;
     });
 
-    const { default: siteNotificationRoutes } = await import(
-      "./site-notification"
-    );
+    const { default: siteNotificationRoutes } =
+      await import("./site-notification");
     registerAuditLogHook(app);
     await app.register(siteNotificationRoutes);
   });

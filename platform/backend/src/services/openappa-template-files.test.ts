@@ -20,7 +20,6 @@ import type {
   AppaTemplateFiles,
 } from "@/types/openappa-github-sync";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle fixture
 const server = useMswServer();
 // The comparison's outcome is kept in the shared cache.
 setupTestCacheManager();

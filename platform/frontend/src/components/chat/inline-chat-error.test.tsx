@@ -128,37 +128,37 @@ describe("InlineChatError", () => {
     expect(screen.getByText("DeepSeek-V4.1-Flash")).toBeInTheDocument();
   });
 
-  it.each([
-    false,
-    true,
-  ])("keeps output-limit guidance with slim mode=%s without offering an unchanged retry", (slim) => {
-    render(
-      <InlineChatError
-        error={
-          new Error(
-            JSON.stringify({
-              code: "incomplete_response",
-              message: OUTPUT_LIMIT_REACHED_MESSAGE,
-              isRetryable: false,
-            }),
-          )
-        }
-        onRetry={vi.fn()}
-        slimChatErrorUi={slim}
-      />,
-    );
+  it.each([false, true])(
+    "keeps output-limit guidance with slim mode=%s without offering an unchanged retry",
+    (slim) => {
+      render(
+        <InlineChatError
+          error={
+            new Error(
+              JSON.stringify({
+                code: "incomplete_response",
+                message: OUTPUT_LIMIT_REACHED_MESSAGE,
+                isRetryable: false,
+              }),
+            )
+          }
+          onRetry={vi.fn()}
+          slimChatErrorUi={slim}
+        />,
+      );
 
-    expect(
-      screen.getByText(/output limit before producing a reply/),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/try a smaller task/i)).toBeInTheDocument();
-    expect(
-      screen.getByText(/increase the output-token limit/),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /try again/i }),
-    ).not.toBeInTheDocument();
-  });
+      expect(
+        screen.getByText(/output limit before producing a reply/),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/try a smaller task/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/increase the output-token limit/),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /try again/i }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("keeps other incomplete replies neutral in slim mode", () => {
     render(

@@ -212,9 +212,8 @@ archestra:
   # the chart's init containers with a read-only root filesystem. The chart
   # mounts an emptyDir at each path the platform image writes: /tmp
   # (the backend's temporary files), /run/archestra (the entrypoint's state),
-  # /app/data (Node diagnostic reports), /home/archestra (HOME: the skill marketplace, Dagger
-  # CLI, and kubectl caches), and /app/frontend/.next/cache (Next.js optimized
-  # images). A volume of your own mounted at one of these paths
+  # /app/data (Node diagnostic reports), and /home/archestra (HOME: the skill marketplace, Dagger
+  # CLI, and kubectl caches). A volume of your own mounted at one of these paths
   # through extraVolumes and extraVolumeMounts, or the file-storage volume,
   # replaces its emptyDir, for example to set a sizeLimit. Set false if a
   # custom image or command writes anywhere else; readOnlyRootFilesystem in
@@ -687,8 +686,8 @@ archestra:
       memory: "3Gi"
 
   # Memory inside the web container that is NOT available to the backend's V8
-  # heap, because the same container also runs the Next.js server (and
-  # the supervisor) under one memory limit.
+  # heap, because the same container also runs the supervisor under one
+  # memory limit.
   #
   # The launcher sizes --max-old-space-size as a percentage of the container's
   # memory limit. Without this, that percentage is taken over memory the backend
@@ -699,10 +698,10 @@ archestra:
   # Subtracting the reservation first restores the intended ordering: V8 reaches
   # its ceiling, throws, and leaves a stack behind.
   #
-  # Sized from a measured Next.js server (~150 MiB resident) plus headroom for
-  # growth under load and for the supervisor. Only the web container sets this — the
-  # workers run a single Node process and reserve nothing.
-  webContainerReservedMemoryMib: 384
+  # Sized from a measured supervisor (~60 MiB resident) plus headroom. Only
+  # the web container sets this — the workers run a single Node process and
+  # reserve nothing.
+  webContainerReservedMemoryMib: 128
 
   # Kubernetes probe configuration for the platform and worker containers.
   # See: https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
@@ -1104,7 +1103,7 @@ archestra:
   # — currently the MS Teams incoming webhook (/api/webhooks/chatops/ms-teams)
   # — on their own port, so a firewall / load balancer can expose only these
   # endpoints without exposing the whole API.
-  # The main backend port (9000) keeps serving them either way.
+  # The main port (3000) keeps serving them either way.
   # Setting the port injects ARCHESTRA_PUBLIC_ENDPOINTS_PORT into the backend
   # container and adds a named container port + Service port.
   publicEndpointsPort: null

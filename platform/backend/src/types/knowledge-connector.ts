@@ -664,7 +664,7 @@ export type OutlineCheckpoint = z.infer<typeof OutlineCheckpointSchema>;
  * widen the filespecs the connector builds; `/...` and `@rev` suffixes are
  * appended internally only. A trailing `/...` or `/` is stripped at parse time.
  */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters in depot paths is the point
+// oxlint-disable-next-line no-control-regex -- rejecting control characters in depot paths is the point
 const DEPOT_PATH_PATTERN = /^\/\/[^\x00-\x20@#%*/]+(?:\/[^\x00-\x20@#%*/]+)*$/;
 
 // The .pipe() keeps the output type a plain string in the generated OpenAPI

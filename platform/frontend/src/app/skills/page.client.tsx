@@ -22,9 +22,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { RowClickShield } from "@/components/agent-pages/row-click-shield";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
@@ -37,6 +35,7 @@ import {
   filterSearchClass,
 } from "@/components/filter-bar";
 import { LabelTags } from "@/components/label-tags";
+import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { PageLayout } from "@/components/page-layout";
 import {
@@ -102,7 +101,12 @@ import {
   useBulkSelection,
   useControlledRowSelection,
 } from "@/lib/hooks/use-bulk-selection";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useIsGlobalAdmin } from "@/lib/organization.query";
+import {
+  parseRepoFromSourceRef,
+  repositoryLabel,
+} from "@/lib/skills/skill-source";
 import {
   type SkillUsageReference,
   useAllMatchingSkills,
@@ -116,10 +120,6 @@ import {
   useSkillsList,
   useSkillsPaginated,
 } from "@/lib/skills/skill.query";
-import {
-  parseRepoFromSourceRef,
-  repositoryLabel,
-} from "@/lib/skills/skill-source";
 import { computeCanModifySkill } from "@/lib/skills/use-skill-access";
 import { useMyTeams } from "@/lib/teams/team.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
@@ -511,9 +511,11 @@ function SkillsList() {
   const { data: userTeams } = useMyTeams({ enabled: !!canReadTeams });
   const userTeamIdSet = new Set((userTeams ?? []).map((team) => team.id));
 
-  const standaloneSkills = usesPaginatedSkills
-    ? (skills?.data ?? [])
-    : activeSkills;
+  const paginatedSkills = skills?.data;
+  const standaloneSkills = useMemo(
+    () => (usesPaginatedSkills ? (paginatedSkills ?? []) : activeSkills),
+    [usesPaginatedSkills, paginatedSkills, activeSkills],
+  );
   const items: ListedSkill[] = [
     ...(showStandaloneSkills
       ? standaloneSkills.map((skill) => ({
@@ -1598,7 +1600,7 @@ function ListedSkillName({
                 <TooltipTrigger asChild>
                   <span
                     role="img"
-                    // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard focus reveals the compatibility note without implying a click action
+                    // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- keyboard focus reveals the compatibility note without implying a click action
                     tabIndex={0}
                     aria-label="Compatibility notes"
                     className="inline-flex size-5 cursor-help items-center justify-center rounded-sm text-amber-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring dark:text-amber-400"
@@ -1618,7 +1620,7 @@ function ListedSkillName({
               <TooltipTrigger asChild>
                 <span
                   role="img"
-                  // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard focus reveals the sync details without implying a click action
+                  // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- keyboard focus reveals the sync details without implying a click action
                   tabIndex={0}
                   aria-label={
                     standalone.lastSyncError ? "Sync failed" : "Kept in sync"

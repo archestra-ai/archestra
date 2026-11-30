@@ -154,10 +154,7 @@ export const GOOGLE_DRIVE_OAUTH_CALLBACK_PATH =
 
 /**
  * Reverse proxy to the public Archestra MCP catalog. Lets the browser fetch
- * catalog data via `/api/archestra-catalog/*` on its own origin (avoids CORS)
- * — this backend route is the fallback for deployments whose ingress sends
- * `/api/*` directly to the backend, bypassing the Next.js rewrite at
- * `frontend/next.config.ts`.
+ * catalog data via `/api/archestra-catalog/*` on its own origin (avoids CORS).
  */
 export const ARCHESTRA_CATALOG_PROXY_PREFIX = "/api/archestra-catalog";
 

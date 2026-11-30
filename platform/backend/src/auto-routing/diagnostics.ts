@@ -452,7 +452,7 @@ function spearman(x: number[], y: number[]): number | null {
 function ranks(values: number[]): number[] {
   const order = values.map((_, i) => i).sort((a, b) => values[a] - values[b]);
   const out = new Array<number>(values.length);
-  for (let start = 0; start < order.length; ) {
+  for (let start = 0; start < order.length;) {
     let end = start;
     while (
       end + 1 < order.length &&

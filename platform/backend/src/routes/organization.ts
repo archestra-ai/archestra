@@ -113,11 +113,22 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetOrganization,
         description: "Get organization details",
         tags: ["Organization"],
+        querystring: z.object({
+          images: z
+            .enum(["include", "omit"])
+            .default("include")
+            .describe(
+              "`omit` returns the logos and the favicon as null. They can be megabytes; the appearance settings carry them.",
+            ),
+        }),
         response: constructResponseSchema(SelectOrganizationSchema),
       },
     },
-    async ({ organizationId }, reply) => {
-      const organization = await OrganizationModel.getById(organizationId);
+    async ({ organizationId, query }, reply) => {
+      const organization =
+        query.images === "omit"
+          ? await OrganizationModel.getByIdWithoutImages(organizationId)
+          : await OrganizationModel.getById(organizationId);
 
       if (!organization) {
         throw new ApiError(404, "Organization not found");

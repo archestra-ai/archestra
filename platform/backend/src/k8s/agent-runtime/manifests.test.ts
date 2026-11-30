@@ -1,11 +1,14 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { resolveAgentRuntimeTiers } from "@archestra/shared";
 import { describe, expect, it, vi } from "vitest";
 import config, { parseLabelSelector } from "@/config";
-import { AGENT_RUNTIME_DIR } from "@/services/agent-runtime/runtime-contract";
+import {
+  AGENT_RUNTIME_CREDENTIALS_FILE,
+  AGENT_RUNTIME_DIR,
+} from "@/services/agent-runtime/runtime-contract";
 import { resolveRunResources } from "@/services/agent-runtime/runtime-tiers";
 import {
   buildAgentRuntimePlatformEgressPolicy,
@@ -86,43 +89,85 @@ describe("buildAgentRuntimeSandbox", () => {
     expect(fixed?.containers[0]?.imagePullPolicy).toBeUndefined();
   });
 
-  it.each([
-    true,
-    false,
-  ])("reports credential projection timeout without starting the agent (failure file writable: %s)", (writable) => {
+  it.each([true, false])(
+    "reports credential projection timeout without starting the agent (failure file writable: %s)",
+    (writable) => {
+      const directory = mkdtempSync(
+        path.join(tmpdir(), "runtime-credentials-"),
+      );
+      const prefix = path.join(directory, writable ? "turn" : "missing/turn");
+      try {
+        const script = buildAgentRuntimeTurnScript({
+          ...SPEC,
+          runtimeScope: SPEC.namespace,
+          command: ["/bin/sh", "-c", "echo AGENT_STARTED"],
+        });
+        const result = spawnSync(
+          "/bin/sh",
+          ["-c", `grep() { return 1; }; sleep() { :; };\n${script}`],
+          {
+            encoding: "utf8",
+            env: {
+              PATH: "/usr/bin:/bin",
+              ARCHESTRA_AGENT_RUNTIME_TURN_PREFIX: prefix,
+            },
+            timeout: 5_000,
+          },
+        );
+        expect(result.status, result.stderr).toBe(75);
+        expect(result.stdout).not.toContain("AGENT_STARTED");
+        expect(result.stderr).not.toContain("arch_secret");
+        if (writable) {
+          const failure = JSON.parse(readFileSync(`${prefix}.failure`, "utf8"));
+          expect(failure).toEqual({
+            version: 1,
+            code: "runtime.credential_projection_timeout",
+            message: expect.stringMatching(/credentials.*retry/i),
+          });
+          expect(JSON.stringify(failure)).not.toContain("arch_secret");
+        }
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("holds a turn with only static credentials until its own bundle is projected", () => {
     const directory = mkdtempSync(path.join(tmpdir(), "runtime-credentials-"));
-    const prefix = path.join(directory, writable ? "turn" : "missing/turn");
+    const projected = path.join(directory, "current.json");
     try {
+      // No renewableCredentials: a static GITHUB_TOKEN is only an env value.
       const script = buildAgentRuntimeTurnScript({
         ...SPEC,
         runtimeScope: SPEC.namespace,
-        renewableCredentials: {},
+        secretEnv: { GITHUB_TOKEN: "static-test-token" },
         command: ["/bin/sh", "-c", "echo AGENT_STARTED"],
-      });
-      const result = spawnSync(
-        "/bin/sh",
-        ["-c", `grep() { return 1; }; sleep() { :; };\n${script}`],
-        {
+      }).replaceAll(AGENT_RUNTIME_CREDENTIALS_FILE, projected);
+      const run = (bundle: string) => {
+        writeFileSync(projected, bundle);
+        return spawnSync("/bin/sh", ["-c", `sleep() { :; };\n${script}`], {
           encoding: "utf8",
-          env: {
-            PATH: "/usr/bin:/bin",
-            ARCHESTRA_AGENT_RUNTIME_TURN_PREFIX: prefix,
-          },
+          env: { PATH: "/usr/bin:/bin" },
           timeout: 5_000,
-        },
-      );
-      expect(result.status, result.stderr).toBe(75);
-      expect(result.stdout).not.toContain("AGENT_STARTED");
-      expect(result.stderr).not.toContain("arch_secret");
-      if (writable) {
-        const failure = JSON.parse(readFileSync(`${prefix}.failure`, "utf8"));
-        expect(failure).toEqual({
-          version: 1,
-          code: "runtime.credential_projection_timeout",
-          message: expect.stringMatching(/credentials.*retry/i),
         });
-        expect(JSON.stringify(failure)).not.toContain("arch_secret");
-      }
+      };
+
+      // A released run's Secret is cleared, so the mounted file is empty.
+      const cleared = run("");
+      expect(cleared.status, cleared.stderr).toBe(75);
+      expect(cleared.stdout).not.toContain("AGENT_STARTED");
+
+      const previousTurn = run(
+        JSON.stringify({ taskId: "previous-turn", credentials: {} }),
+      );
+      expect(previousTurn.status, previousTurn.stderr).toBe(75);
+      expect(previousTurn.stdout).not.toContain("AGENT_STARTED");
+
+      const thisTurn = run(
+        JSON.stringify({ taskId: SPEC.taskId, credentials: {} }),
+      );
+      expect(thisTurn.status, thisTurn.stderr).toBe(0);
+      expect(thisTurn.stdout).toContain("AGENT_STARTED");
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -138,7 +183,7 @@ describe("buildAgentRuntimeSandbox", () => {
         command: [
           "/bin/sh",
           "-c",
-          // biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
+          // oxlint-disable-next-line no-template-curly-in-string -- shell parameter expansion
           'printf "%s|%s|%s|%s|%s" "${OPENAI_API_KEY-unset}" "${REMOVED_SETTING-unset}" "$CLAUDE_CODE_OAUTH_TOKEN" "$CURRENT_SETTING" "$IMAGE_SETTING"',
         ],
       },
@@ -151,7 +196,8 @@ describe("buildAgentRuntimeSandbox", () => {
       },
     );
     expect(
-      execFileSync("/bin/sh", ["-c", script], {
+      // This turn's credentials are already projected.
+      execFileSync("/bin/sh", ["-c", `grep() { return 0; };\n${script}`], {
         encoding: "utf8",
         env: {
           PATH: "/usr/bin:/bin",
@@ -538,36 +584,36 @@ describe("buildAgentRuntimePlatformEgressPolicy", () => {
       selector: "app=custom-api,component=backend",
       apiLabels: { app: "custom-api", component: "backend" },
     },
-  ])("allows $name destinations without granting worker access", ({
-    selector,
-    apiLabels,
-  }) => {
-    const policy = buildAgentRuntimePlatformEgressPolicy({
-      spec: SPEC,
-      platformNamespace: "platform",
-      platformPodLabels: parseLabelSelector(
-        selector,
-        config.agentRuntime.platformPodSelector,
-      ),
-      platformPorts: [9000],
-      clusterDnsIps: [],
-    });
-    const destination = policy.spec?.egress?.[0]?.to?.[0];
-    expect(destination?.namespaceSelector?.matchLabels).toEqual({
-      "kubernetes.io/metadata.name": "platform",
-    });
-    const labels = destination?.podSelector?.matchLabels;
-    expect(labels).toEqual(apiLabels);
-    const workerLabels: Record<string, string> = {
-      "archestra.io/p4-shim-client": "true",
-      "app.kubernetes.io/component": "worker",
-    };
-    expect(
-      Object.entries(labels ?? {}).every(
-        ([key, value]) => workerLabels[key] === value,
-      ),
-    ).toBe(false);
-  });
+  ])(
+    "allows $name destinations without granting worker access",
+    ({ selector, apiLabels }) => {
+      const policy = buildAgentRuntimePlatformEgressPolicy({
+        spec: SPEC,
+        platformNamespace: "platform",
+        platformPodLabels: parseLabelSelector(
+          selector,
+          config.agentRuntime.platformPodSelector,
+        ),
+        platformPorts: [9000],
+        clusterDnsIps: [],
+      });
+      const destination = policy.spec?.egress?.[0]?.to?.[0];
+      expect(destination?.namespaceSelector?.matchLabels).toEqual({
+        "kubernetes.io/metadata.name": "platform",
+      });
+      const labels = destination?.podSelector?.matchLabels;
+      expect(labels).toEqual(apiLabels);
+      const workerLabels: Record<string, string> = {
+        "archestra.io/p4-shim-client": "true",
+        "app.kubernetes.io/component": "worker",
+      };
+      expect(
+        Object.entries(labels ?? {}).every(
+          ([key, value]) => workerLabels[key] === value,
+        ),
+      ).toBe(false);
+    },
+  );
 
   it("selects only this Agent Runtime run's pods so MCP pods are unaffected", () => {
     const policy = buildAgentRuntimePlatformEgressPolicy({
@@ -593,37 +639,37 @@ describe("buildAgentRuntimePlatformEgressPolicy", () => {
       cidrs: ["10.96.0.10/32", "fd00:1234::10/128"],
     },
     { ips: [], cidrs: [] },
-  ])("limits DNS to known resolvers and labelled kube-dns pods ($ips)", ({
-    ips,
-    cidrs,
-  }) => {
-    const policy = buildAgentRuntimePlatformEgressPolicy({
-      spec: SPEC,
-      platformNamespace: "archestra",
-      platformPodLabels: { "app.kubernetes.io/name": "archestra" },
-      platformPorts: [9000],
-      clusterDnsIps: ips,
-    });
+  ])(
+    "limits DNS to known resolvers and labelled kube-dns pods ($ips)",
+    ({ ips, cidrs }) => {
+      const policy = buildAgentRuntimePlatformEgressPolicy({
+        spec: SPEC,
+        platformNamespace: "archestra",
+        platformPodLabels: { "app.kubernetes.io/name": "archestra" },
+        platformPorts: [9000],
+        clusterDnsIps: ips,
+      });
 
-    const dnsRules = (policy.spec?.egress ?? []).filter((rule) =>
-      rule.ports?.some((port) => port.port === 53),
-    );
-    expect(dnsRules.flatMap((rule) => rule.to ?? [])).toEqual([
-      {
-        namespaceSelector: {
-          matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
+      const dnsRules = (policy.spec?.egress ?? []).filter((rule) =>
+        rule.ports?.some((port) => port.port === 53),
+      );
+      expect(dnsRules.flatMap((rule) => rule.to ?? [])).toEqual([
+        {
+          namespaceSelector: {
+            matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
+          },
+          podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
         },
-        podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
-      },
-      ...cidrs.map((cidr) => ({ ipBlock: { cidr } })),
-    ]);
-    // An empty `to` means all destinations in Kubernetes, not fail-closed.
-    for (const rule of dnsRules) {
-      expect(rule.to?.length).toBeGreaterThan(0);
-      expect(rule.ports).toEqual([
-        { protocol: "UDP", port: 53 },
-        { protocol: "TCP", port: 53 },
+        ...cidrs.map((cidr) => ({ ipBlock: { cidr } })),
       ]);
-    }
-  });
+      // An empty `to` means all destinations in Kubernetes, not fail-closed.
+      for (const rule of dnsRules) {
+        expect(rule.to?.length).toBeGreaterThan(0);
+        expect(rule.ports).toEqual([
+          { protocol: "UDP", port: 53 },
+          { protocol: "TCP", port: 53 },
+        ]);
+      }
+    },
+  );
 });

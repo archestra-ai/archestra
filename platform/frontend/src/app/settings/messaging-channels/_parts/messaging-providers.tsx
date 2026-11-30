@@ -4,11 +4,11 @@ import {
   MESSAGING_CHANNEL_LABELS,
   type MessagingChannelId,
 } from "@archestra/shared";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { ChannelIcon } from "@/components/channel-icon";
+import Link from "@/components/link";
 import { SectionSubnavLink } from "@/components/section-nav";
 import { useMessagingChannelCatalog } from "@/lib/integration-overrides";
+import { usePathname } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import { useTriggerStatuses } from "./use-trigger-statuses";
 

@@ -377,11 +377,11 @@ function getIsCreateFormValid(params: {
 
   return Boolean(
     values.apiKey !== LLM_PROVIDER_API_KEY_PLACEHOLDER &&
-      (isProviderApiKeyOptional({
-        provider: values.provider,
-        azureEntraIdEnabled: azureOpenAiEntraIdEnabled,
-        anthropicKeylessAuthEnabled,
-      }) ||
-        values.apiKey),
+    (isProviderApiKeyOptional({
+      provider: values.provider,
+      azureEntraIdEnabled: azureOpenAiEntraIdEnabled,
+      anthropicKeylessAuthEnabled,
+    }) ||
+      values.apiKey),
   );
 }

@@ -3,7 +3,6 @@
 import { DocsPage, getDocsUrl } from "@archestra/shared";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Layers, Pencil, Plus, Trash2, TriangleAlert, X } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type ProfileLabel,
@@ -73,6 +72,7 @@ import {
   useUpdateEnvironment,
 } from "@/lib/environment.query";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
   useOrganization,
@@ -123,7 +123,10 @@ type EnvironmentTableRow =
 
 export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
   const { data: environmentList, isFetching: isLoading } = useEnvironments();
-  const environments = environmentList?.environments ?? [];
+  const environments = useMemo(
+    () => environmentList?.environments ?? [],
+    [environmentList?.environments],
+  );
   const defaultAssignedCatalogCount =
     environmentList?.defaultAssignedCatalogCount ?? 0;
   const { data: capabilities } = useK8sCapabilities(canEdit);

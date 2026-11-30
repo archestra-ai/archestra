@@ -1,8 +1,8 @@
 "use client";
 
 import { RotateCcw } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "@/components/link";
 import { StandardDialog } from "@/components/standard-dialog";
 import { TerminalCard } from "@/components/terminal-surface";
 import { Button } from "@/components/ui/button";
@@ -27,13 +27,13 @@ import {
   resolveAdminDefaultBaseUrl,
   resolveCandidateBaseUrls,
 } from "../../connection/connection-flow.utils";
+import { ConnectionPlatformSelect } from "../../connection/platform-select";
 import {
   type ConnectPlatformOption,
   detectPlatform,
   platformLabels,
   toPlatformOption,
 } from "../../connection/platform.utils";
-import { ConnectionPlatformSelect } from "../../connection/platform-select";
 import { SetupCommandLine } from "../../connection/setup-command-line";
 import { SetupSummaryRow } from "../../connection/setup-summary-row";
 import {

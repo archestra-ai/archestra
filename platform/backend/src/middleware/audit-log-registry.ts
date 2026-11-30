@@ -28,10 +28,8 @@ import KbFileModel from "@/models/kb-file";
 import KnowledgeBaseModel from "@/models/knowledge-base";
 import KnowledgeBaseConnectorModel from "@/models/knowledge-base-connector";
 import LimitModel from "@/models/limit";
-import LlmOauthClientModel from "@/models/llm-oauth-client";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
 import ManagedOauthClientModel from "@/models/managed-oauth-client";
-import McpOauthClientModel from "@/models/mcp-oauth-client";
 import McpServerModel from "@/models/mcp-server";
 import MemberModel from "@/models/member";
 import ModelModel from "@/models/model";
@@ -1810,7 +1808,7 @@ export function resolveAuditableRouteConfig(
  */
 export async function initAuditRegistry(): Promise<void> {
   if (!config.enterpriseFeatures.core) return;
-  // biome-ignore lint/style/noRestrictedImports: conditional EE import, never runs in OSS builds
+  // oxlint-disable-next-line no-restricted-imports -- conditional EE import, never runs in OSS builds
   const idpModule = await import("../models/identity-provider.ee");
   const IdentityProviderModel = idpModule.default;
   AUDITABLE_ROUTES["/api/identity-providers"] = {

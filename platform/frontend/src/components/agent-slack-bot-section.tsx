@@ -2,14 +2,14 @@
 
 import { slackHandleFor } from "@archestra/shared";
 import { Plus } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 import { AgentIcon } from "@/components/agent-icon";
+import Link from "@/components/link";
 import { SettingsSection } from "@/components/settings-section";
 import { SlackBotEditDialog } from "@/components/slack-bot-edit-dialog";
 import { Button } from "@/components/ui/button";
-import { useAllChatOpsBindings } from "@/lib/chatops/chatops.query";
 import { useSlackAgentBots } from "@/lib/chatops/chatops-config.query";
+import { useAllChatOpsBindings } from "@/lib/chatops/chatops.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { cn } from "@/lib/utils/tailwind";
 

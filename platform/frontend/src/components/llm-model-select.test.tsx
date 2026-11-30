@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useOrganization } from "@/lib/organization.query";
 import { LlmModelSearchableSelect } from "./llm-model-select";
 
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({ alt, src }: { alt: string; src: string }) => (
     <img alt={alt} src={src} />
   ),

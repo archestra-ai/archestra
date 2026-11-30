@@ -152,7 +152,9 @@ describe("useMyAgentRuns", () => {
   it("polls the loaded active page without walking older history", async () => {
     vi.useFakeTimers();
     sdk.getMyAgentRuns.mockImplementation(
-      async ({ query } = {}) =>
+      async ({
+        query,
+      }: Parameters<typeof archestraApiSdk.getMyAgentRuns>[0] = {}) =>
         ({
           data: {
             data: [{ endedAt: null }],

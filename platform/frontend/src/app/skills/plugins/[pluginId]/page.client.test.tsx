@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   usePathname: () => "/skills/plugins/plugin-1",
   useSearchParams: () => new URLSearchParams("skillPath=skills/ste-writing"),
 }));
@@ -44,7 +44,7 @@ beforeEach(() => {
       files: [],
     },
     isPending: false,
-    // biome-ignore lint/suspicious/noExplicitAny: partial query state is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial query state is enough
   } as any);
 });
 

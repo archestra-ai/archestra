@@ -1,5 +1,5 @@
-import Link from "next/link";
 import { Fragment } from "react";
+import Link from "@/components/link";
 
 /**
  * The things an action is about, by name: "A", "A and B", "A, B and C", and

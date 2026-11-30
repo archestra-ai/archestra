@@ -6,31 +6,32 @@ import {
 } from "./throughput-bucket";
 
 describe("continuous rate allowance", () => {
-  test.each([
-    0, 1, 2, 3, 4, 5, 6,
-  ])("calendar weeks retain debt on weekday %i until the next boundary", (weekday) => {
-    for (const [interval, start] of [
-      ["calendar_week_sunday", 0],
-      ["calendar_week_monday", 1],
-    ] as const) {
-      const now = Date.UTC(2026, 1, 1 + weekday, 12);
-      const daysAhead = (start - weekday + 7) % 7 || 7;
-      const expected = Date.UTC(2026, 1, 1 + weekday + daysAhead);
-      const bucket = {
-        ...readBucket({ now, capacity: 10, interval }),
-        count: 10,
-      };
-      expect(bucket.periodEnd).toBe(expected);
-      expect(expected).toBeGreaterThan(now);
-      const raw = JSON.stringify({ value: bucket });
-      expect(
-        readBucket({ raw, now: now + 60000, capacity: 10, interval }).count,
-      ).toBe(10);
-      expect(
-        readBucket({ raw, now: expected, capacity: 10, interval }).count,
-      ).toBe(0);
-    }
-  });
+  test.each([0, 1, 2, 3, 4, 5, 6])(
+    "calendar weeks retain debt on weekday %i until the next boundary",
+    (weekday) => {
+      for (const [interval, start] of [
+        ["calendar_week_sunday", 0],
+        ["calendar_week_monday", 1],
+      ] as const) {
+        const now = Date.UTC(2026, 1, 1 + weekday, 12);
+        const daysAhead = (start - weekday + 7) % 7 || 7;
+        const expected = Date.UTC(2026, 1, 1 + weekday + daysAhead);
+        const bucket = {
+          ...readBucket({ now, capacity: 10, interval }),
+          count: 10,
+        };
+        expect(bucket.periodEnd).toBe(expected);
+        expect(expected).toBeGreaterThan(now);
+        const raw = JSON.stringify({ value: bucket });
+        expect(
+          readBucket({ raw, now: now + 60000, capacity: 10, interval }).count,
+        ).toBe(10);
+        expect(
+          readBucket({ raw, now: expected, capacity: 10, interval }).count,
+        ).toBe(0);
+      }
+    },
+  );
 
   test("uses exact UTC calendar and month-clamped rolling boundaries without draining period counters", () => {
     const now = Date.parse("2026-01-31T12:30:00Z");

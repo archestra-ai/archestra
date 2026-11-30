@@ -259,7 +259,7 @@ jobs:
     needs: [release-pr-generated-head]
     if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'archestra-releaser[bot]' && startsWith(github.event.pull_request.head.ref, 'release-please--') && needs.release-pr-generated-head.outputs.validate != 'false')) }}
     # Turbo fans out six check tasks; @frontend:check:ci also runs
-    # tsc/vitest/knip/biome concurrently, so retain 16 CPUs.
+    # tsc/vitest/knip/oxlint concurrently, so retain 16 CPUs.
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (github.event_name == 'merge_group' && 'archestra-gce-16core' || 'archestra-gce-16core-spot') || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     # Backstop: every check here finishes well under 20m, but leaked
     # test-runner processes (vitest fork workers / esbuild) occasionally
@@ -923,23 +923,6 @@ jobs:
     defaults:
       run:
         working-directory: ./platform
-    services:
-      # One disposable database for the usage-limits suite, not one per shard.
-      # Same digest-pinned pgvector image as the native ledger job: migrations
-      # create the vector extension, and a stock postgres image fails that step.
-      postgres:
-        image: pgvector/pgvector:pg18@sha256:2ba9ca5f2e7daa0f0e7723cba1ee9167bab54efd3640516a44ac1a928dd67e7a
-        env:
-          POSTGRES_USER: archestra
-          POSTGRES_PASSWORD: archestra_ci_password
-          POSTGRES_DB: archestra_limits_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U archestra -d archestra_limits_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
     steps:
       - name: Checkout project
         uses: actions/checkout@v7.0.1
@@ -993,9 +976,64 @@ jobs:
           retention-days: 1
           compression-level: 0
 
-      # After native addons are restored or built. Direct script invocation, not
-      # a cacheable turbo task: a cache hit would replay logs and run nothing.
-      # Failure fails this job, which the shard gate requires to be success.
+  # The usage-limits suite on a real PostgreSQL, beside the shards rather than
+  # in the preparation job they all wait for.
+  backend-usage-limits-tests:
+    name: Backend Usage Limits Tests (PostgreSQL)
+    needs: [changed-inputs, backend-test-dependencies]
+    if: github.event_name == 'merge_group' && needs.changed-inputs.outputs.backend == 'true'
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (github.event_name == 'merge_group' && 'archestra-gce-8core' || 'archestra-gce-8core-spot') || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ./platform
+    services:
+      # One disposable database for the usage-limits suite, not one per shard.
+      # Same digest-pinned pgvector image as the native ledger job: migrations
+      # create the vector extension, and a stock postgres image fails that step.
+      postgres:
+        image: pgvector/pgvector:pg18@sha256:2ba9ca5f2e7daa0f0e7723cba1ee9167bab54efd3640516a44ac1a928dd67e7a
+        env:
+          POSTGRES_USER: archestra
+          POSTGRES_PASSWORD: archestra_ci_password
+          POSTGRES_DB: archestra_limits_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U archestra -d archestra_limits_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Setup environment
+        uses: $/.github/actions/setup-env
+        with:
+          working-directory: ./platform
+
+      - name: Download prepared native addons
+        uses: $/.github/actions/github-download-artifact
+        with:
+          # Use the producer's attempt, including a partial rerun that keeps
+          # successful preparation from the previous attempt.
+          name: ${{ needs.backend-test-dependencies.outputs.artifact-name }}
+          path: /tmp
+
+      - name: Load and verify prepared native addons
+        run: |
+          tar -xzf /tmp/backend-test-napi.tar.gz
+          node ../.github/scripts/verify-backend-napi.cjs
+
+
+      # Direct script invocation, not a cacheable turbo task: a cache hit would
+      # replay logs and run nothing.
       - name: Migrate usage-limits test database
         env:
           ARCHESTRA_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_limits_test
@@ -1110,7 +1148,7 @@ jobs:
     # failed, cancelled, or skipped shards turn the gate red — except shards
     # skipped because the input check found no backend changes.
     if: always() && github.event_name == 'merge_group'
-    needs: [changed-inputs, backend-test-dependencies, backend-unit-tests]
+    needs: [changed-inputs, backend-test-dependencies, backend-unit-tests, backend-usage-limits-tests]
     permissions: {}
     steps:
       - name: Check shard results
@@ -1119,21 +1157,22 @@ jobs:
           RUN_SHARDS: ${{ needs.changed-inputs.outputs.backend }}
           DEPENDENCIES_RESULT: ${{ needs.backend-test-dependencies.result }}
           SHARDS_RESULT: ${{ needs.backend-unit-tests.result }}
+          LIMITS_RESULT: ${{ needs.backend-usage-limits-tests.result }}
         run: |
           # A failed or cancelled input check never licenses a skip.
           if [ "$INPUTS_RESULT" != "success" ]; then
             echo "::error::Backend test input detection did not succeed (result: $INPUTS_RESULT)."
             exit 1
           fi
-          if [ "$RUN_SHARDS" = "false" ] && [ "$DEPENDENCIES_RESULT" = "skipped" ] && [ "$SHARDS_RESULT" = "skipped" ]; then
+          if [ "$RUN_SHARDS" = "false" ] && [ "$DEPENDENCIES_RESULT" = "skipped" ] && [ "$SHARDS_RESULT" = "skipped" ] && [ "$LIMITS_RESULT" = "skipped" ]; then
             echo "✅ No backend test inputs changed in this merge group; shards skipped."
             exit 0
           fi
-          if [ "$RUN_SHARDS" != "true" ] || [ "$DEPENDENCIES_RESULT" != "success" ] || [ "$SHARDS_RESULT" != "success" ]; then
-            echo "::error::Backend test preparation or shards did not succeed (preparation: $DEPENDENCIES_RESULT, shards: $SHARDS_RESULT)."
+          if [ "$RUN_SHARDS" != "true" ] || [ "$DEPENDENCIES_RESULT" != "success" ] || [ "$SHARDS_RESULT" != "success" ] || [ "$LIMITS_RESULT" != "success" ]; then
+            echo "::error::Backend test preparation, shards or usage-limits tests did not succeed (preparation: $DEPENDENCIES_RESULT, shards: $SHARDS_RESULT, usage limits: $LIMITS_RESULT)."
             exit 1
           fi
-          echo "✅ All backend unit test shards passed."
+          echo "✅ All backend unit test shards and the usage-limits tests passed."
 
   frontend-integration-tests:
     name: Frontend Integration Tests (MSW runner)
@@ -1223,28 +1262,14 @@ jobs:
         if: runner.os == 'macOS'
         run: pnpm --filter @frontend exec playwright install chromium
 
-      # Reuse compiler caches, but regenerate route manifests and server output
-      # on each run. Restoring whole dev dist directories can retain stale route
-      # state and return 404 for routes that exist in the current source tree.
-      # Fresh Linux queue refs cannot reuse these multi-gigabyte archives.
-      # Keep persistent macOS runners on their existing cache policy.
-      - name: Cache integration test compiler output
-        if: runner.os != 'Linux'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: platform/frontend/.next-pw-shard-*/dev/cache
-          key: frontend-integration-next-${{ runner.os }}-compiler-v2-${{ hashFiles('platform/pnpm-lock.yaml', 'platform/frontend/src/**', 'platform/frontend/*.ts', 'platform/frontend/*.mjs', 'platform/frontend/*.json') }}
-          restore-keys: |
-            frontend-integration-next-${{ runner.os }}-compiler-v2-
-
       - name: Reap stale MSW webServers
         # Three runner slots share this machine (mac-mini-1, -1-2, -1-3), so
-        # cancelled merge-queue runs can leave `next dev` processes behind.
+        # cancelled merge-queue runs can leave dev server processes behind.
         # Each shard below picks its own free port, so stale servers cannot
         # collide, but reaping old ones keeps the shared host's memory bounded.
         if: runner.os == 'macOS'
         run: |
-          for pid in $(pgrep -f "next dev -H 127.0.0.1" || true); do
+          for pid in $(pgrep -f "vite(\.js)? --host 127.0.0.1 --port" || true); do
             age=$(ps -o etime= -p "$pid" | tr -d ' ') || continue
             case "$age" in
               *-*|*:*:*) echo "Reaping orphaned webServer $pid (age $age)"; kill -9 "$pid" || true ;;

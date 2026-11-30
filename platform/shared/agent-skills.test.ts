@@ -8,14 +8,12 @@ import {
 } from "./agent-skills";
 
 describe("isSpecCompliantSkillName", () => {
-  it.each([
-    "pdf-processing",
-    "a",
-    "code-review-2",
-    "x".repeat(64),
-  ])("accepts %s", (name) => {
-    expect(isSpecCompliantSkillName(name)).toBe(true);
-  });
+  it.each(["pdf-processing", "a", "code-review-2", "x".repeat(64)])(
+    "accepts %s",
+    (name) => {
+      expect(isSpecCompliantSkillName(name)).toBe(true);
+    },
+  );
 
   it.each([
     "",
@@ -81,14 +79,12 @@ describe("describeUnusableSkillDescription", () => {
 });
 
 describe("describeUnusableSkillName", () => {
-  it.each([
-    "pdf-processing",
-    "a",
-    "v2",
-    "x".repeat(64),
-  ])("accepts %s", (name) => {
-    expect(describeUnusableSkillName(name)).toBeNull();
-  });
+  it.each(["pdf-processing", "a", "v2", "x".repeat(64)])(
+    "accepts %s",
+    (name) => {
+      expect(describeUnusableSkillName(name)).toBeNull();
+    },
+  );
 
   it.each([
     ["", "Give the skill a name."],

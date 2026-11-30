@@ -78,7 +78,6 @@ const WEB_RULING = [
   '  - archestra__execute_remedy_plan(offer_id: "offer-scrub", plan: "Use sanitizer scrub\'s result")',
 ].join("\n");
 
-// biome-ignore lint/correctness/useHookAtTopLevel: registers Vitest route fixtures, not a React hook
 const ctx = useRouteTestApp(routes);
 
 describe("Cursor hooks report chats to Guardrails", () => {
@@ -1105,24 +1104,24 @@ describe("Cursor hooks report chats to Guardrails", () => {
     );
   });
 
-  test.for([
-    "block",
-    "everywhere",
-  ] as const)("with Human approval %s, a call that waits for approval still waits for a person", async (humanApprovalMode) => {
-    await GuardrailsDeploymentModel.set({ humanApprovalMode });
-    const denied = await report("preToolUse", {
-      tool_use_id: "call-35",
-      tool_name: "Shell",
-      tool_input: { command: "echo needs-review" },
-    });
-    expect(denied.json().user_message).toBe(REVIEW_RULING);
-    const yells = await OpenAppaYellModel.list({
-      organizationId: ctx.organizationId,
-      status: "all",
-      limit: 10,
-    });
-    expect(yells.data).toEqual([]);
-  });
+  test.for(["block", "everywhere"] as const)(
+    "with Human approval %s, a call that waits for approval still waits for a person",
+    async (humanApprovalMode) => {
+      await GuardrailsDeploymentModel.set({ humanApprovalMode });
+      const denied = await report("preToolUse", {
+        tool_use_id: "call-35",
+        tool_name: "Shell",
+        tool_input: { command: "echo needs-review" },
+      });
+      expect(denied.json().user_message).toBe(REVIEW_RULING);
+      const yells = await OpenAppaYellModel.list({
+        organizationId: ctx.organizationId,
+        status: "all",
+        limit: 10,
+      });
+      expect(yells.data).toEqual([]);
+    },
+  );
 
   test("a yell names this chat to the gateway, and its result is the gateway's own", async () => {
     const args = { message: "stuck on a block", with_trajectory: true };

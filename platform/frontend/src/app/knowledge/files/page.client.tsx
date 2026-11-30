@@ -192,13 +192,11 @@ export default function KnowledgeFilesPage() {
       : directories;
 
     return [
-      ...matching.map(
-        (directory): Row => ({
-          kind: "directory",
-          id: `dir:${directory.id}`,
-          directory,
-        }),
-      ),
+      ...matching.map((directory): Row => ({
+        kind: "directory",
+        id: `dir:${directory.id}`,
+        directory,
+      })),
       ...fileRows,
     ];
   }, [directories, files, openDirectoryId, search]);

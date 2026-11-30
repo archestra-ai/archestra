@@ -210,7 +210,7 @@ export class AtlassianAdminEmailResolver {
   }
 
   /** Cursor-paginated GET over an admin endpoint returning `{ data, links }`. */
-  // biome-ignore lint/suspicious/noExplicitAny: admin API response shapes
+  // oxlint-disable-next-line typescript/no-explicit-any -- admin API response shapes
   private async *paginate(path: string): AsyncGenerator<any> {
     let cursor: string | null = null;
     for (;;) {
@@ -219,7 +219,7 @@ export class AtlassianAdminEmailResolver {
         ? `${path}${path.includes("?") ? "&" : "?"}cursor=${encodeURIComponent(cursor)}`
         : path;
       const response = await this.request(url);
-      // biome-ignore lint/suspicious/noExplicitAny: admin API response shapes
+      // oxlint-disable-next-line typescript/no-explicit-any -- admin API response shapes
       const data: any[] = response?.data ?? [];
       for (const item of data) yield item;
       cursor = extractCursor(response?.links?.next);
@@ -231,7 +231,7 @@ export class AtlassianAdminEmailResolver {
   private async *paginateUsersSearch(params: {
     orgId: string;
     directoryId: string;
-    // biome-ignore lint/suspicious/noExplicitAny: admin API response shapes
+    // oxlint-disable-next-line typescript/no-explicit-any -- admin API response shapes
   }): AsyncGenerator<any> {
     const path = `/admin/v2/orgs/${encodeURIComponent(params.orgId)}/directories/${encodeURIComponent(params.directoryId)}/users/search`;
     let cursor: string | null = null;
@@ -244,7 +244,7 @@ export class AtlassianAdminEmailResolver {
           ...(cursor ? { cursor } : {}),
         },
       });
-      // biome-ignore lint/suspicious/noExplicitAny: admin API response shapes
+      // oxlint-disable-next-line typescript/no-explicit-any -- admin API response shapes
       const data: any[] = response?.data ?? [];
       for (const item of data) yield item;
       cursor = extractCursor(response?.links?.next);
@@ -261,7 +261,7 @@ export class AtlassianAdminEmailResolver {
   private async request(
     path: string,
     options?: { method?: string; body?: unknown },
-    // biome-ignore lint/suspicious/noExplicitAny: admin API response shapes
+    // oxlint-disable-next-line typescript/no-explicit-any -- admin API response shapes
   ): Promise<any> {
     const method = options?.method ?? "GET";
     let lastError: Error | null = null;

@@ -175,18 +175,21 @@ test.each([
       ["B", 2, 1, false],
     ],
   ],
-])("isolates original cell widths for Unicode text %s", async (content, expected) => {
-  await withTerminal(content as string, {}, (terminal) => {
-    expect(
-      snapshotTerminalRecording(terminal).lines[0].runs.map((run) => [
-        run.text,
-        run.column,
-        run.cells,
-        run.fixedWidth,
-      ]),
-    ).toEqual(expected);
-  });
-});
+])(
+  "isolates original cell widths for Unicode text %s",
+  async (content, expected) => {
+    await withTerminal(content as string, {}, (terminal) => {
+      expect(
+        snapshotTerminalRecording(terminal).lines[0].runs.map((run) => [
+          run.text,
+          run.column,
+          run.cells,
+          run.fixedWidth,
+        ]),
+      ).toEqual(expected);
+    });
+  },
+);
 
 test("merges adjacent matching styles and retains visible decorations", async () => {
   await withTerminal("A\x1b[0mB\x1b[2;3;4;9;53mStyled", {}, (terminal) => {
@@ -321,40 +324,41 @@ test("updates inferred targets after append and respects explicit destinations",
   });
 });
 
-test.each([
-  50, 2000,
-])("links through a wide glyph wrap across physical boundary %i", async (boundary) => {
-  const url = "https://a/界report";
-  await withTerminal(
-    "\r\n".repeat(boundary - 1) + url,
-    { cols: 11, rows: boundary + 2 },
-    (terminal) => {
-      const first = snapshotTerminalRecording(terminal, {
-        start: 0,
-        end: boundary,
-      });
-      const second = snapshotTerminalRecording(terminal, {
-        start: boundary,
-        end: boundary + 2,
-      });
-      const lines = [...first.lines, ...second.lines];
-      expect(lines[boundary - 1].trailingPadding).toBe(1);
-      inferTerminalRecordingLinks(lines);
-      const linked = lines
-        .flatMap((line) => line.runs)
-        .filter((run) => run.url);
-      expect(linked.map((run) => run.text).join("")).toBe(url);
-      expect(
-        linked.every((run) => run.url === "https://a/%E7%95%8Creport"),
-      ).toBe(true);
-      const glyph = linked.find((run) => run.text === "界");
-      expect(glyph).toMatchObject({ column: 0, cells: 2, fixedWidth: true });
-      expect(lines[boundary - 1].runs.map((run) => run.text).join("")).toBe(
-        "https://a/ ",
-      );
-    },
-  );
-});
+test.each([50, 2000])(
+  "links through a wide glyph wrap across physical boundary %i",
+  async (boundary) => {
+    const url = "https://a/界report";
+    await withTerminal(
+      "\r\n".repeat(boundary - 1) + url,
+      { cols: 11, rows: boundary + 2 },
+      (terminal) => {
+        const first = snapshotTerminalRecording(terminal, {
+          start: 0,
+          end: boundary,
+        });
+        const second = snapshotTerminalRecording(terminal, {
+          start: boundary,
+          end: boundary + 2,
+        });
+        const lines = [...first.lines, ...second.lines];
+        expect(lines[boundary - 1].trailingPadding).toBe(1);
+        inferTerminalRecordingLinks(lines);
+        const linked = lines
+          .flatMap((line) => line.runs)
+          .filter((run) => run.url);
+        expect(linked.map((run) => run.text).join("")).toBe(url);
+        expect(
+          linked.every((run) => run.url === "https://a/%E7%95%8Creport"),
+        ).toBe(true);
+        const glyph = linked.find((run) => run.text === "界");
+        expect(glyph).toMatchObject({ column: 0, cells: 2, fixedWidth: true });
+        expect(lines[boundary - 1].runs.map((run) => run.text).join("")).toBe(
+          "https://a/ ",
+        );
+      },
+    );
+  },
+);
 
 function textLines(
   snapshot: ReturnType<typeof snapshotTerminalRecording>,

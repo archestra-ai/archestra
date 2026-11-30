@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useAppearanceSettings } from "./organization.query";
 import { useOrgTheme } from "./use-org-theme";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/chat" }));
+vi.mock("@/lib/navigation", () => ({ usePathname: () => "/chat" }));
 vi.mock("./organization.query", () => ({
   useAppearanceSettings: vi.fn(),
   useUpdateAppearanceSettings: () => ({ mutateAsync: vi.fn() }),

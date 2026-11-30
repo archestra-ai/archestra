@@ -6,7 +6,7 @@ const { createPool } = vi.hoisted(() => ({ createPool: vi.fn() }));
 
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({
     alt,
     ...props

@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
+import type { OpenAppaYell } from "@/lib/openappa-yells.query";
 import type { ExternalConsult } from "@/lib/openappa/external-consults.query";
 import type { LabelChangeRecord } from "@/lib/openappa/label-changes.query";
-import type { OpenAppaYell } from "@/lib/openappa-yells.query";
 import { buildEntries, pageChanges } from "./guardrail-rows";
 import { buildGuardrails, unexplainedCallIds } from "./guardrails";
 import {

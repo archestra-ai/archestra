@@ -2,8 +2,7 @@ import { z } from "zod";
 
 export const FunctionDefinitionParametersSchema = z
   .record(z.string(), z.unknown())
-  .optional()
-  .describe(`
+  .optional().describe(`
     https://docs.z.ai/api-reference/llm/chat-completion#body
 
     The parameters the functions accepts, described as a JSON Schema object. See the
@@ -29,14 +28,12 @@ const FunctionToolSchema = z
   })
   .describe(`https://docs.z.ai/api-reference/llm/chat-completion#body`);
 
-const NamedToolChoiceSchema = z
-  .object({
-    type: z.enum(["function"]),
-    function: z.object({
-      name: z.string(),
-    }),
-  })
-  .describe(`
+const NamedToolChoiceSchema = z.object({
+  type: z.enum(["function"]),
+  function: z.object({
+    name: z.string(),
+  }),
+}).describe(`
   Specifies a tool the model should use. Use to force the model to call a specific function.
 
   https://docs.z.ai/api-reference/llm/chat-completion#body

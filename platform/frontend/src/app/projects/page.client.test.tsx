@@ -9,7 +9,6 @@ import {
 } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -21,6 +20,7 @@ import {
   vi,
 } from "vitest";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useIsGlobalAdmin } from "@/lib/organization.query";
 import { useTeams } from "@/lib/teams/team.query";
 
@@ -64,7 +64,7 @@ type ProjectFixture = {
   labels: Array<{ key: string; value: string }>;
 };
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 // The edit dialog's Permissions page loads and saves the project's own policy.
 // This suite is about the row actions and the General page, so it is stubbed
@@ -94,7 +94,7 @@ vi.mock("@/components/entity-label-filter", () => ({
   EntityLabelFilter: () => <div>labels filter</div>,
 }));
 
-vi.mock("next/link", () => ({
+vi.mock("@/components/link", () => ({
   default: ({
     href,
     children,
@@ -212,7 +212,11 @@ vi.mock("@/components/ui/button", () => ({
     type?: "button" | "submit";
     "aria-label"?: string;
   }) => (
-    <button type={type} onClick={onClick} aria-label={ariaLabel}>
+    <button
+      type={type === "submit" ? "submit" : "button"}
+      onClick={onClick}
+      aria-label={ariaLabel}
+    >
       {children}
     </button>
   ),

@@ -31,11 +31,11 @@ import {
   type StartupGuardContext,
   startupGuardRefreshInstall,
 } from "./startup-guard";
-import { renderStartupGuardPowerShell } from "./startup-guard.windows";
 import {
   StartupGuardArtifactRequestSchema,
   startupGuardArtifact,
 } from "./startup-guard-artifact";
+import { renderStartupGuardPowerShell } from "./startup-guard.windows";
 
 const execute = promisify(execFile);
 const powershellAvailable =
@@ -236,41 +236,44 @@ describe("generated startup check refresh", () => {
     COPILOT_GUARD_CLIENT,
     OPENCODE_GUARD_CLIENT,
     KILO_GUARD_CLIENT,
-  ])("updates $clientId without sending credentials or changing user config", async (client) => {
-    const f = await fixture({ client });
-    const config = path.join(f.root, "settings.json");
-    const custom =
-      '{"permissions":{"deny":["Bash(*)"]},"env":{"CUSTOM":"kept"}}\n';
-    await writeFile(config, custom);
-    const { stderr } = await f.run();
-    expect(stderr).toContain(
-      "A startup check update was available and has been applied.",
-    );
-    expect(await readFile(f.guard, "utf8")).toBe(f.current);
-    expect(await readFile(`${f.guard}.previous`, "utf8")).toBe(f.old);
-    expect(await readFile(config, "utf8")).toBe(custom);
-    expect(f.requestBody()).not.toContain("private-credential");
-    await f.run();
-    await f.run(STARTUP_GUARD_FORMAT_VERSION - 1);
-    expect(f.requests()).toBe(1);
-    expect(await readFile(f.guard, "utf8")).toBe(f.current);
-  });
+  ])(
+    "updates $clientId without sending credentials or changing user config",
+    async (client) => {
+      const f = await fixture({ client });
+      const config = path.join(f.root, "settings.json");
+      const custom =
+        '{"permissions":{"deny":["Bash(*)"]},"env":{"CUSTOM":"kept"}}\n';
+      await writeFile(config, custom);
+      const { stderr } = await f.run();
+      expect(stderr).toContain(
+        "A startup check update was available and has been applied.",
+      );
+      expect(await readFile(f.guard, "utf8")).toBe(f.current);
+      expect(await readFile(`${f.guard}.previous`, "utf8")).toBe(f.old);
+      expect(await readFile(config, "utf8")).toBe(custom);
+      expect(f.requestBody()).not.toContain("private-credential");
+      await f.run();
+      await f.run(STARTUP_GUARD_FORMAT_VERSION - 1);
+      expect(f.requests()).toBe(1);
+      expect(await readFile(f.guard, "utf8")).toBe(f.current);
+    },
+  );
 
-  test.each([
-    "bash",
-    "windows",
-  ] as const)("keeps OpenCode private proxy keys local with %s quoting", async (platform) => {
-    const f = await fixture({
-      client: OPENCODE_GUARD_CLIENT,
-      platform,
-      proxy: true,
-    });
-    expect((await f.run()).stderr).toContain(
-      "A startup check update was available and has been applied.",
-    );
-    expect(f.requestBody()).not.toContain("local-key-with");
-    expect(await readFile(f.guard, "utf8")).toBe(f.current);
-  });
+  test.each(["bash", "windows"] as const)(
+    "keeps OpenCode private proxy keys local with %s quoting",
+    async (platform) => {
+      const f = await fixture({
+        client: OPENCODE_GUARD_CLIENT,
+        platform,
+        proxy: true,
+      });
+      expect((await f.run()).stderr).toContain(
+        "A startup check update was available and has been applied.",
+      );
+      expect(f.requestBody()).not.toContain("local-key-with");
+      expect(await readFile(f.guard, "utf8")).toBe(f.current);
+    },
+  );
 
   test("does not interpret private values as substitution slots", async () => {
     const f = await fixture({

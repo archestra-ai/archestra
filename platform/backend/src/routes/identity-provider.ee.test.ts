@@ -335,9 +335,8 @@ describe("identity provider routes", () => {
       ).organizationId = organizationId;
     });
 
-    const { default: identityProviderRoutes } = await import(
-      "./identity-provider.ee"
-    );
+    const { default: identityProviderRoutes } =
+      await import("./identity-provider.ee");
     await app.register(identityProviderRoutes);
   });
 
@@ -466,14 +465,13 @@ describe("identity provider routes", () => {
       });
 
       expect(response.statusCode).toBe(200);
-      const data =
-        response.json<
-          Array<{
-            id: string;
-            providerId: string;
-            groupsExpression: string | null;
-          }>
-        >();
+      const data = response.json<
+        Array<{
+          id: string;
+          providerId: string;
+          groupsExpression: string | null;
+        }>
+      >();
       expect(data).toHaveLength(2);
       const withTemplate = data.find(
         (p) => p.providerId === "sync-options-provider",

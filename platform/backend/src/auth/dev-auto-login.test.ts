@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from "@/test";
  * ARCHESTRA_AUTH_DEV_AUTO_AUTHENTICATE_EMAIL. It is inert (404) unless the env
  * var is set and the build is non-production.
  */
-// biome-ignore lint/suspicious/noExplicitAny: custom Better Auth endpoint isn't in the generated api types
+// oxlint-disable-next-line typescript/no-explicit-any -- custom Better Auth endpoint isn't in the generated api types
 const devAutoLogin = (betterAuth.api as any).devAutoLogin as (opts: {
   asResponse: true;
   headers: Headers;

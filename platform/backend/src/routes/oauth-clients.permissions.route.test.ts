@@ -44,9 +44,8 @@ describe.each([
       (request as typeof request & { organizationId: string }).organizationId =
         organizationId;
     });
-    const { default: routes } = await import(
-      "./oauth-client/oauth-client.routes"
-    );
+    const { default: routes } =
+      await import("./oauth-client/oauth-client.routes");
     await app.register(routes);
   });
 

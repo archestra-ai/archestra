@@ -12,12 +12,12 @@ import {
   fireEvent,
   render as rtlRender,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useSearchParams } from "next/navigation";
 import type { ReactElement, ReactNode } from "react";
 import {
   afterAll,
@@ -29,8 +29,8 @@ import {
   it,
   vi,
 } from "vitest";
-import { useDefaultMcpGateway, useProfile } from "@/lib/agent.query";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
+import { useDefaultMcpGateway, useProfile } from "@/lib/agent.query";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -44,6 +44,7 @@ import {
   useAllCatalogTools,
   useInternalMcpCatalog,
 } from "@/lib/mcp/internal-mcp-catalog.query";
+import { useSearchParams } from "@/lib/navigation";
 import { organizationKeys, useOrganization } from "@/lib/organization.query";
 import { usePlugins } from "@/lib/plugins/plugin.query";
 import { markShellSeeded } from "@/lib/shell-deferral";
@@ -62,12 +63,12 @@ const { catalogHookMock, rowsByIdsCache } = vi.hoisted(() => ({
   rowsByIdsCache: new WeakMap<object, Map<string, unknown>>(),
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 // The page loads each view as its own chunk. Resolve both before the tests
 // render, so a test sees the view on its first render, as a server-rendered
 // document does.
 const dynamicViews = vi.hoisted(() => [] as Promise<unknown>[]);
-vi.mock("next/dynamic", () => ({
+vi.mock("@/lib/dynamic", () => ({
   default: (load: () => Promise<React.ComponentType<object>>) => {
     let View: React.ComponentType<object> | null = null;
     dynamicViews.push(
@@ -371,39 +372,42 @@ describe("ConnectPage gateway footprint", () => {
   it.each([
     [11732, "~11.7K tokens"],
     [0, "~0 tokens"],
-  ])("shows provider total %i instead of summing fallback estimates", async (total, label) => {
-    api.use(
-      http.get(previewUrl, () =>
-        HttpResponse.json({
-          ...listed(8443),
-          tokenCount: {
-            total,
-            source: "claude-provider",
-            model: "claude-sonnet-5-5",
-            observedAt: "2026-10-09T12:00:00.000Z",
-          },
-        }),
-      ),
-    );
-    show();
-    await requestToolCounts();
-    const summary = screen.getByRole("complementary", {
-      name: "What Claude Code gets",
-    });
-    expect(await within(summary).findByText(label)).toBeVisible();
-    await userEvent.hover(
-      within(summary).getByRole("button", { name: "How tools load" }),
-    );
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Last matching provider count for claude-sonnet-5-5",
-    );
-    await userEvent.click(
-      within(summary).getByRole("button", { name: "1 MCP server" }),
-    );
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Example server")).toBeVisible();
-    expect(within(dialog).queryByText(/16\.9K tokens/)).toBeNull();
-  });
+  ])(
+    "shows provider total %i instead of summing fallback estimates",
+    async (total, label) => {
+      api.use(
+        http.get(previewUrl, () =>
+          HttpResponse.json({
+            ...listed(8443),
+            tokenCount: {
+              total,
+              source: "claude-provider",
+              model: "claude-sonnet-5-5",
+              observedAt: "2026-10-09T12:00:00.000Z",
+            },
+          }),
+        ),
+      );
+      show();
+      await requestToolCounts();
+      const summary = screen.getByRole("complementary", {
+        name: "What Claude Code gets",
+      });
+      expect(await within(summary).findByText(label)).toBeVisible();
+      await userEvent.hover(
+        within(summary).getByRole("button", { name: "How tools load" }),
+      );
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Last matching provider count for claude-sonnet-5-5",
+      );
+      await userEvent.click(
+        within(summary).getByRole("button", { name: "1 MCP server" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText("Example server")).toBeVisible();
+      expect(within(dialog).queryByText(/16\.9K tokens/)).toBeNull();
+    },
+  );
 
   it("links each server name to its registry page and lists no tool names", async () => {
     api.use(http.get(previewUrl, () => HttpResponse.json(listed(1200))));
@@ -489,7 +493,7 @@ describe("ConnectPage saved agent order", () => {
 
   it("keeps saved order in the overflow search when tiles do not fit", async () => {
     const width = vi
-      .spyOn(Element.prototype, "clientWidth", "get")
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
       .mockReturnValue(320);
     try {
       vi.mocked(useSearchParams).mockReturnValue(
@@ -630,25 +634,26 @@ describe("ConnectPage guardrails chip", () => {
     ).toHaveTextContent("Blocked");
   });
 
-  it.each(
-    Object.entries(NATIVE_SESSION_CLIENT_LABELS),
-  )("marks %s as supporting guardrails even before enforcement is enabled", async (clientId, label) => {
-    setup(clientId, { active: false, unsupportedClientAction: "block" });
-    const clientLabel = clientId === "codex" ? "Codex CLI" : label;
-    const tile = screen.getByRole("button", {
-      name: new RegExp(`${clientLabel}$`),
-    });
-    const badge = within(tile).getByRole("img", {
-      name: "Supports LLM proxy guardrails",
-    });
-    expect(badge).toBeVisible();
-    // Separate from the label text so the shield does not shift the agent name.
-    expect(within(tile).getByText(clientLabel)).not.toContainElement(badge);
-    await userEvent.hover(badge);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Enforcement depends on your organization's settings.",
-    );
-  });
+  it.each(Object.entries(NATIVE_SESSION_CLIENT_LABELS))(
+    "marks %s as supporting guardrails even before enforcement is enabled",
+    async (clientId, label) => {
+      setup(clientId, { active: false, unsupportedClientAction: "block" });
+      const clientLabel = clientId === "codex" ? "Codex CLI" : label;
+      const tile = screen.getByRole("button", {
+        name: new RegExp(`${clientLabel}$`),
+      });
+      const badge = within(tile).getByRole("img", {
+        name: "Supports LLM proxy guardrails",
+      });
+      expect(badge).toBeVisible();
+      // Separate from the label text so the shield does not shift the agent name.
+      expect(within(tile).getByText(clientLabel)).not.toContainElement(badge);
+      await userEvent.hover(badge);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Enforcement depends on your organization's settings.",
+      );
+    },
+  );
 
   it("stacks the last connected mark below the guardrails mark in the same corner", async () => {
     archestraApiClient.setConfig({ baseUrl: "http://localhost:9000" });
@@ -700,44 +705,45 @@ describe("ConnectPage guardrails chip", () => {
     expect(tile).toHaveAccessibleDescription("Supports LLM proxy guardrails");
   });
 
-  it.each(
-    Object.keys(NATIVE_SESSION_CLIENT_LABELS),
-  )("omits the supported-client notice for %s", async (clientId) => {
-    setup(clientId, { active: true, unsupportedClientAction: "block" });
-    await userEvent.hover(
-      screen.getByRole("button", { name: "What the guardrails do" }),
-    );
-    expect(await screen.findByRole("tooltip")).not.toHaveTextContent(
-      "LLM proxy guardrails support only",
-    );
-  });
+  it.each(Object.keys(NATIVE_SESSION_CLIENT_LABELS))(
+    "omits the supported-client notice for %s",
+    async (clientId) => {
+      setup(clientId, { active: true, unsupportedClientAction: "block" });
+      await userEvent.hover(
+        screen.getByRole("button", { name: "What the guardrails do" }),
+      );
+      expect(await screen.findByRole("tooltip")).not.toHaveTextContent(
+        "LLM proxy guardrails support only",
+      );
+    },
+  );
 
-  it.each([
-    "block",
-    "bypass",
-  ] as const)("lists the supported clients for an unrecognized agent (%s)", async (unsupportedClientAction) => {
-    setup("n8n", { active: true, unsupportedClientAction });
-    await userEvent.hover(
-      screen.getByRole("button", { name: "What the guardrails do" }),
-    );
-    const tooltip = await screen.findByRole("tooltip");
-    expect(tooltip).toHaveTextContent("LLM proxy guardrails support only");
-    for (const label of Object.values(NATIVE_SESSION_CLIENT_LABELS)) {
-      expect(tooltip).toHaveTextContent(label);
-    }
-    expect(within(tooltip).getAllByRole("link")[0]).toHaveAttribute(
-      "href",
-      getDocsUrl(DocsPage.PlatformAiToolGuardrailsClients),
-    );
-    expect(
-      within(tooltip).getByRole("link", {
-        name: "add APPA session headers",
-      }),
-    ).toHaveAttribute(
-      "href",
-      getDocsUrl(DocsPage.PlatformAiToolGuardrailsClients, "session-headers"),
-    );
-  });
+  it.each(["block", "bypass"] as const)(
+    "lists the supported clients for an unrecognized agent (%s)",
+    async (unsupportedClientAction) => {
+      setup("n8n", { active: true, unsupportedClientAction });
+      await userEvent.hover(
+        screen.getByRole("button", { name: "What the guardrails do" }),
+      );
+      const tooltip = await screen.findByRole("tooltip");
+      expect(tooltip).toHaveTextContent("LLM proxy guardrails support only");
+      for (const label of Object.values(NATIVE_SESSION_CLIENT_LABELS)) {
+        expect(tooltip).toHaveTextContent(label);
+      }
+      expect(within(tooltip).getAllByRole("link")[0]).toHaveAttribute(
+        "href",
+        getDocsUrl(DocsPage.PlatformAiToolGuardrailsClients),
+      );
+      expect(
+        within(tooltip).getByRole("link", {
+          name: "add APPA session headers",
+        }),
+      ).toHaveAttribute(
+        "href",
+        getDocsUrl(DocsPage.PlatformAiToolGuardrailsClients, "session-headers"),
+      );
+    },
+  );
 
   it("says guardrails are not enforced for an allowed unrecognized agent", () => {
     expect(
@@ -821,50 +827,49 @@ describe("ConnectPage (no connect request)", () => {
     );
   });
 
-  it.each([
-    true,
-    false,
-    undefined,
-  ])("shows the settings link only with read access (%s)", (allowed) => {
-    vi.mocked(useHasPermissions).mockImplementation(
-      (permissions) =>
-        ({
-          data: permissions.organizationSettings?.includes("read")
-            ? allowed
-            : false,
-        }) as ReturnType<typeof useHasPermissions>,
-    );
-    mockOrganization({});
-    render(<ConnectionPage />);
-    const link = screen.queryByRole("link", { name: "Settings" });
-    if (allowed) {
-      expect(link).toHaveAttribute("href", "/settings/connection");
-    } else {
-      expect(link).not.toBeInTheDocument();
-    }
-  });
+  it.each([true, false, undefined])(
+    "shows the settings link only with read access (%s)",
+    (allowed) => {
+      vi.mocked(useHasPermissions).mockImplementation(
+        (permissions) =>
+          ({
+            data: permissions.organizationSettings?.includes("read")
+              ? allowed
+              : false,
+          }) as ReturnType<typeof useHasPermissions>,
+      );
+      mockOrganization({});
+      render(<ConnectionPage />);
+      const link = screen.queryByRole("link", { name: "Settings" });
+      if (allowed) {
+        expect(link).toHaveAttribute("href", "/settings/connection");
+      } else {
+        expect(link).not.toBeInTheDocument();
+      }
+    },
+  );
 
-  it.each([
-    true,
-    false,
-  ])("shows the Statistics link only to client connection admins (%s)", (allowed) => {
-    vi.mocked(useHasPermissions).mockImplementation(
-      (permissions) =>
-        ({
-          data: permissions.clientConnection?.includes("admin")
-            ? allowed
-            : false,
-        }) as ReturnType<typeof useHasPermissions>,
-    );
-    mockOrganization({});
-    render(<ConnectionPage />);
-    const link = screen.queryByRole("link", { name: "Statistics" });
-    if (allowed) {
-      expect(link).toHaveAttribute("href", "/connections/logs");
-    } else {
-      expect(link).not.toBeInTheDocument();
-    }
-  });
+  it.each([true, false])(
+    "shows the Statistics link only to client connection admins (%s)",
+    (allowed) => {
+      vi.mocked(useHasPermissions).mockImplementation(
+        (permissions) =>
+          ({
+            data: permissions.clientConnection?.includes("admin")
+              ? allowed
+              : false,
+          }) as ReturnType<typeof useHasPermissions>,
+      );
+      mockOrganization({});
+      render(<ConnectionPage />);
+      const link = screen.queryByRole("link", { name: "Statistics" });
+      if (allowed) {
+        expect(link).toHaveAttribute("href", "/connections/logs");
+      } else {
+        expect(link).not.toBeInTheDocument();
+      }
+    },
+  );
 
   it("offers only the agents the admin shows", () => {
     mockOrganization({ data: { connectionShownClientIds: ["cursor"] } });
@@ -1762,10 +1767,14 @@ describe("ConnectPage after copying the command", () => {
     userEvent.click(screen.getByRole("button", { name: /^(Copy|Copied)$/ }));
   const status = () =>
     screen.queryByRole("region", { name: "Connection status" });
-  const approveElsewhere = async () => {
-    postConnected();
-    await screen.findByText(/^Connected\./);
-  };
+  // The page starts to listen in an effect, a moment after the copy that
+  // makes it wait. An approval sent before then is lost, so send it until
+  // the page has heard one.
+  const approveElsewhere = () =>
+    waitFor(() => {
+      postConnected();
+      expect(screen.getByText(/^Connected\./)).toBeVisible();
+    });
 
   it("waits for approval once the command is copied, then offers the welcome prompt", async () => {
     show(["cursor"]);

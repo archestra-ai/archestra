@@ -11,7 +11,6 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { useSetSettingsAction } from "@/app/settings/layout";
@@ -27,13 +26,13 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
-import { OAuthClientApis } from "@/components/oauth-client/apis";
-import { oauthCapabilities } from "@/components/oauth-client/configuration-fields";
 import {
   type CreatedCredentials,
   OAuthClientCreatedDialog,
 } from "@/components/oauth-client-created-dialog";
 import { OAuthClientPermissions } from "@/components/oauth-client-permissions";
+import { OAuthClientApis } from "@/components/oauth-client/apis";
+import { oauthCapabilities } from "@/components/oauth-client/configuration-fields";
 import { QueryLoadError } from "@/components/query-load-error";
 import {
   RESOURCE_ACCESS_FILTER_PARAMS,
@@ -55,6 +54,7 @@ import {
 } from "@/lib/entity-labels.query";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useRouter } from "@/lib/navigation";
 import {
   useBulkDeleteOauthClients,
   useDeleteOauthClient,
@@ -128,11 +128,11 @@ function OauthClientsList() {
   const [revealed, setRevealed] = useState<CreatedCredentials | null>(null);
   const filtered = Boolean(
     search ||
-      labels ||
-      providerApiKeyId ||
-      capability ||
-      grantType ||
-      hasActiveScopeFilters,
+    labels ||
+    providerApiKeyId ||
+    capability ||
+    grantType ||
+    hasActiveScopeFilters,
   );
   const clearFilters = useCallback(
     () =>

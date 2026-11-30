@@ -1,9 +1,9 @@
 import { render, screen } from "@testing-library/react";
-import { useRouter } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useRouter } from "@/lib/navigation";
 import { AgentNameCell } from "./agent-name-cell";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 beforeEach(() => {
   vi.mocked(useRouter).mockReturnValue({

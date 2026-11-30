@@ -186,7 +186,7 @@ export const handlers: HttpHandler[] = [
   // Detail pages for the events the unified Logs feed lists. Each answers
   // only for the feed's own ids and sessions and falls through otherwise.
   ...unifiedLogsDetailHandlers,
-  ...(process.env.NEXT_PUBLIC_SCHEDULE_REVIEW === "enabled"
+  ...(import.meta.env.VITE_SCHEDULE_REVIEW === "enabled"
     ? scheduledRunsHandlers
     : []),
   http.get("/api/skill-sandbox/artifacts/preview-fixture-wide.csv", () => {

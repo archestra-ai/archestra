@@ -14,8 +14,8 @@ import {
   Share2,
   Trash2,
 } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
+import Link from "@/components/link";
 import { SECRET_PLACEHOLDER_TOKEN } from "@/components/secret-copy-button";
 import { Button } from "@/components/ui/button";
 import {
@@ -34,7 +34,6 @@ import {
   useHasPermissions,
   useScopedCapabilities,
 } from "@/lib/auth/auth.query";
-import { fetchAllSkills } from "@/lib/skills/skill.query";
 import {
   type SkillShareLink,
   useCreateSkillShareLink,
@@ -43,6 +42,7 @@ import {
   useRotateSkillShareLink,
   useSkillMarketplace,
 } from "@/lib/skills/skill-share.query";
+import { fetchAllSkills } from "@/lib/skills/skill.query";
 import { useFetchUserTokenValue } from "@/lib/user-token.query";
 import { handleApiError } from "@/lib/utils/api";
 import { cn } from "@/lib/utils/tailwind";

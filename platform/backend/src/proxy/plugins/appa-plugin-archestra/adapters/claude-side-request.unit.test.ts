@@ -93,35 +93,33 @@ describe("claudeSideRequest", () => {
     );
   });
 
-  test.each([
-    `${YOUR_LABEL}\n${EXAMPLES}`,
-    SIDE_QUESTION,
-    AWAY_SUMMARY,
-  ])("does not read a frame quoted before the user's own text", (frame) => {
-    expect(
-      classify([user([text(frame), text("Why did you send that?")])]),
-    ).toBeUndefined();
-    expect(
-      classify([
-        user([toolResult("ok"), text(frame), text("Carry on with the fix.")]),
-      ]),
-    ).toBeUndefined();
-  });
+  test.each([`${YOUR_LABEL}\n${EXAMPLES}`, SIDE_QUESTION, AWAY_SUMMARY])(
+    "does not read a frame quoted before the user's own text",
+    (frame) => {
+      expect(
+        classify([user([text(frame), text("Why did you send that?")])]),
+      ).toBeUndefined();
+      expect(
+        classify([
+          user([toolResult("ok"), text(frame), text("Carry on with the fix.")]),
+        ]),
+      ).toBeUndefined();
+    },
+  );
 
-  test.each([
-    `${YOUR_LABEL}\n${EXAMPLES}`,
-    SIDE_QUESTION,
-    AWAY_SUMMARY,
-  ])("does not read a frame the user's own text introduces", (frame) => {
-    expect(
-      classify([user([text("Explain this prompt:"), text(frame)])]),
-    ).toBeUndefined();
-    expect(
-      classify([
-        user([toolResult("ok"), text("Explain this prompt:"), text(frame)]),
-      ]),
-    ).toBeUndefined();
-  });
+  test.each([`${YOUR_LABEL}\n${EXAMPLES}`, SIDE_QUESTION, AWAY_SUMMARY])(
+    "does not read a frame the user's own text introduces",
+    (frame) => {
+      expect(
+        classify([user([text("Explain this prompt:"), text(frame)])]),
+      ).toBeUndefined();
+      expect(
+        classify([
+          user([toolResult("ok"), text("Explain this prompt:"), text(frame)]),
+        ]),
+      ).toBeUndefined();
+    },
+  );
 
   test("reads a frame after Claude Code's own reminders", () => {
     expect(

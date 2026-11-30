@@ -17,7 +17,7 @@ import {
 
 const API_ORIGIN = "http://localhost:9000";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
 vi.mock("sonner");
@@ -25,12 +25,12 @@ vi.mock("@/app/settings/layout", () => ({
   useSetSettingsAction: vi.fn(() => () => undefined),
 }));
 
-import { useRouter, useSearchParams } from "next/navigation";
 import {
   useHasPermissions,
   useScopedCapabilities,
   useSession,
 } from "@/lib/auth/auth.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import OauthClientsPage from "./page";
 

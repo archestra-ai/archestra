@@ -24,7 +24,7 @@ const mockUseAgentAdoptionMembers = vi.fn();
 const mockReplace = vi.fn();
 let mockSearch = new URLSearchParams();
 
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: mockReplace }),
   usePathname: () => "/connections/logs",
   useSearchParams: () => mockSearch,

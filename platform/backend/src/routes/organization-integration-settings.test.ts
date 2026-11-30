@@ -152,12 +152,16 @@ describe("PATCH /api/organization/integration-settings", () => {
     { codex: { position: 0.5 } },
     { codex: { position: "0" } },
     { codex: { displayName: "Custom name" } },
-  ])("rejects invalid popular agent configuration %j", async (popularAgentOverrides) => {
-    expect((await patch({ popularAgentOverrides })).statusCode).toBe(400);
-    expect(
-      (await OrganizationModel.getById(organizationId))?.popularAgentOverrides,
-    ).toBeNull();
-  });
+  ])(
+    "rejects invalid popular agent configuration %j",
+    async (popularAgentOverrides) => {
+      expect((await patch({ popularAgentOverrides })).statusCode).toBe(400);
+      expect(
+        (await OrganizationModel.getById(organizationId))
+          ?.popularAgentOverrides,
+      ).toBeNull();
+    },
+  );
 
   // Channels and connectors are toggle-only, so a name there is a mistake
   // rather than a customization the API should silently accept.
@@ -247,12 +251,16 @@ describe("PATCH /api/organization/integration-settings", () => {
         plans: { personal: { hidden: true }, enterprise: { hidden: true } },
       },
     },
-  ])("rejects plans that cannot be stored: %j", async (modelProviderOverrides) => {
-    expect((await patch({ modelProviderOverrides })).statusCode).toBe(400);
-    expect(
-      (await OrganizationModel.getById(organizationId))?.modelProviderOverrides,
-    ).toBeNull();
-  });
+  ])(
+    "rejects plans that cannot be stored: %j",
+    async (modelProviderOverrides) => {
+      expect((await patch({ modelProviderOverrides })).statusCode).toBe(400);
+      expect(
+        (await OrganizationModel.getById(organizationId))
+          ?.modelProviderOverrides,
+      ).toBeNull();
+    },
+  );
 
   test("restarts the ChatOps providers when the channel overrides change", async () => {
     await patch({ messagingChannelOverrides: { slack: { hidden: true } } });

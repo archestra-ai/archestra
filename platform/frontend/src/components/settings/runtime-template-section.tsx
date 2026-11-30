@@ -35,7 +35,6 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import { useSearchParams } from "next/navigation";
 import { useEffect, useId, useMemo, useState } from "react";
 import { AgentIcon } from "@/components/agent-icon";
 import {
@@ -74,6 +73,7 @@ import {
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -168,9 +168,9 @@ export function RuntimeTemplateSection({
     ),
   });
   const openedByLink = linked.entity?.id;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: opened once per link, with the list as it is then
   useEffect(() => {
     if (openedByLink) editRuntime(openedByLink);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- opened once per link, with the list as it is then
   }, [openedByLink]);
   const closeLinked = linked.close;
   const customImageHidden = isIntegrationHidden(

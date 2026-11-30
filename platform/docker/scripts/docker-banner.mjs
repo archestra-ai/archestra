@@ -1,13 +1,13 @@
-// The one-shot startup banner of supervisor.mjs: the frontend and backend URLs
-// and where to get help, printed once both servers answer so it lands after
-// the startup logs instead of in the middle of them.
+// The one-shot startup banner of supervisor.mjs: the URL to open and where to
+// get help, printed once the server answers so it lands after the startup
+// logs instead of in the middle of them.
 //
 // It gives up waiting after BANNER_WAIT_MS and prints anyway: the banner is
-// informational and must not depend on a healthy boot. The backend counts as
+// informational and must not depend on a healthy boot. The server counts as
 // up once /ready answers, even with 503 and `"kubernetes":"starting"`: in
 // quickstart mode /ready also waits for the embedded cluster, while the UI is
 // usable earlier. (/health is no signal: a placeholder server answers it while
-// the backend still seeds.)
+// the server still seeds.)
 
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -17,7 +17,7 @@ const SETTLE_MS = BANNER_WAIT_MS > 0 ? 5_000 : 0;
 
 const env = process.env;
 const frontendUrl = env.ARCHESTRA_FRONTEND_URL || "http://localhost:3000";
-const backendUrl = env.ARCHESTRA_INTERNAL_API_BASE_URL || "http://localhost:9000";
+const serverUrl = env.ARCHESTRA_INTERNAL_API_BASE_URL || "http://127.0.0.1:3000";
 // The backend brings up the ngrok tunnel in-process. With a reserved domain the
 // public URL is known up front; with an ephemeral one it is only known once the
 // tunnel connects (logged by the backend, and shown on the MS Teams setup page).
@@ -25,7 +25,7 @@ const tunnelUrl = env.ARCHESTRA_NGROK_DOMAIN ? `https://${env.ARCHESTRA_NGROK_DO
 
 const deadline = Date.now() + BANNER_WAIT_MS;
 while (Date.now() < deadline) {
-  if ((await backendUp()) && (await answers("http://127.0.0.1:3000/default-favicon.ico"))) break;
+  if (await serverUp()) break;
   await sleep(2_000);
 }
 // The backend keeps logging one-off startup work for a few seconds after it
@@ -95,19 +95,11 @@ lines.push(
 );
 process.stdout.write(`${lines.join("\n")}\n`);
 
-async function backendUp() {
+async function serverUp() {
   try {
-    const response = await fetch(`${backendUrl}/ready`, { signal: AbortSignal.timeout(5_000) });
+    const response = await fetch(`${serverUrl}/ready`, { signal: AbortSignal.timeout(5_000) });
     const body = await response.text();
     return response.status === 200 || (response.status === 503 && body.includes('"kubernetes":"starting"'));
-  } catch {
-    return false;
-  }
-}
-
-async function answers(url) {
-  try {
-    return (await fetch(url, { signal: AbortSignal.timeout(5_000) })).ok;
   } catch {
     return false;
   }

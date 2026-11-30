@@ -3,7 +3,6 @@
 import type { ClientFilter, InteractionSource } from "@archestra/shared";
 import type { ColumnDef } from "@tanstack/react-table";
 import { MessagesSquare } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useCallback, useMemo } from "react";
 import { useLogsHeaderAction } from "@/app/_parts/logs-section-layout";
 import { AgentSelector } from "@/components/agent-selector";
@@ -29,6 +28,7 @@ import {
   useInteractionSessions,
 } from "@/lib/interactions/interaction.query";
 import { llmSessionHref } from "@/lib/interactions/llm-log-links";
+import { useRouter } from "@/lib/navigation";
 import { ErrorBoundary } from "../../_parts/error-boundary";
 import { AgentCell } from "./_parts/agent-cell";
 import type { LogSession } from "./_parts/logs-table-format";

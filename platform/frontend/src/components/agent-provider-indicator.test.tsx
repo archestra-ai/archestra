@@ -8,7 +8,7 @@ describe("AgentProviderIndicator", () => {
     const navigate = vi.fn();
     const user = userEvent.setup();
     render(
-      // biome-ignore lint/a11y/noStaticElementInteractions: simulates the surrounding clickable table row
+      // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- simulates the surrounding clickable table row
       <div onClick={navigate} onKeyDown={navigate}>
         <AgentProviderIndicator
           provider="openai"

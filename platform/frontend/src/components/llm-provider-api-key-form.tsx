@@ -16,7 +16,6 @@ import {
   subscriptionKindForProvider,
 } from "@archestra/shared";
 import { CheckCircle2, Trash2 } from "lucide-react";
-import Link from "next/link";
 import { type Ref, useEffect, useMemo, useRef } from "react";
 import { type UseFormReturn, useFieldArray } from "react-hook-form";
 import { AdvancedSection } from "@/components/advanced-section";
@@ -26,6 +25,7 @@ import {
   type ProfileLabelsRef,
 } from "@/components/agent-labels";
 import type { InitialPermissionGrant } from "@/components/initial-resource-permissions";
+import Link from "@/components/link";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { SubscriptionSignIn } from "@/components/subscription-sign-in";
 import { FieldDescription } from "@/components/ui/field-description";

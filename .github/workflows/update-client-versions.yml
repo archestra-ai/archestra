@@ -136,8 +136,19 @@ jobs:
           VSCODE_VERSION: ${{ steps.vscode.outputs.version }}
         run: |
           set -euo pipefail
-          manifest="$(gh api -H "Accept: application/vnd.github.raw" \
-            "repos/microsoft/vscode/contents/extensions/copilot/package.json?ref=$VSCODE_VERSION")"
+          # GitHub sometimes answers this request with a one-off HTTP 429.
+          attempts=4
+          for ((attempt = 1; ; attempt++)); do
+            if manifest="$(gh api -H "Accept: application/vnd.github.raw" \
+              "repos/microsoft/vscode/contents/extensions/copilot/package.json?ref=$VSCODE_VERSION")"; then
+              break
+            fi
+            if ((attempt == attempts)); then
+              echo "::error::Could not read the Copilot Chat manifest from VS Code $VSCODE_VERSION after $attempts attempts"
+              exit 1
+            fi
+            sleep $((attempt * 15))
+          done
           version="$(jq -er 'select(.name == "copilot-chat") | .version' <<<"$manifest")"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]{1,4}$ ]]; then
             echo "::error::Unexpected Copilot Chat version in VS Code $VSCODE_VERSION: $version"

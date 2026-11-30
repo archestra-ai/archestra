@@ -2,12 +2,12 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/skills/skill.query", () => ({ useDeleteSkill: vi.fn() }));
 
-import { usePathname } from "next/navigation";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { usePathname } from "@/lib/navigation";
 import { useDeleteSkill } from "@/lib/skills/skill.query";
 import {
   DeleteSkillDialog,
@@ -20,7 +20,7 @@ const mutateAsync = vi.fn();
 function mockCanOpenDeletedView(canOpen: boolean) {
   vi.mocked(useHasPermissions).mockReturnValue({
     data: canOpen,
-    // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
   } as any);
 }
 
@@ -48,7 +48,7 @@ describe("DeleteSkillDialog", () => {
     vi.mocked(useDeleteSkill).mockReturnValue({
       mutateAsync,
       isPending: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial mutation is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial mutation is enough
     } as any);
   });
 

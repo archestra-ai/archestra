@@ -77,9 +77,10 @@ type AzureClient = {
 // ADAPTER CLASSES (delegate to OpenAI adapters, override provider)
 // =============================================================================
 
-class AzureRequestAdapter
-  implements LLMRequestAdapter<AzureRequest, AzureMessages>
-{
+class AzureRequestAdapter implements LLMRequestAdapter<
+  AzureRequest,
+  AzureMessages
+> {
   readonly provider = "azure" as const;
   private delegate: OpenAIRequestAdapter;
 
@@ -174,9 +175,10 @@ class AzureResponseAdapter implements LLMResponseAdapter<AzureResponse> {
   }
 }
 
-class AzureStreamAdapter
-  implements LLMStreamAdapter<AzureStreamChunk, AzureResponse>
-{
+class AzureStreamAdapter implements LLMStreamAdapter<
+  AzureStreamChunk,
+  AzureResponse
+> {
   readonly provider = "azure" as const;
   private delegate: OpenAIStreamAdapter;
   private audio: {

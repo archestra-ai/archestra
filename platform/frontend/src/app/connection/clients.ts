@@ -1069,33 +1069,31 @@ export COPILOT_MODEL="<model-name>"`,
       }),
     },
   },
-  ...POPULAR_GENERIC_CLIENTS.map(
-    (client): ConnectClient => ({
-      ...client,
-      svgFillRule:
-        client.svgFillRule ?? (client.svgViewBox ? undefined : "evenodd"),
-      mcp: { kind: "generic", supportedAuth: "both" },
-      ...(client.id === "grok-build"
-        ? {
-            mcp: {
-              kind: "custom" as const,
-              supportedAuth: "both" as const,
-              configFile: "~/.archestra/grok/native/config.toml",
-              language: "toml" as const,
-              steps: [
-                {
-                  title: "Connect the Grok gateway",
-                  body: "Use the Grok Build connection installer. Its authorization step opens browser consent, verifies the gateway, and returns without starting Grok. Starting Grok is a separate optional step. Grok Bot desktop configuration is not changed.",
-                },
-              ],
-              buildConfig: ({ url, token, serverName }: McpBuildParams) =>
-                `[mcp_servers.${JSON.stringify(serverName)}]\nurl = ${JSON.stringify(url)}\nheaders = { "x-appa-session-id" = "{{session_id}}"${token ? `, "Authorization" = ${JSON.stringify(`Bearer ${token}`)}` : ""} }`,
-            },
-          }
-        : {}),
-      proxy: client.proxy ?? { kind: "generic" },
-    }),
-  ),
+  ...POPULAR_GENERIC_CLIENTS.map((client): ConnectClient => ({
+    ...client,
+    svgFillRule:
+      client.svgFillRule ?? (client.svgViewBox ? undefined : "evenodd"),
+    mcp: { kind: "generic", supportedAuth: "both" },
+    ...(client.id === "grok-build"
+      ? {
+          mcp: {
+            kind: "custom" as const,
+            supportedAuth: "both" as const,
+            configFile: "~/.archestra/grok/native/config.toml",
+            language: "toml" as const,
+            steps: [
+              {
+                title: "Connect the Grok gateway",
+                body: "Use the Grok Build connection installer. Its authorization step opens browser consent, verifies the gateway, and returns without starting Grok. Starting Grok is a separate optional step. Grok Bot desktop configuration is not changed.",
+              },
+            ],
+            buildConfig: ({ url, token, serverName }: McpBuildParams) =>
+              `[mcp_servers.${JSON.stringify(serverName)}]\nurl = ${JSON.stringify(url)}\nheaders = { "x-appa-session-id" = "{{session_id}}"${token ? `, "Authorization" = ${JSON.stringify(`Bearer ${token}`)}` : ""} }`,
+          },
+        }
+      : {}),
+    proxy: client.proxy ?? { kind: "generic" },
+  })),
   {
     id: "generic",
     label: "Generic client",

@@ -138,7 +138,6 @@ export function RosterSheet({
   const matching = pages[0]?.pagination.total ?? 0;
 
   // A new query starts from the top again.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the query values are the trigger
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
   }, [filter, environmentFilter, search, open]);

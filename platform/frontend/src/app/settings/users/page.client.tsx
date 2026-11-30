@@ -13,7 +13,6 @@ import {
   UserCog,
   Users,
 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { AssignedRoles } from "@/components/assigned-roles";
@@ -60,6 +59,7 @@ import {
   useMembersPaginated,
   useUpdateMemberRole,
 } from "@/lib/member.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useActiveOrganizationId,
   useDeletePendingSignupMember,

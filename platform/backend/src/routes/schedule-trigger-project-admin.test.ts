@@ -69,9 +69,8 @@ describe("schedule trigger routes — Projects oversight", () => {
           request as typeof request & { organizationId: string }
         ).organizationId = organizationId;
       });
-      const { default: scheduleTriggerRoutes } = await import(
-        "./schedule-trigger"
-      );
+      const { default: scheduleTriggerRoutes } =
+        await import("./schedule-trigger");
       await app.register(scheduleTriggerRoutes);
     },
   );

@@ -151,17 +151,17 @@ describe("service-account authorship across resource models", () => {
     ).toEqual(expectedCreator());
   });
 
-  test.each([
-    LlmOauthClientModel,
-    McpOauthClientModel,
-  ])("preserves OAuth-client creator metadata", async (Model) => {
-    const client = await Model.create({
-      organizationId,
-      name: "Automation client",
-      authorId: actorId,
-    });
-    expect(client.oauthClient.createdBy).toEqual(expectedCreator());
-  });
+  test.each([LlmOauthClientModel, McpOauthClientModel])(
+    "preserves OAuth-client creator metadata",
+    async (Model) => {
+      const client = await Model.create({
+        organizationId,
+        name: "Automation client",
+        authorId: actorId,
+      });
+      expect(client.oauthClient.createdBy).toEqual(expectedCreator());
+    },
+  );
 
   test("resolves mixed human and service-account creators in a single batch", async ({
     makeUser,

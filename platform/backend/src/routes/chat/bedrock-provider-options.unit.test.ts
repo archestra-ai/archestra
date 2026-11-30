@@ -11,20 +11,20 @@ const base = {
 };
 
 describe("Bedrock chat reasoning", () => {
-  test.each([
-    "low",
-    "medium",
-  ] as const)("preserves the output budget at %s", (thinkingEffort) => {
-    expect(buildBedrockThinkingOptions({ ...base, thinkingEffort })).toEqual({
-      maxOutputTokens: 32768,
-      providerOptions: {
-        reasoningConfig: {
-          type: "enabled",
-          maxReasoningEffort: thinkingEffort,
+  test.each(["low", "medium"] as const)(
+    "preserves the output budget at %s",
+    (thinkingEffort) => {
+      expect(buildBedrockThinkingOptions({ ...base, thinkingEffort })).toEqual({
+        maxOutputTokens: 32768,
+        providerOptions: {
+          reasoningConfig: {
+            type: "enabled",
+            maxReasoningEffort: thinkingEffort,
+          },
         },
-      },
-    });
-  });
+      });
+    },
+  );
 
   test("high omits only the automatic output budget", () => {
     expect(
@@ -73,28 +73,27 @@ describe("Bedrock chat reasoning", () => {
     ).toBeUndefined();
   });
 
-  test.each([
-    "low",
-    "medium",
-    "high",
-  ] as const)("Claude adaptive %s requests summarized reasoning without inflating the budget", (thinkingEffort) => {
-    expect(
-      buildBedrockThinkingOptions({
-        ...base,
-        selectedModel: "us.anthropic.claude-sonnet-4-6",
-        thinkingEffort,
-      }),
-    ).toEqual({
-      maxOutputTokens: 32768,
-      providerOptions: {
-        reasoningConfig: {
-          type: "adaptive",
-          maxReasoningEffort: thinkingEffort,
-          display: "summarized",
+  test.each(["low", "medium", "high"] as const)(
+    "Claude adaptive %s requests summarized reasoning without inflating the budget",
+    (thinkingEffort) => {
+      expect(
+        buildBedrockThinkingOptions({
+          ...base,
+          selectedModel: "us.anthropic.claude-sonnet-4-6",
+          thinkingEffort,
+        }),
+      ).toEqual({
+        maxOutputTokens: 32768,
+        providerOptions: {
+          reasoningConfig: {
+            type: "adaptive",
+            maxReasoningEffort: thinkingEffort,
+            display: "summarized",
+          },
         },
-      },
-    });
-  });
+      });
+    },
+  );
 
   test.each([
     {
@@ -122,40 +121,42 @@ describe("Bedrock chat reasoning", () => {
       },
       maxTokens: 32768,
     },
-  ])("the pinned SDK sends the actual Converse dialect for $selectedModel/$thinkingEffort", async ({
-    selectedModel,
-    thinkingEffort,
-    expected,
-    maxTokens,
-  }) => {
-    const requests: Record<string, unknown>[] = [];
-    const provider = createAmazonBedrock({
-      apiKey: "synthetic-provider-key",
-      region: "us-east-2",
-      fetch: async (_url, init) => {
-        requests.push(JSON.parse(String(init?.body)));
-        return Response.json({
-          output: { message: { role: "assistant", content: [{ text: "42" }] } },
-          stopReason: "end_turn",
-          usage: { inputTokens: 4, outputTokens: 1, totalTokens: 5 },
-          metrics: { latencyMs: 1 },
-        });
-      },
-    });
-    const options = buildBedrockThinkingOptions({
-      ...base,
-      selectedModel,
-      thinkingEffort,
-    });
-    await provider(selectedModel).doGenerate({
-      prompt: [{ role: "user", content: [{ type: "text", text: "17 + 25" }] }],
-      maxOutputTokens: options?.maxOutputTokens,
-      providerOptions: { bedrock: options?.providerOptions ?? {} },
-    });
-    expect(requests).toHaveLength(1);
-    expect(requests[0].additionalModelRequestFields).toEqual(expected);
-    expect(requests[0].inferenceConfig).toEqual(
-      maxTokens === undefined ? undefined : { maxTokens },
-    );
-  });
+  ])(
+    "the pinned SDK sends the actual Converse dialect for $selectedModel/$thinkingEffort",
+    async ({ selectedModel, thinkingEffort, expected, maxTokens }) => {
+      const requests: Record<string, unknown>[] = [];
+      const provider = createAmazonBedrock({
+        apiKey: "synthetic-provider-key",
+        region: "us-east-2",
+        fetch: async (_url, init) => {
+          requests.push(JSON.parse(String(init?.body)));
+          return Response.json({
+            output: {
+              message: { role: "assistant", content: [{ text: "42" }] },
+            },
+            stopReason: "end_turn",
+            usage: { inputTokens: 4, outputTokens: 1, totalTokens: 5 },
+            metrics: { latencyMs: 1 },
+          });
+        },
+      });
+      const options = buildBedrockThinkingOptions({
+        ...base,
+        selectedModel,
+        thinkingEffort,
+      });
+      await provider(selectedModel).doGenerate({
+        prompt: [
+          { role: "user", content: [{ type: "text", text: "17 + 25" }] },
+        ],
+        maxOutputTokens: options?.maxOutputTokens,
+        providerOptions: { bedrock: options?.providerOptions ?? {} },
+      });
+      expect(requests).toHaveLength(1);
+      expect(requests[0].additionalModelRequestFields).toEqual(expected);
+      expect(requests[0].inferenceConfig).toEqual(
+        maxTokens === undefined ? undefined : { maxTokens },
+      );
+    },
+  );
 });

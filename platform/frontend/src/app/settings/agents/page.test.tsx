@@ -35,7 +35,7 @@ vi.mock("@/components/settings/runtime-template-section", () => ({
   RuntimeTemplateSection: () => <div>Runtime templates</div>,
 }));
 
-vi.mock("next/link", () => ({
+vi.mock("@/components/link", () => ({
   default: ({
     children,
     href,
@@ -870,21 +870,25 @@ describe("Runtime tiers", () => {
   });
 
   it("keeps edit validation stable during the dialog exit animation", async () => {
-    // jsdom has no live computed styles. Model the browser's exit animation
-    // so Radix keeps the real dialog mounted after its open state changes.
+    // The test DOM has no live computed styles. Model the browser's exit
+    // animation so Radix keeps the real dialog mounted after its open state
+    // changes.
     const computedStyle = window.getComputedStyle.bind(window);
     const styles = vi
       .spyOn(window, "getComputedStyle")
       .mockImplementation((element, pseudo) => {
         const result = computedStyle(element, pseudo);
-        if (element.getAttribute("role") === "dialog")
-          Object.defineProperty(result, "animationName", {
+        if (element.getAttribute("role") !== "dialog") return result;
+        // The computed style takes no new properties; one that inherits
+        // from it does.
+        return Object.create(result, {
+          animationName: {
             get: () =>
               element.getAttribute("data-state") === "closed"
                 ? "dialog-exit"
                 : "none",
-          });
-        return result;
+          },
+        });
       });
     try {
       enableRuntime();

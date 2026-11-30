@@ -1,7 +1,6 @@
 "use client";
 
 import { DocsPage, getDocsUrl } from "@archestra/shared";
-import { usePathname } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import { PageBackLink } from "@/components/page-back-link";
@@ -14,6 +13,7 @@ import {
 } from "@/components/ui/tooltip";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname } from "@/lib/navigation";
 import { useServerRulesAccess } from "@/lib/openappa-github-sync.query";
 import { GUARDRAILS_BETA_TOOLTIP } from "@/lib/openappa-maturity";
 import { POLICY_WORKSPACE_PATH } from "@/lib/openappa-policy-views";

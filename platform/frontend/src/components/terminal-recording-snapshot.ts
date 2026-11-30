@@ -111,10 +111,10 @@ type RecordingLine = {
 function paintsEmptyCell(cell: IBufferCell): boolean {
   return Boolean(
     !cell.isBgDefault() ||
-      cell.isInverse() ||
-      cell.isUnderline() ||
-      cell.isStrikethrough() ||
-      cell.isOverline(),
+    cell.isInverse() ||
+    cell.isUnderline() ||
+    cell.isStrikethrough() ||
+    cell.isOverline(),
   );
 }
 

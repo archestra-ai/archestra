@@ -334,33 +334,33 @@ describe("createStepContextGuard — transcript tool outputs", () => {
     { mode: undefined, carriesOutput: false },
     { mode: "withheld" as const, carriesOutput: false },
     { mode: "included" as const, carriesOutput: true },
-  ])("a $mode transcript carries the tool output: $carriesOutput", async ({
-    mode,
-    carriesOutput,
-  }) => {
-    const summarizeTranscript = vi.fn(
-      async (_p: SummarizeParams): Promise<string | null> => "summary",
-    );
-    const guard = createStepContextGuard({
-      contextLength: 200,
-      summarizeTranscript,
-      ...(mode && { transcriptToolOutput: async () => mode }),
-    });
-    await guard({
-      messages: [
-        { role: "user", content: "u".repeat(600) },
-        assistantToolCall(),
-        toolResultMessage("run 7 failed on step deploy"),
-        { role: "user", content: "v".repeat(300) },
-      ],
-    });
+  ])(
+    "a $mode transcript carries the tool output: $carriesOutput",
+    async ({ mode, carriesOutput }) => {
+      const summarizeTranscript = vi.fn(
+        async (_p: SummarizeParams): Promise<string | null> => "summary",
+      );
+      const guard = createStepContextGuard({
+        contextLength: 200,
+        summarizeTranscript,
+        ...(mode && { transcriptToolOutput: async () => mode }),
+      });
+      await guard({
+        messages: [
+          { role: "user", content: "u".repeat(600) },
+          assistantToolCall(),
+          toolResultMessage("run 7 failed on step deploy"),
+          { role: "user", content: "v".repeat(300) },
+        ],
+      });
 
-    const { transcript } = summarizeTranscript.mock.calls[0][0];
-    expect(transcript).toContain('"repo":"archestra"');
-    expect(transcript.includes("run 7 failed on step deploy")).toBe(
-      carriesOutput,
-    );
-  });
+      const { transcript } = summarizeTranscript.mock.calls[0][0];
+      expect(transcript).toContain('"repo":"archestra"');
+      expect(transcript.includes("run 7 failed on step deploy")).toBe(
+        carriesOutput,
+      );
+    },
+  );
 });
 
 describe("createStepContextGuard — prompt cache breakpoint", () => {
@@ -372,35 +372,35 @@ describe("createStepContextGuard — prompt cache breakpoint", () => {
 
   // null skips the context-window check; 100_000 keeps these steps within
   // budget, which is the path of a run whose model has a known context length.
-  test.each([
-    null,
-    100_000,
-  ])("moves the breakpoint to the newest message of each step (context length %s)", async (contextLength) => {
-    const guard = createStepContextGuard({ contextLength, promptCache });
-    const firstStep: ModelMessage[] = [
-      { role: "user", content: "list the workflow runs" },
-      assistantToolCall("call_1"),
-      toolResultMessage("run 1", "call_1"),
-    ];
-    const { messages: first } = await guard({ messages: firstStep });
-    expect(anthropicCacheControl(first[2])).toEqual({ type: "ephemeral" });
+  test.each([null, 100_000])(
+    "moves the breakpoint to the newest message of each step (context length %s)",
+    async (contextLength) => {
+      const guard = createStepContextGuard({ contextLength, promptCache });
+      const firstStep: ModelMessage[] = [
+        { role: "user", content: "list the workflow runs" },
+        assistantToolCall("call_1"),
+        toolResultMessage("run 1", "call_1"),
+      ];
+      const { messages: first } = await guard({ messages: firstStep });
+      expect(anthropicCacheControl(first[2])).toEqual({ type: "ephemeral" });
 
-    // The SDK passes the loop's own unmarked messages to the next step.
-    const { messages: second } = await guard({
-      messages: [
-        ...firstStep,
-        assistantToolCall("call_2"),
-        toolResultMessage("run 2", "call_2"),
-      ],
-    });
-    expect(anthropicCacheControl(second[4])).toEqual({ type: "ephemeral" });
-    expect(second.slice(0, 4).map(anthropicCacheControl)).toEqual([
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-    ]);
-  });
+      // The SDK passes the loop's own unmarked messages to the next step.
+      const { messages: second } = await guard({
+        messages: [
+          ...firstStep,
+          assistantToolCall("call_2"),
+          toolResultMessage("run 2", "call_2"),
+        ],
+      });
+      expect(anthropicCacheControl(second[4])).toEqual({ type: "ephemeral" });
+      expect(second.slice(0, 4).map(anthropicCacheControl)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    },
+  );
 
   test("marks the newest message of a compacted view", async () => {
     const guard = createStepContextGuard({
@@ -518,25 +518,27 @@ describe("createStepContextGuard — in-context summaries", () => {
         throw new Error("provider rejected the tool history");
       },
     },
-  ])("summarizes a transcript when the in-context summary $failure", async ({
-    summary,
-  }) => {
-    const summarizeTranscript = vi.fn(
-      async (_p: SummarizeParams): Promise<string | null> => "from transcript",
-    );
-    const guard = createStepContextGuard({
-      contextLength: 200,
-      summarizeMessages: summary,
-      summarizeTranscript,
-    });
-    const { messages: result } = await guard({
-      messages: overBudgetMessages(),
-    });
+  ])(
+    "summarizes a transcript when the in-context summary $failure",
+    async ({ summary }) => {
+      const summarizeTranscript = vi.fn(
+        async (_p: SummarizeParams): Promise<string | null> =>
+          "from transcript",
+      );
+      const guard = createStepContextGuard({
+        contextLength: 200,
+        summarizeMessages: summary,
+        summarizeTranscript,
+      });
+      const { messages: result } = await guard({
+        messages: overBudgetMessages(),
+      });
 
-    expect(summarizeTranscript).toHaveBeenCalledOnce();
-    expect(result[0].content).toContain("from transcript");
-    expect(result.at(-1)?.content).toBe("c".repeat(300));
-  });
+      expect(summarizeTranscript).toHaveBeenCalledOnce();
+      expect(result[0].content).toContain("from transcript");
+      expect(result.at(-1)?.content).toBe("c".repeat(300));
+    },
+  );
 
   test("a cancelled run ends instead of trimming", async () => {
     const abort = new AbortController();

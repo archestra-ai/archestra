@@ -5,13 +5,13 @@ import {
 } from "@archestra/shared";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentFormProps } from "@/components/agent-form";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useK8sCapabilities } from "@/lib/environment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { makeOrganization } from "@/mocks/data/organization";
 import { AgentCreatePage } from "./agent-create-page";
@@ -41,7 +41,7 @@ const runtimeAccess = vi.hoisted(() => ({
     refetch: () => void;
   },
 }));
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
@@ -246,35 +246,35 @@ describe("AgentCreatePage", () => {
     }
   });
 
-  it.each([
-    false,
-    undefined,
-  ])("hides runtime choices until a runtime may be used (%s)", (allowed) => {
-    runtimeAccess.current = {
-      ...runtimeAccess.current,
-      data:
-        allowed === undefined
-          ? undefined
-          : { runtimes: [], canConfigureAny: false },
-      isPending: allowed === undefined,
-    };
-    renderAgentCreatePage();
-    expect(
-      screen.getByRole("button", { name: /^archestra built into/i }),
-    ).toBeEnabled();
-    expect(
-      screen.getByRole("button", { name: /connect via a2a/i }),
-    ).toBeEnabled();
-    for (const name of [/claude code/i, /codex/i, /custom image/i]) {
-      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
-    }
-    expect(
-      screen.queryByText("Some agent options are unavailable."),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("status", { name: "Loading Agent Runtimes" }),
-    ).not.toBeInTheDocument();
-  });
+  it.each([false, undefined])(
+    "hides runtime choices until a runtime may be used (%s)",
+    (allowed) => {
+      runtimeAccess.current = {
+        ...runtimeAccess.current,
+        data:
+          allowed === undefined
+            ? undefined
+            : { runtimes: [], canConfigureAny: false },
+        isPending: allowed === undefined,
+      };
+      renderAgentCreatePage();
+      expect(
+        screen.getByRole("button", { name: /^archestra built into/i }),
+      ).toBeEnabled();
+      expect(
+        screen.getByRole("button", { name: /connect via a2a/i }),
+      ).toBeEnabled();
+      for (const name of [/claude code/i, /codex/i, /custom image/i]) {
+        expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+      }
+      expect(
+        screen.queryByText("Some agent options are unavailable."),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("status", { name: "Loading Agent Runtimes" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("offers maintained Agent templates and prefills the existing create wizard", async () => {
     const user = userEvent.setup();

@@ -1,14 +1,14 @@
 "use client";
 
 import { Radio } from "lucide-react";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { useMemo } from "react";
 import { DownloadFilesButton } from "@/components/file-workspace/download-files-button";
+import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { Badge } from "@/components/ui/badge";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useSearchParams } from "@/lib/navigation";
 import { composeManifest } from "@/lib/skills/manifest-compose";
 import { useExternalMcpSkill } from "@/lib/skills/skill.query";
 import { SkillContentEditor } from "../../_parts/skill-content-editor";

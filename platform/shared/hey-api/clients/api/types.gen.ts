@@ -132618,7 +132618,12 @@ export type UpdateRoleResponse = UpdateRoleResponses[keyof UpdateRoleResponses];
 export type GetOrganizationData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * `omit` returns the logos and the favicon as null. They can be megabytes; the appearance settings carry them.
+         */
+        images?: 'include' | 'omit';
+    };
     url: '/api/organization';
 };
 
@@ -144579,7 +144584,10 @@ export type CreateScheduleTriggerData = {
     body: {
         name: string;
         agentId?: string;
-        projectId: string;
+        /**
+         * Project that holds the schedule. Omit to create a private project named after the schedule; agentId is then required.
+         */
+        projectId?: string;
         enabled?: boolean;
         cronExpression: string;
         timezone: string;

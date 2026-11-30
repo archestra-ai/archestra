@@ -119,31 +119,31 @@ describe("createAgentToolsIndexes", () => {
     expect(await indexOid(unpinned)).toBe(unpinnedOid);
   });
 
-  test.each([
-    unpinned,
-    allAssignments,
-  ])("rebuilds %s after an interrupted build", async (indexName) => {
-    await createAgentToolsIndexes(options);
-    const pinnedOid = await indexOid(pinned);
-    const invalidOid = await indexOid(indexName);
-    // What a cancelled CREATE INDEX CONCURRENTLY leaves behind.
-    await db.execute(
-      sql`update pg_index set indisvalid = false where indexrelid = ${invalidOid}::oid`,
-    );
+  test.each([unpinned, allAssignments])(
+    "rebuilds %s after an interrupted build",
+    async (indexName) => {
+      await createAgentToolsIndexes(options);
+      const pinnedOid = await indexOid(pinned);
+      const invalidOid = await indexOid(indexName);
+      // What a cancelled CREATE INDEX CONCURRENTLY leaves behind.
+      await db.execute(
+        sql`update pg_index set indisvalid = false where indexrelid = ${invalidOid}::oid`,
+      );
 
-    expect(await createAgentToolsIndexes(options)).toEqual({
-      [allAssignments]: "already_valid",
-      [pinned]: "already_valid",
-      [unpinned]: "already_valid",
-      [indexName]: "rebuilt_invalid",
-    });
-    expect(await indexOid(pinned)).toBe(pinnedOid);
-    expect(await indexOid(indexName)).not.toBe(invalidOid);
-    const rebuilt = await db.execute(
-      sql`select indisvalid from pg_index where indexrelid = to_regclass(${indexName})`,
-    );
-    expect(rebuilt.rows[0]?.indisvalid).toBe(true);
-  });
+      expect(await createAgentToolsIndexes(options)).toEqual({
+        [allAssignments]: "already_valid",
+        [pinned]: "already_valid",
+        [unpinned]: "already_valid",
+        [indexName]: "rebuilt_invalid",
+      });
+      expect(await indexOid(pinned)).toBe(pinnedOid);
+      expect(await indexOid(indexName)).not.toBe(invalidOid);
+      const rebuilt = await db.execute(
+        sql`select indisvalid from pg_index where indexrelid = to_regclass(${indexName})`,
+      );
+      expect(rebuilt.rows[0]?.indisvalid).toBe(true);
+    },
+  );
 
   test("leaves a partial index using the full lookup name alone", async () => {
     await db.execute(
@@ -174,20 +174,23 @@ describe("createAgentToolsIndexes", () => {
       "opposite predicate",
       `ON agent_tools (tool_id, agent_id) WHERE mcp_server_id IS NOT NULL`,
     ],
-  ])("leaves an unexpected %s definition alone and still builds the other index (%s)", async (taken, _, definition) => {
-    const [takenName, otherName] =
-      taken === "pinned" ? [pinned, unpinned] : [unpinned, pinned];
-    await db.execute(sql.raw(`CREATE INDEX "${takenName}" ${definition}`));
-    const before = await indexDefinition(takenName);
+  ])(
+    "leaves an unexpected %s definition alone and still builds the other index (%s)",
+    async (taken, _, definition) => {
+      const [takenName, otherName] =
+        taken === "pinned" ? [pinned, unpinned] : [unpinned, pinned];
+      await db.execute(sql.raw(`CREATE INDEX "${takenName}" ${definition}`));
+      const before = await indexDefinition(takenName);
 
-    expect(await createAgentToolsIndexes(options)).toEqual({
-      [allAssignments]: "created",
-      [takenName]: "unexpected_definition",
-      [otherName]: "created",
-    });
-    expect(await indexDefinition(takenName)).toBe(before);
-    expect(await advisoryLockCount()).toBe(0);
-  });
+      expect(await createAgentToolsIndexes(options)).toEqual({
+        [allAssignments]: "created",
+        [takenName]: "unexpected_definition",
+        [otherName]: "created",
+      });
+      expect(await indexDefinition(takenName)).toBe(before);
+      expect(await advisoryLockCount()).toBe(0);
+    },
+  );
 });
 
 describe("createMcpServerIndexes", () => {

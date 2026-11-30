@@ -1,17 +1,17 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { SidebarMenuAction } from "@/components/ui/sidebar";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useMcpDeploymentStatuses } from "@/lib/mcp/mcp-server.query";
 import {
   attentionKindCounts,
   type McpServerIssueKind,
 } from "@/lib/mcp/mcp-server-issues";
+import { useMcpDeploymentStatuses } from "@/lib/mcp/mcp-server.query";
 import { useMcpServerIssues } from "@/lib/mcp/use-mcp-server-issues";
 import { useShellReady } from "@/lib/shell-deferral";
 

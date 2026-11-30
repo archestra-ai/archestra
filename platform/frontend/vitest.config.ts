@@ -8,11 +8,12 @@ import {
   reportMemoryKillsAtExit,
 } from "../vitest.resources";
 import { vitestLogPolicy } from "../vitest.shared";
+import { serviceIcons } from "./service-icons-plugin";
 import { sharedBarrelImports } from "./vitest.shared-barrel";
 
 const isCI = process.env.CI === "true";
 const testFiles = partitionTestFiles();
-// A third of the cores locally (see frontendVitestResourceLimits). CI runs
+// Half the cores locally (see frontendVitestResourceLimits). CI runs
 // on a dedicated high-RAM runner where the uncapped default is fine, so
 // there it keeps the 8 GiB heap ceiling and Vitest's own worker count; a
 // container with a memory limit is sized for the container either way.
@@ -36,6 +37,7 @@ export default defineConfig({
   plugins: [
     sharedBarrelImports(path.resolve(__dirname, "../shared/index.ts")),
     tsconfigPaths(),
+    serviceIcons(),
   ],
   resolve: {
     alias: {
@@ -63,6 +65,18 @@ export default defineConfig({
       "@archestra/shared/chatgpt-plugin": path.resolve(
         __dirname,
         "../shared/chatgpt-plugin.ts",
+      ),
+      "@archestra/shared/route-table": path.resolve(
+        __dirname,
+        "../shared/route-table.ts",
+      ),
+      "@archestra/shared/document-seed": path.resolve(
+        __dirname,
+        "../shared/document-seed.ts",
+      ),
+      "@archestra/shared/document-boot": path.resolve(
+        __dirname,
+        "../shared/document-boot.ts",
       ),
       "@archestra/shared/consts": path.resolve(
         __dirname,
@@ -106,10 +120,36 @@ export default defineConfig({
   test: {
     ...vitestLogPolicy,
     globals: true,
-    environment: "jsdom",
+    // happy-dom, with Node's fetch kept: see vitest-environment.ts.
+    environment: path.resolve(__dirname, "./vitest-environment.ts"),
+    environmentOptions: {
+      happyDOM: {
+        url: "http://localhost:3000",
+        settings: {
+          // A link click or an assigned `window.location` goes nowhere;
+          // only the hash and the History API change the URL. A
+          // download link would otherwise leave the page on its `blob:` URL.
+          navigation: {
+            disableMainFrameNavigation: true,
+            disableChildFrameNavigation: true,
+            disableChildPageNavigation: true,
+            disableFallbackToSetURL: true,
+          },
+          // No test loads a real script or stylesheet. A frame gets its
+          // empty window, which the navigation settings above keep empty.
+          disableJavaScriptFileLoading: true,
+          disableCSSFileLoading: true,
+          enableIframePageLoading: true,
+        },
+      },
+    },
     setupFiles: ["./vitest-setup.ts"],
-    testTimeout: 10_000,
-    // JSDOM-heavy frontend tests need a larger worker heap on Node 24; inside
+    // A test that takes half a second on an idle machine has taken over ten
+    // in CI, where this suite shares the runner's cores with every other
+    // package's checks and the Rust builds. The CI limit leaves room for that
+    // slowdown; the local one still catches a test that is slow by itself.
+    testTimeout: isCI ? 30_000 : 10_000,
+    // DOM-heavy frontend tests need a larger worker heap on Node 24; inside
     // a container the heap ceiling is each fork's share of the container's
     // memory, because the kernel kills the container before V8 would give up.
     pool: "forks",
@@ -123,13 +163,16 @@ export default defineConfig({
     ...(maxWorkers === undefined || cliSetsMaxWorkers() ? {} : { maxWorkers }),
     // Caps concurrent `test.concurrent` cases within a single file (plain
     // sequential test() is unaffected). Kept as a low guardrail so a future
-    // concurrent suite can't pile jsdom work into one worker; worker count is
+    // concurrent suite can't pile DOM work into one worker; worker count is
     // capped separately by maxWorkers above.
     maxConcurrency: 2,
     // Keeps transformed modules on disk between local runs (keyed by file
     // content and config), so a rerun transforms only what changed. CI starts
     // from an empty cache, so it gains nothing there.
-    experimental: { fsModuleCache: !isCI },
+    fsModuleCache: !isCI,
+    // Mocks keep their recorded calls between tests unless a test clears
+    // them, as before Vitest 5 made clearing the default.
+    clearMocks: false,
     projects: [
       {
         extends: true,
@@ -143,9 +186,9 @@ export default defineConfig({
           unstubEnvs: true,
         },
       },
-      // Both jsdom projects reuse each worker's process and jsdom window
+      // Both DOM projects reuse each worker's process and its window
       // across files: a fresh worker per file re-imported React, Testing
-      // Library and Radix and rebuilt jsdom, most of this suite's CPU.
+      // Library and Radix and rebuilt the window, most of this suite's CPU.
       // vitest-setup.ts puts the DOM, globals, timers and storage back
       // between files.
       {
@@ -153,8 +196,8 @@ export default defineConfig({
         // modules and mocks per file, as `isolate: true` gives them.
         extends: true,
         test: {
-          name: "jsdom",
-          include: testFiles.jsdom,
+          name: "dom",
+          include: testFiles.dom,
           isolate: false,
           env: {
             ARCHESTRA_VITEST_SHARED_WINDOW: "true",
@@ -166,8 +209,8 @@ export default defineConfig({
         // Files without module mocks keep the app's modules too.
         extends: true,
         test: {
-          name: "jsdom-shared",
-          include: testFiles.jsdomShared,
+          name: "dom-shared",
+          include: testFiles.domShared,
           isolate: false,
           env: { ARCHESTRA_VITEST_SHARED_WINDOW: "true" },
         },
@@ -178,18 +221,18 @@ export default defineConfig({
 
 /**
  * Node-environment files share a worker and its modules, so they may not
- * use module mocks. jsdom files with module mocks share a worker but not
+ * use module mocks. DOM files with module mocks share a worker but not
  * its app modules: a mock holds only when the mocked graph is imported
  * again for each file.
  */
 function partitionTestFiles(): {
   node: string[];
-  jsdom: string[];
-  jsdomShared: string[];
+  dom: string[];
+  domShared: string[];
 } {
   const node: string[] = [];
-  const jsdom: string[] = [];
-  const jsdomShared: string[] = [];
+  const dom: string[] = [];
+  const domShared: string[] = [];
   const root = path.resolve(__dirname, "src");
   const moduleMock = /\bvi\.(mock|doMock|unmock|doUnmock|hoisted)\s*\(/;
 
@@ -215,13 +258,13 @@ function partitionTestFiles(): {
       }
       node.push(relative);
     } else if (moduleMock.test(source)) {
-      jsdom.push(relative);
+      dom.push(relative);
     } else {
-      jsdomShared.push(relative);
+      domShared.push(relative);
     }
   }
 
-  return { node, jsdom, jsdomShared };
+  return { node, dom, domShared };
 }
 
 function cliSetsMaxWorkers(): boolean {

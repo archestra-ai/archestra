@@ -522,7 +522,7 @@ export function useHandedOffRecords({
           toolCalls: toolCalls.data?.data ?? [],
           truncated: Boolean(
             requests.data?.pagination.hasNext ||
-              toolCalls.data?.pagination.hasNext,
+            toolCalls.data?.pagination.hasNext,
           ),
         };
       },

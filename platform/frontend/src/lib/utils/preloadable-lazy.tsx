@@ -36,7 +36,7 @@ export function preloadableLazy<Props>(
       // A thenable that resolves synchronously: React marks the lazy
       // component resolved before the render continues.
       const thenable = {
-        // biome-ignore lint/suspicious/noThenProperty: a synchronous thenable is the point — React.lazy resolves it in the same render
+        // oxlint-disable-next-line unicorn/no-thenable -- a synchronous thenable is the point — React.lazy resolves it in the same render
         then: (resolve: (value: typeof module) => void) => resolve(module),
       };
       return thenable as unknown as Promise<typeof module>;

@@ -7,7 +7,6 @@ import {
 } from "@archestra/shared";
 import type { RowSelectionState } from "@tanstack/react-table";
 import { FolderKanban, Plus, Trash2 } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
@@ -61,6 +60,7 @@ import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
 import { useHasAnyApiKey } from "@/lib/llm-provider-api-keys.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   canDeleteProject,
   canManageProject,

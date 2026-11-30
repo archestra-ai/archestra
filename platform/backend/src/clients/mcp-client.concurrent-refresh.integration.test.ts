@@ -499,9 +499,8 @@ describe("parallel tool calls on one OAuth remote MCP server", () => {
       url: upstream.url,
       expiresAt: Date.now() + 8 * 3_600_000,
     });
-    const { StreamableHTTPClientTransport } = await import(
-      "@modelcontextprotocol/sdk/client/streamableHttp.js"
-    );
+    const { StreamableHTTPClientTransport } =
+      await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
     const closeTransport = vi.spyOn(
       StreamableHTTPClientTransport.prototype,
       "close",

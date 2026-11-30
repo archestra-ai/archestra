@@ -52,7 +52,7 @@ function holdInMock(): WeakRef<object> {
 function holdInFixture(): WeakRef<object> {
   const payload = { file: "previous" };
   test.extend<{ payload: object }>({
-    // biome-ignore lint/correctness/noEmptyPattern: Vitest requires a destructured first parameter.
+    // oxlint-disable-next-line no-empty-pattern -- Vitest requires a destructured first parameter.
     payload: async ({}, use) => use(payload),
   });
   return new WeakRef(payload);

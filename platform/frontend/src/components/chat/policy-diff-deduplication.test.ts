@@ -59,16 +59,22 @@ describe("policy diff duplication", () => {
     { structuredContent: change },
     { content: [{ type: "text", text: JSON.stringify(change) }] },
     JSON.stringify(change),
-  ])("reuses previews across the SDK's cloned streaming snapshots (%j)", (output) => {
-    const collector = new PolicyDiffReferenceCollector();
-    const messages = [preview(output), answer];
-    const first = collector.collect(messages, shortName).get("answer")?.get(0);
-    const next = collector
-      .collect(structuredClone(messages), shortName)
-      .get("answer")
-      ?.get(0);
-    expect(next).toBe(first);
-  });
+  ])(
+    "reuses previews across the SDK's cloned streaming snapshots (%j)",
+    (output) => {
+      const collector = new PolicyDiffReferenceCollector();
+      const messages = [preview(output), answer];
+      const first = collector
+        .collect(messages, shortName)
+        .get("answer")
+        ?.get(0);
+      const next = collector
+        .collect(structuredClone(messages), shortName)
+        .get("answer")
+        ?.get(0);
+      expect(next).toBe(first);
+    },
+  );
 
   it("reuses completed previews while text streams, but invalidates changed output", () => {
     const collector = new PolicyDiffReferenceCollector();
@@ -139,11 +145,14 @@ describe("policy diff duplication", () => {
     { structuredContent: change },
     { content: [{ type: "text", text: JSON.stringify(change) }] },
     JSON.stringify(change),
-  ])("removes only the repeated fence, retaining the explanation (%j)", (output) => {
-    expect(omitRepeatedPolicyDiffs(repeated, references(output))).toBe(
-      "Explanation.\n\n\nPlease review.",
-    );
-  });
+  ])(
+    "removes only the repeated fence, retaining the explanation (%j)",
+    (output) => {
+      expect(omitRepeatedPolicyDiffs(repeated, references(output))).toBe(
+        "Explanation.\n\n\nPlease review.",
+      );
+    },
+  );
 
   it("recognizes full hunks and tilde fences with a longer closing fence", () => {
     const text = `~~~patch\n--- a/${change.path}\n+++ b/${change.path}\n${change.diff}~~~~`;

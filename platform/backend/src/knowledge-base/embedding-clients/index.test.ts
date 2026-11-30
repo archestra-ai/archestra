@@ -333,16 +333,19 @@ describe("callEmbedding provider gating", () => {
     "minimax",
     "github-copilot",
     "microsoft-365-copilot",
-  ] as const)("rejects %s with UnsupportedEmbeddingProviderError", async (provider) => {
-    await expect(
-      callEmbedding({
-        inputs: ["hi"],
-        model: "some-model",
-        apiKey: "k",
-        provider,
-      }),
-    ).rejects.toBeInstanceOf(UnsupportedEmbeddingProviderError);
-  });
+  ] as const)(
+    "rejects %s with UnsupportedEmbeddingProviderError",
+    async (provider) => {
+      await expect(
+        callEmbedding({
+          inputs: ["hi"],
+          model: "some-model",
+          apiKey: "k",
+          provider,
+        }),
+      ).rejects.toBeInstanceOf(UnsupportedEmbeddingProviderError);
+    },
+  );
 });
 
 describe("isRetryableEmbeddingError", () => {

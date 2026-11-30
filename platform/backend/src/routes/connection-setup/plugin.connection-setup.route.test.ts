@@ -35,9 +35,8 @@ describe("POST /api/connection-setups with plugins", () => {
       ).organizationId = organizationId;
       (request as typeof request & { user: User }).user = user;
     });
-    const { default: connectionSetupRoutes } = await import(
-      "./connection-setup.routes"
-    );
+    const { default: connectionSetupRoutes } =
+      await import("./connection-setup.routes");
     await app.register(connectionSetupRoutes);
   });
 

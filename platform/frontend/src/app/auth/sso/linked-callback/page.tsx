@@ -1,6 +1,5 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AppLogo } from "@/components/app-logo";
@@ -17,6 +16,7 @@ import {
   completeLinkedIdentityProviderIntent,
   LinkedIdentityProviderOtherSessionError,
 } from "@/lib/auth/linked-idp";
+import { useSearchParams } from "@/lib/navigation";
 import { getValidatedRedirectPath } from "@/lib/utils/redirect-validation";
 
 export default function LinkedIdentityProviderCallbackPage() {

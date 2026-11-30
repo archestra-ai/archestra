@@ -285,10 +285,10 @@ function VirtualKeysTable() {
   );
   const hasActiveFilters = Boolean(
     searchFromUrl ||
-      keyTypeFilter ||
-      providerApiKeyIdFilter ||
-      labelsFilter ||
-      hasActiveScopeFilters,
+    keyTypeFilter ||
+    providerApiKeyIdFilter ||
+    labelsFilter ||
+    hasActiveScopeFilters,
   );
 
   const clearFilters = useCallback(() => {

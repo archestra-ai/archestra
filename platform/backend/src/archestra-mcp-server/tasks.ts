@@ -2416,9 +2416,8 @@ const registry = defineArchestraTools([
           );
         }
         const agent = await AgentModel.findById(session.agentId);
-        const { chatOpsManager } = await import(
-          "@/agents/chatops/chatops-manager"
-        );
+        const { chatOpsManager } =
+          await import("@/agents/chatops/chatops-manager");
         const sent = await chatOpsManager.notifyBindingThread({
           taskId: task.row.id,
           bindingId: target.bindingId,
@@ -2530,9 +2529,8 @@ const registry = defineArchestraTools([
         if ("error" in file) return errorResult(file.error);
         const { filename, data } = file;
 
-        const { chatOpsManager } = await import(
-          "@/agents/chatops/chatops-manager"
-        );
+        const { chatOpsManager } =
+          await import("@/agents/chatops/chatops-manager");
         await chatOpsManager.uploadFileToBindingThread({
           bindingId: target.bindingId,
           threadId: target.threadId,

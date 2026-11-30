@@ -146,9 +146,10 @@ function isSecretValueMissing(error: unknown): boolean {
   );
 }
 
-export class JevSessionSource
-  implements PreRunSignalSource<typeof JEV_SESSION_SOURCE_ID, JevSessionReading>
-{
+export class JevSessionSource implements PreRunSignalSource<
+  typeof JEV_SESSION_SOURCE_ID,
+  JevSessionReading
+> {
   readonly id = JEV_SESSION_SOURCE_ID;
   readonly spec: JevSessionSpec;
 

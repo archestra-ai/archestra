@@ -262,7 +262,7 @@ export function PromptInputSpeechButton({
             >
               {levels.slice(-18).map((level, index) => (
                 <span
-                  // biome-ignore lint/suspicious/noArrayIndexKey: stable waveform time slots
+                  // oxlint-disable-next-line react/no-array-index-key -- stable waveform time slots
                   key={`sample-${index}`}
                   className="w-0.5 shrink-0 rounded-[1px] bg-foreground/55 motion-safe:transition-[height] motion-safe:duration-75 motion-reduce:!h-0.5"
                   style={{

@@ -113,7 +113,7 @@ export async function createAppServer(
         method: "tools/list",
         durationMs: Math.max(0, Date.now() - startedAt),
         toolCall: null,
-        // biome-ignore lint/suspicious/noExplicitAny: toolResult shape varies by method
+        // oxlint-disable-next-line typescript/no-explicit-any -- toolResult shape varies by method
         toolResult: { tools } as any,
         userId: tokenAuth.userId ?? null,
         authMethod: deriveAuthMethod(tokenAuth) ?? null,

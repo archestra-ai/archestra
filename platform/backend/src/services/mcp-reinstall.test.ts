@@ -2023,18 +2023,19 @@ describe("cascade scenarios — backend predicate sweep", () => {
 });
 
 describe("cascade scenarios — backend full-outcome sweep", () => {
-  test.each(
-    CASCADE_SCENARIOS,
-  )("$id full cascade decision ($expected): $userAction", (scenario) => {
-    const prev = CATALOG_SHAPES[
-      scenario.shape
-    ] as unknown as InternalMcpCatalog;
-    const next = scenario.edit(
-      CATALOG_SHAPES[scenario.shape],
-    ) as unknown as InternalMcpCatalog;
-    const outcome = simulateCascadeOutcome(prev, next);
-    const backendExpected =
-      scenario.knownBackendOverride?.actual ?? scenario.expected;
-    expect(outcome).toBe(backendExpected);
-  });
+  test.each(CASCADE_SCENARIOS)(
+    "$id full cascade decision ($expected): $userAction",
+    (scenario) => {
+      const prev = CATALOG_SHAPES[
+        scenario.shape
+      ] as unknown as InternalMcpCatalog;
+      const next = scenario.edit(
+        CATALOG_SHAPES[scenario.shape],
+      ) as unknown as InternalMcpCatalog;
+      const outcome = simulateCascadeOutcome(prev, next);
+      const backendExpected =
+        scenario.knownBackendOverride?.actual ?? scenario.expected;
+      expect(outcome).toBe(backendExpected);
+    },
+  );
 });

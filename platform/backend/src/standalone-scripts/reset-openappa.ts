@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noConsole: standalone dev CLI — console for TTY UX
+// oxlint-disable no-console -- standalone dev CLI — console for TTY UX
 /**
  * Put OpenAPPA back to its first-run state so onboarding can be run again.
  *

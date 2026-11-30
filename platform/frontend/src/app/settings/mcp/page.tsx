@@ -108,7 +108,7 @@ export default function McpSettingsPage() {
     personalToolModeChanged ||
     catalogChanged /* SPDX-SnippetBegin */ ||
     /* SPDX-SnippetCopyrightText: 2026 Archestra Inc. */
-    /* SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */ hibernationChanged /* SPDX-SnippetEnd */;
+    /* SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */ hibernationChanged; /* SPDX-SnippetEnd */
 
   const handleSave = async () => {
     if (!hasChanges) return;

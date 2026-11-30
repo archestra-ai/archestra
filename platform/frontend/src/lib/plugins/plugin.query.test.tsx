@@ -101,9 +101,7 @@ describe("Plugin bulk mutations", () => {
     await restoring;
 
     expect(sdk.restorePlugin).toHaveBeenCalledTimes(2);
-    // biome-ignore lint/style/noNonNullAssertion: assigned inside act above
     expect(outcome!.succeeded).toEqual([{ id: "p1", name: "Tools" }]);
-    // biome-ignore lint/style/noNonNullAssertion: assigned inside act above
     expect(outcome!.failed).toHaveLength(1);
   });
 

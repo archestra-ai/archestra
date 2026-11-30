@@ -23,13 +23,13 @@ import {
 } from "@/components/ui/tooltip";
 import { copyToClipboard } from "@/lib/clipboard";
 import { cn } from "@/lib/utils/tailwind";
-import styles from "./exec-terminal.module.css";
-import { isUsableTerminalDimensions } from "./exec-terminal.utils";
 import {
   type ExecSessionProgress,
   ExecTerminalProgress,
   ExecTerminalStatus,
 } from "./exec-terminal-progress";
+import styles from "./exec-terminal.module.css";
+import { isUsableTerminalDimensions } from "./exec-terminal.utils";
 
 type ConnectionStatus =
   | "idle"
@@ -567,7 +567,7 @@ export function ExecTerminal({
   );
   const terminalArea = (
     <>
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: xterm owns the interactive textarea; this wrapper gates its events. */}
+      {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- xterm owns the interactive textarea; this wrapper gates its events. */}
       <div
         ref={terminalRef}
         className={`h-full ${focusTerminal ? "" : styles.browserMode}`}
@@ -797,7 +797,7 @@ function withoutTmuxExitNotice(data: string): string {
   return visibleOutput.replace(/\r?\n$/, "");
 }
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: ESC begins every SGR mouse report.
+// oxlint-disable-next-line no-control-regex -- ESC begins every SGR mouse report.
 const SGR_MOUSE_REPORT_PATTERN = /\x1b\[<(\d+);\d+;\d+[Mm]/g;
 const TMUX_EXIT_NOTICE = "[exited]";
 const ALTERNATE_SCREEN_EXIT_SEQUENCE = "\u001b[?1049l";

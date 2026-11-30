@@ -25,7 +25,7 @@ class ImageInputHashTests(unittest.TestCase):
             "platform/Dockerfile",
             "platform/e2e-tests/example.ts",
             "platform/tools/docs-screenshots/src/example.ts",
-            "platform/tools/biome-plugins/example.grit",
+            "platform/tools/oxlint-plugins/example.mjs",
             "platform/docker_images/mcp_server/Dockerfile",
         ):
             self.write(name, "initial\n")
@@ -53,7 +53,7 @@ class ImageInputHashTests(unittest.TestCase):
     def test_other_nested_tools_and_runtime_sources_invalidate_platform_image(self):
         previous = self.image_hash("platform")
         for name in (
-            "platform/tools/biome-plugins/example.grit",
+            "platform/tools/oxlint-plugins/example.mjs",
             "platform/Dockerfile",
             ".github/actions/build-docker-image/action.yml",
         ):

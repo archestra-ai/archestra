@@ -100,7 +100,7 @@ export function FederatedCredentialsSection({
 }) {
   const { data, isPending, isLoadingError, refetch } =
     useFederatedCredentials(owner);
-  const credentials = data ?? [];
+  const credentials = useMemo(() => data ?? [], [data]);
   const deleteMutation = useDeleteFederatedCredential(owner);
   const bulkDelete = useBulkDeleteFederatedCredentials(owner);
   const [editing, setEditing] = useState<FederatedCredential | null>(null);

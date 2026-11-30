@@ -656,7 +656,7 @@ function showablePreview(preview: string): boolean {
 /** The longest option preview Claude Code shows instead of withholding it. */
 const PREVIEW_MAX_LENGTH = 2000;
 /** Control characters other than tab and newline. */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: the characters are what this matches
+// oxlint-disable-next-line no-control-regex -- the characters are what this matches
 const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
 
 /** The question text Claude Code shows, and repeats before the answer. */

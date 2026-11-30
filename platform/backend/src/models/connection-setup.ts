@@ -16,8 +16,10 @@ const TOKEN_RANDOM_BYTES = 24;
 /** Display prefix length: prefix (14) + 8 random chars for UI distinguishability. */
 const TOKEN_START_LENGTH = 22;
 
-interface CreateConnectionSetupParams
-  extends Omit<InsertConnectionSetup, "tokenHash" | "tokenStart"> {
+interface CreateConnectionSetupParams extends Omit<
+  InsertConnectionSetup,
+  "tokenHash" | "tokenStart"
+> {
   skillIds?: string[];
   pluginIds?: string[];
 }

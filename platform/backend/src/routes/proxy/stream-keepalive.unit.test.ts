@@ -98,29 +98,28 @@ describe("SSE keep-alive lifecycle", () => {
     keepAlive.stop();
   });
 
-  test.each([
-    "close",
-    "finish",
-    "stop",
-  ])("releases the timer and listeners on %s", (event) => {
-    const { raw, keepAlive } = setup();
-    if (event === "stop") keepAlive.stop();
-    else raw.emit(event);
-    vi.advanceTimersByTime(300);
-    expect(raw.write).not.toHaveBeenCalled();
-    expect(vi.getTimerCount()).toBe(0);
-    expect(raw.listenerCount("close")).toBe(0);
-    expect(raw.listenerCount("finish")).toBe(0);
-  });
+  test.each(["close", "finish", "stop"])(
+    "releases the timer and listeners on %s",
+    (event) => {
+      const { raw, keepAlive } = setup();
+      if (event === "stop") keepAlive.stop();
+      else raw.emit(event);
+      vi.advanceTimersByTime(300);
+      expect(raw.write).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(raw.listenerCount("close")).toBe(0);
+      expect(raw.listenerCount("finish")).toBe(0);
+    },
+  );
 
-  test.each([
-    "destroyed",
-    "writableEnded",
-  ] as const)("stops on a %s socket even without a close event", (state) => {
-    const { raw } = setup();
-    raw[state] = true;
-    vi.advanceTimersByTime(300);
-    expect(raw.write).not.toHaveBeenCalled();
-    expect(vi.getTimerCount()).toBe(0);
-  });
+  test.each(["destroyed", "writableEnded"] as const)(
+    "stops on a %s socket even without a close event",
+    (state) => {
+      const { raw } = setup();
+      raw[state] = true;
+      vi.advanceTimersByTime(300);
+      expect(raw.write).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
 });

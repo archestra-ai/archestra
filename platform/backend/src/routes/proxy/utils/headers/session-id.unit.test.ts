@@ -29,18 +29,18 @@ describe("extractSessionInfo", () => {
     });
   });
 
-  test.each([
-    undefined,
-    "opencode",
-  ])("does not apply Pi session provenance to %s", (externalAgentId) => {
-    expect(
-      extractSessionInfo({
-        headers: { "x-pi-session-id": "retained-session" },
-        body: undefined,
-        externalAgentId,
-      }),
-    ).toEqual({ sessionId: null, sessionSource: null });
-  });
+  test.each([undefined, "opencode"])(
+    "does not apply Pi session provenance to %s",
+    (externalAgentId) => {
+      expect(
+        extractSessionInfo({
+          headers: { "x-pi-session-id": "retained-session" },
+          body: undefined,
+          externalAgentId,
+        }),
+      ).toEqual({ sessionId: null, sessionSource: null });
+    },
+  );
 
   test("explicit session identity still takes priority over Pi's native header", () => {
     expect(
@@ -68,19 +68,18 @@ describe("extractSessionInfo", () => {
     });
   });
 
-  test.each([
-    undefined,
-    CODEX_CLIENT_ID,
-    "cursor",
-  ])("does not read prompt_cache_key as a session for %s", (externalAgentId) => {
-    expect(
-      extractSessionInfo({
-        headers: {},
-        body: { prompt_cache_key: "efeab99e17779df23bb5d2437f3c8f8f" },
-        externalAgentId,
-      }),
-    ).toEqual({ sessionId: null, sessionSource: null });
-  });
+  test.each([undefined, CODEX_CLIENT_ID, "cursor"])(
+    "does not read prompt_cache_key as a session for %s",
+    (externalAgentId) => {
+      expect(
+        extractSessionInfo({
+          headers: {},
+          body: { prompt_cache_key: "efeab99e17779df23bb5d2437f3c8f8f" },
+          externalAgentId,
+        }),
+      ).toEqual({ sessionId: null, sessionSource: null });
+    },
+  );
 
   test("a Copilot CLI Chat Completions request names no session", () => {
     expect(
@@ -429,15 +428,18 @@ describe("extractSessionInfo", () => {
     [{ "x-session-id": "ses_a", "x-session-affinity": "ses_a" }, "ses_a"],
     // OpenCode's Responses requests carry only `session-id`.
     [{ "session-id": "ses_b", originator: "opencode" }, "ses_b"],
-  ])("OpenCode attribution groups its requests by OpenCode's session id", (headers, expected) => {
-    expect(
-      extractSessionInfo({
-        headers,
-        body: undefined,
-        externalAgentId: OPENCODE_CLIENT_ID,
-      }),
-    ).toEqual({ sessionId: expected, sessionSource: "opencode_session" });
-  });
+  ])(
+    "OpenCode attribution groups its requests by OpenCode's session id",
+    (headers, expected) => {
+      expect(
+        extractSessionInfo({
+          headers,
+          body: undefined,
+          externalAgentId: OPENCODE_CLIENT_ID,
+        }),
+      ).toEqual({ sessionId: expected, sessionSource: "opencode_session" });
+    },
+  );
 
   test("Kilo Code attribution groups its requests by the same session headers", () => {
     // The headers Kilo 7.8.8 sends on an Anthropic request.

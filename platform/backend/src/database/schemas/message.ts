@@ -19,7 +19,7 @@ const messagesTable = pgTable(
       .notNull()
       .references(() => conversationsTable.id, { onDelete: "cascade" }),
     role: text("role").notNull(),
-    // biome-ignore lint/suspicious/noExplicitAny: Stores complete UIMessage structure from AI SDK which is dynamic
+    // oxlint-disable-next-line typescript/no-explicit-any -- Stores complete UIMessage structure from AI SDK which is dynamic
     content: jsonb("content").$type<any>().notNull(),
     // Owner's thumbs verdict on an assistant message; NULL = no feedback.
     feedback: text("feedback").$type<MessageFeedback>(),

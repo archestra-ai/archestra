@@ -16,9 +16,12 @@ describe("getModelProvidersNavigationUrl", () => {
     { "/llm/model-providers": true, "/llm/models": false },
     { "/llm/model-providers": true, "/llm/models": true },
     undefined,
-  ])("opens Subscriptions & API Keys when it is available or permissions are loading", (permissions) => {
-    expect(getModelProvidersNavigationUrl(permissions)).toBe(
-      "/llm/model-providers",
-    );
-  });
+  ])(
+    "opens Subscriptions & API Keys when it is available or permissions are loading",
+    (permissions) => {
+      expect(getModelProvidersNavigationUrl(permissions)).toBe(
+        "/llm/model-providers",
+      );
+    },
+  );
 });

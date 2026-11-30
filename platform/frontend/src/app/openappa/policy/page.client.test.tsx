@@ -1,10 +1,10 @@
 import { render, screen } from "@testing-library/react";
-import { useRouter } from "next/navigation";
 import { beforeEach, expect, test, vi } from "vitest";
+import { useRouter } from "@/lib/navigation";
 import { useServerRulesAccess } from "@/lib/openappa-github-sync.query";
 import { PolicyPage } from "./page.client";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/openappa-github-sync.query", () => ({
   useServerRulesAccess: vi.fn(),
 }));

@@ -1,12 +1,7 @@
+import { useParams } from "@/lib/navigation";
 import CatalogAppRunPage from "./page.client";
 
-export const dynamic = "force-dynamic";
-
-export default async function CatalogAppRunPageServer({
-  params,
-}: {
-  params: Promise<{ catalogId: string }>;
-}) {
-  const { catalogId } = await params;
+export default function CatalogAppRunPageServer() {
+  const { catalogId } = useParams<{ catalogId: string }>();
   return <CatalogAppRunPage catalogId={catalogId} />;
 }

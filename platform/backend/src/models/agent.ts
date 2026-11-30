@@ -7850,8 +7850,9 @@ function optionSearchCondition(filters: AgentOptionFilters): SQL {
       )`,
     ) as SQL;
   }
-  const teamGrant =
-    ResourcePermissionPolicyModel.teamReadGrantCondition(sql`search_entry`);
+  const teamGrant = ResourcePermissionPolicyModel.teamReadGrantCondition(
+    sql`search_entry`,
+  );
   return sql`${table.id} IN (
     SELECT search_agent.id FROM agents search_agent
     LEFT JOIN "user" search_owner ON search_owner.id = search_agent.author_id AND search_agent.created_by_service_account_id IS NULL

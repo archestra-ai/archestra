@@ -16,11 +16,11 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ConnectionClientMultiSelect } from "@/app/connection/client-multi-select";
 import { CONNECT_CLIENTS, type ConnectClient } from "@/app/connection/clients";
+import { ConnectionPlatformMultiSelect } from "@/app/connection/platform-select";
 import {
   CONNECT_PLATFORM_OPTIONS,
   type ConnectPlatformOption,
 } from "@/app/connection/platform.utils";
-import { ConnectionPlatformMultiSelect } from "@/app/connection/platform-select";
 import { RepositoryBar } from "@/components/git/git-setup-chrome";
 import {
   gitAuthFields,
@@ -253,7 +253,6 @@ export function ImportMarketplaceDialog({
     }
   };
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only fire on open
   useEffect(() => {
     if (!open || !initialRepoUrl) return;
     // The marketplace list holds public github.com repositories: skip straight
@@ -269,6 +268,7 @@ export function ImportMarketplaceDialog({
       repoUrl: initial.ok ? initial.repoUrl : initialRepoUrl,
       ...gitAuthFields({ provider: "github", access: { kind: "public" } }),
     });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only fire on open
   }, [open]);
 
   const handleImport = async () => {

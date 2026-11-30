@@ -8,8 +8,7 @@ import { z } from "zod";
 
 export const FunctionDefinitionParametersSchema = z
   .record(z.string(), z.unknown())
-  .optional()
-  .describe(`
+  .optional().describe(`
     The parameters the functions accepts, described as a JSON Schema object.
     Omitting parameters defines a function with an empty parameter list.
   `);

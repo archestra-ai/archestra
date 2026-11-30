@@ -399,9 +399,8 @@ async function copilotUsage(params: { organizationId: string; key: string }) {
   const definition = await RuntimeCredentialDefinitionModel.find(params);
   if (definition?.kind !== "github_app") return [];
   // Loaded lazily: the Copilot setup itself saves credentials through here.
-  const { copilotKeysUsingCredential } = await import(
-    "@/services/github-copilot-app-setup"
-  );
+  const { copilotKeysUsingCredential } =
+    await import("@/services/github-copilot-app-setup");
   return (
     await copilotKeysUsingCredential({
       organizationId: params.organizationId,

@@ -198,13 +198,16 @@ describe("parseSkillManifest", () => {
     ["a boolean", "name: true"],
     ["a date", "name: 2026-01-01"],
     ["a list", "name: [a, b]"],
-  ])("a name that YAML reads as %s is told to be text, not called missing", (_label, nameLine) => {
-    const message = messageFor([nameLine, "description: A skill."]);
+  ])(
+    "a name that YAML reads as %s is told to be text, not called missing",
+    (_label, nameLine) => {
+      const message = messageFor([nameLine, "description: A skill."]);
 
-    expect(message).toContain("`name` must be text");
-    expect(message).toContain("quotes");
-    expect(message).not.toContain("missing");
-  });
+      expect(message).toContain("`name` must be text");
+      expect(message).toContain("quotes");
+      expect(message).not.toContain("missing");
+    },
+  );
 
   test("a bare `name:` is called empty, and an absent one missing", () => {
     expect(messageFor(["name:", "description: A skill."])).toContain(

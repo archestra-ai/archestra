@@ -2,7 +2,6 @@
 
 import type { ColumnDef } from "@tanstack/react-table";
 import { MessagesSquare } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLogsHeaderAction } from "@/app/_parts/logs-section-layout";
 import { AgentSelector } from "@/components/agent-selector";
@@ -24,8 +23,9 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useCursorPagination } from "@/lib/hooks/use-cursor-pagination";
 import { useDateTimeRangePicker } from "@/lib/hooks/use-date-time-range-picker";
 import { llmSessionHref } from "@/lib/interactions/llm-log-links";
-import { useMcpToolCalls } from "@/lib/mcp/mcp-tool-call.query";
 import { useMcpServerDisplayByName } from "@/lib/mcp-logs/use-mcp-server-display";
+import { useMcpToolCalls } from "@/lib/mcp/mcp-tool-call.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { ErrorBoundary } from "../../_parts/error-boundary";
 import { CallCell, StatusCell } from "./_parts/call-cell";
 import { CredentialCell } from "./_parts/credential-cell";

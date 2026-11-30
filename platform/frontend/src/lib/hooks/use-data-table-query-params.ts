@@ -1,12 +1,12 @@
 "use client";
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback } from "react";
 import { DEFAULT_TABLE_LIMIT } from "@/consts";
 import type {
   QueryParamsAdapter,
   QueryParamUpdates,
 } from "@/lib/hooks/use-query-params-adapter";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 
 /**
  * Use URL-backed table state for server-paginated or shareable table views.

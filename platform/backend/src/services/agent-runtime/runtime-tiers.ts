@@ -450,10 +450,10 @@ export function retargetScaleupDisabledPrompt(
     } =>
       Boolean(
         item &&
-          typeof item === "object" &&
-          "name" in item &&
-          typeof item.name === "string" &&
-          sameAgentRuntimeTierName(item.name, targetTier),
+        typeof item === "object" &&
+        "name" in item &&
+        typeof item.name === "string" &&
+        sameAgentRuntimeTierName(item.name, targetTier),
       ),
   );
   if (!entry) return prompt;

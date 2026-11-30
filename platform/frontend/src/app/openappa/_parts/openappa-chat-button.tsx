@@ -6,7 +6,7 @@ import {
   BUILT_IN_AGENT_NAMES,
   type Permissions,
 } from "@archestra/shared";
-import Link from "next/link";
+import Link from "@/components/link";
 import type { ButtonProps } from "@/components/ui/button";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { useChatAgentBootstrap } from "@/lib/agent.query";

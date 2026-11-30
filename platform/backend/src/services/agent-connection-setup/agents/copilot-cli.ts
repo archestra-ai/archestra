@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noTemplateCurlyInString: generated shell parameter expansion
+// oxlint-disable no-template-curly-in-string -- generated shell parameter expansion
 
 import {
   COPILOT_CLI_CLIENT_ID,

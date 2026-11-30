@@ -8,7 +8,7 @@ import {
   handleApiError,
   reportApiError,
   throwOnApiError,
-} from "./utils";
+} from "./utils/api";
 
 const {
   assignToolToAgent,

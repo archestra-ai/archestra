@@ -37,7 +37,7 @@ import {
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
-import { parseManifestFields } from "@/lib/skills/manifest-compose";
+import { parseManifestFields } from "@/lib/skills/manifest-read";
 import { formatBytes } from "@/lib/utils/format-bytes";
 import { cn } from "@/lib/utils/tailwind";
 import { contentFilePathProblem } from "./content-file-path";

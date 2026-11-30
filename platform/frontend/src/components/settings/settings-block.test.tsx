@@ -287,9 +287,7 @@ describe("SettingsSaveBar", () => {
     ).toBeInTheDocument();
     expect(push).not.toHaveBeenCalled();
 
-    await userEvent.click(
-      screen.getByRole("button", { name: "Discard changes" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Discard" }));
     expect(push).toHaveBeenCalledWith("/settings/auth");
   });
 

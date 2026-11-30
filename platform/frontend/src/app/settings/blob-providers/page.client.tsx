@@ -42,7 +42,6 @@ export default function BlobProvidersPageClient() {
     setDialogOpen(true);
   }, []);
 
-  // The same action in the page header and in the empty table.
   const addButton = useMemo(
     () => (
       <PermissionButton
@@ -143,7 +142,6 @@ export default function BlobProvidersPageClient() {
         onBulkDelete={bulkDelete}
         testingIds={testingIds}
         testResults={testResults}
-        emptyAction={addButton}
       />
       <BlobProviderDialog
         open={dialogOpen}

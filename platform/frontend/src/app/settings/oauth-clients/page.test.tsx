@@ -219,7 +219,7 @@ describe("OauthClientsPage", () => {
     ).toHaveTextContent("MCP Gateway");
   });
 
-  it("offers a single canonical permissions control", async () => {
+  it("offers single canonical header actions without repeating Create in the empty table", async () => {
     let headerAction: React.ReactNode = null;
     const { useSetSettingsAction } = await import("@/app/settings/layout");
     vi.mocked(useSetSettingsAction).mockReturnValue((node) => {
@@ -236,6 +236,9 @@ describe("OauthClientsPage", () => {
       </QueryClientProvider>,
     );
     const user = userEvent.setup();
+    expect(
+      screen.getAllByRole("button", { name: "Create OAuth client" }),
+    ).toHaveLength(1);
     expect(
       screen.queryByRole("button", { name: "LLM client permissions" }),
     ).not.toBeInTheDocument();

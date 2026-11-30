@@ -210,7 +210,6 @@ export function TeamsList() {
     }
   };
 
-  // The same action in the page header and in the empty table.
   const createTeamButton = useMemo(
     () => (
       <PermissionButton
@@ -454,7 +453,6 @@ export function TeamsList() {
           emptyMessage="No teams yet"
           filteredEmptyMessage="No teams match your filters"
           emptyDescription="Teams group people so you can give them access to resources together."
-          emptyAction={createTeamButton}
           hideSelectedCount
           fixedWidthColumnIds={["parent", "members", "createdAt", "actions"]}
           flexibleColumnIds={["name"]}

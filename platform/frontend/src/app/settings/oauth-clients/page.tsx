@@ -163,7 +163,6 @@ function OauthClientsList() {
     filterSignature: searchParams.toString(),
   });
 
-  // The same action in the page header and in the empty table.
   const createButton = useMemo(
     () => (
       <PermissionButton
@@ -413,7 +412,6 @@ function OauthClientsList() {
           emptyIcon={KeyRound}
           emptyMessage="No OAuth clients yet"
           emptyDescription="Register one for an application that authenticates with OAuth."
-          emptyAction={createButton}
           hasActiveFilters={filtered}
           filteredEmptyMessage="No OAuth clients match your filters"
           onClearFilters={clearFilters}

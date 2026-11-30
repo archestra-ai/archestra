@@ -70,7 +70,6 @@ export function RolesList({ headerAction }: { headerAction?: ReactNode }) {
   const { data: roles, isPending } = useRoles();
   const hasCustomRoles = (roles ?? []).some((role) => !role.predefined);
 
-  // The same action in the page header and in the empty state.
   const createButton = useMemo(
     () => (
       <PermissionButton
@@ -103,12 +102,7 @@ export function RolesList({ headerAction }: { headerAction?: ReactNode }) {
           icon={Layers}
           title="No custom roles yet"
           description="Create one for a set of permissions the built-in roles do not cover."
-          action={
-            <div className="flex flex-col items-center gap-2 sm:flex-row">
-              {createButton}
-              {headerAction}
-            </div>
-          }
+          action={headerAction}
         />
       ) : (
         <RolesTable headerAction={headerAction} />

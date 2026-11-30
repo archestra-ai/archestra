@@ -141,7 +141,6 @@ export function RuntimeCredentialsSection({
       page: "1",
     });
 
-  // The same action in the page header and in the empty table.
   const addButton = useMemo(
     () =>
       personalMode || canCreateShared === false ? (
@@ -380,7 +379,6 @@ export function RuntimeCredentialsSection({
               ? "Add a credential that only you can use."
               : "Add a credential to make it available to agents, MCP servers, skills, and knowledge."
           }
-          emptyAction={addButton}
           hasActiveFilters={hasActiveFilters}
           filteredEmptyMessage="No credentials match your filters"
           onClearFilters={clearFilters}

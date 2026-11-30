@@ -21,7 +21,7 @@ import {
   UserRound,
   Zap,
 } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { AgentNameCell } from "@/components/agent-name-cell";
 import { openRowOnPlainClick } from "@/components/agent-pages/row-click-shield";
 import {
@@ -71,12 +71,9 @@ export function BlobProvidersTable({
   onBulkDelete,
   testingIds,
   testResults,
-  emptyAction,
 }: {
   providers: BlobProvider[];
   isLoading: boolean;
-  /** The page's "Add blob provider" action, repeated in the empty table. */
-  emptyAction?: ReactNode;
   onEdit: (provider: BlobProvider) => void;
   onDelete: (provider: BlobProvider) => void;
   onTest: (providers: readonly BlobProvider[]) => Promise<unknown>;
@@ -326,7 +323,6 @@ export function BlobProvidersTable({
           emptyIcon={HardDrive}
           emptyMessage="No blob providers yet"
           emptyDescription="Connect the bucket or container that features such as scheduled cost exports write files to."
-          emptyAction={emptyAction}
           hasActiveFilters={hasActiveFilters}
           filteredEmptyMessage="No blob providers match your filters"
           onClearFilters={clearFilters}

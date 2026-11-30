@@ -39,7 +39,6 @@ export async function createTeam(params: {
   name: string;
   description: string;
 }): Promise<void> {
-  // The page header's button; an empty Teams table repeats the action.
   const createTeamButton = params.page
     .getByRole("button", { name: "Create team" })
     .first();

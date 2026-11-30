@@ -3,17 +3,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { type Member, useRemoveMember } from "@/lib/member.query";
+import { useOrganization } from "@/lib/organization.query";
 import { RemoveUserDialog } from "./remove-user-dialog";
 
 vi.mock("sonner");
-vi.mock("@/lib/auth/auth.query", () => ({
-  useSession: () => ({ data: { user: { id: "admin-1", name: "Admin" } } }),
-}));
-vi.mock("@/lib/organization.query", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/organization.query")>()),
-  useOrganization: () => ({ data: undefined }),
-}));
+vi.mock("@/lib/auth/auth.query");
+vi.mock("@/lib/organization.query");
 vi.mock("@/lib/member-options.query", () => ({
   useMemberOptionsReferences: () => ({ data: [] }),
 }));
@@ -78,6 +75,16 @@ function renderDialog(onOpenChange: (open: boolean) => void) {
 describe("RemoveUserDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useSession).mockReturnValue({
+      data: { user: { id: "admin-1", name: "Admin" } },
+    } as unknown as ReturnType<typeof useSession>);
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useOrganization).mockReturnValue({
+      data: undefined,
+    } as unknown as ReturnType<typeof useOrganization>);
     getMembersOwnedResources.mockResolvedValue({
       data: { shared: [], personal: [] },
       error: undefined,

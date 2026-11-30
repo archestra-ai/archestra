@@ -14,15 +14,18 @@ import {
   it,
   vi,
 } from "vitest";
-import { useHasPermissions } from "@/lib/auth/auth.query";
+import { Button } from "@/components/ui/button";
+import { useAllPermissions, useHasPermissions } from "@/lib/auth/auth.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { RolesTable } from "./roles-list.ee";
+import { RolesList, RolesTable } from "./roles-list.ee";
+
+const setSettingsAction = vi.fn();
 
 vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/app/settings/layout", () => ({
-  useSetSettingsAction: () => vi.fn(),
+  useSetSettingsAction: () => setSettingsAction,
 }));
 
 const API_ORIGIN = "http://localhost:9000";
@@ -76,6 +79,11 @@ beforeEach(() => {
     data: true,
     isPending: false,
   } as never);
+  vi.mocked(useAllPermissions).mockReturnValue({
+    data: {},
+    isPending: false,
+  } as never);
+  setSettingsAction.mockReset();
   server.use(
     http.get(`${API_ORIGIN}/api/roles`, ({ request }) => {
       listQueries.push(new URL(request.url).searchParams);
@@ -369,5 +377,56 @@ describe("RolesTable", () => {
     expect(
       screen.queryByRole("link", { name: "Dev role 1" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("RolesList", () => {
+  it("keeps Create custom role in the page header without repeating it in the empty state", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/roles`, () =>
+        HttpResponse.json({
+          data: [
+            {
+              id: "admin",
+              name: "Admin",
+              role: "admin",
+              description: null,
+              predefined: true,
+              permission: {},
+              usage: noHolders,
+            },
+          ],
+          pagination: {
+            currentPage: 1,
+            limit: 100,
+            total: 1,
+            totalPages: 1,
+            hasNext: false,
+            hasPrev: false,
+          },
+        }),
+      ),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RolesList headerAction={<Button size="sm">View as user</Button>} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("No custom roles yet")).toBeVisible();
+    const headerNode = setSettingsAction.mock.calls.findLast(
+      ([node]) => node,
+    )?.[0];
+    render(
+      <QueryClientProvider client={queryClient}>
+        {headerNode}
+      </QueryClientProvider>,
+    );
+    expect(
+      screen.getAllByRole("button", { name: "Create custom role" }),
+    ).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "View as user" })).toBeVisible();
   });
 });

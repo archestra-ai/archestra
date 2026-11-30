@@ -150,17 +150,9 @@ function UsersPageContent() {
       {activeOrganizationId ? (
         <div className="space-y-6" {...tabPanelProps}>
           {activeTab === "users" ? (
-            <MembersTab
-              activeTab={activeTab}
-              onTabChange={setActiveTab}
-              organizationId={activeOrganizationId}
-            />
+            <MembersTab activeTab={activeTab} onTabChange={setActiveTab} />
           ) : (
-            <InvitationsTab
-              activeTab={activeTab}
-              onTabChange={setActiveTab}
-              organizationId={activeOrganizationId}
-            />
+            <InvitationsTab activeTab={activeTab} onTabChange={setActiveTab} />
           )}
         </div>
       ) : (
@@ -296,11 +288,9 @@ function InviteUserButton({ organizationId }: { organizationId: string }) {
 function MembersTab({
   activeTab,
   onTabChange,
-  organizationId,
 }: {
   activeTab: string;
   onTabChange: (tab: string) => void;
-  organizationId: string;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -792,7 +782,6 @@ function MembersTab({
           emptyMessage="No users yet"
           filteredEmptyMessage="No users match your filters"
           emptyDescription="Invite people to give them access to this organization."
-          emptyAction={<InviteUserButton organizationId={organizationId} />}
           hasActiveFilters={hasActiveFilters}
           onClearFilters={clearFilters}
           fixedWidthColumnIds={[
@@ -1020,11 +1009,9 @@ function ChangeRoleDialog({
 function InvitationsTab({
   activeTab,
   onTabChange,
-  organizationId,
 }: {
   activeTab: string;
   onTabChange: (tab: string) => void;
-  organizationId: string;
 }) {
   const { searchParams, pageIndex, pageSize, offset, updateQueryParams } =
     useDataTableQueryParams({ legacyPageSizeParam: LEGACY_PAGE_SIZE_PARAM });
@@ -1214,7 +1201,6 @@ function InvitationsTab({
           emptyMessage="No invitations yet"
           filteredEmptyMessage="No invitations match your filters"
           emptyDescription="People you invite are listed here until they accept."
-          emptyAction={<InviteUserButton organizationId={organizationId} />}
           hasActiveFilters={hasActiveFilters}
           onClearFilters={clearFilters}
           fixedWidthColumnIds={["role", "status", "expires", "actions"]}

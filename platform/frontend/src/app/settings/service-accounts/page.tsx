@@ -143,7 +143,6 @@ export default function ServiceAccountsSettingsPage() {
     statusFilter !== ALL ||
     Boolean(labelsFilter);
 
-  // The same action in the page header and in the empty table.
   const createButton = useMemo(
     () => (
       <PermissionButton
@@ -565,7 +564,6 @@ export default function ServiceAccountsSettingsPage() {
                   emptyIcon={Bot}
                   emptyMessage="No service accounts yet"
                   emptyDescription="Service accounts are organization-owned identities that let scripts and integrations call the platform API."
-                  emptyAction={createButton}
                   hasActiveFilters={hasActiveFilters}
                   filteredEmptyMessage="No service accounts match your filters"
                   onClearFilters={clearFilters}

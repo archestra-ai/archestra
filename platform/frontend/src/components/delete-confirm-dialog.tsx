@@ -69,6 +69,12 @@ export function DeleteConfirmDialog({
     const timer = setTimeout(() => setCoolingDown(false), confirmDelayMs);
     return () => clearTimeout(timer);
   }, [open, confirmDelayMs]);
+  const [confirmMinWidth, setConfirmMinWidth] = useState<number | undefined>(
+    undefined,
+  );
+  useEffect(() => {
+    if (!open) setConfirmMinWidth(undefined);
+  }, [open]);
 
   // Keep the open copy and pending button state latched through the dialog's
   // exit animation so clearing the target item or settling the mutation on
@@ -112,7 +118,9 @@ export function DeleteConfirmDialog({
   return (
     <FormDialog
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        if (!effectivePending) onOpenChange(next);
+      }}
       title={displayed.title}
       description={displayed.description}
       size="small"
@@ -155,6 +163,7 @@ export function DeleteConfirmDialog({
           <Button
             type="button"
             variant="outline"
+            disabled={effectivePending}
             onClick={() => onOpenChange(false)}
           >
             Cancel
@@ -163,6 +172,11 @@ export function DeleteConfirmDialog({
             type="button"
             variant={confirmVariant}
             disabled={blocked}
+            style={
+              effectivePending && confirmMinWidth
+                ? { minWidth: confirmMinWidth }
+                : undefined
+            }
             // `isPending` reaches this button one render after the click
             // that started the request, and the second click of a double
             // click lands inside that gap: the removal was sent twice, and
@@ -171,6 +185,11 @@ export function DeleteConfirmDialog({
             // is refused by its count, with no timer to guess the gap.
             onClick={(event) => {
               if (event.detail > 1) return;
+              if (!blocked) {
+                setConfirmMinWidth(
+                  event.currentTarget.offsetWidth || undefined,
+                );
+              }
               confirm();
             }}
           >

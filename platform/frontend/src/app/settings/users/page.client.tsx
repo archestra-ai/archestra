@@ -13,7 +13,7 @@ import {
   UserCog,
   Users,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { AssignedRoles } from "@/components/assigned-roles";
@@ -349,8 +349,7 @@ function MembersTab({
     userIds: pageMemberIds ?? [],
     enabled: (pageMemberIds?.length ?? 0) > 0,
   });
-  const pendingSignupMembers = signupStatus?.pendingSignupMembers ?? [];
-  const deletePendingSignupMember = useDeletePendingSignupMember();
+  const { mutate: deletePendingSignupMember } = useDeletePendingSignupMember();
 
   const { data: session } = useSession();
   const currentUserId = session?.user.id;
@@ -394,11 +393,20 @@ function MembersTab({
    * inflated past the real member count, which in turn advertised a trailing
    * page whose offset lands beyond the last member and renders empty.
    */
-  const pendingSignupByUserId = new Map(
-    pendingSignupMembers.map((pending) => [pending.userId, pending]),
+  const pendingSignupByUserId = useMemo(
+    () =>
+      new Map(
+        (signupStatus?.pendingSignupMembers ?? []).map((pending) => [
+          pending.userId,
+          pending,
+        ]),
+      ),
+    [signupStatus?.pendingSignupMembers],
   );
-  const pendingSignupFor = (member: Member) =>
-    pendingSignupByUserId.get(member.userId);
+  const pendingSignupFor = useCallback(
+    (member: Member) => pendingSignupByUserId.get(member.userId),
+    [pendingSignupByUserId],
+  );
 
   // Show the column while the requirement is on, and keep showing it once
   // anyone is enrolled — turning the requirement off should not blind admins
@@ -418,7 +426,10 @@ function MembersTab({
    * Your own membership is never part of a selection — removing yourself from
    * the organization mid-batch would revoke the session doing the removing.
    */
-  const isSelf = (row: Member) => row.userId === currentUserId;
+  const isSelf = useCallback(
+    (row: Member) => row.userId === currentUserId,
+    [currentUserId],
+  );
 
   const filterSignature = JSON.stringify({ nameFilter, roleFilter });
   const [escalatedFor, setEscalatedFor] = useState<string | null>(null);
@@ -451,215 +462,227 @@ function MembersTab({
     ? allMatchingMembers.filter((row) => !isSelf(row)).length
     : Math.max(0, (pagination?.total ?? 0) - (members.some(isSelf) ? 1 : 0));
 
-  const columns: ColumnDef<Member>[] = [
-    createSelectColumn<Member>({
-      rowLabel: (row) => `Select ${row.email}`,
-      allLabel: "Select all users on this page",
-      canSelect: (row) => !isSelf(row),
-      disabledReason: () => "You cannot remove your own account",
-    }),
-    {
-      id: "avatar",
-      size: 40,
-      header: "",
-      cell: ({ row }) => {
-        const member = row.original;
-        const initials = getInitials(member.name || member.email);
-        return (
-          <div className="flex items-center justify-center">
-            <Avatar className="h-8 w-8">
-              {member.image && (
-                <AvatarImage
-                  src={member.image}
-                  alt={member.name ?? undefined}
-                />
-              )}
-              <AvatarFallback className="text-xs">{initials}</AvatarFallback>
-            </Avatar>
-          </div>
-        );
-      },
-    },
-    {
-      // Named after the API's sort column, as is `createdAt` below.
-      id: "name",
-      accessorKey: "name",
-      size: 240,
-      minSize: 136,
-      header: ({ column }) => <SortableHeader column={column} label="User" />,
-      cell: ({ row }) => (
-        <div className="min-w-0">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="font-medium truncate">
-              {row.original.name || "Unknown"}
-            </span>
-          </div>
-          <div className="text-xs text-muted-foreground truncate">
-            {row.original.email}
-          </div>
-        </div>
-      ),
-    },
-    {
-      id: "role",
-      header: "Roles",
-      size: 128,
-      enableSorting: false,
-      cell: ({ row }) => <AssignedRoles role={row.original.role} />,
-    },
-    ...(showTwoFactorColumn
-      ? [
-          {
-            id: "twoFactor",
-            header: "2FA",
-            size: 116,
-            enableSorting: false,
-            cell: ({ row }) =>
-              pendingSignupFor(row.original) ? (
-                <span className="text-sm text-muted-foreground">—</span>
-              ) : row.original.twoFactorEnabled ? (
-                <span
-                  className="inline-flex items-center gap-1 text-sm text-green-600 dark:text-green-500"
-                  title="Two-factor authentication enrolled"
-                >
-                  <ShieldCheck className="h-4 w-4" />
-                  <span>Enrolled</span>
-                </span>
-              ) : (
-                <span
-                  className="inline-flex items-center gap-1 text-sm text-amber-600 dark:text-amber-500"
-                  title="Not yet enrolled — signed out until they set 2FA up"
-                >
-                  <ShieldAlert className="h-4 w-4" />
-                  <span>Not enrolled</span>
-                </span>
-              ),
-          } satisfies ColumnDef<Member>,
-        ]
-      : []),
-    {
-      id: "createdAt",
-      accessorKey: "createdAt",
-      size: 112,
-      header: ({ column }) => <SortableHeader column={column} label="Joined" />,
-      cell: ({ row }) => {
-        const member = row.original;
-        if (member.softDeleted) {
+  const columns = useMemo<ColumnDef<Member>[]>(
+    () => [
+      createSelectColumn<Member>({
+        rowLabel: (row) => `Select ${row.email}`,
+        allLabel: "Select all users on this page",
+        canSelect: (row) => !isSelf(row),
+        disabledReason: () => "You cannot remove your own account",
+      }),
+      {
+        id: "avatar",
+        size: 40,
+        header: "",
+        cell: ({ row }) => {
+          const member = row.original;
+          const initials = getInitials(member.name || member.email);
           return (
-            <span className="text-sm text-muted-foreground">Deactivated</span>
+            <div className="flex items-center justify-center">
+              <Avatar className="h-8 w-8">
+                {member.image && (
+                  <AvatarImage
+                    src={member.image}
+                    alt={member.name ?? undefined}
+                  />
+                )}
+                <AvatarFallback className="text-xs">{initials}</AvatarFallback>
+              </Avatar>
+            </div>
           );
-        }
-        const pending = pendingSignupFor(member);
-        if (pending) {
+        },
+      },
+      {
+        // Named after the API's sort column, as is `createdAt` below.
+        id: "name",
+        accessorKey: "name",
+        size: 240,
+        minSize: 136,
+        header: ({ column }) => <SortableHeader column={column} label="User" />,
+        cell: ({ row }) => (
+          <div className="min-w-0">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="font-medium truncate">
+                {row.original.name || "Unknown"}
+              </span>
+            </div>
+            <div className="text-xs text-muted-foreground truncate">
+              {row.original.email}
+            </div>
+          </div>
+        ),
+      },
+      {
+        id: "role",
+        header: "Roles",
+        size: 128,
+        enableSorting: false,
+        cell: ({ row }) => <AssignedRoles role={row.original.role} />,
+      },
+      ...(showTwoFactorColumn
+        ? [
+            {
+              id: "twoFactor",
+              header: "2FA",
+              size: 116,
+              enableSorting: false,
+              cell: ({ row }) =>
+                pendingSignupFor(row.original) ? (
+                  <span className="text-sm text-muted-foreground">—</span>
+                ) : row.original.twoFactorEnabled ? (
+                  <span
+                    className="inline-flex items-center gap-1 text-sm text-green-600 dark:text-green-500"
+                    title="Two-factor authentication enrolled"
+                  >
+                    <ShieldCheck className="h-4 w-4" />
+                    <span>Enrolled</span>
+                  </span>
+                ) : (
+                  <span
+                    className="inline-flex items-center gap-1 text-sm text-amber-600 dark:text-amber-500"
+                    title="Not yet enrolled — signed out until they set 2FA up"
+                  >
+                    <ShieldAlert className="h-4 w-4" />
+                    <span>Not enrolled</span>
+                  </span>
+                ),
+            } satisfies ColumnDef<Member>,
+          ]
+        : []),
+      {
+        id: "createdAt",
+        accessorKey: "createdAt",
+        size: 112,
+        header: ({ column }) => (
+          <SortableHeader column={column} label="Joined" />
+        ),
+        cell: ({ row }) => {
+          const member = row.original;
+          if (member.softDeleted) {
+            return (
+              <span className="text-sm text-muted-foreground">Deactivated</span>
+            );
+          }
+          const pending = pendingSignupFor(member);
+          if (pending) {
+            return (
+              <span className="text-sm text-muted-foreground">
+                {pendingSignupLabel(pending)}
+              </span>
+            );
+          }
           return (
             <span className="text-sm text-muted-foreground">
-              {pendingSignupLabel(pending)}
+              {formatDistanceToNow(new Date(member.createdAt), {
+                addSuffix: true,
+              })}
             </span>
           );
-        }
-        return (
-          <span className="text-sm text-muted-foreground">
-            {formatDistanceToNow(new Date(member.createdAt), {
-              addSuffix: true,
-            })}
-          </span>
-        );
+        },
       },
-    },
-    {
-      id: "actions",
-      header: "Actions",
-      size: 120,
-      enableHiding: false,
-      enableSorting: false,
-      cell: ({ row }) => {
-        const member = row.original;
-        const pending = pendingSignupFor(member);
-        if (pending) {
+      {
+        id: "actions",
+        header: "Actions",
+        size: 120,
+        enableHiding: false,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const member = row.original;
+          const pending = pendingSignupFor(member);
+          if (pending) {
+            return (
+              <TableRowActions
+                itemName={member.email}
+                actions={[
+                  {
+                    icon: <Copy className="h-4 w-4" />,
+                    label: "Copy invitation link",
+                    disabled: !pending.invitationId,
+                    disabledTooltip: pending.invitationId
+                      ? undefined
+                      : "No invitation link available",
+                    onClick: async () => {
+                      if (!pending.invitationId) return;
+                      await copyToClipboard(
+                        buildInvitationLink({
+                          invitationId: pending.invitationId,
+                          email: member.email,
+                        }),
+                      );
+                      toast.success("Invitation link copied");
+                    },
+                  },
+                  {
+                    icon: <Trash2 className="h-4 w-4" />,
+                    label: "Remove user",
+                    variant: "destructive",
+                    permissions: { member: ["delete"] },
+                    onClick: () => deletePendingSignupMember(member.userId),
+                  },
+                ]}
+              />
+            );
+          }
+
+          // Every listed member except the caller can be impersonated.
+          const canImpersonateThisUser =
+            canImpersonate &&
+            !!currentUserId &&
+            member.userId !== currentUserId;
+          // Nobody removes their own account: the server refuses it, so the
+          // action is left off your own row, like its checkbox.
+          const canRemoveThisUser = !isSelf(member);
+
           return (
             <TableRowActions
               itemName={member.email}
               actions={[
                 {
-                  icon: <Copy className="h-4 w-4" />,
-                  label: "Copy invitation link",
-                  disabled: !pending.invitationId,
-                  disabledTooltip: pending.invitationId
-                    ? undefined
-                    : "No invitation link available",
-                  onClick: async () => {
-                    if (!pending.invitationId) return;
-                    await copyToClipboard(
-                      buildInvitationLink({
-                        invitationId: pending.invitationId,
-                        email: member.email,
-                      }),
-                    );
-                    toast.success("Invitation link copied");
-                  },
-                },
-                {
-                  icon: <Trash2 className="h-4 w-4" />,
-                  label: "Remove user",
-                  variant: "destructive",
-                  permissions: { member: ["delete"] },
+                  icon: <UserCog className="h-4 w-4" />,
+                  label: "Change roles",
+                  permissions: { member: ["update"] },
                   onClick: () =>
-                    deletePendingSignupMember.mutate(member.userId),
+                    setChangingRole({ member, newRole: member.role }),
                 },
+                ...(canImpersonateThisUser
+                  ? [
+                      {
+                        icon: <Eye className="h-4 w-4" />,
+                        label: "View as user",
+                        permissions: { member: ["impersonate"] },
+                        testId: `${E2eTestId.ImpersonationViewAsButton}-${member.userId}`,
+                        // Asks first, as the Roles page does: one stray click
+                        // next to Remove would otherwise switch the session.
+                        onClick: () => setViewingAs(member),
+                      },
+                    ]
+                  : []),
+                ...(canRemoveThisUser
+                  ? [
+                      {
+                        icon: <Trash2 className="h-4 w-4" />,
+                        label: "Remove user",
+                        variant: "destructive" as const,
+                        permissions: { member: ["delete"] as const },
+                        onClick: () => setRemovingMember(member),
+                      },
+                    ]
+                  : []),
               ]}
             />
           );
-        }
-
-        // Every listed member except the caller can be impersonated.
-        const canImpersonateThisUser =
-          canImpersonate && !!currentUserId && member.userId !== currentUserId;
-        // Nobody removes their own account: the server refuses it, so the
-        // action is left off your own row, like its checkbox.
-        const canRemoveThisUser = !isSelf(member);
-
-        return (
-          <TableRowActions
-            itemName={member.email}
-            actions={[
-              {
-                icon: <UserCog className="h-4 w-4" />,
-                label: "Change roles",
-                permissions: { member: ["update"] },
-                onClick: () =>
-                  setChangingRole({ member, newRole: member.role }),
-              },
-              ...(canImpersonateThisUser
-                ? [
-                    {
-                      icon: <Eye className="h-4 w-4" />,
-                      label: "View as user",
-                      permissions: { member: ["impersonate"] },
-                      disabled: isImpersonatingUser,
-                      testId: `${E2eTestId.ImpersonationViewAsButton}-${member.userId}`,
-                      // Asks first, as the Roles page does: one stray click
-                      // next to Remove would otherwise switch the session.
-                      onClick: () => setViewingAs(member),
-                    },
-                  ]
-                : []),
-              ...(canRemoveThisUser
-                ? [
-                    {
-                      icon: <Trash2 className="h-4 w-4" />,
-                      label: "Remove user",
-                      variant: "destructive" as const,
-                      permissions: { member: ["delete"] as const },
-                      onClick: () => setRemovingMember(member),
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        );
+        },
       },
-    },
-  ];
+    ],
+    [
+      canImpersonate,
+      currentUserId,
+      deletePendingSignupMember,
+      isSelf,
+      pendingSignupFor,
+      showTwoFactorColumn,
+    ],
+  );
 
   return (
     <BulkActionsScope>
@@ -1044,95 +1067,100 @@ function InvitationsTab({
   const invitations = invitationsResponse?.data || [];
   const pagination = invitationsResponse?.pagination;
 
-  const columns: ColumnDef<Invitation>[] = [
-    {
-      id: "email",
-      header: "Email",
-      size: 260,
-      minSize: 148,
-      cell: ({ row }) => (
-        <span
-          title={row.original.email}
-          className="block max-w-[16rem] truncate font-medium sm:max-w-[26rem]"
-        >
-          {row.original.email}
-        </span>
-      ),
-    },
-    {
-      id: "role",
-      header: "Roles",
-      size: 124,
-      cell: ({ row }) => <AssignedRoles role={row.original.role ?? "member"} />,
-    },
-    {
-      id: "status",
-      header: "Status",
-      size: 92,
-      cell: ({ row }) => {
-        const expired = isExpired(row.original);
-        return (
-          <Badge variant={expired ? "destructive" : "secondary"}>
-            {expired
-              ? "Expired"
-              : row.original.status.charAt(0).toUpperCase() +
-                row.original.status.slice(1).toLowerCase()}
-          </Badge>
-        );
+  const columns = useMemo<ColumnDef<Invitation>[]>(
+    () => [
+      {
+        id: "email",
+        header: "Email",
+        size: 260,
+        minSize: 148,
+        cell: ({ row }) => (
+          <span
+            title={row.original.email}
+            className="block max-w-[16rem] truncate font-medium sm:max-w-[26rem]"
+          >
+            {row.original.email}
+          </span>
+        ),
       },
-    },
-    {
-      id: "expires",
-      header: "Expires",
-      size: 108,
-      cell: ({ row }) => (
-        <span className="text-sm text-muted-foreground">
-          {formatDistanceToNow(new Date(row.original.expiresAt), {
-            addSuffix: true,
-          })}
-        </span>
-      ),
-    },
-    {
-      id: "actions",
-      header: "Actions",
-      size: 88,
-      enableHiding: false,
-      cell: ({ row }) => (
-        <TableRowActions
-          itemName={row.original.email}
-          actions={[
-            // The link is shown once when the invitation is created; this is
-            // the way back to it, so nobody has to cancel and invite again.
-            {
-              icon: <Copy className="h-4 w-4" />,
-              label: "Copy invitation link",
-              disabled: isExpired(row.original),
-              disabledTooltip: isExpired(row.original)
-                ? "This invitation has expired"
-                : undefined,
-              onClick: async () => {
-                await copyToClipboard(
-                  buildInvitationLink({
-                    invitationId: row.original.id,
-                    email: row.original.email,
-                  }),
-                );
-                toast.success("Invitation link copied");
+      {
+        id: "role",
+        header: "Roles",
+        size: 124,
+        cell: ({ row }) => (
+          <AssignedRoles role={row.original.role ?? "member"} />
+        ),
+      },
+      {
+        id: "status",
+        header: "Status",
+        size: 92,
+        cell: ({ row }) => {
+          const expired = isExpired(row.original);
+          return (
+            <Badge variant={expired ? "destructive" : "secondary"}>
+              {expired
+                ? "Expired"
+                : row.original.status.charAt(0).toUpperCase() +
+                  row.original.status.slice(1).toLowerCase()}
+            </Badge>
+          );
+        },
+      },
+      {
+        id: "expires",
+        header: "Expires",
+        size: 108,
+        cell: ({ row }) => (
+          <span className="text-sm text-muted-foreground">
+            {formatDistanceToNow(new Date(row.original.expiresAt), {
+              addSuffix: true,
+            })}
+          </span>
+        ),
+      },
+      {
+        id: "actions",
+        header: "Actions",
+        size: 88,
+        enableHiding: false,
+        cell: ({ row }) => (
+          <TableRowActions
+            itemName={row.original.email}
+            actions={[
+              // The link is shown once when the invitation is created; this is
+              // the way back to it, so nobody has to cancel and invite again.
+              {
+                icon: <Copy className="h-4 w-4" />,
+                label: "Copy invitation link",
+                disabled: isExpired(row.original),
+                disabledTooltip: isExpired(row.original)
+                  ? "This invitation has expired"
+                  : undefined,
+                onClick: async () => {
+                  await copyToClipboard(
+                    buildInvitationLink({
+                      invitationId: row.original.id,
+                      email: row.original.email,
+                    }),
+                  );
+                  toast.success("Invitation link copied");
+                },
               },
-            },
-            {
-              icon: <Trash2 className="h-4 w-4" />,
-              label: "Cancel invitation",
-              variant: "destructive",
-              permissions: { invitation: ["cancel"] },
-              onClick: () => setCancellingInvitation(row.original),
-            },
-          ]}
-        />
-      ),
-    },
-  ];
+              {
+                icon: <Trash2 className="h-4 w-4" />,
+                label: "Cancel invitation",
+                variant: "destructive",
+                permissions: { invitation: ["cancel"] },
+                onClick: () => setCancellingInvitation(row.original),
+              },
+            ]}
+          />
+        ),
+      },
+    ],
+    [],
+  );
 
   return (
     <div>

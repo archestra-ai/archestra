@@ -43,6 +43,9 @@ function RoleDebuggerDialog() {
   } = useImpersonationCandidatesPage({ search: "", enabled: canImpersonate });
   const { mutate: impersonate, isPending } = useImpersonateUser();
   const [selectedUserId, setSelectedUserId] = useState<string>("");
+  const [confirmMinWidth, setConfirmMinWidth] = useState<number | undefined>(
+    undefined,
+  );
   const hasCandidates = (firstPage?.pages[0]?.data.length ?? 0) > 0;
 
   if (!canImpersonate) return null;
@@ -66,7 +69,11 @@ function RoleDebuggerDialog() {
       </Button>
       <StandardDialog
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={(next) => {
+          if (isPending) return;
+          if (!next) setConfirmMinWidth(undefined);
+          setOpen(next);
+        }}
         size="small"
         title="View the app as another user"
         footer={
@@ -74,12 +81,19 @@ function RoleDebuggerDialog() {
             variant="outline"
             data-testid={E2eTestId.ImpersonationViewAsButton}
             disabled={!selectedUserId || isPending}
-            onClick={() => {
-              if (selectedUserId) impersonate(selectedUserId);
+            style={
+              isPending && confirmMinWidth
+                ? { minWidth: confirmMinWidth }
+                : undefined
+            }
+            onClick={(event) => {
+              if (!selectedUserId) return;
+              setConfirmMinWidth(event.currentTarget.offsetWidth || undefined);
+              impersonate(selectedUserId);
             }}
           >
             <Eye className="h-4 w-4" aria-hidden="true" />
-            <span>View as user</span>
+            <span>{isPending ? "Switching..." : "View as user"}</span>
           </Button>
         }
       >

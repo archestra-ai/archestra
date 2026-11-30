@@ -174,6 +174,31 @@ describe("DeleteConfirmDialog", () => {
     ).toBe(false);
   });
 
+  it("blocks Cancel and Escape while the confirmation is pending", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    render(
+      <DeleteConfirmDialog
+        open
+        onOpenChange={onOpenChange}
+        title="View the app as Member 01?"
+        description="Permissions reflect their role."
+        isPending={true}
+        onConfirm={vi.fn()}
+        confirmLabel="View as user"
+        pendingLabel="Switching..."
+      />,
+    );
+
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Switching..." })).toBeDisabled();
+
+    fireEvent.click(cancel);
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
   it("latches description and pending button state when closing so exit transitions do not flicker", () => {
     const { rerender } = render(
       <DeleteConfirmDialog

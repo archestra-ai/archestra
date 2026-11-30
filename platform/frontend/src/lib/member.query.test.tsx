@@ -122,7 +122,7 @@ describe("useMemberSearch", () => {
 });
 
 describe("useBulkDeleteMembers", () => {
-  it("sends mixed member targets in one generated request", async () => {
+  it("sends mixed member targets and the new owner in one generated request", async () => {
     bulkDeleteMembers.mockResolvedValue({
       data: {
         succeeded: [
@@ -142,10 +142,13 @@ describe("useBulkDeleteMembers", () => {
     const { result } = renderHook(() => useBulkDeleteMembers(), { wrapper });
 
     act(() => {
-      result.current.mutate([
-        { kind: "member", id: "member-id" },
-        { kind: "pendingSignup", id: "pending-id" },
-      ]);
+      result.current.mutate({
+        targets: [
+          { kind: "member", id: "member-id" },
+          { kind: "pendingSignup", id: "pending-id" },
+        ],
+        newOwnerId: "owner-id",
+      });
     });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -156,6 +159,8 @@ describe("useBulkDeleteMembers", () => {
           { kind: "member", id: "member-id" },
           { kind: "pendingSignup", id: "pending-id" },
         ],
+        // Without it the server hands everything to the caller.
+        newOwnerId: "owner-id",
       },
     });
   });

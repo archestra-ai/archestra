@@ -126,9 +126,17 @@ describe("RolesSettingsPage role debugger", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(
-      await screen.findByRole("button", { name: /debug a role/i }),
-    );
+    const triggerButton = await screen.findByRole("button", {
+      name: "View as user",
+    });
+    const triggerIcon = triggerButton.querySelector("svg");
+    expect(triggerIcon).not.toHaveClass("mr-2");
+    expect(triggerIcon).toHaveAttribute("aria-hidden", "true");
+    await user.click(triggerButton);
+    const dialog = screen.getByRole("dialog", {
+      name: "View the app as another user",
+    });
+    expect(dialog).not.toHaveTextContent("To check a role");
     await user.click(screen.getByRole("combobox", { name: "Select a user" }));
     expect(
       await screen.findByRole("option", { name: /Person 01 · Member/ }),
@@ -150,7 +158,9 @@ describe("RolesSettingsPage role debugger", () => {
       screen.getByRole("combobox", { name: "Select a user" }),
     ).toHaveTextContent("Person 44 · Member");
 
-    await user.click(screen.getByRole("button", { name: /view as user/i }));
+    const confirmButton = screen.getByRole("button", { name: /view as user/i });
+    expect(confirmButton.querySelector("svg")).not.toHaveClass("mr-2");
+    await user.click(confirmButton);
     expect(mockImpersonate).toHaveBeenCalledWith("user-44");
   });
 
@@ -161,7 +171,7 @@ describe("RolesSettingsPage role debugger", () => {
     expect(await screen.findByText("roles list")).toBeInTheDocument();
     await waitFor(() => expect(searches).toEqual([""]));
     expect(
-      screen.queryByRole("button", { name: /debug a role/i }),
+      screen.queryByRole("button", { name: "View as user" }),
     ).not.toBeInTheDocument();
   });
 
@@ -178,9 +188,13 @@ describe("RolesSettingsPage role debugger", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(
-      await screen.findByRole("button", { name: /debug a role/i }),
-    );
+    const triggerButton = await screen.findByRole("button", {
+      name: "View as user",
+    });
+    const triggerIcon = triggerButton.querySelector("svg");
+    expect(triggerIcon).not.toHaveClass("mr-2");
+    expect(triggerIcon).toHaveAttribute("aria-hidden", "true");
+    await user.click(triggerButton);
     expect(
       await screen.findByText("Couldn't load users to impersonate"),
     ).toBeInTheDocument();

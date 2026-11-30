@@ -32,7 +32,13 @@ import type {
   ServiceAccountResponse,
   ServiceAccountTokenResponse,
 } from "@/types";
-import { isUniqueConstraintError } from "@/utils/db";
+import { assertNameUpdateMatched, violatesAny } from "@/utils/name-conflict";
+import {
+  keptNameCondition,
+  type NameClaim,
+  nameClaimForInsert,
+  nameClaimForRename,
+} from "./_shared/name-claim";
 import CreatedByModel, { lookupCreator } from "./created-by";
 import { ServiceAccountLabelModel } from "./entity-labels";
 import OrganizationRoleModel from "./organization-role";
@@ -308,6 +314,8 @@ class ServiceAccountModel {
     createdBy: string | null;
     /** Explicit starting audience; omitted starts the account with its creator. */
     initialPermissionGrants?: ResourcePermissionGrant[];
+    /** From the name check; the account then holds its name against a racing save. */
+    nameClaim?: NameClaim;
   }): Promise<ServiceAccountDetailResponse> {
     // The access policy is written with the row it governs, so a failure
     // cannot leave an account nobody can manage.
@@ -325,6 +333,10 @@ class ServiceAccountModel {
               role: params.role,
               teamId: params.teamId ?? null,
               createdBy: params.createdBy,
+              ...nameClaimForInsert({
+                name: params.name,
+                claim: params.nameClaim,
+              }),
             },
             userIdField: "createdBy",
             transaction: tx,
@@ -380,26 +392,39 @@ class ServiceAccountModel {
       >
     > & {
       labels?: LabelWithDetails[];
+      /** From the name check, when `name` is set. */
+      nameClaim?: NameClaim;
     },
   ): Promise<ServiceAccountDetailResponse | null> {
-    const { labels, ...columns } = data;
+    const { labels, nameClaim, ...columns } = data;
     const [serviceAccount] = await db
       .update(schema.serviceAccountsTable)
       // An update with only labels must still resolve the row, so the SET is
       // given the row's own id rather than being empty.
       .set(
         Object.keys(columns).length > 0
-          ? columns
+          ? {
+              ...columns,
+              ...(columns.name === undefined
+                ? {}
+                : nameClaimForRename({
+                    columns: schema.serviceAccountsTable,
+                    name: columns.name,
+                    claim: nameClaim,
+                  })),
+            }
           : { id: schema.serviceAccountsTable.id },
       )
       .where(
         and(
+          keptNameCondition(schema.serviceAccountsTable.name, nameClaim),
           eq(schema.serviceAccountsTable.id, id),
           eq(schema.serviceAccountsTable.organizationId, organizationId),
         ),
       )
       .returning()
       .catch((error) => rethrowIfNameTaken(error, columns.name));
+    assertNameUpdateMatched(serviceAccount, typeof nameClaim === "object");
 
     if (!serviceAccount) return null;
 
@@ -655,6 +680,19 @@ class ServiceAccountModel {
       .onConflictDoNothing()
       .returning({ id: schema.serviceAccountTokensTable.id });
     return inserted.length > 0;
+  }
+
+  /** Every account name of an organization, for the uniqueness check on names. */
+  static async listNames(
+    organizationId: string,
+  ): Promise<Array<{ id: string; name: string }>> {
+    return db
+      .select({
+        id: schema.serviceAccountsTable.id,
+        name: schema.serviceAccountsTable.name,
+      })
+      .from(schema.serviceAccountsTable)
+      .where(eq(schema.serviceAccountsTable.organizationId, organizationId));
   }
 
   static async isNameTaken(
@@ -954,13 +992,14 @@ export type VerifiedServiceAccountToken = {
  * taken name surfaces the raw unique violation as a 500.
  */
 function rethrowIfNameTaken(error: unknown, name: string | undefined): never {
-  if (
-    isUniqueConstraintError(
-      error,
-      "service_accounts_organization_id_name_unique_idx",
-    )
-  ) {
+  if (isServiceAccountNameViolation(error)) {
     throw new ServiceAccountNameTakenError(name);
   }
   throw error;
 }
+
+/** An exact repeat of a stored name, or a save that lost a race for a name. */
+const isServiceAccountNameViolation = violatesAny(
+  "service_accounts_organization_id_name_unique_idx",
+  "service_accounts_name_key_uidx",
+);

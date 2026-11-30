@@ -1,17 +1,12 @@
 "use client";
 
-import {
-  E2eTestId,
-  IdentityProviderFormSchema,
-  type IdentityProviderFormValues,
-} from "@archestra/shared";
-import { zodResolver } from "@hookform/resolvers/zod";
+import { E2eTestId, type IdentityProviderFormValues } from "@archestra/shared";
 import { Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
-import { Button } from "@/components/ui/button";
 import { PermissionButton } from "@/components/ui/permission-button";
+import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import {
   useDeleteIdentityProvider,
   useIdentityProvider,
@@ -22,7 +17,11 @@ import {
   type IdentityProviderDialogSection,
   IdentityProviderDialogShell,
 } from "./identity-provider-dialog-shell.ee";
-import { normalizeIdentityProviderFormValues } from "./identity-provider-form.utils";
+import { identityProviderFormResolver } from "./identity-provider-form-resolver.ee";
+import {
+  fillSamlCallbackUrl,
+  normalizeIdentityProviderFormValues,
+} from "./identity-provider-form.utils";
 import { OidcConfigForm } from "./oidc-config-form.ee";
 import { SamlConfigForm } from "./saml-config-form.ee";
 
@@ -46,9 +45,14 @@ export function EditIdentityProviderDialog({
   const [activeSection, setActiveSection] =
     useState<IdentityProviderDialogSection>("general");
 
+  // What the provider already stores is not checked again, so a provider
+  // saved before the form had these rules can still be edited.
+  const resolver = useMemo(
+    () => identityProviderFormResolver({ stored: provider ?? {} }),
+    [provider],
+  );
   const form = useForm<IdentityProviderFormValues>({
-    // oxlint-disable-next-line typescript/no-explicit-any -- Version mismatch between @hookform/resolvers and Zod
-    resolver: zodResolver(IdentityProviderFormSchema as any),
+    resolver,
     defaultValues: {
       providerId: "",
       issuer: "",
@@ -97,7 +101,15 @@ export function EditIdentityProviderDialog({
         }),
         ...(isSaml
           ? {
-              samlConfig: provider.samlConfig || {
+              samlConfig: (provider.samlConfig && {
+                ...provider.samlConfig,
+                // The URL the admin copies to the identity provider: never
+                // with the token a provider saved before the fix still holds.
+                callbackUrl: fillSamlCallbackUrl({
+                  callbackUrl: provider.samlConfig.callbackUrl ?? "",
+                  providerId: provider.providerId,
+                }),
+              }) || {
                 issuer: "",
                 entryPoint: "",
                 cert: "",
@@ -182,7 +194,7 @@ export function EditIdentityProviderDialog({
       <IdentityProviderDialogShell
         open={open}
         onOpenChange={handleClose}
-        title="Edit Identity Provider"
+        title="Edit identity provider"
         description={`Update the configuration for "${provider.providerId}".`}
         providerLabel={provider.providerId}
         form={form}
@@ -205,9 +217,7 @@ export function EditIdentityProviderDialog({
         }
         footer={
           <>
-            <Button type="button" variant="outline" onClick={handleClose}>
-              Cancel
-            </Button>
+            <DialogCancelButton />
             <PermissionButton
               type="submit"
               permissions={{ identityProvider: ["update"] }}
@@ -216,7 +226,7 @@ export function EditIdentityProviderDialog({
             >
               {updateIdentityProvider.isPending
                 ? "Updating..."
-                : "Update Provider"}
+                : "Update provider"}
             </PermissionButton>
           </>
         }
@@ -250,7 +260,7 @@ export function EditIdentityProviderDialog({
       <DeleteConfirmDialog
         open={showDeleteConfirm}
         onOpenChange={setShowDeleteConfirm}
-        title="Delete Identity Provider"
+        title="Delete identity provider"
         description={`Are you sure you want to delete "${provider.providerId}"? This action cannot be undone. Users will no longer be able to sign in using this provider.`}
         isPending={deleteIdentityProvider.isPending}
         onConfirm={handleDelete}

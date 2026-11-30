@@ -31,7 +31,14 @@ import type {
 } from "@/types";
 import { ApiError } from "@/types";
 import type { TeamMemberRole } from "@/types/team-role";
+import { assertNameUpdateMatched } from "@/utils/name-conflict";
 import { escapeLikePattern } from "@/utils/sql-search";
+import {
+  keptNameCondition,
+  type NameClaim,
+  nameClaimForInsert,
+  nameClaimForRename,
+} from "./_shared/name-claim";
 import AgentLabelModel from "./agent-label";
 import CreatedByModel from "./created-by";
 import TeamLabelModel from "./team-label";
@@ -124,6 +131,8 @@ class TeamModel {
   static async create(
     input: Omit<InsertTeam, "id" | "createdAt" | "updatedAt"> & {
       labels?: LabelWithDetails[];
+      /** From the name check; the team then holds its name against a racing save. */
+      nameClaim?: NameClaim;
     },
   ): Promise<Team> {
     logger.debug(
@@ -151,6 +160,10 @@ class TeamModel {
               createdBy: input.createdBy,
               createdAt: now,
               updatedAt: now,
+              ...nameClaimForInsert({
+                name: input.name,
+                claim: input.nameClaim,
+              }),
             },
             userIdField: "createdBy",
             transaction: tx,
@@ -235,6 +248,16 @@ class TeamModel {
         id: schema.teamsTable.id,
         parentId: schema.teamsTable.parentId,
       })
+      .from(schema.teamsTable)
+      .where(eq(schema.teamsTable.organizationId, organizationId));
+  }
+
+  /** Every team name of an organization, for the uniqueness check on names. */
+  static async listNamesForOrganization(
+    organizationId: string,
+  ): Promise<Array<{ id: string; name: string }>> {
+    return db
+      .select({ id: schema.teamsTable.id, name: schema.teamsTable.name })
       .from(schema.teamsTable)
       .where(eq(schema.teamsTable.organizationId, organizationId));
   }
@@ -405,20 +428,37 @@ class TeamModel {
    */
   static async update(
     id: string,
-    input: UpdateTeam & { labels?: LabelWithDetails[] },
+    input: UpdateTeam & {
+      labels?: LabelWithDetails[];
+      /** From the name check, when `name` is set. */
+      nameClaim?: NameClaim;
+    },
   ): Promise<Team | null> {
     logger.debug({ id, input }, "TeamModel.update: updating team");
-    const { labels, ...columns } = input;
+    const { labels, nameClaim, ...columns } = input;
 
     const updatedTeam = await withDbTransaction(async (tx) => {
       const [team] = await tx
         .update(schema.teamsTable)
         .set({
           ...columns,
+          ...(columns.name === undefined
+            ? {}
+            : nameClaimForRename({
+                columns: schema.teamsTable,
+                name: columns.name,
+                claim: nameClaim,
+              })),
           updatedAt: new Date(),
         })
-        .where(eq(schema.teamsTable.id, id))
+        .where(
+          and(
+            eq(schema.teamsTable.id, id),
+            keptNameCondition(schema.teamsTable.name, nameClaim),
+          ),
+        )
         .returning();
+      assertNameUpdateMatched(team, typeof nameClaim === "object");
 
       if (!team) {
         return null;

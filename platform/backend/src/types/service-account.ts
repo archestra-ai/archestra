@@ -4,12 +4,15 @@ import { z } from "zod";
 import { schema } from "@/database/schema";
 import { LabelWithDetailsSchema } from "./label";
 
+/** The name claim is server-side bookkeeping, never part of the API. */
+const NAME_CLAIM_COLUMNS = { nameKey: true, nameKeySource: true } as const;
+
 export const SelectServiceAccountSchema = createSelectSchema(
   schema.serviceAccountsTable,
-);
+).omit(NAME_CLAIM_COLUMNS);
 export const InsertServiceAccountSchema = createInsertSchema(
   schema.serviceAccountsTable,
-);
+).omit(NAME_CLAIM_COLUMNS);
 export const SelectServiceAccountTokenSchema = createSelectSchema(
   schema.serviceAccountTokensTable,
 );

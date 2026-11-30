@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import {
   useSetSettingsAction,
@@ -16,13 +16,10 @@ import { Form } from "@/components/ui/form";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   UnsavedChangesDialog,
-  useBeforeUnloadWhileDirty,
-  useGuardedInAppNavigation,
-  useUnsavedChangesGuard,
+  usePageUnsavedChangesGuard,
 } from "@/components/unsaved-changes-guard";
 import { WizardFooter } from "@/components/wizard-footer";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useRouter } from "@/lib/navigation";
 import {
   useServiceAccount,
   useUpdateServiceAccount,
@@ -43,7 +40,6 @@ export function ServiceAccountEditPage({
 }: {
   serviceAccountId: string;
 }) {
-  const router = useRouter();
   const setPageHeader = useSetSettingsPageHeader();
   const setActionButton = useSetSettingsAction();
   const {
@@ -97,27 +93,9 @@ export function ServiceAccountEditPage({
     setActionButton(null);
   }, [setActionButton]);
 
-  // Leaving with unsaved edits asks first: the back link, the sidebar and the
-  // Cancel button all go through the same confirmation.
-  const pendingHrefRef = useRef<string | null>(null);
-  const guard = useUnsavedChangesGuard({
-    isDirty,
-    onOpenChange: (open) => {
-      if (open) return;
-      const next = pendingHrefRef.current;
-      pendingHrefRef.current = null;
-      router.push(next ?? detailHref);
-    },
-  });
-  const requestNavigate = useCallback(
-    (next: string) => {
-      pendingHrefRef.current = next;
-      guard.requestClose();
-    },
-    [guard],
-  );
-  useGuardedInAppNavigation({ isDirty, onRequestNavigate: requestNavigate });
-  useBeforeUnloadWhileDirty(isDirty);
+  // Leaving with unsaved edits asks first: the back link, the sidebar, browser
+  // Back, and the Cancel button all go through the same confirmation.
+  const guard = usePageUnsavedChangesGuard(isDirty);
 
   const submit = form.handleSubmit(async (values) => {
     if (!account) return;
@@ -143,7 +121,7 @@ export function ServiceAccountEditPage({
     if (!saved) return;
     // The saved values are the new baseline, so leaving no longer asks.
     form.reset({ ...values, labels });
-    router.push(detailHref);
+    guard.leaveWithoutAsking(detailHref);
   });
 
   if (isLoadingError) {
@@ -189,7 +167,7 @@ export function ServiceAccountEditPage({
               size="sm"
               type="button"
               variant="outline"
-              onClick={() => requestNavigate(detailHref)}
+              onClick={() => guard.requestNavigate(detailHref)}
             >
               Cancel
             </Button>

@@ -135,23 +135,32 @@ export async function handOffSharedResources(params: {
 }
 
 /**
- * What a member owns, as the Remove user dialog shows it: the resources others
- * use (which move to the new owner) with who uses each, and how many personal
- * resources of each kind are deleted with the member.
+ * What the given members own, as the Remove user dialog shows it: the
+ * resources others use (which move to the new owner) with who uses each, and
+ * how many personal resources of each kind are deleted with the members.
+ * Several members are described together, in the same number of queries as
+ * one. Someone described here leaves with the others, so they are not counted
+ * among the people who use a resource: `people` are the ones who stay, and
+ * `leavingPeople` the ones who go.
  */
 export async function describeOwnedResources(params: {
-  userId: string;
+  userIds: string[];
   organizationId: string;
 }): Promise<{
   shared: Array<{
     id: string;
     kind: OwnedResourceKind;
     name: string;
-    sharedWith: { organization: boolean; teams: string[]; people: number };
+    sharedWith: {
+      organization: boolean;
+      teams: string[];
+      people: number;
+      leavingPeople: number;
+    };
   }>;
   personal: Array<{ kind: OwnedResourceKind; count: number }>;
 }> {
-  const owned = await OwnedResourceModel.findByOwner(params);
+  const owned = await OwnedResourceModel.findByOwners(params);
   const shared = owned.filter((resource) => resource.shared);
   const personal = new Map<OwnedResourceKind, number>();
   for (const resource of owned)
@@ -174,7 +183,10 @@ export async function describeOwnedResources(params: {
       resources,
       scopes,
       policies,
-      excludeUserIds: new Map(scopes.map((scope) => [scope, params.userId])),
+      // Each resource's own owner is not one of the people it is shared with.
+      excludeUserIds: new Map(
+        shared.map((resource) => [resource.id, resource.ownerId]),
+      ),
     });
   const organizationWide = new Set(
     policies
@@ -187,9 +199,12 @@ export async function describeOwnedResources(params: {
   );
   // SPDX-SnippetEnd
 
+  const leaving = new Set(params.userIds);
   return {
     shared: shared.map((resource) => {
       const reach = recipients.get(resource.id);
+      const people = reach?.users ?? [];
+      const leavingPeople = people.filter((user) => leaving.has(user.id));
       return {
         id: resource.id,
         kind: resource.kind,
@@ -197,7 +212,8 @@ export async function describeOwnedResources(params: {
         sharedWith: {
           organization: organizationWide.has(resource.id),
           teams: (reach?.teams ?? []).map((team) => team.name),
-          people: reach?.users.length ?? 0,
+          people: people.length - leavingPeople.length,
+          leavingPeople: leavingPeople.length,
         },
       };
     }),

@@ -129,3 +129,34 @@ describe("network policy banners", () => {
     expect(egressSelect()).toBeDisabled();
   });
 });
+
+describe("allowlist entries the API would refuse", () => {
+  it("names a wrong domain under its field, in the words of the API", () => {
+    renderFields({
+      allowedDomainsText: "api.example.com\nhttps://registry.example.com",
+    });
+
+    const domains = screen.getByLabelText("Allowed domains");
+    expect(domains).toBeInvalid();
+    expect(domains).toHaveAccessibleDescription(
+      '"https://registry.example.com" is not a domain. Use one such as api.example.com or *.example.com.',
+    );
+    expect(screen.getByLabelText("Allowed CIDRs")).toBeValid();
+  });
+
+  it("does not check a list the policy leaves out: domains without an FQDN provider, anything while enforcement is unavailable", () => {
+    const { unmount } = renderFields({
+      supportsFqdn: false,
+      allowedDomainsText: "not a domain",
+    });
+    expect(screen.getByLabelText("Allowed domains")).toBeValid();
+    unmount();
+
+    renderFields({
+      enforcementStatus: "verified-not-enforced",
+      allowedCidrsText: "not-a-cidr",
+    });
+    expect(screen.getByLabelText("Allowed CIDRs")).toBeValid();
+    expect(screen.queryByText(/is not a CIDR range/)).not.toBeInTheDocument();
+  });
+});

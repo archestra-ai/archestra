@@ -550,6 +550,7 @@ function ProjectSection({
     pageFullySelected:
       selectablePage.length > 0 &&
       selectablePage.every((project) => effectiveRowSelection[project.id]),
+    pageCount: pageSelection.length,
     active: allMatchingSelected,
     onSelectAll: () => setEscalatedFor(filterSignature),
     matchDescription: filters.search

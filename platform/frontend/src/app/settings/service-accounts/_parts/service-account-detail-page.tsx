@@ -8,7 +8,7 @@ import {
   PowerOff,
   Trash2,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
@@ -41,19 +41,24 @@ import {
 import { PermissionButton } from "@/components/ui/permission-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { getAccountHealth } from "@/lib/service-account-status";
 import {
   type ServiceAccountDetail,
+  useBulkSetServiceAccountsDisabled,
   useDeleteServiceAccount,
   useServiceAccount,
-  useUpdateServiceAccount,
 } from "@/lib/service-account.query";
 import { useTeam } from "@/lib/teams/team.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { formatRoleName } from "@/lib/utils/role";
 // SPDX-SnippetEnd
+import {
+  DisableServiceAccountsDialog,
+  disableInsteadHint,
+} from "./disable-confirm-dialogs";
 import { ServiceAccountApiKeys } from "./service-account-api-keys";
 
 /**
@@ -88,9 +93,12 @@ export function ServiceAccountDetailPage({
     isLoadingError,
     refetch,
   } = useServiceAccount(serviceAccountId);
-  const updateMutation = useUpdateServiceAccount();
+  const setDisabledMutation = useBulkSetServiceAccountsDisabled();
   const deleteMutation = useDeleteServiceAccount();
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [disableOpen, setDisableOpen] = useState(false);
+  // The record is known to be missing: there is nothing its tabs could show.
+  const missing = !isPending && !isLoadingError && !account;
   // The credential tabs' create dialogs, opened by the header's main button.
   const [createKeyOpen, setCreateKeyOpen] = useState(false);
   const [addCredentialOpen, setAddCredentialOpen] = useState(false);
@@ -104,7 +112,26 @@ export function ServiceAccountDetailPage({
   const activeTab: DetailTab = DETAIL_TABS.some((tab) => tab.id === tabParam)
     ? (tabParam as DetailTab)
     : "overview";
-  const toggleDisabled = updateMutation.mutate;
+  const setDisabledMutate = setDisabledMutation.mutate;
+  // The same request and the same toast as the list's row action.
+  const setDisabled = useCallback(
+    (target: { id: string; name: string }, disabled: boolean) =>
+      setDisabledMutate(
+        { accounts: [target], disabled },
+        {
+          onSuccess: (outcome) => {
+            reportBulkOutcome({
+              outcome,
+              verb: disabled ? "Disabled" : "Enabled",
+              failureVerb: disabled ? "disable" : "enable",
+              noun: "service account",
+            });
+            setDisableOpen(false);
+          },
+        },
+      ),
+    [setDisabledMutate],
+  );
 
   useEffect(() => {
     setPageHeader({
@@ -120,16 +147,20 @@ export function ServiceAccountDetailPage({
           Back to service accounts
         </PageBackLink>
       ),
-      tabs: DETAIL_TABS.map((tab) => ({
-        label: tab.label,
-        href: detailTabHref(pathname, tab.id),
-        // The overview is the absence of `?tab=`, so it is a prefix of every
-        // other tab's URL; selection is decided here rather than by matching.
-        selected: activeTab === tab.id,
-      })),
+      // No tabs for a record that does not exist: they would open nothing.
+      tabs: missing
+        ? undefined
+        : DETAIL_TABS.map((tab) => ({
+            label: tab.label,
+            href: detailTabHref(pathname, tab.id),
+            // The overview is the absence of `?tab=`, so it is a prefix of
+            // every other tab's URL; selection is decided here rather than by
+            // matching.
+            selected: activeTab === tab.id,
+          })),
     });
     return () => setPageHeader(null);
-  }, [setPageHeader, account, activeTab, pathname]);
+  }, [setPageHeader, account, activeTab, pathname, missing]);
 
   useEffect(() => {
     if (!account) {
@@ -195,10 +226,9 @@ export function ServiceAccountDetailPage({
               {canUpdate && (
                 <DropdownMenuItem
                   onClick={() =>
-                    toggleDisabled({
-                      id: account.id,
-                      body: { disabled: !account.disabled },
-                    })
+                    account.disabled
+                      ? setDisabled(account, false)
+                      : setDisableOpen(true)
                   }
                 >
                   {account.disabled ? (
@@ -232,7 +262,7 @@ export function ServiceAccountDetailPage({
     router,
     canUpdate,
     canDelete,
-    toggleDisabled,
+    setDisabled,
     activeTab,
     federationAvailable,
   ]);
@@ -293,7 +323,11 @@ export function ServiceAccountDetailPage({
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
         title="Delete service account"
-        description="Deleting a service account immediately invalidates all of its API keys. To stop it reversibly, disable it instead."
+        description={
+          <span className="break-words">
+            {`Delete "${account.name}"? Its API keys stop working immediately.${disableInsteadHint(account)}`}
+          </span>
+        }
         isPending={deleteMutation.isPending}
         onConfirm={() =>
           deleteMutation.mutate(account.id, {
@@ -302,6 +336,12 @@ export function ServiceAccountDetailPage({
             },
           })
         }
+      />
+      <DisableServiceAccountsDialog
+        accounts={disableOpen ? [account] : null}
+        isPending={setDisabledMutation.isPending}
+        onCancel={() => setDisableOpen(false)}
+        onConfirm={() => setDisabled(account, true)}
       />
     </>
   );
@@ -318,8 +358,8 @@ type DetailTab = "overview" | "api-keys" | "federated-credentials";
 
 const DETAIL_TABS: { id: DetailTab; label: string }[] = [
   { id: "overview", label: "Overview" },
-  { id: "api-keys", label: "API Keys" },
-  { id: "federated-credentials", label: "Federated Credentials" },
+  { id: "api-keys", label: "API keys" },
+  { id: "federated-credentials", label: "Federated credentials" },
 ];
 
 function Overview({ account }: { account: ServiceAccountDetail }) {
@@ -341,7 +381,8 @@ function Overview({ account }: { account: ServiceAccountDetail }) {
             value: <AccountHealthBadge health={getAccountHealth(account)} />,
           },
           {
-            label: roles.length === 1 ? "Role" : "Roles",
+            // "Roles", as the list's column and the form's field are named.
+            label: "Roles",
             value: (
               <span className="flex flex-wrap gap-1">
                 {roles.map((role) => (
@@ -410,6 +451,7 @@ function Overview({ account }: { account: ServiceAccountDetail }) {
           resource="serviceAccount"
           id={account.id}
           standalone
+          hideAudience
         />
       </SettingsSection>
       {/* SPDX-SnippetEnd */}

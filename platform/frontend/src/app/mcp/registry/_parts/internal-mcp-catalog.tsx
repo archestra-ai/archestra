@@ -1722,6 +1722,8 @@ function McpServerCatalogSection({
     pageFullySelected:
       pageSelectableIds.length > 0 &&
       pageSelectableIds.every((id) => effectiveRowSelection[id]),
+    pageCount: pageSelectableIds.filter((id) => effectiveRowSelection[id])
+      .length,
     active: allMatchingSelected,
     onSelectAll: () => setEscalatedFor(filterSignature),
     matchDescription: "match the current filters",

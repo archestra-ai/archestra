@@ -444,3 +444,86 @@ test("creation, capability edits and deletion are audited without exposing secre
     audits.find((row) => row.action === "oauthClient.updated")?.after,
   ).toMatchObject({ scopes: ["a2a"] });
 });
+
+test("a client name is required, stored trimmed and unique whatever the case", async ({
+  makeMember,
+}) => {
+  await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
+  const create = (name: string) =>
+    ctx.app.inject({
+      method: "POST",
+      url: "/api/oauth-clients",
+      payload: {
+        name,
+        scopes: ["mcp"],
+        grantType: "authorization_code",
+        redirectUris: ["https://app.example.com/callback"],
+      },
+    });
+
+  const created = await create("  Support app  ");
+  expect(created.statusCode, created.body).toBe(200);
+  expect(created.json().name).toBe("Support app");
+
+  const blank = await create("   ");
+  expect(blank.statusCode).toBe(400);
+  expect(blank.json().error.message).toBe("Name is required");
+
+  const duplicate = await create("support APP");
+  expect(duplicate.statusCode).toBe(409);
+  expect(duplicate.json().error.message).toBe(
+    'An OAuth client named "Support app" already exists',
+  );
+  expect(
+    await ManagedOauthClientModel.listNames(ctx.organizationId),
+  ).toHaveLength(1);
+});
+
+test("a client only saves redirect URIs a sign-in can use", async ({
+  makeMember,
+}) => {
+  await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
+  const create = (name: string, redirectUris: string[]) =>
+    ctx.app.inject({
+      method: "POST",
+      url: "/api/oauth-clients",
+      payload: {
+        name,
+        scopes: ["mcp"],
+        grantType: "authorization_code",
+        redirectUris,
+      },
+    });
+
+  const script = await create("Script", ["javascript:alert(1)"]);
+  expect(script.statusCode).toBe(400);
+  expect(script.json().error.message).toBe(
+    'Redirect URI "javascript:alert(1)" is not accepted. A redirect URI cannot start with javascript:.',
+  );
+
+  const text = await create("Text", ["https://ok.example/cb", "not a url"]);
+  expect(text.statusCode).toBe(400);
+  expect(text.json().error.message).toBe(
+    'Redirect URI "not a url" is not accepted. Enter a full URL, such as https://app.example.com/callback.',
+  );
+
+  const plainHttp = await create("Plain", ["http://example.com/cb"]);
+  expect(plainHttp.statusCode).toBe(400);
+
+  const usable = await create("Usable", [
+    " https://app.example.com/callback ",
+    "http://localhost:8787/callback",
+    "com.example.app:/oauth2redirect",
+  ]);
+  expect(usable.statusCode, usable.body).toBe(200);
+  expect(usable.json().redirectUris).toEqual([
+    "https://app.example.com/callback",
+    "http://localhost:8787/callback",
+    "com.example.app:/oauth2redirect",
+  ]);
+  expect(
+    (await ManagedOauthClientModel.listNames(ctx.organizationId)).map(
+      (client) => client.name,
+    ),
+  ).toEqual(["Usable"]);
+});

@@ -53,7 +53,13 @@ import type {
 } from "@/types";
 import type { ResourceVisibilityScope } from "@/types/visibility";
 import { decryptSecretValue, isEncryptedSecret } from "@/utils/crypto";
+import { assertNameUpdateMatched } from "@/utils/name-conflict";
 import { escapeLikePattern } from "@/utils/sql-search";
+import {
+  type NameClaim,
+  providerKeyNameClaimForInsert,
+  providerKeyNameClaimForUpdate,
+} from "./_shared/name-claim";
 import ConversationModel from "./conversation";
 import CreatedByModel from "./created-by";
 import { LlmProviderApiKeyLabelModel } from "./entity-labels";
@@ -182,6 +188,8 @@ class LlmProviderApiKeyModel {
        * (`GithubAppAccountModel.isTaken`).
        */
       githubAppAccount?: { githubUrl: string; login: string };
+      /** From the name check; the key then holds its name against a racing save. */
+      nameClaim?: NameClaim;
     },
   ): Promise<LlmProviderApiKey> {
     return await db.transaction(async (tx) => {
@@ -202,6 +210,11 @@ class LlmProviderApiKeyModel {
               ...(options && "apiKeyValue" in options
                 ? { credentialKind: credentialKindOf(options.apiKeyValue) }
                 : {}),
+              ...providerKeyNameClaimForInsert({
+                name: data.name,
+                baseUrl: data.baseUrl,
+                claim: options?.nameClaim,
+              }),
             },
             userIdField: "createdBy",
             transaction: tx,
@@ -375,6 +388,41 @@ class LlmProviderApiKeyModel {
       .orderBy(schema.llmProviderApiKeysTable.createdAt);
 
     return apiKeys;
+  }
+
+  /**
+   * What tells one key of a provider from another in a list: its name, its
+   * Base URL and whose it is (`userId` null for a shared key). For the
+   * uniqueness check on key names.
+   */
+  static async listNamesForProvider(params: {
+    organizationId: string;
+    provider: SupportedProvider;
+  }): Promise<
+    Array<{
+      id: string;
+      name: string;
+      baseUrl: string | null;
+      userId: string | null;
+    }>
+  > {
+    return db
+      .select({
+        id: schema.llmProviderApiKeysTable.id,
+        name: schema.llmProviderApiKeysTable.name,
+        baseUrl: schema.llmProviderApiKeysTable.baseUrl,
+        userId: schema.llmProviderApiKeysTable.userId,
+      })
+      .from(schema.llmProviderApiKeysTable)
+      .where(
+        and(
+          eq(
+            schema.llmProviderApiKeysTable.organizationId,
+            params.organizationId,
+          ),
+          eq(schema.llmProviderApiKeysTable.provider, params.provider),
+        ),
+      );
   }
 
   /**
@@ -1713,6 +1761,19 @@ class LlmProviderApiKeyModel {
   static async update(
     id: string,
     data: UpdateLlmProviderApiKey,
+    options?: {
+      /**
+       * From the name check of an update that sets the name or the Base URL,
+       * with the name and Base URL the key holds after it.
+       */
+      nameClaim?: {
+        claim: NameClaim;
+        name: string;
+        baseUrl: string | null;
+        expectedName: string;
+        expectedBaseUrl: string | null;
+      };
+    },
   ): Promise<LlmProviderApiKey | null> {
     return await db.transaction(async (tx) => {
       // Promoting a key to primary demotes the current primary in its
@@ -1740,10 +1801,23 @@ class LlmProviderApiKeyModel {
           // the record so the next read classifies the new value, unless the
           // caller records it (recordCredentialKind) after this update.
           ...(data.secretId !== undefined && { credentialKind: null }),
+          ...(options?.nameClaim
+            ? providerKeyNameClaimForUpdate({
+                columns: schema.llmProviderApiKeysTable,
+                ...options.nameClaim,
+              })
+            : {}),
         })
-        .where(eq(schema.llmProviderApiKeysTable.id, id))
+        .where(
+          and(
+            eq(schema.llmProviderApiKeysTable.id, id),
+            options?.nameClaim &&
+              sql`${schema.llmProviderApiKeysTable.name} = ${options.nameClaim.expectedName} AND ${schema.llmProviderApiKeysTable.baseUrl} IS NOT DISTINCT FROM ${options.nameClaim.expectedBaseUrl}::text`,
+          ),
+        )
         .returning();
 
+      assertNameUpdateMatched(updated, options?.nameClaim !== undefined);
       return updated ?? null;
     });
   }

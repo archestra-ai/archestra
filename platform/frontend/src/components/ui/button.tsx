@@ -23,8 +23,11 @@ const buttonVariants = cva(
         // A combobox trigger is a form field, so its edge takes the 3:1
         // `--input` boundary; a plain outline button is identified by its
         // label and keeps the soft decorative `--border`.
+        // The field edge and the dark edge are as specific as the base
+        // `aria-invalid` rule and come after it, so an invalid combobox
+        // trigger restates its red edge here to keep it.
         outline:
-          "border bg-background [&[role=combobox]]:border-input hover:bg-accent hover:text-accent-foreground dark:bg-input/30 dark:border-input dark:hover:bg-input/50 aria-disabled:hover:bg-background aria-disabled:hover:text-inherit dark:aria-disabled:hover:bg-input/30",
+          "border bg-background [&[role=combobox]]:border-input [&[role=combobox]]:aria-invalid:border-destructive dark:aria-invalid:border-destructive hover:bg-accent hover:text-accent-foreground dark:bg-input/30 dark:border-input dark:hover:bg-input/50 aria-disabled:hover:bg-background aria-disabled:hover:text-inherit dark:aria-disabled:hover:bg-input/30",
         "outline-transparent":
           "border bg-transparent hover:bg-accent/50 hover:text-accent-foreground aria-disabled:hover:bg-transparent aria-disabled:hover:text-inherit",
         secondary:

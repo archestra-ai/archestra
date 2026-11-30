@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import {
   useSetSettingsAction,
@@ -17,13 +17,12 @@ import { Form } from "@/components/ui/form";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   UnsavedChangesDialog,
-  useBeforeUnloadWhileDirty,
-  useGuardedInAppNavigation,
-  useUnsavedChangesGuard,
+  usePageUnsavedChangesGuard,
 } from "@/components/unsaved-changes-guard";
 import { WizardFooter } from "@/components/wizard-footer";
 import { useAllPermissions } from "@/lib/auth/auth.query";
-import { useRouter, useSearchParams } from "@/lib/navigation";
+import { useSubmitLock } from "@/lib/hooks/use-submit-lock";
+import { useSearchParams } from "@/lib/navigation";
 import { useRole, useUpdateRole } from "@/lib/role.query";
 import { allPermissionRows, countGranted } from "./permission-list-model.ee";
 import {
@@ -37,12 +36,12 @@ import {
  * role cannot be edited, so its edit URL lands on its detail page.
  */
 export function RoleEditPage({ roleId }: { roleId: string }) {
-  const router = useRouter();
   const setPageHeader = useSetSettingsPageHeader();
   const setActionButton = useSetSettingsAction();
   const { data: role, isPending, isLoadingError, refetch } = useRole(roleId);
   const { data: grantable } = useAllPermissions();
   const updateMutation = useUpdateRole();
+  const runSubmit = useSubmitLock(updateMutation.isPending);
   // Back, Cancel and Save all return to where the edit was opened from: the
   // roles table (its pencil adds `?from=list`) or the role's own page.
   const fromList = useSearchParams().get("from") === "list";
@@ -64,7 +63,7 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
     setPageHeader({
       title: role ? (
         <span className="block min-w-0 truncate">
-          Edit <span className="capitalize">{role.name}</span>
+          Edit <span>{role.name}</span>
         </span>
       ) : (
         "Edit role"
@@ -85,46 +84,30 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
     setActionButton(null);
   }, [setActionButton]);
 
-  // Leaving with unsaved edits asks first: the back link, the sidebar and the
-  // Cancel button all go through the same confirmation.
-  const pendingHrefRef = useRef<string | null>(null);
-  const guard = useUnsavedChangesGuard({
-    isDirty,
-    onOpenChange: (open) => {
-      if (open) return;
-      const next = pendingHrefRef.current;
-      pendingHrefRef.current = null;
-      router.push(next ?? returnHref);
-    },
-  });
-  const requestNavigate = useCallback(
-    (next: string) => {
-      pendingHrefRef.current = next;
-      guard.requestClose();
-    },
-    [guard],
-  );
-  useGuardedInAppNavigation({ isDirty, onRequestNavigate: requestNavigate });
-  useBeforeUnloadWhileDirty(isDirty);
+  // Leaving with unsaved edits asks first: the back link, the sidebar, browser
+  // Back, and the Cancel button all go through the same confirmation.
+  const guard = usePageUnsavedChangesGuard(isDirty);
 
   const submit = form.handleSubmit((values) => {
     if (!role) return;
-    updateMutation.mutate(
-      {
-        roleId: role.id,
-        data: {
-          name: values.name.trim(),
-          description: values.description.trim() || undefined,
-          permission: values.permission,
+    runSubmit(() =>
+      updateMutation.mutate(
+        {
+          roleId: role.id,
+          data: {
+            name: values.name.trim(),
+            description: values.description.trim(),
+            permission: values.permission,
+          },
+        } as Parameters<typeof updateMutation.mutate>[0],
+        {
+          onSuccess: () => {
+            // The saved values are the new baseline, so leaving no longer asks.
+            form.reset(values);
+            guard.leaveWithoutAsking(returnHref);
+          },
         },
-      } as Parameters<typeof updateMutation.mutate>[0],
-      {
-        onSuccess: () => {
-          // The saved values are the new baseline, so leaving no longer asks.
-          form.reset(values);
-          router.push(returnHref);
-        },
-      },
+      ),
     );
   });
 
@@ -159,7 +142,10 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
         <WizardFooter>
           <span className="text-xs text-muted-foreground">
             {isDirty ? (
-              <span>Unsaved changes · {selected} permissions selected</span>
+              <span>
+                Unsaved changes · {selected}{" "}
+                {selected === 1 ? "permission" : "permissions"} selected
+              </span>
             ) : (
               <span>No changes yet</span>
             )}
@@ -169,7 +155,7 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
               size="sm"
               type="button"
               variant="outline"
-              onClick={() => requestNavigate(returnHref)}
+              onClick={() => guard.requestNavigate(returnHref)}
             >
               Cancel
             </Button>

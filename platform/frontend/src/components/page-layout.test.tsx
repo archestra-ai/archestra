@@ -459,6 +459,59 @@ describe("PageLayout header", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveClass("min-w-0");
   });
 
+  it("keeps the title's longest word whole beside the actions, which wrap to their own row instead", () => {
+    // jsdom lays nothing out, so this pins the three things the browser needs
+    // for it: a row that wraps, a title box that may not go narrower than its
+    // content (no `min-w-0`), and a cap at the header's width so a name
+    // longer than the header still breaks instead of overflowing.
+    render(
+      <PageLayout
+        title="Environments"
+        description="Namespaces and egress policies."
+        actionButton={<button type="button">Add environment</button>}
+      >
+        <div />
+      </PageLayout>,
+    );
+
+    const titleRow = screen
+      .getByRole("heading", { level: 1 })
+      .closest("[data-page-title-row]") as HTMLElement;
+    expect(titleRow).not.toHaveClass("min-w-0");
+    expect(titleRow).toHaveClass("max-w-full");
+    const copy = titleRow.parentElement?.parentElement as HTMLElement;
+    expect(copy).not.toHaveClass("sm:min-w-0");
+    expect(copy).toHaveClass("sm:max-w-full");
+    const row = copy.parentElement as HTMLElement;
+    expect(row).toHaveClass("flex-wrap");
+    expect(row).toContainElement(
+      screen.getByRole("button", { name: "Add environment" }),
+    );
+  });
+
+  it("lets a title that is composed markup give way as it says itself, as before", () => {
+    // A record page truncates the record's name inside its own title markup.
+    // Holding that title at its full width would push the actions to a second
+    // row for every long name.
+    render(
+      <PageLayout
+        icon={<svg />}
+        title={<span className="block min-w-0 truncate">A long project</span>}
+        actionButton={<button type="button">Edit</button>}
+      >
+        <div />
+      </PageLayout>,
+    );
+
+    const titleRow = screen
+      .getByRole("heading", { level: 1 })
+      .closest("[data-page-title-row]") as HTMLElement;
+    expect(titleRow).toHaveClass("min-w-0");
+    expect(titleRow.parentElement).toHaveClass("sm:min-w-0");
+    expect(titleRow.parentElement?.parentElement).toHaveClass("contents");
+    expect(titleRow.parentElement?.parentElement).not.toHaveClass("sm:flex");
+  });
+
   it("does not change header height when an action is present without a description", () => {
     render(
       <PageLayout

@@ -7,6 +7,14 @@ import { usePathname } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import { APPEARANCE_PAGES } from "./appearance-pages";
 
+export const APPEARANCE_PAGE_LABELS: Readonly<Record<string, string>> =
+  Object.fromEntries(
+    APPEARANCE_PAGES.map((page) => [
+      `/settings/appearance/${page.id}`,
+      page.label,
+    ]),
+  );
+
 export function AppearanceSubnav() {
   const pathname = usePathname();
   return (

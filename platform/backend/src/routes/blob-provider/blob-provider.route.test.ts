@@ -10,6 +10,7 @@ import {
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import AuditLogModel from "@/models/audit-log";
 import BlobProviderModel from "@/models/blob-provider";
+import SecretModel from "@/models/secret";
 import { secretManager } from "@/secrets-manager";
 import { costExportService } from "@/services/cost-export";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -191,12 +192,9 @@ describe("blob provider routes", () => {
       message: 'Bucket "finops" does not exist in us-east-1.',
       internal_code: "blob_provider_connection_failed",
     });
-    expect(
-      await BlobProviderModel.findByName({
-        organizationId,
-        name: "missing-bucket",
-      }),
-    ).toBeNull();
+    expect(await BlobProviderModel.findByOrganization(organizationId)).toEqual(
+      [],
+    );
   });
 
   test("skipConnectionTest saves a configuration that can't connect yet", async () => {
@@ -214,6 +212,237 @@ describe("blob provider routes", () => {
     });
 
     expect(response.statusCode).toBe(200);
+  });
+
+  test("a name another provider has is refused whatever the case, and a provider keeps its own name editable", async () => {
+    const config = s3Config({ authMethod: "default_chain" });
+    const first = await create({ name: "FinOps exports", config });
+    expect(first.statusCode, first.body).toBe(200);
+
+    const caseOnly = await create({ name: " finops  EXPORTS ", config });
+    expect(caseOnly.statusCode).toBe(409);
+    expect(caseOnly.json().error.message).toBe(
+      'A blob provider named "FinOps exports" already exists',
+    );
+
+    const other = await create({ name: "Archive", config });
+    const patch = (id: string, payload: Record<string, unknown>) =>
+      app.inject({
+        method: "PUT",
+        url: `/api/blob-providers/${id}`,
+        payload: { skipConnectionTest: true, ...payload },
+      });
+    expect(
+      (await patch(other.json().id, { name: "FINOPS exports" })).statusCode,
+    ).toBe(409);
+    const recased = await patch(first.json().id, { name: "finops exports" });
+    expect(recased.statusCode, recased.body).toBe(200);
+    expect(recased.json().name).toBe("finops exports");
+  });
+
+  // Two saves can both pass the name check before either writes. The loser
+  // then meets the database's unique index.
+  describe("a save that loses a race for a name", () => {
+    const accessKey = {
+      config: s3Config({ authMethod: "access_key" }),
+      credentials: { accessKeyId: "AKIAEXAMPLE", secretAccessKey: "shh" },
+    };
+
+    /** The next name check sees no providers, as if the winner had not committed yet. */
+    function blindNextNameCheck() {
+      vi.spyOn(BlobProviderModel, "findByOrganization").mockResolvedValueOnce(
+        [],
+      );
+    }
+
+    test("a create answers 409 with the name sentence and leaves no secret behind", async () => {
+      expect((await create({ name: "Exports", ...accessKey })).statusCode).toBe(
+        200,
+      );
+      const secretsBefore = await SecretModel.count();
+      blindNextNameCheck();
+
+      const lost = await create({ name: "Exports", ...accessKey });
+
+      expect(lost.statusCode, lost.body).toBe(409);
+      expect(lost.json().error.message).toBe(
+        'A blob provider named "Exports" already exists',
+      );
+      expect(
+        await BlobProviderModel.findByOrganization(organizationId),
+      ).toHaveLength(1);
+      expect(await SecretModel.count()).toBe(secretsBefore);
+    });
+
+    test("a rename answers 409 with the name sentence and keeps the old name", async () => {
+      await create({ name: "Exports", ...accessKey });
+      const archive = await create({
+        name: "Archive",
+        config: s3Config({ authMethod: "default_chain" }),
+      });
+      const secretsBefore = await SecretModel.count();
+      blindNextNameCheck();
+
+      // The rename also moves the provider to access keys, which stores a
+      // secret before the row is written.
+      const lost = await app.inject({
+        method: "PUT",
+        url: `/api/blob-providers/${archive.json().id}`,
+        payload: { name: "Exports", skipConnectionTest: true, ...accessKey },
+      });
+
+      expect(lost.statusCode, lost.body).toBe(409);
+      expect(lost.json().error.message).toBe(
+        'A blob provider named "Exports" already exists',
+      );
+      const stored = await BlobProviderModel.findById({
+        id: archive.json().id,
+        organizationId,
+      });
+      expect(stored).toMatchObject({ name: "Archive", secretId: null });
+      expect(await SecretModel.count()).toBe(secretsBefore);
+    });
+  });
+
+  test("a malformed bucket, region or key prefix is refused before any connection test, even with skipConnectionTest", async () => {
+    let storeCalls = 0;
+    s3.send = async () => {
+      storeCalls++;
+      return {};
+    };
+    const base = s3Config({ authMethod: "default_chain" });
+
+    for (const [override, message] of [
+      [
+        { bucket: "Bad Bucket Name!! ../etc" },
+        "Bucket must be a bucket name (3-255 letters, digits, dots, dashes and underscores, starting and ending with a letter or digit)",
+      ],
+      [
+        { region: "not a region!!" },
+        "Region must be a region name such as us-east-1 (letters, digits and dashes)",
+      ],
+      [
+        { keyPrefix: "../../etc/ <x>" },
+        "Key prefix must be a folder path such as exports/costs (folder names separated by slashes; no backslashes, tabs or line breaks, and no folder named . or ..)",
+      ],
+    ] as const) {
+      for (const skipConnectionTest of [false, true]) {
+        const response = await create({
+          name: "malformed",
+          config: { ...base, ...override },
+          skipConnectionTest,
+        });
+
+        expect(response.statusCode, response.body).toBe(400);
+        expect(response.json().error.message).toBe(message);
+      }
+    }
+    expect(storeCalls).toBe(0);
+    expect(await BlobProviderModel.findByOrganization(organizationId)).toEqual(
+      [],
+    );
+  });
+
+  test("a key prefix takes the characters the stores accept: spaces, any script, and + @ :", async () => {
+    const base = s3Config({ authMethod: "default_chain" });
+    for (const [index, keyPrefix] of [
+      "team exports/2026",
+      "année/données",
+      "a+b@c:d",
+      "/экспорт/2026/",
+    ].entries()) {
+      const response = await create({
+        name: `prefix ${index}`,
+        config: { ...base, keyPrefix },
+        skipConnectionTest: true,
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json().config.keyPrefix).toBe(
+        keyPrefix.replace(/^\/+|\/+$/g, ""),
+      );
+    }
+  });
+
+  test("a name of any accepted length saves with stored credentials: the secret's label is fitted to its column", async () => {
+    // The secret is labelled `blob-provider-<name>`, which is longer than
+    // the label's 256 characters for a name of 243 or more.
+    for (const length of [243, 256]) {
+      const name = `${length} `.padEnd(length, "n");
+      const response = await create({
+        name,
+        config: s3Config({ authMethod: "access_key" }),
+        credentials: { accessKeyId: "AKIA", secretAccessKey: "s3cr3t" },
+        skipConnectionTest: true,
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({ name, hasCredentials: true });
+      const row = await BlobProviderModel.findById({
+        id: response.json().id,
+        organizationId,
+      });
+      const secret = await secretManager().getSecret(row?.secretId ?? "");
+      expect(secret?.secret).toEqual({
+        accessKeyId: "AKIA",
+        secretAccessKey: "s3cr3t",
+      });
+    }
+    const tooLong = await create({
+      name: "n".repeat(257),
+      config: s3Config({ authMethod: "access_key" }),
+      credentials: { accessKeyId: "AKIA", secretAccessKey: "s3cr3t" },
+      skipConnectionTest: true,
+    });
+    expect(tooLong.statusCode).toBe(400);
+    expect(tooLong.json().error.message).toBe(
+      "Name must be at most 256 characters",
+    );
+  });
+
+  test("a provider stored with a malformed location is still editable until that field changes", async () => {
+    const legacy = await BlobProviderModel.create({
+      organizationId,
+      name: "legacy",
+      config: {
+        type: "s3",
+        bucket: "Bad Bucket Name!!",
+        region: "us-east-1",
+        keyPrefix: "my\\folder",
+        endpoint: null,
+        forcePathStyle: false,
+        authMethod: "default_chain",
+        roleArn: null,
+        externalId: null,
+      },
+      secretId: null,
+    });
+    const patch = (config: Record<string, unknown>) =>
+      app.inject({
+        method: "PUT",
+        url: `/api/blob-providers/${legacy.id}`,
+        payload: {
+          skipConnectionTest: true,
+          config: {
+            type: "s3",
+            bucket: "Bad Bucket Name!!",
+            region: "us-east-1",
+            keyPrefix: "my\\folder",
+            authMethod: "default_chain",
+            ...config,
+          },
+        },
+      });
+
+    const regionOnly = await patch({ region: "eu-west-1" });
+    expect(regionOnly.statusCode, regionOnly.body).toBe(200);
+    expect(regionOnly.json().config).toMatchObject({
+      bucket: "Bad Bucket Name!!",
+      region: "eu-west-1",
+    });
+
+    const anotherBadBucket = await patch({ bucket: "Still Bad!!" });
+    expect(anotherBadBucket.statusCode).toBe(400);
   });
 
   test("an edit is tested with the stored credentials when none are sent", async () => {

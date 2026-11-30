@@ -25,6 +25,7 @@ import {
   DEFAULT_VAULT_TOKEN,
   getAgentCatalogImages,
   gibFromMiB,
+  isValidCidr,
   isValidK8sCpuQuantity,
   isValidK8sMemoryQuantity,
   type LogContentMode,
@@ -55,7 +56,6 @@ import {
   type EmailProviderType,
   EmailProviderTypeSchema,
 } from "@/types/email-provider-type";
-import { isValidCidr } from "@/utils/network";
 
 type ProcessType = "web" | "worker" | "all";
 type FileStorageProviderType = "db" | "filesystem" | "s3";

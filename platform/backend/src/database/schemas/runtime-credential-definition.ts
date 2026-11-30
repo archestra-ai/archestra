@@ -21,6 +21,13 @@ const runtimeCredentialDefinitionsTable = pgTable(
     organizationId: text("organization_id").notNull(),
     key: text("key").notNull(),
     name: text("name").notNull(),
+    /**
+     * A digest of the name's comparison key, written by saves that ran the
+     * name check. See models/_shared/name-claim.ts.
+     */
+    nameKey: text("name_key"),
+    /** The exact name `nameKey` was computed from. The claim counts only while this equals `name`. */
+    nameKeySource: text("name_key_source"),
     kind: text("kind").$type<CredentialKind>().notNull().default("secret"),
     githubUrl: text("github_url"),
     appId: text("app_id"),
@@ -57,6 +64,10 @@ const runtimeCredentialDefinitionsTable = pgTable(
       table.organizationId,
       table.key,
     ),
+    // Two saves that both ran the name check cannot both hold one name.
+    uniqueIndex("credential_definitions_name_key_uidx")
+      .on(table.organizationId, table.nameKey)
+      .where(sql`${table.nameKeySource} = ${table.name}`),
   ],
 );
 

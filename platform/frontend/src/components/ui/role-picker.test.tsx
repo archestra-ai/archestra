@@ -3,6 +3,12 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  Dialog,
+  DialogContent,
+  DialogStickyFooter,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { RolePicker } from "@/components/ui/role-picker";
 import { useAllPermissions } from "@/lib/auth/auth.query";
 import { useRoles } from "@/lib/role.query";
@@ -195,5 +201,104 @@ describe("RolePicker", () => {
     expect(screen.getByTestId("value")).toHaveTextContent(
       "member,fixed:mcp-gateways:writer",
     );
+  });
+
+  describe("in a dialog", () => {
+    /**
+     * Lay out the field and the dialog's buttons at the given heights, in a
+     * window tall enough that the menu stays on the side it was given.
+     */
+    function layOut({ fieldTop, footerTop }: Record<string, number>) {
+      vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
+        1000,
+      );
+      vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(
+        1440,
+      );
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+        function (this: Element) {
+          const top = this.matches('[role="combobox"]')
+            ? fieldTop
+            : this.matches('[data-slot="dialog-footer"]')
+              ? footerTop
+              : 0;
+          const height = top ? 36 : 0;
+          return {
+            x: 0,
+            y: top,
+            top,
+            bottom: top + height,
+            left: 0,
+            right: 0,
+            width: 0,
+            height,
+            toJSON: () => ({}),
+          };
+        },
+      );
+    }
+
+    function renderInDialog() {
+      return render(
+        <Dialog open>
+          <DialogContent aria-describedby={undefined}>
+            <DialogTitle>Change roles</DialogTitle>
+            <Harness />
+            <DialogStickyFooter>
+              <span>Update roles</span>
+            </DialogStickyFooter>
+          </DialogContent>
+        </Dialog>,
+      );
+    }
+
+    it("opens above the field when the menu would cover the dialog's buttons", async () => {
+      const user = userEvent.setup();
+      layOut({ fieldTop: 430, footerTop: 500 });
+      renderInDialog();
+      await user.click(screen.getByRole("combobox", { name: "Roles" }));
+      expect(screen.getByRole("dialog", { name: "Roles" })).toHaveAttribute(
+        "data-side",
+        "top",
+      );
+    });
+
+    it("opens under the field when the menu ends above the dialog's buttons", async () => {
+      const user = userEvent.setup();
+      layOut({ fieldTop: 430, footerTop: 900 });
+      renderInDialog();
+      await user.click(screen.getByRole("combobox", { name: "Roles" }));
+      expect(screen.getByRole("dialog", { name: "Roles" })).toHaveAttribute(
+        "data-side",
+        "bottom",
+      );
+    });
+
+    it("uses the larger space above the field on phones when the menu must shrink", async () => {
+      const user = userEvent.setup();
+      vi.stubGlobal("innerWidth", 390);
+      try {
+        layOut({ fieldTop: 300, footerTop: 370 });
+        renderInDialog();
+        await user.click(screen.getByRole("combobox", { name: "Roles" }));
+        expect(screen.getByRole("dialog", { name: "Roles" })).toHaveAttribute(
+          "data-side",
+          "top",
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("stays under the field when there is no room above it either", async () => {
+      const user = userEvent.setup();
+      layOut({ fieldTop: 200, footerTop: 270 });
+      renderInDialog();
+      await user.click(screen.getByRole("combobox", { name: "Roles" }));
+      expect(screen.getByRole("dialog", { name: "Roles" })).toHaveAttribute(
+        "data-side",
+        "bottom",
+      );
+    });
   });
 });

@@ -357,6 +357,33 @@ class OrganizationModel {
     return updatedOrganization || null;
   }
 
+  /**
+   * Patch the organization after `validate` has seen the stored row under a
+   * row lock. For settings whose validity depends on what is stored (names
+   * that must stay distinct): two saves cannot both pass on a copy the other
+   * is about to change. `validate` throws to refuse; reads it makes through
+   * `tx` see the locked state.
+   */
+  static async patchAfterLockedCheck(params: {
+    id: string;
+    data: Partial<Organization>;
+    validate: (stored: Organization, tx: Transaction) => void | Promise<void>;
+  }): Promise<Organization | null> {
+    const updated = await withDbTransaction(async (tx) => {
+      await OrganizationModel.lockRowForUpdate(params.id, tx);
+      const stored = await OrganizationModel.getById(params.id, tx);
+      if (!stored) return null;
+      await params.validate(stored, tx);
+      return OrganizationModel.patchInTransaction({
+        id: params.id,
+        data: params.data,
+        tx,
+      });
+    });
+    await OrganizationModel.invalidateSettingsCaches(params.id);
+    return updated;
+  }
+
   /** Used by the browser policy's cluster fence; cache invalidation follows commit. */
   static async patchInTransaction(params: {
     id: string;
@@ -369,6 +396,26 @@ class OrganizationModel {
       .where(eq(schema.organizationsTable.id, params.id))
       .returning();
     return row ?? null;
+  }
+
+  /**
+   * Stop naming an agent as an organization's default agent.
+   *
+   * Agents soft-delete, so the column's `ON DELETE SET NULL` never fires and
+   * the setting would keep the id of an agent nobody can pick or run: the
+   * settings page then shows an empty picker over a stored dead id. Mirrors
+   * {@link MemberModel.clearDefaultAgent}: restoring the agent does not bring
+   * the setting back.
+   */
+  static async clearDefaultAgent(agentId: string): Promise<void> {
+    const cleared = await db
+      .update(schema.organizationsTable)
+      .set({ defaultAgentId: null })
+      .where(eq(schema.organizationsTable.defaultAgentId, agentId))
+      .returning({ id: schema.organizationsTable.id });
+    for (const organization of cleared) {
+      await OrganizationModel.invalidateSettingsCaches(organization.id);
+    }
   }
 
   static async invalidateSettingsCaches(id: string): Promise<void> {

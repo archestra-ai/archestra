@@ -1,9 +1,15 @@
 "use client";
-import type { archestraApiTypes } from "@archestra/shared";
+import {
+  type archestraApiTypes,
+  getResourceNameProblem,
+  parseRedirectUriLines,
+  RESOURCE_NAME_RULES,
+} from "@archestra/shared";
 import type { OAuthClientScope } from "@archestra/shared/oauth";
 import { useMutation } from "@tanstack/react-query";
 import { Bot, Network, Workflow } from "lucide-react";
-import { type UseFormReturn, useWatch } from "react-hook-form";
+import { type RefObject, useEffect, useReducer } from "react";
+import { type Resolver, type UseFormReturn, useWatch } from "react-hook-form";
 import { AdvancedLabelsSection } from "@/components/advanced-labels-section";
 import type { ProfileLabelsRef } from "@/components/agent-labels";
 import type { AgentSelectorAgent } from "@/components/agent-selector";
@@ -34,6 +40,17 @@ export type OAuthClientFormValues =
   archestraApiTypes.CreateOauthClientData["body"] & {
     redirectUrisText: string;
   };
+/** What a form hands {@link oauthClientFormResolver} as `useForm`'s `context`. */
+export type OAuthClientFormContext = {
+  /** The redirect URIs of the client being edited, which are not re-checked. */
+  storedRedirectUris?: readonly string[];
+  /**
+   * The name of the client being edited. Left as it is, it is not held
+   * against the name rule: a client saved before the rule, with a blank
+   * name, can still have its other fields saved.
+   */
+  storedName?: string;
+};
 export const oauthCapabilities = [
   {
     scope: "mcp",
@@ -59,13 +76,20 @@ export function OAuthClientScopePicker({
   value,
   onChange,
   disabled,
+  error,
 }: {
   disabled?: boolean;
   value: OAuthClientScope[];
   onChange: (value: OAuthClientScope[]) => void;
+  /** Why the selection cannot be saved, shown under the choices. */
+  error?: string;
 }) {
   return (
-    <fieldset className="space-y-2">
+    <fieldset
+      className="space-y-2"
+      aria-invalid={error ? true : undefined}
+      aria-describedby={error ? "oauth-scope-error" : undefined}
+    >
       <legend className="text-sm font-medium">What can it access?</legend>
       <p className="text-xs text-muted-foreground">
         Select every capability this application needs.
@@ -102,6 +126,11 @@ export function OAuthClientScopePicker({
           </Label>
         ))}
       </div>
+      {error && (
+        <p id="oauth-scope-error" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
     </fieldset>
   );
 }
@@ -113,6 +142,7 @@ export function OAuthClientAccessFields({
   providerApiKeys,
   showServiceAccount = true,
   providerAccessSurface = "edit",
+  storedRedirectUris,
 }: {
   form: UseFormReturn<OAuthClientFormValues>;
   gateways: AgentSelectorAgent[];
@@ -120,6 +150,8 @@ export function OAuthClientAccessFields({
   providerApiKeys: archestraApiTypes.GetLlmProviderApiKeysResponses["200"];
   showServiceAccount?: boolean;
   providerAccessSurface?: "create" | "edit";
+  /** The redirect URIs of the client being edited, which are not re-checked. */
+  storedRedirectUris?: readonly string[];
 }) {
   const values = useWatch({
     control: form.control,
@@ -131,6 +163,9 @@ export function OAuthClientAccessFields({
       values.scopes.includes("mcp") ||
       (agent.agentType === "agent" && values.scopes.includes("a2a")),
   );
+  // What the last save attempt refused, shown under the field it is about
+  // until that field changes (see `oauthClientFormResolver`).
+  const errors = form.formState.errors;
   return (
     <div className="space-y-5">
       {showServiceAccount && !userMode && (
@@ -150,10 +185,13 @@ export function OAuthClientAccessFields({
       )}
       {userMode && (
         <RedirectUrisField
+          storedUris={storedRedirectUris}
           value={values.redirectUrisText}
-          onChange={(value) =>
-            form.setValue("redirectUrisText", value, { shouldDirty: true })
-          }
+          error={errors.redirectUrisText?.message}
+          onChange={(value) => {
+            form.clearErrors("redirectUrisText");
+            form.setValue("redirectUrisText", value, { shouldDirty: true });
+          }}
         />
       )}
       {values.scopes.some((scope) => scope === "mcp" || scope === "a2a") && (
@@ -179,9 +217,11 @@ export function OAuthClientAccessFields({
               : undefined
           }
           value={values.allowedGatewayIds ?? []}
-          onValueChange={(value) =>
-            form.setValue("allowedGatewayIds", value, { shouldDirty: true })
-          }
+          error={errors.allowedGatewayIds?.message}
+          onValueChange={(value) => {
+            form.clearErrors("allowedGatewayIds");
+            form.setValue("allowedGatewayIds", value, { shouldDirty: true });
+          }}
         />
       )}
       <OAuthClientProviderAccessFields
@@ -259,6 +299,43 @@ export function OAuthClientAdvancedFields({
   );
 }
 
+/**
+ * The heading of the section {@link OAuthClientAdvancedFields} fills, named
+ * after what that section holds for these values: a client that signs in for
+ * its users has no service account, and only an LLM Proxy client has a budget.
+ */
+export function describeOauthClientAdvancedSection(
+  values: Pick<OAuthClientFormValues, "grantType" | "scopes">,
+): { title: string; description: string } {
+  const userMode = values.grantType === "authorization_code";
+  const llm = values.scopes.includes("llm:proxy");
+  const parts = [
+    ...(userMode
+      ? []
+      : [
+          {
+            name: "identity",
+            holds: "the service account whose permissions the client uses",
+          },
+        ]),
+    ...(llm
+      ? [
+          {
+            name: "budget",
+            holds: userMode
+              ? "a cap on its LLM spend"
+              : "what its LLM spend is charged to",
+          },
+        ]
+      : []),
+    { name: "labels", holds: "labels for filtering" },
+  ];
+  return {
+    title: capitalize(joinWithAnd(parts.map((part) => part.name))),
+    description: `Optional. ${capitalize(joinWithAnd(parts.map((part) => part.holds)))}.`,
+  };
+}
+
 export function oauthClientFormBody(
   values: OAuthClientFormValues,
   gateways: AgentSelectorAgent[],
@@ -288,10 +365,7 @@ export function oauthClientFormBody(
     ),
     ...(values.grantType === "authorization_code"
       ? {
-          redirectUris: values.redirectUrisText
-            .split(/\r?\n/)
-            .map((uri) => uri.trim())
-            .filter(Boolean),
+          redirectUris: parseRedirectUriLines(values.redirectUrisText).uris,
         }
       : {
           providerApiKeys: values.providerApiKeys,
@@ -417,20 +491,79 @@ export function useOauthClientScopeChange(
       });
     },
   });
-  return { change: mutation.mutate, isPending: mutation.isPending };
+  return {
+    change: (scopes: OAuthClientScope[]) => {
+      // Which access fields are required follows the scopes, so what the last
+      // save attempt said about them no longer holds.
+      form.clearErrors(["scopes", "allowedGatewayIds", "providerApiKeys"]);
+      mutation.mutate(scopes);
+    },
+    isPending: mutation.isPending,
+  };
 }
 
-export function oauthClientFormReady(values: OAuthClientFormValues): boolean {
-  if (!values.name.trim() || !values.scopes.length) return false;
-  if (values.grantType === "authorization_code")
-    return values.redirectUrisText.trim().length > 0;
-  return (
-    (!values.scopes.includes("llm:proxy") ||
-      !!values.includeFutureProviders ||
-      !!values.providerApiKeys?.length) &&
-    (!values.scopes.some((scope) => scope === "mcp" || scope === "a2a") ||
-      !!values.allowedGatewayIds?.length)
+/**
+ * The form's validation, for `useForm({ resolver })`. `form.trigger` and
+ * `form.handleSubmit` then put each problem in `formState.errors` under its
+ * field, where the field components show it, so a save button never has to be
+ * greyed out to stop an incomplete form.
+ */
+export const oauthClientFormResolver: Resolver<
+  OAuthClientFormValues,
+  OAuthClientFormContext
+> = (values, context) => {
+  const problems = Object.entries(oauthClientFormProblems(values, context));
+  if (problems.length === 0) return { values, errors: {} };
+  return {
+    values: {},
+    errors: Object.fromEntries(
+      problems.map(([field, message]) => [
+        field,
+        { type: "validate", message },
+      ]),
+    ),
+  };
+};
+
+/**
+ * After a save the form refused, moves focus to the first field marked as
+ * the cause, which also scrolls it into view. A field that takes focus
+ * itself is marked `aria-invalid`; a group of controls is marked
+ * `data-invalid` and its first control takes the focus.
+ */
+export function useFocusFirstOauthClientProblem(
+  form: UseFormReturn<OAuthClientFormValues>,
+  containerRef: RefObject<HTMLElement | null>,
+) {
+  const attempts = form.formState.submitCount;
+  const [stepAttempts, focusAfterStepValidation] = useReducer(
+    (count: number) => count + 1,
+    0,
   );
+  useEffect(() => {
+    if (!attempts && !stepAttempts) return;
+    const marked = containerRef.current?.querySelector<HTMLElement>(
+      '[aria-invalid="true"], [data-invalid="true"]',
+    );
+    if (!marked) return;
+    const target = marked.matches(FOCUSABLE_SELECTOR)
+      ? marked
+      : marked.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+    target?.focus();
+  }, [attempts, stepAttempts, containerRef]);
+  return focusAfterStepValidation;
+}
+
+/**
+ * Whether the form can be saved, for a form that has not adopted
+ * {@link oauthClientFormResolver}. `stored` is what the client being edited
+ * already has.
+ */
+export function oauthClientFormReady(
+  values: OAuthClientFormValues,
+  stored?: OAuthClientFormContext,
+): boolean {
+  return Object.keys(oauthClientFormProblems(values, stored)).length === 0;
 }
 
 function OAuthClientProviderAccessFields({
@@ -452,6 +585,7 @@ function OAuthClientProviderAccessFields({
   const canSetModelPools = useCanSetModelPools();
   const canSetAutoRouters = useCanSetAutoRouters();
   const includeFutureProviders = values.includeFutureProviders ?? false;
+  const providerKeysError = form.formState.errors.providerApiKeys?.message;
   const canIncludeFutureProviders =
     capabilities?.some(
       (grant) =>
@@ -474,41 +608,62 @@ function OAuthClientProviderAccessFields({
 
   return (
     <>
-      <ProviderAccessField
-        surface={providerAccessSurface}
-        credentialLabel="OAuth client"
-        label="LLM provider access"
-        apiKeysLabel="LLM API keys"
-        canIncludeFutureProviders={
-          canIncludeFutureProviders ||
-          (providerAccessSurface === "edit" && includeFutureProviders)
+      <fieldset
+        aria-label="LLM provider access"
+        aria-describedby={
+          providerKeysError ? "oauth-provider-keys-error" : undefined
         }
-        includeFutureProviders={includeFutureProviders}
-        onIncludeFutureProvidersChange={(value) => {
-          form.setValue("includeFutureProviders", value, { shouldDirty: true });
-          if (value) {
-            form.setValue("providerApiKeys", [], { shouldDirty: true });
+        className="space-y-2"
+        data-invalid={providerKeysError ? true : undefined}
+      >
+        <ProviderAccessField
+          surface={providerAccessSurface}
+          credentialLabel="OAuth client"
+          label="LLM provider access"
+          apiKeysLabel="LLM API keys"
+          canIncludeFutureProviders={
+            canIncludeFutureProviders ||
+            (providerAccessSurface === "edit" && includeFutureProviders)
           }
-        }}
-        current={
-          <ProviderKeyList
-            alwaysOpen
-            label="LLM API keys"
-            showLabel={!includeFutureProviders}
-            allowBulkAdd={!includeFutureProviders}
-            emptyLabel={
-              includeFutureProviders
-                ? "Uses primary API keys — add a provider to choose a different key"
-                : "No providers selected — add one below"
+          includeFutureProviders={includeFutureProviders}
+          onIncludeFutureProvidersChange={(value) => {
+            form.clearErrors("providerApiKeys");
+            form.setValue("includeFutureProviders", value, {
+              shouldDirty: true,
+            });
+            if (value) {
+              form.setValue("providerApiKeys", [], { shouldDirty: true });
             }
-            value={values.providerApiKeys ?? []}
-            onChange={(value) =>
-              form.setValue("providerApiKeys", value, { shouldDirty: true })
-            }
-            providerApiKeys={providerApiKeys as LlmProviderApiKeyResponse[]}
-          />
-        }
-      />
+          }}
+          current={
+            <ProviderKeyList
+              alwaysOpen
+              label="LLM API keys"
+              showLabel={!includeFutureProviders}
+              allowBulkAdd={!includeFutureProviders}
+              emptyLabel={
+                includeFutureProviders
+                  ? "Uses primary API keys — add a provider to choose a different key"
+                  : "No providers selected — add one below"
+              }
+              value={values.providerApiKeys ?? []}
+              onChange={(value) => {
+                form.clearErrors("providerApiKeys");
+                form.setValue("providerApiKeys", value, { shouldDirty: true });
+              }}
+              providerApiKeys={providerApiKeys as LlmProviderApiKeyResponse[]}
+            />
+          }
+        />
+        {providerKeysError && (
+          <p
+            id="oauth-provider-keys-error"
+            className="text-sm text-destructive"
+          >
+            {providerKeysError}
+          </p>
+        )}
+      </fieldset>
       {canSetModelPools && (
         <ModelPoolsField
           value={values.modelPoolIds ?? []}
@@ -527,4 +682,74 @@ function OAuthClientProviderAccessFields({
       )}
     </>
   );
+}
+
+/**
+ * What stops the form from being saved: one sentence per field, shown under
+ * that field. The API applies the same rules. `stored` is the name and the
+ * redirect URIs of the client being edited: the API accepts those back as
+ * they are, so only a new name or a new or changed line can stop the save.
+ */
+function oauthClientFormProblems(
+  values: OAuthClientFormValues,
+  stored?: OAuthClientFormContext,
+): Partial<Record<OAuthClientProblemField, string>> {
+  const storedRedirectUris = stored?.storedRedirectUris;
+  const problems: Partial<Record<OAuthClientProblemField, string>> = {};
+  const nameProblem = getResourceNameProblem(values.name, {
+    ...RESOURCE_NAME_RULES.oauthClient,
+    storedName: stored?.storedName,
+  });
+  if (nameProblem) problems.name = nameProblem;
+  if (!values.scopes.length) problems.scopes = "Select at least one capability";
+  if (values.grantType === "authorization_code") {
+    const { uris, problems: lines } = parseRedirectUriLines(
+      values.redirectUrisText,
+      { unchecked: storedRedirectUris },
+    );
+    // The field lists every refused line itself; one is enough to stop here.
+    if (lines.length > 0)
+      problems.redirectUrisText = `Line ${lines[0].line}: ${lines[0].message}`;
+    else if (uris.length === 0)
+      problems.redirectUrisText = "Add at least one redirect URI";
+    return problems;
+  }
+  if (
+    values.scopes.some((scope) => scope === "mcp" || scope === "a2a") &&
+    !values.allowedGatewayIds?.length
+  )
+    problems.allowedGatewayIds = "Select at least one gateway or agent";
+  if (
+    values.scopes.includes("llm:proxy") &&
+    !values.includeFutureProviders &&
+    !values.providerApiKeys?.length
+  )
+    problems.providerApiKeys = "Add at least one LLM API key";
+  return problems;
+}
+
+/** The fields a problem can be about, each shown by its own component. */
+type OAuthClientProblemField =
+  | "name"
+  | "scopes"
+  | "redirectUrisText"
+  | "allowedGatewayIds"
+  | "providerApiKeys";
+
+/**
+ * What can be given focus inside a group marked `data-invalid`. A negative
+ * `tabindex` counts: the agent picker's field is one, and focus is moved here
+ * by script, not by Tab.
+ */
+const FOCUSABLE_SELECTOR =
+  "input:not([disabled]), textarea:not([disabled]), button:not([disabled]), [tabindex]";
+
+/** "a", "a and b", "a, b and c". */
+function joinWithAnd(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }

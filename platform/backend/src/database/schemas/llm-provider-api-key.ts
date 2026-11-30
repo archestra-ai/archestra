@@ -25,6 +25,18 @@ const llmProviderApiKeysTable = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     organizationId: text("organization_id").notNull(),
     name: text("name").notNull(),
+    /**
+     * A digest of the Base URL and the name's comparison key, written by
+     * saves that ran the name check. See models/_shared/name-claim.ts.
+     */
+    nameKey: text("name_key"),
+    /** The exact name `nameKey` was computed from. */
+    nameKeySource: text("name_key_source"),
+    /**
+     * The exact Base URL `nameKey` was computed from. The claim counts only
+     * while the two sources equal `name` and `baseUrl`.
+     */
+    nameKeyBaseUrlSource: text("name_key_base_url_source"),
     provider: text("provider").$type<SupportedProvider>().notNull(),
     secretId: uuid("secret_id").references(() => secretsTable.id, {
       onDelete: "set null",
@@ -114,6 +126,18 @@ const llmProviderApiKeysTable = pgTable(
     uniqueIndex("chat_api_keys_primary_shared_unique")
       .on(table.organizationId, table.provider)
       .where(sql`${table.isPrimary} = true AND ${table.userId} IS NULL`),
+    // Two saves that both ran the name check cannot both hold one name for
+    // the same provider, owner (none for a shared key) and Base URL.
+    uniqueIndex("chat_api_keys_name_key_uidx")
+      .on(
+        table.organizationId,
+        table.provider,
+        sql`coalesce(${table.userId}, '')`,
+        table.nameKey,
+      )
+      .where(
+        sql`${table.nameKeySource} = ${table.name} AND ${table.nameKeyBaseUrlSource} IS NOT DISTINCT FROM ${table.baseUrl}`,
+      ),
   ],
 );
 

@@ -531,6 +531,78 @@ describe("Independent MCP runtime tiers", () => {
       (await OrganizationModel.getById(organizationId))?.mcpRuntimeTiers,
     ).toEqual(before);
   });
+  test("memory has an upper bound on save, with a message, and exactly the bound is accepted", async () => {
+    const atBound = 1024 * 1024;
+    for (const [memory, message] of [
+      [
+        { memoryRequestMiB: 99_999_999 * 1024, memoryLimitMiB: null },
+        "Tier Huge: the memory request is at most 1024 GiB",
+      ],
+      [
+        { memoryRequestMiB: 1024, memoryLimitMiB: atBound + 1 },
+        "Tier Huge: the memory limit is at most 1024 GiB",
+      ],
+    ] as const) {
+      const response = await patch([tier("Small"), tier("Huge", 1, memory)]);
+      expect(response.statusCode, response.body).toBe(400);
+      expect(response.json().error.message).toBe(message);
+    }
+
+    const accepted = await patch([
+      tier("Huge", 1, { memoryRequestMiB: atBound, memoryLimitMiB: atBound }),
+    ]);
+    expect(accepted.statusCode, accepted.body).toBe(200);
+  });
+  test("a tier stored above the bound is still read, and does not stop a change to another tier", async () => {
+    await OrganizationModel.patch(organizationId, {
+      mcpRuntimeTiers: {
+        tiers: [
+          {
+            name: "Legacy",
+            cpuRequest: 1,
+            cpuLimit: null,
+            memoryRequestMiB: 99_999_999 * 1024,
+            memoryLimitMiB: null,
+          },
+        ],
+      },
+    });
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/organization/mcp-runtime-tiers",
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().tiers[0]).toMatchObject({
+      name: "Legacy",
+      memoryRequestMiB: 99_999_999 * 1024,
+    });
+
+    // The whole list is saved at once: the stored amount rides along.
+    const legacy = tier("Legacy", 1, {
+      memoryRequestMiB: 99_999_999 * 1024,
+      memoryLimitMiB: null,
+    });
+    const added = await patch([legacy, tier("Small")]);
+    expect(added.statusCode, added.body).toBe(200);
+    expect(added.json().tiers.map((t: { name: string }) => t.name)).toEqual([
+      "Small",
+      "Legacy",
+    ]);
+
+    // Changing it to another amount out of range is refused; in range is not.
+    const stillTooBig = await patch([
+      { ...legacy, memoryRequestMiB: 88_888_888 * 1024 },
+      tier("Small"),
+    ]);
+    expect(stillTooBig.statusCode).toBe(400);
+    const fixed = await patch([
+      { ...legacy, memoryRequestMiB: 2048 },
+      tier("Small"),
+    ]);
+    expect(fixed.statusCode, fixed.body).toBe(200);
+  });
   test("rejects invalid resources, ambiguous names and agent-only settings", async () => {
     for (const tiers of [
       [tier("S", 0.01)],

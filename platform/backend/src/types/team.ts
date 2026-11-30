@@ -1,3 +1,4 @@
+import { RESOURCE_NAME_RULES, resourceNameSchema } from "@archestra/shared";
 import {
   createInsertSchema,
   createSelectSchema,
@@ -16,33 +17,40 @@ export const SelectTeamMemberListItemSchema = SelectTeamMemberSchema.extend({
   email: z.string(),
   image: z.string().nullable(),
 });
-export const SelectTeamSchema = createSelectSchema(schema.teamsTable).extend({
-  members: z.array(SelectTeamMemberSchema).optional(),
-  labels: z.array(LabelWithDetailsSchema).optional(),
-  // The requesting user's role in this team. Populated only when the listing is
-  // restricted to the caller's own teams; absent when a team manager lists teams
-  // they may not belong to.
-  myRole: TeamMemberRoleSchema.optional(),
-  descendantTeams: z
-    .array(z.object({ id: z.string(), name: z.string() }))
-    .optional(),
-});
+/** The name claim is server-side bookkeeping, never part of the API. */
+const NAME_CLAIM_COLUMNS = { nameKey: true, nameKeySource: true } as const;
+
+export const SelectTeamSchema = createSelectSchema(schema.teamsTable)
+  .omit(NAME_CLAIM_COLUMNS)
+  .extend({
+    members: z.array(SelectTeamMemberSchema).optional(),
+    labels: z.array(LabelWithDetailsSchema).optional(),
+    // The requesting user's role in this team. Populated only when the listing is
+    // restricted to the caller's own teams; absent when a team manager lists teams
+    // they may not belong to.
+    myRole: TeamMemberRoleSchema.optional(),
+    descendantTeams: z
+      .array(z.object({ id: z.string(), name: z.string() }))
+      .optional(),
+  });
 // Rows of the paginated team list. `memberCount` is always present, so list
 // consumers do not need to load member arrays to show a count.
 export const SelectTeamListItemSchema = SelectTeamSchema.extend({
   memberCount: z.number().int(),
 });
 
-export const InsertTeamSchema = createInsertSchema(schema.teamsTable);
-export const UpdateTeamSchema = createUpdateSchema(schema.teamsTable);
+export const InsertTeamSchema = createInsertSchema(schema.teamsTable).omit(
+  NAME_CLAIM_COLUMNS,
+);
+export const UpdateTeamSchema = createUpdateSchema(schema.teamsTable).omit(
+  NAME_CLAIM_COLUMNS,
+);
 
-const MAX_TEAM_NAME_LENGTH = 256;
+/** Trimmed, required, at most 256 characters: create, update and the team tools. */
+export const TeamNameSchema = resourceNameSchema(RESOURCE_NAME_RULES.team);
 
 export const CreateTeamBodySchema = z.object({
-  name: z
-    .string()
-    .min(1, "Team name is required")
-    .max(MAX_TEAM_NAME_LENGTH, "Team name must be at most 256 characters"),
+  name: TeamNameSchema,
   description: z.string().optional(),
   roles: z
     .array(z.string().regex(/^[a-z0-9_]+$/))
@@ -53,11 +61,14 @@ export const CreateTeamBodySchema = z.object({
 });
 
 export const UpdateTeamBodySchema = z.object({
+  // The name rule applies to a name that changes (the route resolves it with
+  // the stored one): a team saved before the rule can send its name back.
   name: z
     .string()
-    .min(1)
-    .max(MAX_TEAM_NAME_LENGTH, "Team name must be at most 256 characters")
-    .optional(),
+    .optional()
+    .describe(
+      "The new team name: trimmed, required, at most 256 characters. Omit it, or send the stored name back, to keep the name.",
+    ),
   description: z.string().optional(),
   roles: z
     .array(z.string().regex(/^[a-z0-9_]+$/))

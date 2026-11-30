@@ -14,6 +14,7 @@ import {
   Users,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { AssignedRoles } from "@/components/assigned-roles";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
@@ -28,6 +29,7 @@ import { LoadingWrapper } from "@/components/loading";
 import { RoleAssignmentBlockedNotice } from "@/components/role-assignment-blocked-notice";
 import { SearchInput } from "@/components/search-input";
 import { SmallTeamTierBanner } from "@/components/small-team-tier-banner";
+import { SortableHeader } from "@/components/sortable-header";
 import { TableRowActions } from "@/components/table-row-actions";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -39,12 +41,13 @@ import { DataTable } from "@/components/ui/data-table";
 import { DialogBody, DialogStickyFooter } from "@/components/ui/dialog";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { RoleSelect } from "@/components/ui/role-select";
-import { DEFAULT_TABLE_LIMIT } from "@/consts";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { type BulkOutcome, reportBulkOutcome } from "@/lib/bulk-action";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useDisableInvitations } from "@/lib/config/config.query";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
+import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useRoleNames } from "@/lib/hooks/use-role-names";
 import {
   useCanImpersonate,
   useImpersonateUser,
@@ -57,6 +60,7 @@ import {
   useCancelInvitationMutation,
   useInvitationsPaginated,
   useMembersPaginated,
+  useRemoveMember,
   useUpdateMemberRole,
 } from "@/lib/member.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
@@ -66,7 +70,11 @@ import {
   useMemberSignupStatus,
   useOrganization,
 } from "@/lib/organization.query";
-import { formatRoleName } from "@/lib/utils/role";
+import { buildInvitationLink } from "@/lib/utils/invitation-link";
+import {
+  type PaginationChange,
+  paginationHistoryMode,
+} from "@/lib/utils/table-pagination";
 import { cn } from "@/lib/utils/tailwind";
 import { useSetSettingsAction } from "../layout";
 import { RemoveUserDialog } from "./_parts/remove-user-dialog";
@@ -142,9 +150,17 @@ function UsersPageContent() {
       {activeOrganizationId ? (
         <div className="space-y-6" {...tabPanelProps}>
           {activeTab === "users" ? (
-            <MembersTab activeTab={activeTab} onTabChange={setActiveTab} />
+            <MembersTab
+              activeTab={activeTab}
+              onTabChange={setActiveTab}
+              organizationId={activeOrganizationId}
+            />
           ) : (
-            <InvitationsTab activeTab={activeTab} onTabChange={setActiveTab} />
+            <InvitationsTab
+              activeTab={activeTab}
+              onTabChange={setActiveTab}
+              organizationId={activeOrganizationId}
+            />
           )}
         </div>
       ) : (
@@ -256,14 +272,16 @@ function InviteUserButton({ organizationId }: { organizationId: string }) {
         onClick={() => setInviteDialogOpen(true)}
       >
         <Plus className="h-4 w-4" />
-        Invite User
+        Invite user
       </PermissionButton>
 
+      {/* Medium, like Change roles: the role picker's menu is wider than a
+          small dialog and would hang over its edge. */}
       <FormDialog
         open={inviteDialogOpen}
         onOpenChange={setInviteDialogOpen}
-        title="Invite User"
-        size="small"
+        title="Invite user"
+        size="medium"
       >
         <InviteByLinkCard organizationId={organizationId} />
       </FormDialog>
@@ -278,24 +296,31 @@ function InviteUserButton({ organizationId }: { organizationId: string }) {
 function MembersTab({
   activeTab,
   onTabChange,
+  organizationId,
 }: {
   activeTab: string;
   onTabChange: (tab: string) => void;
+  organizationId: string;
 }) {
-  const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
   const { data: organization } = useOrganization();
 
-  const pageFromUrl = searchParams.get("page");
-  const limitFromUrl = searchParams.get("limit");
+  const {
+    searchParams,
+    pageIndex,
+    pageSize,
+    offset,
+    setPagination: handlePaginationChange,
+    updateQueryParams,
+  } = useDataTableQueryParams({ legacyPageSizeParam: LEGACY_PAGE_SIZE_PARAM });
+
   const nameFilter = searchParams.get("name") || "";
   const roleFilter = searchParams.get("role") || "";
 
-  const pageIndex = Number(pageFromUrl || "1") - 1;
-  const pageSize = Number(limitFromUrl) || DEFAULT_TABLE_LIMIT;
-  const offset = pageIndex * pageSize;
-
+  // The list is sorted by the server, a page at a time, so the order lives in
+  // the URL with the page. Without a choice it is by name, A to Z.
+  const sorting = parseMemberSorting(searchParams);
   const {
     data: membersResponse,
     isPending,
@@ -305,10 +330,20 @@ function MembersTab({
     offset,
     name: nameFilter || undefined,
     role: roleFilter || undefined,
+    sortBy: sorting.sortBy,
+    sortDirection: sorting.sortDirection,
   });
+  const [settledNameFilter, setSettledNameFilter] = useState(nameFilter);
+  useEffect(() => {
+    if (!isFetching) {
+      setSettledNameFilter(nameFilter);
+    }
+  }, [isFetching, nameFilter]);
+  const isSearchLoading = isFetching && nameFilter !== settledNameFilter;
 
   const updateMemberRole = useUpdateMemberRole();
   const bulkDeleteMembers = useBulkDeleteMembers();
+  const removeMember = useRemoveMember();
   const pageMemberIds = membersResponse?.data?.map((member) => member.userId);
   const { data: signupStatus } = useMemberSignupStatus({
     userIds: pageMemberIds ?? [],
@@ -328,23 +363,26 @@ function MembersTab({
     newRole: string;
   } | null>(null);
   const [removingMember, setRemovingMember] = useState<Member | null>(null);
-
-  const handlePaginationChange = useCallback(
-    (newPagination: { pageIndex: number; pageSize: number }) => {
-      const params = new URLSearchParams(searchParams.toString());
-      params.set("page", String(newPagination.pageIndex + 1));
-      if (newPagination.pageSize !== DEFAULT_TABLE_LIMIT) {
-        params.set("limit", String(newPagination.pageSize));
-      } else {
-        params.delete("limit");
-      }
-      router.push(`${pathname}?${params.toString()}`, { scroll: false });
-    },
-    [searchParams, router, pathname],
-  );
+  const [viewingAs, setViewingAs] = useState<Member | null>(null);
 
   const members = membersResponse?.data || [];
   const pagination = membersResponse?.pagination;
+
+  // A refused removal reads the list again. When the person is no longer on
+  // it (someone else removed them first), the dialog has nobody left to
+  // remove and closes; any other refusal leaves it open to try again.
+  const removalRefused = removeMember.isError;
+  const resetRemoval = removeMember.reset;
+  const removingMemberGone =
+    !!removingMember &&
+    !isFetching &&
+    !!membersResponse &&
+    !membersResponse.data.some((member) => member.id === removingMember.id);
+  useEffect(() => {
+    if (!removalRefused || !removingMemberGone) return;
+    setRemovingMember(null);
+    resetRemoval();
+  }, [removalRefused, removingMemberGone, resetRemoval]);
 
   /**
    * Pending-signup users are ordinary rows of the `member` table — the
@@ -443,8 +481,12 @@ function MembersTab({
       },
     },
     {
-      id: "user",
-      header: "User",
+      // Named after the API's sort column, as is `createdAt` below.
+      id: "name",
+      accessorKey: "name",
+      size: 240,
+      minSize: 136,
+      header: ({ column }) => <SortableHeader column={column} label="User" />,
       cell: ({ row }) => (
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-2">
@@ -461,6 +503,8 @@ function MembersTab({
     {
       id: "role",
       header: "Roles",
+      size: 128,
+      enableSorting: false,
       cell: ({ row }) => <AssignedRoles role={row.original.role} />,
     },
     ...(showTwoFactorColumn
@@ -468,6 +512,8 @@ function MembersTab({
           {
             id: "twoFactor",
             header: "2FA",
+            size: 116,
+            enableSorting: false,
             cell: ({ row }) =>
               pendingSignupFor(row.original) ? (
                 <span className="text-sm text-muted-foreground">—</span>
@@ -492,8 +538,10 @@ function MembersTab({
         ]
       : []),
     {
-      id: "joined",
-      header: "Joined",
+      id: "createdAt",
+      accessorKey: "createdAt",
+      size: 112,
+      header: ({ column }) => <SortableHeader column={column} label="Joined" />,
       cell: ({ row }) => {
         const member = row.original;
         if (member.softDeleted) {
@@ -521,7 +569,9 @@ function MembersTab({
     {
       id: "actions",
       header: "Actions",
+      size: 120,
       enableHiding: false,
+      enableSorting: false,
       cell: ({ row }) => {
         const member = row.original;
         const pending = pendingSignupFor(member);
@@ -539,8 +589,13 @@ function MembersTab({
                     : "No invitation link available",
                   onClick: async () => {
                     if (!pending.invitationId) return;
-                    const link = `${window.location.origin}/auth/sign-up-with-invitation?invitationId=${pending.invitationId}&email=${encodeURIComponent(member.email)}`;
-                    await copyToClipboard(link);
+                    await copyToClipboard(
+                      buildInvitationLink({
+                        invitationId: pending.invitationId,
+                        email: member.email,
+                      }),
+                    );
+                    toast.success("Invitation link copied");
                   },
                 },
                 {
@@ -559,6 +614,9 @@ function MembersTab({
         // Every listed member except the caller can be impersonated.
         const canImpersonateThisUser =
           canImpersonate && !!currentUserId && member.userId !== currentUserId;
+        // Nobody removes their own account: the server refuses it, so the
+        // action is left off your own row, like its checkbox.
+        const canRemoveThisUser = !isSelf(member);
 
         return (
           <TableRowActions
@@ -566,7 +624,7 @@ function MembersTab({
             actions={[
               {
                 icon: <UserCog className="h-4 w-4" />,
-                label: "Change role",
+                label: "Change roles",
                 permissions: { member: ["update"] },
                 onClick: () =>
                   setChangingRole({ member, newRole: member.role }),
@@ -579,17 +637,23 @@ function MembersTab({
                       permissions: { member: ["impersonate"] },
                       disabled: isImpersonatingUser,
                       testId: `${E2eTestId.ImpersonationViewAsButton}-${member.userId}`,
-                      onClick: () => impersonateUser(member.userId),
+                      // Asks first, as the Roles page does: one stray click
+                      // next to Remove would otherwise switch the session.
+                      onClick: () => setViewingAs(member),
                     },
                   ]
                 : []),
-              {
-                icon: <Trash2 className="h-4 w-4" />,
-                label: "Remove user",
-                variant: "destructive",
-                permissions: { member: ["delete"] },
-                onClick: () => setRemovingMember(member),
-              },
+              ...(canRemoveThisUser
+                ? [
+                    {
+                      icon: <Trash2 className="h-4 w-4" />,
+                      label: "Remove user",
+                      variant: "destructive" as const,
+                      permissions: { member: ["delete"] as const },
+                      onClick: () => setRemovingMember(member),
+                    },
+                  ]
+                : []),
             ]}
           />
         );
@@ -606,7 +670,7 @@ function MembersTab({
           }
           search={
             <SearchInput
-              isLoading={isFetching}
+              isLoading={isSearchLoading}
               objectNamePlural="users"
               searchFields={["name", "email"]}
               paramName="name"
@@ -631,6 +695,7 @@ function MembersTab({
               members
                 .filter((row) => !isSelf(row))
                 .every((row) => effectiveRowSelection[row.id]),
+            pageCount: pageSelection.length,
             active: allMatchingSelected,
             onSelectAll: () => setEscalatedFor(filterSignature),
             matchDescription: nameFilter
@@ -667,6 +732,17 @@ function MembersTab({
           rowSelection={effectiveRowSelection}
           onRowSelectionChange={onRowSelectionChange}
           hideSelectedCount
+          sorting={[
+            { id: sorting.sortBy, desc: sorting.sortDirection === "desc" },
+          ]}
+          onSortingChange={([next]) =>
+            updateQueryParams({
+              page: "1",
+              sortBy: next?.id ?? null,
+              sortDirection: next ? (next.desc ? "desc" : "asc") : null,
+            })
+          }
+          manualSorting
           manualPagination
           getRowId={(row) => row.id}
           pagination={{
@@ -676,6 +752,11 @@ function MembersTab({
           }}
           onPaginationChange={handlePaginationChange}
           isLoading={isFetching}
+          emptyIcon={Users}
+          emptyMessage="No users yet"
+          filteredEmptyMessage="No users match your filters"
+          emptyDescription="Invite people to give them access to this organization."
+          emptyAction={<InviteUserButton organizationId={organizationId} />}
           hasActiveFilters={Boolean(nameFilter || roleFilter)}
           onClearFilters={() => {
             const params = new URLSearchParams(searchParams.toString());
@@ -686,6 +767,14 @@ function MembersTab({
               scroll: false,
             });
           }}
+          fixedWidthColumnIds={[
+            "avatar",
+            "role",
+            "twoFactor",
+            "createdAt",
+            "actions",
+          ]}
+          flexibleColumnIds={["name"]}
         />
       </LoadingWrapper>
       {/* Change Role Dialog */}
@@ -715,16 +804,14 @@ function MembersTab({
         />
       )}
 
-      {bulkRemoveOpen && (
-        <DeleteConfirmDialog
-          open={bulkRemoveOpen}
-          onOpenChange={setBulkRemoveOpen}
-          title="Remove users"
-          description={`Remove ${selectedMembers.length} ${
-            selectedMembers.length === 1 ? "user" : "users"
-          } from the organization? Pending invitations are withdrawn; accepted members lose access.`}
+      {/* The bulk Remove asks what the row's Remove asks: who takes over
+          what the members share, with a preview of what is deleted. */}
+      {bulkRemoveOpen && selectedMembers.length > 0 && (
+        <RemoveUserDialog
+          members={selectedMembers}
           isPending={bulkDeleteMembers.isPending}
-          onConfirm={() => {
+          onOpenChange={setBulkRemoveOpen}
+          onConfirm={(newOwnerId) => {
             const labels = new Map(
               selectedMembers.map((member) => [
                 pendingSignupFor(member)
@@ -734,11 +821,14 @@ function MembersTab({
               ]),
             );
             bulkDeleteMembers.mutate(
-              selectedMembers.map((member) =>
-                pendingSignupFor(member)
-                  ? { kind: "pendingSignup" as const, id: member.userId }
-                  : { kind: "member" as const, id: member.id },
-              ),
+              {
+                targets: selectedMembers.map((member) =>
+                  pendingSignupFor(member)
+                    ? { kind: "pendingSignup" as const, id: member.userId }
+                    : { kind: "member" as const, id: member.id },
+                ),
+                newOwnerId,
+              },
               {
                 onSuccess: (outcome) => {
                   reportBulkOutcome({
@@ -753,15 +843,40 @@ function MembersTab({
               },
             );
           }}
-          confirmLabel="Remove users"
-          pendingLabel="Removing..."
         />
       )}
 
       {removingMember && (
         <RemoveUserDialog
-          member={removingMember}
+          members={[removingMember]}
+          isPending={removeMember.isPending}
           onOpenChange={(open) => !open && setRemovingMember(null)}
+          onConfirm={(newOwnerId) =>
+            // A refusal is toasted by the mutation and leaves the dialog open.
+            removeMember.mutate(
+              { memberId: removingMember.id, newOwnerId },
+              { onSuccess: () => setRemovingMember(null) },
+            )
+          }
+        />
+      )}
+
+      {viewingAs && (
+        <DeleteConfirmDialog
+          open
+          onOpenChange={(open) => !open && setViewingAs(null)}
+          title={`View the app as ${viewingAs.name || viewingAs.email}?`}
+          description={
+            <>
+              You see the app with their permissions for one hour, or until you
+              click <em>Return to admin</em> in the banner.
+            </>
+          }
+          isPending={isImpersonatingUser}
+          onConfirm={() => impersonateUser(viewingAs.userId)}
+          confirmLabel="View as user"
+          pendingLabel="Switching..."
+          confirmVariant="default"
         />
       )}
     </BulkActionsScope>
@@ -817,6 +932,7 @@ function ChangeRoleDialog({
   isPending: boolean;
 }) {
   const [selectedRole, setSelectedRole] = useState(member.role);
+  const roleNames = useRoleNames();
 
   useEffect(() => {
     setSelectedRole(member.role);
@@ -826,7 +942,7 @@ function ChangeRoleDialog({
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="Change Roles"
+      title="Change roles"
       description={
         <>
           Update the roles for{" "}
@@ -835,7 +951,8 @@ function ChangeRoleDialog({
           </span>
         </>
       }
-      size="small"
+      // Wide enough for the role picker's menu, which a small dialog is not.
+      size="medium"
     >
       <DialogBody className="space-y-4">
         <RoleSelect
@@ -850,7 +967,7 @@ function ChangeRoleDialog({
         />
         <RoleAssignmentBlockedNotice
           error={error}
-          name={formatRoleName(selectedRole)}
+          name={roleNames(selectedRole).join(", ")}
         />
       </DialogBody>
       <DialogStickyFooter>
@@ -861,7 +978,7 @@ function ChangeRoleDialog({
           onClick={() => onConfirm(selectedRole)}
           disabled={isPending || selectedRole === member.role}
         >
-          {isPending ? "Updating..." : "Update Roles"}
+          {isPending ? "Updating..." : "Update roles"}
         </Button>
       </DialogStickyFooter>
     </FormDialog>
@@ -875,46 +992,53 @@ function ChangeRoleDialog({
 function InvitationsTab({
   activeTab,
   onTabChange,
+  organizationId,
 }: {
   activeTab: string;
   onTabChange: (tab: string) => void;
+  organizationId: string;
 }) {
-  const searchParams = useSearchParams();
-  const router = useRouter();
-  const pathname = usePathname();
-
-  const pageFromUrl = searchParams.get("page");
-  const limitFromUrl = searchParams.get("limit");
-  const pageIndex = Number(pageFromUrl || "1") - 1;
-  const pageSize = Number(limitFromUrl) || DEFAULT_TABLE_LIMIT;
-  const offset = pageIndex * pageSize;
+  const { searchParams, pageIndex, pageSize, offset, updateQueryParams } =
+    useDataTableQueryParams({ legacyPageSizeParam: LEGACY_PAGE_SIZE_PARAM });
+  const emailFilter = searchParams.get("name") || "";
 
   const {
     data: invitationsResponse,
     isPending,
     isFetching,
   } = useInvitationsPaginated({
+    email: emailFilter || undefined,
     limit: pageSize,
     offset,
   });
+  const [settledEmailFilter, setSettledEmailFilter] = useState(emailFilter);
+  useEffect(() => {
+    if (!isFetching) {
+      setSettledEmailFilter(emailFilter);
+    }
+  }, [emailFilter, isFetching]);
+  const isSearchLoading = isFetching && emailFilter !== settledEmailFilter;
 
   const cancelInvitation = useCancelInvitationMutation();
   const [cancellingInvitation, setCancellingInvitation] =
     useState<Invitation | null>(null);
 
   const handlePaginationChange = useCallback(
-    (newPagination: { pageIndex: number; pageSize: number }) => {
-      const params = new URLSearchParams(searchParams.toString());
-      params.set("page", String(newPagination.pageIndex + 1));
-      params.set("tab", "invitations");
-      if (newPagination.pageSize !== DEFAULT_TABLE_LIMIT) {
-        params.set("limit", String(newPagination.pageSize));
-      } else {
-        params.delete("limit");
-      }
-      router.push(`${pathname}?${params.toString()}`, { scroll: false });
+    (
+      newPagination: { pageIndex: number; pageSize: number },
+      change?: PaginationChange,
+    ) => {
+      updateQueryParams(
+        {
+          page: String(newPagination.pageIndex + 1),
+          pageSize: String(newPagination.pageSize),
+          [LEGACY_PAGE_SIZE_PARAM]: null,
+          tab: "invitations",
+        },
+        { history: paginationHistoryMode(change) },
+      );
     },
-    [searchParams, router, pathname],
+    [updateQueryParams],
   );
 
   const invitations = invitationsResponse?.data || [];
@@ -924,23 +1048,32 @@ function InvitationsTab({
     {
       id: "email",
       header: "Email",
+      size: 260,
+      minSize: 148,
       cell: ({ row }) => (
-        <span className="font-medium">{row.original.email}</span>
+        <span
+          title={row.original.email}
+          className="block max-w-[16rem] truncate font-medium sm:max-w-[26rem]"
+        >
+          {row.original.email}
+        </span>
       ),
     },
     {
       id: "role",
       header: "Roles",
+      size: 124,
       cell: ({ row }) => <AssignedRoles role={row.original.role ?? "member"} />,
     },
     {
       id: "status",
       header: "Status",
+      size: 92,
       cell: ({ row }) => {
-        const isExpired = new Date(row.original.expiresAt) < new Date();
+        const expired = isExpired(row.original);
         return (
-          <Badge variant={isExpired ? "destructive" : "secondary"}>
-            {isExpired
+          <Badge variant={expired ? "destructive" : "secondary"}>
+            {expired
               ? "Expired"
               : row.original.status.charAt(0).toUpperCase() +
                 row.original.status.slice(1).toLowerCase()}
@@ -951,6 +1084,7 @@ function InvitationsTab({
     {
       id: "expires",
       header: "Expires",
+      size: 108,
       cell: ({ row }) => (
         <span className="text-sm text-muted-foreground">
           {formatDistanceToNow(new Date(row.original.expiresAt), {
@@ -962,11 +1096,31 @@ function InvitationsTab({
     {
       id: "actions",
       header: "Actions",
+      size: 88,
       enableHiding: false,
       cell: ({ row }) => (
         <TableRowActions
           itemName={row.original.email}
           actions={[
+            // The link is shown once when the invitation is created; this is
+            // the way back to it, so nobody has to cancel and invite again.
+            {
+              icon: <Copy className="h-4 w-4" />,
+              label: "Copy invitation link",
+              disabled: isExpired(row.original),
+              disabledTooltip: isExpired(row.original)
+                ? "This invitation has expired"
+                : undefined,
+              onClick: async () => {
+                await copyToClipboard(
+                  buildInvitationLink({
+                    invitationId: row.original.id,
+                    email: row.original.email,
+                  }),
+                );
+                toast.success("Invitation link copied");
+              },
+            },
             {
               icon: <Trash2 className="h-4 w-4" />,
               label: "Cancel invitation",
@@ -987,6 +1141,15 @@ function InvitationsTab({
           actions={
             <TabButtons activeTab={activeTab} onTabChange={onTabChange} />
           }
+          search={
+            <SearchInput
+              isLoading={isSearchLoading}
+              objectNamePlural="invitations"
+              searchFields={["email"]}
+              paramName="name"
+              className={filterSearchClass}
+            />
+          }
         />
       </CollectionFilters>
 
@@ -1003,7 +1166,20 @@ function InvitationsTab({
           onPaginationChange={handlePaginationChange}
           isLoading={isFetching}
           emptyIcon={Users}
-          emptyMessage="No invitations"
+          emptyMessage="No invitations yet"
+          filteredEmptyMessage="No invitations match your filters"
+          emptyDescription="People you invite are listed here until they accept."
+          emptyAction={<InviteUserButton organizationId={organizationId} />}
+          hasActiveFilters={Boolean(emailFilter)}
+          onClearFilters={() =>
+            updateQueryParams({
+              name: null,
+              page: "1",
+              tab: "invitations",
+            })
+          }
+          fixedWidthColumnIds={["role", "status", "expires", "actions"]}
+          flexibleColumnIds={["email"]}
         />
       </LoadingWrapper>
 
@@ -1011,14 +1187,14 @@ function InvitationsTab({
         <DeleteConfirmDialog
           open={!!cancellingInvitation}
           onOpenChange={(open) => !open && setCancellingInvitation(null)}
-          title="Cancel Invitation"
+          title="Cancel invitation"
           description={`Are you sure you want to cancel the invitation for ${cancellingInvitation.email}?`}
           isPending={cancelInvitation.isPending}
           onConfirm={async () => {
             await cancelInvitation.mutateAsync(cancellingInvitation.id);
             setCancellingInvitation(null);
           }}
-          confirmLabel="Cancel Invitation"
+          confirmLabel="Cancel invitation"
           pendingLabel="Cancelling..."
         />
       )}
@@ -1029,6 +1205,29 @@ function InvitationsTab({
 // ===
 // Helpers
 // ===
+
+/** An invitation past its expiry no longer lets anyone sign up. */
+function isExpired(invitation: Invitation): boolean {
+  return new Date(invitation.expiresAt) < new Date();
+}
+
+/**
+ * The Users table's order, read from `?sortBy=` and `?sortDirection=`. A URL
+ * is typed and edited by hand, so anything but a sortable column is the
+ * default: by name, A to Z.
+ */
+function parseMemberSorting(searchParams: {
+  get: (name: string) => string | null;
+}): { sortBy: "name" | "createdAt"; sortDirection: "asc" | "desc" } {
+  const sortBy = searchParams.get("sortBy");
+  if (sortBy !== "name" && sortBy !== "createdAt")
+    return { sortBy: "name", sortDirection: "asc" };
+  return {
+    sortBy,
+    sortDirection:
+      searchParams.get("sortDirection") === "desc" ? "desc" : "asc",
+  };
+}
 
 function toBulkOutcome(
   outcome: {
@@ -1056,3 +1255,6 @@ function getInitials(name: string): string {
     .map((part) => part[0].toUpperCase())
     .join("");
 }
+
+/** Links to this page carried the page size as `limit` before `pageSize`. */
+const LEGACY_PAGE_SIZE_PARAM = "limit";

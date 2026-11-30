@@ -3,12 +3,11 @@
 
 import { type PredefinedRoleName, roleDescriptions } from "@archestra/shared";
 import { Copy, Download, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
 } from "@/app/settings/layout";
-import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import Link from "@/components/link";
 import { PageBackLink } from "@/components/page-back-link";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -34,8 +33,9 @@ import {
 } from "@/components/ui/tooltip";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useRouter } from "@/lib/navigation";
-import { useDeleteRole, useRole } from "@/lib/role.query";
+import { useRole } from "@/lib/role.query";
 import { PermissionList } from "./permission-list.ee";
+import { RoleDeleteDialog } from "./role-delete-dialog.ee";
 import { downloadRoleAsJson } from "./role-export";
 import { ROLE_PERMISSIONS_INTRO } from "./role-form.ee";
 import { RoleUsage } from "./role-usage.ee";
@@ -49,17 +49,21 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
   const router = useRouter();
   const setPageHeader = useSetSettingsPageHeader();
   const setActionButton = useSetSettingsAction();
-  const { data: role, isPending, isLoadingError, refetch } = useRole(roleId);
-  const deleteMutation = useDeleteRole();
+  const {
+    data: role,
+    isPending,
+    isLoadingError,
+    refetch,
+  } = useRole(roleId, { withUsage: true });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const { data: canCreate } = useHasPermissions({ ac: ["create"] });
   const { data: canDelete } = useHasPermissions({ ac: ["delete"] });
   const href = `/settings/roles/${roleId}`;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setPageHeader({
       title: role ? (
-        <span className="block min-w-0 truncate capitalize">{role.name}</span>
+        <span className="block min-w-0 truncate">{role.name}</span>
       ) : (
         "Role"
       ),
@@ -77,7 +81,7 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
     return () => setPageHeader(null);
   }, [setPageHeader, role]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!role) {
       setActionButton(null);
       return;
@@ -183,19 +187,11 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
           <PermissionList permissions={role.permission} />
         </SettingsSection>
       </SettingsSectionGroup>
-      <DeleteConfirmDialog
-        open={deleteOpen}
+      {/* The Usage section above lists the holders, so no link to them. */}
+      <RoleDeleteDialog
+        role={deleteOpen ? role : null}
         onOpenChange={setDeleteOpen}
-        title="Delete role"
-        description={`Delete "${role.name}"? Members holding it fall back to the default role.`}
-        isPending={deleteMutation.isPending}
-        onConfirm={() =>
-          deleteMutation.mutate(role.id, {
-            onSuccess: (deleted) => {
-              if (deleted) router.push("/settings/roles");
-            },
-          })
-        }
+        onDeleted={() => router.push("/settings/roles")}
       />
     </>
   );

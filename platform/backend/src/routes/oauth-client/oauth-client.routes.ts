@@ -1,20 +1,25 @@
 import { randomUUID } from "node:crypto";
 import {
+  checkNameOnSave,
   createPaginatedResponseSchema,
   credentialRequiresPerUserScope,
   PaginationQuerySchema,
   parseLabelsParam,
   perUserCredentialLabel,
   providerRequiresPerUserCredential,
+  RESOURCE_NAME_RULES,
   ResourceAccessQuerySchema,
   ResourceOwnerQuerySchema,
   ResourcePermissionGrantSchema,
   ResourceSharedWithQuerySchema,
   RouteId,
+  resolveResourceNameUpdate,
+  resourceNameSchema,
   SupportedProvidersSchema,
 } from "@archestra/shared";
 import {
   A2A_OAUTH_SCOPE,
+  getRedirectUriProblem,
   LLM_PROXY_OAUTH_SCOPE,
   MCP_GATEWAY_OAUTH_SCOPE,
   OAuthClientScopeSchema,
@@ -27,6 +32,10 @@ import {
   ManagedOauthClientModel,
   OauthClientLabelModel,
 } from "@/models";
+import {
+  type NameClaim,
+  nameClaimAfterCheck,
+} from "@/models/_shared/name-claim";
 import AgentModel from "@/models/agent";
 import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
@@ -45,6 +54,7 @@ import {
   ManagedOauthClientWithSecretSchema,
   ModelPoolIdsInputSchema,
 } from "@/types";
+import { saveWithNameCheck, violatesAny } from "@/utils/name-conflict";
 import { assertValidProviderKeyMappings } from "@/utils/provider-key-mappings";
 import {
   BulkDeleteBodySchema,
@@ -77,7 +87,7 @@ const OAUTH_CLIENT_ICON_MAX_LENGTH = 1024 * 1024;
 
 const OauthClientFields = z
   .object({
-    name: z.string().min(1).max(256),
+    name: resourceNameSchema(RESOURCE_NAME_RULES.oauthClient),
     icon: z
       .string()
       .max(OAUTH_CLIENT_ICON_MAX_LENGTH)
@@ -119,7 +129,8 @@ const OauthClientFields = z
           "Defaults to false on creation; omit on update to preserve the mode. " +
           "Only valid for client_credentials with LLM Proxy access.",
       ),
-    redirectUris: z.array(z.string().url()).optional(),
+    // Checked by assertRedirectUrisUsable: one rule, with its own sentences.
+    redirectUris: z.array(z.string().trim().min(1)).optional(),
     labels: z
       .array(LabelWithDetailsSchema)
       .optional()
@@ -225,8 +236,16 @@ const CreateOauthClientBodySchema = OauthClientFields.extend({
   // SPDX-SnippetEnd
 }).superRefine(validateOauthClientBody);
 // Validate the merged configuration after loading the client: omitted access
-// fields preserve its mode and explicit mappings.
-const UpdateOauthClientBodySchema = OauthClientFields;
+// fields preserve its mode and explicit mappings. The name rule applies to a
+// name that changes (the route resolves it with the stored one), so a client
+// saved before the rule can send its name back with its other fields.
+const UpdateOauthClientBodySchema = OauthClientFields.extend({
+  name: z
+    .string()
+    .describe(
+      "The client's name: trimmed, required, at most 256 characters. The stored name sent back keeps it as it is.",
+    ),
+});
 
 const oauthClientsRoutes: FastifyPluginAsyncZod = async (fastify) => {
   registerEntityLabelRoutes(fastify, {
@@ -310,6 +329,10 @@ const oauthClientsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ body, user, organizationId }, reply) => {
+      const checkName = () =>
+        assertOauthClientNameIsFree({ organizationId, name: body.name });
+      const nameClaim = await checkName();
+      assertRedirectUrisUsable({ redirectUris: body.redirectUris });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -376,22 +399,30 @@ const oauthClientsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: user.id,
         creating: true,
       });
-      const created = await ManagedOauthClientModel.create({
-        organizationId,
-        name: body.name,
-        icon: body.icon,
-        serviceAccountId,
-        grantType: body.grantType,
-        scopes: body.scopes,
-        allowedGatewayIds: body.allowedGatewayIds,
-        providerApiKeys: body.providerApiKeys,
-        includeFutureProviders: body.includeFutureProviders,
-        modelPoolIds: body.modelPoolIds,
-        autoRouterIds: body.autoRouterIds,
-        redirectUris: body.redirectUris,
-        authorId: user.id,
-        initialGrants: body.initialGrants,
-        billingTeamId: body.billingTeamId,
+      const created = await saveWithNameCheck({
+        checked: nameClaim,
+        recheck: checkName,
+        write: (nameClaim) =>
+          ManagedOauthClientModel.create({
+            organizationId,
+            name: body.name,
+            icon: body.icon,
+            serviceAccountId,
+            grantType: body.grantType,
+            scopes: body.scopes,
+            allowedGatewayIds: body.allowedGatewayIds,
+            providerApiKeys: body.providerApiKeys,
+            includeFutureProviders: body.includeFutureProviders,
+            modelPoolIds: body.modelPoolIds,
+            autoRouterIds: body.autoRouterIds,
+            redirectUris: body.redirectUris,
+            authorId: user.id,
+            initialGrants: body.initialGrants,
+            billingTeamId: body.billingTeamId,
+            nameClaim,
+          }),
+        isNameViolation: isOauthClientNameViolation,
+        taken: () => oauthClientNameTaken(body.name),
       });
       if (body.labels?.length) {
         await OauthClientLabelModel.syncLabels(
@@ -473,7 +504,27 @@ const oauthClientsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       }
       if (body.grantType !== existing.grantType)
         throw new ApiError(400, "The sign-in mode cannot be changed");
-      const config = OauthClientFields.superRefine(
+      const rename = resolveResourceNameUpdate({
+        rule: RESOURCE_NAME_RULES.oauthClient,
+        name: body.name,
+        storedName: existing.name,
+      });
+      if (rename.problem !== null) throw new ApiError(400, rename.problem);
+      const checkName = async () =>
+        rename.name === undefined
+          ? undefined
+          : assertOauthClientNameIsFree({
+              organizationId,
+              name: rename.name,
+              editingId: existing.id,
+            });
+      const nameClaim = await checkName();
+      // A URI the client already has may be sent back as it is.
+      assertRedirectUrisUsable({
+        redirectUris: body.redirectUris,
+        alreadyStored: existing.redirectUris,
+      });
+      const config = UpdateOauthClientBodySchema.superRefine(
         validateOauthClientBody,
       ).safeParse({
         ...body,
@@ -546,20 +597,28 @@ const oauthClientsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         organizationId,
         userId: user.id,
       });
-      const updated = await ManagedOauthClientModel.update({
-        id: params.id,
-        organizationId,
-        name: body.name,
-        icon: body.icon,
-        serviceAccountId,
-        scopes: body.scopes,
-        allowedGatewayIds: body.allowedGatewayIds,
-        providerApiKeys: body.providerApiKeys,
-        includeFutureProviders: body.includeFutureProviders,
-        modelPoolIds: body.modelPoolIds,
-        autoRouterIds: body.autoRouterIds,
-        redirectUris: body.redirectUris,
-        billingTeamId: body.billingTeamId,
+      const updated = await saveWithNameCheck({
+        checked: nameClaim,
+        recheck: checkName,
+        write: (nameClaim) =>
+          ManagedOauthClientModel.update({
+            id: params.id,
+            organizationId,
+            name: rename.name,
+            icon: body.icon,
+            serviceAccountId,
+            scopes: body.scopes,
+            allowedGatewayIds: body.allowedGatewayIds,
+            providerApiKeys: body.providerApiKeys,
+            includeFutureProviders: body.includeFutureProviders,
+            modelPoolIds: body.modelPoolIds,
+            autoRouterIds: body.autoRouterIds,
+            redirectUris: body.redirectUris,
+            billingTeamId: body.billingTeamId,
+            nameClaim,
+          }),
+        isNameViolation: isOauthClientNameViolation,
+        taken: () => oauthClientNameTaken(rename.name ?? existing.name),
       });
       if (!updated) {
         throw new ApiError(404, "OAuth client not found");
@@ -725,6 +784,53 @@ const oauthClientsRoutes: FastifyPluginAsyncZod = async (fastify) => {
 };
 
 export default oauthClientsRoutes;
+
+/**
+ * Client names are unique among the organization's managed clients as a
+ * person reads them: case and spacing do not tell two names apart. A client
+ * saved before this rule keeps its name until it is renamed.
+ */
+async function assertOauthClientNameIsFree(params: {
+  organizationId: string;
+  name: string;
+  editingId?: string;
+}): Promise<NameClaim> {
+  const check = checkNameOnSave({
+    rows: await ManagedOauthClientModel.listNames(params.organizationId),
+    name: params.name,
+    editingId: params.editingId,
+  });
+  if (check.conflict) throw oauthClientNameTaken(check.conflict.name);
+  return nameClaimAfterCheck(check);
+}
+
+/** The answer of the name check, also given when a save loses a race for a name. */
+function oauthClientNameTaken(name: string): ApiError {
+  return new ApiError(409, `An OAuth client named "${name}" already exists`);
+}
+
+/** A save that lost a race for an OAuth client name at the database. */
+const isOauthClientNameViolation = violatesAny("oauth_client_name_key_uidx");
+
+/**
+ * A client only stores redirect URIs a sign-in can use: the rule is the one
+ * the authorization endpoint applies to a request's `redirect_uri`.
+ */
+function assertRedirectUrisUsable(params: {
+  redirectUris: string[] | undefined;
+  alreadyStored?: readonly string[];
+}): void {
+  for (const uri of params.redirectUris ?? []) {
+    if (params.alreadyStored?.includes(uri)) continue;
+    const problem = getRedirectUriProblem(uri);
+    if (problem) {
+      throw new ApiError(
+        400,
+        `Redirect URI "${uri}" is not accepted. ${problem}.`,
+      );
+    }
+  }
+}
 
 async function validateLlmOauthClientConfig(params: {
   organizationId: string;

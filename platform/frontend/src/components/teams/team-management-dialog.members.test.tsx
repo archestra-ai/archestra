@@ -1,7 +1,14 @@
 import type { archestraApiTypes } from "@archestra/shared";
 import { archestraApiSdk } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAllPermissions, useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
@@ -15,6 +22,7 @@ const { useTeamsMock } = vi.hoisted(() => ({
   useTeamsMock: vi.fn(),
 }));
 
+vi.mock("sonner");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/role.query", () => ({ useRoles: vi.fn() }));
 vi.mock("@/lib/config/config.query");
@@ -33,6 +41,7 @@ vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   removeTeamMember: vi.fn(),
   updateTeamMember: vi.fn(),
   updateTeam: vi.fn(),
+  createTeam: vi.fn(),
 }));
 
 const team = {
@@ -202,15 +211,15 @@ describe("TeamManagementDialog member roles", () => {
     const user = await setupUserEvent();
     renderDialog();
     expect(
-      screen.getByRole("combobox", { name: "Inherited Roles" }),
+      screen.getByRole("combobox", { name: "Inherited roles" }),
     ).toBeVisible();
     expect(screen.getByLabelText("Label key")).not.toBeVisible();
     expect(
-      screen.queryByRole("combobox", { name: "Parent Team" }),
+      screen.queryByRole("combobox", { name: "Parent team" }),
     ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Advanced" }));
     expect(screen.getByLabelText("Label key")).toBeVisible();
-    expect(screen.getByRole("combobox", { name: "Parent Team" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Parent team" })).toBeVisible();
   });
 
   it("offers valid parent paths and excludes the current team's descendants", async () => {
@@ -226,7 +235,7 @@ describe("TeamManagementDialog member roles", () => {
     renderDialog();
 
     await user.click(screen.getByRole("button", { name: "Advanced" }));
-    await user.click(screen.getByRole("combobox", { name: "Parent Team" }));
+    await user.click(screen.getByRole("combobox", { name: "Parent team" }));
 
     const listbox = screen.getAllByRole("dialog").at(-1)!;
     expect(
@@ -286,7 +295,7 @@ describe("TeamManagementDialog member roles", () => {
     expect(syncTab).toHaveAccessibleDescription("Enterprise license required");
     await user.click(syncTab);
     expect(
-      screen.getByRole("combobox", { name: "Inherited Roles" }),
+      screen.getByRole("combobox", { name: "Inherited roles" }),
     ).toBeVisible();
     expect(
       screen.queryByText(/Activate an Enterprise license/),
@@ -472,5 +481,348 @@ describe("TeamManagementDialog members of a large team", () => {
         );
       }
     });
+  });
+});
+
+describe("TeamManagementDialog guards and footer", () => {
+  const admin = {
+    userId: "u-1",
+    role: "admin",
+    name: "Rosa Lindqvist",
+    email: "rosa@example.com",
+  };
+  const member = {
+    userId: "u-2",
+    role: "member",
+    name: "Tomas Berg",
+    email: "tomas@example.com",
+  };
+
+  it("holds the last admin in place until someone else is an admin", async () => {
+    serveMembers([admin, member]);
+    const user = await setupUserEvent();
+    renderDialog();
+    await user.click(screen.getByRole("button", { name: "Members" }));
+    expect(await findSummary(/^2 members · 1 admin$/)).toBeInTheDocument();
+
+    const removeAdmin = screen.getByRole("button", {
+      name: "Remove from team Rosa Lindqvist",
+    });
+    expect(removeAdmin).toBeDisabled();
+    expect(
+      screen.getByRole("combobox", {
+        name: /Team role for Rosa Lindqvist\. A team needs at least one admin/,
+      }),
+    ).toBeDisabled();
+    // A member is not held.
+    expect(
+      screen.getByRole("button", { name: "Remove from team Tomas Berg" }),
+    ).toBeEnabled();
+
+    // With a second admin staged, the first one can go.
+    await user.click(await findRoleTrigger(/^Member$/i));
+    await user.click(await screen.findByRole("option", { name: "Admin" }));
+    expect(await findSummary(/^2 members · 2 admins$/)).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Remove from team Rosa Lindqvist" }),
+    );
+    expect(await findSummary(/^1 member · 1 admin$/)).toBeInTheDocument();
+    // Now the promoted member is the last admin.
+    expect(
+      screen.getByRole("button", { name: "Remove from team Tomas Berg" }),
+    ).toBeDisabled();
+  });
+
+  it("shows one Close button on a section with nothing to save", async () => {
+    const user = await setupUserEvent();
+    renderDialog();
+    await user.click(screen.getByRole("button", { name: "Members" }));
+    await screen.findByText("Rosa Lindqvist");
+
+    // The header's X is also named "Close"; the footer adds exactly one.
+    expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(2);
+    expect(
+      screen.queryByRole("button", { name: "Cancel" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Remove from team Rosa Lindqvist" }),
+    );
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeVisible();
+  });
+
+  it("marks the name field and explains an empty name instead of saving", async () => {
+    const user = await setupUserEvent();
+    renderDialog();
+    const nameField = screen.getByRole("textbox", { name: "Team name" });
+    await user.clear(nameField);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(nameField).toBeInvalid();
+    expect(nameField).toHaveAccessibleDescription("Team name is required");
+    expect(nameField).toHaveFocus();
+    expect(archestraApiSdk.updateTeam).not.toHaveBeenCalled();
+
+    // Typing clears the message.
+    await user.type(nameField, "Platform");
+    expect(nameField).toBeValid();
+  });
+
+  it("does not save from Members while the name was cleared: it shows the name field and why", async () => {
+    serveMembers([admin, member]);
+    const onOpenChange = vi.fn();
+    const user = await setupUserEvent();
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <TeamManagementDialog open onOpenChange={onOpenChange} team={team} />
+      </QueryClientProvider>,
+    );
+    await user.clear(screen.getByRole("textbox", { name: "Team name" }));
+    await user.click(screen.getByRole("button", { name: "Members" }));
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Remove from team Tomas Berg",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    // Back on the Team section, with the cleared name explained in place.
+    const nameField = await screen.findByRole("textbox", { name: "Team name" });
+    expect(nameField).toBeInvalid();
+    expect(nameField).toHaveAccessibleDescription("Team name is required");
+    await waitFor(() => expect(nameField).toHaveFocus());
+    // Nothing was sent and the dialog did not close on "Team updated".
+    expect(archestraApiSdk.removeTeamMember).not.toHaveBeenCalled();
+    expect(archestraApiSdk.updateTeam).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    // With the name back, one Save sends the details and the staged change.
+    await user.type(nameField, "Platform");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(archestraApiSdk.removeTeamMember).toHaveBeenCalledWith({
+        path: { id: "team-1", userId: "u-2" },
+      }),
+    );
+    expect(archestraApiSdk.updateTeam).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({ name: "Platform" }),
+      }),
+    );
+  });
+
+  it("saves member changes of a team whose stored name predates the name rule", async () => {
+    serveMembers([admin, member]);
+    const user = await setupUserEvent();
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <TeamManagementDialog
+          open
+          onOpenChange={vi.fn()}
+          team={{ ...team, name: "   " }}
+        />
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Members" }));
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Remove from team Tomas Berg",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    // The untouched name is not this save's business.
+    await waitFor(() =>
+      expect(archestraApiSdk.removeTeamMember).toHaveBeenCalledWith({
+        path: { id: "team-1", userId: "u-2" },
+      }),
+    );
+    expect(archestraApiSdk.updateTeam).not.toHaveBeenCalled();
+  });
+
+  it("saves the other details of a team whose stored name is blank, and asks for a name without stopping the save", async () => {
+    const user = await setupUserEvent();
+    const onOpenChange = vi.fn();
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <TeamManagementDialog
+          open
+          onOpenChange={onOpenChange}
+          team={{ ...team, name: "   " }}
+        />
+      </QueryClientProvider>,
+    );
+    const nameField = screen.getByRole("textbox", { name: "Team name" });
+    // The field invites a name; it is not marked as an error.
+    expect(nameField).toHaveAccessibleDescription(
+      "This team has no name. Enter one to tell it apart in lists.",
+    );
+    expect(nameField).toBeValid();
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Description" }),
+      "Edited without a name",
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(archestraApiSdk.updateTeam).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({
+            description: "Edited without a name",
+          }),
+        }),
+      ),
+    );
+    expect(nameField).toBeValid();
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it("holds a new name of a blank-named team against the name rule", async () => {
+    const user = await setupUserEvent();
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <TeamManagementDialog
+          open
+          onOpenChange={vi.fn()}
+          team={{ ...team, name: "" }}
+        />
+      </QueryClientProvider>,
+    );
+    const nameField = screen.getByRole("textbox", { name: "Team name" });
+    // A name once typed is a change: the hint gives way, and clearing it
+    // again leaves the stored (blank) name, which saves.
+    await user.type(nameField, "Platform");
+    expect(nameField).not.toHaveAccessibleDescription();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(archestraApiSdk.updateTeam).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({ name: "Platform" }),
+        }),
+      ),
+    );
+  });
+
+  it("puts a name the server refuses under the name field", async () => {
+    vi.mocked(archestraApiSdk.updateTeam).mockResolvedValue({
+      error: {
+        error: { message: 'A team named "Design" already exists' },
+      },
+      response: { status: 409 },
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
+    } as any);
+    const user = await setupUserEvent();
+    renderDialog();
+    const nameField = screen.getByRole("textbox", { name: "Team name" });
+    await user.clear(nameField);
+    await user.type(nameField, "Design");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(nameField).toHaveAccessibleDescription(
+        'A team named "Design" already exists',
+      ),
+    );
+    expect(nameField).toBeInvalid();
+  });
+
+  it("toasts a refusal that is not a taken name and leaves the name field alone", async () => {
+    // Only "already in use" (409) is about the name; the wording of any
+    // other answer does not decide where it is shown.
+    vi.mocked(archestraApiSdk.updateTeam).mockResolvedValue({
+      error: { error: { message: "Team name rules changed on the server" } },
+      response: { status: 400 },
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
+    } as any);
+    const user = await setupUserEvent();
+    renderDialog();
+    const nameField = screen.getByRole("textbox", { name: "Team name" });
+    await user.type(nameField, " 2");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Team name rules changed on the server",
+      ),
+    );
+    expect(nameField).toBeValid();
+  });
+
+  it("creates one team when Create team is clicked twice in a row", async () => {
+    // The first request is still running when the second click lands.
+    let finishCreate: (value: unknown) => void = () => {};
+    vi.mocked(archestraApiSdk.createTeam).mockReturnValue(
+      new Promise((resolve) => {
+        finishCreate = resolve;
+        // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
+      }) as any,
+    );
+    const user = await setupUserEvent();
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <TeamManagementDialog mode="create" open onOpenChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Team name" }),
+      "Design",
+    );
+    const form = screen
+      .getByRole("textbox", { name: "Team name" })
+      .closest("form");
+    if (!form) throw new Error("The team dialog has no form");
+    // Two submits in the same tick, as a double click delivers them: the
+    // button is not disabled yet when the second one arrives.
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    await waitFor(() =>
+      expect(archestraApiSdk.createTeam).toHaveBeenCalledTimes(1),
+    );
+    finishCreate({ data: { ...team, id: "team-2", name: "Design" } });
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Team created"),
+    );
+    expect(archestraApiSdk.createTeam).toHaveBeenCalledTimes(1);
+  });
+
+  it("has no side navigation while a new team has only its details", () => {
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <TeamManagementDialog mode="create" open onOpenChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByRole("textbox", { name: "Team name" })).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Team" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create team" })).toBeVisible();
   });
 });

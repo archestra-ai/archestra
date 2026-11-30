@@ -29,7 +29,10 @@ import {
   runtimeCredentialIconOf,
 } from "@/components/runtime-credential-icon";
 import { SearchInput } from "@/components/search-input";
-import { RuntimeCredentialDefinitionDialog } from "@/components/settings/runtime-credential-definition-dialog";
+import {
+  CREDENTIAL_PROVIDED_BY_LABELS,
+  RuntimeCredentialDefinitionDialog,
+} from "@/components/settings/runtime-credential-definition-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
@@ -138,30 +141,37 @@ export function RuntimeCredentialsSection({
       page: "1",
     });
 
+  // The same action in the page header and in the empty table.
+  const addButton = useMemo(
+    () =>
+      personalMode || canCreateShared === false ? (
+        <Button size="sm" onClick={() => setDefinitionDialog("new")}>
+          <Plus className="size-4" />
+          <span>Add credential</span>
+        </Button>
+      ) : (
+        <PermissionButton
+          permissions={{ credential: ["create"] }}
+          size="sm"
+          onClick={() => setDefinitionDialog("new")}
+        >
+          <Plus className="size-4" />
+          <span>Add credential</span>
+        </PermissionButton>
+      ),
+    [canCreateShared, personalMode],
+  );
+
   useEffect(() => {
     if (personalMode) return;
     setActionButton(
       <div className="flex items-center gap-2">
-        {canCreateShared === false ? (
-          <Button size="sm" onClick={() => setDefinitionDialog("new")}>
-            <Plus className="size-4" />
-            <span>Add credential</span>
-          </Button>
-        ) : (
-          <PermissionButton
-            permissions={{ credential: ["create"] }}
-            size="sm"
-            onClick={() => setDefinitionDialog("new")}
-          >
-            <Plus className="size-4" />
-            <span>Add credential</span>
-          </PermissionButton>
-        )}
+        {addButton}
         <ResourceListActions resource="credential" />
       </div>,
     );
     return () => setActionButton(null);
-  }, [setActionButton, personalMode, canCreateShared]);
+  }, [setActionButton, personalMode, addButton]);
 
   const filteredDefinitions = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -186,6 +196,7 @@ export function RuntimeCredentialsSection({
         accessorKey: "name",
         header: "Credential",
         size: 270,
+        minSize: 136,
         cell: ({ row: { original: definition } }) => (
           <AgentNameCell
             name={definition.name}
@@ -213,7 +224,7 @@ export function RuntimeCredentialsSection({
       {
         accessorKey: "kind",
         header: "Type",
-        size: 140,
+        size: 124,
         cell: ({ row }) => {
           const host =
             row.original.kind === "gitlab_token"
@@ -240,15 +251,17 @@ export function RuntimeCredentialsSection({
             {
               id: "scope",
               header: "Provided by",
-              size: 120,
+              size: 108,
               cell: ({ row }) =>
-                row.original.allowOrganization ? "Organization" : "Each user",
+                CREDENTIAL_PROVIDED_BY_LABELS[
+                  row.original.allowOrganization ? "organization" : "personal"
+                ],
             } satisfies ColumnDef<RuntimeCredentialDefinition>,
           ]),
       {
         id: "actions",
         header: "Actions",
-        size: 100,
+        size: 92,
         cell: ({ row: { original: definition } }) => (
           <RuntimeCredentialActions
             definition={definition}
@@ -266,14 +279,7 @@ export function RuntimeCredentialsSection({
 
   return (
     <>
-      {personalMode && (
-        <AccountPageAction>
-          <Button size="sm" onClick={() => setDefinitionDialog("new")}>
-            <Plus className="size-4" />
-            <span>Add credential</span>
-          </Button>
-        </AccountPageAction>
-      )}
+      {personalMode && <AccountPageAction>{addButton}</AccountPageAction>}
       <CollectionFilters>
         <FilterBar
           onClearFilters={hasActiveFilters ? clearFilters : undefined}
@@ -332,11 +338,17 @@ export function RuntimeCredentialsSection({
                   page: "1",
                 })
               }
-              placeholder="Filter by scope"
+              placeholder="Filter by who provides the value"
               items={[
-                { value: "all", label: "All scopes" },
-                { value: "organization", label: "Organization" },
-                { value: "personal", label: "Each user (personal)" },
+                { value: "all", label: "Provided by anyone" },
+                {
+                  value: "organization",
+                  label: `Provided by ${lowerFirst(CREDENTIAL_PROVIDED_BY_LABELS.organization)}`,
+                },
+                {
+                  value: "personal",
+                  label: `Provided by ${lowerFirst(CREDENTIAL_PROVIDED_BY_LABELS.personal)}`,
+                },
               ]}
             />
           )}
@@ -361,13 +373,14 @@ export function RuntimeCredentialsSection({
           }}
           onPaginationChange={setPagination}
           emptyMessage={
-            personalMode ? "No personal credentials" : "No credentials yet"
+            personalMode ? "No personal credentials yet" : "No credentials yet"
           }
           emptyDescription={
             personalMode
-              ? undefined
+              ? "Add a credential that only you can use."
               : "Add a credential to make it available to agents, MCP servers, skills, and knowledge."
           }
+          emptyAction={addButton}
           hasActiveFilters={hasActiveFilters}
           filteredEmptyMessage="No credentials match your filters"
           onClearFilters={clearFilters}
@@ -524,6 +537,10 @@ function DeleteCredentialDialog({
       confirmDisabled={confirmDisabled}
     />
   );
+}
+
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
 const CREDENTIAL_KIND_LABELS: Record<

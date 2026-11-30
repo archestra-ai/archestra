@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   boolean,
@@ -20,6 +21,13 @@ const serviceAccountsTable = pgTable(
       .notNull()
       .references(() => organizationsTable.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
+    /**
+     * A digest of the name's comparison key, written by saves that ran the
+     * name check. See models/_shared/name-claim.ts.
+     */
+    nameKey: text("name_key"),
+    /** The exact name `nameKey` was computed from. The claim counts only while this equals `name`. */
+    nameKeySource: text("name_key_source"),
     /** What the account is for, so the next person knows before touching it. */
     description: text("description"),
     /** Emoji, built-in logo identifier, or image data URL, as on agents. */
@@ -61,6 +69,10 @@ const serviceAccountsTable = pgTable(
       table.organizationId,
       table.name,
     ),
+    // Two saves that both ran the name check cannot both hold one name.
+    uniqueIndex("service_accounts_name_key_uidx")
+      .on(table.organizationId, table.nameKey)
+      .where(sql`${table.nameKeySource} = ${table.name}`),
   ],
 );
 

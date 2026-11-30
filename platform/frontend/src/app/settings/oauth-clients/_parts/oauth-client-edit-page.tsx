@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { RESOURCE_NAME_RULES } from "@archestra/shared";
+import { useEffect, useRef } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import {
   useSetSettingsAction,
@@ -16,11 +17,13 @@ import {
 import { IdentityFields } from "@/components/identity-fields";
 import {
   OAuthClientAccessFields,
+  type OAuthClientFormContext,
   type OAuthClientFormValues,
   OAuthClientScopePicker,
-  oauthClientFormReady,
+  oauthClientFormResolver,
   oauthClientFormValuesFrom,
   oauthClientUpdateBody,
+  useFocusFirstOauthClientProblem,
   useOauthClientScopeChange,
 } from "@/components/oauth-client/configuration-fields";
 import { PageBackLink } from "@/components/page-back-link";
@@ -36,15 +39,14 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   UnsavedChangesDialog,
-  useBeforeUnloadWhileDirty,
-  useGuardedInAppNavigation,
-  useUnsavedChangesGuard,
+  usePageUnsavedChangesGuard,
 } from "@/components/unsaved-changes-guard";
 import { WizardFooter } from "@/components/wizard-footer";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useSubmitLock } from "@/lib/hooks/use-submit-lock";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
-import { useRouter, useSearchParams } from "@/lib/navigation";
+import { useSearchParams } from "@/lib/navigation";
 import {
   useOauthClient,
   useUpdateOauthClient,
@@ -61,7 +63,6 @@ export function OAuthClientEditPage({
 }: {
   oauthClientId: string;
 }) {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const setPageHeader = useSetSettingsPageHeader();
   const setActionButton = useSetSettingsAction();
@@ -84,11 +85,21 @@ export function OAuthClientEditPage({
   const detailHref = `/settings/oauth-clients/${oauthClientId}`;
   const fromList = searchParams.get("from") === "list";
   const returnHref = fromList ? "/settings/oauth-clients" : detailHref;
-  const form = useForm<OAuthClientFormValues>({
+  const formRef = useRef<HTMLFormElement>(null);
+  const form = useForm<OAuthClientFormValues, OAuthClientFormContext>({
     values: client ? oauthClientFormValuesFrom(client) : undefined,
     // A background refetch must not wipe edits in progress.
     resetOptions: { keepDirtyValues: true },
+    // Save is not greyed out for a missing field: the form's rule refuses
+    // the save and each field says what it still needs.
+    resolver: oauthClientFormResolver,
+    context: {
+      storedRedirectUris: client?.redirectUris,
+      storedName: client?.name,
+    },
   });
+  useFocusFirstOauthClientProblem(form, formRef);
+  const nameError = form.formState.errors.name?.message;
   const values = useWatch({
     control: form.control,
     compute: (current) => current,
@@ -99,15 +110,19 @@ export function OAuthClientEditPage({
     enabled: !!client,
   });
   const scopeChange = useOauthClientScopeChange(form);
+  const runSave = useSubmitLock(scopeChange.isPending || update.isPending);
 
   useEffect(() => {
     setPageHeader({
-      title: client ? (
+      // A client saved without a name is titled by what it is.
+      title: client?.name.trim() ? (
         <span className="block min-w-0 truncate">Edit {client.name}</span>
       ) : (
         "Edit OAuth client"
       ),
-      documentTitle: client ? `Edit ${client.name}` : "Edit OAuth client",
+      documentTitle: client?.name.trim()
+        ? `Edit ${client.name}`
+        : "Edit OAuth client",
       backLink: (
         <PageBackLink href={returnHref}>
           {fromList ? "Back to OAuth clients" : "Back to OAuth client"}
@@ -122,27 +137,9 @@ export function OAuthClientEditPage({
     setActionButton(null);
   }, [setActionButton]);
 
-  // Leaving with unsaved edits asks first: the back link, the sidebar and the
-  // Cancel button all go through the same confirmation.
-  const pendingHrefRef = useRef<string | null>(null);
-  const guard = useUnsavedChangesGuard({
-    isDirty,
-    onOpenChange: (open) => {
-      if (open) return;
-      const next = pendingHrefRef.current;
-      pendingHrefRef.current = null;
-      router.push(next ?? returnHref);
-    },
-  });
-  const requestNavigate = useCallback(
-    (next: string) => {
-      pendingHrefRef.current = next;
-      guard.requestClose();
-    },
-    [guard],
-  );
-  useGuardedInAppNavigation({ isDirty, onRequestNavigate: requestNavigate });
-  useBeforeUnloadWhileDirty(isDirty);
+  // Leaving with unsaved edits asks first: the back link, the sidebar, browser
+  // Back, and the Cancel button all go through the same confirmation.
+  const guard = usePageUnsavedChangesGuard(isDirty);
 
   const submit = form.handleSubmit(async () => {
     if (!client) return;
@@ -157,7 +154,7 @@ export function OAuthClientEditPage({
     if (!saved) return;
     // The saved values are the new baseline, so leaving no longer asks.
     form.reset({ ...values, labels });
-    router.push(returnHref);
+    guard.leaveWithoutAsking(returnHref);
   });
 
   if (isLoadingError) {
@@ -184,9 +181,17 @@ export function OAuthClientEditPage({
 
   const userMode = client.grantType === "authorization_code";
   const llm = values.scopes.includes("llm:proxy");
+  const isUnnamed = !client.name.trim() && !(values.name ?? "").trim();
   return (
     <Form {...form}>
-      <form onSubmit={submit} className="space-y-4">
+      <form
+        ref={formRef}
+        onSubmit={(event) => {
+          event.preventDefault();
+          runSave(() => submit());
+        }}
+        className="space-y-4"
+      >
         <SettingsSectionGroup>
           <SettingsSection
             title="General"
@@ -205,8 +210,36 @@ export function OAuthClientEditPage({
                   id="edit-oauth-name"
                   autoComplete="off"
                   data-1p-ignore
+                  maxLength={RESOURCE_NAME_RULES.oauthClient.maxLength}
+                  aria-invalid={nameError ? true : undefined}
+                  aria-describedby={
+                    nameError
+                      ? "edit-oauth-name-error"
+                      : isUnnamed
+                        ? "edit-oauth-name-hint"
+                        : undefined
+                  }
                   {...form.register("name")}
                 />
+                {nameError && (
+                  <p
+                    id="edit-oauth-name-error"
+                    className="text-sm text-destructive"
+                  >
+                    {nameError}
+                  </p>
+                )}
+                {/* Saved before names were required: the other fields save
+                    as they are, and the field asks for a name. */}
+                {!nameError && isUnnamed && (
+                  <p
+                    id="edit-oauth-name-hint"
+                    className="text-sm text-muted-foreground"
+                  >
+                    This client has no name. Enter one to tell it apart in
+                    lists.
+                  </p>
+                )}
               </IdentityFields>
               {/* Labels only organize the list, so they wait under Advanced
                   unless set, as on a service account's form. */}
@@ -229,6 +262,7 @@ export function OAuthClientEditPage({
             <div className="space-y-5">
               <OAuthClientScopePicker
                 value={values.scopes}
+                error={form.formState.errors.scopes?.message}
                 onChange={scopeChange.change}
                 disabled={scopeChange.isPending || form.formState.isSubmitting}
               />
@@ -237,6 +271,7 @@ export function OAuthClientEditPage({
                 gateways={selectedTargets.data ?? []}
                 remoteGateways
                 providerApiKeys={providerApiKeys}
+                storedRedirectUris={client?.redirectUris}
               />
             </div>
           </SettingsSection>
@@ -283,19 +318,14 @@ export function OAuthClientEditPage({
               size="sm"
               type="button"
               variant="outline"
-              onClick={() => requestNavigate(returnHref)}
+              onClick={() => guard.requestNavigate(returnHref)}
             >
               Cancel
             </Button>
             <Button
               size="sm"
               type="submit"
-              disabled={
-                !isDirty ||
-                !oauthClientFormReady(values) ||
-                update.isPending ||
-                scopeChange.isPending
-              }
+              disabled={!isDirty || update.isPending || scopeChange.isPending}
             >
               <span>{update.isPending ? "Saving..." : "Save changes"}</span>
             </Button>

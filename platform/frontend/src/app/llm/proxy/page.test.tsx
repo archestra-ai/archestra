@@ -483,7 +483,7 @@ describe("LLM Proxy dashboard, new organization", () => {
       within(providers).getByRole("button", { name: "Anthropic" }),
     );
     expect(
-      await screen.findByRole("dialog", { name: "Add Anthropic API Key" }),
+      await screen.findByRole("dialog", { name: "Add Anthropic API key" }),
     ).toBeInTheDocument();
   });
 

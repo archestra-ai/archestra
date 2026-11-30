@@ -27,6 +27,13 @@ export function AgentRuntimeSettings() {
         {runtimeBackend && (
           <RuntimeTiersBlock
             canEdit={isGlobalAdmin && runtimeEnabled === true}
+            lockedReason={
+              !isGlobalAdmin
+                ? "Only administrators can change the tiers."
+                : runtimeEnabled === false
+                  ? "Tiers can be changed once Agent Runtime is available."
+                  : undefined
+            }
           />
         )}
         {runtimeBackend && <RuntimeBackendSection />}

@@ -5,6 +5,7 @@ import { XIcon } from "lucide-react";
 import * as React from "react";
 
 import { DialogContentContext } from "@/components/ui/dialog-content-context";
+import { isToastTarget, useModalLayerRoot } from "@/components/ui/toast-layer";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
@@ -20,7 +21,15 @@ import { cn } from "@/lib/utils/tailwind";
 function Dialog({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Root>) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />;
+  // Toasts move out of the footer's corner while this dialog is open.
+  const onOpenChange = useModalLayerRoot(props);
+  return (
+    <DialogPrimitive.Root
+      data-slot="dialog"
+      {...props}
+      onOpenChange={onOpenChange}
+    />
+  );
 }
 
 function DialogTrigger({
@@ -71,6 +80,7 @@ function DialogContent({
   overlayClassName,
   onOpenAutoFocus,
   onCloseAutoFocus,
+  onInteractOutside,
   onScroll,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
@@ -120,6 +130,13 @@ function DialogContent({
           if (opener?.isConnected) {
             opener.focus();
           }
+        }}
+        onInteractOutside={(event) => {
+          // A toast is drawn outside the dialog, so closing it (or using its
+          // action) reads as a click outside. It must not close the dialog
+          // and drop the form: see `toast-layer.ts`.
+          if (isToastTarget(event.target)) event.preventDefault();
+          onInteractOutside?.(event);
         }}
         onScroll={pinToOrigin}
         className={cn(

@@ -34,8 +34,8 @@ export function ChatPrompts({
         <div className="space-y-2">
           <Label id={`${id}-label`}>Chat placeholders</Label>
           <FieldDescription id={`${id}-description`}>
-            Text shown in the empty chat input. Up to 20 prompts, 80 characters
-            each.
+            Text shown in the empty chat input. Up to 20 placeholders, 80
+            characters each.
           </FieldDescription>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -49,7 +49,7 @@ export function ChatPrompts({
             onClick={() => onChange([...values, ""])}
           >
             <Plus />
-            <span>Add prompt</span>
+            <span>Add placeholder</span>
           </Button>
         </div>
       </div>
@@ -99,7 +99,7 @@ export function ChatPrompts({
         ))}
         {values.length === 0 && (
           <FieldDescription className="py-3">
-            The default prompt is used until you add one.
+            The default placeholder is used until you add one.
           </FieldDescription>
         )}
       </fieldset>
@@ -107,7 +107,7 @@ export function ChatPrompts({
         <div className="space-y-2">
           <Label htmlFor={`${id}-animation`}>Animate placeholders</Label>
           <FieldDescription id={`${id}-animation-description`}>
-            Single prompts stay static.
+            A single placeholder stays static.
           </FieldDescription>
         </div>
         <Switch
@@ -245,9 +245,7 @@ export function ChatShortcutLinks({
           );
         })}
         {values.length === 0 && (
-          <FieldDescription className="py-3">
-            No shortcuts configured.
-          </FieldDescription>
+          <FieldDescription className="py-3">No shortcuts yet</FieldDescription>
         )}
       </fieldset>
     </div>

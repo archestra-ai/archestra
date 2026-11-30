@@ -105,11 +105,14 @@ export function OAuthClientDetailPage({
   const federationAvailable = useEnterpriseFeature("core");
   // SPDX-SnippetEnd
 
-  // Only a client that signs in as itself has federated credentials.
+  // The record is known to be missing: there is nothing its tabs could show.
+  const missing = !isPending && !isLoadingError && !client;
+  // Only a client that signs in as itself has federated credentials, and a
+  // client that does not exist has no tabs at all.
   const tabs = DETAIL_TABS.filter(
     (tab) =>
-      tab.id !== "federated-credentials" ||
-      client?.grantType !== "authorization_code",
+      tab.id === "overview" ||
+      (!missing && client?.grantType !== "authorization_code"),
   );
   const tabParam = searchParams.get("tab");
   const activeTab: DetailTab = tabs.some((tab) => tab.id === tabParam)
@@ -278,13 +281,13 @@ export function OAuthClientDetailPage({
         onOpenChange={(open) => {
           if (!open) setRevealed(null);
         }}
-        title="Client Secret Rotated"
+        title="Client secret rotated"
         credentials={revealed}
       />
       <DeleteConfirmDialog
         open={rotateOpen}
         onOpenChange={setRotateOpen}
-        title="Rotate Client Secret"
+        title="Rotate client secret"
         description={`Rotate the secret for "${client.name}"? The current secret stops working immediately; the new one is shown once.`}
         confirmLabel="Rotate"
         isPending={rotate.isPending}
@@ -298,7 +301,7 @@ export function OAuthClientDetailPage({
       <DeleteConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        title="Delete OAuth Client"
+        title="Delete OAuth client"
         description={`Delete "${client.name}"? Applications using it will stop authenticating. This action cannot be undone.`}
         confirmLabel="Delete"
         isPending={remove.isPending}
@@ -318,7 +321,7 @@ type DetailTab = "overview" | "federated-credentials";
 
 const DETAIL_TABS: { id: DetailTab; label: string }[] = [
   { id: "overview", label: "Overview" },
-  { id: "federated-credentials", label: "Federated Credentials" },
+  { id: "federated-credentials", label: "Federated credentials" },
 ];
 
 /** The overview is the page itself; the other tab is a `?tab=` on it. */
@@ -486,6 +489,7 @@ function Overview({
           resource="oauthClient"
           id={client.id}
           standalone
+          hideAudience
         />
       </SettingsSection>
       {/* SPDX-SnippetEnd */}

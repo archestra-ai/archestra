@@ -1,6 +1,5 @@
 "use client";
 
-import { getRoleDisplayName } from "@archestra/shared";
 import { Check, ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -18,6 +17,7 @@ import {
 } from "@/components/ui/popover";
 import { buildUserSelectItem } from "@/components/user-select-option";
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
+import { useRoleNames } from "@/lib/hooks/use-role-names";
 import { useImpersonationCandidatesPage } from "@/lib/impersonation.query";
 import {
   useInteractionUserOptions,
@@ -267,13 +267,18 @@ function useUserOptionPages({
     search,
     enabled: enabled && source === "impersonable",
   });
+  // Only the view-as picker lists people with their roles, and only its
+  // viewer is sure to be allowed to read them.
+  const roleNames = useRoleNames({
+    enabled: enabled && source === "impersonable",
+  });
   if (source === "impersonable") {
     return {
       pages: impersonable.data?.pages.map((row): UserOption[] =>
         row.data.map((candidate) => ({
           id: candidate.id,
           name: candidate.role
-            ? `${candidate.name} · ${getRoleDisplayName(candidate.role)}`
+            ? `${candidate.name} · ${roleNames(candidate.role).join(", ")}`
             : candidate.name,
           email: candidate.email,
         })),

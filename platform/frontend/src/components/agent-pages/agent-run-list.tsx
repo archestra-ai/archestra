@@ -136,7 +136,7 @@ export function AgentRunList({
     getId: (run) => run.sessionId,
     canSelect: isOwn,
     filterSignature: JSON.stringify({ query, starter, status }),
-    matchDescription: hasActiveFilters ? "match the filters" : "exist",
+    matchDescription: hasActiveFilters ? "match the filters" : null,
   });
   const active = selected.filter(isLive);
   const ended = selected.filter((run) => !isLive(run));

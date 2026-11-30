@@ -179,6 +179,93 @@ test.each([
   expect(updates.at(-1)).not.toHaveProperty("billingTeamId");
 });
 
+test("Save says what is missing under the field instead of being greyed out", async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  const name = await screen.findByRole("textbox", { name: "Name" });
+  const save = screen.getByRole("button", { name: "Save changes" });
+  // Nothing to save yet, which the footer says beside the button.
+  expect(save).toBeDisabled();
+  expect(screen.getByText("No changes yet")).toBeVisible();
+
+  // A cleared name: Save stays available and explains itself on a click.
+  await user.clear(name);
+  expect(save).toBeEnabled();
+  await user.click(save);
+  await waitFor(() =>
+    expect(name).toHaveAccessibleDescription("Name is required"),
+  );
+  expect(name).toBeInvalid();
+  expect(name).toHaveFocus();
+  expect(updates).toHaveLength(0);
+
+  // The message goes once the name is back; no capability is the next one.
+  await user.type(name, "Evals bot");
+  await waitFor(() => expect(name).toBeValid());
+  await user.click(screen.getByRole("checkbox", { name: /LLM Proxy/ }));
+  await waitFor(() =>
+    expect(
+      screen.getByRole("checkbox", { name: /LLM Proxy/ }),
+    ).not.toBeChecked(),
+  );
+  await user.click(save);
+  expect(
+    await screen.findByText("Select at least one capability"),
+  ).toBeVisible();
+  expect(updates).toHaveLength(0);
+  expect(push).not.toHaveBeenCalled();
+
+  // Ticking a capability clears it; with LLM Proxy back the client is as
+  // complete as it was and the save goes through.
+  await user.click(screen.getByRole("checkbox", { name: /LLM Proxy/ }));
+  await waitFor(() =>
+    expect(screen.queryByText("Select at least one capability")).toBeNull(),
+  );
+  await user.clear(name);
+  await user.type(name, "Evals bot 2");
+  await user.click(save);
+  await waitFor(() => expect(updates).toHaveLength(1));
+  expect(updates[0]).toMatchObject({ name: "Evals bot 2" });
+});
+
+test("a client saved without a name saves its other fields, and the field asks for a name without stopping the save", async () => {
+  server.use(
+    http.get(`${origin}/api/oauth-clients/client-1`, () =>
+      HttpResponse.json({ ...client, name: "   " }),
+    ),
+  );
+  const user = userEvent.setup();
+  renderPage();
+
+  const name = await screen.findByRole("textbox", { name: "Name" });
+  // An invitation, not an error.
+  expect(name).toHaveAccessibleDescription(
+    "This client has no name. Enter one to tell it apart in lists.",
+  );
+  expect(name).toBeValid();
+
+  const cap = screen.getByRole("textbox", { name: "Spend cap in dollars" });
+  await user.clear(cap);
+  await user.type(cap, "250");
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+  // The stored name goes back as it reads; the API keeps it.
+  await waitFor(() => expect(updates).toHaveLength(1));
+  expect(updates[0]).toMatchObject({
+    name: "",
+    spendCap: { limitValue: 250 },
+  });
+  expect(name).toBeValid();
+
+  // A name that changes is held against the rule again.
+  await user.type(name, "x");
+  await user.clear(name);
+  expect(name).toBeValid();
+  await user.type(name, "Evals bot");
+  expect(name).not.toHaveAccessibleDescription();
+});
+
 function renderPage() {
   render(
     <QueryClientProvider

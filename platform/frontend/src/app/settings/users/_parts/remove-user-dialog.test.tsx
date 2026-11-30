@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Member } from "@/lib/member.query";
+import { type Member, useRemoveMember } from "@/lib/member.query";
 import { RemoveUserDialog } from "./remove-user-dialog";
 
 vi.mock("sonner");
@@ -20,12 +20,12 @@ vi.mock("@/lib/member-options.query", () => ({
 vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@archestra/shared/api-sdk")>()),
   bulkDeleteMembers: vi.fn(),
-  getMemberOwnedResources: vi.fn(),
+  getMembersOwnedResources: vi.fn(),
 }));
 
 const bulkDeleteMembers = vi.mocked(archestraApiSdk.bulkDeleteMembers);
-const getMemberOwnedResources = vi.mocked(
-  archestraApiSdk.getMemberOwnedResources,
+const getMembersOwnedResources = vi.mocked(
+  archestraApiSdk.getMembersOwnedResources,
 );
 
 const member = {
@@ -47,13 +47,30 @@ function removalResult(
   } as unknown as Awaited<ReturnType<typeof archestraApiSdk.bulkDeleteMembers>>;
 }
 
+function Harness({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
+  const removeMember = useRemoveMember();
+  return (
+    <RemoveUserDialog
+      members={[member]}
+      isPending={removeMember.isPending}
+      onOpenChange={onOpenChange}
+      onConfirm={(newOwnerId) =>
+        removeMember.mutate(
+          { memberId: member.id, newOwnerId },
+          { onSuccess: () => onOpenChange(false) },
+        )
+      }
+    />
+  );
+}
+
 function renderDialog(onOpenChange: (open: boolean) => void) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   render(
     <QueryClientProvider client={queryClient}>
-      <RemoveUserDialog member={member} onOpenChange={onOpenChange} />
+      <Harness onOpenChange={onOpenChange} />
     </QueryClientProvider>,
   );
 }
@@ -61,11 +78,11 @@ function renderDialog(onOpenChange: (open: boolean) => void) {
 describe("RemoveUserDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    getMemberOwnedResources.mockResolvedValue({
+    getMembersOwnedResources.mockResolvedValue({
       data: { shared: [], personal: [] },
       error: undefined,
     } as unknown as Awaited<
-      ReturnType<typeof archestraApiSdk.getMemberOwnedResources>
+      ReturnType<typeof archestraApiSdk.getMembersOwnedResources>
     >);
   });
 

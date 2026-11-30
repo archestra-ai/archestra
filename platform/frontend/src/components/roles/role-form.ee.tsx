@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 "use client";
 
-import type { Permissions } from "@archestra/shared";
+import {
+  getResourceNameProblem,
+  type Permissions,
+  RESOURCE_NAME_RULES,
+} from "@archestra/shared";
 import type { UseFormReturn } from "react-hook-form";
 import { SettingsSection } from "@/components/settings-section";
 import {
@@ -42,7 +46,10 @@ export function RoleIdentitySection({
         control={form.control}
         name="name"
         rules={{
-          validate: (value) => value.trim().length > 0 || "Name is required",
+          // The API applies the same rule; that one more name is taken is
+          // something only the server knows.
+          validate: (value) =>
+            getResourceNameProblem(value, RESOURCE_NAME_RULES.role) ?? true,
         }}
         render={({ field }) => (
           <FormItem>

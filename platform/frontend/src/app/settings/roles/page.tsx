@@ -61,20 +61,14 @@ function RoleDebuggerDialog() {
         data-testid={E2eTestId.ImpersonationDebugRoleButton}
         onClick={() => setOpen(true)}
       >
-        <Eye className="mr-2 h-4 w-4" />
-        <span>Debug a role</span>
+        <Eye className="h-4 w-4" aria-hidden="true" />
+        <span>View as user</span>
       </Button>
       <StandardDialog
         open={open}
         onOpenChange={setOpen}
         size="small"
         title="View the app as another user"
-        description={
-          <>
-            The impersonated session expires after one hour or when you click{" "}
-            <em>Return to admin</em> in the banner.
-          </>
-        }
         footer={
           <Button
             variant="outline"
@@ -84,7 +78,7 @@ function RoleDebuggerDialog() {
               if (selectedUserId) impersonate(selectedUserId);
             }}
           >
-            <Eye className="mr-2 h-4 w-4" />
+            <Eye className="h-4 w-4" aria-hidden="true" />
             <span>View as user</span>
           </Button>
         }

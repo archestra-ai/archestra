@@ -7,6 +7,7 @@ import { ExternalDocsLink } from "@/components/external-docs-link";
 import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { SectionNav } from "@/components/section-nav";
+import { SettingsValuesCurrentContext } from "@/components/settings/settings-block";
 import { Badge } from "@/components/ui/badge";
 import {
   useDisableInvitations,
@@ -14,10 +15,18 @@ import {
 } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { usePathname } from "@/lib/navigation";
+import { useOrganizationReadOnOpen } from "@/lib/organization.query";
 import { useSecretsType } from "@/lib/secrets.query";
 import { AgentsSubnav } from "./agents/_parts/agents-navigation";
-import { AppearanceSubnav } from "./appearance/_parts/appearance-navigation";
-import { MessagingProvidersSubnav } from "./messaging-channels/_parts/messaging-providers";
+import {
+  APPEARANCE_PAGE_LABELS,
+  AppearanceSubnav,
+} from "./appearance/_parts/appearance-navigation";
+import { connectPageOffersBaseUrls } from "./connection/_parts/connect-page-base-urls";
+import {
+  MESSAGING_PROVIDER_PAGE_LABELS,
+  MessagingProvidersSubnav,
+} from "./messaging-channels/_parts/messaging-providers";
 import { resolveSettingsSection, useSettingsTabs } from "./settings-tabs";
 
 const PAGE_CONFIG: Record<
@@ -73,17 +82,16 @@ const PAGE_CONFIG: Record<
   "/settings/identity-providers": {
     title: "Identity Providers",
     description:
-      "Configure SSO, linked downstream IdPs, and identity provider integrations.",
+      "Connect identity providers for single sign-on and for tools that act as the signed-in user.",
   },
   "/settings/knowledge": {
     title: "Knowledge",
     description:
-      "Configure embedding, reranking, and knowledge system defaults.",
+      "Choose the embedding model, search ranking, OCR, and the connector types this deployment offers.",
   },
   "/settings/connection": {
     title: "Connect Page",
-    description:
-      "Configure the connect page: which clients it offers, the defaults it pre-selects, and the base URLs it hands out.",
+    description: <ConnectPageDescription />,
   },
   "/settings/llm": {
     title: "LLM",
@@ -113,7 +121,7 @@ const PAGE_CONFIG: Record<
   },
   "/settings/secrets": {
     title: "Secrets",
-    description: "Manage organization secrets and secure configuration.",
+    description: "The secrets manager this deployment stores secrets in.",
   },
   "/settings/teams": {
     title: "Teams",
@@ -154,6 +162,16 @@ function RolesDescription() {
       )}
     </>
   );
+}
+
+/**
+ * The base URL block only exists on a deployment reachable under several URLs
+ * (`NEXT_PUBLIC_ARCHESTRA_API_BASE_URL`), so the blurb names it only there.
+ */
+function ConnectPageDescription() {
+  return connectPageOffersBaseUrls()
+    ? "Configure the Connect page: which agents it offers, the defaults it pre-selects, and the base URLs it hands out."
+    : "Configure the Connect page: which agents it offers and the defaults it pre-selects.";
 }
 
 function UsersDescription() {
@@ -211,11 +229,24 @@ export function useSetSettingsPageHeader() {
   return useContext(SettingsLayoutContext).setPageHeader;
 }
 
+/**
+ * Every settings page opens on what the server holds now, and its Save waits
+ * for that read (see `useOrganizationReadOnOpen`).
+ */
 export default function SettingsLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const valuesCurrent = useOrganizationReadOnOpen(usePathname());
+  return (
+    <SettingsValuesCurrentContext.Provider value={valuesCurrent}>
+      <SettingsPageFrame>{children}</SettingsPageFrame>
+    </SettingsValuesCurrentContext.Provider>
+  );
+}
+
+function SettingsPageFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const tabs = useSettingsTabs();
   const [actionButton, setActionButton] = useState<React.ReactNode>(null);
@@ -225,17 +256,14 @@ export default function SettingsLayout({
   // it knows its subject; until then the prefix match keeps a detail page
   // under a section reading as that section rather than as bare "Settings".
   const sectionHref = resolveSettingsSection(pathname, tabs);
-  // A section's own pages (Agents → Runtimes, say) have their own header.
-  const config = sectionHref
-    ? (PAGE_CONFIG[pathname] ??
-      PAGE_CONFIG[sectionHref] ?? {
-        title: "Settings",
-        description: "Configure your platform, teams, and integrations.",
-      })
-    : {
-        title: "Settings",
-        description: "Configure your platform, teams, and integrations.",
-      };
+  // A section's own pages (Agents → Runtimes, say) have their own header. So
+  // does a route the section list leaves out here (Secrets without Vault): a
+  // bookmark or a typed address still lands on it, and it is named as itself.
+  const config = PAGE_CONFIG[pathname] ??
+    PAGE_CONFIG[sectionHref] ?? {
+      title: "Settings",
+      description: "Configure your platform, teams, and integrations.",
+    };
 
   const contextValue = useMemo(() => ({ setActionButton, setPageHeader }), []);
 
@@ -295,9 +323,17 @@ export default function SettingsLayout({
               label="Settings sections"
               items={tabs.map((tab) =>
                 tab.href === "/settings/messaging-channels"
-                  ? { ...tab, subnav: <MessagingProvidersSubnav /> }
+                  ? {
+                      ...tab,
+                      subnav: <MessagingProvidersSubnav />,
+                      pageLabels: MESSAGING_PROVIDER_PAGE_LABELS,
+                    }
                   : tab.href === "/settings/appearance"
-                    ? { ...tab, subnav: <AppearanceSubnav /> }
+                    ? {
+                        ...tab,
+                        subnav: <AppearanceSubnav />,
+                        pageLabels: APPEARANCE_PAGE_LABELS,
+                      }
                     : tab.href === "/settings/agents"
                       ? { ...tab, subnav: <AgentsSubnav /> }
                       : tab,
@@ -357,8 +393,8 @@ function CredentialsDescription() {
   return (
     <>
       Save credentials once and reuse them across agents, MCP servers, skills,
-      and knowledge. Each user connects their own personal value; organization
-      credentials share one value.{" "}
+      and knowledge. A credential&apos;s value is provided by each user, who
+      connects their own, or by the organization, as one value for everyone.{" "}
       {secretsType && (
         <span>
           {secretsType.type === SecretsManagerType.Vault

@@ -12,7 +12,7 @@ import {
   OAuthClientScopeSchema,
 } from "@archestra/shared/oauth";
 import { hashPassword, verifyPassword } from "better-auth/crypto";
-import { and, count, eq, ilike, inArray, sql } from "drizzle-orm";
+import { and, count, desc, eq, ilike, inArray, sql } from "drizzle-orm";
 import { hashOauthClientSecret } from "@/auth/oauth-client-secret";
 import db, { schema, withDbTransaction } from "@/database";
 import { createPaginatedResult } from "@/database/utils/pagination";
@@ -25,7 +25,14 @@ import {
   MANAGED_OAUTH_CLIENT_METADATA_TYPE,
   ManagedOauthClientMetadataSchema,
 } from "@/types/managed-oauth-client";
+import { assertNameUpdateMatched } from "@/utils/name-conflict";
 import { escapeLikePattern } from "@/utils/sql-search";
+import {
+  keptNameCondition,
+  type NameClaim,
+  nameClaimForInsert,
+  nameClaimForRename,
+} from "./_shared/name-claim";
 import CreatedByModel, { lookupCreator } from "./created-by";
 import { OauthClientLabelModel } from "./entity-labels";
 import LimitModel from "./limit";
@@ -73,6 +80,23 @@ class ManagedOauthClientModel {
   }
 
   /**
+   * The name of every managed client of an organization, whoever may read it:
+   * for the uniqueness check on names.
+   */
+  static async listNames(
+    organizationId: string,
+  ): Promise<Array<{ id: string; name: string }>> {
+    const rows = await db
+      .select({
+        id: schema.oauthClientsTable.id,
+        name: schema.oauthClientsTable.name,
+      })
+      .from(schema.oauthClientsTable)
+      .where(listWhereClause({ organizationId, viewer: null }));
+    return rows.map((row) => ({ id: row.id, name: row.name ?? "" }));
+  }
+
+  /**
    * Paginated listing for the management table. Internal callers that must
    * see every client (e.g. the provider-API-key delete guard) use
    * {@link ManagedOauthClientModel.findAllByOrganization} instead.
@@ -104,7 +128,13 @@ class ManagedOauthClientModel {
         .select()
         .from(schema.oauthClientsTable)
         .where(whereClause)
-        .orderBy(schema.oauthClientsTable.createdAt)
+        // Newest first, as the service accounts list is: a client created
+        // just now is on the first page. The id settles clients created in
+        // the same instant, so a page boundary cannot repeat or skip one.
+        .orderBy(
+          desc(schema.oauthClientsTable.createdAt),
+          desc(schema.oauthClientsTable.id),
+        )
         .limit(params.pagination.limit)
         .offset(params.pagination.offset),
       db
@@ -184,6 +214,8 @@ class ManagedOauthClientModel {
     billingTeamId?: string | null;
     modelPoolIds?: string[];
     autoRouterIds?: string[];
+    /** From the name check; the client then holds its name against a racing save. */
+    nameClaim?: NameClaim;
   }) {
     const grantType = params.grantType ?? "client_credentials";
     const isAuthorizationCode = grantType === "authorization_code";
@@ -251,6 +283,11 @@ class ManagedOauthClientModel {
           metadata,
           createdAt: new Date(),
           updatedAt: new Date(),
+          ...nameClaimForInsert({
+            name: params.name,
+            claim: params.nameClaim,
+            hashedScope: nameClaimScope(params.organizationId),
+          }),
         })
         .returning();
 
@@ -389,7 +426,7 @@ class ManagedOauthClientModel {
   static async update(params: {
     id: string;
     organizationId: string;
-    name: string;
+    name?: string;
     /** Omit to keep the current icon; null clears it. */
     icon?: string | null;
     serviceAccountId?: string | null;
@@ -404,6 +441,8 @@ class ManagedOauthClientModel {
     modelPoolIds?: string[];
     /** Omit to keep the current auto routers. */
     autoRouterIds?: string[];
+    /** From the name check. */
+    nameClaim?: NameClaim;
   }) {
     // The grant type is fixed at creation; reload the client to preserve it and
     // to apply only the fields that grant type actually uses.
@@ -464,6 +503,14 @@ class ManagedOauthClientModel {
         .update(schema.oauthClientsTable)
         .set({
           name: params.name,
+          ...(params.name === undefined
+            ? {}
+            : nameClaimForRename({
+                columns: schema.oauthClientsTable,
+                name: params.name,
+                claim: params.nameClaim,
+                hashedScope: nameClaimScope(params.organizationId),
+              })),
           ...(params.icon !== undefined ? { icon: params.icon } : {}),
           ...(params.serviceAccountId !== undefined
             ? { serviceAccountId: params.serviceAccountId }
@@ -485,12 +532,14 @@ class ManagedOauthClientModel {
         })
         .where(
           and(
+            keptNameCondition(schema.oauthClientsTable.name, params.nameClaim),
             eq(schema.oauthClientsTable.id, params.id),
             managedClientCondition(),
             sql`${schema.oauthClientsTable.metadata}->>'organizationId' = ${params.organizationId}`,
           ),
         )
         .returning();
+      assertNameUpdateMatched(row, typeof params.nameClaim === "object");
       return row;
     });
 
@@ -901,4 +950,12 @@ function clientScopes(
   )
     scopes.push(A2A_OAUTH_SCOPE);
   return [...new Set(scopes)];
+}
+
+/**
+ * A client's organization lives in `metadata`, which is no column of the name
+ * index, so it is part of the digest the index compares.
+ */
+function nameClaimScope(organizationId: string): string[] {
+  return [organizationId];
 }

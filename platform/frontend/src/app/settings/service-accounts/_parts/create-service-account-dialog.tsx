@@ -1,5 +1,6 @@
 "use client";
 
+import { RESOURCE_NAME_RULES } from "@archestra/shared";
 import { Loader2 } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { FormDialog } from "@/components/form-dialog";
@@ -16,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RoleSelect } from "@/components/ui/role-select";
 import { Textarea } from "@/components/ui/textarea";
+import { useSubmitLock } from "@/lib/hooks/use-submit-lock";
 import { useRouter } from "@/lib/navigation";
 import { useCreateServiceAccount } from "@/lib/service-account.query";
 import { formatRoleName } from "@/lib/utils/role";
@@ -36,6 +38,7 @@ export function CreateServiceAccountDialog({
 }) {
   const router = useRouter();
   const createMutation = useCreateServiceAccount();
+  const submitOnce = useSubmitLock(createMutation.isPending);
   const form = useForm<CreateValues>({ defaultValues: DEFAULT_VALUES });
   const name = form.watch("name");
   const role = form.watch("role");
@@ -48,21 +51,23 @@ export function CreateServiceAccountDialog({
     onOpenChange(next);
   };
 
-  const submit = form.handleSubmit(async (values) => {
-    const account = await createMutation
-      .mutateAsync({
-        name: values.name.trim(),
-        description: values.description.trim() || null,
-        icon: values.icon,
-        role: values.role,
-        ...(values.teamId ? { teamId: values.teamId } : {}),
-      })
-      // A refused role is explained beside the roles; anything else toasts.
-      .catch(() => null);
-    if (!account) return;
-    close(false);
-    router.push(`/settings/service-accounts/${account.id}`);
-  });
+  const submit = form.handleSubmit((values) =>
+    submitOnce(async () => {
+      const account = await createMutation
+        .mutateAsync({
+          name: values.name.trim(),
+          description: values.description.trim() || null,
+          icon: values.icon,
+          role: values.role,
+          ...(values.teamId ? { teamId: values.teamId } : {}),
+        })
+        // A refused role is explained beside the roles; anything else toasts.
+        .catch(() => null);
+      if (!account) return;
+      close(false);
+      router.push(`/settings/service-accounts/${account.id}`);
+    }),
+  );
 
   return (
     <FormDialog
@@ -86,6 +91,7 @@ export function CreateServiceAccountDialog({
             <Input
               id="service-account-name"
               placeholder="Automation service account"
+              maxLength={RESOURCE_NAME_RULES.serviceAccount.maxLength}
               {...form.register("name")}
             />
           </IdentityFields>

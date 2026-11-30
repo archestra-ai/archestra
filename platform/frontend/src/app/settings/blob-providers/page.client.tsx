@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { PermissionButton } from "@/components/ui/permission-button";
@@ -42,19 +42,25 @@ export default function BlobProvidersPageClient() {
     setDialogOpen(true);
   }, []);
 
-  useEffect(() => {
-    setActionButton(
+  // The same action in the page header and in the empty table.
+  const addButton = useMemo(
+    () => (
       <PermissionButton
         permissions={{ organizationSettings: ["update"] }}
         size="sm"
         onClick={() => openDialog(null)}
       >
         <Plus className="h-4 w-4" />
-        Add blob provider
-      </PermissionButton>,
-    );
+        <span>Add blob provider</span>
+      </PermissionButton>
+    ),
+    [openDialog],
+  );
+
+  useEffect(() => {
+    setActionButton(addButton);
     return () => setActionButton(null);
-  }, [setActionButton, openDialog]);
+  }, [setActionButton, addButton]);
 
   const runTests = useCallback(async (targets: readonly BlobProvider[]) => {
     const ids = targets.map((provider) => provider.id);
@@ -137,6 +143,7 @@ export default function BlobProvidersPageClient() {
         onBulkDelete={bulkDelete}
         testingIds={testingIds}
         testResults={testResults}
+        emptyAction={addButton}
       />
       <BlobProviderDialog
         open={dialogOpen}
@@ -146,7 +153,7 @@ export default function BlobProvidersPageClient() {
       <DeleteConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-        title="Delete blob provider"
+        title="Delete blob provider?"
         description={`Delete ${deleting?.name ?? "this provider"} and its stored credentials? Files already written stay in place.`}
         isPending={remove.isPending}
         onConfirm={() => {

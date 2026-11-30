@@ -1,7 +1,16 @@
 "use client";
 
+import { MESSAGING_CHANNEL_LABELS } from "@archestra/shared";
+import { Info } from "lucide-react";
 import { useEffect } from "react";
+import Link from "@/components/link";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  InlineNotice,
+  InlineNoticeBody,
+  InlineNoticeText,
+} from "@/components/ui/inline-notice";
 import {
   Tooltip,
   TooltipContent,
@@ -13,6 +22,7 @@ import { useSetSettingsPageHeader } from "../layout";
 import {
   MessagingProvidersRow,
   useMessagingProviders,
+  useTurnedOffMessagingProvider,
 } from "./_parts/messaging-providers";
 
 /**
@@ -29,6 +39,10 @@ export default function MessagingChannelSettingsLayout({
   const providers = useMessagingProviders();
   const current = providers.find((provider) => provider.href === pathname);
   const setPageHeader = useSetSettingsPageHeader();
+  // A channel removed from "Available messaging channels" leaves the sidebar,
+  // but its address still works for anyone who kept it. The setup page must
+  // not offer to connect a channel the organization switched off.
+  const turnedOffChannel = useTurnedOffMessagingProvider();
 
   // The open provider is the page: name it, and say whether it works.
   // Primitives, not `current`: the provider list is rebuilt on every render.
@@ -90,7 +104,28 @@ export default function MessagingChannelSettingsLayout({
   return (
     <div className="flex flex-col gap-6">
       <MessagingProvidersRow />
-      {children}
+      {turnedOffChannel ? (
+        <InlineNotice variant="info" mobileLayout="stacked">
+          <Info />
+          <InlineNoticeBody>
+            <span className="font-medium">
+              {MESSAGING_CHANNEL_LABELS[turnedOffChannel]} is turned off for
+              this organization.
+            </span>
+            <InlineNoticeText>
+              To set it up, add it back under Settings → Agents → Available
+              messaging channels.
+            </InlineNoticeText>
+          </InlineNoticeBody>
+          <Button asChild size="xs" variant="outline" className="ml-auto">
+            <Link href="/settings/agents#available-messaging-channels">
+              Open Agents settings
+            </Link>
+          </Button>
+        </InlineNotice>
+      ) : (
+        children
+      )}
     </div>
   );
 }

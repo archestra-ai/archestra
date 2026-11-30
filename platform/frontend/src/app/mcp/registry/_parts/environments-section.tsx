@@ -1,6 +1,14 @@
 "use client";
 
-import { DocsPage, getDocsUrl } from "@archestra/shared";
+import {
+  DocsPage,
+  ENVIRONMENT_DEFAULTABLE_RESOURCES,
+  environmentDefaultableResourceNoun,
+  findResourceNameConflict,
+  getDocsUrl,
+  isSameResourceName,
+  RESOURCE_NAME_RULES,
+} from "@archestra/shared";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Layers, Pencil, Plus, Trash2, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -23,12 +31,16 @@ import { useSelectedLabels } from "@/components/label-select";
 import { LabelTags } from "@/components/label-tags";
 import {
   EGRESS_MODE_LABELS,
+  getNetworkPolicyFieldProblems,
   NetworkPolicyFields,
 } from "@/components/network-policy-fields";
 import { ReinstallConfirmBar } from "@/components/reinstall-confirm-bar";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { SearchInput } from "@/components/search-input";
-import { TabbedDialogShell } from "@/components/tabbed-dialog-shell";
+import {
+  type TabbedDialogNavItem,
+  TabbedDialogShell,
+} from "@/components/tabbed-dialog-shell";
 import { TableRowActions } from "@/components/table-row-actions";
 import {
   Accordion,
@@ -63,6 +75,7 @@ import {
   useEnvironmentLabelValues,
 } from "@/lib/entity-labels.query";
 import {
+  type EnvironmentResourceDefaults,
   type EnvironmentWithAssignedCount,
   useBulkDeleteEnvironments,
   useCreateEnvironment,
@@ -78,6 +91,7 @@ import {
   useOrganization,
   useUpdateDefaultEnvironment,
 } from "@/lib/organization.query";
+import { isImeComposing } from "@/lib/utils/ime";
 import {
   clearEnvironmentDialogParams,
   ENVIRONMENT_CREATE_PARAM,
@@ -129,6 +143,7 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
   );
   const defaultAssignedCatalogCount =
     environmentList?.defaultAssignedCatalogCount ?? 0;
+  const resourceDefaults = environmentList?.resourceDefaults;
   const { data: capabilities } = useK8sCapabilities(canEdit);
   const defaultEnvironment = useDefaultEnvironment();
   const [deleteTarget, setDeleteTarget] =
@@ -307,31 +322,51 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
             : "Remove assigned MCP servers before deleting",
       }),
       {
+        id: "name",
         accessorKey: "name",
         header: "Name",
-        cell: ({ row }) => (
-          <span className="flex items-center gap-2 font-medium">
-            {row.original.name}
-            {row.original.kind === "environment" && (
-              <LabelTags labels={row.original.labels} />
-            )}
-            {row.original.kind === "default" &&
-              row.original.name !== "Default" && (
-                <Badge variant="outline" className="text-muted-foreground">
-                  Default
-                </Badge>
+        size: 160,
+        minSize: 120,
+        cell: ({ row }) => {
+          const landingKinds =
+            row.original.kind === "environment"
+              ? landingKindsOf(row.original.id, resourceDefaults)
+              : [];
+          return (
+            <span className="flex flex-col gap-0.5">
+              <span className="flex flex-wrap items-center gap-2 font-medium">
+                {row.original.name}
+                {row.original.kind === "environment" && (
+                  <LabelTags labels={row.original.labels} />
+                )}
+                {row.original.kind === "default" &&
+                  row.original.name !== "Default" && (
+                    <Badge variant="outline" className="text-muted-foreground">
+                      Default
+                    </Badge>
+                  )}
+              </span>
+              {landingKinds.length > 0 && (
+                <span className="text-xs text-muted-foreground">
+                  New {joinWithAnd(landingKinds)} land here
+                </span>
               )}
-          </span>
-        ),
+            </span>
+          );
+        },
       },
       {
+        id: "namespace",
         accessorKey: "namespace",
         header: "Namespace",
+        size: 128,
         cell: ({ row }) => <NamespaceCell namespace={row.original.namespace} />,
       },
       {
+        id: "networkPolicy",
         accessorKey: "networkPolicy",
         header: "Network Egress",
+        size: 156,
         cell: ({ row }) => (
           <NetworkPolicyCell policy={row.original.networkPolicy} />
         ),
@@ -339,6 +374,7 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
       {
         id: "actions",
         header: "Actions",
+        size: 88,
         cell: ({ row }) => {
           const item = row.original;
           return (
@@ -372,7 +408,7 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
         },
       },
     ],
-    [canEdit, openEditor],
+    [canEdit, openEditor, resourceDefaults],
   );
 
   return (
@@ -453,17 +489,17 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
         hasActiveFilters={hasActiveFilters}
         filteredEmptyMessage="No environments match your filters"
         onClearFilters={clearFilters}
+        fixedWidthColumnIds={["namespace", "networkPolicy", "actions"]}
+        flexibleColumnIds={["name"]}
       />
 
       {bulkDeleteOpen && (
-        <DeleteConfirmDialog
-          open={bulkDeleteOpen}
-          onOpenChange={setBulkDeleteOpen}
-          title="Delete environments"
-          description={`Delete ${selectedEnvironments.length} ${
-            selectedEnvironments.length === 1 ? "environment" : "environments"
-          }? Resources in them fall back to Default.`}
+        <DeleteEnvironmentsDialog
+          targets={selectedEnvironments}
+          defaultEnvironmentName={defaultEnvironment.name}
+          resourceDefaults={resourceDefaults}
           isPending={bulkDelete.isPending}
+          onClose={() => setBulkDeleteOpen(false)}
           onConfirm={() => {
             bulkDelete.mutate(selectedEnvironments, {
               onSuccess: (outcome) => {
@@ -478,8 +514,6 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
               },
             });
           }}
-          confirmLabel="Delete environments"
-          pendingLabel="Deleting..."
         />
       )}
 
@@ -511,6 +545,8 @@ export function EnvironmentsSection({ canEdit }: { canEdit: boolean }) {
 
       <DeleteEnvironmentDialog
         target={deleteTarget}
+        defaultEnvironmentName={defaultEnvironment.name}
+        resourceDefaults={resourceDefaults}
         onClose={() => setDeleteTarget(null)}
       />
 
@@ -606,6 +642,9 @@ function EnvironmentEditorDialog({
   };
   capabilities: ReturnType<typeof useK8sCapabilities>["data"];
 }) {
+  // Both lists are already loaded by the page; the queries are shared.
+  const { data: environmentList } = useEnvironments();
+  const builtInEnvironment = useDefaultEnvironment();
   const createMutation = useCreateEnvironment();
   const updateMutation = useUpdateEnvironment();
   const updateDefaultMutation = useUpdateDefaultEnvironment(
@@ -639,6 +678,7 @@ function EnvironmentEditorDialog({
   const [labels, setLabels] = useState<ProfileLabel[]>([]);
   const labelsRef = useRef<ProfileLabelsRef>(null);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [activeSection, setActiveSection] =
     useState<EnvironmentDialogSection>("general");
   // The permissions section keeps its edits in its own form. This dialog's
@@ -665,6 +705,7 @@ function EnvironmentEditorDialog({
   useEffect(() => {
     if (open) {
       setShowConfirm(false);
+      setAdvancedOpen(false);
       setActiveSection("general");
       setRegistryDraft("");
       setRegistryError(null);
@@ -755,7 +796,24 @@ function EnvironmentEditorDialog({
     compileValidationRegex(validationRegexValue) === null
       ? "Not a valid regular expression"
       : null;
-  const canSave = trimmedName.length > 0 && validationRegexError === null;
+  // The API's rule, at the field: a name another environment has, the
+  // built-in Default one included, whatever the case. A name that is only
+  // kept is not checked, so an environment saved before the rule stays
+  // editable.
+  const originalName =
+    mode === "default" ? builtInEnvironment.name : (environment?.name ?? null);
+  const nameTaken =
+    trimmedName.length > 0 &&
+    !(originalName !== null && isSameResourceName(originalName, trimmedName)) &&
+    findResourceNameConflict(
+      [
+        ...(mode === "default" ? [] : [{ name: builtInEnvironment.name }]),
+        ...(environmentList?.environments ?? []).filter(
+          (other) => other.id !== environment?.id,
+        ),
+      ],
+      trimmedName,
+    ) !== undefined;
   const supportsFqdn = capabilities?.networkPolicy.supportsFqdn === true;
   // Only a measured "nothing enforces" freezes the policy. A cluster we merely
   // failed to measure keeps its editor: locking it there breaks every cluster
@@ -789,6 +847,37 @@ function EnvironmentEditorDialog({
       [...(environmentNamespaces ?? []), trimmedNamespace].filter(Boolean),
     ),
   );
+
+  // What stops a save, per section of the dialog. Save is one button for both
+  // sections, so a section with a problem is marked in the section list: the
+  // reason Save is disabled may not be on the section in view.
+  const egressSent =
+    resolveNetworkPolicyUpdate({
+      mode,
+      egressDirty,
+      originalPolicy: originalNetworkPolicy,
+      orgLoaded,
+      networkPolicy,
+    }).networkPolicy !== undefined;
+  const egressFieldProblems = getNetworkPolicyFieldProblems({
+    egressMode,
+    allowedCidrsText,
+    allowedDomainsText,
+    supportsFqdn,
+  });
+  const generalProblemCount = [
+    trimmedName.length === 0,
+    nameTaken,
+    validationRegexError !== null,
+  ].filter(Boolean).length;
+  // An allowlist that is not sent (untouched, or enforcement unavailable)
+  // cannot be refused, so it does not block the save.
+  const egressProblemCount =
+    egressSent && !enforcementUnavailable
+      ? [egressFieldProblems.cidrs, egressFieldProblems.domains].filter(Boolean)
+          .length
+      : 0;
+  const canSave = generalProblemCount === 0 && egressProblemCount === 0;
 
   const willRestart =
     mode === "edit" &&
@@ -879,9 +968,22 @@ function EnvironmentEditorDialog({
         ? "Update the default environment."
         : "Update this environment.";
 
-  const navItems: Array<{ id: EnvironmentDialogSection; label: string }> = [
-    { id: "general", label: "General" },
-    { id: "egress", label: "Network Egress Policy" },
+  const navItems: Array<TabbedDialogNavItem<EnvironmentDialogSection>> = [
+    {
+      id: "general",
+      label: "General",
+      // A name not typed yet is no error while its field is in view.
+      ...sectionProblemMark(
+        activeSection === "general" && trimmedName.length === 0
+          ? generalProblemCount - 1
+          : generalProblemCount,
+      ),
+    },
+    {
+      id: "egress",
+      label: "Network Egress Policy",
+      ...sectionProblemMark(egressProblemCount),
+    },
   ];
 
   return (
@@ -948,9 +1050,16 @@ function EnvironmentEditorDialog({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. Production"
-            maxLength={50}
+            maxLength={RESOURCE_NAME_RULES.environment.maxLength}
             disabled={isPending}
+            aria-invalid={nameTaken ? true : undefined}
+            aria-describedby={nameTaken ? "environment-name-error" : undefined}
           />
+          {nameTaken && (
+            <p id="environment-name-error" className="text-xs text-destructive">
+              An environment with this name already exists.
+            </p>
+          )}
         </div>
         <div className="space-y-2">
           <Label htmlFor="environment-description">Description</Label>
@@ -994,7 +1103,14 @@ function EnvironmentEditorDialog({
             </SelectContent>
           </Select>
         </div>
-        <Accordion type="single" collapsible className="border-t">
+        {/* Held open while it contains the reason Save is disabled. */}
+        <Accordion
+          type="single"
+          collapsible
+          className="border-t"
+          value={advancedOpen || validationRegexError ? "advanced" : ""}
+          onValueChange={(value) => setAdvancedOpen(value === "advanced")}
+        >
           <AccordionItem value="advanced">
             <AccordionTrigger className="hover:no-underline">
               Advanced
@@ -1050,9 +1166,13 @@ function EnvironmentEditorDialog({
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
+                          if (isImeComposing(e)) return;
                           addTrustedRegistry();
                         }
                       }}
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
                       placeholder="ghcr.io/acme"
                       className="font-mono"
                       disabled={isPending}
@@ -1154,6 +1274,13 @@ function EnvironmentEditorDialog({
 
 type EnvironmentDialogSection = "general" | "egress";
 
+/** The section list's mark for a section that holds something to fix. */
+function sectionProblemMark(count: number) {
+  return count > 0
+    ? { invalid: true, status: `${countOf(count, "field")} to fix` }
+    : {};
+}
+
 function formatEgressMode(mode: EgressMode) {
   return EGRESS_MODE_LABELS[mode];
 }
@@ -1162,7 +1289,7 @@ function formatPolicySummary(policy: NetworkPolicy) {
   if (policy.egressMode === "off") return "No outbound egress";
   if (policy.egressMode === "unrestricted")
     return policy.allowedCidrs.length > 0
-      ? `${policy.allowedCidrs.length} CIDR exception${policy.allowedCidrs.length === 1 ? "" : "s"}`
+      ? countOf(policy.allowedCidrs.length, "CIDR exception")
       : "Private ranges blocked in-cluster";
 
   const parts: string[] = [];
@@ -1174,19 +1301,47 @@ function formatPolicySummary(policy: NetworkPolicy) {
     );
   }
   if (policy.allowedDomains.length > 0) {
-    parts.push(`${policy.allowedDomains.length} domain rules`);
+    parts.push(countOf(policy.allowedDomains.length, "domain rule"));
   }
   if (policy.allowedCidrs.length > 0) {
-    parts.push(`${policy.allowedCidrs.length} CIDR rules`);
+    parts.push(countOf(policy.allowedCidrs.length, "CIDR rule"));
   }
   return parts.length > 0 ? parts.join(", ") : "No egress rules";
 }
 
+function countOf(count: number, noun: string) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function joinWithAnd(items: readonly string[]) {
+  return items.length <= 1
+    ? (items[0] ?? "")
+    : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/**
+ * The kinds of resource ("agents", "MCP servers") whose new items land in this
+ * environment, as chosen under "Where new resources land".
+ */
+function landingKindsOf(
+  environmentId: string,
+  resourceDefaults: EnvironmentResourceDefaults | undefined,
+): string[] {
+  if (!resourceDefaults) return [];
+  return ENVIRONMENT_DEFAULTABLE_RESOURCES.filter(
+    (resource) => resourceDefaults[resource] === environmentId,
+  ).map(environmentDefaultableResourceNoun);
+}
+
 function DeleteEnvironmentDialog({
   target,
+  defaultEnvironmentName,
+  resourceDefaults,
   onClose,
 }: {
   target: EnvironmentWithAssignedCount | null;
+  defaultEnvironmentName: string;
+  resourceDefaults: EnvironmentResourceDefaults | undefined;
   onClose: () => void;
 }) {
   const deleteMutation = useDeleteEnvironment();
@@ -1194,25 +1349,81 @@ function DeleteEnvironmentDialog({
   if (!target) return null;
 
   return (
-    <DeleteConfirmDialog
-      open
-      onOpenChange={(open) => !open && onClose()}
-      title={`Delete ${target.name}?`}
-      description={
-        <div className="space-y-2 text-sm">
-          <p>
-            This removes the <span className="font-medium">{target.name}</span>{" "}
-            environment. This cannot be undone.
-          </p>
-        </div>
-      }
+    <DeleteEnvironmentsDialog
+      targets={[target]}
+      defaultEnvironmentName={defaultEnvironmentName}
+      resourceDefaults={resourceDefaults}
       isPending={deleteMutation.isPending}
-      pendingLabel="Deleting…"
+      onClose={onClose}
       onConfirm={() =>
         deleteMutation.mutate(target.id, {
           onSuccess: () => onClose(),
         })
       }
+    />
+  );
+}
+
+/**
+ * The one confirmation for deleting environments, from a row or from a
+ * selection, so both say the same things: what happens to what is in them,
+ * what happens to the kinds of resource that were set to land there, and that
+ * it cannot be undone.
+ */
+function DeleteEnvironmentsDialog({
+  targets,
+  defaultEnvironmentName,
+  resourceDefaults,
+  isPending,
+  onClose,
+  onConfirm,
+}: {
+  targets: readonly { id: string; name: string }[];
+  defaultEnvironmentName: string;
+  resourceDefaults: EnvironmentResourceDefaults | undefined;
+  isPending: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const single = targets.length === 1 ? targets[0] : null;
+  const landingKinds = [
+    ...new Set(
+      targets.flatMap((target) => landingKindsOf(target.id, resourceDefaults)),
+    ),
+  ];
+  return (
+    <DeleteConfirmDialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title={
+        single
+          ? `Delete ${single.name}?`
+          : `Delete ${targets.length} environments?`
+      }
+      description={
+        <span className="block space-y-2">
+          <span className="block">
+            <span>Resources in </span>
+            <span className={single ? "font-medium" : undefined}>
+              {single ? single.name : "them"}
+            </span>
+            <span>
+              {` move to ${defaultEnvironmentName}. This cannot be undone.`}
+            </span>
+          </span>
+          {landingKinds.length > 0 && (
+            <span className="block">
+              {`New ${joinWithAnd(landingKinds)} are set to land ${
+                single ? "here" : "in one of them"
+              }. They will land in ${defaultEnvironmentName} instead.`}
+            </span>
+          )}
+        </span>
+      }
+      isPending={isPending}
+      onConfirm={onConfirm}
+      confirmLabel={single ? "Delete environment" : "Delete environments"}
+      pendingLabel="Deleting…"
     />
   );
 }

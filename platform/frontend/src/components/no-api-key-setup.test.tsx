@@ -54,7 +54,7 @@ describe("NoApiKeySetup", () => {
       screen.getByRole("button", { name: "Sign in with Grok" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Add API Key" }),
+      screen.getByRole("button", { name: "Add API key" }),
     ).toBeInTheDocument();
 
     await user.click(
@@ -82,7 +82,7 @@ describe("NoApiKeySetup", () => {
       screen.getByRole("button", { name: "Sign in with ChatGPT" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Add API Key" }),
+      screen.getByRole("button", { name: "Add API key" }),
     ).toBeInTheDocument();
   });
 
@@ -149,7 +149,7 @@ describe("NoApiKeySetup", () => {
     render(<NoApiKeySetup />);
 
     expect(
-      screen.queryByRole("button", { name: "Add API Key" }),
+      screen.queryByRole("button", { name: "Add API key" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(

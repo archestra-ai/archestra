@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { SearchInput } from "./search-input";
@@ -181,6 +181,87 @@ describe("SearchInput", () => {
       expect(
         container.querySelector(".animate-spin.motion-reduce\\:animate-none"),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe("generated placeholder", () => {
+    it("names the list and the fields when that fits the box", () => {
+      render(
+        <SearchInput
+          objectNamePlural="users"
+          searchFields={["name", "email"]}
+        />,
+      );
+
+      expect(
+        screen.getByPlaceholderText("Search users by name or email"),
+      ).toBeInTheDocument();
+    });
+
+    // "Search service accounts by name and description" was cut off in the
+    // 20rem search box. The fields are the part to keep: they say what a term
+    // is matched against, and the page title already names the list.
+    it("drops the list's name, never the fields, when the sentence is too long", () => {
+      render(
+        <SearchInput
+          objectNamePlural="credentials"
+          searchFields={["name", "key", "description"]}
+        />,
+      );
+
+      const input = screen.getByPlaceholderText(
+        "Search by name, key, or description",
+      );
+      // Assistive tech still hears the whole sentence.
+      expect(input).toHaveAccessibleName(
+        "Search credentials by name, key, or description",
+      );
+    });
+
+    // A fixed character count stood in for the box: at 1024px the box is
+    // narrower and cut "Search by name or description" by a letter, and a
+    // short form over the count was never checked at all.
+    describe("in a box that can be measured", () => {
+      const renderInBox = (width: number, fields: string[]) => {
+        vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
+          width,
+        );
+        // Seven pixels a character is close to the app's 14px text.
+        vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+          font: "",
+          measureText: (text: string) => ({ width: text.length * 7 }),
+        } as unknown as CanvasRenderingContext2D);
+        render(
+          <SearchInput
+            objectNamePlural="service accounts"
+            searchFields={fields}
+          />,
+        );
+        return screen.getByRole("textbox").getAttribute("placeholder");
+      };
+      afterEach(() => vi.restoreAllMocks());
+
+      it("shows the longest sentence the box has room for", () => {
+        expect(renderInBox(400, ["name", "description"])).toBe(
+          "Search service accounts by name or description",
+        );
+      });
+
+      it("drops the list's name in a narrower box", () => {
+        expect(renderInBox(230, ["name", "description"])).toBe(
+          "Search by name or description",
+        );
+      });
+
+      it("falls back to a bare prompt when even the fields do not fit", () => {
+        expect(renderInBox(190, ["name", "description"])).toBe("Search...");
+      });
+
+      it("checks the short form too, whatever its length", () => {
+        expect(renderInBox(270, ["name", "description", "namespace"])).toBe(
+          "Search...",
+        );
+      });
     });
   });
 });

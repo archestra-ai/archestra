@@ -7,6 +7,14 @@ import type {
   RuntimeCredentialDefinition,
   UpdateRuntimeCredentialDefinition,
 } from "@/types";
+import { assertNameUpdateMatched } from "@/utils/name-conflict";
+import {
+  keptNameCondition,
+  type NameClaim,
+  nameClaimForInsert,
+  nameClaimForRename,
+  withoutNameClaim,
+} from "./_shared/name-claim";
 import CreatedByModel from "./created-by";
 import ResourcePermissionPolicyModel from "./resource-permission-policy";
 import type { ResourceAccessFilter } from "./resource-permission-subject";
@@ -88,6 +96,8 @@ export default class RuntimeCredentialDefinitionModel {
     definition: InsertRuntimeCredentialDefinition;
     /** Explicit starting audience; omitted starts it with its creator. */
     initialPermissionGrants?: ResourcePermissionGrant[];
+    /** From the name check; the credential then holds its name against a racing save. */
+    nameClaim?: NameClaim;
   }): Promise<RuntimeCredentialDefinition> {
     // The access policy is written with the row it governs, so a failure
     // cannot leave a credential nobody can manage.
@@ -100,6 +110,10 @@ export default class RuntimeCredentialDefinitionModel {
               ...params.definition,
               organizationId: params.organizationId,
               createdBy: params.createdBy,
+              ...nameClaimForInsert({
+                name: params.definition.name,
+                claim: params.nameClaim,
+              }),
             },
             userIdField: "createdBy",
             transaction: tx,
@@ -201,12 +215,29 @@ export default class RuntimeCredentialDefinitionModel {
     organizationId: string;
     key: string;
     definition: UpdateRuntimeCredentialDefinition;
+    /** From the name check, when the name changes. */
+    nameClaim?: NameClaim;
   }): Promise<RuntimeCredentialDefinition | null> {
+    const { name } = params.definition;
     const [updated] = await db
       .update(schema.runtimeCredentialDefinitionsTable)
-      .set({ ...params.definition, updatedAt: new Date() })
+      .set({
+        ...params.definition,
+        ...(name === undefined
+          ? {}
+          : nameClaimForRename({
+              columns: schema.runtimeCredentialDefinitionsTable,
+              name,
+              claim: params.nameClaim,
+            })),
+        updatedAt: new Date(),
+      })
       .where(
         and(
+          keptNameCondition(
+            schema.runtimeCredentialDefinitionsTable.name,
+            params.nameClaim,
+          ),
           eq(
             schema.runtimeCredentialDefinitionsTable.organizationId,
             params.organizationId,
@@ -215,6 +246,7 @@ export default class RuntimeCredentialDefinitionModel {
         ),
       )
       .returning();
+    assertNameUpdateMatched(updated, typeof params.nameClaim === "object");
     return updated ?? null;
   }
 
@@ -373,6 +405,7 @@ function toAuditSnapshot(
   definition: RuntimeCredentialDefinition | null,
 ): Record<string, unknown> | null {
   if (!definition) return null;
-  const { organizationId: _organizationId, ...snapshot } = definition;
+  const { organizationId: _organizationId, ...snapshot } =
+    withoutNameClaim(definition);
   return snapshot;
 }

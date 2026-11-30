@@ -1,7 +1,7 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -152,7 +152,7 @@ describe("AuthSettingsPage", () => {
     });
   });
 
-  it("submits a custom OAuth token lifetime", async () => {
+  it("submits a custom OAuth token lifetime entered as a number and a unit", async () => {
     const user = userEvent.setup();
 
     renderPage();
@@ -160,16 +160,95 @@ describe("AuthSettingsPage", () => {
     await user.click(screen.getByRole("combobox", { name: /token lifetime/i }));
     await user.click(screen.getByRole("option", { name: "Custom lifetime" }));
 
-    const input = screen.getByLabelText(/custom lifetime in seconds/i);
+    // The stored 31,536,000 seconds, in the largest unit that states them.
+    const input = screen.getByRole("textbox", { name: "Custom lifetime" });
+    expect(input).toHaveValue("365");
+    expect(
+      screen.getByRole("combobox", { name: "Token lifetime unit" }),
+    ).toHaveTextContent("Days");
+
     await user.clear(input);
-    await user.type(input, "123456");
+    await user.type(input, "0001");
+    expect(input).toHaveValue("1");
+    expect(
+      screen.getByRole("combobox", { name: "Token lifetime unit" }),
+    ).toHaveTextContent(/^Day$/);
+    await user.clear(input);
+    await user.type(input, "90");
+    await user.click(
+      screen.getByRole("combobox", { name: "Token lifetime unit" }),
+    );
+    await user.click(screen.getByRole("option", { name: "Minutes" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
       expect(mutateAsync).toHaveBeenCalledWith({
-        oauthAccessTokenLifetimeSeconds: 123_456,
+        oauthAccessTokenLifetimeSeconds: 5_400,
       });
     });
+  });
+
+  it("lets the custom lifetime be emptied, and states its limits in everyday units", async () => {
+    const user = userEvent.setup();
+
+    renderPage();
+
+    await user.click(screen.getByRole("combobox", { name: /token lifetime/i }));
+    await user.click(screen.getByRole("option", { name: "Custom lifetime" }));
+    const input = screen.getByRole("textbox", { name: "Custom lifetime" });
+
+    await user.clear(input);
+    expect(input).toHaveValue("");
+    expect(await screen.findByText("Token lifetime is required")).toBeVisible();
+
+    // Only digits are taken: "1e3" is 13 days, not a thousand.
+    await user.type(input, "1e3");
+    expect(input).toHaveValue("13");
+
+    await user.clear(input);
+    await user.type(input, "2");
+    await user.click(
+      screen.getByRole("combobox", { name: "Token lifetime unit" }),
+    );
+    await user.click(screen.getByRole("option", { name: "Minutes" }));
+    expect(
+      await screen.findByText("Token lifetime must be at least 5 minutes"),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await user.click(
+      screen.getByRole("combobox", { name: "Token lifetime unit" }),
+    );
+    await user.click(screen.getByRole("option", { name: "Days" }));
+    await user.clear(input);
+    await user.type(input, "366");
+    expect(
+      await screen.findByText("Token lifetime must be at most 365 days"),
+    ).toBeVisible();
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("never reads an empty custom session lifetime as no limit", async () => {
+    mockOrganization = { ...mockOrganization, sessionMaxAgeSeconds: 5_400 };
+    const user = userEvent.setup();
+
+    renderPage();
+
+    // 5,400 seconds is not a preset: it shows as a custom 90 minutes.
+    const input = screen.getByRole("textbox", { name: "Custom lifetime" });
+    expect(input).toHaveValue("90");
+    expect(
+      screen.getByRole("combobox", { name: "Session lifetime unit" }),
+    ).toHaveTextContent("Minutes");
+
+    await user.clear(input);
+    expect(
+      await screen.findByText("Session lifetime is required"),
+    ).toBeVisible();
+    // Nothing to save: an empty box is not a change, least of all "No limit".
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
   });
 
   it("saves every dirty auth field in a single PATCH", async () => {
@@ -182,7 +261,9 @@ describe("AuthSettingsPage", () => {
     await user.click(screen.getByRole("option", { name: "7 days" }));
 
     // Require 2FA: off -> on
-    await user.click(screen.getByRole("switch"));
+    await user.click(
+      screen.getByRole("switch", { name: "Require two-factor authentication" }),
+    );
 
     // Session lifetime: no limit -> 24 hours
     await user.click(
@@ -197,6 +278,10 @@ describe("AuthSettingsPage", () => {
     await user.keyboard("{Escape}");
 
     await user.click(screen.getByRole("button", { name: "Save" }));
+    // Requiring 2FA asks first; the one PATCH follows the confirmation.
+    await user.click(
+      await screen.findByRole("button", { name: "Save and sign members out" }),
+    );
 
     await waitFor(() => {
       expect(mutateAsync).toHaveBeenCalledTimes(1);
@@ -207,6 +292,52 @@ describe("AuthSettingsPage", () => {
         defaultMemberRole: "member,admin",
       });
     });
+  });
+
+  it("asks before requiring 2FA, says who is signed out, and saves nothing on Cancel", async () => {
+    const user = userEvent.setup();
+
+    renderPage();
+
+    await user.click(screen.getByRole("switch"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Require two-factor authentication?",
+    });
+    expect(dialog).toHaveTextContent(
+      "Saving signs out every member who has not set up two-factor authentication.",
+    );
+    // This admin is enrolled (see beforeEach).
+    expect(dialog).toHaveTextContent(
+      "You have set it up, so you stay signed in.",
+    );
+    expect(mutateAsync).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(mutateAsync).not.toHaveBeenCalled();
+    // The edit is still there to save or cancel.
+    expect(screen.getByRole("switch")).toBeChecked();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("does not ask when 2FA is switched off or left as it is", async () => {
+    mockOrganization = { ...mockOrganization, requireTwoFactor: true };
+    const user = userEvent.setup();
+
+    renderPage();
+
+    await user.click(screen.getByRole("switch"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(mutateAsync).toHaveBeenCalledWith({ requireTwoFactor: false }),
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("discards changes without saving when cancelled", async () => {
@@ -287,6 +418,12 @@ describe("AuthSettingsPage", () => {
 
     await user.click(screen.getByRole("switch"));
     await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "You have not set it up, so you are signed out too.",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Save and sign members out" }),
+    );
 
     await waitFor(() => {
       expect(mutateAsync).toHaveBeenCalledWith({ requireTwoFactor: true });

@@ -604,6 +604,7 @@ export default function KnowledgeFilesPage() {
             total: data?.pagination?.total ?? 0,
             pageFullySelected:
               rows.length > 0 && selectedIds.length === rows.length,
+            pageCount: selectedIds.length,
             active: allMatchingSelected,
             onSelectAll: () => setEscalatedFor(viewSignature),
             matchDescription: search

@@ -1298,7 +1298,8 @@ function ConnectSlackDialog({
   const mutation = useSaveSlackAppConfigToken();
   const [accessToken, setAccessToken] = useState("");
   const [refreshToken, setRefreshToken] = useState("");
-  const canSave = Boolean(accessToken && refreshToken);
+  // White space is not a token: a field holding only spaces is empty.
+  const canSave = Boolean(accessToken.trim() && refreshToken.trim());
 
   return (
     <FormDialog
@@ -1316,8 +1317,8 @@ function ConnectSlackDialog({
           e.preventDefault();
           if (!canSave) return;
           const saved = await mutation.mutateAsync({
-            accessToken,
-            refreshToken,
+            accessToken: accessToken.trim(),
+            refreshToken: refreshToken.trim(),
           });
           if (saved?.success) onConnected();
         }}
@@ -1612,9 +1613,11 @@ function FinishSetupDialog({
   const mutation = target.router ? routerMutation : agentBotMutation;
   const [botToken, setBotToken] = useState("");
   const [appLevelToken, setAppLevelToken] = useState("");
+  const trimmedBotToken = botToken.trim();
+  const trimmedAppLevelToken = appLevelToken.trim();
   const canSave =
-    (!target.needsBotToken || botToken) &&
-    (!target.needsAppLevelToken || appLevelToken);
+    (!target.needsBotToken || Boolean(trimmedBotToken)) &&
+    (!target.needsAppLevelToken || Boolean(trimmedAppLevelToken));
   const teamStep =
     Number(target.needsBotToken) + Number(target.needsAppLevelToken) + 1;
 
@@ -1638,8 +1641,10 @@ function FinishSetupDialog({
           e.preventDefault();
           if (!canSave) return;
           const saved = await mutation.mutateAsync({
-            ...(botToken && { botToken }),
-            ...(appLevelToken && { appLevelToken }),
+            ...(trimmedBotToken && { botToken: trimmedBotToken }),
+            ...(trimmedAppLevelToken && {
+              appLevelToken: trimmedAppLevelToken,
+            }),
             // The router app is saved switched off until it has its tokens.
             ...(target.router && { enabled: true }),
           });
@@ -1661,7 +1666,6 @@ function FinishSetupDialog({
                   </span>
                   <SecretInput
                     aria-label="Bot User OAuth Token"
-                    masked={false}
                     value={botToken}
                     onChange={(e) => setBotToken(e.target.value)}
                     placeholder="xoxb-…"
@@ -1683,7 +1687,6 @@ function FinishSetupDialog({
                   </span>
                   <SecretInput
                     aria-label="App-Level Token"
-                    masked={false}
                     value={appLevelToken}
                     onChange={(e) => setAppLevelToken(e.target.value)}
                     placeholder="xapp-…"

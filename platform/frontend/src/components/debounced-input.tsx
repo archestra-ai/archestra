@@ -101,7 +101,17 @@ export const DebouncedInput = forwardRef<HTMLInputElement, DebouncedInputProps>(
       }, debounceMs);
     };
 
-    return <Input ref={ref} value={value} onChange={handleChange} {...props} />;
+    return (
+      <Input
+        ref={ref}
+        value={value}
+        onChange={handleChange}
+        // A box that filters as you type holds no form data: a dialog's
+        // unsaved-text guard (`useTypedText`) leaves it out.
+        data-filter-input=""
+        {...props}
+      />
+    );
   },
 );
 DebouncedInput.displayName = "DebouncedInput";

@@ -38,6 +38,22 @@ for (const width of [320, 360, 640, 768, 1024, 1280]) {
       });
     }
 
+    test("keeps the wizard title and actions inside the header", async ({
+      page,
+    }) => {
+      await page.goto("/mcp/registry/new");
+      const heading = page.getByRole("heading", {
+        level: 1,
+        name: "Add MCP Server",
+      });
+      await expect(heading).toBeVisible();
+      const rect = await heading.boundingBox();
+      expect(rect?.width).toBeGreaterThan(40);
+      const actions = await page.locator("[data-page-actions]").boundingBox();
+      if (!actions) throw new Error("Missing wizard actions");
+      expect(actions.x + actions.width).toBeLessThanOrEqual(width + 1);
+    });
+
     test("/llm/logs keeps its time range with its filters", async ({
       page,
     }) => {
@@ -83,6 +99,37 @@ for (const width of [320, 360, 640, 768, 1024, 1280]) {
     });
   });
 }
+
+test("wraps a long catalog identifier without cutting the description on phones", async ({
+  page,
+}) => {
+  const name = `example__${"long_repository_name_".repeat(6)}server`;
+  const description =
+    "This server lists and searches the files in a workspace for the signed-in user.";
+  await page.route(`**/server/${name}`, (route) =>
+    route.fulfill({
+      json: {
+        name,
+        display_name: "Workspace files",
+        description,
+        server: { type: "remote" },
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(`/mcp/registry/catalog/${name}`);
+  const copy = page.locator("[data-page-description]");
+  await expect(copy).toContainText(description);
+  for (const width of [320, 360, 375, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const rect = await copy.boundingBox();
+    if (!rect) throw new Error("Missing catalog description");
+    expect(rect.x + rect.width).toBeLessThanOrEqual(width);
+    expect(
+      await copy.evaluate((node) => node.scrollWidth - node.clientWidth),
+    ).toBeLessThanOrEqual(1);
+  }
+});
 
 // Actions sit on the title row at every width, so they stay in one place from
 // page to page however long the description is: centred on the title on wider

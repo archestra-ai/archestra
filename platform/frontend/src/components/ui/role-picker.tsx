@@ -14,6 +14,7 @@ import {
 import {
   type KeyboardEvent,
   type MouseEvent,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -21,6 +22,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { DialogContentContext } from "@/components/ui/dialog-content-context";
 import { Input } from "@/components/ui/input";
 import {
   Popover,
@@ -48,6 +50,10 @@ import { cn } from "@/lib/utils/tailwind";
  * ArrowRight), one row per pane; nothing floats over the menu. On phones the
  * left list shows first and areas drill in. Every change applies at once: the
  * form around the picker is what saves.
+ *
+ * The menu opens under the field. In a dialog that would often put it over
+ * the dialog's buttons, so there it opens above the field instead whenever it
+ * does not fit between the field and those buttons and does fit above.
  */
 export function RolePicker(props: RolePickerProps) {
   const {
@@ -64,12 +70,15 @@ export function RolePicker(props: RolePickerProps) {
   const { disabled, groups, selected } = picker;
   const compact = useIsMobile();
 
+  const withinDialog = useContext(DialogContentContext);
   const [open, setOpen] = useState(false);
+  const [side, setSide] = useState<"top" | "bottom">("bottom");
   const [query, setQuery] = useState("");
   const [focusedId, setFocusedId] = useState("");
   const [drilled, setDrilled] = useState(false);
   // The one unfolded role per pane, keyed by the pane's nav name.
   const [expanded, setExpanded] = useState<Record<string, string | null>>({});
+  const triggerRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -85,6 +94,11 @@ export function RolePicker(props: RolePickerProps) {
     if (disabled) return;
     setOpen(next);
     if (next) {
+      setSide(
+        withinDialog
+          ? sideClearOfDialogFooter(triggerRef.current, compact)
+          : "bottom",
+      );
       setQuery("");
       setDrilled(false);
       setExpanded({});
@@ -322,12 +336,16 @@ export function RolePicker(props: RolePickerProps) {
   };
 
   const customGroup = groups.find((group) => group.kind === "custom");
-  const paneHeight = compact ? PANE_HEIGHT_MOBILE : PANE_HEIGHT;
+  const { paneRem, chromeRem } = compact ? COMPACT_MENU : WIDE_MENU;
+  const paneStyle = {
+    height: `min(${paneRem}rem, calc(var(--radix-popover-content-available-height) - ${chromeRem}rem))`,
+  };
 
   const leftPane = (
     <nav
       aria-label="Roles and role areas"
-      className={cn("overflow-y-auto overscroll-contain p-1", paneHeight)}
+      style={paneStyle}
+      className={cn("overflow-y-auto overscroll-contain p-1", SCROLL_FADE)}
       {...stopScrollChaining}
     >
       <SectionLabel>{roleKindLabels.preset}</SectionLabel>
@@ -355,7 +373,7 @@ export function RolePicker(props: RolePickerProps) {
 
   const rightPane =
     focusedGroup && focusedState ? (
-      <div className={cn("flex min-w-0 flex-col", paneHeight)}>
+      <div style={paneStyle} className="flex min-w-0 flex-col">
         {compact ? (
           <div className="flex shrink-0 items-center gap-1 border-b pr-3 pl-1">
             <Button
@@ -376,7 +394,10 @@ export function RolePicker(props: RolePickerProps) {
           </div>
         ) : null}
         <div
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1"
+          className={cn(
+            "min-h-0 flex-1 overflow-y-auto overscroll-contain p-1",
+            SCROLL_FADE,
+          )}
           {...stopScrollChaining}
         >
           {focusedGroup.options.map((option) => renderRole(option, "right"))}
@@ -389,18 +410,21 @@ export function RolePicker(props: RolePickerProps) {
       </div>
     ) : (
       <div
-        className={cn(
-          "flex items-center justify-center px-6 text-center text-xs text-muted-foreground",
-          paneHeight,
-        )}
+        style={paneStyle}
+        className="flex items-center justify-center px-6 text-center text-xs text-muted-foreground"
       >
-        Point at an area to see its roles.
+        Choose an area on the left to see its roles.
       </div>
     );
 
   const searchPane = (
     <div
-      className={cn("overflow-y-auto overscroll-contain p-1", paneHeight)}
+      style={paneStyle}
+      className={cn(
+        "overflow-y-auto overscroll-contain p-1",
+        // The empty state is centred in the pane and has nothing to fade.
+        results.length > 0 && SCROLL_FADE,
+      )}
       {...stopScrollChaining}
     >
       {results.length === 0 ? (
@@ -441,6 +465,7 @@ export function RolePicker(props: RolePickerProps) {
     <Popover open={!disabled && open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <div
+          ref={triggerRef}
           role="combobox"
           id={id}
           aria-label={ariaLabel}
@@ -528,7 +553,8 @@ export function RolePicker(props: RolePickerProps) {
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        collisionPadding={16}
+        side={side}
+        collisionPadding={COLLISION_PADDING}
         aria-label={ariaLabel}
         className={cn(
           "flex max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0",
@@ -633,11 +659,11 @@ export function RolePicker(props: RolePickerProps) {
                 <span>Clear all</span>
               </Button>
             ) : null}
-            {compact ? (
-              <Button size="lg" onClick={() => setOpen(false)}>
-                Done
-              </Button>
-            ) : null}
+            {/* The menu covers what is under the field, in a dialog its Save
+                button too, so it always has its own way back. */}
+            <Button size={compact ? "lg" : "xs"} onClick={() => setOpen(false)}>
+              Done
+            </Button>
           </div>
         </div>
       </PopoverContent>
@@ -653,10 +679,45 @@ export function RolePicker(props: RolePickerProps) {
  * Desktop: 2rem search + 17.5rem pane + 2rem footer and two hairlines, just
  * under 22rem in all.
  */
-const PANE_HEIGHT =
-  "h-[min(17.5rem,calc(var(--radix-popover-content-available-height)-4.25rem))]";
-const PANE_HEIGHT_MOBILE =
-  "h-[min(22rem,calc(var(--radix-popover-content-available-height)-6.75rem))]";
+const WIDE_MENU = { paneRem: 17.5, chromeRem: 4.25 };
+const COMPACT_MENU = { paneRem: 22, chromeRem: 6.75 };
+/** How close the menu may come to the window's edge, in px. */
+const COLLISION_PADDING = 16;
+
+/**
+ * A scrolling pane ends at a fixed height, wherever that falls in its rows.
+ * The last stretch fades out, so a row cut by the edge reads as a list that
+ * goes on; the padding lets the last row scroll clear of the fade.
+ */
+const SCROLL_FADE =
+  "scroll-pb-5 pb-5 [mask-image:linear-gradient(to_bottom,black_calc(100%-1.25rem),transparent)]";
+
+/**
+ * Which side of its field the menu opens on in a dialog: above, when under
+ * the field it would reach the dialog's buttons and above the field it fits
+ * in the window; under the field otherwise.
+ */
+function sideClearOfDialogFooter(
+  trigger: HTMLElement | null,
+  compact: boolean,
+): "top" | "bottom" {
+  const footer = trigger
+    ?.closest('[role="dialog"]')
+    ?.querySelector('[data-slot="dialog-footer"]');
+  if (!trigger || !footer) return "bottom";
+  const rem = Number.parseFloat(
+    getComputedStyle(document.documentElement).fontSize,
+  );
+  const { paneRem, chromeRem } = compact ? COMPACT_MENU : WIDE_MENU;
+  const menuHeight = (paneRem + chromeRem) * (rem || 16);
+  const field = trigger.getBoundingClientRect();
+  const below = footer.getBoundingClientRect().top - field.bottom;
+  const above = field.top - COLLISION_PADDING;
+  return below < menuHeight &&
+    (above >= menuHeight || (compact && above > below))
+    ? "top"
+    : "bottom";
+}
 
 function SectionLabel({
   className,

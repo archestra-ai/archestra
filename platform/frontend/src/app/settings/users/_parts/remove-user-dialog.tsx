@@ -12,7 +12,7 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { FormDialog } from "@/components/form-dialog";
 import { RemoteUserSelect } from "@/components/remote-user-select";
 import { Badge } from "@/components/ui/badge";
@@ -20,46 +20,60 @@ import { Button } from "@/components/ui/button";
 import { DialogBody, DialogStickyFooter } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { useSession } from "@/lib/auth/auth.query";
+import { useSubmitLock } from "@/lib/hooks/use-submit-lock";
 import { useMemberOptionsReferences } from "@/lib/member-options.query";
 import {
   type Member,
   type MemberOwnedResources,
-  useMemberOwnedResources,
-  useRemoveMember,
+  useMembersOwnedResources,
 } from "@/lib/member.query";
 import { useOrganization } from "@/lib/organization.query";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
- * Confirms removing a member. Everything they share with others moves to a
- * new owner the admin picks (themselves by default); what only they could see
- * is deleted with them.
+ * Confirms removing one member or several. Everything they share with others
+ * moves to a new owner the admin picks (themselves by default); what only
+ * they could see is deleted with them. The same dialog serves a row's Remove
+ * and the bulk Remove, so a batch gets the same choice and the same preview.
+ *
+ * The page removes the members: `onConfirm` receives the new owner, or
+ * nothing when the members share nothing.
  */
 export function RemoveUserDialog({
-  member,
+  members,
+  isPending,
+  onConfirm,
   onOpenChange,
 }: {
-  member: Member;
+  /** The people to remove: never the signed-in user, who cannot be removed. */
+  members: Member[];
+  isPending: boolean;
+  onConfirm: (newOwnerId: string | undefined) => void;
   onOpenChange: (open: boolean) => void;
 }) {
   const { data: session } = useSession();
   const currentUserId = session?.user.id ?? "";
-  const owned = useMemberOwnedResources(member.userId);
-  const removeMember = useRemoveMember();
-  const memberName = member.name || member.email;
+  const removedIds = useMemo(
+    () => members.map((member) => member.userId),
+    [members],
+  );
+  const owned = useMembersOwnedResources(removedIds);
+  const single = members.length === 1 ? members[0] : null;
+  // "Ada Lovelace" for one person, "3 users" for several.
+  const who = single ? single.name || single.email : `${members.length} users`;
   const shared = owned.data?.shared ?? [];
   const personal = owned.data?.personal ?? [];
   const hasShared = shared.length > 0;
   const personalTotal = personal.reduce((sum, p) => sum + p.count, 0);
 
-  // Start on the organization's configured new owner, unless that is the
-  // person being removed; else on you.
+  // Start on the organization's configured new owner, else on you; never on
+  // someone who is being removed, which would be invalid from the first
+  // render.
   const { data: organization } = useOrganization();
-  const configuredOwnerId = organization?.departingMemberOwnerId;
   const defaultOwnerId =
-    configuredOwnerId && configuredOwnerId !== member.userId
-      ? configuredOwnerId
-      : currentUserId;
+    [organization?.departingMemberOwnerId, currentUserId].find(
+      (candidate) => candidate && !removedIds.includes(candidate),
+    ) ?? "";
   const [pickedOwnerId, setNewOwnerId] = useState<string | null>(null);
   const newOwnerId = pickedOwnerId ?? defaultOwnerId;
 
@@ -72,21 +86,22 @@ export function RemoveUserDialog({
     : newOwnerId === currentUserId
       ? "you"
       : pickedRow?.name || pickedRow?.email || "the new owner";
-  const pickedMember = newOwnerId === member.userId;
+  const pickedMember = removedIds.includes(newOwnerId);
   const canConfirm =
-    !removeMember.isPending &&
+    !isPending &&
     !owned.isPending &&
     (!hasShared || (!!newOwnerId && !pickedMember));
+  const submitOnce = useSubmitLock(isPending);
 
   return (
     <FormDialog
       open
       onOpenChange={onOpenChange}
-      title={`Remove ${memberName}`}
+      title={`Remove ${who}`}
       description={
         hasShared
-          ? `${memberName} leaves the organization. Pick who looks after what they share with others.`
-          : `${memberName} leaves the organization and loses access to everything in it.`
+          ? `${who} ${single ? "leaves" : "leave"} the organization. Pick who looks after what they share with others.`
+          : `${who} ${single ? "leaves" : "leave"} the organization and ${single ? "loses" : "lose"} access to everything in it.`
       }
       size={hasShared ? "medium" : "small"}
     >
@@ -101,9 +116,9 @@ export function RemoveUserDialog({
               placeholder="Choose a member"
               ariaLabel="New owner"
               className="w-full"
-              excludeIds={[member.userId]}
+              excludeIds={removedIds}
               pinnedOption={
-                session
+                session && !removedIds.includes(currentUserId)
                   ? {
                       value: currentUserId,
                       label: `You (${session.user.name})`,
@@ -113,7 +128,11 @@ export function RemoveUserDialog({
             />
             {pickedMember ? (
               <p className="text-destructive text-xs">
-                <span>Choose someone other than {memberName}.</span>
+                <span>
+                  {single
+                    ? `Choose someone other than ${who}.`
+                    : "Choose someone you are not removing."}
+                </span>
               </p>
             ) : (
               <p className="text-muted-foreground text-xs">
@@ -208,8 +227,9 @@ export function RemoveUserDialog({
               </ul>
               <p className="px-3 pb-3 text-muted-foreground text-xs">
                 <span>
-                  Only {memberName} could see these, so they go away with their
-                  account.
+                  {single
+                    ? `Only ${who} could see these, so they go away with their account.`
+                    : "Only the people you are removing could see these, so they go away with their accounts."}
                 </span>
               </p>
             </section>
@@ -222,7 +242,9 @@ export function RemoveUserDialog({
                   ? "Checking what they own…"
                   : owned.isError
                     ? "We couldn't check what they own. Anything they shared with others will move to you."
-                    : `${memberName} doesn't own anything in the organization.`}
+                    : single
+                      ? `${who} doesn't own anything in the organization.`
+                      : "They don't own anything in the organization."}
               </span>
             </p>
           )}
@@ -240,19 +262,15 @@ export function RemoveUserDialog({
           type="button"
           variant="destructive"
           disabled={!canConfirm}
-          onClick={() => {
-            // `mutate`, not `mutateAsync`: the hook already toasts failures,
-            // and the dialog stays open so the removal can be retried.
-            removeMember.mutate(
-              {
-                memberId: member.id,
-                newOwnerId: hasShared ? newOwnerId : undefined,
-              },
-              { onSuccess: () => onOpenChange(false) },
-            );
-          }}
+          onClick={() =>
+            submitOnce(() => onConfirm(hasShared ? newOwnerId : undefined))
+          }
         >
-          {removeMember.isPending ? "Removing..." : "Remove user"}
+          {isPending
+            ? "Removing..."
+            : single
+              ? "Remove user"
+              : `Remove ${members.length} users`}
         </Button>
       </DialogStickyFooter>
     </FormDialog>
@@ -321,7 +339,12 @@ function describeSharedWith(sharedWith: SharedItem["sharedWith"]): string {
     parts.push(
       `${sharedWith.people} ${sharedWith.people === 1 ? "person" : "people"}`,
     );
-  return parts.length > 0 ? parts.join(", ") : "Others";
+  if (parts.length > 0) return parts.join(", ");
+  // Shared only with people who leave in the same removal: it still moves to
+  // the new owner, and nobody who stays is counted as using it.
+  return sharedWith.leavingPeople > 0
+    ? "Only people you are removing"
+    : "Others";
 }
 
 const KIND_LABELS: Record<OwnedKind, { one: string; many: string }> = {

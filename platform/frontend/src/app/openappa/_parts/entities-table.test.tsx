@@ -669,10 +669,9 @@ test("sorts by name or tool count from the headers, kept in the URL", async () =
   expect(
     screen.getByRole("columnheader", { name: "Tool coverage" }),
   ).toHaveAttribute("aria-sort", "ascending");
-  expect(screen.getByRole("columnheader", { name: "Name" })).toHaveAttribute(
-    "aria-sort",
-    "none",
-  );
+  expect(
+    screen.getByRole("columnheader", { name: "Name" }),
+  ).not.toHaveAttribute("aria-sort");
 
   // Sorting again reverses it, and sorting another column starts ascending.
   await userEvent.click(screen.getByRole("button", { name: "Tool coverage" }));

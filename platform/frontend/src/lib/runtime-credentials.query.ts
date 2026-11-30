@@ -131,6 +131,7 @@ export function useUpdateRuntimeCredential() {
       body,
     }: {
       key: string;
+      /** The credential's name before this update. */
       name: string;
       body: archestraApiTypes.UpdateRuntimeCredentialData["body"];
     }) => {
@@ -141,7 +142,8 @@ export function useUpdateRuntimeCredential() {
       if (error) throw reportApiError(error);
       return data;
     },
-    (_, input) => toast.success(`${input.name} updated`),
+    // The saved name: after a rename, `input.name` is the name it had before.
+    (saved, input) => toast.success(`${saved?.name ?? input.name} updated`),
   );
 }
 

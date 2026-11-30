@@ -54,7 +54,7 @@ export default function EmailPage() {
       >
         <SetupStep
           title="Configure an incoming mailbox"
-          description={`Connect ${appName} to a shared mailbox and provider credentials`}
+          description={`Connect ${appName} to a shared mailbox and provider credentials.`}
           done={providerEnabled}
         >
           {providerEnabled ? (
@@ -88,9 +88,9 @@ export default function EmailPage() {
 
         <SetupStep
           title="Activate the webhook subscription"
-          description={`Create or reconfigure the Microsoft Graph subscription that sends new mail events to ${appName}`}
+          description={`Create or reconfigure the Microsoft Graph subscription that sends new mail events to ${appName}.`}
           done={!!status?.isActive}
-          ctaLabel={providerEnabled ? "Setup Email" : undefined}
+          ctaLabel={providerEnabled ? SET_UP_EMAIL_LABEL : undefined}
           onAction={providerEnabled ? () => setSetupOpen(true) : undefined}
           doneActionLabel="Reconfigure"
           onDoneAction={providerEnabled ? () => setSetupOpen(true) : undefined}
@@ -130,7 +130,10 @@ export default function EmailPage() {
                   disabled={renewMutation.isPending}
                 >
                   {renewMutation.isPending && (
-                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
+                    <RefreshCw
+                      className="h-4 w-4 animate-spin"
+                      aria-hidden="true"
+                    />
                   )}
                   <span>Renew subscription</span>
                 </PermissionButton>
@@ -140,21 +143,35 @@ export default function EmailPage() {
                   onClick={() => deleteMutation.mutate()}
                   disabled={deleteMutation.isPending}
                 >
-                  {deleteMutation.isPending && (
-                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
+                  {deleteMutation.isPending ? (
+                    <RefreshCw
+                      className="h-4 w-4 animate-spin"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
                   )}
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  Delete subscription
+                  <span>Delete subscription</span>
                 </PermissionButton>
               </div>
             </div>
           ) : (
             <div className="space-y-2">
-              <p>
-                No active subscription exists yet. Open the setup wizard to add
-                the public webhook URL that Microsoft Graph should call when new
-                mail arrives.
-              </p>
+              {/* The wizard opens from this card's button, which is only
+                  there once the mailbox is configured. */}
+              {providerEnabled ? (
+                <p>
+                  No active subscription exists yet. Select {SET_UP_EMAIL_LABEL}{" "}
+                  to add the public webhook URL that Microsoft Graph should call
+                  when new mail arrives.
+                </p>
+              ) : (
+                <p>
+                  No active subscription exists yet. Configure the incoming
+                  mailbox first; the subscription can be activated here after
+                  that.
+                </p>
+              )}
               {isLocalDev && (
                 <p className="text-xs">
                   Local development needs a public tunnel such as ngrok so the
@@ -176,3 +193,5 @@ export default function EmailPage() {
     </div>
   );
 }
+
+const SET_UP_EMAIL_LABEL = "Set up Email";

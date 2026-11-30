@@ -1,5 +1,10 @@
 import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { toast } from "sonner";
 import { toBulkOutcome } from "@/lib/bulk-action";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
@@ -46,6 +51,7 @@ export function useOauthClients(params?: OauthClientsParams) {
       labels,
       { access, sharedWith, owner },
     ],
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const { data, error } = await getOauthClients({
         query: {

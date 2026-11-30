@@ -6,7 +6,9 @@ import {
   type archestraApiTypes,
   DocsPage,
   getDocsUrl,
+  getResourceNameProblem,
   MEMBER_ROLE_NAME,
+  RESOURCE_NAME_RULES,
 } from "@archestra/shared";
 import {
   keepPreviousData,
@@ -42,6 +44,8 @@ import { RoleSelect } from "@/components/ui/role-select";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { TablePagination } from "@/components/ui/table-pagination";
 import { Textarea } from "@/components/ui/textarea";
+import { DialogCancelButton } from "@/components/unsaved-changes-guard";
+import { hasUnsavedChanges } from "@/components/unsaved-changes-guard-utils";
 import {
   UserSearchableMultiSelect,
   type UserSelectOption,
@@ -49,6 +53,7 @@ import {
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
+import { useSubmitLock } from "@/lib/hooks/use-submit-lock";
 import { useMemberSearch } from "@/lib/member.query";
 import {
   parseRoleAssignmentBlocked,
@@ -135,6 +140,8 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
     team?.parentId ?? null,
   );
   const [labels, setLabels] = useState<ProfileLabel[]>(team?.labels ?? []);
+  // What stops the name from being saved, shown under the field.
+  const [nameError, setNameError] = useState<string | null>(null);
   // A refused role, parent team, or member add, shown under the section.
   const [assignmentBlocked, setAssignmentBlocked] =
     useState<RoleAssignmentBlockedError | null>(null);
@@ -142,6 +149,7 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
     new Map(),
   );
   const labelsRef = useRef<ProfileLabelsRef>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -180,10 +188,10 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
   }, [canUpdateTeams, mode, readOnly, team, syncAvailable]);
   const title =
     mode === "create" && !team
-      ? "Create Team"
+      ? "Create team"
       : readOnly
         ? "Team Sync"
-        : "Edit Team";
+        : "Edit team";
   const canEditDetails = mode === "create" || canUpdateTeams;
 
   useEffect(() => {
@@ -191,6 +199,7 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
     setActiveSection(readOnly ? "team-sync" : "team");
     setMemberChanges(new Map());
     setAssignmentBlocked(null);
+    setNameError(null);
     if (mode === "create") {
       setCreatedTeam(null);
       setName("");
@@ -219,6 +228,24 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
     }
   }, [activeSection, readOnly, team, syncAvailable]);
 
+  // What closing the dialog now would lose: edited details or staged member
+  // changes. The shell asks before Esc, an outside click, the X or Cancel
+  // drops them.
+  const isDirty =
+    !readOnly &&
+    (memberChanges.size > 0 ||
+      (canEditDetails &&
+        hasUnsavedChanges(
+          teamDetailsSnapshot({
+            name: team?.name ?? "",
+            description: team?.description ?? "",
+            roles: (team?.roles ?? []).join(","),
+            parentId: team?.parentId ?? null,
+            labels: team?.labels ?? [],
+          }),
+          teamDetailsSnapshot({ name, description, roles, parentId, labels }),
+        )));
+
   const saveTeam = useMutation({
     mutationFn: async () => {
       let savedTeam = team;
@@ -235,7 +262,7 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
           parentId,
           labels: finalLabels.map(({ key, value }) => ({ key, value })),
         };
-        const { data, error } = !team
+        const { data, error, response } = !team
           ? await archestraApiSdk.createTeam({ body })
           : await archestraApiSdk.updateTeam({
               path: { id: team.id },
@@ -243,7 +270,10 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
             });
         if (error)
           throw (
-            parseRoleAssignmentBlocked(error) ?? new Error(error.error.message)
+            parseRoleAssignmentBlocked(error) ??
+            (response?.status === TEAM_NAME_TAKEN_STATUS
+              ? new TeamNameError(error.error.message)
+              : new Error(error.error.message))
           );
         savedTeam = data as Team;
       }
@@ -344,6 +374,12 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
         setAssignmentBlocked(error);
         return;
       }
+      // A name the server refuses belongs under the name field, like one
+      // the form refuses.
+      if (error instanceof TeamNameError) {
+        showNameError(error.message);
+        return;
+      }
       toast.error(
         error.message ||
           (mode === "create"
@@ -353,25 +389,60 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
     },
   });
 
+  const submitOnce = useSubmitLock(saveTeam.isPending);
+
+  const showNameError = (message: string) => {
+    setNameError(message);
+    setActiveSection("team");
+    nameInputRef.current?.focus();
+  };
+  // The name field mounts with the Team section, so an error raised from
+  // another section takes focus once the field is there.
+  useEffect(() => {
+    if (nameError) nameInputRef.current?.focus();
+  }, [nameError]);
+
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (canEditDetails && !name.trim()) {
-      toast.error("Team name is required");
-      return;
+    // A new name must be valid in every section: another section saves only
+    // its own changes, but the dialog would close on "Team updated" and drop
+    // a name that cannot be saved without a word. The name the team already
+    // has is left alone, as the API leaves it, so a team saved before the
+    // name rule (with a blank name) keeps its details and members editable.
+    if (canEditDetails) {
+      const problem = getResourceNameProblem(name, {
+        ...RESOURCE_NAME_RULES.team,
+        storedName: team?.name,
+      });
+      if (problem) {
+        showNameError(problem);
+        return;
+      }
     }
-    saveTeam.mutate();
+    // A double click must not create the team twice. The mutation reports
+    // its own outcome (onSuccess, onError), so nothing is left to catch here.
+    submitOnce(() => saveTeam.mutateAsync().catch(() => undefined));
   };
+
+  // A section with nothing of its own to save has one way out, not two.
+  const sectionHasSave =
+    (activeSection === "team" && canEditDetails) ||
+    (activeSection === "members" && memberChanges.size > 0);
 
   return (
     <TabbedDialogShell
       open={open}
       onOpenChange={onOpenChange}
+      isDirty={isDirty}
       title={title}
       description="Manage team details, members, and Team Sync."
       sidebarLabel={name.trim() || (mode === "create" ? "New team" : "Team")}
       sidebarDescription="Team"
       sidebarIcon={<Users className="h-4 w-4 text-muted-foreground" />}
       activeSection={activeSection}
+      // One entry is not a choice: a new team has only its details until it
+      // is created.
+      showSidebar={mode !== "create" || navItems.length > 1}
       navItems={navItems}
       onActiveSectionChange={setActiveSection}
       onSubmit={handleSubmit}
@@ -379,31 +450,23 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
       contentClassName="px-5 py-5"
       sidebarClassName="w-[220px]"
       footer={
-        <>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-          >
-            Cancel
-          </Button>
-          {(activeSection === "team" && canEditDetails) ||
-          (activeSection === "members" && memberChanges.size > 0) ? (
+        sectionHasSave ? (
+          <>
+            <DialogCancelButton />
             <Button type="submit" disabled={saveTeam.isPending}>
               {saveTeam.isPending
                 ? mode === "create" && !team
                   ? "Creating..."
                   : "Saving..."
                 : mode === "create" && !team
-                  ? "Create Team"
-                  : "Save Changes"}
+                  ? "Create team"
+                  : "Save changes"}
             </Button>
-          ) : (
-            <Button type="button" onClick={() => onOpenChange(false)}>
-              Close
-            </Button>
-          )}
-        </>
+          </>
+        ) : (
+          // Asks first when another section holds unsaved edits.
+          <DialogCancelButton variant="default">Close</DialogCancelButton>
+        )
       }
     >
       {activeSection === "team" && (
@@ -421,7 +484,12 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
           canManageAllTeams={canUpdateTeams}
           labels={labels}
           labelsRef={labelsRef}
-          onNameChange={setName}
+          nameError={nameError}
+          nameInputRef={nameInputRef}
+          onNameChange={(value) => {
+            setName(value);
+            setNameError(null);
+          }}
           onDescriptionChange={setDescription}
           onParentIdChange={(value) => {
             setParentId(value);
@@ -478,6 +546,8 @@ function TeamSection(props: {
   canManageAllTeams: boolean;
   labels: ProfileLabel[];
   labelsRef: React.Ref<ProfileLabelsRef>;
+  nameError: string | null;
+  nameInputRef: React.Ref<HTMLInputElement>;
   onNameChange: (value: string) => void;
   onDescriptionChange: (value: string) => void;
   onParentIdChange: (value: string | null) => void;
@@ -496,18 +566,46 @@ function TeamSection(props: {
       (props.canManageAllTeams || candidate.myRole === ADMIN_ROLE_NAME),
   );
 
+  const isUnnamed =
+    !!props.team &&
+    !props.readOnlyDetails &&
+    !props.team.name.trim() &&
+    !props.name.trim();
+
   return (
     <div className="space-y-6">
       <div className="grid max-w-3xl gap-4">
         <div className="space-y-2">
-          <Label htmlFor="team-name">Team Name *</Label>
+          <Label htmlFor="team-name">Team name</Label>
           <Input
             id="team-name"
+            ref={props.nameInputRef}
             value={props.name}
             onChange={(event) => props.onNameChange(event.target.value)}
             disabled={props.readOnlyDetails}
-            maxLength={256}
+            maxLength={RESOURCE_NAME_RULES.team.maxLength}
+            aria-required
+            aria-invalid={props.nameError ? true : undefined}
+            aria-describedby={
+              props.nameError
+                ? "team-name-error"
+                : isUnnamed
+                  ? "team-name-hint"
+                  : undefined
+            }
           />
+          {props.nameError && (
+            <p id="team-name-error" className="text-sm text-destructive">
+              {props.nameError}
+            </p>
+          )}
+          {/* Saved before names were required: the other fields save as
+              they are, and the field asks for a name. */}
+          {!props.nameError && isUnnamed && (
+            <p id="team-name-hint" className="text-sm text-muted-foreground">
+              This team has no name. Enter one to tell it apart in lists.
+            </p>
+          )}
         </div>
         <div className="space-y-2">
           <Label htmlFor="team-description">Description</Label>
@@ -519,7 +617,7 @@ function TeamSection(props: {
           />
         </div>
         <div className="space-y-2">
-          <Label htmlFor="team-roles">Inherited Roles</Label>
+          <Label htmlFor="team-roles">Inherited roles</Label>
           <FieldDescription id="team-roles-description">
             Members of this team and its descendant teams inherit these
             permissions. Alternatively, assign roles directly to{" "}
@@ -535,7 +633,7 @@ function TeamSection(props: {
             multiple
             allowEmpty
             id="team-roles"
-            ariaLabel="Inherited Roles"
+            ariaLabel="Inherited roles"
             aria-describedby="team-roles-description"
             value={props.roles}
             onValueChange={props.onRolesChange}
@@ -544,7 +642,7 @@ function TeamSection(props: {
         </div>
         <AdvancedSection keepMounted>
           <div className="space-y-2">
-            <Label htmlFor="team-parent">Parent Team</Label>
+            <Label htmlFor="team-parent">Parent team</Label>
             <FieldDescription id="team-parent-description">
               Nest this team in your organization hierarchy. Resource access is
               inherited through the hierarchy; team administration is not.{" "}
@@ -560,7 +658,7 @@ function TeamSection(props: {
             </FieldDescription>
             <SearchableSelect
               id="team-parent"
-              ariaLabel="Parent Team"
+              ariaLabel="Parent team"
               aria-describedby="team-parent-description"
               value={props.parentId ?? "root"}
               onValueChange={(value) =>
@@ -794,7 +892,7 @@ function MembersSection({
 
   // Staged additions first, then this page of server members with staged
   // removals hidden and staged role changes applied.
-  const memberRows: MemberRow[] = [
+  const unlockedMemberRows: Omit<MemberRow, "lastAdmin">[] = [
     ...stagedAdds.map(([userId, change]) => ({
       userId,
       displayName: change.name || change.email || userId,
@@ -839,6 +937,14 @@ function MembersSection({
       adminCount += change.role === ADMIN_ROLE_NAME ? 1 : -1;
     }
   }
+  // The server refuses to leave a team without an admin, so the last one can
+  // be neither removed nor made a member: say so on the row instead of
+  // failing on Save. Until the totals load nothing is held back.
+  const lastAdminLocked = savedTotals !== undefined && adminCount <= 1;
+  const memberRows = unlockedMemberRows.map((row) => ({
+    ...row,
+    lastAdmin: lastAdminLocked && row.role === ADMIN_ROLE_NAME,
+  }));
   const searchedFor = memberPage?.search ?? "";
   const showMemberSearch = memberSearch !== "" || pageTotal > MEMBERS_PAGE_SIZE;
 
@@ -862,7 +968,12 @@ function MembersSection({
             size="sm"
             className="w-[7.5rem]"
             value={row.original.role as TeamMemberRole}
-            ariaLabel={`Team role for ${row.original.displayName}`}
+            disabled={row.original.lastAdmin}
+            ariaLabel={
+              row.original.lastAdmin
+                ? `Team role for ${row.original.displayName}. ${LAST_ADMIN_REASON}`
+                : `Team role for ${row.original.displayName}`
+            }
             onChange={(role) =>
               handlers.current.stageRole({
                 userId: row.original.userId,
@@ -885,6 +996,8 @@ function MembersSection({
                 label: "Remove from team",
                 icon: <Trash2 className="h-4 w-4" />,
                 variant: "destructive",
+                disabled: row.original.lastAdmin,
+                disabledTooltip: LAST_ADMIN_REASON,
                 onClick: () =>
                   handlers.current.stageRemove(
                     row.original.userId,
@@ -978,7 +1091,12 @@ function MembersSection({
         )}
       </div>
 
-      <div className={cn(isMemberPageStale && "opacity-60 transition-opacity")}>
+      <div
+        className={cn(
+          "transition-opacity duration-200 motion-reduce:duration-0",
+          isMemberPageStale && "opacity-60 delay-150",
+        )}
+      >
         <DataTable
           columns={columns}
           data={memberRows}
@@ -1023,7 +1141,12 @@ type MemberRow = {
   role: string;
   originalRole: string | null;
   staged: "added" | "changed" | null;
+  /** The team's only admin, counting staged changes. */
+  lastAdmin: boolean;
 };
+
+const LAST_ADMIN_REASON =
+  "A team needs at least one admin. Make someone else an admin first.";
 
 function MemberAddStrip({
   users,
@@ -1169,3 +1292,36 @@ function useTeamSyncSection(syncAvailable: boolean): TeamSyncSectionComponent {
   return syncAvailable ? Section : TeamSyncSectionUnavailable;
 }
 // SPDX-SnippetEnd
+
+/** A team name the server refused because another team has it. */
+class TeamNameError extends Error {}
+
+/**
+ * How the create and update routes answer a name that is already in use; it
+ * is their only conflict. The form applies the name rule itself before it
+ * sends anything (the rule is shared with the API), so "taken" is the one
+ * thing about a name only the server can say, and the status says it without
+ * the form reading the message's wording.
+ */
+const TEAM_NAME_TAKEN_STATUS = 409;
+
+/**
+ * The team details as the server would store them, so the form compares
+ * equal to the team it was filled from: trimmed text, and labels as plain
+ * key/value pairs (saved labels carry ids the form's own rows do not).
+ */
+function teamDetailsSnapshot(details: {
+  name: string;
+  description: string;
+  roles: string;
+  parentId: string | null;
+  labels: ProfileLabel[];
+}) {
+  return {
+    name: details.name.trim(),
+    description: details.description.trim(),
+    roles: details.roles,
+    parentId: details.parentId,
+    labels: details.labels.map(({ key, value }) => `${key}=${value}`).sort(),
+  };
+}

@@ -28,6 +28,7 @@
     "test:permission-upgrade": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx --test scripts/resource-permissions-upgrade.test.mjs",
     "test:llm-limits:postgres": "tsx --tsconfig standalone-scripts.tsconfig.json src/test/llm-limits/postgres.integration.ts",
     "test:model-cleanup:postgres": "tsx --tsconfig standalone-scripts.tsconfig.json --test src/test/model-cleanup.postgres.ts",
+    "test:name-claims:postgres": "tsx --tsconfig standalone-scripts.tsconfig.json --test src/test/name-claims.postgres.ts",
     "test:agent-transcripts:postgres": "tsx --tsconfig standalone-scripts.tsconfig.json --test src/test/agent-transcripts.postgres.ts",
     "lint": "oxlint && oxfmt --check",
     "lint:fix": "oxlint --fix && oxfmt",

@@ -1,21 +1,19 @@
 "use client";
 
-import {
-  E2eTestId,
-  IdentityProviderFormSchema,
-  type IdentityProviderFormValues,
-} from "@archestra/shared";
-import { zodResolver } from "@hookform/resolvers/zod";
+import { E2eTestId, type IdentityProviderFormValues } from "@archestra/shared";
 import { useCallback, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
-import { Button } from "@/components/ui/button";
 import { PermissionButton } from "@/components/ui/permission-button";
+import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { useCreateIdentityProvider } from "@/lib/auth/identity-provider.query.ee";
+import { useSubmitLock } from "@/lib/hooks/use-submit-lock";
+import { getApiErrorInternalCode, getApiErrorMessage } from "@/lib/utils/api";
 import { getIdentityProviderDialogNavItems } from "./identity-provider-dialog-nav-items.ee";
 import {
   type IdentityProviderDialogSection,
   IdentityProviderDialogShell,
 } from "./identity-provider-dialog-shell.ee";
+import { identityProviderFormResolver } from "./identity-provider-form-resolver.ee";
 import { normalizeIdentityProviderFormValues } from "./identity-provider-form.utils";
 import { OidcConfigForm } from "./oidc-config-form.ee";
 import { SamlConfigForm } from "./saml-config-form.ee";
@@ -42,13 +40,11 @@ export function CreateIdentityProviderDialog({
   hideProviderId,
   providerType = "oidc",
 }: CreateIdentityProviderDialogProps) {
-  const createIdentityProvider = useCreateIdentityProvider();
   const [activeSection, setActiveSection] =
     useState<IdentityProviderDialogSection>("general");
 
   const form = useForm<IdentityProviderFormValues>({
-    // oxlint-disable-next-line typescript/no-explicit-any -- Version mismatch between @hookform/resolvers and Zod
-    resolver: zodResolver(IdentityProviderFormSchema as any),
+    resolver: createResolver,
     defaultValues: {
       roleMapping: { rules: [] },
       ...(defaultValues || {
@@ -88,6 +84,25 @@ export function CreateIdentityProviderDialog({
     },
   });
 
+  const createIdentityProvider = useCreateIdentityProvider((error) => {
+    const code = getApiErrorInternalCode(error);
+    const field =
+      code === "idp_discovery_unavailable"
+        ? "issuer"
+        : code === "idp_duplicate_provider_id" && !hideProviderId
+          ? "providerId"
+          : undefined;
+    if (!field) return false;
+    setActiveSection("general");
+    form.setError(
+      field,
+      { type: "server", message: getApiErrorMessage(error) },
+      { shouldFocus: true },
+    );
+    return true;
+  });
+  const submitOnce = useSubmitLock(createIdentityProvider.isPending);
+
   const onSubmit = useCallback(
     async (data: IdentityProviderFormValues) => {
       const result = await createIdentityProvider.mutateAsync(
@@ -123,24 +138,22 @@ export function CreateIdentityProviderDialog({
       open={open}
       onOpenChange={handleClose}
       title={
-        providerName ? `Configure ${providerName}` : "Add Identity Provider"
+        providerName ? `Configure ${providerName}` : "Add identity provider"
       }
       description={
         providerName
-          ? `Configure ${providerName} Single Sign-On for your organization.`
-          : "Configure a new Single Sign-On provider for your organization."
+          ? `Configure ${providerName} single sign-on for your organization.`
+          : "Configure a new single sign-on provider for your organization."
       }
       providerLabel={providerName ?? "New provider"}
       form={form}
       activeSection={validActiveSection}
       navItems={navItems}
       onActiveSectionChange={setActiveSection}
-      onSubmit={onSubmit}
+      onSubmit={(values) => submitOnce(() => onSubmit(values))}
       footer={
         <>
-          <Button type="button" variant="outline" onClick={handleClose}>
-            Cancel
-          </Button>
+          <DialogCancelButton />
           <PermissionButton
             type="submit"
             permissions={{ identityProvider: ["create"] }}
@@ -149,7 +162,7 @@ export function CreateIdentityProviderDialog({
           >
             {createIdentityProvider.isPending
               ? "Creating..."
-              : "Create Provider"}
+              : "Create provider"}
           </PermissionButton>
         </>
       }
@@ -181,3 +194,7 @@ export function CreateIdentityProviderDialog({
     </IdentityProviderDialogShell>
   );
 }
+
+// Nothing is stored yet, so every field is checked. One resolver for all
+// create dialogs: react-hook-form reads it on every validation.
+const createResolver = identityProviderFormResolver();

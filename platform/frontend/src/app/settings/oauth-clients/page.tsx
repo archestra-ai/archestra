@@ -163,22 +163,30 @@ function OauthClientsList() {
     filterSignature: searchParams.toString(),
   });
 
+  // The same action in the page header and in the empty table.
+  const createButton = useMemo(
+    () => (
+      <PermissionButton
+        permissions={{ oauthClient: ["create"] }}
+        size="sm"
+        onClick={() => router.push("/settings/oauth-clients/new")}
+      >
+        <Plus className="size-4" />
+        <span>Create OAuth client</span>
+      </PermissionButton>
+    ),
+    [router],
+  );
+
   useEffect(() => {
     setActionButton(
       <div className="flex items-center gap-2">
-        <PermissionButton
-          permissions={{ oauthClient: ["create"] }}
-          size="sm"
-          onClick={() => router.push("/settings/oauth-clients/new")}
-        >
-          <Plus className="size-4" />
-          <span>Create OAuth Client</span>
-        </PermissionButton>
+        {createButton}
         <OAuthClientPermissions />
       </div>,
     );
     return () => setActionButton(null);
-  }, [setActionButton, router]);
+  }, [setActionButton, createButton]);
 
   // `DataTable` sets the table's `minWidth` to the sum of these sizes, so the
   // sum has to fit the settings shell's content column (~718px at 1200px
@@ -193,6 +201,7 @@ function OauthClientsList() {
         accessorKey: "name",
         header: "Application",
         size: 200,
+        minSize: 128,
         cell: ({ row }) => (
           <AgentNameCell
             name={row.original.name}
@@ -216,13 +225,13 @@ function OauthClientsList() {
       {
         id: "apis",
         header: "APIs",
-        size: 240,
+        size: 160,
         cell: ({ row }) => <OAuthClientApis scopes={row.original.scopes} />,
       },
       {
         accessorKey: "createdAt",
         header: "Created",
-        size: 110,
+        size: 104,
         cell: ({ row }) => (
           <span title={new Date(row.original.createdAt).toLocaleString()}>
             {formatRelativeTimeFromNow(row.original.createdAt)}
@@ -232,7 +241,7 @@ function OauthClientsList() {
       {
         id: "actions",
         header: "Actions",
-        size: 100,
+        size: 88,
         cell: ({ row }) => (
           <TableRowActions
             itemName={row.original.name}
@@ -384,7 +393,7 @@ function OauthClientsList() {
           columns={columns}
           data={clients}
           getRowId={(row) => row.id}
-          isLoading={query.isPending}
+          isLoading={query.isFetching}
           manualPagination
           pagination={{
             pageIndex,
@@ -404,6 +413,7 @@ function OauthClientsList() {
           emptyIcon={KeyRound}
           emptyMessage="No OAuth clients yet"
           emptyDescription="Register one for an application that authenticates with OAuth."
+          emptyAction={createButton}
           hasActiveFilters={filtered}
           filteredEmptyMessage="No OAuth clients match your filters"
           onClearFilters={clearFilters}
@@ -417,7 +427,7 @@ function OauthClientsList() {
         onOpenChange={(open) => {
           if (!open) setRevealed(null);
         }}
-        title="Client Secret Rotated"
+        title="Client secret rotated"
         credentials={revealed}
       />
       <DeleteConfirmDialog
@@ -425,7 +435,7 @@ function OauthClientsList() {
         onOpenChange={(open) => {
           if (!open) setRotating(null);
         }}
-        title="Rotate Client Secret"
+        title="Rotate client secret"
         description={`Rotate the secret for "${rotating?.name}"? The current secret stops working immediately; the new one is shown once.`}
         confirmLabel="Rotate"
         isPending={rotate.isPending}
@@ -442,7 +452,7 @@ function OauthClientsList() {
         onOpenChange={(open) => {
           if (!open) setDeleting(null);
         }}
-        title="Delete OAuth Client"
+        title="Delete OAuth client"
         description={`Delete "${deleting?.name}"? Applications using it will stop authenticating. This action cannot be undone.`}
         confirmLabel="Delete"
         isPending={remove.isPending}

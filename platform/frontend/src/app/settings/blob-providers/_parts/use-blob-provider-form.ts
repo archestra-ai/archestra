@@ -1,13 +1,16 @@
 import {
   AZURE_BLOB_AUTH_METHOD_LABELS,
   type AzureBlobAuthMethod,
+  type BlobProviderLocationField,
   type BlobProviderType,
   GCS_AUTH_METHOD_LABELS,
   type GcsAuthMethod,
+  getBlobProviderLocationProblem,
   S3_AUTH_METHOD_LABELS,
   type S3AuthMethod,
 } from "@archestra/shared";
 import { useEffect, useId, useState } from "react";
+import { hasUnsavedChanges } from "@/components/unsaved-changes-guard-utils";
 import {
   type BlobProvider,
   type CreateBlobProviderBody,
@@ -39,6 +42,8 @@ export function useBlobProviderForm({
   const [values, setValues] = useState<BlobProviderFormValues>(() =>
     toForm(provider),
   );
+  // What the form held when it opened, to tell whether closing loses edits.
+  const [opened, setOpened] = useState(values);
   const [submitted, setSubmitted] = useState(false);
   const [failure, setFailure] = useState<{
     message: string;
@@ -48,7 +53,9 @@ export function useBlobProviderForm({
   // A fresh form each time the dialog opens.
   useEffect(() => {
     if (!open) return;
-    setValues(toForm(provider));
+    const fresh = toForm(provider);
+    setValues(fresh);
+    setOpened(fresh);
     setSubmitted(false);
     setFailure(null);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- provider is read when the dialog opens.
@@ -65,7 +72,7 @@ export function useBlobProviderForm({
     !!provider?.hasCredentials &&
     provider.config.type === values.type &&
     provider.config.authMethod === values.authMethod;
-  const errors = validate(values, keepsStored);
+  const errors = validate(values, keepsStored, provider);
   const errorFor = (name: keyof BlobProviderFormValues) =>
     submitted ? errors[name] : undefined;
   const saving = create.isPending || update.isPending;
@@ -122,6 +129,8 @@ export function useBlobProviderForm({
     id,
     isEdit: !!provider,
     values,
+    /** Whether the form differs from what it opened with. */
+    isDirty: hasUnsavedChanges(opened, values),
     set,
     setType,
     input,
@@ -350,12 +359,25 @@ function secretFields(values: FormValues): TextField[] {
 function validate(
   values: FormValues,
   keepsStored: boolean,
+  provider: BlobProvider | null,
 ): Partial<Record<keyof FormValues, string>> {
   const errors: Partial<Record<keyof FormValues, string>> = {};
   const required = (name: TextField, label: string) => {
     if (!values[name].trim()) errors[name] = `${label} is required`;
   };
+  // The format the store imposes, as the API checks it, so a malformed value
+  // stops at its field instead of in the connection test. A value the
+  // provider already stores is left alone, as the API leaves it.
+  const stored = provider ? toForm(provider) : null;
+  const wellFormed = (name: TextField, rule: BlobProviderLocationField) => {
+    const value = values[name].trim();
+    if (errors[name] || !value) return;
+    if (stored?.type === values.type && stored[name].trim() === value) return;
+    const problem = getBlobProviderLocationProblem(rule, value);
+    if (problem) errors[name] = problem;
+  };
   required("name", "Name");
+  wellFormed("keyPrefix", "keyPrefix");
   if (values.endpoint && !/^https?:\/\/.+/.test(values.endpoint)) {
     errors.endpoint = "Must be an http(s) URL";
   }
@@ -363,6 +385,8 @@ function validate(
     case "s3": {
       required("bucket", "Bucket");
       required("region", "Region");
+      wellFormed("bucket", "s3Bucket");
+      wellFormed("region", "s3Region");
       if (values.authMethod === "assume_role") required("roleArn", "Role ARN");
       const partial = !!values.accessKeyId !== !!values.secretAccessKey;
       if (partial || (values.authMethod === "access_key" && !keepsStored)) {
@@ -373,6 +397,7 @@ function validate(
     }
     case "gcs":
       required("bucket", "Bucket");
+      wellFormed("bucket", "gcsBucket");
       if (values.authMethod === "service_account_key" && !keepsStored) {
         required("serviceAccountKey", "Service account key");
       }
@@ -380,6 +405,8 @@ function validate(
     case "azure_blob":
       required("accountName", "Storage account");
       required("container", "Container");
+      wellFormed("accountName", "azureAccountName");
+      wellFormed("container", "azureContainer");
       if (values.authMethod === "service_principal") {
         required("tenantId", "Tenant ID");
         required("clientId", "Client ID");

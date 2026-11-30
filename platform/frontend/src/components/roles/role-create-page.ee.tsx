@@ -2,7 +2,13 @@
 "use client";
 
 import { ArrowLeft, ArrowRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useForm } from "react-hook-form";
 import {
   useSetSettingsAction,
@@ -15,10 +21,16 @@ import {
 } from "@/components/settings-section";
 import { Button } from "@/components/ui/button";
 import { Form } from "@/components/ui/form";
+import {
+  UnsavedChangesDialog,
+  usePageUnsavedChangesGuard,
+} from "@/components/unsaved-changes-guard";
 import { WizardFooter } from "@/components/wizard-footer";
 import { WizardStepper } from "@/components/wizard-stepper";
 import { useAllPermissions } from "@/lib/auth/auth.query";
-import { useRouter, useSearchParams } from "@/lib/navigation";
+import { useSubmitLock } from "@/lib/hooks/use-submit-lock";
+import { useWizardStepFocus } from "@/lib/hooks/use-wizard-step-focus";
+import { useSearchParams } from "@/lib/navigation";
 import { useCreateRole, useRoles } from "@/lib/role.query";
 import { allPermissionRows, countGranted } from "./permission-list-model.ee";
 import {
@@ -40,14 +52,16 @@ const steps = [
  * role's page offers "New role from this one".
  */
 export function RoleCreatePage() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const setPageHeader = useSetSettingsPageHeader();
   const setActionButton = useSetSettingsAction();
   const { data: grantable } = useAllPermissions();
   const { data: roles } = useRoles();
   const createMutation = useCreateRole();
+  const runSubmit = useSubmitLock(createMutation.isPending);
   const [step, setStep] = useState<StepId>("details");
+  const formRef = useRef<HTMLFormElement>(null);
+  useWizardStepFocus(step, formRef);
   const [from, setFrom] = useState(searchParams.get("from") ?? BLANK_START);
   const form = useForm<RoleFormValues>({
     defaultValues: { name: "", description: "", permission: {} },
@@ -78,50 +92,79 @@ export function RoleCreatePage() {
     return () => setPageHeader(null);
   }, [setPageHeader]);
 
+  // The name is checked on every way to the permissions step, the step bar
+  // included: on that step the name field is not on screen to show a problem,
+  // and Create would send it to the server unchecked.
+  const goToStep = useCallback(
+    async (target: StepId) => {
+      if (target === "permissions" && !(await form.trigger("name"))) return;
+      setStep(target);
+    },
+    [form],
+  );
+
   useEffect(() => {
     setActionButton(
       <WizardStepper
         variant="progress"
         steps={steps}
         activeStep={step}
-        onStepClick={setStep}
+        onStepClick={goToStep}
       />,
     );
     return () => setActionButton(null);
-  }, [setActionButton, step]);
+  }, [setActionButton, step, goToStep]);
+
+  // Leaving a started role asks first: Cancel, the back link and the sidebar
+  // all go through the same confirmation.
+  const guard = usePageUnsavedChangesGuard(form.formState.isDirty);
 
   const index = steps.findIndex((entry) => entry.id === step);
   const prev = steps[index - 1];
   const next = steps[index + 1];
 
-  const submit = form.handleSubmit((values) => {
-    createMutation.mutate(
-      {
-        name: values.name.trim(),
-        description: values.description.trim() || undefined,
-        permission: values.permission,
-      } as Parameters<typeof createMutation.mutate>[0],
-      {
-        onSuccess: (created) => {
-          router.push(
-            created ? `/settings/roles/${created.id}` : "/settings/roles",
-          );
+  const create = form.handleSubmit((values) => {
+    runSubmit(() =>
+      createMutation.mutate(
+        {
+          name: values.name.trim(),
+          description: values.description.trim() || undefined,
+          permission: values.permission,
+        } as Parameters<typeof createMutation.mutate>[0],
+        {
+          onSuccess: (created) => {
+            guard.leaveWithoutAsking(
+              created ? `/settings/roles/${created.id}` : "/settings/roles",
+            );
+          },
         },
-      },
+      ),
     );
   });
+
+  // The form creates the role only from its last step. Submitting it earlier
+  // (Enter in the name field) moves on, as the step's own button does.
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    if (next) {
+      event.preventDefault();
+      void goToStep(next.id);
+      return;
+    }
+    void create(event);
+  };
 
   const onStartFromChange = (value: string) => {
     setFrom(value);
     form.setValue(
       "permission",
       roles?.find((role) => role.id === value)?.permission ?? {},
+      { shouldDirty: true },
     );
   };
 
   return (
     <Form {...form}>
-      <form onSubmit={submit} className="space-y-4">
+      <form ref={formRef} onSubmit={submit} className="space-y-4">
         {step === "details" && (
           <SettingsSectionGroup>
             <RoleIdentitySection form={form} />
@@ -164,23 +207,28 @@ export function RoleCreatePage() {
               size="sm"
               type="button"
               variant="outline"
-              onClick={() => router.push("/settings/roles")}
+              onClick={() => guard.requestNavigate("/settings/roles")}
             >
               Cancel
             </Button>
+            {/* The keys make these two separate buttons in the page. Without
+                them React turns the step button into the submit button in
+                place, and the browser then submits the form as the default
+                action of the very click that moved to this step: the role
+                was created before its permissions were shown. */}
             {next ? (
               <Button
+                key="next"
                 size="sm"
                 type="button"
-                onClick={async () => {
-                  if (await form.trigger("name")) setStep(next.id);
-                }}
+                onClick={() => goToStep(next.id)}
               >
                 <span>{next.title}</span>
                 <ArrowRight className="h-4 w-4" />
               </Button>
             ) : (
               <Button
+                key="create"
                 size="sm"
                 type="submit"
                 disabled={
@@ -195,6 +243,11 @@ export function RoleCreatePage() {
           </div>
         </WizardFooter>
       </form>
+      <UnsavedChangesDialog
+        open={guard.confirmOpen}
+        onKeepEditing={guard.keepEditing}
+        onDiscard={guard.discardChanges}
+      />
     </Form>
   );
 }

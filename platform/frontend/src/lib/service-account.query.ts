@@ -88,7 +88,7 @@ export function useCreateServiceAccount() {
     },
     onSuccess: (data) => {
       if (!data) return;
-      toast.success("Service account created successfully");
+      toast.success("Service account created");
       // Also refreshes the label filter's key/value vocabulary, which a new
       // account's labels may have just extended.
       queryClient.invalidateQueries({ queryKey: ["service-accounts"] });
@@ -123,7 +123,7 @@ export function useUpdateServiceAccount() {
     },
     onSuccess: (data) => {
       if (!data) return;
-      toast.success("Service account updated successfully");
+      toast.success("Service account updated");
       queryClient.invalidateQueries({ queryKey: ["service-accounts"] });
       queryClient.invalidateQueries({ queryKey: ["service-account", data.id] });
     },
@@ -145,7 +145,7 @@ export function useDeleteServiceAccount() {
     },
     onSuccess: (data) => {
       if (!data) return;
-      toast.success("Service account deleted successfully");
+      toast.success("Service account deleted");
       queryClient.invalidateQueries({ queryKey: ["service-accounts"] });
     },
   });
@@ -175,7 +175,7 @@ export function useCreateServiceAccountToken() {
     },
     onSuccess: (data, variables) => {
       if (!data) return;
-      toast.success("API key created successfully");
+      toast.success("API key created");
       queryClient.invalidateQueries({ queryKey: ["service-accounts"] });
       queryClient.invalidateQueries({
         queryKey: ["service-account", variables.id],
@@ -249,7 +249,7 @@ export function useDeleteServiceAccountToken() {
     },
     onSuccess: (data, variables) => {
       if (!data) return;
-      toast.success("API key deleted successfully");
+      toast.success("API key revoked");
       queryClient.invalidateQueries({ queryKey: ["service-accounts"] });
       queryClient.invalidateQueries({
         queryKey: ["service-account", variables.id],
@@ -296,41 +296,6 @@ export function useBulkServiceAccountTokenAction() {
         },
       }),
     onSettled: (_data, _error, variables) => {
-      queryClient.invalidateQueries({ queryKey: ["service-accounts"] });
-      queryClient.invalidateQueries({
-        queryKey: ["service-account", variables.id],
-      });
-    },
-  });
-}
-
-export function useUpdateServiceAccountToken() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({
-      id,
-      tokenId,
-      body,
-    }: {
-      id: string;
-      tokenId: string;
-      body: archestraApiTypes.UpdateServiceAccountTokenData["body"];
-    }) => {
-      const { data, error } = await updateServiceAccountToken({
-        path: { id, tokenId },
-        body,
-      });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
-
-      return data;
-    },
-    onSuccess: (data, variables) => {
-      if (!data) return;
-      toast.success("API key updated successfully");
       queryClient.invalidateQueries({ queryKey: ["service-accounts"] });
       queryClient.invalidateQueries({
         queryKey: ["service-account", variables.id],

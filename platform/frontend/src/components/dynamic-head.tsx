@@ -4,6 +4,7 @@ import {
   DEFAULT_APP_DESCRIPTION,
   DEFAULT_APP_FULL_NAME,
   DEFAULT_APP_NAME,
+  PNG_DATA_URI_PREFIX,
 } from "@archestra/shared";
 import { useEffect } from "react";
 import { useCurrentPageTitle } from "@/lib/hooks/use-page-title";
@@ -12,7 +13,6 @@ import { useAppearanceSettings } from "@/lib/organization.query";
 const DEFAULT_FAVICON_PATH = "/default-favicon.ico";
 const DEFAULT_FAVICON_VERSION = "default";
 const FAVICON_PATH = "/favicon.ico";
-const PNG_DATA_URI_PREFIX = "data:image/png;base64,";
 
 /**
  * Client component that dynamically updates document title, favicon, and OG tags

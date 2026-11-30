@@ -1,3 +1,4 @@
+import { RESOURCE_NAME_RULES, resourceNameSchema } from "@archestra/shared";
 import {
   createInsertSchema,
   createSelectSchema,
@@ -26,35 +27,58 @@ const ConnectionKeySchema = z
 export const SelectRuntimeCredentialDefinitionSchema = createSelectSchema(
   schema.runtimeCredentialDefinitionsTable,
   { kind: CredentialKindSchema },
-);
+)
+  // The name claim is server-side bookkeeping, never part of the API.
+  .omit({ nameKey: true, nameKeySource: true });
 
-export const InsertRuntimeCredentialDefinitionSchema = createInsertSchema(
+const InsertRuntimeCredentialDefinitionFields = createInsertSchema(
   schema.runtimeCredentialDefinitionsTable,
   {
     key: ConnectionKeySchema,
     kind: CredentialKindSchema.optional(),
-    name: (field) => field.trim().min(1).max(120),
+    name: resourceNameSchema(RESOURCE_NAME_RULES.credential),
     description: (field) => field.trim().max(1_000),
     icon: (field) => field.max(700_000),
   },
-)
-  .omit({
-    id: true,
-    organizationId: true,
-    createdBy: true,
-    createdByServiceAccountId: true,
-    createdAt: true,
-    updatedAt: true,
-  })
-  .refine(
-    (definition) =>
-      (definition.allowPersonal ?? true) !==
-      (definition.allowOrganization ?? false),
-    {
-      message: "Choose either personal connections or organization connections",
-      path: ["allowPersonal"],
-    },
+).omit({
+  id: true,
+  organizationId: true,
+  createdBy: true,
+  createdByServiceAccountId: true,
+  createdAt: true,
+  updatedAt: true,
+  nameKey: true,
+  nameKeySource: true,
+});
+
+/** A credential offers personal values or one organization value, not both. */
+const offersOneScope = (definition: {
+  allowPersonal?: boolean;
+  allowOrganization?: boolean;
+}) =>
+  (definition.allowPersonal ?? true) !==
+  (definition.allowOrganization ?? false);
+const offersOneScopeIssue = {
+  message: "Choose either personal connections or organization connections",
+  path: ["allowPersonal"],
+};
+
+export const InsertRuntimeCredentialDefinitionSchema =
+  InsertRuntimeCredentialDefinitionFields.refine(
+    offersOneScope,
+    offersOneScopeIssue,
   );
+
+/**
+ * What `POST /api/credentials` takes: the key may be left out, and is then
+ * derived from the name.
+ */
+export const CreateRuntimeCredentialDefinitionBodySchema =
+  InsertRuntimeCredentialDefinitionFields.extend({
+    key: ConnectionKeySchema.optional().describe(
+      "The identifier resources refer to the credential by. Omit it to have one derived from the name.",
+    ),
+  }).refine(offersOneScope, offersOneScopeIssue);
 
 export const UpdateRuntimeCredentialDefinitionSchema = createUpdateSchema(
   schema.runtimeCredentialDefinitionsTable,

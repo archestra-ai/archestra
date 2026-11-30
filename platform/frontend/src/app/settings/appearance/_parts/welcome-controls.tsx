@@ -11,10 +11,14 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import type { Nodes, Root } from "mdast";
 import { useId, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { ExpirySelect } from "@/components/credential-billing/expiry-select";
+import {
+  ExpirySelect,
+  formatExpiry,
+} from "@/components/credential-billing/expiry-select";
 import { Editor } from "@/components/editor";
 import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
@@ -30,6 +34,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
+import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { formatBytes } from "@/lib/utils/format-bytes";
 import type {
   OnboardingWizardPageValue,
@@ -140,7 +145,17 @@ export function OnboardingGuide({
                       <FileText className="size-4 shrink-0 text-muted-foreground" />
                     )}
                     <span className="min-w-0 flex-1 truncate text-sm">
-                      {pageSummary(page)}
+                      <MarkdownSummary
+                        fallback={
+                          page.image
+                            ? "Image only"
+                            : page.content.trim()
+                              ? "Onboarding page"
+                              : "Empty page"
+                        }
+                      >
+                        {page.content}
+                      </MarkdownSummary>
                     </span>
                     <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
                   </UnstyledButton>
@@ -201,7 +216,7 @@ export function OnboardingGuide({
           )}
         </>
       ) : (
-        <FieldDescription>No onboarding guide configured.</FieldDescription>
+        <FieldDescription>No onboarding guide yet</FieldDescription>
       )}
     </div>
   );
@@ -228,7 +243,7 @@ export function SiteAnnouncement({
       <div className="space-y-2">
         <Label>Site notification</Label>
         <FieldDescription>
-          An announcement shown across the app.
+          A notification shown across the app.
         </FieldDescription>
       </div>
       {content.trim() ? (
@@ -241,14 +256,13 @@ export function SiteAnnouncement({
           >
             <div className="min-w-0 flex-1 space-y-1">
               <p className="truncate text-sm">
-                {content
-                  .replace(/[*#`>]/g, "")
-                  .split("\n")
-                  .find((line) => line.trim()) || "Site notification"}
+                <MarkdownSummary fallback="Site notification">
+                  {content}
+                </MarkdownSummary>
               </p>
               <FieldDescription>
                 {expiresAt
-                  ? `${expiresAt.getTime() < Date.now() ? "Expired" : "Expires"} ${formatExpiration(expiresAt)}`
+                  ? `${expiresAt.getTime() < Date.now() ? "Expired" : "Expires"} ${formatExpiry(expiresAt)}`
                   : "No expiration"}
                 {!dismissible && <span> · Users can't dismiss it</span>}
               </FieldDescription>
@@ -267,7 +281,7 @@ export function SiteAnnouncement({
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <FieldDescription>No announcement configured.</FieldDescription>
+          <FieldDescription>No notification yet</FieldDescription>
           <Button
             size="sm"
             variant="outline"
@@ -327,11 +341,15 @@ function GuidePageDialog({
       title={`Onboarding page ${number}`}
       description="Content and image for this step."
       size="medium"
+      // Esc, an outside click, the X and Cancel ask before typed text goes.
+      isDirty={
+        draft.content !== page.content || draft.image !== (page.image ?? null)
+      }
       footer={
         <>
-          <Button variant="outline" onClick={onClose}>
+          <DialogCancelButton>
             <span>{disabled ? "Done" : "Cancel"}</span>
-          </Button>
+          </DialogCancelButton>
           {!disabled && (
             <Button
               onClick={() => {
@@ -475,6 +493,7 @@ function AnnouncementDialog({
   const [expiration, setExpiration] = useState(expiresAt);
   const [allowDismiss, setAllowDismiss] = useState(dismissible);
   const [error, setError] = useState<string | null>(null);
+  const [expirationError, setExpirationError] = useState<string | null>(null);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return (
     <StandardDialog
@@ -483,18 +502,35 @@ function AnnouncementDialog({
         if (!open) onClose();
       }}
       title="Site notification"
-      description="Edit the announcement shown across the app."
+      description="Edit the notification shown across the app."
       size="medium"
+      // Esc, an outside click, the X and Cancel ask before typed text goes.
+      isDirty={
+        draft !== content ||
+        expiration?.getTime() !== expiresAt?.getTime() ||
+        allowDismiss !== dismissible
+      }
       footer={
         <>
-          <Button variant="outline" onClick={onClose}>
+          <DialogCancelButton>
             <span>{disabled ? "Done" : "Cancel"}</span>
-          </Button>
+          </DialogCancelButton>
           {!disabled && (
             <Button
               onClick={() => {
                 if (!draft.trim()) {
                   setError("Enter notification content.");
+                  return;
+                }
+                // A notification that expires in the past is never shown. One
+                // that has already expired keeps its expiry while its text is
+                // edited; a new expiry has to be ahead.
+                if (
+                  expiration &&
+                  expiration.getTime() !== expiresAt?.getTime() &&
+                  expiration.getTime() <= Date.now()
+                ) {
+                  setExpirationError("Choose a time in the future.");
                   return;
                 }
                 onKeep({
@@ -532,9 +568,13 @@ function AnnouncementDialog({
             <ExpirySelect
               id={`${id}-expiration`}
               value={expiration}
-              onChange={setExpiration}
+              onChange={(value) => {
+                setExpiration(value);
+                setExpirationError(null);
+              }}
             />
           </fieldset>
+          {expirationError && <ValidationMessage message={expirationError} />}
         </div>
         <div className="flex items-center justify-between gap-4">
           <div className="space-y-2">
@@ -646,6 +686,11 @@ function MarkdownEditor({
                 automaticLayout: true,
                 quickSuggestions: false,
                 wordBasedSuggestions: "off",
+                // Prose has no use for marking the other places a word
+                // occurs. Left on, Monaco schedules that lookup on every
+                // cursor move and rejects it, unhandled ("Canceled"), when
+                // the dialog closes before it runs.
+                occurrencesHighlight: "off",
                 scrollbar: { alwaysConsumeMouseWheel: false },
                 // Monaco's EditContext input does not work in Radix dialogs.
                 editContext: false,
@@ -677,18 +722,58 @@ function ValidationMessage({ message }: { message: string }) {
   );
 }
 
-function pageSummary(page: OnboardingWizardPageValue) {
+/** Parse the whole document so multiline emphasis, tables and references resolve. */
+function MarkdownSummary({
+  children,
+  fallback,
+}: {
+  children: string;
+  fallback: string;
+}) {
   return (
-    page.content
-      .trim()
-      .split("\n")[0]
-      .replace(/^#+\s*/, "") || (page.image ? "Image only" : "Empty page")
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm, [summarizeMarkdown, fallback]]}
+      allowedElements={[]}
+      unwrapDisallowed
+    >
+      {children}
+    </ReactMarkdown>
   );
 }
 
-function formatExpiration(value: Date) {
-  return value.toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+function summarizeMarkdown(fallback: string) {
+  return (tree: Root) => {
+    const firstLine = markdownText(tree)
+      .split("\n")
+      .map((line) => line.trim())
+      .find(Boolean);
+    tree.children = [
+      {
+        type: "paragraph",
+        children: [{ type: "text", value: firstLine || fallback }],
+      },
+    ];
+  };
+}
+
+function markdownText(node: Nodes): string {
+  if (node.type === "definition" || node.type === "footnoteDefinition")
+    return "";
+  if (node.type === "image" || node.type === "imageReference")
+    return node.alt || "";
+  if (node.type === "break") return "\n";
+  if ("value" in node) return node.value;
+  if (!("children" in node)) return "";
+  switch (node.type) {
+    case "root":
+    case "list":
+    case "listItem":
+    case "blockquote":
+    case "table":
+      return node.children.map(markdownText).join("\n");
+    case "tableRow":
+      return node.children.map(markdownText).join(" ");
+    default:
+      return node.children.map(markdownText).join("");
+  }
 }

@@ -74,7 +74,10 @@ class MigrationPGlite extends PGlite {
 // still converge on the same catalog.
 function withoutConcurrently(text) {
   return typeof text === "string"
-    ? text.replace(/\b(CREATE|DROP)\s+INDEX\s+CONCURRENTLY\b/gi, "$1 INDEX")
+    ? text.replace(
+        /\b(CREATE|DROP)\s+(UNIQUE\s+)?INDEX\s+CONCURRENTLY\b/gi,
+        "$1 $2INDEX",
+      )
     : text;
 }
 

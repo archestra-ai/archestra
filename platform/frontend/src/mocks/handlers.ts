@@ -414,6 +414,7 @@ export const handlers: HttpHandler[] = [
   ...getJson("/api/user/permission-sources", [
     {
       role: sessionSeed.user.role,
+      roleName: "Admin",
       team: null,
       permissions: adminPermissionsSeed,
     },

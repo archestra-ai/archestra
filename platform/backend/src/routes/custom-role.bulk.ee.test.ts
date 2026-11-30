@@ -39,9 +39,13 @@ describe("DELETE /api/roles/bulk", () => {
     app.inject({ method: "DELETE", url: "/api/roles/bulk", payload: { ids } });
 
   test("deletes every named role", async ({ makeCustomRole }) => {
-    const first = await makeCustomRole(organizationId, { role: "bulk_role_a" });
+    const first = await makeCustomRole(organizationId, {
+      role: "bulk_role_a",
+      name: "Bulk role A",
+    });
     const second = await makeCustomRole(organizationId, {
       role: "bulk_role_b",
+      name: "Bulk role B",
     });
 
     const response = await bulkDelete([first.id, second.id]);
@@ -49,8 +53,9 @@ describe("DELETE /api/roles/bulk", () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({
       succeeded: [
-        { id: first.id, name: "bulk_role_a" },
-        { id: second.id, name: "bulk_role_b" },
+        // Named as their author typed them, not by identifier.
+        { id: first.id, name: "Bulk role A" },
+        { id: second.id, name: "Bulk role B" },
       ],
       failed: [],
     });
@@ -71,8 +76,14 @@ describe("DELETE /api/roles/bulk", () => {
     makeUser,
     makeMember,
   }) => {
-    const held = await makeCustomRole(organizationId, { role: "bulk_held" });
-    const free = await makeCustomRole(organizationId, { role: "bulk_free" });
+    const held = await makeCustomRole(organizationId, {
+      role: "bulk_held",
+      name: "Bulk held",
+    });
+    const free = await makeCustomRole(organizationId, {
+      role: "bulk_free",
+      name: "Bulk free",
+    });
     const holder = await makeUser({ email: "holder@bulk.test" });
     await makeMember(holder.id, organizationId, { role: "bulk_held" });
 
@@ -80,12 +91,12 @@ describe("DELETE /api/roles/bulk", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json().succeeded).toEqual([
-      { id: free.id, name: "bulk_free" },
+      { id: free.id, name: "Bulk free" },
     ]);
     expect(response.json().failed).toHaveLength(1);
     expect(response.json().failed[0]).toMatchObject({
       id: held.id,
-      name: "bulk_held",
+      name: "Bulk held",
     });
     expect(
       await OrganizationRoleModel.getById(held.id, organizationId),

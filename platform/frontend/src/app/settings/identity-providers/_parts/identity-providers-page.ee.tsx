@@ -12,6 +12,7 @@ import { useSearchParams } from "@/lib/navigation";
 import { CreateIdentityProviderDialog } from "./create-identity-provider-dialog.ee";
 import { EditIdentityProviderDialog } from "./edit-identity-provider-dialog.ee";
 import type { IdentityProviderDialogSection } from "./identity-provider-dialog-shell.ee";
+import { defaultSamlCallbackUrl } from "./identity-provider-form.utils";
 import { IdentityProviderList } from "./identity-provider-list.ee";
 
 /** Configuration for a predefined identity provider card */
@@ -32,6 +33,12 @@ interface IdpConfig {
   disablePkce?: boolean;
   /** Provider type: oidc or saml */
   providerType: "oidc" | "saml";
+  /**
+   * The protocol named beside the provider, when it is not the form's:
+   * GitHub sign-in is plain OAuth 2.0 (it publishes no OIDC discovery
+   * document) although it is configured through the OIDC form.
+   */
+  protocolLabel?: string;
   /** Default OIDC configuration values (for OIDC providers) */
   defaultOidcConfig?: {
     issuer: string;
@@ -93,7 +100,7 @@ const IDP_CONFIGS: IdpConfig[] = [
     id: "google",
     providerId: IDENTITY_PROVIDER_ID.GOOGLE,
     name: "Google",
-    description: "Sign in with Google OAuth",
+    description: "Sign in with Google accounts",
     bgColor: "bg-red-50",
     hideProviderId: true,
     providerType: "oidc",
@@ -117,10 +124,11 @@ const IDP_CONFIGS: IdpConfig[] = [
     id: "github",
     providerId: IDENTITY_PROVIDER_ID.GITHUB,
     name: "GitHub",
-    description: "Sign in with GitHub OAuth",
+    description: "Sign in with GitHub accounts",
     bgColor: "bg-gray-50",
     hideProviderId: true,
     providerType: "oidc",
+    protocolLabel: "OAuth 2.0",
     /**
      * GitHub doesn't support PKCE
      * https://github.com/orgs/community/discussions/15752
@@ -155,7 +163,7 @@ const IDP_CONFIGS: IdpConfig[] = [
     id: "gitlab",
     providerId: IDENTITY_PROVIDER_ID.GITLAB,
     name: "GitLab",
-    description: "Sign in with GitLab OAuth",
+    description: "Sign in with GitLab accounts",
     bgColor: "bg-orange-50",
     hideProviderId: true,
     providerType: "oidc",
@@ -178,7 +186,7 @@ const IDP_CONFIGS: IdpConfig[] = [
     id: "entra",
     providerId: IDENTITY_PROVIDER_ID.ENTRA_ID,
     name: "Microsoft Entra ID",
-    description: "Sign in with Microsoft (Azure AD)",
+    description: "Sign in with Microsoft work or school accounts",
     bgColor: "bg-sky-50",
     hideProviderId: true,
     providerType: "oidc",
@@ -342,7 +350,8 @@ export function IdentityProvidersSettingsContent() {
             providerId: config.providerId,
             name: config.name,
             description: config.description,
-            protocol: config.providerType,
+            protocolLabel:
+              config.protocolLabel ?? config.providerType.toUpperCase(),
             configured: !!existing,
             signInEnabled: existing?.ssoLoginEnabled ?? false,
           };
@@ -373,7 +382,13 @@ export function IdentityProvidersSettingsContent() {
                     cert: createConfig.config.defaultSamlConfig?.cert || "",
                     callbackUrl:
                       createConfig.config.defaultSamlConfig?.callbackUrl ||
-                      `${typeof window !== "undefined" ? window.location.origin : ""}/api/auth/sso/saml2/sp/acs/{providerId}`,
+                      defaultSamlCallbackUrl({
+                        origin:
+                          typeof window !== "undefined"
+                            ? window.location.origin
+                            : "",
+                        providerId: createConfig.config.providerId,
+                      }),
                     spMetadata: {},
                     mapping:
                       createConfig.config.defaultSamlConfig?.mapping || {},

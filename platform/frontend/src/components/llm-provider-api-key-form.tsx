@@ -389,7 +389,7 @@ const PROVIDER_CONFIG: Record<
   bedrock: {
     name: "AWS Bedrock",
     icon: "/icons/bedrock.png",
-    // The field is already labelled "API Key" and the prefixes below are the
+    // The field is already labelled "API key" and the prefixes below are the
     // literal shapes AWS issues, so the provider's name adds nothing here —
     // and would be the org's own name for it, which AWS keys do not carry.
     placeholder: "API key (bedrock-api-key-... / ABSK...)",
@@ -1357,7 +1357,7 @@ export function LlmProviderApiKeyForm({
                 >
                   <TabsList className="grid w-full grid-cols-3">
                     <TabsTrigger value="api-key" disabled={isPending}>
-                      API Key
+                      API key
                     </TabsTrigger>
                     <TabsTrigger value="sigv4" disabled={isPending}>
                       AWS SigV4
@@ -1432,7 +1432,7 @@ export function LlmProviderApiKeyForm({
                     // Clear any credential carried over from the other auth mode:
                     // a typed API key must not leak into subscription mode
                     // (false "connected" card / submit-before-sign-in), and an
-                    // OAuth credential must not surface in the visible API Key
+                    // OAuth credential must not surface in the visible API key
                     // field when switching back. Fires only on user interaction,
                     // so it never wipes prefilled defaults.
                     form.setValue("apiKey", null, { shouldDirty: true });
@@ -1440,7 +1440,7 @@ export function LlmProviderApiKeyForm({
                 >
                   <TabsList className="grid w-full grid-cols-2">
                     <TabsTrigger value="api-key" disabled={isPending}>
-                      API Key
+                      API key
                     </TabsTrigger>
                     <TabsTrigger value="subscription" disabled={isPending}>
                       {providerCatalog.personalSubscriptionLabel(provider)}
@@ -1510,7 +1510,7 @@ export function LlmProviderApiKeyForm({
                 ) : (
                   <>
                     <Label htmlFor="llm-provider-api-key-value">
-                      API Key{" "}
+                      API key{" "}
                       {isProviderApiKeyOptional({
                         provider,
                         azureEntraIdEnabled: azureOpenAiEntraIdEnabled === true,

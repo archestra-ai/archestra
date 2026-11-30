@@ -5,6 +5,7 @@ import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import AuditLogModel from "@/models/audit-log";
+import OrganizationModel from "@/models/organization";
 import { afterEach, describe, expect, test } from "@/test";
 import { ApiError, type User } from "@/types";
 
@@ -368,6 +369,69 @@ describe("environment routes", () => {
     expect(updated.json().networkPolicy).toBeNull();
   });
 
+  test("a refused egress allowlist names the entry that is wrong", async ({
+    makeUser,
+    makeOrganization,
+  }) => {
+    vi.clearAllMocks();
+    mockHasPermission.mockResolvedValue({ success: true, error: null });
+    const user = await makeUser();
+    const organization = await makeOrganization();
+    organizationId = organization.id;
+    app = await buildApp(user, organizationId);
+    const create = (networkPolicy: Record<string, unknown>) =>
+      app.inject({
+        method: "POST",
+        url: "/api/environments",
+        payload: { name: "Sandbox", networkPolicy },
+      });
+
+    const badCidrs = await create({
+      egressMode: "restricted",
+      allowedCidrs: ["203.0.113.0/24", "not-a-cidr", "999.1.1.1/33"],
+    });
+    expect(badCidrs.statusCode).toBe(400);
+    expect(badCidrs.json().error.message).toBe(
+      '"not-a-cidr" is not a CIDR range. Use one such as 203.0.113.0/24 or 2001:db8::/32. "999.1.1.1/33" is not a CIDR range. Use one such as 203.0.113.0/24 or 2001:db8::/32.',
+    );
+
+    const repeatedCidr = await create({
+      egressMode: "restricted",
+      allowedCidrs: ["10.0.0.0/8", " 10.0.0.0/8 "],
+    });
+    expect(repeatedCidr.statusCode).toBe(400);
+    expect(repeatedCidr.json().error.message).toBe(
+      '"10.0.0.0/8" is listed more than once.',
+    );
+
+    const repeatedIpv6 = await create({
+      egressMode: "restricted",
+      allowedCidrs: ["2001:DB8::/32", "2001:db8::/32"],
+    });
+    expect(repeatedIpv6.statusCode).toBe(400);
+    expect(repeatedIpv6.json().error.message).toBe(
+      '"2001:db8::/32" is listed more than once.',
+    );
+
+    const badDomain = await create({
+      egressMode: "restricted",
+      allowedDomains: ["https://api.example.com"],
+    });
+    expect(badDomain.statusCode).toBe(400);
+    expect(badDomain.json().error.message).toBe(
+      '"https://api.example.com" is not a domain. Use one such as api.example.com or *.example.com.',
+    );
+
+    const repeatedDomain = await create({
+      egressMode: "restricted",
+      allowedDomains: ["API.example.com", "api.example.com"],
+    });
+    expect(repeatedDomain.statusCode).toBe(400);
+    expect(repeatedDomain.json().error.message).toBe(
+      '"api.example.com" is listed more than once.',
+    );
+  });
+
   test("reconciles assigned MCP deployments when network policy changes", async ({
     makeUser,
     makeOrganization,
@@ -480,5 +544,61 @@ describe("environment routes", () => {
       payload,
     });
     expect(second.statusCode).toBe(409);
+
+    // Case and spacing do not make a new name, on create or on rename.
+    const caseOnly = await app.inject({
+      method: "POST",
+      url: "/api/environments",
+      payload: { name: " STAGING " },
+    });
+    expect(caseOnly.statusCode).toBe(409);
+    const other = await app.inject({
+      method: "POST",
+      url: "/api/environments",
+      payload: { name: "Production" },
+    });
+    const renamed = await app.inject({
+      method: "PATCH",
+      url: `/api/environments/${other.json().id}`,
+      payload: { name: "staging" },
+    });
+    expect(renamed.statusCode).toBe(409);
+    expect(renamed.json().error.message).toBe(
+      "An environment with this name already exists.",
+    );
+    // An environment may change the case of its own name.
+    const recased = await app.inject({
+      method: "PATCH",
+      url: `/api/environments/${other.json().id}`,
+      payload: { name: "PRODUCTION" },
+    });
+    expect(recased.statusCode, recased.body).toBe(200);
+  });
+
+  test("the built-in Default environment's name is taken, under its own name or the one it was given", async ({
+    makeUser,
+    makeOrganization,
+  }) => {
+    vi.clearAllMocks();
+    mockHasPermission.mockResolvedValue({ success: true, error: null });
+    const user = await makeUser();
+    const organization = await makeOrganization();
+    organizationId = organization.id;
+    app = await buildApp(user, organizationId);
+    const create = (name: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/environments",
+        payload: { name },
+      });
+
+    expect((await create("default")).statusCode).toBe(409);
+
+    await OrganizationModel.patch(organizationId, {
+      defaultEnvironmentName: "Primary",
+    });
+    expect((await create("PRIMARY")).statusCode).toBe(409);
+    // The built-in label is free once the Default environment has another name.
+    expect((await create("Default")).statusCode).toBe(200);
   });
 });

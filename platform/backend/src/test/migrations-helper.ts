@@ -53,7 +53,10 @@ let cachedMigrationsSql: string[] | null = null;
 // updated"). A single-session test database has no writes to protect, and the
 // plain statement creates the same index.
 function withoutConcurrently(sql: string): string {
-  return sql.replace(/\b(CREATE|DROP)\s+INDEX\s+CONCURRENTLY\b/gi, "$1 INDEX");
+  return sql.replace(
+    /\b(CREATE|DROP)\s+(UNIQUE\s+)?INDEX\s+CONCURRENTLY\b/gi,
+    "$1 $2INDEX",
+  );
 }
 
 // The distributed cache's table is created at runtime by its PostgreSQL

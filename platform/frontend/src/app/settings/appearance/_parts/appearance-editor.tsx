@@ -1,14 +1,23 @@
+// This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 "use client";
 
-import type { ReactNode } from "react";
+import { APP_NAME_MAX_LENGTH } from "@archestra/shared";
+import { Info } from "lucide-react";
+import { type ReactNode, useEffect } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import { FieldDescription } from "@/components/ui/field-description";
+import { InlineNotice } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import type { AppearanceDraft } from "./appearance-form";
+import config from "@/lib/config/config";
+import { type AppearanceDraft, getAppNameProblem } from "./appearance-form";
 import type { AppearanceSectionId } from "./appearance-pages";
-import { BrandingAssets, BrandingPalette } from "./branding-controls";
+import {
+  BrandingAssets,
+  BrandingPalette,
+  type LogoField,
+} from "./branding-controls";
 import {
   ChatErrorSettings,
   ChatPrompts,
@@ -36,6 +45,18 @@ export function AppearanceEditor({
   ) => {
     if (canEdit) form.setValue(field, value as never, { shouldDirty: true });
   };
+  const { errors } = form.formState;
+  const { clearErrors } = form;
+  useEffect(() => {
+    if (id === "logos") return () => clearErrors(LOGO_FIELDS);
+  }, [id, clearErrors]);
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  // Only a fully white-labeled deployment renames the built-in MCP server and
+  // its tools after the app name, so only there does the help text say so.
+  const renamesBuiltInTools = config.enterpriseFeatures.fullWhiteLabeling;
+  // SPDX-SnippetEnd
   let content: ReactNode;
   switch (id) {
     case "brand":
@@ -48,21 +69,36 @@ export function AppearanceEditor({
             </FieldDescription>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="appearance-app-name">App Name</Label>
+            <Label htmlFor="appearance-app-name">App name</Label>
             <FieldDescription id="appearance-app-name-description">
-              Browser title and built-in MCP server and tool names.
+              {renamesBuiltInTools
+                ? "Shown in the browser title, link previews, and built-in MCP server and tool names."
+                : "Shown in the browser title and link previews."}
             </FieldDescription>
             <Input
               id="appearance-app-name"
-              aria-describedby="appearance-app-name-description"
-              {...form.register("appName")}
-              maxLength={100}
+              aria-describedby={
+                errors.appName
+                  ? "appearance-app-name-description appearance-app-name-error"
+                  : "appearance-app-name-description"
+              }
+              aria-invalid={!!errors.appName}
+              {...form.register("appName", {
+                validate: (value) => getAppNameProblem(value) ?? true,
+              })}
+              maxLength={APP_NAME_MAX_LENGTH}
               placeholder="Default app name"
             />
+            {errors.appName?.message && (
+              <InlineNotice id="appearance-app-name-error" variant="error">
+                <Info />
+                <span className="font-medium">{errors.appName.message}</span>
+              </InlineNotice>
+            )}
           </div>
           <div className="space-y-2">
             <Label htmlFor="appearance-description">
-              OpenGraph Description
+              OpenGraph description
             </Label>
             <FieldDescription id="appearance-description-description">
               Shown when someone shares a platform link.
@@ -76,7 +112,7 @@ export function AppearanceEditor({
             />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="appearance-footer">Footer Text</Label>
+            <Label htmlFor="appearance-footer">Footer text</Label>
             <FieldDescription id="appearance-footer-description">
               Custom text shown in the footer alongside the version number.
             </FieldDescription>
@@ -106,8 +142,16 @@ export function AppearanceEditor({
       content = (
         <BrandingAssets
           values={draft}
+          problems={Object.fromEntries(
+            LOGO_FIELDS.map((field) => [field, errors[field]?.message]),
+          )}
           disabled={!canEdit}
           onChange={(field, value) => change(field, value)}
+          onProblem={(field, problem) => {
+            if (problem)
+              form.setError(field, { type: "file", message: problem });
+            else form.clearErrors(field);
+          }}
         />
       );
       break;
@@ -196,3 +240,11 @@ export function AppearanceEditor({
     </fieldset>
   );
 }
+
+const LOGO_FIELDS: LogoField[] = [
+  "logo",
+  "logoDark",
+  "iconLogo",
+  "iconLogoDark",
+  "favicon",
+];

@@ -22,7 +22,7 @@ function isTabActive(
   allTabs: { href: string }[],
 ) {
   // Sort tabs by href length (longest first)
-  const sortedTabs = [...allTabs].sort((a, b) => b.href.length - a.href.length);
+  const sortedTabs = allTabs.toSorted((a, b) => b.href.length - a.href.length);
 
   // Find the first tab that matches. A query string on the current URL must
   // not defeat the match: `/base/child?filter=x` belongs to the `/base/child`
@@ -86,6 +86,11 @@ export function PageLayout({
     selected?: boolean;
     onClick?: React.MouseEventHandler<HTMLAnchorElement>;
   }[];
+  /**
+   * A plain string keeps its words whole: when it and the actions do not fit
+   * on one row, the actions take the next one. Composed markup decides for
+   * itself how it gives way; give a record's name `truncate` to cut it.
+   */
   title: React.ReactNode;
   /**
    * Browser tab title, for pages whose visible `title` is composed markup (an
@@ -151,6 +156,11 @@ export function PageLayout({
   denseContent?: boolean;
 }) {
   const headerSpacing = compactHeader ? COMPACT_HEADER_SPACING : HEADER_SPACING;
+  // A plain-text title keeps its words whole beside the actions. Not so a
+  // wizard-width title, which is cut with an ellipsis, nor composed markup,
+  // which says for itself how it gives way (most such titles truncate a
+  // record's name): both may shrink freely, as the actions need.
+  const titleKeepsWords = typeof title === "string" && maxWidthKey !== "wizard";
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
@@ -259,56 +269,77 @@ export function PageLayout({
               headerSpacing.top,
             )}
           >
-            {/* On phones, the title and actions share a row while the
-                description uses the full width below them. An icon adds a
-                leading column; from `sm` up the title and description stack
-                beside it as one block, so both start at the same edge. Every
-                width shares HEADER_SPACING; `wizard` only clamps the copy to
-                one line each, so its header never changes height. */}
+            {/* The title and the actions share a row for as long as a
+                plain-text title keeps its longest word whole beside them;
+                when it cannot, the actions move to a row of their own instead
+                of the title breaking inside a word. That is what a wrapping
+                row does: the title's box refuses to go narrower than its
+                content, and the next item wraps.
+
+                On phones the description uses the full width below them. An
+                icon adds a leading box; from `sm` up the title and
+                description stack beside it as one block, so both start at
+                the same edge. Every width shares HEADER_SPACING; `wizard`
+                clamps the copy to one line each. The actions wrap when
+                there is too little room for them beside the title. */}
             <div
               className={cn(
-                "grid items-center gap-x-3 gap-y-2 sm:gap-y-3",
-                icon
-                  ? "grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-4"
-                  : "grid-cols-[minmax(0,1fr)_auto] sm:gap-x-6",
+                "flex flex-wrap items-center gap-x-3 gap-y-2 sm:gap-y-3",
+                icon ? "sm:gap-x-4" : "sm:gap-x-6",
                 headerSpacing.bottom,
               )}
             >
-              {icon && (
-                // The back link leads the tile, so the arrow stays outside
-                // the record's own mark: "← [icon] Title".
-                <div className="col-start-1 row-start-1 flex items-center gap-1 self-center">
-                  {backLink}
-                  <div
-                    aria-hidden
-                    data-page-icon
-                    className={cn(
-                      "flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted/40",
-                      // The tile owns the glyph size so no page can drift.
-                      // Line icons keep a 2px inner margin, so a 20px raster
-                      // logo reads the same size as a 24px line icon.
-                      "*:size-6! [&>img]:size-5!",
-                      // From `sm` up the description stacks beside the icon,
-                      // so the tile grows to the height of the two lines it
-                      // fronts.
-                      description && "sm:size-12",
-                      // On a phone the arrow and the tile together would
-                      // squeeze the title to a few letters; the tile is only
-                      // decoration, so the title keeps that room instead.
-                      backLink && "hidden sm:flex",
-                    )}
-                  >
-                    {icon}
-                  </div>
-                </div>
-              )}
+              {/* The icon and the copy travel together from `sm` up, so a
+                  wrap can only ever move the actions. On phones this box and
+                  the copy's own are dissolved: the icon, the title and the
+                  description are then items of the row above, which is what
+                  lets the description run under the actions. A title that
+                  may shrink has no use for the box, and without it the icon
+                  keeps its room when the title is cut to nothing. */}
               <div
                 className={cn(
-                  "contents row-start-1 sm:block sm:min-w-0",
-                  icon ? "sm:col-start-2" : "sm:col-start-1",
+                  "contents",
+                  titleKeepsWords &&
+                    "sm:flex sm:max-w-full sm:flex-1 sm:items-center sm:gap-x-4",
                 )}
               >
-                {/* Sibling pages of a tabbed section render PageLayout at the
+                {icon && (
+                  // The back link leads the tile, so the arrow stays outside
+                  // the record's own mark: "← [icon] Title".
+                  <div className="flex shrink-0 items-center gap-1 self-center">
+                    {backLink}
+                    <div
+                      aria-hidden
+                      data-page-icon
+                      className={cn(
+                        "flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted/40",
+                        // The tile owns the glyph size so no page can drift.
+                        // Line icons keep a 2px inner margin, so a 20px raster
+                        // logo reads the same size as a 24px line icon.
+                        "*:size-6! [&>img]:size-5!",
+                        // From `sm` up the description stacks beside the icon,
+                        // so the tile grows to the height of the two lines it
+                        // fronts.
+                        description && "sm:size-12",
+                        // On a phone the arrow and the tile together would
+                        // squeeze the title to a few letters; the tile is only
+                        // decoration, so the title keeps that room instead.
+                        backLink && "hidden sm:flex",
+                      )}
+                    >
+                      {icon}
+                    </div>
+                  </div>
+                )}
+                <div
+                  className={cn(
+                    "contents sm:block sm:min-w-0 sm:flex-1",
+                    // Keep some room for a wizard heading. Actions that cannot fit
+                    // beside it can then wrap before the title disappears.
+                    maxWidthKey === "wizard" && "sm:basis-32",
+                  )}
+                >
+                  {/* Sibling pages of a tabbed section render PageLayout at the
                   same tree position, so React reconciles it across
                   client-side navigations instead of remounting. A rich
                   description (text mixed with links, like the Costs page)
@@ -317,73 +348,84 @@ export function PageLayout({
                   page-translate has re-parented them into <font> wrappers
                   (facebook/react#11538). Keying the wrappers by pathname
                   swaps a whole element per page instead. */}
-                {/* The status pill is a sibling of the heading, not part of it:
+                  {/* The status pill is a sibling of the heading, not part of it:
                   detail titles already compose a name and badges inside
                   `title`, and folding a live state into the accessible
                   heading name would make the heading change every time the
                   probe does. */}
-                <div
-                  data-page-title-row
-                  className={cn(
-                    "row-start-1 flex min-w-0 items-center gap-2",
-                    headerSpacing.titleRow,
-                    icon ? "col-start-2" : "col-start-1",
-                    stackHeaderOnMobile && "col-span-full sm:col-span-1",
-                    // Constrain long titles below, without clipping the back
-                    // control's hover background or keyboard focus ring.
-                    maxWidthKey === "wizard" || stackHeaderOnMobile
-                      ? "flex-nowrap"
-                      : "flex-wrap",
-                  )}
-                >
-                  {/* Without an icon the back link leads the title itself;
+                  <div
+                    data-page-title-row
+                    className={cn(
+                      "flex flex-1 items-center gap-2",
+                      headerSpacing.titleRow,
+                      // Beside the actions the row keeps its longest word
+                      // whole, up to the room the header has: a name longer
+                      // than that still breaks, on a line of its own. A
+                      // title that may shrink, or that already has its row
+                      // to itself, does without the floor.
+                      !titleKeepsWords || stackHeaderOnMobile
+                        ? "min-w-0"
+                        : "max-w-full",
+                      maxWidthKey === "wizard" && "max-sm:basis-24",
+                      // Constrain long titles below, without clipping the back
+                      // control's hover background or keyboard focus ring.
+                      maxWidthKey === "wizard" || stackHeaderOnMobile
+                        ? "flex-nowrap"
+                        : "flex-wrap",
+                    )}
+                  >
+                    {/* Without an icon the back link leads the title itself;
                     with one it leads the tile instead (above). The arrow
                     stays on the title's first line rather than wrapping onto
                     a row of its own, and the status pill shares the title's
                     column: beside it when it fits, under its text when not. */}
-                  <div className="flex min-w-0 max-w-full items-start gap-2">
-                    {!icon && backLink && (
-                      <span className="flex h-7 shrink-0 items-center sm:h-8">
-                        {backLink}
-                      </span>
-                    )}
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                      <h1
-                        className={cn(
-                          "min-w-0 break-words text-2xl font-semibold tracking-tight",
-                          // Detail titles name a record and run long; a step
-                          // smaller on phones keeps them to a line or two.
-                          backLink && "text-xl sm:text-2xl",
-                          // One line with an ellipsis: a wizard's header never
-                          // changes height, and a title cut at a line break
-                          // reads as a finished one.
-                          maxWidthKey === "wizard" &&
-                            (stackHeaderOnMobile ? "sm:truncate" : "truncate"),
-                        )}
-                        title={typeof title === "string" ? title : undefined}
-                      >
-                        <span key={pathname}>{title}</span>
-                      </h1>
-                      {status && <div className="shrink-0">{status}</div>}
+                    <div className="flex min-w-0 max-w-full items-start gap-2">
+                      {!icon && backLink && (
+                        <span className="flex h-7 shrink-0 items-center sm:h-8">
+                          {backLink}
+                        </span>
+                      )}
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                        <h1
+                          className={cn(
+                            "min-w-0 break-words text-2xl font-semibold tracking-tight",
+                            // Detail titles name a record and run long; a step
+                            // smaller on phones keeps them to a line or two.
+                            backLink && "text-xl sm:text-2xl",
+                            // One line with an ellipsis: a wizard's header never
+                            // changes height, and a title cut at a line break
+                            // reads as a finished one.
+                            maxWidthKey === "wizard" &&
+                              (stackHeaderOnMobile
+                                ? "sm:truncate"
+                                : "truncate"),
+                          )}
+                          title={typeof title === "string" ? title : undefined}
+                        >
+                          <span key={pathname}>{title}</span>
+                        </h1>
+                        {status && <div className="shrink-0">{status}</div>}
+                      </div>
                     </div>
                   </div>
+                  {description && (
+                    <div
+                      data-page-description
+                      className={cn(
+                        // On phones, a row of its own after the actions.
+                        // Hidden when a page portals into an empty slot.
+                        "order-1 min-w-0 max-w-full basis-full break-words text-sm text-muted-foreground has-[>span>span:empty:only-child]:hidden",
+                        headerSpacing.description,
+                        maxWidthKey === "wizard" &&
+                          (stackHeaderOnMobile
+                            ? "sm:line-clamp-1"
+                            : "hidden sm:line-clamp-1"),
+                      )}
+                    >
+                      <span key={pathname}>{description}</span>
+                    </div>
+                  )}
                 </div>
-                {description && (
-                  <div
-                    data-page-description
-                    className={cn(
-                      // Hidden when a page portals into an empty slot.
-                      "col-span-full row-start-2 text-sm text-muted-foreground has-[>span>span:empty:only-child]:hidden",
-                      headerSpacing.description,
-                      maxWidthKey === "wizard" &&
-                        (stackHeaderOnMobile
-                          ? "sm:line-clamp-1"
-                          : "hidden sm:line-clamp-1"),
-                    )}
-                  >
-                    <span key={pathname}>{description}</span>
-                  </div>
-                )}
               </div>
               {actionButton && (
                 <div
@@ -391,19 +433,14 @@ export function PageLayout({
                   className={cn(
                     // Actions align with the title row at every width, so they
                     // sit in the same spot on every page however long its
-                    // description is.
+                    // description is. The copy beside them takes the spare
+                    // room, which keeps them at the far end; on a row of
+                    // their own they start at the title's edge.
                     "flex items-center self-start",
-                    stackHeaderOnMobile
-                      ? "col-span-full col-start-1 row-start-3 justify-self-start sm:col-span-1 sm:row-start-1 sm:justify-self-end"
-                      : "row-start-1 justify-self-end",
                     headerSpacing.titleRow,
-                    stackHeaderOnMobile
-                      ? icon
-                        ? "sm:col-start-3"
-                        : "sm:col-start-2"
-                      : icon
-                        ? "col-start-3"
-                        : "col-start-2",
+                    // Long detail titles: on phones the actions follow the
+                    // description, on a row of their own.
+                    stackHeaderOnMobile && "max-sm:order-2 max-sm:basis-full",
                     contentOverflowX === "clip" && "max-w-full overflow-x-auto",
                   )}
                 >

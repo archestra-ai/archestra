@@ -11,22 +11,22 @@ export function getIdentityProviderDialogNavItems(
 }> {
   if (providerType === "saml") {
     return [
-      { id: "general", label: "SAML Settings" },
-      { id: "attribute-mapping", label: "Attribute Mapping" },
-      { id: "role-mapping", label: "Role Mapping" },
-      { id: "team-sync", label: "Team Sync" },
+      { id: "general", label: "SAML settings" },
+      { id: "attribute-mapping", label: "Attribute mapping" },
+      { id: "role-mapping", label: "Role mapping" },
+      { id: "team-sync", label: "Team sync" },
     ];
   }
 
   return [
-    { id: "general", label: "OIDC Settings" },
-    { id: "attribute-mapping", label: "Attribute Mapping" },
-    { id: "role-mapping", label: "Role Mapping" },
-    { id: "team-sync", label: "Team Sync" },
+    { id: "general", label: "OIDC settings" },
+    { id: "attribute-mapping", label: "Attribute mapping" },
+    { id: "role-mapping", label: "Role mapping" },
+    { id: "team-sync", label: "Team sync" },
     {
       id: "enterprise-managed-credentials",
-      label: "Tool Access",
-      status: "Token exchange & agent identities",
+      label: "Tool access",
+      status: "Token exchange, agent identity",
     },
   ];
 }

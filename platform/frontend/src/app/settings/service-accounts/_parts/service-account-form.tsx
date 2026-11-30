@@ -1,5 +1,6 @@
 "use client";
 
+import { RESOURCE_NAME_RULES } from "@archestra/shared";
 import type { Ref } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import { AdvancedSection } from "@/components/advanced-section";
@@ -89,7 +90,11 @@ export function ServiceAccountFormSections({
                 label={<FormLabel>Display name</FormLabel>}
               >
                 <FormControl>
-                  <Input placeholder="Automation service account" {...field} />
+                  <Input
+                    placeholder="Automation service account"
+                    maxLength={RESOURCE_NAME_RULES.serviceAccount.maxLength}
+                    {...field}
+                  />
                 </FormControl>
                 <FormMessage />
               </IdentityFields>

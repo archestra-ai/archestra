@@ -106,6 +106,7 @@
 
 /* Base styles and defaults - theme classes override --radius */
 :root {
+  color-scheme: light;
   /* Inter's latin subset first; the full file covers other scripts. */
   --font-inter: var(--font-inter-latin), var(--font-inter-full);
   --radius: 0.5rem;
@@ -196,6 +197,7 @@
 }
 
 html.dark {
+  color-scheme: dark;
   --raised: var(--card);
   --terminal-anchor: white;
   --terminal: color-mix(in oklab, var(--card) 95%, var(--foreground));
@@ -375,18 +377,23 @@ div:has(> [data-testid="emoji-picker-list-header"]) {
   scrollbar-color: var(--scrollbar-thumb) transparent;
   padding-inline-end: 2px;
 
-  &::-webkit-scrollbar {
-    width: 2px;
-  }
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  &::-webkit-scrollbar-thumb {
-    background-color: var(--scrollbar-thumb);
-    border-radius: 9999px;
-  }
-  &::-webkit-scrollbar-thumb:hover {
-    background-color: var(--scrollbar-thumb-hover);
+  @supports not (scrollbar-color: auto) {
+    scrollbar-width: auto;
+
+    &::-webkit-scrollbar {
+      width: 2px;
+      height: 2px;
+    }
+    &::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    &::-webkit-scrollbar-thumb {
+      background-color: var(--scrollbar-thumb);
+      border-radius: 9999px;
+    }
+    &::-webkit-scrollbar-thumb:hover {
+      background-color: var(--scrollbar-thumb-hover);
+    }
   }
 }
 
@@ -690,4 +697,13 @@ div:has(> [data-testid="emoji-picker-list-header"]) {
   .openappa-focus-line {
     animation: none;
   }
+}
+
+/* Trim internal font leading on button labels so flex centering aligns icons
+   against the visible cap-to-alphabetic glyph box rather than invisible font
+   leading (`precise-text-alignment`). Skipped on truncated labels so `overflow:
+   hidden` never clips descenders. */
+[data-slot="button"]:not(.truncate):not(.overflow-hidden),
+[data-slot="button"] > span:not(.truncate):not(.overflow-hidden) {
+  text-box: trim-both cap alphabetic;
 }

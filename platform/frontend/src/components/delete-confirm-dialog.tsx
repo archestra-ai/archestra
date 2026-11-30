@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { FormDialog } from "@/components/form-dialog";
 import { Button, type ButtonProps } from "@/components/ui/button";
 import {
@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { isImeComposing } from "@/lib/utils/ime";
 
 type DeleteConfirmDialogProps = {
   open: boolean;
@@ -19,6 +20,7 @@ type DeleteConfirmDialogProps = {
   confirmLabel?: string;
   pendingLabel?: string;
   confirmDisabled?: boolean;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
   /**
    * Defaults to the destructive red this dialog is named for. Reusable by
    * confirmations that are merely irreversible-looking rather than destructive,
@@ -47,6 +49,7 @@ export function DeleteConfirmDialog({
   confirmLabel = "Delete",
   pendingLabel = "Deleting...",
   confirmDisabled = false,
+  returnFocusRef,
   confirmVariant = "destructive",
   confirmationPhrase,
   confirmDelayMs,
@@ -66,8 +69,38 @@ export function DeleteConfirmDialog({
     const timer = setTimeout(() => setCoolingDown(false), confirmDelayMs);
     return () => clearTimeout(timer);
   }, [open, confirmDelayMs]);
+
+  // Keep the open copy and pending button state latched through the dialog's
+  // exit animation so clearing the target item or settling the mutation on
+  // close never flashes `Delete ""?` or bounces `Deleting...` back to `Delete`.
+  const latchedCopyRef = useRef({
+    title,
+    description,
+    confirmLabel,
+    pendingLabel,
+  });
+  if (open) {
+    latchedCopyRef.current = {
+      title,
+      description,
+      confirmLabel,
+      pendingLabel,
+    };
+  }
+  const wasPendingWhileOpenRef = useRef(false);
+  if (open && isPending) {
+    wasPendingWhileOpenRef.current = true;
+  } else if (open && !isPending) {
+    wasPendingWhileOpenRef.current = false;
+  }
+  const effectivePending =
+    isPending || (!open && wasPendingWhileOpenRef.current);
+  const displayed = open
+    ? { title, description, confirmLabel, pendingLabel }
+    : latchedCopyRef.current;
+
   const blocked =
-    isPending ||
+    effectivePending ||
     confirmDisabled ||
     coolingDown ||
     (confirmationPhrase !== undefined && typed.trim() !== confirmationPhrase);
@@ -80,28 +113,23 @@ export function DeleteConfirmDialog({
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
-      title={title}
-      description={description}
+      title={displayed.title}
+      description={displayed.description}
       size="small"
+      isDirty={false}
+      returnFocusRef={returnFocusRef}
     >
       <DialogForm
         className="flex min-h-0 flex-1 flex-col"
-        onKeyDown={(e) => {
-          if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) {
-            return;
+        onKeyDown={(event) => {
+          if (
+            event.key === "Enter" &&
+            (event.repeat || isImeComposing(event))
+          ) {
+            event.preventDefault();
           }
-          // A held Enter repeats; only the press itself confirms.
-          if (e.repeat) {
-            e.preventDefault();
-            return;
-          }
-          e.preventDefault();
-          confirm();
         }}
-        onSubmit={(e) => {
-          e.preventDefault();
-          confirm();
-        }}
+        onSubmit={(event) => event.preventDefault()}
       >
         {confirmationPhrase !== undefined && (
           <DialogBody className="flex flex-col gap-2">
@@ -116,6 +144,8 @@ export function DeleteConfirmDialog({
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
               autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
               spellCheck={false}
               autoFocus
             />
@@ -130,7 +160,7 @@ export function DeleteConfirmDialog({
             Cancel
           </Button>
           <Button
-            type="submit"
+            type="button"
             variant={confirmVariant}
             disabled={blocked}
             // `isPending` reaches this button one render after the click
@@ -140,10 +170,11 @@ export function DeleteConfirmDialog({
             // The browser counts the clicks of a double click, so the second
             // is refused by its count, with no timer to guess the gap.
             onClick={(event) => {
-              if (event.detail > 1) event.preventDefault();
+              if (event.detail > 1) return;
+              confirm();
             }}
           >
-            {isPending ? pendingLabel : confirmLabel}
+            {effectivePending ? displayed.pendingLabel : displayed.confirmLabel}
           </Button>
         </DialogStickyFooter>
       </DialogForm>

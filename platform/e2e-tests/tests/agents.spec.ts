@@ -1,5 +1,6 @@
 import { E2eTestId } from "@archestra/shared";
 import { mergeTests, type Page } from "@playwright/test";
+import { UI_BASE_URL } from "../consts";
 import { expect, test as uiTest } from "../fixtures";
 import {
   clickAgentRowMenuItem,
@@ -39,7 +40,7 @@ test("opens agent import from the list actions menu", async ({
  * retried until that state is reached. (Same pre-hydration class as the
  * skills marketplace fix in #6339.)
  *
- * Returns the created record's id, read from the creation response.
+ * Returns the created record's id, read from the page it lands on.
  */
 async function createViaWizard(
   page: Page,
@@ -113,15 +114,22 @@ async function createViaWizard(
   }).toPass({ timeout: 20_000 });
   const response = await createResponsePromise;
   expect(response.ok()).toBe(true);
-  const { id } = (await response.json()) as { id: string };
 
   // 5. Agents open chat with the new agent selected. Gateways still
-  // open on Connect, their default detail section.
+  // open on Connect, their default detail section. The id comes from that
+  // URL, not the creation response: the API answers in Brotli, and
+  // Playwright's Firefox cannot read a Brotli response body back.
+  const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
   const destination =
     listPath === "/mcp/gateways"
-      ? new RegExp(`${listPath}/${id}$`)
-      : new RegExp(`/chat\\?agentId=${id}$`);
+      ? new RegExp(`${listPath}/(${uuid})$`)
+      : new RegExp(`/chat\\?agentId=(${uuid})$`);
   await page.waitForURL(destination, { timeout: 30_000 });
+  const id = page.url().match(destination)?.[1] ?? "";
+  // The page landed on the record this wizard created, not another one.
+  const created = await page.request.get(`${UI_BASE_URL}/api/agents/${id}`);
+  expect(created.ok()).toBe(true);
+  expect(((await created.json()) as { name: string }).name).toBe(name);
   await page.waitForLoadState("domcontentloaded");
   // The pointer is still where the Create button was — the bottom-right
   // corner, where the "created" toast now sits and pauses its own dismissal

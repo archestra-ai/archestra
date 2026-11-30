@@ -729,9 +729,11 @@ div:has(> [data-testid="emoji-picker-list-header"]) {
 
 /* Trim internal font leading on button labels so flex centering aligns icons
    against the visible cap-to-alphabetic glyph box rather than invisible font
-   leading (`precise-text-alignment`). Skipped on truncated labels so `overflow:
-   hidden` never clips descenders. */
-[data-slot="button"]:not(.truncate):not(.overflow-hidden),
-[data-slot="button"] > span:not(.truncate):not(.overflow-hidden) {
+   leading (`precise-text-alignment`). `text-box` does not inherit into
+   anonymous flex items, so `Button` wraps bare label text in a child `<span>`.
+   Skipped on truncated or sr-only spans so `overflow: hidden` never clips
+   descenders. */
+[data-slot="button"]:not(.truncate):not(.overflow-hidden)
+  > span:not(.truncate):not(.overflow-hidden):not(.sr-only) {
   text-box: trim-both cap alphabetic;
 }

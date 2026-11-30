@@ -451882,6 +451882,9 @@
                           "name": {
                             "type": "string"
                           },
+                          "ownerId": {
+                            "type": "string"
+                          },
                           "sharedWith": {
                             "type": "object",
                             "properties": {
@@ -451920,6 +451923,7 @@
                           "id",
                           "kind",
                           "name",
+                          "ownerId",
                           "sharedWith"
                         ],
                         "additionalProperties": false
@@ -451947,15 +451951,40 @@
                             "type": "integer",
                             "minimum": -9007199254740991,
                             "maximum": 9007199254740991
+                          },
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "ownerId": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name",
+                                "ownerId"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "Up to 100 personal items of this kind so the admin can inspect what will be deleted"
                           }
                         },
                         "required": [
                           "kind",
-                          "count"
+                          "count",
+                          "items"
                         ],
                         "additionalProperties": false
                       },
-                      "description": "Resources only this member can reach, by kind. They are deleted with the member."
+                      "description": "Resources only this member can reach, by kind, with named preview items. They are deleted with the member."
                     }
                   },
                   "required": [
@@ -452270,6 +452299,9 @@
                           "name": {
                             "type": "string"
                           },
+                          "ownerId": {
+                            "type": "string"
+                          },
                           "sharedWith": {
                             "type": "object",
                             "properties": {
@@ -452308,6 +452340,7 @@
                           "id",
                           "kind",
                           "name",
+                          "ownerId",
                           "sharedWith"
                         ],
                         "additionalProperties": false
@@ -452335,15 +452368,40 @@
                             "type": "integer",
                             "minimum": -9007199254740991,
                             "maximum": 9007199254740991
+                          },
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "ownerId": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name",
+                                "ownerId"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "Up to 100 personal items of this kind so the admin can inspect what will be deleted"
                           }
                         },
                         "required": [
                           "kind",
-                          "count"
+                          "count",
+                          "items"
                         ],
                         "additionalProperties": false
                       },
-                      "description": "Resources only this member can reach, by kind. They are deleted with the member."
+                      "description": "Resources only this member can reach, by kind, with named preview items. They are deleted with the member."
                     }
                   },
                   "required": [

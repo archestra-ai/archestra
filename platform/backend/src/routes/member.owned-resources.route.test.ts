@@ -51,14 +51,16 @@ describe("GET /api/members/:userId/owned-resources", () => {
       authorId: member.id,
       access: { users: [colleague.id] },
     });
-    await makeInternalAgent({
+    const personalAlpha = await makeInternalAgent({
       organizationId,
       authorId: member.id,
+      name: "Alpha Personal",
       access: "personal",
     });
-    await makeInternalAgent({
+    const personalBeta = await makeInternalAgent({
       organizationId,
       authorId: member.id,
+      name: "Beta Personal",
       access: "personal",
     });
 
@@ -75,6 +77,7 @@ describe("GET /api/members/:userId/owned-resources", () => {
           id: teamAgent.id,
           kind: "agent",
           name: "Support triage",
+          ownerId: member.id,
           sharedWith: {
             organization: false,
             teams: ["Support team"],
@@ -86,6 +89,7 @@ describe("GET /api/members/:userId/owned-resources", () => {
           id: sharedSkill.id,
           kind: "skill",
           name: sharedSkill.name,
+          ownerId: member.id,
           sharedWith: {
             organization: false,
             teams: [],
@@ -96,7 +100,16 @@ describe("GET /api/members/:userId/owned-resources", () => {
       ]),
     );
     expect(body.shared).toHaveLength(2);
-    expect(body.personal).toEqual([{ kind: "agent", count: 2 }]);
+    expect(body.personal).toEqual([
+      {
+        kind: "agent",
+        count: 2,
+        items: [
+          { id: personalAlpha.id, name: "Alpha Personal", ownerId: member.id },
+          { id: personalBeta.id, name: "Beta Personal", ownerId: member.id },
+        ],
+      },
+    ]);
   });
 
   test("answers 404 for someone outside the organization", async ({
@@ -142,8 +155,21 @@ describe("GET /api/members/:userId/owned-resources", () => {
       name: "Second's shared agent",
       access: { users: [first.id, user.id] },
     });
-    for (const authorId of [first.id, second.id, second.id])
-      await makeInternalAgent({ organizationId, authorId, access: "personal" });
+    const createdPersonal = [];
+    for (const [index, authorId] of [
+      first.id,
+      second.id,
+      second.id,
+    ].entries()) {
+      createdPersonal.push(
+        await makeInternalAgent({
+          organizationId,
+          authorId,
+          name: `Personal Agent ${index + 1}`,
+          access: "personal",
+        }),
+      );
+    }
     // Owned by someone who is not in the request.
     await makeInternalAgent({
       organizationId,
@@ -166,6 +192,7 @@ describe("GET /api/members/:userId/owned-resources", () => {
           id: sharedSkill.id,
           kind: "skill",
           name: sharedSkill.name,
+          ownerId: first.id,
           sharedWith: {
             organization: false,
             teams: [],
@@ -178,6 +205,7 @@ describe("GET /api/members/:userId/owned-resources", () => {
           id: secondAgent.id,
           kind: "agent",
           name: "Second's shared agent",
+          ownerId: second.id,
           sharedWith: {
             organization: false,
             teams: [],
@@ -187,7 +215,29 @@ describe("GET /api/members/:userId/owned-resources", () => {
         },
       ]),
     );
-    expect(body.personal).toEqual([{ kind: "agent", count: 3 }]);
+    expect(body.personal).toEqual([
+      {
+        kind: "agent",
+        count: 3,
+        items: [
+          {
+            id: createdPersonal[0].id,
+            name: "Personal Agent 1",
+            ownerId: first.id,
+          },
+          {
+            id: createdPersonal[1].id,
+            name: "Personal Agent 2",
+            ownerId: second.id,
+          },
+          {
+            id: createdPersonal[2].id,
+            name: "Personal Agent 3",
+            ownerId: second.id,
+          },
+        ],
+      },
+    ]);
 
     const none = await app.inject({
       method: "POST",

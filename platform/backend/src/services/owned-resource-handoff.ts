@@ -137,11 +137,13 @@ export async function handOffSharedResources(params: {
 /**
  * What the given members own, as the Remove user dialog shows it: the
  * resources others use (which move to the new owner) with who uses each, and
- * how many personal resources of each kind are deleted with the members.
- * Several members are described together, in the same number of queries as
- * one. Someone described here leaves with the others, so they are not counted
- * among the people who use a resource: `people` are the ones who stay, and
- * `leavingPeople` the ones who go.
+ * the personal resources of each kind that are deleted with the members (with
+ * up to {@link PERSONAL_PREVIEW_LIMIT} named items per kind so the admin can
+ * inspect what gets deleted without unbounded payloads). Several members are
+ * described together, in the same number of queries as one. Someone described
+ * here leaves with the others, so they are not counted among the people who
+ * use a resource: `people` are the ones who stay, and `leavingPeople` the ones
+ * who go.
  */
 export async function describeOwnedResources(params: {
   userIds: string[];
@@ -151,6 +153,7 @@ export async function describeOwnedResources(params: {
     id: string;
     kind: OwnedResourceKind;
     name: string;
+    ownerId: string;
     sharedWith: {
       organization: boolean;
       teams: string[];
@@ -158,14 +161,31 @@ export async function describeOwnedResources(params: {
       leavingPeople: number;
     };
   }>;
-  personal: Array<{ kind: OwnedResourceKind; count: number }>;
+  personal: Array<{
+    kind: OwnedResourceKind;
+    count: number;
+    items: Array<{ id: string; name: string; ownerId: string }>;
+  }>;
 }> {
   const owned = await OwnedResourceModel.findByOwners(params);
-  const shared = owned.filter((resource) => resource.shared);
-  const personal = new Map<OwnedResourceKind, number>();
-  for (const resource of owned)
-    if (!resource.shared && DELETED_WITH_OWNER.has(resource.kind))
-      personal.set(resource.kind, (personal.get(resource.kind) ?? 0) + 1);
+  const shared = owned
+    .filter((resource) => resource.shared)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const personalByKind = new Map<
+    OwnedResourceKind,
+    Array<{ id: string; name: string; ownerId: string }>
+  >();
+  for (const resource of owned) {
+    if (!resource.shared && DELETED_WITH_OWNER.has(resource.kind)) {
+      const items = personalByKind.get(resource.kind) ?? [];
+      items.push({
+        id: resource.id,
+        name: resource.name,
+        ownerId: resource.ownerId,
+      });
+      personalByKind.set(resource.kind, items);
+    }
+  }
 
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -209,6 +229,7 @@ export async function describeOwnedResources(params: {
         id: resource.id,
         kind: resource.kind,
         name: resource.name,
+        ownerId: resource.ownerId,
         sharedWith: {
           organization: organizationWide.has(resource.id),
           teams: (reach?.teams ?? []).map((team) => team.name),
@@ -217,7 +238,14 @@ export async function describeOwnedResources(params: {
         },
       };
     }),
-    personal: [...personal].map(([kind, count]) => ({ kind, count })),
+    personal: [...personalByKind].map(([kind, items]) => {
+      items.sort((a, b) => a.name.localeCompare(b.name));
+      return {
+        kind,
+        count: items.length,
+        items: items.slice(0, PERSONAL_PREVIEW_LIMIT),
+      };
+    }),
   };
 }
 
@@ -244,6 +272,9 @@ export async function assertEligibleNewOwner(params: {
 // ===================================================================
 // Internal helpers
 // ===================================================================
+
+/** Maximum personal items returned per kind so bulk previews stay bounded. */
+const PERSONAL_PREVIEW_LIMIT = 100;
 
 /** Personal resources of these kinds are deleted when their owner leaves. */
 const DELETED_WITH_OWNER = new Set<OwnedResourceKind>([

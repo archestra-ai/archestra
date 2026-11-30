@@ -26,7 +26,11 @@ const mocks = vi.hoisted(() => ({
   }>,
   owned: {
     shared: [] as Array<Record<string, unknown>>,
-    personal: [] as Array<{ kind: string; count: number }>,
+    personal: [] as Array<{
+      kind: string;
+      count: number;
+      items?: Array<{ id: string; name: string; ownerId: string }>;
+    }>,
   },
 }));
 
@@ -476,6 +480,106 @@ describe("Users settings — members table", () => {
       },
       expect.any(Object),
     );
+  });
+
+  it("names a single personal resource immediately and links directly to inspect it", () => {
+    const member = makeMember(2);
+    mocks.owned = {
+      shared: [],
+      personal: [
+        {
+          kind: "agent",
+          count: 1,
+          items: [
+            {
+              id: "agent-personal-1",
+              name: "My Assistant",
+              ownerId: member.userId,
+            },
+          ],
+        },
+      ],
+    };
+    renderPage({ members: [member], total: 1 });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: `Remove user ${member.email}` }),
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("Deleted permanently");
+    expect(dialog).toHaveTextContent("1 item");
+    const itemLink = within(dialog).getByRole("link", {
+      name: /Inspect My Assistant/,
+    });
+    expect(itemLink).toBeVisible();
+    expect(itemLink).toHaveAttribute("href", "/agents/agent-personal-1");
+    expect(itemLink).toHaveAttribute("target", "_blank");
+
+    const listLink = within(dialog).getByRole("link", {
+      name: "View in Agents",
+    });
+    expect(listLink).toHaveAttribute(
+      "href",
+      `/agents?access=${encodeURIComponent("mine,shared,org,others")}&owner=${member.userId}`,
+    );
+  });
+
+  it("collapses large resource sets by default, filters them by name, and links overflow past 100 items", () => {
+    const member = makeMember(2);
+    const twentyAgents = Array.from({ length: 20 }, (_, index) => ({
+      id: `agent-${index + 1}`,
+      name: `Ops Bot ${String(index + 1).padStart(2, "0")}`,
+      ownerId: member.userId,
+    }));
+    const hundredSkills = Array.from({ length: 100 }, (_, index) => ({
+      id: `skill-${index + 1}`,
+      name:
+        index === 42
+          ? "Invoice reconciler"
+          : `Runbook ${String(index + 1).padStart(3, "0")}`,
+      ownerId: member.userId,
+    }));
+    mocks.owned = {
+      shared: [],
+      personal: [
+        { kind: "agent", count: 20, items: twentyAgents },
+        { kind: "skill", count: 140, items: hundredSkills },
+      ],
+    };
+    renderPage({ members: [member], total: 1 });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: `Remove user ${member.email}` }),
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("160 items");
+    // Starts collapsed when counts reach tens or hundreds.
+    const detailsList = Array.from(dialog.querySelectorAll("details"));
+    expect(detailsList).toHaveLength(2);
+    expect(detailsList.every((el) => !el.open)).toBe(true);
+
+    // Expand all reveals both groups and shows the 100-item preview cap notice.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Expand all" }));
+    expect(detailsList.every((el) => el.open)).toBe(true);
+    expect(dialog).toHaveTextContent("Showing first 100 of 140");
+    expect(
+      within(dialog).getByRole("link", { name: "View all 140 in Skills" }),
+    ).toHaveAttribute(
+      "href",
+      `/skills?access=${encodeURIComponent("mine,shared,org,others")}&owner=${member.userId}`,
+    );
+
+    // Inline filter narrows across groups immediately.
+    const filterInput = within(dialog).getByRole("textbox", {
+      name: "Filter affected resources",
+    });
+    fireEvent.change(filterInput, { target: { value: "reconciler" } });
+    expect(
+      within(dialog).getByRole("link", { name: /Inspect Invoice reconciler/ }),
+    ).toHaveAttribute("href", "/skills/skill-43");
+    expect(within(dialog).queryByText("Ops Bot 01")).not.toBeInTheDocument();
   });
 
   it("counts a pending-signup member once, so a full page is not followed by an empty one", () => {

@@ -59,6 +59,7 @@ const MemberOwnedResourcesSchema = z.object({
         id: z.string(),
         kind: OwnedResourceKindSchema,
         name: z.string(),
+        ownerId: z.string(),
         sharedWith: z.object({
           organization: z.boolean(),
           teams: z.array(z.string()),
@@ -79,9 +80,25 @@ const MemberOwnedResourcesSchema = z.object({
     )
     .describe("Resources others use. They move to the new owner."),
   personal: z
-    .array(z.object({ kind: OwnedResourceKindSchema, count: z.number().int() }))
+    .array(
+      z.object({
+        kind: OwnedResourceKindSchema,
+        count: z.number().int(),
+        items: z
+          .array(
+            z.object({
+              id: z.string(),
+              name: z.string(),
+              ownerId: z.string(),
+            }),
+          )
+          .describe(
+            "Up to 100 personal items of this kind so the admin can inspect what will be deleted",
+          ),
+      }),
+    )
     .describe(
-      "Resources only this member can reach, by kind. They are deleted with the member.",
+      "Resources only this member can reach, by kind, with named preview items. They are deleted with the member.",
     ),
 });
 

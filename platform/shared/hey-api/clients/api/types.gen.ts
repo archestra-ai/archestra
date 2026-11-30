@@ -115295,6 +115295,7 @@ export type GetMemberOwnedResourcesResponses = {
             id: string;
             kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent';
             name: string;
+            ownerId: string;
             sharedWith: {
                 organization: boolean;
                 teams: Array<string>;
@@ -115309,11 +115310,19 @@ export type GetMemberOwnedResourcesResponses = {
             };
         }>;
         /**
-         * Resources only this member can reach, by kind. They are deleted with the member.
+         * Resources only this member can reach, by kind, with named preview items. They are deleted with the member.
          */
         personal: Array<{
             kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent';
             count: number;
+            /**
+             * Up to 100 personal items of this kind so the admin can inspect what will be deleted
+             */
+            items: Array<{
+                id: string;
+                name: string;
+                ownerId: string;
+            }>;
         }>;
     };
 };
@@ -115412,6 +115421,7 @@ export type GetMembersOwnedResourcesResponses = {
             id: string;
             kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent';
             name: string;
+            ownerId: string;
             sharedWith: {
                 organization: boolean;
                 teams: Array<string>;
@@ -115426,11 +115436,19 @@ export type GetMembersOwnedResourcesResponses = {
             };
         }>;
         /**
-         * Resources only this member can reach, by kind. They are deleted with the member.
+         * Resources only this member can reach, by kind, with named preview items. They are deleted with the member.
          */
         personal: Array<{
             kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent';
             count: number;
+            /**
+             * Up to 100 personal items of this kind so the admin can inspect what will be deleted
+             */
+            items: Array<{
+                id: string;
+                name: string;
+                ownerId: string;
+            }>;
         }>;
     };
 };

@@ -177,6 +177,28 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
+      # main keeps the `buildcache` tag. A release line reads and writes its
+      # own (`buildcache-release-1.4`): its Dockerfile and base images differ
+      # from main's, and main's builds replace a shared tag, so on a shared
+      # tag a release line's build found no layer to reuse. Nothing else
+      # exports a release line's intermediate layers (the staging builds that
+      # fill `buildcache-amd64` are main's), so its E2E build exports them.
+      - name: Resolve platform build cache
+        id: platform-cache
+        if: ${{ matrix.use-build-action }}
+        env:
+          BASE_REF: ${{ github.event.merge_group.base_ref || github.base_ref || github.ref_name }}
+          IMAGE_REPO: ${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}
+        run: |
+          set -euo pipefail
+          if [[ "${BASE_REF#refs/heads/}" =~ ^release/([0-9]+\.[0-9]+)$ ]]; then
+            echo "ref=${IMAGE_REPO}:buildcache-release-${BASH_REMATCH[1]}" >> "${GITHUB_OUTPUT}"
+            echo "mode=max" >> "${GITHUB_OUTPUT}"
+          else
+            echo "ref=${IMAGE_REPO}:buildcache" >> "${GITHUB_OUTPUT}"
+            echo "mode=min" >> "${GITHUB_OUTPUT}"
+          fi
+
       # NOTE: the Platform image build is fully self-contained inside Docker, so it does
       # not need a host-side `pnpm install` / node toolchain. (The MCP Server Base leg
       # sets use-build-action: false and never ran this step.)
@@ -194,7 +216,7 @@ jobs:
           provenance: "false"
           # Read-only caches: untrusted PRs have no registry credentials to export back.
           cache-from: |
-            type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache
+            type=registry,ref=${{ steps.platform-cache.outputs.ref }}
             type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
 
       - name: Log in to GHCR
@@ -296,14 +318,16 @@ jobs:
           # and manual dev builds. Each workflow keeps its own writer
           # to avoid last-writer-wins cache-manifest clobbering.
           cache-from: |
-            type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache
+            type=registry,ref=${{ steps.platform-cache.outputs.ref }}
             type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
           # Exact input-hash tags handle whole-image reuse; publisher mode=max caches
           # supply intermediate layers, so E2E only needs to export final layers.
+          # A release line exports its intermediate layers too (see "Resolve
+          # platform build cache").
           # Only this first build on the fresh builder exports it: exporting
           # from reused BuildKit state (the second build) dropped the BuildKit
           # connection (rpc EOF) after the images were already pushed.
-          cache-to: type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache,mode=min
+          cache-to: type=registry,ref=${{ steps.platform-cache.outputs.ref }},mode=${{ steps.platform-cache.outputs.mode }}
 
       # Full image for the quickstart job: `unified` is `unified-slim` plus one
       # COPY of the Dagger engine tar, so on the slim build's live builder only
@@ -331,7 +355,7 @@ jobs:
           setup-builder: "false"
           # The registry refs only backstop a same-run builder loss.
           cache-from: |
-            type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache
+            type=registry,ref=${{ steps.platform-cache.outputs.ref }}
             type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
 
       # Preserve the exact image pair even when later browser tests fail. The

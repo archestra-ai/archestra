@@ -65,6 +65,27 @@ class CachePolicyTests(unittest.TestCase):
         self.assertIs(evaluate(expression, {"github": {"ref": "refs/heads/main"},
                                             "inputs": {"push_image": False, "auth_provider": "ghcr"}}), False)
 
+    def test_each_release_line_keeps_its_own_platform_e2e_cache(self):
+        workflow = (ROOT / ".github/workflows/platform-e2e-tests.yml").read_text()
+        step = workflow.split("      - name: Resolve platform build cache\n", 1)[1].split("\n\n", 1)[0]
+        script = "\n".join(line[10:] for line in step.split("        run: |\n", 1)[1].splitlines())
+        main, line = ("registry.test/platform:buildcache", "min"), ("registry.test/platform:buildcache-release-1.4", "max")
+        for base_ref, expected in (("refs/heads/main", main), ("main", main), ("feature/cache", main),
+                                   ("refs/heads/release/1.4", line), ("release/1.4", line),
+                                   ("release/1.4/extra", main), ("release/1.4:evil", main),
+                                   ("backport/release-1.4/pr-7", main)):
+            with self.subTest(base_ref=base_ref), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "outputs"
+                subprocess.run(["bash", "-e", "-c", script], check=True, env=os.environ | {
+                    "GITHUB_OUTPUT": str(output), "BASE_REF": base_ref, "IMAGE_REPO": "registry.test/platform"})
+                values = dict(row.split("=", 1) for row in output.read_text().splitlines())
+                self.assertEqual((values["ref"], values["mode"]), expected)
+        # Every platform build reads the resolved cache, and one build writes it.
+        self.assertEqual(workflow.count("type=registry,ref=${{ steps.platform-cache.outputs.ref }}\n"), 3)
+        self.assertEqual(workflow.count(
+            "cache-to: type=registry,ref=${{ steps.platform-cache.outputs.ref }},mode=${{ steps.platform-cache.outputs.mode }}\n"), 1)
+        self.assertNotIn("env.PLATFORM_IMAGE_NAME }}:buildcache\n", workflow)
+
     def test_reused_builder_skips_the_registry_cache_import(self):
         action = (ROOT / ".github/actions/build-docker-image/action.yml").read_text()
         step = action.split("    - name: Build Docker image\n", 1)[1]

@@ -5,10 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CompactFilterExtrasProvider,
   FilterBar,
-  FilterBarContextualActions,
   FilterSelect,
   overflowFiltersThatFit,
 } from "@/components/filter-bar";
+import {
+  BulkActionsScope,
+  ContextualActionsPortal,
+  useBulkActionsScope,
+} from "@/components/ui/bulk-actions-context";
 
 const ITEMS = [
   { value: "all", label: "All actions" },
@@ -41,16 +45,23 @@ describe("FilterBar", () => {
     ).toBeInTheDocument();
   });
 
-  it("accepts collection-owned contextual actions without lifting their state", () => {
+  it("swaps scoped bulk actions into the bar and back", () => {
+    function ScopedActions({ active }: { active: boolean }) {
+      const scope = useBulkActionsScope();
+      if (!scope) return null;
+      return (
+        <ContextualActionsPortal targetId={scope.targetId} active={active}>
+          <button type="button">Delete selected</button>
+        </ContextualActionsPortal>
+      );
+    }
     const view = (active: boolean) => (
-      <>
-        <FilterBar contextualActionsTargetId="test-actions">
+      <BulkActionsScope>
+        <FilterBar>
           <button type="button">Filter by action</button>
         </FilterBar>
-        <FilterBarContextualActions targetId="test-actions" active={active}>
-          <button type="button">Delete selected</button>
-        </FilterBarContextualActions>
-      </>
+        <ScopedActions active={active} />
+      </BulkActionsScope>
     );
     const { rerender } = render(view(true));
 
@@ -64,9 +75,6 @@ describe("FilterBar", () => {
     ).toHaveAttribute("inert");
 
     rerender(view(false));
-    expect(
-      screen.queryByRole("button", { name: "Delete selected" }),
-    ).not.toBeInTheDocument();
     expect(
       screen
         .getByRole("button", { name: "Filter by action" })

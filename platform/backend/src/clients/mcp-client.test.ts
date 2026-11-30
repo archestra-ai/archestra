@@ -1332,6 +1332,184 @@ describe("McpClient", () => {
     });
   });
 
+  describe("tool discovery for an OAuth install", () => {
+    const makeOAuthInstall = async (
+      userId: string,
+      secretValue: Record<string, unknown>,
+    ) => {
+      const oauthCatalog = await InternalMcpCatalogModel.create({
+        name: `oauth-discovery-${randomUUID()}`,
+        serverType: "remote",
+        serverUrl: "https://mcp.oauth.example.com/mcp",
+        oauthConfig: {
+          name: "Example",
+          server_url: "https://mcp.oauth.example.com/mcp",
+          client_id: "test-client-id",
+          redirect_uris: ["http://localhost:3000/callback"],
+          scopes: ["read"],
+          default_scopes: ["read"],
+          supports_resource_metadata: false,
+        },
+      });
+      const secret = await secretManager().createSecret(
+        secretValue,
+        `oauth-discovery-secret-${randomUUID()}`,
+      );
+      const mcpServer = await McpServerModel.create({
+        name: oauthCatalog.name,
+        catalogId: oauthCatalog.id,
+        secretId: secret.id,
+        serverType: "remote",
+        ownerId: userId,
+      });
+      return { oauthCatalog, secret, mcpServer };
+    };
+
+    const lastAuthorizationHeader = async () => {
+      const { StreamableHTTPClientTransport } =
+        await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+      const [, options] =
+        vi.mocked(StreamableHTTPClientTransport).mock.calls.at(-1) ?? [];
+      return new Headers(options?.requestInit?.headers).get("authorization");
+    };
+
+    test("refreshes the access token and lists tools when the server refuses it", async ({
+      makeUser,
+    }) => {
+      const user = await makeUser();
+      const { oauthCatalog, secret, mcpServer } = await makeOAuthInstall(
+        user.id,
+        {
+          access_token: "expired-token",
+          refresh_token: "refresh-token",
+          // The provider revoked or expired it before the recorded expiry.
+          expires_at: Date.now() + 24 * 3_600_000,
+        },
+      );
+      const refreshSpy = vi
+        .spyOn(oauthRoutes, "refreshOAuthToken")
+        .mockImplementation(async () => {
+          await secretManager().updateSecret(secret.id, {
+            access_token: "refreshed-token",
+            refresh_token: "rotated-refresh-token",
+            expires_at: Date.now() + 3_600_000,
+          });
+          return { ok: true };
+        });
+      const { StreamableHTTPError } =
+        await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+      mockListTools
+        .mockRejectedValueOnce(
+          new StreamableHTTPError(
+            401,
+            "Error POSTing to endpoint: invalid_token",
+          ),
+        )
+        .mockResolvedValueOnce({
+          tools: [{ name: "search", inputSchema: { type: "object" } }],
+        });
+
+      try {
+        const tools = await McpServerModel.getToolsFromServer(mcpServer);
+
+        expect(tools.map((tool) => tool.name)).toEqual(["search"]);
+        expect(refreshSpy).toHaveBeenCalledTimes(1);
+        expect(refreshSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            secretId: secret.id,
+            catalogId: oauthCatalog.id,
+          }),
+        );
+        expect(await lastAuthorizationHeader()).toBe("Bearer refreshed-token");
+        // The next reload reads the token the refresh stored.
+        expect(
+          (await secretManager().getSecret(secret.id))?.secret,
+        ).toMatchObject({
+          access_token: "refreshed-token",
+          refresh_token: "rotated-refresh-token",
+        });
+      } finally {
+        refreshSpy.mockRestore();
+      }
+    });
+
+    test("refreshes an expired access token before connecting", async ({
+      makeUser,
+    }) => {
+      const user = await makeUser();
+      const { secret, mcpServer } = await makeOAuthInstall(user.id, {
+        access_token: "expired-token",
+        refresh_token: "refresh-token",
+        expires_at: Date.now() - 3_600_000,
+      });
+      const refreshSpy = vi
+        .spyOn(oauthRoutes, "refreshOAuthToken")
+        .mockImplementation(async () => {
+          await secretManager().updateSecret(secret.id, {
+            access_token: "refreshed-token",
+            refresh_token: "rotated-refresh-token",
+            expires_at: Date.now() + 3_600_000,
+          });
+          return { ok: true };
+        });
+      mockListTools.mockResolvedValueOnce({
+        tools: [{ name: "search", inputSchema: { type: "object" } }],
+      });
+
+      try {
+        const tools = await McpServerModel.getToolsFromServer(mcpServer);
+
+        expect(tools.map((tool) => tool.name)).toEqual(["search"]);
+        expect(refreshSpy).toHaveBeenCalledTimes(1);
+        expect(mockListTools).toHaveBeenCalledTimes(1);
+        expect(await lastAuthorizationHeader()).toBe("Bearer refreshed-token");
+      } finally {
+        refreshSpy.mockRestore();
+      }
+    });
+
+    test("records a refresh token the provider rejects, and still fails the discovery", async ({
+      makeUser,
+    }) => {
+      const user = await makeUser();
+      const { mcpServer } = await makeOAuthInstall(user.id, {
+        access_token: "expired-token",
+        refresh_token: "revoked-refresh-token",
+        expires_at: Date.now() + 24 * 3_600_000,
+      });
+      const refreshSpy = vi
+        .spyOn(oauthRoutes, "refreshOAuthToken")
+        .mockResolvedValue({
+          ok: false,
+          kind: "terminal",
+          category: "refresh_failed",
+          message: "invalid_grant",
+          description: "The refresh token is invalid or has expired",
+        });
+      const { StreamableHTTPError } =
+        await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+      mockListTools.mockRejectedValue(
+        new StreamableHTTPError(
+          401,
+          "Error POSTing to endpoint: invalid_token",
+        ),
+      );
+
+      try {
+        await expect(
+          McpServerModel.getToolsFromServer(mcpServer),
+        ).rejects.toThrow("HTTP 401");
+        expect(refreshSpy).toHaveBeenCalledTimes(1);
+        expect(mockListTools).toHaveBeenCalledTimes(1);
+        const row = await McpServerModel.findById(mcpServer.id);
+        expect(row?.oauthRefreshError).toBe("refresh_failed");
+        expect(row?.oauthRefreshErrorMessage).toBe("invalid_grant");
+      } finally {
+        refreshSpy.mockRestore();
+      }
+    });
+  });
+
   describe("executeToolCallForOwner (app owner)", () => {
     test("executes an app-assigned tool and persists an app-owned audit row", async ({
       makeApp,

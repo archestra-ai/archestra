@@ -242,10 +242,12 @@ async function openIdentityProviderDialogById(
   providerId: string,
 ): Promise<void> {
   await page.goto(
-    `${UI_BASE_URL}/settings/identity-providers?edit=${encodeURIComponent(providerId)}`,
+    `${UI_BASE_URL}/settings/identity-providers/${encodeURIComponent(providerId)}`,
   );
   await page.waitForLoadState("domcontentloaded");
-  await expect(page.getByRole("dialog")).toBeVisible({ timeout: 10000 });
+  await expect(
+    page.getByTestId(E2eTestId.IdentityProviderUpdateButton),
+  ).toBeVisible({ timeout: 10000 });
 }
 
 async function deleteProviderByProviderIdViaApi(
@@ -429,39 +431,26 @@ async function openIdentityProviderDialog(
   );
   await openButton.waitFor({ state: "visible", timeout: 20000 });
   await openButton.click();
-  await expect(page.getByRole("dialog")).toBeVisible({ timeout: 10000 });
+  await expect(
+    page
+      .getByTestId(E2eTestId.IdentityProviderCreateButton)
+      .or(page.getByTestId(E2eTestId.IdentityProviderUpdateButton)),
+  ).toBeVisible({ timeout: 10000 });
 }
 
 async function waitForIdentityProviderDialogToClose(page: Page): Promise<void> {
-  await expect
-    .poll(
-      async () => {
-        const createVisible = await page
-          .getByTestId(E2eTestId.IdentityProviderCreateButton)
-          .isVisible()
-          .catch(() => false);
-        const updateVisible = await page
-          .getByTestId(E2eTestId.IdentityProviderUpdateButton)
-          .isVisible()
-          .catch(() => false);
-        return createVisible || updateVisible ? "open" : "closed";
-      },
-      { timeout: 10_000, intervals: [250, 500, 1000] },
-    )
-    .toBe("closed");
+  await expect(page).toHaveURL(/\/settings\/identity-providers\/?$/, {
+    timeout: 10_000,
+  });
 }
 
 async function settleIdentityProviderDialog(page: Page): Promise<void> {
-  const createVisible = await page
-    .getByTestId(E2eTestId.IdentityProviderCreateButton)
-    .isVisible()
-    .catch(() => false);
-  const updateVisible = await page
-    .getByTestId(E2eTestId.IdentityProviderUpdateButton)
+  const dialogVisible = await page
+    .getByRole("dialog")
     .isVisible()
     .catch(() => false);
 
-  if (createVisible || updateVisible) {
+  if (dialogVisible) {
     await closeOpenDialogs(page, { timeoutMs: 10_000 });
   }
 }
@@ -1277,12 +1266,12 @@ test.describe("Identity Provider SAML E2E Flow with Keycloak", () => {
     await page.getByLabel("First Name Attribute (Optional)").fill("firstName");
     await page.getByLabel("Last Name Attribute (Optional)").fill("lastName");
 
-    // Submit the form
+    // Submit the form and wait for redirect to the created provider's page
     await page.getByTestId(E2eTestId.IdentityProviderCreateButton).click();
-
-    // Wait for dialog to close and provider to be created
-    // Also wait for network to be idle to ensure the provider is fully created
-    await expect(page.getByRole("dialog")).not.toBeVisible({ timeout: 10000 });
+    await expect(page).toHaveURL(
+      /\/settings\/identity-providers\/(?!new)[^/?#]+/,
+      { timeout: 15000 },
+    );
     await page.waitForLoadState("domcontentloaded");
 
     // Verify the provider is now shown as "Enabled"
@@ -1339,12 +1328,15 @@ test.describe("Identity Provider SAML E2E Flow with Keycloak", () => {
     await page.getByLabel("Domain").clear();
     await page.getByLabel("Domain").fill(`updated.${SSO_DOMAIN}`);
 
-    // Save changes
+    // Save changes on the provider's details/edit page
     await page.getByTestId(E2eTestId.IdentityProviderUpdateButton).click();
-    await expect(page.getByRole("dialog")).not.toBeVisible({ timeout: 10000 });
-    await page.waitForLoadState("domcontentloaded");
+    await expect(page.getByText("Identity provider updated")).toBeVisible({
+      timeout: 10000,
+    });
 
-    // STEP 6: Delete the provider
+    // STEP 6: Delete the provider from the list
+    await goToPage(page, "/settings/identity-providers");
+    await page.waitForLoadState("domcontentloaded");
     await openIdentityProviderDialog(page, "Generic SAML");
     await deleteProviderViaDialog(page);
     await page.waitForLoadState("domcontentloaded");

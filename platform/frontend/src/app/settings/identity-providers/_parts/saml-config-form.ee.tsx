@@ -93,7 +93,9 @@ export function SamlConfigForm({
             control={form.control}
             name="issuer"
             render={({ field }) => (
-              <FormItem>
+              <FormItem
+                className={hideProviderId ? "md:col-span-2" : undefined}
+              >
                 <FormLabel>Issuer</FormLabel>
                 <FormDescription>
                   A URL that identifies your identity provider, usually its

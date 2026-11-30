@@ -4,28 +4,69 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { CreateIdentityProviderDialog } from "./create-identity-provider-dialog.ee";
+import { useEnterpriseFeature } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import { CreateIdentityProviderPage } from "./create-identity-provider-page.ee";
 
 vi.mock("@/lib/auth/auth.query");
+vi.mock("@/lib/config/config.query");
+vi.mock("@/lib/navigation");
+vi.mock("sonner");
+vi.mock("@/app/settings/layout", () => ({
+  useSetSettingsAction: () => vi.fn(),
+  useSetSettingsPageHeader: () => vi.fn(),
+}));
+
 const origin = "http://localhost:9000";
 const server = setupServer();
+const push = vi.fn();
+const replace = vi.fn();
+
 beforeAll(() => {
   archestraApiClient.setConfig({ baseUrl: origin });
-  server.listen();
+  server.listen({ onUnhandledRequest: "error" });
 });
+
 beforeEach(() => {
+  push.mockReset();
+  replace.mockReset();
+  vi.mocked(usePathname).mockReturnValue("/settings/identity-providers/new");
+  vi.mocked(useSearchParams).mockReturnValue(
+    new URLSearchParams("provider=generic-oidc") as unknown as ReturnType<
+      typeof useSearchParams
+    >,
+  );
+  vi.mocked(useRouter).mockReturnValue({
+    push,
+    replace,
+  } as unknown as ReturnType<typeof useRouter>);
+  vi.mocked(useEnterpriseFeature).mockReturnValue(true);
   vi.mocked(useHasPermissions).mockReturnValue({
     data: true,
     isPending: false,
   } as ReturnType<typeof useHasPermissions>);
+  server.use(
+    http.get(`${origin}/api/identity-providers`, () => HttpResponse.json([])),
+  );
 });
+
+afterEach(() => server.resetHandlers());
 afterAll(() => {
   server.close();
   archestraApiClient.setConfig({ baseUrl: "" });
 });
-it("sends one registration for a double click, shows discovery errors at the issuer, and allows retry", async () => {
+
+it("sends one registration for a double click, shows discovery errors at the issuer, and redirects to the new provider page on retry", async () => {
   let requests = 0;
   const failure = "Could not load the sign-in settings for this issuer.";
   server.use(
@@ -45,16 +86,14 @@ it("sends one registration for a double click, shows discovery errors at the iss
       return HttpResponse.json({ id: "idp-1" });
     }),
   );
+
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const close = vi.fn();
   render(
     <QueryClientProvider client={client}>
-      <CreateIdentityProviderDialog
-        open
-        onOpenChange={close}
-        defaultValues={{
+      <CreateIdentityProviderPage
+        defaultValuesOverride={{
           providerId: "example-idp",
           issuer: "https://idp.example.test",
           domain: "",
@@ -70,6 +109,17 @@ it("sends one registration for a double click, shows discovery errors at the iss
       />
     </QueryClientProvider>,
   );
+
+  for (const stepLabel of [
+    "OIDC settings",
+    "Attribute mapping",
+    "Role mapping",
+    "Team sync",
+    "Tool access",
+  ]) {
+    expect(screen.getByRole("button", { name: stepLabel })).toBeInTheDocument();
+  }
+
   const create = screen.getByRole("button", { name: "Create provider" });
   fireEvent.click(create);
   fireEvent.click(create);
@@ -77,9 +127,12 @@ it("sends one registration for a double click, shows discovery errors at the iss
   await waitFor(() => expect(issuer).toBeInvalid());
   expect(issuer).toHaveAccessibleDescription(expect.stringContaining(failure));
   expect(requests).toBe(1);
-  expect(close).not.toHaveBeenCalled();
+  expect(push).not.toHaveBeenCalled();
+
   fireEvent.click(create);
-  await waitFor(() => expect(close).toHaveBeenCalledWith(false));
+  await waitFor(() =>
+    expect(push).toHaveBeenCalledWith("/settings/identity-providers/idp-1"),
+  );
   expect(requests).toBe(2);
   client.clear();
 });

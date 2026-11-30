@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import type { IdentityProviderFormValues } from "@archestra/shared";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -6,22 +7,25 @@ import { useForm } from "react-hook-form";
 import { describe, expect, it, vi } from "vitest";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { getIdentityProviderDialogNavItems } from "./identity-provider-dialog-nav-items.ee";
+import { identityProviderFormResolver } from "./identity-provider-form-resolver.ee";
 import {
   type IdentityProviderDialogSection,
-  IdentityProviderDialogShell,
-} from "./identity-provider-dialog-shell.ee";
-import { identityProviderFormResolver } from "./identity-provider-form-resolver.ee";
+  IdentityProviderWizardShell,
+} from "./identity-provider-wizard-shell.ee";
 
-function TestDialog({
+function TestWizard({
   onSubmit,
   invalidRule = false,
   issuer = "https://example.com",
   ruleExpression = "",
+  fullFiveSteps = false,
 }: {
   onSubmit: () => void;
   invalidRule?: boolean;
   issuer?: string;
   ruleExpression?: string;
+  fullFiveSteps?: boolean;
 }) {
   const [activeSection, setActiveSection] =
     useState<IdentityProviderDialogSection>("general");
@@ -51,23 +55,26 @@ function TestDialog({
     },
   });
 
+  const navItems = fullFiveSteps
+    ? getIdentityProviderDialogNavItems("oidc")
+    : [
+        { id: "general" as const, label: "OIDC settings" },
+        { id: "role-mapping" as const, label: "Role mapping" },
+        { id: "team-sync" as const, label: "Team sync" },
+      ];
+
   return (
-    <IdentityProviderDialogShell
-      open
-      onOpenChange={vi.fn()}
-      title="Edit Identity Provider"
-      description="Update provider settings."
-      providerLabel="test-idp"
+    <IdentityProviderWizardShell
       form={form}
       activeSection={activeSection}
-      navItems={[
-        { id: "general", label: "OIDC settings" },
-        { id: "role-mapping", label: "Role mapping" },
-        { id: "team-sync", label: "Team sync" },
-      ]}
+      navItems={navItems}
       onActiveSectionChange={setActiveSection}
       onSubmit={onSubmit}
-      footer={<Button type="submit">Save</Button>}
+      primaryAction={
+        <Button type="submit" size="sm">
+          <span>Save</span>
+        </Button>
+      }
     >
       <div>
         <span>{activeSection}</span>
@@ -81,18 +88,18 @@ function TestDialog({
           />
         )}
       </div>
-    </IdentityProviderDialogShell>
+    </IdentityProviderWizardShell>
   );
 }
 
 const testResolver = identityProviderFormResolver();
 
-describe("IdentityProviderDialogShell", () => {
-  it("refuses a rule that does not parse, counts every refused field, and marks the sections that hold them", async () => {
+describe("IdentityProviderWizardShell", () => {
+  it("refuses a rule that does not parse, counts every refused field, and marks the steps that hold them", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     render(
-      <TestDialog
+      <TestWizard
         onSubmit={onSubmit}
         invalidRule
         issuer="not a url"
@@ -121,8 +128,6 @@ describe("IdentityProviderDialogShell", () => {
       screen.getByRole("textbox", { name: "Issuer" }),
       "https://idp.example.test",
     );
-    // The summary follows the fields: with the issuer fixed it counts and
-    // names what is still wrong, as the section list does.
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(
         "Fix the error in Role mapping: This template has a syntax error.",
@@ -133,7 +138,6 @@ describe("IdentityProviderDialogShell", () => {
     ).not.toHaveAccessibleDescription();
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    // The remaining refusal is in a section that was not on screen.
     const rule = await screen.findByRole("textbox", {
       name: "Rule expression",
     });
@@ -145,7 +149,6 @@ describe("IdentityProviderDialogShell", () => {
 
     await user.clear(rule);
     await user.type(rule, "true");
-    // Nothing is wrong any more, so the summary goes before the next save.
     await waitFor(() =>
       expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
     );
@@ -153,24 +156,50 @@ describe("IdentityProviderDialogShell", () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
   });
 
-  it("switches sidebar sections and submits from the active section", async () => {
+  it("steps across all 5 OIDC wizard steps via Next, Back, and direct step clicks", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
+    render(<TestWizard onSubmit={onSubmit} fullFiveSteps />);
 
-    render(<TestDialog onSubmit={onSubmit} />);
+    const expectedLabels = [
+      "OIDC settings",
+      "Attribute mapping",
+      "Role mapping",
+      "Team sync",
+      "Tool access",
+    ];
+    for (const label of expectedLabels) {
+      expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+    }
+    expect(
+      screen.queryByRole("button", { name: "Back" }),
+    ).not.toBeInTheDocument();
 
-    expect(screen.getByText("general")).toBeInTheDocument();
+    for (const nextLabel of expectedLabels.slice(1)) {
+      await user.click(screen.getByRole("button", { name: "Next" }));
+      expect(screen.getByRole("button", { name: nextLabel })).toHaveAttribute(
+        "aria-current",
+        "step",
+      );
+    }
+    expect(
+      screen.queryByRole("button", { name: "Next" }),
+    ).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Team sync" }));
-    expect(screen.getByText("team-sync")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("button", { name: "Team sync" })).toHaveAttribute(
+      "aria-current",
+      "step",
+    );
 
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(onSubmit).toHaveBeenCalledOnce();
   });
-  it("reveals an invalid rule in an unmounted section and lets the admin fix it", async () => {
+
+  it("reveals an invalid rule in an unmounted step and lets the admin fix it", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
-    render(<TestDialog onSubmit={onSubmit} invalidRule />);
+    render(<TestWizard onSubmit={onSubmit} invalidRule />);
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(onSubmit).not.toHaveBeenCalled();
     expect(

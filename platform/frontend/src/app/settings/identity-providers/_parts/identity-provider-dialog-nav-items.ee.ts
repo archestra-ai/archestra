@@ -1,6 +1,6 @@
 "use client";
 
-import type { IdentityProviderDialogSection } from "./identity-provider-dialog-shell.ee";
+import type { IdentityProviderDialogSection } from "./identity-provider-wizard-shell.ee";
 
 export function getIdentityProviderDialogNavItems(
   providerType: "oidc" | "saml",

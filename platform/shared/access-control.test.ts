@@ -168,6 +168,24 @@ describe("access-control", () => {
       });
     });
 
+    test("the identity provider pages take the identityProvider action they need", () => {
+      expect(
+        requiredPagePermissionsMap["/settings/identity-providers/new"],
+      ).toEqual({
+        identityProvider: ["create"],
+      });
+      expect(
+        requiredPagePermissionsMap["/settings/identity-providers/[id]"],
+      ).toEqual({
+        identityProvider: ["read"],
+      });
+      expect(
+        requiredPagePermissionsMap["/settings/identity-providers/[id]/edit"],
+      ).toEqual({
+        identityProvider: ["read"],
+      });
+    });
+
     test("connecting an external agent takes the same permission as creating a local one", () => {
       for (const routeId of [
         RouteId.InspectA2aRemoteAgent,

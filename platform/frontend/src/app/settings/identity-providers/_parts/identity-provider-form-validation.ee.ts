@@ -5,7 +5,7 @@ import {
   isHttpUrl,
 } from "@archestra/shared";
 import type { FieldErrors, FieldPath } from "react-hook-form";
-import type { IdentityProviderDialogSection } from "./identity-provider-dialog-shell.ee";
+import type { IdentityProviderDialogSection } from "./identity-provider-wizard-shell.ee";
 import { hasTemplateSyntaxError } from "./sso-template-engine.ee";
 
 /** One field the form refuses, with the sentence shown under it. */

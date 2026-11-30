@@ -96,8 +96,8 @@ vi.mock("@/components/chat/message-actions", () => ({
   MessageActions: () => null,
 }));
 
-vi.mock("@/components/divider", () => ({
-  default: () => null,
+vi.mock("@/components/ui/separator", () => ({
+  Separator: () => null,
 }));
 
 vi.mock("@/lib/organization.query");

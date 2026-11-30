@@ -43,7 +43,11 @@ import { useSubmitLock } from "@/lib/hooks/use-submit-lock";
 import { useWizardStepFocus } from "@/lib/hooks/use-wizard-step-focus";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useRouter } from "@/lib/navigation";
-import { useCreateOauthClient } from "@/lib/oauth-clients.query";
+import {
+  OAuthClientNameTakenError,
+  useCachedOauthClients,
+  useCreateOauthClient,
+} from "@/lib/oauth-clients.query";
 
 type StepId = "details" | "access";
 const steps = [
@@ -64,7 +68,8 @@ export function OAuthClientCreatePage() {
   const setPageHeader = useSetSettingsPageHeader();
   const setActionButton = useSetSettingsAction();
   const { data: providerApiKeys = [] } = useLlmProviderApiKeys();
-  const create = useCreateOauthClient();
+  const existingClients = useCachedOauthClients();
+  const create = useCreateOauthClient({ inlineNameConflict: true });
   const [step, setStep] = useState<StepId>("details");
   const [created, setCreated] = useState<{
     id: string;
@@ -78,6 +83,7 @@ export function OAuthClientCreatePage() {
   const form = useForm<OAuthClientFormValues, OAuthClientFormContext>({
     defaultValues: newOauthClientFormValues(),
     resolver: oauthClientFormResolver,
+    context: { existingClients },
   });
   const focusProblem = useFocusFirstOauthClientProblem(form, formRef);
   const values = useWatch({
@@ -145,8 +151,19 @@ export function OAuthClientCreatePage() {
       const labels = labelsRef.current?.saveUnsavedLabel() ?? values.labels;
       const client = await create
         .mutateAsync(await resolveOauthClientFormBody({ ...values, labels }))
-        // Errors were toasted; stay on the review to fix them.
-        .catch(() => null);
+        .catch((mutationError: unknown) => {
+          if (mutationError instanceof OAuthClientNameTakenError) {
+            setStep("details");
+            requestAnimationFrame(() =>
+              form.setError(
+                "name",
+                { type: "server", message: mutationError.message },
+                { shouldFocus: true },
+              ),
+            );
+          }
+          return null;
+        });
       if (!client) return;
       // The saved values are the baseline, so nothing asks before leaving.
       form.reset({ ...values, labels });

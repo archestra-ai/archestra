@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  FileX,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -8,7 +9,7 @@ import {
   PowerOff,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
@@ -38,6 +39,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHasPermissions } from "@/lib/auth/auth.query";
@@ -91,14 +99,21 @@ export function ServiceAccountDetailPage({
     data: account,
     isPending,
     isLoadingError,
+    error,
     refetch,
   } = useServiceAccount(serviceAccountId);
   const setDisabledMutation = useBulkSetServiceAccountsDisabled();
   const deleteMutation = useDeleteServiceAccount();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [disableOpen, setDisableOpen] = useState(false);
+  const [isLeavingAfterDelete, setIsLeavingAfterDelete] = useState(false);
+  const heldAccountRef = useRef<typeof account>(null);
+  if (account) heldAccountRef.current = account;
+  const displayedAccount = isLeavingAfterDelete
+    ? (account ?? heldAccountRef.current)
+    : account;
   // The record is known to be missing: there is nothing its tabs could show.
-  const missing = !isPending && !isLoadingError && !account;
+  const missing = !isPending && !isLoadingError && !displayedAccount;
   // The credential tabs' create dialogs, opened by the header's main button.
   const [createKeyOpen, setCreateKeyOpen] = useState(false);
   const [addCredentialOpen, setAddCredentialOpen] = useState(false);
@@ -135,13 +150,15 @@ export function ServiceAccountDetailPage({
 
   useEffect(() => {
     setPageHeader({
-      title: account ? (
-        <span className="block min-w-0 truncate">{account.name}</span>
+      title: displayedAccount ? (
+        <span className="block min-w-0 truncate">{displayedAccount.name}</span>
       ) : (
         "Service account"
       ),
-      documentTitle: account?.name ?? "Service account",
-      icon: account ? <AgentIcon icon={account.icon} size={24} /> : undefined,
+      documentTitle: displayedAccount?.name ?? "Service account",
+      icon: displayedAccount ? (
+        <AgentIcon icon={displayedAccount.icon} size={24} />
+      ) : undefined,
       backLink: (
         <PageBackLink href="/settings/service-accounts">
           Back to service accounts
@@ -160,21 +177,21 @@ export function ServiceAccountDetailPage({
           })),
     });
     return () => setPageHeader(null);
-  }, [setPageHeader, account, activeTab, pathname, missing]);
+  }, [setPageHeader, displayedAccount, activeTab, pathname, missing]);
 
   useEffect(() => {
-    if (!account) {
+    if (!displayedAccount) {
       setActionButton(null);
       return;
     }
-    const href = `/settings/service-accounts/${account.id}`;
+    const href = `/settings/service-accounts/${displayedAccount.id}`;
     // The header's main button is the tab's own main action; on the
     // credential tabs, editing the account moves into the menu.
     const primary =
       activeTab === "api-keys" ? (
         <PermissionButton
           permissions={{ serviceAccount: ["update"] }}
-          permissionScope={account.id}
+          permissionScope={displayedAccount.id}
           size="sm"
           onClick={() => setCreateKeyOpen(true)}
         >
@@ -185,7 +202,7 @@ export function ServiceAccountDetailPage({
         federationAvailable ? (
           <PermissionButton
             permissions={{ serviceAccount: ["update"] }}
-            permissionScope={account.id}
+            permissionScope={displayedAccount.id}
             size="sm"
             onClick={() => setAddCredentialOpen(true)}
           >
@@ -196,7 +213,7 @@ export function ServiceAccountDetailPage({
       ) : (
         <PermissionButton
           permissions={{ serviceAccount: ["update"] }}
-          permissionScope={account.id}
+          permissionScope={displayedAccount.id}
           size="sm"
           onClick={() => router.push(`${href}/edit`)}
         >
@@ -226,17 +243,17 @@ export function ServiceAccountDetailPage({
               {canUpdate && (
                 <DropdownMenuItem
                   onClick={() =>
-                    account.disabled
-                      ? setDisabled(account, false)
+                    displayedAccount.disabled
+                      ? setDisabled(displayedAccount, false)
                       : setDisableOpen(true)
                   }
                 >
-                  {account.disabled ? (
+                  {displayedAccount.disabled ? (
                     <Power className="size-4" />
                   ) : (
                     <PowerOff className="size-4" />
                   )}
-                  {account.disabled
+                  {displayedAccount.disabled
                     ? "Enable service account"
                     : "Disable service account"}
                 </DropdownMenuItem>
@@ -258,7 +275,7 @@ export function ServiceAccountDetailPage({
     return () => setActionButton(null);
   }, [
     setActionButton,
-    account,
+    displayedAccount,
     router,
     canUpdate,
     canDelete,
@@ -281,27 +298,36 @@ export function ServiceAccountDetailPage({
     return (
       <QueryLoadError
         title="Couldn't load this service account"
+        error={error}
         onRetry={() => refetch()}
       />
     );
   }
-  if (isPending) {
+  if (isPending && !displayedAccount) {
     return <Skeleton className="h-64 w-full" />;
   }
-  if (!account) {
+  if (!displayedAccount) {
     return (
-      <p className="text-sm text-muted-foreground">
-        This service account doesn't exist, or was deleted.
-      </p>
+      <Empty className="border">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <FileX />
+          </EmptyMedia>
+          <EmptyTitle>Service account not found</EmptyTitle>
+          <EmptyDescription>
+            This service account doesn&apos;t exist, or was deleted.
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
     );
   }
 
   return (
     <>
-      {activeTab === "overview" && <Overview account={account} />}
+      {activeTab === "overview" && <Overview account={displayedAccount} />}
       {activeTab === "api-keys" && (
         <ServiceAccountApiKeys
-          serviceAccount={account}
+          serviceAccount={displayedAccount}
           canUpdate={!!canUpdate}
           createOpen={createKeyOpen}
           onCreateOpenChange={setCreateKeyOpen}
@@ -312,7 +338,7 @@ export function ServiceAccountDetailPage({
           SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */}
       {activeTab === "federated-credentials" && (
         <FederatedCredentialsTab
-          owner={{ kind: "serviceAccount", id: account.id }}
+          owner={{ kind: "serviceAccount", id: displayedAccount.id }}
           canUpdate={!!canUpdate}
           createOpen={addCredentialOpen}
           onCreateOpenChange={setAddCredentialOpen}
@@ -325,23 +351,26 @@ export function ServiceAccountDetailPage({
         title="Delete service account"
         description={
           <span className="break-words">
-            {`Delete "${account.name}"? Its API keys stop working immediately.${disableInsteadHint(account)}`}
+            {`Delete "${displayedAccount.name}"? Its API keys stop working immediately.${disableInsteadHint(displayedAccount)}`}
           </span>
         }
         isPending={deleteMutation.isPending}
         onConfirm={() =>
-          deleteMutation.mutate(account.id, {
+          deleteMutation.mutate(displayedAccount.id, {
             onSuccess: (deleted) => {
-              if (deleted) router.push("/settings/service-accounts");
+              if (deleted) {
+                setIsLeavingAfterDelete(true);
+                router.push("/settings/service-accounts");
+              }
             },
           })
         }
       />
       <DisableServiceAccountsDialog
-        accounts={disableOpen ? [account] : null}
+        accounts={disableOpen ? [displayedAccount] : null}
         isPending={setDisabledMutation.isPending}
         onCancel={() => setDisableOpen(false)}
-        onConfirm={() => setDisabled(account, true)}
+        onConfirm={() => setDisabled(displayedAccount, true)}
       />
     </>
   );

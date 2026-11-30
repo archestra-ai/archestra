@@ -1,10 +1,23 @@
-import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
+import {
+  archestraApiSdk,
+  type archestraApiTypes,
+  RESOURCE_NAME_TAKEN_MESSAGE,
+} from "@archestra/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { runBulkAction, toBulkOutcome } from "@/lib/bulk-action";
+import { getApiErrorType } from "@/lib/utils/api";
 import { parseRoleAssignmentBlocked } from "./role-assignment-blocked";
 import { handleApiError, throwOnApiError, toApiError } from "./utils";
+
+/** Thrown when create/update is refused because another service account holds the name. */
+export class ServiceAccountNameTakenError extends Error {
+  constructor(message = RESOURCE_NAME_TAKEN_MESSAGE) {
+    super(message);
+    this.name = "ServiceAccountNameTakenError";
+  }
+}
 
 export type ServiceAccount =
   archestraApiTypes.GetServiceAccountsResponses["200"][number];
@@ -60,7 +73,10 @@ export function useServiceAccount(id: string | null) {
     queryFn: async () => {
       if (!id) return null;
       const { data, error } = await getServiceAccount({ path: { id } });
-      throwOnApiError(error, { allowNotFound: true });
+      // The request carries only the ID, so a validation refusal means a
+      // malformed ID that cannot exist.
+      if (getApiErrorType(error) === "api_validation_error") return null;
+      throwOnApiError(error, { allowNotFound: true, toastOnError: false });
 
       return data ?? null;
     },
@@ -75,11 +91,17 @@ export function useCreateServiceAccount() {
     mutationFn: async (
       body: archestraApiTypes.CreateServiceAccountData["body"],
     ) => {
-      const { data, error } = await createServiceAccount({ body });
+      const { data, error, response } = await createServiceAccount({ body });
       if (error) {
-        // A refused role is explained in the dialog, not a toast.
+        // A refused role or taken name is explained in the form, not a toast.
         const blocked = parseRoleAssignmentBlocked(error);
         if (blocked) throw blocked;
+        if (
+          response?.status === 409 ||
+          getApiErrorType(error) === "api_conflict_error"
+        ) {
+          throw new ServiceAccountNameTakenError();
+        }
         handleApiError(error);
         throw toApiError(error);
       }
@@ -107,14 +129,20 @@ export function useUpdateServiceAccount() {
       id: string;
       body: archestraApiTypes.UpdateServiceAccountData["body"];
     }) => {
-      const { data, error } = await updateServiceAccount({
+      const { data, error, response } = await updateServiceAccount({
         path: { id },
         body,
       });
       if (error) {
-        // A refused role is explained in the dialog, not a toast.
+        // A refused role or taken name is explained in the form, not a toast.
         const blocked = parseRoleAssignmentBlocked(error);
         if (blocked) throw blocked;
+        if (
+          response?.status === 409 ||
+          getApiErrorType(error) === "api_conflict_error"
+        ) {
+          throw new ServiceAccountNameTakenError();
+        }
         handleApiError(error);
         throw toApiError(error);
       }

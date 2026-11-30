@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 "use client";
 
+import {
+  getResourceNameFieldProblem,
+  RESOURCE_NAME_RULES,
+} from "@archestra/shared";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import {
   type FormEvent,
@@ -21,6 +25,7 @@ import {
 } from "@/components/settings-section";
 import { Button } from "@/components/ui/button";
 import { Form } from "@/components/ui/form";
+import { PermissionButton } from "@/components/ui/permission-button";
 import {
   UnsavedChangesDialog,
   usePageUnsavedChangesGuard,
@@ -31,7 +36,7 @@ import { useAllPermissions } from "@/lib/auth/auth.query";
 import { useSubmitLock } from "@/lib/hooks/use-submit-lock";
 import { useWizardStepFocus } from "@/lib/hooks/use-wizard-step-focus";
 import { useSearchParams } from "@/lib/navigation";
-import { useCreateRole, useRoles } from "@/lib/role.query";
+import { RoleNameTakenError, useCreateRole, useRoles } from "@/lib/role.query";
 import { allPermissionRows, countGranted } from "./permission-list-model.ee";
 import {
   type RoleFormValues,
@@ -64,11 +69,18 @@ export function RoleCreatePage() {
   useWizardStepFocus(step, formRef);
   const [from, setFrom] = useState(searchParams.get("from") ?? BLANK_START);
   const form = useForm<RoleFormValues>({
+    mode: "onTouched",
     defaultValues: { name: "", description: "", permission: {} },
   });
   const permission = form.watch("permission");
   const name = form.watch("name");
   const selected = countGranted(permission, allPermissionRows);
+  const nameProblem = getResourceNameFieldProblem(name, {
+    ...RESOURCE_NAME_RULES.role,
+    rows: roles,
+  });
+  const createGap =
+    nameProblem ?? (selected === 0 ? "Select at least one permission." : null);
 
   // A deep-linked `?from=` lands before the roles have loaded; copy its
   // permissions once they have, unless the author already picked something.
@@ -97,7 +109,10 @@ export function RoleCreatePage() {
   // and Create would send it to the server unchecked.
   const goToStep = useCallback(
     async (target: StepId) => {
-      if (target === "permissions" && !(await form.trigger("name"))) return;
+      if (target === "permissions" && !(await form.trigger("name"))) {
+        form.setFocus("name");
+        return;
+      }
       setStep(target);
     },
     [form],
@@ -137,6 +152,18 @@ export function RoleCreatePage() {
               created ? `/settings/roles/${created.id}` : "/settings/roles",
             );
           },
+          onError: (mutationError) => {
+            if (mutationError instanceof RoleNameTakenError) {
+              setStep("details");
+              requestAnimationFrame(() =>
+                form.setError(
+                  "name",
+                  { type: "server", message: mutationError.message },
+                  { shouldFocus: true },
+                ),
+              );
+            }
+          },
         },
       ),
     );
@@ -167,7 +194,7 @@ export function RoleCreatePage() {
       <form ref={formRef} onSubmit={submit} className="space-y-4">
         {step === "details" && (
           <SettingsSectionGroup>
-            <RoleIdentitySection form={form} />
+            <RoleIdentitySection form={form} existingRoles={roles} />
             <SettingsSection
               title="Start from"
               description="Copy another role's permissions as the starting point. You change them on the next step."
@@ -227,18 +254,22 @@ export function RoleCreatePage() {
                 <ArrowRight className="h-4 w-4" />
               </Button>
             ) : (
-              <Button
+              <PermissionButton
                 key="create"
+                permissions={{ ac: ["create"] }}
                 size="sm"
                 type="submit"
-                disabled={
-                  !name.trim() || selected === 0 || createMutation.isPending
+                disabled={createGap !== null || createMutation.isPending}
+                tooltip={
+                  !createMutation.isPending
+                    ? (nameProblem ?? undefined)
+                    : undefined
                 }
               >
                 <span>
                   {createMutation.isPending ? "Creating..." : "Create role"}
                 </span>
-              </Button>
+              </PermissionButton>
             )}
           </div>
         </WizardFooter>

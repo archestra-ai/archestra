@@ -511,7 +511,9 @@ function Field({
       <Label htmlFor={id}>{label}</Label>
       {children}
       {error ? (
-        <p className="text-sm text-destructive">{error}</p>
+        <p id={`${id}-error`} className="text-xs text-destructive">
+          {error}
+        </p>
       ) : hint ? (
         <Hint>{hint}</Hint>
       ) : null}

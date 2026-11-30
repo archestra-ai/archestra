@@ -57,7 +57,7 @@ export function OAuthClientBasicsFields({
           autoFocus
         />
         {nameError && (
-          <p id="oauth-client-name-error" className="text-sm text-destructive">
+          <p id="oauth-client-name-error" className="text-xs text-destructive">
             {nameError}
           </p>
         )}

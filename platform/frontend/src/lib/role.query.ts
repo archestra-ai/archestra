@@ -1,4 +1,8 @@
-import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
+import {
+  archestraApiSdk,
+  type archestraApiTypes,
+  RESOURCE_NAME_TAKEN_MESSAGE,
+} from "@archestra/shared";
 import {
   keepPreviousData,
   type QueryClient,
@@ -9,7 +13,21 @@ import {
 import { toast } from "sonner";
 import { toBulkOutcome } from "@/lib/bulk-action";
 import { useAllMatching } from "@/lib/hooks/use-all-matching";
-import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
+import {
+  getApiErrorMessage,
+  getApiErrorType,
+  handleApiError,
+  throwOnApiError,
+  toApiError,
+} from "@/lib/utils/api";
+
+/** Thrown when create/update is refused because another role holds the name. */
+export class RoleNameTakenError extends Error {
+  constructor(message = RESOURCE_NAME_TAKEN_MESSAGE) {
+    super(message);
+    this.name = "RoleNameTakenError";
+  }
+}
 
 const {
   getRoles,
@@ -141,6 +159,9 @@ export function useCreateRole() {
     mutationFn: async (data: archestraApiTypes.CreateRoleData["body"]) => {
       const response = await createRole({ body: data });
       if (response.error) {
+        if (isRoleNameTaken(response.error, response.response?.status)) {
+          throw new RoleNameTakenError();
+        }
         handleApiError(response.error);
         throw toApiError(response.error);
       }
@@ -172,6 +193,9 @@ export function useUpdateRole() {
         body: data,
       });
       if (response.error) {
+        if (isRoleNameTaken(response.error, response.response?.status)) {
+          throw new RoleNameTakenError();
+        }
         handleApiError(response.error);
         throw toApiError(response.error);
       }
@@ -292,6 +316,14 @@ function findCachedRole(
     fallback ??= match;
   }
   return fallback;
+}
+
+function isRoleNameTaken(error: unknown, status?: number): boolean {
+  return (
+    status === 409 ||
+    getApiErrorType(error) === "api_conflict_error" ||
+    getApiErrorMessage(error) === "That role name is already taken"
+  );
 }
 
 function dedupeByRole(roles: Role[]): Role[] {

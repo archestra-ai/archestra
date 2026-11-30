@@ -6,7 +6,7 @@ import {
   type archestraApiTypes,
   DocsPage,
   getDocsUrl,
-  getResourceNameProblem,
+  getResourceNameFieldProblem,
   MEMBER_ROLE_NAME,
   RESOURCE_NAME_RULES,
 } from "@archestra/shared";
@@ -410,9 +410,11 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
     // has is left alone, as the API leaves it, so a team saved before the
     // name rule (with a blank name) keeps its details and members editable.
     if (canEditDetails) {
-      const problem = getResourceNameProblem(name, {
+      const problem = getResourceNameFieldProblem(name, {
         ...RESOURCE_NAME_RULES.team,
         storedName: team?.name,
+        rows: organizationTeams,
+        editingId: team?.id,
       });
       if (problem) {
         showNameError(problem);
@@ -595,14 +597,14 @@ function TeamSection(props: {
             }
           />
           {props.nameError && (
-            <p id="team-name-error" className="text-sm text-destructive">
+            <p id="team-name-error" className="text-xs text-destructive">
               {props.nameError}
             </p>
           )}
           {/* Saved before names were required: the other fields save as
               they are, and the field asks for a name. */}
           {!props.nameError && isUnnamed && (
-            <p id="team-name-hint" className="text-sm text-muted-foreground">
+            <p id="team-name-hint" className="text-xs text-muted-foreground">
               This team has no name. Enter one to tell it apart in lists.
             </p>
           )}

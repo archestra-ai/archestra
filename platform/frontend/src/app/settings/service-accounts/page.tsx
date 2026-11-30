@@ -117,6 +117,7 @@ export default function ServiceAccountsSettingsPage() {
     isPending,
     isFetching,
     isLoadingError: isServiceAccountsLoadError,
+    error: serviceAccountsError,
     refetch: refetchServiceAccounts,
   } = useServiceAccounts({ labels: labelsFilter });
   const deleteMutation = useDeleteServiceAccount();
@@ -475,6 +476,7 @@ export default function ServiceAccountsSettingsPage() {
             {isServiceAccountsLoadError ? (
               <QueryLoadError
                 title="Couldn't load your service accounts"
+                error={serviceAccountsError}
                 onRetry={() => refetchServiceAccounts()}
               />
             ) : (

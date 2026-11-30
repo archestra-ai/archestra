@@ -1,7 +1,10 @@
 "use client";
 
-import { RESOURCE_NAME_RULES } from "@archestra/shared";
-import type { Ref } from "react";
+import {
+  getResourceNameFieldProblem,
+  RESOURCE_NAME_RULES,
+} from "@archestra/shared";
+import type { ComponentProps, Ref } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import { AdvancedSection } from "@/components/advanced-section";
 import {
@@ -22,6 +25,7 @@ import {
   FormItem,
   FormLabel,
   FormMessage,
+  useFormField,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -58,12 +62,18 @@ export function ServiceAccountFormSections({
   labelsRef,
   error,
   onRoleChange,
+  storedName,
+  existingAccounts,
+  editingId,
 }: {
   form: UseFormReturn<ServiceAccountFormValues>;
   labelsRef: Ref<ProfileLabelsRef>;
   /** The save mutation's error, for the refused-role notice. */
   error: unknown;
   onRoleChange?: () => void;
+  storedName?: string;
+  existingAccounts?: readonly { id: string; name: string }[];
+  editingId?: string;
 }) {
   const role = form.watch("role");
   const labels = form.watch("labels");
@@ -77,29 +87,51 @@ export function ServiceAccountFormSections({
           control={form.control}
           name="name"
           rules={{
-            validate: (value) => value.trim().length > 0 || "Name is required",
+            validate: (value) =>
+              getResourceNameFieldProblem(value, {
+                ...RESOURCE_NAME_RULES.serviceAccount,
+                storedName,
+                rows: existingAccounts,
+                editingId,
+              }) ?? true,
           }}
-          render={({ field }) => (
-            <FormItem>
-              <IdentityFields
-                icon={form.watch("icon")}
-                onIconChange={(icon) =>
-                  form.setValue("icon", icon, { shouldDirty: true })
-                }
-                showLogos
-                label={<FormLabel>Display name</FormLabel>}
-              >
-                <FormControl>
-                  <Input
+          render={({ field, fieldState }) => {
+            const liveProblem =
+              field.value.trim().length > 0
+                ? getResourceNameFieldProblem(field.value, {
+                    ...RESOURCE_NAME_RULES.serviceAccount,
+                    storedName,
+                    rows: existingAccounts,
+                    editingId,
+                  })
+                : null;
+            const hasError = Boolean(fieldState.error || liveProblem);
+            return (
+              <FormItem>
+                <IdentityFields
+                  icon={form.watch("icon")}
+                  onIconChange={(icon) =>
+                    form.setValue("icon", icon, { shouldDirty: true })
+                  }
+                  showLogos
+                  label={<FormLabel>Display name</FormLabel>}
+                >
+                  <ServiceAccountNameInput
                     placeholder="Automation service account"
                     maxLength={RESOURCE_NAME_RULES.serviceAccount.maxLength}
+                    autoComplete="off"
+                    hasError={hasError}
                     {...field}
+                    onChange={(event) => {
+                      if (fieldState.error) form.clearErrors("name");
+                      field.onChange(event);
+                    }}
                   />
-                </FormControl>
-                <FormMessage />
-              </IdentityFields>
-            </FormItem>
-          )}
+                  <FormMessage>{liveProblem}</FormMessage>
+                </IdentityFields>
+              </FormItem>
+            );
+          }}
         />
         <FormField
           control={form.control}
@@ -163,5 +195,22 @@ export function ServiceAccountFormSections({
         </AdvancedSection>
       </SettingsSection>
     </SettingsSectionGroup>
+  );
+}
+
+function ServiceAccountNameInput({
+  hasError,
+  ...props
+}: ComponentProps<typeof Input> & { hasError: boolean }) {
+  const { formItemId, formDescriptionId, formMessageId } = useFormField();
+  return (
+    <Input
+      id={formItemId}
+      aria-invalid={hasError}
+      aria-describedby={
+        hasError ? `${formDescriptionId} ${formMessageId}` : formDescriptionId
+      }
+      {...props}
+    />
   );
 }

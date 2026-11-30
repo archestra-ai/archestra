@@ -30,6 +30,7 @@ vi.mock("@/app/settings/layout", () => ({
   useSetSettingsPageHeader: () => () => undefined,
 }));
 
+import { toast } from "sonner";
 import {
   useAllPermissions,
   useHasPermissions,
@@ -216,4 +217,55 @@ test("sends someone who may not update the account to its page", async () => {
     ).toHaveBeenCalledWith(`/settings/service-accounts/${account.id}`),
   );
   expect(screen.queryByLabelText("Display name")).not.toBeInTheDocument();
+});
+
+test("places a duplicate service account name under Display name without toasting", async () => {
+  server.use(
+    http.get(`${origin}/api/service-accounts`, () =>
+      HttpResponse.json([
+        account,
+        { ...account, id: "account-2", name: "Deploy runner" },
+      ]),
+    ),
+    http.patch(`${origin}/api/service-accounts/:id`, () =>
+      HttpResponse.json(
+        {
+          error: {
+            message: 'A service account named "Race runner" already exists',
+            type: "api_conflict_error",
+          },
+        },
+        { status: 409 },
+      ),
+    ),
+  );
+  const user = userEvent.setup();
+  renderWithClient(<ServiceAccountEditPage serviceAccountId={account.id} />);
+
+  const name = await screen.findByLabelText("Display name");
+  await user.clear(name);
+  await user.type(name, "deploy runner");
+  await waitFor(() => expect(name).toBeInvalid());
+  expect(
+    screen.getByText("Name is already in use. Try another one.", {
+      selector: '[data-slot="form-message"]',
+    }),
+  ).toBeVisible();
+  const disabledSave = screen.getByRole("button", { name: "Save changes" });
+  expect(disabledSave).toHaveAttribute("aria-disabled", "true");
+  expect(disabledSave).toHaveAccessibleDescription(
+    "Name is already in use. Try another one.",
+  );
+
+  await user.clear(name);
+  await user.type(name, "Race runner");
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+  await waitFor(() => expect(name).toBeInvalid());
+  expect(
+    screen.getByText("Name is already in use. Try another one.", {
+      selector: '[data-slot="form-message"]',
+    }),
+  ).toBeVisible();
+  expect(toast.error).not.toHaveBeenCalled();
 });

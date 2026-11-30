@@ -1,6 +1,7 @@
 "use client";
 
 import { RESOURCE_NAME_RULES } from "@archestra/shared";
+import { FileX } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import {
@@ -32,7 +33,15 @@ import {
   SettingsSection,
   SettingsSectionGroup,
 } from "@/components/settings-section";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Form } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -48,6 +57,8 @@ import { useSubmitLock } from "@/lib/hooks/use-submit-lock";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useSearchParams } from "@/lib/navigation";
 import {
+  OAuthClientNameTakenError,
+  useCachedOauthClients,
   useOauthClient,
   useUpdateOauthClient,
 } from "@/lib/oauth-clients.query";
@@ -70,8 +81,14 @@ export function OAuthClientEditPage({
     data: client,
     isPending,
     isLoadingError,
+    error,
     refetch,
   } = useOauthClient(oauthClientId);
+  const heldClientRef = useRef<typeof client>(null);
+  if (client) heldClientRef.current = client;
+  const heldClient = client ?? heldClientRef.current;
+  const isGone = !isPending && !client && !!heldClientRef.current;
+  const existingClients = useCachedOauthClients();
   const { data: canUpdate, isPending: isCheckingUpdate } = useHasPermissions(
     { oauthClient: ["update"] },
     oauthClientId,
@@ -80,22 +97,24 @@ export function OAuthClientEditPage({
     llmLimit: ["update", "delete"],
   });
   const { data: providerApiKeys = [] } = useLlmProviderApiKeys();
-  const update = useUpdateOauthClient();
+  const update = useUpdateOauthClient({ inlineNameConflict: true });
   const labelsRef = useRef<ProfileLabelsRef>(null);
   const detailHref = `/settings/oauth-clients/${oauthClientId}`;
   const fromList = searchParams.get("from") === "list";
   const returnHref = fromList ? "/settings/oauth-clients" : detailHref;
   const formRef = useRef<HTMLFormElement>(null);
   const form = useForm<OAuthClientFormValues, OAuthClientFormContext>({
-    values: client ? oauthClientFormValuesFrom(client) : undefined,
+    values: heldClient ? oauthClientFormValuesFrom(heldClient) : undefined,
     // A background refetch must not wipe edits in progress.
     resetOptions: { keepDirtyValues: true },
     // Save is not greyed out for a missing field: the form's rule refuses
     // the save and each field says what it still needs.
     resolver: oauthClientFormResolver,
     context: {
-      storedRedirectUris: client?.redirectUris,
-      storedName: client?.name,
+      storedRedirectUris: heldClient?.redirectUris,
+      storedName: heldClient?.name,
+      existingClients,
+      editingId: heldClient?.id,
     },
   });
   useFocusFirstOauthClientProblem(form, formRef);
@@ -107,7 +126,7 @@ export function OAuthClientEditPage({
   const isDirty = form.formState.isDirty;
   const selectedTargets = useAgentOptionsByIds({
     ids: (values.allowedGatewayIds ?? []).slice(0, 20),
-    enabled: !!client,
+    enabled: !!heldClient,
   });
   const scopeChange = useOauthClientScopeChange(form);
   const runSave = useSubmitLock(scopeChange.isPending || update.isPending);
@@ -115,13 +134,13 @@ export function OAuthClientEditPage({
   useEffect(() => {
     setPageHeader({
       // A client saved without a name is titled by what it is.
-      title: client?.name.trim() ? (
-        <span className="block min-w-0 truncate">Edit {client.name}</span>
+      title: heldClient?.name.trim() ? (
+        <span className="block min-w-0 truncate">Edit {heldClient.name}</span>
       ) : (
         "Edit OAuth client"
       ),
-      documentTitle: client?.name.trim()
-        ? `Edit ${client.name}`
+      documentTitle: heldClient?.name.trim()
+        ? `Edit ${heldClient.name}`
         : "Edit OAuth client",
       backLink: (
         <PageBackLink href={returnHref}>
@@ -130,7 +149,7 @@ export function OAuthClientEditPage({
       ),
     });
     return () => setPageHeader(null);
-  }, [setPageHeader, client, returnHref, fromList]);
+  }, [setPageHeader, heldClient, returnHref, fromList]);
 
   // The list page's Create button would otherwise stay in the header.
   useEffect(() => {
@@ -142,15 +161,24 @@ export function OAuthClientEditPage({
   const guard = usePageUnsavedChangesGuard(isDirty);
 
   const submit = form.handleSubmit(async () => {
-    if (!client) return;
+    if (!heldClient || isGone) return;
     const labels = labelsRef.current?.saveUnsavedLabel() ?? values.labels;
     const body = await oauthClientUpdateBody({
       values: { ...values, labels },
       dirtyFields: form.formState.dirtyFields,
     });
     const saved = await update
-      .mutateAsync({ id: client.id, body })
-      .catch(() => null);
+      .mutateAsync({ id: heldClient.id, body })
+      .catch((mutationError: unknown) => {
+        if (mutationError instanceof OAuthClientNameTakenError) {
+          form.setError(
+            "name",
+            { type: "server", message: mutationError.message },
+            { shouldFocus: true },
+          );
+        }
+        return null;
+      });
     if (!saved) return;
     // The saved values are the new baseline, so leaving no longer asks.
     form.reset({ ...values, labels });
@@ -161,27 +189,40 @@ export function OAuthClientEditPage({
     return (
       <QueryLoadError
         title="Couldn't load this OAuth client"
+        error={error}
         onRetry={() => refetch()}
       />
     );
   }
-  if (isPending || isCheckingUpdate || (client && !values.scopes)) {
+  if (
+    (isPending && !heldClient) ||
+    isCheckingUpdate ||
+    (heldClient && !values.scopes)
+  ) {
     return <Skeleton className="h-64 w-full" />;
   }
-  if (!client) {
+  if (!heldClient) {
     return (
-      <p className="text-sm text-muted-foreground">
-        This OAuth client doesn't exist, or was deleted.
-      </p>
+      <Empty className="border">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <FileX />
+          </EmptyMedia>
+          <EmptyTitle>OAuth client not found</EmptyTitle>
+          <EmptyDescription>
+            This OAuth client doesn&apos;t exist, or was deleted.
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
     );
   }
   if (!canUpdate) {
     return <ClientRedirect to={detailHref} />;
   }
 
-  const userMode = client.grantType === "authorization_code";
+  const userMode = heldClient.grantType === "authorization_code";
   const llm = values.scopes.includes("llm:proxy");
-  const isUnnamed = !client.name.trim() && !(values.name ?? "").trim();
+  const isUnnamed = !heldClient.name.trim() && !(values.name ?? "").trim();
   return (
     <Form {...form}>
       <form
@@ -192,6 +233,15 @@ export function OAuthClientEditPage({
         }}
         className="space-y-4"
       >
+        {isGone && (
+          <Alert variant="destructive">
+            <AlertDescription>
+              This OAuth client is no longer available — it was deleted while
+              you were editing it. Your unsaved changes cannot be saved; copy
+              anything you need before leaving.
+            </AlertDescription>
+          </Alert>
+        )}
         <SettingsSectionGroup>
           <SettingsSection
             title="General"
@@ -219,12 +269,16 @@ export function OAuthClientEditPage({
                         ? "edit-oauth-name-hint"
                         : undefined
                   }
-                  {...form.register("name")}
+                  {...form.register("name", {
+                    onChange: () => {
+                      if (form.formState.errors.name) form.clearErrors("name");
+                    },
+                  })}
                 />
                 {nameError && (
                   <p
                     id="edit-oauth-name-error"
-                    className="text-sm text-destructive"
+                    className="text-xs text-destructive"
                   >
                     {nameError}
                   </p>
@@ -234,7 +288,7 @@ export function OAuthClientEditPage({
                 {!nameError && isUnnamed && (
                   <p
                     id="edit-oauth-name-hint"
-                    className="text-sm text-muted-foreground"
+                    className="text-xs text-muted-foreground"
                   >
                     This client has no name. Enter one to tell it apart in
                     lists.
@@ -271,7 +325,7 @@ export function OAuthClientEditPage({
                 gateways={selectedTargets.data ?? []}
                 remoteGateways
                 providerApiKeys={providerApiKeys}
-                storedRedirectUris={client?.redirectUris}
+                storedRedirectUris={heldClient?.redirectUris}
               />
             </div>
           </SettingsSection>
@@ -297,9 +351,9 @@ export function OAuthClientEditPage({
                   onSpendCapChange={(value) =>
                     form.setValue("spendCap", value, { shouldDirty: true })
                   }
-                  capLocked={!!client.spendCap && !canManageLimits}
-                  currentUsage={client.spendCap?.currentUsage ?? null}
-                  estimatedUsage={client.spendCap?.estimatedUsage ?? false}
+                  capLocked={!!heldClient.spendCap && !canManageLimits}
+                  currentUsage={heldClient.spendCap?.currentUsage ?? null}
+                  estimatedUsage={heldClient.spendCap?.estimatedUsage ?? false}
                 />
               </div>
             </SettingsSection>
@@ -325,7 +379,9 @@ export function OAuthClientEditPage({
             <Button
               size="sm"
               type="submit"
-              disabled={!isDirty || update.isPending || scopeChange.isPending}
+              disabled={
+                !isDirty || isGone || update.isPending || scopeChange.isPending
+              }
             >
               <span>{update.isPending ? "Saving..." : "Save changes"}</span>
             </Button>

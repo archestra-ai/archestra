@@ -132,6 +132,7 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
     data: rolesResponse,
     isFetching: isLoading,
     isLoadingError,
+    error: rolesError,
     refetch,
   } = useRolesPaginated({
     limit: pageSize,
@@ -325,6 +326,7 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
         {isLoadingError ? (
           <QueryLoadError
             title="Couldn't load your roles"
+            error={rolesError}
             onRetry={() => refetch()}
           />
         ) : (

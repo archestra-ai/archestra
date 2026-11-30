@@ -6,18 +6,27 @@ import {
   GCS_AUTH_METHOD_LABELS,
   type GcsAuthMethod,
   getBlobProviderLocationProblem,
+  getResourceNameFieldProblem,
+  RESOURCE_NAME_RULES,
+  RESOURCE_NAME_TAKEN_MESSAGE,
   S3_AUTH_METHOD_LABELS,
   type S3AuthMethod,
 } from "@archestra/shared";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState } from "react";
 import { hasUnsavedChanges } from "@/components/unsaved-changes-guard-utils";
 import {
   type BlobProvider,
+  blobProviderKeys,
   type CreateBlobProviderBody,
   useCreateBlobProvider,
   useUpdateBlobProvider,
 } from "@/lib/blob-provider.query";
-import { getApiErrorInternalCode, getApiErrorMessage } from "@/lib/utils/api";
+import {
+  getApiErrorInternalCode,
+  getApiErrorMessage,
+  getApiErrorType,
+} from "@/lib/utils/api";
 
 /**
  * State and behaviour of the blob provider create/edit form, shared by every
@@ -37,6 +46,10 @@ export function useBlobProviderForm({
   onSaved: (saved: BlobProvider) => void;
 }) {
   const id = useId();
+  const queryClient = useQueryClient();
+  const cachedProviders = queryClient.getQueryData<BlobProvider[]>(
+    blobProviderKeys.list(),
+  );
   const create = useCreateBlobProvider();
   const update = useUpdateBlobProvider();
   const [values, setValues] = useState<BlobProviderFormValues>(() =>
@@ -45,6 +58,7 @@ export function useBlobProviderForm({
   // What the form held when it opened, to tell whether closing loses edits.
   const [opened, setOpened] = useState(values);
   const [submitted, setSubmitted] = useState(false);
+  const [serverNameError, setServerNameError] = useState<string | null>(null);
   const [failure, setFailure] = useState<{
     message: string;
     connection: boolean;
@@ -57,12 +71,14 @@ export function useBlobProviderForm({
     setValues(fresh);
     setOpened(fresh);
     setSubmitted(false);
+    setServerNameError(null);
     setFailure(null);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- provider is read when the dialog opens.
   }, [open]);
 
   const set = (patch: Partial<BlobProviderFormValues>) => {
     setFailure(null);
+    if ("name" in patch) setServerNameError(null);
     setValues((current) => ({ ...current, ...patch }));
   };
   const setType = (type: BlobProviderType) =>
@@ -72,15 +88,23 @@ export function useBlobProviderForm({
     !!provider?.hasCredentials &&
     provider.config.type === values.type &&
     provider.config.authMethod === values.authMethod;
-  const errors = validate(values, keepsStored, provider);
-  const errorFor = (name: keyof BlobProviderFormValues) =>
-    submitted ? errors[name] : undefined;
+  const errors = validate(values, keepsStored, provider, cachedProviders);
+  const liveNameDuplicate =
+    values.name.trim().length > 0 && errors.name === RESOURCE_NAME_TAKEN_MESSAGE
+      ? errors.name
+      : undefined;
+  const errorFor = (name: keyof BlobProviderFormValues) => {
+    if (name === "name" && serverNameError) return serverNameError;
+    if (name === "name" && liveNameDuplicate) return liveNameDuplicate;
+    return submitted ? errors[name] : undefined;
+  };
   const saving = create.isPending || update.isPending;
 
   const submit = async (skipConnectionTest = false) => {
     setSubmitted(true);
     if (Object.keys(errors).length > 0) return;
     setFailure(null);
+    setServerNameError(null);
     const config = toConfig(values);
     const credentials = toCredentials(values);
     try {
@@ -102,27 +126,36 @@ export function useBlobProviderForm({
           });
       onSaved(saved);
     } catch (error) {
+      const rawCause =
+        error instanceof Error && error.cause ? error.cause : error;
+      if (getApiErrorType(rawCause) === "api_conflict_error") {
+        setServerNameError(RESOURCE_NAME_TAKEN_MESSAGE);
+        return;
+      }
       setFailure({
         message: getApiErrorMessage(error),
         // The mutation throws an Error whose cause is the API error body.
         connection:
-          getApiErrorInternalCode(
-            error instanceof Error && error.cause ? error.cause : error,
-          ) === "blob_provider_connection_failed",
+          getApiErrorInternalCode(rawCause) ===
+          "blob_provider_connection_failed",
       });
     }
   };
 
   /** Props for a text input bound to a field. */
-  const input = (name: BlobProviderTextField) => ({
-    id: `${id}-${name}`,
-    value: values[name],
-    onChange: (
-      event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
-    ) => set({ [name]: event.target.value }),
-    autoComplete: "off",
-    "aria-invalid": !!errorFor(name),
-  });
+  const input = (name: BlobProviderTextField) => {
+    const fieldError = errorFor(name);
+    return {
+      id: `${id}-${name}`,
+      value: values[name],
+      onChange: (
+        event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
+      ) => set({ [name]: event.target.value }),
+      autoComplete: "off",
+      "aria-invalid": !!fieldError,
+      "aria-describedby": fieldError ? `${id}-${name}-error` : undefined,
+    };
+  };
 
   return {
     /** Prefix for element ids, unique per dialog instance. */
@@ -360,6 +393,7 @@ function validate(
   values: FormValues,
   keepsStored: boolean,
   provider: BlobProvider | null,
+  existingProviders?: readonly BlobProvider[],
 ): Partial<Record<keyof FormValues, string>> {
   const errors: Partial<Record<keyof FormValues, string>> = {};
   const required = (name: TextField, label: string) => {
@@ -376,7 +410,13 @@ function validate(
     const problem = getBlobProviderLocationProblem(rule, value);
     if (problem) errors[name] = problem;
   };
-  required("name", "Name");
+  const nameProblem = getResourceNameFieldProblem(values.name, {
+    ...RESOURCE_NAME_RULES.blobProvider,
+    storedName: provider?.name,
+    rows: existingProviders,
+    editingId: provider?.id,
+  });
+  if (nameProblem) errors.name = nameProblem;
   wellFormed("keyPrefix", "keyPrefix");
   if (values.endpoint && !/^https?:\/\/.+/.test(values.endpoint)) {
     errors.endpoint = "Must be an http(s) URL";

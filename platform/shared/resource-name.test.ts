@@ -3,8 +3,11 @@ import {
   checkNameOnSave,
   deriveResourceIdentifier,
   findResourceNameConflict,
+  getResourceNameFieldProblem,
   getResourceNameProblem,
   isSameResourceName,
+  RESOURCE_NAME_RULES,
+  RESOURCE_NAME_TAKEN_MESSAGE,
   resolveResourceNameUpdate,
   resourceNameKey,
   resourceNameSchema,
@@ -291,5 +294,41 @@ describe("deriveResourceIdentifier", () => {
     });
     expect(key).toBe("credential-aaaaaaa-2");
     expect(key.length).toBeLessThanOrEqual(20);
+  });
+});
+
+describe("getResourceNameFieldProblem", () => {
+  const rows = [
+    { id: "r1", name: "M Role 02" },
+    { id: "r2", name: "M Role 03" },
+  ];
+
+  it("reports a duplicate name across case and whitespace, while allowing the row's own stored name", () => {
+    expect(
+      getResourceNameFieldProblem("  m  role 03 ", {
+        ...RESOURCE_NAME_RULES.role,
+        rows,
+        editingId: "r1",
+        storedName: "M Role 02",
+      }),
+    ).toBe(RESOURCE_NAME_TAKEN_MESSAGE);
+
+    expect(
+      getResourceNameFieldProblem("m role 02", {
+        ...RESOURCE_NAME_RULES.role,
+        rows,
+        editingId: "r1",
+        storedName: "M Role 02",
+      }),
+    ).toBeNull();
+
+    expect(
+      getResourceNameFieldProblem("M Role 04", {
+        ...RESOURCE_NAME_RULES.role,
+        rows,
+        editingId: "r1",
+        storedName: "M Role 02",
+      }),
+    ).toBeNull();
   });
 });

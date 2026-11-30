@@ -2,7 +2,7 @@
 
 import {
   DEFAULT_CREDENTIAL_GRANTS,
-  getResourceNameProblem,
+  getResourceNameFieldProblem,
   RESOURCE_NAME_RULES,
 } from "@archestra/shared";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -39,6 +39,7 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { usePermissionRecipients } from "@/lib/resource-permissions.query";
 import {
   type RuntimeCredentialDefinition,
+  RuntimeCredentialNameTakenError,
   useCreateRuntimeCredential,
   useRuntimeCredentials,
   useUpdateRuntimeCredential,
@@ -74,12 +75,18 @@ export function RuntimeCredentialDefinitionDialog({
   backLabel?: string;
   size?: "small" | "medium";
 }) {
-  const create = useCreateRuntimeCredential();
+  const create = useCreateRuntimeCredential({ inlineNameConflict: true });
   const {
     data: credentials = [],
     isError: credentialsFailed,
     refetch: refetchCredentials,
   } = useRuntimeCredentials();
+  const namedCredentials = credentials
+    .filter((entry) => typeof entry.name === "string")
+    .map((entry) => ({
+      id: entry.id ?? entry.key ?? entry.name,
+      name: entry.name,
+    }));
   const githubApps = credentials.filter(
     (entry) =>
       entry.kind === "github_app" &&
@@ -88,7 +95,7 @@ export function RuntimeCredentialDefinitionDialog({
       entry.githubClientId &&
       entry.organizationConfigured,
   );
-  const update = useUpdateRuntimeCredential();
+  const update = useUpdateRuntimeCredential({ inlineNameConflict: true });
   // Editing is a grant on this one credential, not a role action.
   const { data: canUpdate } = useHasPermissions(
     { credential: ["update"] },
@@ -132,7 +139,15 @@ export function RuntimeCredentialDefinitionDialog({
       ? chosenGrants.filter((grant) => grant.subject.type !== "organization")
       : chosenGrants;
   const form = useForm<DefinitionFormValues>({
-    resolver: zodResolver(definitionFormSchema(definition?.name)),
+    resolver: zodResolver(
+      definitionFormSchema({
+        storedName: definition?.name,
+        existingCredentials: namedCredentials,
+        editingId: definition
+          ? (definition.id ?? definition.key ?? definition.name)
+          : undefined,
+      }),
+    ),
     defaultValues: {
       name: definition?.name ?? initialValues?.name ?? "",
       kind: definition?.kind ?? initialKind ?? "secret",
@@ -177,7 +192,18 @@ export function RuntimeCredentialDefinitionDialog({
             icon: values.icon,
           },
         },
-        { onSuccess: onClose },
+        {
+          onSuccess: onClose,
+          onError: (mutationError) => {
+            if (mutationError instanceof RuntimeCredentialNameTakenError) {
+              form.setError(
+                "name",
+                { type: "server", message: mutationError.message },
+                { shouldFocus: true },
+              );
+            }
+          },
+        },
       );
       return;
     }
@@ -211,6 +237,15 @@ export function RuntimeCredentialDefinitionDialog({
         onSuccess: (created) => {
           if (created?.id && onCreated) onCreated(created.id);
           else onClose();
+        },
+        onError: (mutationError) => {
+          if (mutationError instanceof RuntimeCredentialNameTakenError) {
+            form.setError(
+              "name",
+              { type: "server", message: mutationError.message },
+              { shouldFocus: true },
+            );
+          }
         },
       },
     );
@@ -599,17 +634,25 @@ const DESCRIPTION_MAX_LENGTH = 1_000;
  * the credential being edited: the API saves a stored name back as it is, so
  * one from before the rule does not block an edit of another field.
  */
-const definitionFormSchema = (storedName?: string) =>
-  definitionFormFields(storedName).superRefine(refineDefinitionForm);
+const definitionFormSchema = (params: {
+  storedName?: string;
+  existingCredentials?: readonly { id: string; name: string }[];
+  editingId?: string;
+}) => definitionFormFields(params).superRefine(refineDefinitionForm);
 
-const definitionFormFields = (storedName?: string) =>
+const definitionFormFields = (params: {
+  storedName?: string;
+  existingCredentials?: readonly { id: string; name: string }[];
+  editingId?: string;
+}) =>
   z.object({
     name: z.string().superRefine((value, ctx) => {
-      if (storedName !== undefined && value.trim() === storedName) return;
-      const problem = getResourceNameProblem(
-        value,
-        RESOURCE_NAME_RULES.credential,
-      );
+      const problem = getResourceNameFieldProblem(value, {
+        ...RESOURCE_NAME_RULES.credential,
+        storedName: params.storedName,
+        rows: params.existingCredentials,
+        editingId: params.editingId,
+      });
       if (problem) ctx.addIssue({ code: "custom", message: problem });
     }),
     description: z

@@ -2,11 +2,9 @@
 "use client";
 
 import { APP_NAME_MAX_LENGTH } from "@archestra/shared";
-import { Info } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import { FieldDescription } from "@/components/ui/field-description";
-import { InlineNotice } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -90,10 +88,12 @@ export function AppearanceEditor({
               placeholder="Default app name"
             />
             {errors.appName?.message && (
-              <InlineNotice id="appearance-app-name-error" variant="error">
-                <Info />
-                <span className="font-medium">{errors.appName.message}</span>
-              </InlineNotice>
+              <p
+                id="appearance-app-name-error"
+                className="text-xs text-destructive"
+              >
+                {errors.appName.message}
+              </p>
             )}
           </div>
           <div className="space-y-2">

@@ -40,7 +40,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import {
+  InlineNotice,
+  InlineNoticeBody,
+  InlineNoticeText,
+} from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SecretInput } from "@/components/ui/secret-input";
@@ -801,33 +805,38 @@ function ReinstallRow({
   onCheckAgain: () => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-4 rounded-lg bg-amber-50 px-3.5 py-3 dark:bg-amber-950/40">
-      <p className="flex-1 text-sm leading-relaxed text-amber-950 dark:text-amber-100">
-        Slack needs a reinstall to grant{" "}
-        {missingScopes.map((scope, index) => (
-          <span key={scope}>
-            {index > 0 && <span>, </span>}
-            <code className="font-mono text-xs">{scope}</code>
-          </span>
-        ))}
-        . Click <strong>Reinstall to Workspace</strong> on the app's page and
-        approve.
-      </p>
-      <Button size="sm" variant="outline" asChild>
-        <a href={reinstallUrl} target="_blank" rel="noopener noreferrer">
-          <span>Open in Slack</span>
-          <ArrowUpRight />
-        </a>
-      </Button>
-      <Button
-        size="sm"
-        variant="ghost"
-        disabled={checking}
-        onClick={onCheckAgain}
-      >
-        {checking ? <span>Checking...</span> : <span>Check again</span>}
-      </Button>
-    </div>
+    <InlineNotice variant="warning" mobileLayout="stacked">
+      <AlertTriangle />
+      <InlineNoticeBody>
+        <InlineNoticeText>
+          Slack needs a reinstall to grant{" "}
+          {missingScopes.map((scope, index) => (
+            <span key={scope}>
+              {index > 0 && <span>, </span>}
+              <code className="font-mono text-xs">{scope}</code>
+            </span>
+          ))}
+          . Click <strong>Reinstall to Workspace</strong> on the app&apos;s page
+          and approve.
+        </InlineNoticeText>
+      </InlineNoticeBody>
+      <div className="flex shrink-0 items-center gap-2">
+        <Button size="sm" variant="outline" asChild>
+          <a href={reinstallUrl} target="_blank" rel="noopener noreferrer">
+            <span>Open in Slack</span>
+            <ArrowUpRight />
+          </a>
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={checking}
+          onClick={onCheckAgain}
+        >
+          {checking ? <span>Checking...</span> : <span>Check again</span>}
+        </Button>
+      </div>
+    </InlineNotice>
   );
 }
 

@@ -2,18 +2,19 @@
 "use client";
 
 import {
-  getResourceNameProblem,
+  getResourceNameFieldProblem,
   type Permissions,
   RESOURCE_NAME_RULES,
 } from "@archestra/shared";
+import type { ComponentProps } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import { SettingsSection } from "@/components/settings-section";
 import {
-  FormControl,
   FormField,
   FormItem,
   FormLabel,
   FormMessage,
+  useFormField,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -33,9 +34,15 @@ export type RoleFormValues = {
 export function RoleIdentitySection({
   form,
   disabled,
+  storedName,
+  existingRoles,
+  editingId,
 }: {
   form: UseFormReturn<RoleFormValues>;
   disabled?: boolean;
+  storedName?: string;
+  existingRoles?: readonly { id: string; name: string }[];
+  editingId?: string;
 }) {
   return (
     <SettingsSection
@@ -46,24 +53,43 @@ export function RoleIdentitySection({
         control={form.control}
         name="name"
         rules={{
-          // The API applies the same rule; that one more name is taken is
-          // something only the server knows.
           validate: (value) =>
-            getResourceNameProblem(value, RESOURCE_NAME_RULES.role) ?? true,
+            getResourceNameFieldProblem(value, {
+              ...RESOURCE_NAME_RULES.role,
+              storedName,
+              rows: existingRoles,
+              editingId,
+            }) ?? true,
         }}
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel>Name</FormLabel>
-            <FormControl>
-              <Input
+        render={({ field, fieldState }) => {
+          const liveProblem =
+            field.value.trim().length > 0
+              ? getResourceNameFieldProblem(field.value, {
+                  ...RESOURCE_NAME_RULES.role,
+                  storedName,
+                  rows: existingRoles,
+                  editingId,
+                })
+              : null;
+          const hasError = Boolean(fieldState.error || liveProblem);
+          return (
+            <FormItem>
+              <FormLabel>Name</FormLabel>
+              <RoleNameInput
                 placeholder="e.g. Developer"
                 disabled={disabled}
+                autoComplete="off"
+                hasError={hasError}
                 {...field}
+                onChange={(event) => {
+                  if (fieldState.error) form.clearErrors("name");
+                  field.onChange(event);
+                }}
               />
-            </FormControl>
-            <FormMessage />
-          </FormItem>
-        )}
+              <FormMessage>{liveProblem}</FormMessage>
+            </FormItem>
+          );
+        }}
       />
       <FormField
         control={form.control}
@@ -71,19 +97,49 @@ export function RoleIdentitySection({
         render={({ field }) => (
           <FormItem>
             <FormLabel>Description</FormLabel>
-            <FormControl>
-              <Textarea
-                placeholder="Who this role is for and what it lets them do"
-                disabled={disabled}
-                className="min-h-[60px]"
-                {...field}
-              />
-            </FormControl>
+            <RoleDescriptionTextarea
+              placeholder="Who this role is for and what it lets them do"
+              disabled={disabled}
+              className="min-h-[60px]"
+              {...field}
+            />
             <FormMessage />
           </FormItem>
         )}
       />
     </SettingsSection>
+  );
+}
+
+function RoleNameInput({
+  hasError,
+  ...props
+}: ComponentProps<typeof Input> & { hasError: boolean }) {
+  const { formItemId, formDescriptionId, formMessageId } = useFormField();
+  return (
+    <Input
+      id={formItemId}
+      aria-invalid={hasError}
+      aria-describedby={
+        hasError ? `${formDescriptionId} ${formMessageId}` : formDescriptionId
+      }
+      {...props}
+    />
+  );
+}
+
+function RoleDescriptionTextarea(props: ComponentProps<typeof Textarea>) {
+  const { error, formItemId, formDescriptionId, formMessageId } =
+    useFormField();
+  return (
+    <Textarea
+      id={formItemId}
+      aria-invalid={!!error}
+      aria-describedby={
+        error ? `${formDescriptionId} ${formMessageId}` : formDescriptionId
+      }
+      {...props}
+    />
   );
 }
 

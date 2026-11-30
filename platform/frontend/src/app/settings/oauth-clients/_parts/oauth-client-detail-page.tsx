@@ -2,6 +2,7 @@
 
 import type { archestraApiTypes } from "@archestra/shared";
 import {
+  FileX,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -10,7 +11,7 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
@@ -47,6 +48,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
@@ -83,6 +91,7 @@ export function OAuthClientDetailPage({
     data: client,
     isPending,
     isLoadingError,
+    error,
     refetch,
   } = useOauthClient(oauthClientId);
   const { data: canUpdate } = useHasPermissions(
@@ -97,6 +106,12 @@ export function OAuthClientDetailPage({
   const remove = useDeleteOauthClient();
   const [rotateOpen, setRotateOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [isLeavingAfterDelete, setIsLeavingAfterDelete] = useState(false);
+  const heldClientRef = useRef<typeof client>(null);
+  if (client) heldClientRef.current = client;
+  const displayedClient = isLeavingAfterDelete
+    ? (client ?? heldClientRef.current)
+    : client;
   const [revealed, setRevealed] = useState<CreatedCredentials | null>(null);
   const [addCredentialOpen, setAddCredentialOpen] = useState(false);
   // SPDX-SnippetBegin
@@ -106,13 +121,13 @@ export function OAuthClientDetailPage({
   // SPDX-SnippetEnd
 
   // The record is known to be missing: there is nothing its tabs could show.
-  const missing = !isPending && !isLoadingError && !client;
+  const missing = !isPending && !isLoadingError && !displayedClient;
   // Only a client that signs in as itself has federated credentials, and a
   // client that does not exist has no tabs at all.
   const tabs = DETAIL_TABS.filter(
     (tab) =>
       tab.id === "overview" ||
-      (!missing && client?.grantType !== "authorization_code"),
+      (!missing && displayedClient?.grantType !== "authorization_code"),
   );
   const tabParam = searchParams.get("tab");
   const activeTab: DetailTab = tabs.some((tab) => tab.id === tabParam)
@@ -122,16 +137,16 @@ export function OAuthClientDetailPage({
 
   useEffect(() => {
     setPageHeader({
-      title: client ? (
-        <span className="block min-w-0 truncate">{client.name}</span>
+      title: displayedClient ? (
+        <span className="block min-w-0 truncate">{displayedClient.name}</span>
       ) : (
         "OAuth client"
       ),
-      documentTitle: client?.name ?? "OAuth client",
-      icon: client ? (
-        client.icon ? (
-          <AgentIcon icon={client.icon} size={24} />
-        ) : client.grantType === "authorization_code" ? (
+      documentTitle: displayedClient?.name ?? "OAuth client",
+      icon: displayedClient ? (
+        displayedClient.icon ? (
+          <AgentIcon icon={displayedClient.icon} size={24} />
+        ) : displayedClient.grantType === "authorization_code" ? (
           <Users />
         ) : (
           <Server />
@@ -149,20 +164,20 @@ export function OAuthClientDetailPage({
         : undefined,
     });
     return () => setPageHeader(null);
-  }, [setPageHeader, client, activeTab, pathname, hasFederationTab]);
+  }, [setPageHeader, displayedClient, activeTab, pathname, hasFederationTab]);
 
   useEffect(() => {
-    if (!client) {
+    if (!displayedClient) {
       setActionButton(null);
       return;
     }
-    const editHref = `${LIST_HREF}/${client.id}/edit`;
+    const editHref = `${LIST_HREF}/${displayedClient.id}/edit`;
     const primary =
       activeTab === "federated-credentials" ? (
         federationAvailable ? (
           <PermissionButton
             permissions={{ oauthClient: ["update"] }}
-            permissionScope={client.id}
+            permissionScope={displayedClient.id}
             size="sm"
             onClick={() => setAddCredentialOpen(true)}
           >
@@ -173,7 +188,7 @@ export function OAuthClientDetailPage({
       ) : (
         <PermissionButton
           permissions={{ oauthClient: ["update"] }}
-          permissionScope={client.id}
+          permissionScope={displayedClient.id}
           size="sm"
           onClick={() => router.push(editHref)}
         >
@@ -225,7 +240,7 @@ export function OAuthClientDetailPage({
     return () => setActionButton(null);
   }, [
     setActionButton,
-    client,
+    displayedClient,
     router,
     canUpdate,
     canDelete,
@@ -237,18 +252,27 @@ export function OAuthClientDetailPage({
     return (
       <QueryLoadError
         title="Couldn't load this OAuth client"
+        error={error}
         onRetry={() => refetch()}
       />
     );
   }
-  if (isPending) {
+  if (isPending && !displayedClient) {
     return <Skeleton className="h-64 w-full" />;
   }
-  if (!client) {
+  if (!displayedClient) {
     return (
-      <p className="text-sm text-muted-foreground">
-        This OAuth client doesn't exist, or was deleted.
-      </p>
+      <Empty className="border">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <FileX />
+          </EmptyMedia>
+          <EmptyTitle>OAuth client not found</EmptyTitle>
+          <EmptyDescription>
+            This OAuth client doesn&apos;t exist, or was deleted.
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
     );
   }
 
@@ -256,7 +280,7 @@ export function OAuthClientDetailPage({
     <>
       {activeTab === "overview" && (
         <Overview
-          client={client}
+          client={displayedClient}
           onRotateSecret={canUpdate ? () => setRotateOpen(true) : undefined}
         />
       )}
@@ -267,8 +291,8 @@ export function OAuthClientDetailPage({
         <FederatedCredentialsTab
           owner={{
             kind: "oauthClient",
-            id: client.id,
-            clientId: client.clientId,
+            id: displayedClient.id,
+            clientId: displayedClient.clientId,
           }}
           canUpdate={!!canUpdate}
           createOpen={addCredentialOpen}
@@ -288,11 +312,11 @@ export function OAuthClientDetailPage({
         open={rotateOpen}
         onOpenChange={setRotateOpen}
         title="Rotate client secret"
-        description={`Rotate the secret for "${client.name}"? The current secret stops working immediately; the new one is shown once.`}
+        description={`Rotate the secret for "${displayedClient.name}"? The current secret stops working immediately; the new one is shown once.`}
         confirmLabel="Rotate"
         isPending={rotate.isPending}
         onConfirm={async () => {
-          const rotated = await rotate.mutateAsync({ id: client.id });
+          const rotated = await rotate.mutateAsync({ id: displayedClient.id });
           if (rotated)
             setRevealed({ ...rotated, oauthScope: rotated.scopes.join(" ") });
           setRotateOpen(false);
@@ -302,12 +326,14 @@ export function OAuthClientDetailPage({
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
         title="Delete OAuth client"
-        description={`Delete "${client.name}"? Applications using it will stop authenticating. This action cannot be undone.`}
+        description={`Delete "${displayedClient.name}"? Applications using it will stop authenticating. This action cannot be undone.`}
         confirmLabel="Delete"
         isPending={remove.isPending}
         onConfirm={async () => {
-          if (await remove.mutateAsync({ id: client.id }))
+          if (await remove.mutateAsync({ id: displayedClient.id })) {
+            setIsLeavingAfterDelete(true);
             router.push(LIST_HREF);
+          }
         }}
       />
     </>

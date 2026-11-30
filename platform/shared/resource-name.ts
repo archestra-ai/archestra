@@ -141,6 +141,13 @@ export function resourceNameSchema(params: ResourceNameRule) {
 }
 
 /**
+ * Shown under a name field when another row already holds the typed name —
+ * the same sentence Plugins and Skills use.
+ */
+export const RESOURCE_NAME_TAKEN_MESSAGE =
+  "Name is already in use. Try another one.";
+
+/**
  * What stops `name` from being saved, as a sentence for the field, or null.
  * The form-side mirror of {@link resourceNameSchema}. `storedName` is the
  * name of the row being edited: left as it is, it has no problem.
@@ -153,6 +160,39 @@ export function getResourceNameProblem(
   const parsed = resourceNameSchema(params).safeParse(name);
   if (parsed.success) return null;
   return parsed.error.issues[0]?.message ?? `${params.label} is not valid`;
+}
+
+/**
+ * Checks `name` against both the resource's format rule and any already-loaded
+ * `rows`, leaving an unchanged `storedName` (or `editingId`'s own row) alone.
+ */
+export function getResourceNameFieldProblem<
+  Row extends { id: string; name: string },
+>(
+  name: string,
+  params: ResourceNameRule & {
+    storedName?: string | null;
+    rows?: readonly Row[];
+    editingId?: string;
+  },
+): string | null {
+  const formatProblem = getResourceNameProblem(name, params);
+  if (formatProblem) return formatProblem;
+  if (
+    params.storedName != null &&
+    isSameResourceName(params.storedName, name)
+  ) {
+    return null;
+  }
+  if (params.rows && resourceNameKey(name).length > 0) {
+    const { conflict } = checkNameOnSave({
+      rows: params.rows,
+      name,
+      editingId: params.editingId,
+    });
+    if (conflict) return RESOURCE_NAME_TAKEN_MESSAGE;
+  }
+  return null;
 }
 
 /**

@@ -27,6 +27,7 @@ vi.mock("@/app/settings/layout", () => ({
   },
 }));
 
+import { toast } from "sonner";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -264,6 +265,38 @@ test("a client saved without a name saves its other fields, and the field asks f
   expect(name).toBeValid();
   await user.type(name, "Evals bot");
   expect(name).not.toHaveAccessibleDescription();
+});
+
+test("places a server duplicate-name conflict under Name without toasting", async () => {
+  server.use(
+    http.put(`${origin}/api/oauth-clients/client-1`, () =>
+      HttpResponse.json(
+        {
+          error: {
+            message: 'An OAuth client named "Support bot" already exists',
+            type: "api_conflict_error",
+          },
+        },
+        { status: 409 },
+      ),
+    ),
+  );
+  const user = userEvent.setup();
+  renderPage();
+
+  const name = await screen.findByRole("textbox", { name: "Name" });
+  await user.clear(name);
+  await user.type(name, "Support bot");
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+  await waitFor(() =>
+    expect(name).toHaveAccessibleDescription(
+      "Name is already in use. Try another one.",
+    ),
+  );
+  expect(name).toBeInvalid();
+  expect(name).toHaveFocus();
+  expect(toast.error).not.toHaveBeenCalled();
 });
 
 function renderPage() {

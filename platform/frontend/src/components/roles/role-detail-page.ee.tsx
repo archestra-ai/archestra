@@ -2,8 +2,15 @@
 "use client";
 
 import { type PredefinedRoleName, roleDescriptions } from "@archestra/shared";
-import { Copy, Download, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
-import { useLayoutEffect, useState } from "react";
+import {
+  Copy,
+  Download,
+  FileX,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
+} from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
@@ -24,6 +31,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -53,42 +67,50 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
     data: role,
     isPending,
     isLoadingError,
+    error,
     refetch,
   } = useRole(roleId, { withUsage: true });
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [isLeavingAfterDelete, setIsLeavingAfterDelete] = useState(false);
+  const heldRoleRef = useRef<typeof role>(null);
+  if (role) heldRoleRef.current = role;
+  const displayedRole = isLeavingAfterDelete
+    ? (role ?? heldRoleRef.current)
+    : role;
   const { data: canCreate } = useHasPermissions({ ac: ["create"] });
   const { data: canDelete } = useHasPermissions({ ac: ["delete"] });
   const href = `/settings/roles/${roleId}`;
 
   useLayoutEffect(() => {
     setPageHeader({
-      title: role ? (
-        <span className="block min-w-0 truncate">{role.name}</span>
+      title: displayedRole ? (
+        <span className="block min-w-0 truncate">{displayedRole.name}</span>
       ) : (
         "Role"
       ),
-      documentTitle: role?.name ?? "Role",
-      description: role
-        ? role.description || roleDescriptions[role.name as PredefinedRoleName]
+      documentTitle: displayedRole?.name ?? "Role",
+      description: displayedRole
+        ? displayedRole.description ||
+          roleDescriptions[displayedRole.name as PredefinedRoleName]
         : undefined,
-      icon: role ? (
-        <RoleTypeIcon predefined={role.predefined} withTooltip />
+      icon: displayedRole ? (
+        <RoleTypeIcon predefined={displayedRole.predefined} withTooltip />
       ) : undefined,
       backLink: (
         <PageBackLink href="/settings/roles">Back to roles</PageBackLink>
       ),
     });
     return () => setPageHeader(null);
-  }, [setPageHeader, role]);
+  }, [setPageHeader, displayedRole]);
 
   useLayoutEffect(() => {
-    if (!role) {
+    if (!displayedRole) {
       setActionButton(null);
       return;
     }
     setActionButton(
       <div className="flex shrink-0 items-center gap-2">
-        {role.predefined ? (
+        {displayedRole.predefined ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <span>
@@ -99,8 +121,8 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
               </span>
             </TooltipTrigger>
             <TooltipContent>
-              Built-in roles can't be changed. Start a new role from this one
-              instead.
+              Built-in roles can&apos;t be changed. Start a new role from this
+              one instead.
             </TooltipContent>
           </Tooltip>
         ) : (
@@ -123,17 +145,17 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
           <DropdownMenuContent align="end">
             {canCreate && (
               <DropdownMenuItem asChild>
-                <Link href={`/settings/roles/new?from=${role.id}`}>
+                <Link href={`/settings/roles/new?from=${displayedRole.id}`}>
                   <Copy className="size-4" />
                   New role from this one
                 </Link>
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onClick={() => downloadRoleAsJson(role)}>
+            <DropdownMenuItem onClick={() => downloadRoleAsJson(displayedRole)}>
               <Download className="size-4" />
               Export as JSON
             </DropdownMenuItem>
-            {!role.predefined && canDelete && (
+            {!displayedRole.predefined && canDelete && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
@@ -150,24 +172,33 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
       </div>,
     );
     return () => setActionButton(null);
-  }, [setActionButton, role, router, href, canCreate, canDelete]);
+  }, [setActionButton, displayedRole, router, href, canCreate, canDelete]);
 
   if (isLoadingError) {
     return (
       <QueryLoadError
         title="Couldn't load the role"
+        error={error}
         onRetry={() => refetch()}
       />
     );
   }
-  if (isPending) {
+  if (isPending && !displayedRole) {
     return <Skeleton className="h-64 w-full" />;
   }
-  if (!role) {
+  if (!displayedRole) {
     return (
-      <p className="text-sm text-muted-foreground">
-        This role doesn't exist, or was deleted.
-      </p>
+      <Empty className="border">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <FileX />
+          </EmptyMedia>
+          <EmptyTitle>Role not found</EmptyTitle>
+          <EmptyDescription>
+            This role doesn&apos;t exist, or was deleted.
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
     );
   }
   return (
@@ -177,21 +208,24 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
           title="Usage"
           description="Who holds this role. Assign it from a user's row in Users, a team's inherited roles, or a service account."
         >
-          <RoleUsage role={role} />
+          <RoleUsage role={displayedRole} />
         </SettingsSection>
         <SettingsSection
           title="Permissions"
           description={ROLE_PERMISSIONS_INTRO}
           stickyLabel
         >
-          <PermissionList permissions={role.permission} />
+          <PermissionList permissions={displayedRole.permission} />
         </SettingsSection>
       </SettingsSectionGroup>
       {/* The Usage section above lists the holders, so no link to them. */}
       <RoleDeleteDialog
-        role={deleteOpen ? role : null}
+        role={deleteOpen ? displayedRole : null}
         onOpenChange={setDeleteOpen}
-        onDeleted={() => router.push("/settings/roles")}
+        onDeleted={() => {
+          setIsLeavingAfterDelete(true);
+          router.push("/settings/roles");
+        }}
       />
     </>
   );

@@ -1,7 +1,7 @@
 "use client";
 import {
   type archestraApiTypes,
-  getResourceNameProblem,
+  getResourceNameFieldProblem,
   parseRedirectUriLines,
   RESOURCE_NAME_RULES,
 } from "@archestra/shared";
@@ -50,6 +50,9 @@ export type OAuthClientFormContext = {
    * name, can still have its other fields saved.
    */
   storedName?: string;
+  /** Already-loaded OAuth clients, for catching duplicate names before save. */
+  existingClients?: readonly { id: string; name: string }[];
+  editingId?: string;
 };
 export const oauthCapabilities = [
   {
@@ -127,7 +130,7 @@ export function OAuthClientScopePicker({
         ))}
       </div>
       {error && (
-        <p id="oauth-scope-error" className="text-sm text-destructive">
+        <p id="oauth-scope-error" className="text-xs text-destructive">
           {error}
         </p>
       )}
@@ -696,9 +699,11 @@ function oauthClientFormProblems(
 ): Partial<Record<OAuthClientProblemField, string>> {
   const storedRedirectUris = stored?.storedRedirectUris;
   const problems: Partial<Record<OAuthClientProblemField, string>> = {};
-  const nameProblem = getResourceNameProblem(values.name, {
+  const nameProblem = getResourceNameFieldProblem(values.name, {
     ...RESOURCE_NAME_RULES.oauthClient,
     storedName: stored?.storedName,
+    rows: stored?.existingClients,
+    editingId: stored?.editingId,
   });
   if (nameProblem) problems.name = nameProblem;
   if (!values.scopes.length) problems.scopes = "Select at least one capability";

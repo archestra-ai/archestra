@@ -1,12 +1,14 @@
 "use client";
 
-import { RESOURCE_NAME_RULES } from "@archestra/shared";
+import {
+  getResourceNameFieldProblem,
+  RESOURCE_NAME_RULES,
+} from "@archestra/shared";
 import { Loader2 } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { FormDialog } from "@/components/form-dialog";
 import { IdentityFields } from "@/components/identity-fields";
 import { RoleAssignmentBlockedNotice } from "@/components/role-assignment-blocked-notice";
-import { Button } from "@/components/ui/button";
 import {
   DialogBody,
   DialogForm,
@@ -15,11 +17,17 @@ import {
 import { FieldDescription } from "@/components/ui/field-description";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PermissionButton } from "@/components/ui/permission-button";
 import { RoleSelect } from "@/components/ui/role-select";
 import { Textarea } from "@/components/ui/textarea";
+import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { useSubmitLock } from "@/lib/hooks/use-submit-lock";
 import { useRouter } from "@/lib/navigation";
-import { useCreateServiceAccount } from "@/lib/service-account.query";
+import {
+  ServiceAccountNameTakenError,
+  useCreateServiceAccount,
+  useServiceAccounts,
+} from "@/lib/service-account.query";
 import { formatRoleName } from "@/lib/utils/role";
 import { ServiceAccountTeamSelect } from "./service-account-team-select";
 
@@ -38,10 +46,28 @@ export function CreateServiceAccountDialog({
 }) {
   const router = useRouter();
   const createMutation = useCreateServiceAccount();
+  const { data: existingAccounts } = useServiceAccounts({ enabled: open });
   const submitOnce = useSubmitLock(createMutation.isPending);
-  const form = useForm<CreateValues>({ defaultValues: DEFAULT_VALUES });
+  const form = useForm<CreateValues>({
+    mode: "onTouched",
+    defaultValues: DEFAULT_VALUES,
+  });
   const name = form.watch("name");
   const role = form.watch("role");
+  const liveNameProblem =
+    name.trim().length > 0
+      ? getResourceNameFieldProblem(name, {
+          ...RESOURCE_NAME_RULES.serviceAccount,
+          rows: existingAccounts,
+        })
+      : null;
+  const nameError = form.formState.errors.name?.message ?? liveNameProblem;
+  const fullNameProblem = getResourceNameFieldProblem(name, {
+    ...RESOURCE_NAME_RULES.serviceAccount,
+    rows: existingAccounts,
+  });
+  const createGap =
+    fullNameProblem ?? (!role ? "Select at least one role." : null);
 
   const close = (next: boolean) => {
     if (!next) {
@@ -61,13 +87,33 @@ export function CreateServiceAccountDialog({
           role: values.role,
           ...(values.teamId ? { teamId: values.teamId } : {}),
         })
-        // A refused role is explained beside the roles; anything else toasts.
-        .catch(() => null);
+        // A refused role or taken name is explained in the form; anything else toasts.
+        .catch((mutationError: unknown) => {
+          if (mutationError instanceof ServiceAccountNameTakenError) {
+            form.setError(
+              "name",
+              { type: "server", message: mutationError.message },
+              { shouldFocus: true },
+            );
+          }
+          return null;
+        });
       if (!account) return;
       close(false);
       router.push(`/settings/service-accounts/${account.id}`);
     }),
   );
+
+  const nameRegister = form.register("name", {
+    validate: (value) =>
+      getResourceNameFieldProblem(value, {
+        ...RESOURCE_NAME_RULES.serviceAccount,
+        rows: existingAccounts,
+      }) ?? true,
+    onChange: () => {
+      if (form.formState.errors.name) form.clearErrors("name");
+    },
+  });
 
   return (
     <FormDialog
@@ -92,8 +138,21 @@ export function CreateServiceAccountDialog({
               id="service-account-name"
               placeholder="Automation service account"
               maxLength={RESOURCE_NAME_RULES.serviceAccount.maxLength}
-              {...form.register("name")}
+              autoComplete="off"
+              aria-invalid={Boolean(nameError)}
+              aria-describedby={
+                nameError ? "service-account-name-error" : undefined
+              }
+              {...nameRegister}
             />
+            {nameError && (
+              <p
+                id="service-account-name-error"
+                className="text-xs text-destructive"
+              >
+                {nameError}
+              </p>
+            )}
           </IdentityFields>
           <div className="space-y-2">
             <Label htmlFor="service-account-description">
@@ -138,23 +197,22 @@ export function CreateServiceAccountDialog({
           />
         </DialogBody>
         <DialogStickyFooter>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => close(false)}
-            disabled={createMutation.isPending}
-          >
-            Cancel
-          </Button>
-          <Button
+          <DialogCancelButton disabled={createMutation.isPending} />
+          <PermissionButton
+            permissions={{ serviceAccount: ["create"] }}
             type="submit"
-            disabled={!name.trim() || !role || createMutation.isPending}
+            disabled={createGap !== null || createMutation.isPending}
+            tooltip={
+              form.formState.isDirty && !createMutation.isPending
+                ? (createGap ?? undefined)
+                : undefined
+            }
           >
             {createMutation.isPending && (
               <Loader2 className="h-4 w-4 animate-spin" />
             )}
             <span>Create</span>
-          </Button>
+          </PermissionButton>
         </DialogStickyFooter>
       </DialogForm>
     </FormDialog>

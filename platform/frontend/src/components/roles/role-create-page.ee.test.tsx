@@ -11,6 +11,7 @@ import {
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
 import type { ReactNode } from "react";
+import { toast } from "sonner";
 import {
   afterAll,
   afterEach,
@@ -21,7 +22,7 @@ import {
   it,
   vi,
 } from "vitest";
-import { useAllPermissions } from "@/lib/auth/auth.query";
+import { useAllPermissions, useHasPermissions } from "@/lib/auth/auth.query";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { RoleCreatePage } from "./role-create-page.ee";
 
@@ -67,6 +68,10 @@ beforeEach(() => {
   vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams() as never);
   vi.mocked(useAllPermissions).mockReturnValue({
     data: predefinedPermissionsMap.admin,
+  } as never);
+  vi.mocked(useHasPermissions).mockReturnValue({
+    data: true,
+    isPending: false,
   } as never);
   server.use(
     http.get(`${API_ORIGIN}/api/roles`, () =>
@@ -464,5 +469,46 @@ describe("RoleCreatePage", () => {
     expect(
       within(customRoles).getByRole("radio", { name: /Custom 7/ }),
     ).toBeChecked();
+  });
+
+  it("blocks an already-used role name under Name and returns to Details on a server race", async () => {
+    renderPage();
+    await screen.findByRole("radiogroup", { name: "How to start" });
+    const name = screen.getByRole("textbox", { name: "Name" });
+    fireEvent.change(name, { target: { value: "reviewer" } });
+    expect(
+      await screen.findByText("Name is already in use. Try another one."),
+    ).toBeVisible();
+    expect(name).toBeInvalid();
+    fireEvent.click(screen.getByRole("button", { name: "Permissions" }));
+    expect(screen.queryByRole("region", { name: "Agents" })).toBeNull();
+
+    // Another admin creates "QA" while the author is picking permissions.
+    server.use(
+      http.post(`${API_ORIGIN}/api/roles`, () =>
+        HttpResponse.json(
+          {
+            error: {
+              message: "That role name is already taken",
+              type: "api_validation_error",
+            },
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    fireEvent.change(name, { target: { value: "QA" } });
+    fireEvent.click(screen.getByRole("button", { name: "Permissions" }));
+    const agents = await screen.findByRole("region", { name: "Agents" });
+    fireEvent.click(
+      within(agents).getByRole("checkbox", { name: "View agents" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Create role" }));
+
+    expect(
+      await screen.findByText("Name is already in use. Try another one."),
+    ).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Name" })).toBeInvalid();
+    expect(toast.error).not.toHaveBeenCalled();
   });
 });

@@ -38,12 +38,17 @@ function Harness({
   );
 }
 
-/** Open the picker and show one area's roles in the right pane. */
+/** Open the picker and drill into a role group in the single-column list. */
 async function openArea(
   user: ReturnType<typeof userEvent.setup>,
   name: string,
 ) {
   await user.click(screen.getByRole("combobox", { name: "Roles" }));
+  if (name === "Custom roles") {
+    await user.click(screen.getByRole("button", { name: /^Custom roles/ }));
+    return;
+  }
+  await user.click(screen.getByRole("button", { name: /^Granular roles/ }));
   await user.click(
     screen.getByRole("button", { name: new RegExp(`^${name}`) }),
   );
@@ -107,11 +112,43 @@ describe("RolePicker", () => {
     expect(screen.getByTestId("value")).toHaveTextContent("member");
   });
 
+  it("replaces the selection in one click via Only and closes the dropdown", async () => {
+    vi.mocked(useRoles).mockReturnValue({
+      data: [
+        {
+          id: "editor",
+          role: "editor",
+          name: "Editor",
+          predefined: true,
+          permission: { agent: ["read", "create", "delete"] },
+        },
+        {
+          id: "member",
+          role: "member",
+          name: "Member",
+          predefined: true,
+          permission: { agent: ["read"] },
+        },
+      ],
+      isPending: false,
+    } as unknown as ReturnType<typeof useRoles>);
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    await user.click(screen.getByRole("combobox", { name: "Roles" }));
+    await user.click(
+      screen.getByRole("button", { name: "Select only Editor" }),
+    );
+    expect(screen.getByTestId("value")).toHaveTextContent(/^editor$/);
+    expect(screen.queryByRole("dialog", { name: "Roles" })).toBeNull();
+  });
+
   it("takes a whole area with its checkbox, skipping roles the viewer cannot grant", async () => {
     const user = userEvent.setup();
     render(<Harness />);
 
     await user.click(screen.getByRole("combobox", { name: "Roles" }));
+    await user.click(screen.getByRole("button", { name: /^Granular roles/ }));
     // The viewer holds the reader permissions but not log:admin, so Log Admin
     // stays out.
     await user.click(
@@ -209,10 +246,9 @@ describe("RolePicker", () => {
     const user = userEvent.setup();
     render(<Harness />);
 
-    await user.click(screen.getByRole("combobox", { name: "Roles" }));
-    // Desktop opens Custom roles on the right automatically when custom roles exist.
+    await openArea(user, "Custom roles");
     expect(
-      screen.getByRole("checkbox", { name: "Subset Role" }),
+      screen.getByRole("checkbox", { name: /^Subset Role/ }),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Included in/)).toBeNull();
 

@@ -154,6 +154,11 @@ export function useRolePicker({
       commit([...selected, option.value]);
     }
   };
+  /** Replace the entire selection with this single role in one step. */
+  const selectOnly = (option: RoleOption) => {
+    if (isLocked(option)) return;
+    commit([option.value]);
+  };
   const remove = (role: string) => {
     if (isLastRequired(role)) return;
     commit(selected.filter((entry) => entry !== role));
@@ -261,6 +266,7 @@ export function useRolePicker({
     missingFor,
     coveredBy,
     toggle,
+    selectOnly,
     remove,
     groupState,
     toggleGroup,

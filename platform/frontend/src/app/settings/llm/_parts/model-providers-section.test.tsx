@@ -181,6 +181,28 @@ describe("ModelProvidersSection — GitHub Copilot", () => {
       screen.queryByTestId("model-provider-row-github-copilot-personal"),
     ).toBeNull();
   });
+
+  it("offers Clear search when no providers match", async () => {
+    render(<ModelProvidersSection />);
+
+    await userEvent.type(
+      screen.getByPlaceholderText("Search providers…"),
+      "zzz-no-provider",
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByText("No providers match “zzz-no-provider”."),
+      ).toBeVisible(),
+    );
+
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "Clear search" }).at(-1)!,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("model-provider-row-openai")).toBeVisible(),
+    );
+  });
 });
 
 describe("ModelProvidersSection — personal subscriptions beside API keys", () => {

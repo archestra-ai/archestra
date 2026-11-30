@@ -13,8 +13,10 @@ import {
   type LucideIcon,
   Search,
   ShieldCheck,
+  X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -296,7 +298,7 @@ function CustomList({
   return (
     <div className="flex flex-col gap-2">
       {options.length >= SEARCH_FROM && (
-        <div className="relative">
+        <search className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             type="search"
@@ -304,9 +306,27 @@ function CustomList({
             onChange={(event) => setQuery(event.target.value)}
             placeholder={`Search ${options.length} custom roles`}
             aria-label="Search custom roles"
-            className="h-10 pl-9"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            className={cn(
+              "h-10 pl-9 [&::-webkit-search-cancel-button]:hidden",
+              query.length > 0 && "pr-8",
+            )}
           />
-        </div>
+          {query.length > 0 && (
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Clear search"
+              onClick={() => setQuery("")}
+              className="absolute top-1/2 right-1.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            >
+              <X />
+            </Button>
+          )}
+        </search>
       )}
       <div
         ref={listRef}
@@ -352,9 +372,17 @@ function CustomList({
           })}
         </RadioGroup>
         {matches.length === 0 && (
-          <p className="px-3 py-4 text-center text-sm text-muted-foreground">
-            No custom role matches that search.
-          </p>
+          <div className="flex flex-col items-center gap-2 px-3 py-4 text-center text-sm text-muted-foreground">
+            <p>No custom role matches that search.</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => setQuery("")}
+            >
+              <span>Clear search</span>
+            </Button>
+          </div>
         )}
       </div>
       <p className="px-1 text-sm text-muted-foreground">

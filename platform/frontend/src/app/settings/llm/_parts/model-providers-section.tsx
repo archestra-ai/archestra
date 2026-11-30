@@ -32,6 +32,7 @@ import {
   SettingsSaveBar,
 } from "@/components/settings/settings-block";
 import { SubscriptionBrandIcon } from "@/components/subscription-brand-icon";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -166,9 +167,17 @@ export function ModelProvidersSection() {
                 </CollectionFilters>
 
                 {visible.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-muted-foreground">
-                    No providers match “{search}”.
-                  </p>
+                  <div className="flex flex-col items-center gap-2 py-6 text-center text-sm text-muted-foreground">
+                    <p>No providers match “{search}”.</p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setSearch("")}
+                    >
+                      <span>Clear search</span>
+                    </Button>
+                  </div>
                 ) : (
                   <div className="grid gap-2 sm:grid-cols-2">
                     {visible.map((card) => {

@@ -10,6 +10,7 @@ import {
   Search,
   UserRound,
   Users,
+  X,
 } from "lucide-react";
 import {
   type CSSProperties,
@@ -219,7 +220,7 @@ export function RoleUsage({ role }: { role: Role }) {
         ) : (
           <>
             <div className="flex items-center gap-3 border-b bg-muted/30 px-2 py-1.5">
-              <div className="relative min-w-0 flex-1 sm:max-w-xs">
+              <search className="relative min-w-0 flex-1 sm:max-w-xs">
                 <Search
                   className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
                   aria-hidden="true"
@@ -227,11 +228,29 @@ export function RoleUsage({ role }: { role: Role }) {
                 <Input
                   aria-label={meta.placeholder}
                   placeholder={meta.placeholder}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   value={view.query}
                   onChange={(event) => setQuery(event.target.value)}
-                  className="h-7 bg-background pl-7.5 text-[13px]"
+                  className={cn(
+                    "h-7 bg-background pl-7.5 text-[13px]",
+                    view.query.length > 0 && "pr-7",
+                  )}
                 />
-              </div>
+                {view.query.length > 0 && (
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label="Clear search"
+                    onClick={() => setQuery("")}
+                    className="absolute top-1/2 right-0.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  >
+                    <X />
+                  </Button>
+                )}
+              </search>
               <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
                 {view.query && view.unfilteredTotal !== null
                   ? `${view.total} of ${view.unfilteredTotal} ${pluralize(meta.singular, view.unfilteredTotal)}`
@@ -242,9 +261,21 @@ export function RoleUsage({ role }: { role: Role }) {
             {view.pending ? (
               <RowsSkeleton />
             ) : view.rows.length === 0 ? (
-              <p className="px-3 py-6 text-center text-muted-foreground">
-                No {meta.singular} matches &ldquo;{view.query}&rdquo;.
-              </p>
+              <div className="flex flex-col items-center gap-2 px-3 py-6 text-center text-muted-foreground">
+                <p>
+                  No {meta.singular} matches &ldquo;{view.query}&rdquo;.
+                </p>
+                {view.query.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() => setQuery("")}
+                  >
+                    <span>Clear search</span>
+                  </Button>
+                )}
+              </div>
             ) : (
               <ul className="divide-y divide-border/60">
                 {view.rows.map((row) => (

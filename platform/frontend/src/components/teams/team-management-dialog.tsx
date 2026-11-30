@@ -25,6 +25,7 @@ import {
   Trash2,
   UserPlus,
   Users,
+  X,
 } from "lucide-react";
 import {
   type ComponentType,
@@ -1232,7 +1233,7 @@ function MembersSection({
           </p>
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {showMemberSearch && (
-              <div className="relative w-52">
+              <search className="relative w-52">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={memberSearch}
@@ -1246,9 +1247,28 @@ function MembersSection({
                   }}
                   placeholder="Search members"
                   aria-label="Search members"
-                  className="h-8 pl-8"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  data-filter-input=""
+                  className={cn("h-8 pl-8", memberSearch.length > 0 && "pr-7")}
                 />
-              </div>
+                {memberSearch.length > 0 && (
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setMemberListSearch("");
+                      setPageIndex(0);
+                    }}
+                    className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  >
+                    <X />
+                  </Button>
+                )}
+              </search>
             )}
             <Button
               type="button"

@@ -42,18 +42,14 @@ import { useIsMobile } from "@/lib/hooks/use-mobile";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
- * The one way to assign roles: a slim two-pane menu. The left column lists
- * the preset roles directly (checkable, one line each), then custom roles and
- * the granular areas (tri-state checkbox, count, chevron). The right column
- * shows the hovered or focused area's roles. A role's description and
- * permissions unfold under its row from the chevron at its end (or
- * ArrowRight), one row per pane; nothing floats over the menu. On phones the
- * left list shows first and areas drill in. Every change applies at once: the
- * form around the picker is what saves.
+ * Multi-role assignment picker with a two-pane master-detail layout.
  *
- * The menu opens under the field. In a dialog that would often put it over
- * the dialog's buttons, so there it opens above the field instead whenever it
- * does not fit between the field and those buttons and does fit above.
+ * Left rail: preset roles (directly checkable), followed by custom roles and
+ * granular permission areas (tri-state checkbox, selected count, chevron).
+ * Right pane: active area's roles with a quiet context header. Any role's
+ * description, redundancy note, and granted permissions unfold inline beneath
+ * its row via the trailing chevron or ArrowRight — nothing floats over the
+ * menu. On mobile viewports the left rail drills into the right pane.
  */
 export function RolePicker(props: RolePickerProps) {
   const {
@@ -76,17 +72,20 @@ export function RolePicker(props: RolePickerProps) {
   const [query, setQuery] = useState("");
   const [focusedId, setFocusedId] = useState("");
   const [drilled, setDrilled] = useState(false);
-  // The one unfolded role per pane, keyed by the pane's nav name.
+  // One unfolded role per pane, keyed by the pane's nav name.
   const [expanded, setExpanded] = useState<Record<string, string | null>>({});
   const triggerRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Presets sit in the left column itself, so only areas open on the right.
+  const customGroup = groups.find((group) => group.kind === "custom");
+  const fallbackGroup = customGroup ?? picker.granularGroups[0] ?? null;
+
+  // Presets sit directly in the left rail, so only areas open on the right.
   const focusedGroup =
     groups.find((group) => group.id === focusedId && group.kind !== "preset") ??
-    null;
+    (!compact ? fallbackGroup : null);
   const trimmed = query.trim();
   const results = trimmed ? picker.search(trimmed) : [];
 
@@ -102,18 +101,20 @@ export function RolePicker(props: RolePickerProps) {
       setQuery("");
       setDrilled(false);
       setExpanded({});
-      // Open on the first area the assignment already draws from, if any.
+      // Open on the first area the assignment already draws from, or fall back
+      // to custom roles / the first granular area so desktop never opens half-blank.
       const first = selected
         .map((role) => picker.optionsByValue.get(role))
         .find((option) => option && option.kind !== "preset");
-      setFocusedId(first?.groupId ?? "");
+      setFocusedId(
+        first?.groupId ?? (compact ? "" : (fallbackGroup?.id ?? "")),
+      );
     }
   };
 
-  // Escape closes the popover and nothing around it. Radix listens for
-  // Escape on the document in the capture phase, and a dialog around the
-  // picker may run its own copy of that listener; taking the key at the
-  // window, one step earlier, keeps it from ever reaching the dialog.
+  // Escape closes the popover and nothing around it. Radix listens for Escape
+  // on the document in the capture phase, and a surrounding dialog may run its
+  // own listener; handling at window capture keeps the dialog open.
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -160,8 +161,8 @@ export function RolePicker(props: RolePickerProps) {
   };
   const previewGroup = (groupId: string) => {
     cancelPreview();
-    // A short hover intent so a diagonal move toward the right pane does not
-    // swap it for every row the pointer crosses on the way.
+    // Short hover intent so diagonal pointer movement toward the right pane
+    // does not swap the pane for every row crossed on the way.
     hoverTimer.current = setTimeout(() => setFocusedId(groupId), 110);
   };
   const openGroup = (groupId: string, event: MouseEvent<HTMLButtonElement>) => {
@@ -171,7 +172,7 @@ export function RolePicker(props: RolePickerProps) {
       setDrilled(true);
       return;
     }
-    // Enter arrives as a click with no pointer detail: carry focus on.
+    // Enter arrives as a click with no pointer detail: carry focus into the pane.
     if (event.detail === 0) {
       requestAnimationFrame(() => focusFirst(rootRef.current, "right"));
     }
@@ -193,7 +194,6 @@ export function RolePicker(props: RolePickerProps) {
     if (!nav) return;
     const root = rootRef.current;
     if (nav === "details") {
-      // The chevron sits beside its row: any arrow but Right returns to it.
       if (!event.key.startsWith("Arrow") || event.key === "ArrowRight") return;
       event.preventDefault();
       const row = roleRow(root, target.dataset.role);
@@ -221,7 +221,6 @@ export function RolePicker(props: RolePickerProps) {
       if (compact) setDrilled(true);
       else requestAnimationFrame(() => focusFirst(root, "right"));
     } else if (event.key === "ArrowRight" && target.dataset.role) {
-      // Right on a role unfolds what it grants, under the row.
       event.preventDefault();
       const role = target.dataset.role;
       setExpanded((current) => ({ ...current, [nav]: role }));
@@ -230,11 +229,9 @@ export function RolePicker(props: RolePickerProps) {
       target.dataset.role &&
       expanded[nav] === target.dataset.role
     ) {
-      // Left folds it again before it means anything else.
       event.preventDefault();
       setExpanded((current) => ({ ...current, [nav]: null }));
     } else if (event.key === " " && target.dataset.group) {
-      // Space takes or drops the whole area; Enter opens it.
       const group = groups.find((entry) => entry.id === target.dataset.group);
       if (group?.kind !== "granular") return;
       event.preventDefault();
@@ -247,8 +244,6 @@ export function RolePicker(props: RolePickerProps) {
   };
 
   const stopScrollChaining = {
-    // Keep wheel and touch scrolling inside the pane when a dialog around the
-    // popover locks page scroll.
     onWheelCapture: (event: { stopPropagation: () => void }) =>
       event.stopPropagation(),
     onTouchMoveCapture: (event: { stopPropagation: () => void }) =>
@@ -280,8 +275,8 @@ export function RolePicker(props: RolePickerProps) {
       <div
         key={group.id}
         className={cn(
-          "flex items-center rounded-sm pl-2 transition-colors hover:bg-accent/60",
-          compact ? "min-h-10" : "h-7",
+          "flex items-center rounded-md pl-2.5 transition-colors hover:bg-accent/60 has-[>[data-nav]:focus-visible]:bg-accent has-[>[data-nav]:focus-visible]:ring-1 has-[>[data-nav]:focus-visible]:ring-ring/50",
+          compact ? "min-h-10" : "min-h-8",
           isFocused && "bg-accent text-accent-foreground hover:bg-accent",
         )}
       >
@@ -296,7 +291,10 @@ export function RolePicker(props: RolePickerProps) {
         ) : (
           <UserCog
             aria-hidden
-            className="size-4 shrink-0 text-muted-foreground"
+            className={cn(
+              "size-4 shrink-0",
+              isFocused ? "text-accent-foreground" : "text-muted-foreground",
+            )}
           />
         )}
         <UnstyledButton
@@ -307,27 +305,33 @@ export function RolePicker(props: RolePickerProps) {
           onMouseLeave={compact ? undefined : cancelPreview}
           onFocus={compact ? undefined : () => setFocusedId(group.id)}
           onClick={(event) => openGroup(group.id, event)}
-          className="flex min-w-0 flex-1 cursor-default select-none items-center gap-1.5 self-stretch rounded-sm pr-1.5 pl-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset"
+          className="flex min-w-0 flex-1 cursor-default select-none items-center gap-2 self-stretch rounded-md pr-2 pl-2 text-left text-sm outline-none"
         >
           <span
             className={cn(
               "min-w-0 flex-1 truncate",
-              state.selectedCount > 0 && "font-medium",
+              (state.selectedCount > 0 || isFocused) && "font-medium",
             )}
           >
             {group.name}
           </span>
           {state.selectedCount > 0 ? (
-            <span className="shrink-0 rounded-full bg-primary/10 px-1.5 text-[11px] leading-4 font-medium text-primary tabular-nums">
+            <span className="shrink-0 rounded-full bg-primary/15 px-1.5 text-[11px] leading-4 font-medium text-primary tabular-nums">
               {state.selectedCount}
               <span className="sr-only"> selected</span>
+            </span>
+          ) : group.kind === "custom" ? (
+            <span className="shrink-0 text-[11px] text-muted-foreground/80 tabular-nums">
+              {state.total}
             </span>
           ) : null}
           <ChevronRight
             aria-hidden
             className={cn(
-              "size-3.5 shrink-0",
-              isFocused ? "text-foreground" : "text-muted-foreground/60",
+              "size-3.5 shrink-0 transition-transform",
+              isFocused
+                ? "translate-x-0.5 text-foreground"
+                : "text-muted-foreground/50",
             )}
           />
         </UnstyledButton>
@@ -335,7 +339,6 @@ export function RolePicker(props: RolePickerProps) {
     );
   };
 
-  const customGroup = groups.find((group) => group.kind === "custom");
   const { paneRem, chromeRem } = compact ? COMPACT_MENU : WIDE_MENU;
   const paneStyle = {
     height: `min(${paneRem}rem, calc(var(--radix-popover-content-available-height) - ${chromeRem}rem))`,
@@ -345,23 +348,27 @@ export function RolePicker(props: RolePickerProps) {
     <nav
       aria-label="Roles and role areas"
       style={paneStyle}
-      className={cn("overflow-y-auto overscroll-contain p-1", SCROLL_FADE)}
+      className="scrollbar-thin space-y-0.5 overflow-y-auto overscroll-contain p-1.5"
       {...stopScrollChaining}
     >
       <SectionLabel>{roleKindLabels.preset}</SectionLabel>
       {picker.presets.map((option) => renderRole(option, "left"))}
       {picker.presets.length === 0 && picker.isPending ? (
-        <p className="px-2 py-1 text-xs text-muted-foreground">
+        <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
           Loading roles…
         </p>
       ) : null}
       {customGroup ? (
-        <div className="mt-1 border-t pt-1">{renderGroupRow(customGroup)}</div>
+        <div className="my-1.5 border-t border-border/60 pt-1.5">
+          {renderGroupRow(customGroup)}
+        </div>
       ) : null}
-      <SectionLabel className={customGroup ? undefined : "mt-1 border-t pt-2"}>
-        {roleKindLabels.granular}
-      </SectionLabel>
-      {picker.granularGroups.map(renderGroupRow)}
+      <div className="my-1.5 border-t border-border/60 pt-1">
+        <SectionLabel>{roleKindLabels.granular}</SectionLabel>
+        <div className="space-y-0.5">
+          {picker.granularGroups.map(renderGroupRow)}
+        </div>
+      </div>
     </nav>
   );
 
@@ -373,9 +380,9 @@ export function RolePicker(props: RolePickerProps) {
 
   const rightPane =
     focusedGroup && focusedState ? (
-      <div style={paneStyle} className="flex min-w-0 flex-col">
+      <div style={paneStyle} className="flex min-w-0 flex-col bg-popover">
         {compact ? (
-          <div className="flex shrink-0 items-center gap-1 border-b pr-3 pl-1">
+          <div className="flex shrink-0 items-center gap-1 border-b border-border/70 pr-3 pl-1">
             <Button
               variant="ghost"
               size="icon-lg"
@@ -392,17 +399,44 @@ export function RolePicker(props: RolePickerProps) {
               {focusedState.selectedCount} of {focusedState.total}
             </span>
           </div>
-        ) : null}
+        ) : (
+          <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/15 px-3">
+            <span className="min-w-0 truncate text-xs font-medium text-foreground/90">
+              {focusedGroup.name}
+            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                {focusedState.selectedCount > 0 ? (
+                  <span>
+                    {focusedState.selectedCount} of {focusedState.total}{" "}
+                    selected
+                  </span>
+                ) : (
+                  <span>
+                    {focusedState.total}{" "}
+                    {focusedState.total === 1 ? "role" : "roles"}
+                  </span>
+                )}
+              </span>
+              {canClearFocused ? (
+                <UnstyledButton
+                  onClick={() => picker.clearGroup(focusedGroup)}
+                  className="rounded-sm text-[11px] font-medium text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <span>Clear</span>
+                  <span className="sr-only"> {focusedGroup.name}</span>
+                </UnstyledButton>
+              ) : null}
+            </div>
+          </div>
+        )}
         <div
-          className={cn(
-            "min-h-0 flex-1 overflow-y-auto overscroll-contain p-1",
-            SCROLL_FADE,
-          )}
+          className="scrollbar-thin min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain p-1.5"
           {...stopScrollChaining}
         >
           {focusedGroup.options.map((option) => renderRole(option, "right"))}
           {focusedGroup.options.length === 0 ? (
-            <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+            <p className="px-3 py-6 text-center text-xs text-muted-foreground">
               No roles here yet.
             </p>
           ) : null}
@@ -420,21 +454,20 @@ export function RolePicker(props: RolePickerProps) {
   const searchPane = (
     <div
       style={paneStyle}
-      className={cn(
-        "overflow-y-auto overscroll-contain p-1",
-        // The empty state is centred in the pane and has nothing to fade.
-        results.length > 0 && SCROLL_FADE,
-      )}
+      className="scrollbar-thin space-y-0.5 overflow-y-auto overscroll-contain p-1.5"
       {...stopScrollChaining}
     >
       {results.length === 0 ? (
-        <div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
+        <div className="flex h-full flex-col items-center justify-center gap-1.5 px-6 text-center">
           <p className="max-w-full truncate text-sm font-medium">
             No roles match “{trimmed}”
           </p>
           <p className="text-xs text-muted-foreground">
             Try a role name or a permission such as{" "}
-            <span className="font-mono text-[11px]">agent:read</span>.
+            <span className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground/85">
+              agent:read
+            </span>
+            .
           </p>
           <Button
             variant="outline"
@@ -457,9 +490,8 @@ export function RolePicker(props: RolePickerProps) {
   const singleLine = /(^|\s)flex-nowrap(\s|$)/.test(className ?? "");
   const visible = selected.slice(0, maxBadgeDisplay);
   const hiddenCount = selected.length - visible.length;
-  // The area "Clear" belongs to whatever the right pane is showing.
-  const showAreaClear =
-    !trimmed && !!focusedGroup && (!compact || drilled) && canClearFocused;
+  const showCompactAreaClear =
+    compact && !trimmed && !!focusedGroup && drilled && canClearFocused;
 
   return (
     <Popover open={!disabled && open} onOpenChange={handleOpenChange}>
@@ -488,21 +520,21 @@ export function RolePicker(props: RolePickerProps) {
             }
           }}
           className={cn(
-            "flex h-auto min-h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background px-2 py-1 text-sm shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/30",
-            open && "border-ring ring-[3px] ring-ring/50",
+            "flex h-auto min-h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-1.5 text-sm shadow-xs outline-none transition-[color,box-shadow,border-color] hover:border-ring/40 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/30",
+            open && "border-ring ring-2 ring-ring/25",
             disabled && "cursor-not-allowed opacity-50",
             className,
-            singleLine && "h-9 overflow-hidden",
+            singleLine && "h-9 overflow-hidden py-1",
           )}
         >
           <div
             className={cn(
-              "flex min-w-0 flex-1 items-center gap-1",
+              "flex min-w-0 flex-1 items-center gap-1.5",
               singleLine ? "flex-nowrap overflow-hidden" : "flex-wrap",
             )}
           >
             {selected.length === 0 ? (
-              <span className="truncate px-1 text-muted-foreground">
+              <span className="truncate text-muted-foreground">
                 {picker.isPending ? "Loading roles…" : placeholder}
               </span>
             ) : (
@@ -514,13 +546,13 @@ export function RolePicker(props: RolePickerProps) {
                     <Badge
                       key={role}
                       variant="secondary"
-                      className="max-w-full min-w-0 shrink gap-0.5 overflow-hidden pr-1"
+                      className="max-w-full min-w-0 shrink gap-1 overflow-hidden rounded-md py-0.5 pr-1.5 pl-2 font-medium"
                     >
                       <span className="min-w-0 truncate">{label}</span>
                       {locked ? null : (
                         <UnstyledButton
                           aria-label={`Remove ${label}`}
-                          className="relative shrink-0 rounded-full text-muted-foreground outline-none after:absolute after:-inset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                          className="relative -mr-0.5 shrink-0 rounded-sm p-0.5 text-muted-foreground/75 outline-none transition-colors after:absolute after:-inset-1.5 hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                           onPointerDown={(event) => event.stopPropagation()}
                           onClick={(event) => {
                             event.preventDefault();
@@ -545,7 +577,7 @@ export function RolePicker(props: RolePickerProps) {
           <ChevronDown
             aria-hidden
             className={cn(
-              "size-4 shrink-0 text-muted-foreground transition-transform",
+              "size-4 shrink-0 text-muted-foreground transition-transform duration-150",
               open && "rotate-180",
             )}
           />
@@ -554,25 +586,26 @@ export function RolePicker(props: RolePickerProps) {
       <PopoverContent
         align="start"
         side={side}
+        sideOffset={6}
         collisionPadding={COLLISION_PADDING}
         aria-label={ariaLabel}
         className={cn(
-          "flex max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0",
+          "flex max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-lg border-border/80 p-0 shadow-lg",
           compact
-            ? "w-[min(22rem,calc(100vw-2rem))]"
-            : "w-[min(32rem,calc(100vw-2rem))]",
+            ? "w-[max(var(--radix-popover-trigger-width),min(22rem,calc(100vw-2rem)))]"
+            : "w-[max(var(--radix-popover-trigger-width),min(35rem,calc(100vw-2rem)))]",
         )}
-        // Phones would raise the keyboard over the list on open.
+        // Phones would raise the on-screen keyboard over the list on open.
         onOpenAutoFocus={(event) => {
           if (compact) event.preventDefault();
         }}
         onKeyDown={onNavKeyDown}
       >
         <div ref={rootRef} className="flex min-h-0 flex-col">
-          <div className="flex shrink-0 items-center gap-2 border-b pr-1 pl-3">
+          <div className="flex shrink-0 items-center gap-2.5 border-b border-border/70 px-3">
             <Search
               aria-hidden
-              className="size-3.5 shrink-0 text-muted-foreground"
+              className="size-4 shrink-0 text-muted-foreground/70"
             />
             <Input
               ref={inputRef}
@@ -582,8 +615,8 @@ export function RolePicker(props: RolePickerProps) {
               placeholder="Search roles or permissions…"
               aria-label="Search roles"
               className={cn(
-                "rounded-none border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent",
-                compact ? "h-11" : "h-8 md:text-sm",
+                "rounded-none border-0 bg-transparent px-0 shadow-none placeholder:text-muted-foreground/70 focus-visible:ring-0 dark:bg-transparent",
+                compact ? "h-11" : "h-10 md:text-sm",
               )}
             />
             {query ? (
@@ -591,7 +624,6 @@ export function RolePicker(props: RolePickerProps) {
                 variant="ghost"
                 size={compact ? "icon-lg" : "icon-xs"}
                 aria-label="Clear search"
-                className={compact ? undefined : "-my-0.5"}
                 onClick={() => {
                   setQuery("");
                   inputRef.current?.focus();
@@ -610,15 +642,17 @@ export function RolePicker(props: RolePickerProps) {
               leftPane
             )
           ) : (
-            <div className="grid grid-cols-[13.5rem_minmax(0,1fr)]">
-              <div className="border-r">{leftPane}</div>
+            <div className="grid grid-cols-[14rem_minmax(0,1fr)]">
+              <div className="border-r border-border/70 bg-muted/15">
+                {leftPane}
+              </div>
               {rightPane}
             </div>
           )}
           <div
             className={cn(
-              "flex shrink-0 items-center gap-1 border-t bg-muted/30 pr-1 pl-3",
-              compact ? "py-1.5 pr-2" : "h-8",
+              "flex shrink-0 items-center gap-2 border-t border-border/70 bg-muted/20 px-3",
+              compact ? "py-2" : "py-1.5",
             )}
           >
             <div
@@ -640,10 +674,10 @@ export function RolePicker(props: RolePickerProps) {
                 </span>
               )}
             </div>
-            {showAreaClear && focusedGroup ? (
+            {showCompactAreaClear && focusedGroup ? (
               <Button
                 variant="ghost"
-                size={compact ? "lg" : "xs"}
+                size="lg"
                 className="min-w-0 shrink text-muted-foreground"
                 onClick={() => picker.clearGroup(focusedGroup)}
               >
@@ -659,9 +693,11 @@ export function RolePicker(props: RolePickerProps) {
                 <span>Clear all</span>
               </Button>
             ) : null}
-            {/* The menu covers what is under the field, in a dialog its Save
-                button too, so it always has its own way back. */}
-            <Button size={compact ? "lg" : "xs"} onClick={() => setOpen(false)}>
+            <Button
+              variant="outline"
+              size={compact ? "lg" : "xs"}
+              onClick={() => setOpen(false)}
+            >
               Done
             </Button>
           </div>
@@ -676,21 +712,12 @@ export function RolePicker(props: RolePickerProps) {
 // ============================================================================
 
 /**
- * Desktop: 2rem search + 17.5rem pane + 2rem footer and two hairlines, just
- * under 22rem in all.
+ * Desktop: 2.5rem search + 18rem pane + 2.5rem footer and hairlines (~23.25rem).
  */
-const WIDE_MENU = { paneRem: 17.5, chromeRem: 4.25 };
+const WIDE_MENU = { paneRem: 18, chromeRem: 5.25 };
 const COMPACT_MENU = { paneRem: 22, chromeRem: 6.75 };
 /** How close the menu may come to the window's edge, in px. */
 const COLLISION_PADDING = 16;
-
-/**
- * A scrolling pane ends at a fixed height, wherever that falls in its rows.
- * The last stretch fades out, so a row cut by the edge reads as a list that
- * goes on; the padding lets the last row scroll clear of the fade.
- */
-const SCROLL_FADE =
-  "scroll-pb-5 pb-5 [mask-image:linear-gradient(to_bottom,black_calc(100%-1.25rem),transparent)]";
 
 /**
  * Which side of its field the menu opens on in a dialog: above, when under
@@ -729,7 +756,7 @@ function SectionLabel({
   return (
     <div
       className={cn(
-        "px-2 pt-1.5 pb-1 text-[11px] leading-4 font-medium text-muted-foreground",
+        "px-2.5 pt-1 pb-1 text-[11px] leading-4 font-medium text-muted-foreground/85",
         className,
       )}
     >
@@ -739,8 +766,9 @@ function SectionLabel({
 }
 
 /**
- * One line: checkbox, name, a quiet trailing hint, and a chevron that unfolds
- * the details under the row.
+ * One role option row: checkbox (or lock), role name, optional compact status
+ * pill (`Required` or search category), and a progressive-disclosure chevron
+ * that unfolds the full role details beneath the row.
  */
 function RoleRow({
   option,
@@ -761,36 +789,27 @@ function RoleRow({
   onToggleExpanded: () => void;
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
-  // The pane scrolls to keep the unfolded block in view; its size never moves.
   useEffect(() => {
     if (expanded) rowRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [expanded]);
   const checked = picker.isSelected(option.value);
   const locked = picker.isLocked(option);
   const lastRequired = picker.isLastRequired(option.value);
-  const covering = picker.coveredBy(option);
   const blocked = picker.disabled || locked || lastRequired;
   const groupLabel =
     option.kind === "granular" ? option.groupName : roleKindLabels[option.kind];
-  const trailing = locked
-    ? "Can't grant"
-    : lastRequired
-      ? "Required"
-      : covering
-        ? `Included in ${covering.label}`
-        : showGroup
-          ? groupLabel
-          : null;
 
   return (
     <div
       ref={rowRef}
       className={cn(
-        "rounded-sm transition-colors hover:bg-accent/60 focus-within:bg-accent/60",
+        "group/row rounded-md transition-colors hover:bg-accent/60 has-[>[data-nav=left]:focus-visible]:bg-accent has-[>[data-nav=left]:focus-visible]:ring-1 has-[>[data-nav=left]:focus-visible]:ring-ring/50 has-[>[data-nav=right]:focus-visible]:bg-accent has-[>[data-nav=right]:focus-visible]:ring-1 has-[>[data-nav=right]:focus-visible]:ring-ring/50 has-[>[data-nav=result]:focus-visible]:bg-accent has-[>[data-nav=result]:focus-visible]:ring-1 has-[>[data-nav=result]:focus-visible]:ring-ring/50",
         expanded && "bg-accent/40",
       )}
     >
-      <div className={cn("flex items-stretch", compact ? "min-h-10" : "h-7")}>
+      <div
+        className={cn("flex items-stretch", compact ? "min-h-10" : "min-h-8")}
+      >
         <UnstyledButton
           role="checkbox"
           aria-checked={checked}
@@ -799,7 +818,7 @@ function RoleRow({
           data-role={option.value}
           onClick={() => picker.toggle(option)}
           className={cn(
-            "flex min-w-0 flex-1 select-none items-center gap-2 rounded-sm pr-1 pl-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset",
+            "flex min-w-0 flex-1 select-none items-center gap-2.5 rounded-md pr-1 pl-2.5 text-left text-sm outline-none",
             blocked ? "cursor-not-allowed" : "cursor-default",
           )}
         >
@@ -812,34 +831,33 @@ function RoleRow({
             <span
               aria-hidden
               className={cn(
-                "flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-input shadow-xs dark:bg-input/30",
+                "flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-input shadow-2xs transition-colors dark:bg-input/30",
                 checked &&
                   "border-primary bg-primary text-primary-foreground dark:bg-primary",
-                lastRequired && "opacity-60",
+                lastRequired && "opacity-65",
               )}
             >
               {checked ? <Check className="size-3.5" /> : null}
             </span>
           )}
-          {/* One clipped line that wraps: a hint that does not fit beside the
-              whole name drops to a second, hidden line instead of squeezing
-              it. The expanded block carries the same reason in full. */}
-          <span className="flex h-5 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden leading-5">
-            <span
-              className={cn(
-                "max-w-full flex-[1_0_auto] truncate",
-                checked && "font-medium",
-                locked && "text-muted-foreground",
-              )}
-            >
-              {option.label}
-            </span>
-            {trailing ? (
-              <span className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground">
-                {trailing}
-              </span>
-            ) : null}
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate",
+              checked && "font-medium text-foreground",
+              locked && "text-muted-foreground",
+            )}
+          >
+            {option.label}
           </span>
+          {lastRequired ? (
+            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] leading-3.5 font-medium text-muted-foreground">
+              Required
+            </span>
+          ) : showGroup ? (
+            <span className="shrink-0 text-[11px] text-muted-foreground/80">
+              {groupLabel}
+            </span>
+          ) : null}
         </UnstyledButton>
         <UnstyledButton
           data-nav="details"
@@ -848,22 +866,24 @@ function RoleRow({
           aria-expanded={expanded}
           onClick={onToggleExpanded}
           className={cn(
-            "flex shrink-0 items-center justify-center self-stretch rounded-sm text-muted-foreground/60 outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset",
-            compact ? "w-10" : "w-6",
-            expanded && "text-foreground",
+            "flex shrink-0 items-center justify-center self-stretch rounded-md text-muted-foreground/70 outline-none transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:text-foreground focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:ring-inset",
+            compact ? "w-10" : "mr-0.5 my-0.5 w-7",
+            expanded
+              ? "bg-accent/70 text-foreground opacity-100"
+              : "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(hover:none)]:opacity-100",
           )}
         >
           <ChevronDown
             aria-hidden
             className={cn(
-              "size-3.5 transition-transform",
+              "size-3.5 transition-transform duration-150",
               expanded && "rotate-180",
             )}
           />
         </UnstyledButton>
       </div>
       {expanded ? (
-        <div className="pr-2 pb-1.5 pl-8 text-xs">
+        <div className="mt-0.5 mr-2 mb-2 ml-[1.125rem] border-l-2 border-border/70 py-0.5 pl-3 text-xs">
           <RoleDetails option={option} picker={picker} compact={compact} />
         </div>
       ) : null}
@@ -891,14 +911,16 @@ function RoleDetails({
     : option.permissions.slice(0, MAX_LISTED_PERMISSIONS);
   const more = total - MAX_LISTED_PERMISSIONS;
   return (
-    <div className="space-y-1 leading-4 break-words">
+    <div className="space-y-1.5 leading-4 break-words">
       {option.description ? (
-        <p className="text-muted-foreground">{option.description}</p>
+        <p className="text-muted-foreground leading-relaxed">
+          {option.description}
+        </p>
       ) : null}
       {locked ? (
-        <p>
-          You can't grant this. It needs{" "}
-          <span className="font-medium">
+        <p className="text-[11px] text-muted-foreground">
+          You can&apos;t grant this. It needs{" "}
+          <span className="font-medium text-foreground">
             {missing
               .slice(0, 2)
               .map(
@@ -911,21 +933,25 @@ function RoleDetails({
           {missing.length > 2 ? (
             <span> and {missing.length - 2} more</span>
           ) : null}
-          , which you don't hold.
+          , which you don&apos;t hold.
         </p>
       ) : null}
       {picker.isLastRequired(option.value) ? (
-        <p>
+        <p className="text-[11px] text-muted-foreground">
           {picker.minSelected === 1
             ? "At least one role is required. Add another to remove this one."
             : `At least ${picker.minSelected} roles are required.`}
         </p>
       ) : null}
       {covering ? (
-        <p>Included in {covering.label}, which already grants all of this.</p>
+        <p className="text-[11px] text-muted-foreground">
+          Included in{" "}
+          <span className="font-medium text-foreground">{covering.label}</span>,
+          which already grants all of this.
+        </p>
       ) : null}
       {total === 0 ? (
-        <p className="text-muted-foreground">No permissions</p>
+        <p className="text-[11px] text-muted-foreground">No permissions</p>
       ) : (
         <ul
           aria-label={`${total} ${total === 1 ? "permission" : "permissions"}`}
@@ -934,7 +960,7 @@ function RoleDetails({
           {shown.map((permission) => (
             <li
               key={permission.key}
-              className="max-w-full truncate rounded-sm border bg-background px-1.5 text-[11px] leading-[1.125rem]"
+              className="max-w-full truncate rounded bg-muted/75 px-1.5 py-0.5 text-[11px] leading-4 text-foreground/85"
             >
               {permission.label}
             </li>
@@ -945,7 +971,7 @@ function RoleDetails({
                 aria-expanded={showAll}
                 onClick={() => setShowAll((current) => !current)}
                 className={cn(
-                  "rounded-sm px-1 text-[11px] leading-[1.125rem] font-medium text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/60",
+                  "rounded px-1.5 py-0.5 text-[11px] leading-4 font-medium text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/60",
                   compact && "inline-flex min-h-10 items-center",
                 )}
               >

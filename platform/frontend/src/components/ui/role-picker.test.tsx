@@ -186,6 +186,50 @@ describe("RolePicker", () => {
     expect(granted).not.toHaveTextContent("configure-runtime");
   });
 
+  it("keeps redundancy details inside the unfolded row instead of repeating inline on every option", async () => {
+    vi.mocked(useRoles).mockReturnValue({
+      data: [
+        {
+          id: "member",
+          role: "member",
+          name: "Member",
+          predefined: true,
+          permission: { agent: ["read"] },
+        },
+        {
+          id: "subset",
+          role: "subset",
+          name: "Subset Role",
+          predefined: false,
+          permission: { agent: ["read"] },
+        },
+      ],
+      isPending: false,
+    } as unknown as ReturnType<typeof useRoles>);
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    await user.click(screen.getByRole("combobox", { name: "Roles" }));
+    // Desktop opens Custom roles on the right automatically when custom roles exist.
+    expect(
+      screen.getByRole("checkbox", { name: "Subset Role" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Included in/)).toBeNull();
+
+    await user.click(
+      screen.getByRole("button", { name: "Show what Subset Role grants" }),
+    );
+    expect(
+      screen.getByText(
+        (_, node) =>
+          node?.tagName === "P" &&
+          (node.textContent ?? "").includes(
+            "Included in Member, which already grants all of this.",
+          ),
+      ),
+    ).toBeVisible();
+  });
+
   it("finds a granular role by searching across areas", async () => {
     const user = userEvent.setup();
     render(<Harness />);

@@ -371,6 +371,34 @@ div:has(> [data-testid="emoji-picker-list-header"]) {
   }
 }
 
+/* Thin scrollbar for popovers, menus, and picker scrollports */
+@utility scrollbar-thin {
+  --picker-scrollbar-thumb: color-mix(
+    in oklab,
+    var(--muted-foreground) 72%,
+    var(--popover)
+  );
+  --picker-scrollbar-track: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--picker-scrollbar-thumb) var(--picker-scrollbar-track);
+
+  @supports not (scrollbar-color: auto) {
+    scrollbar-width: auto;
+
+    &::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    &::-webkit-scrollbar-track {
+      background: var(--picker-scrollbar-track);
+    }
+    &::-webkit-scrollbar-thumb {
+      background: var(--picker-scrollbar-thumb);
+      border-radius: 9999px;
+    }
+  }
+}
+
 /* Thin scrollbar for sidebar scroll regions */
 @utility scrollbar-sidebar {
   scrollbar-width: thin;

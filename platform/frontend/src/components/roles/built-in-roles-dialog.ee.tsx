@@ -299,7 +299,7 @@ function BuiltInRolesDialogBody({
           ref={listRef}
           tabIndex={-1}
           className={cn(
-            "min-h-0 w-full overflow-y-auto overscroll-contain outline-none md:block md:w-72 md:shrink-0 md:border-r",
+            "scrollbar-thin min-h-0 w-full overflow-y-auto overscroll-contain outline-none md:block md:w-72 md:shrink-0 md:border-r",
             view === "detail" && "hidden",
           )}
         >
@@ -386,7 +386,7 @@ function BuiltInRolesDialogBody({
         <div
           key={shown?.value ?? "none"}
           className={cn(
-            "min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain md:block",
+            "scrollbar-thin min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain md:block",
             view === "list" && "hidden",
           )}
         >

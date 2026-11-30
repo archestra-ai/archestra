@@ -740,8 +740,9 @@ export function McpCatalogForm({
         onClick={(event) => event.stopPropagation()}
       >
         <Badge
+          size="xs"
           variant="secondary"
-          className="text-[10px] tracking-wide hover:bg-secondary/80"
+          className="tracking-wide hover:bg-secondary/80"
         >
           OIDC not configured
           <ExternalLink className="ml-1 h-3 w-3" />
@@ -2851,8 +2852,9 @@ function AuthMethodCard(params: {
             {params.customBadge ??
               (params.badge && (
                 <Badge
+                  size="xs"
                   variant={params.badge.variant ?? "default"}
-                  className="text-[10px] tracking-wide"
+                  className="tracking-wide"
                 >
                   {params.badge.label}
                 </Badge>

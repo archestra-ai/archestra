@@ -851,8 +851,9 @@ export function ConversationSearchPalette({
           )}
           {isPending && (
             <Badge
+              size="xs"
               variant="destructive"
-              className="absolute right-3 top-2.5 text-[10px] shadow-sm animate-in fade-in zoom-in duration-200"
+              className="absolute right-3 top-2.5 shadow-sm animate-in fade-in zoom-in duration-200"
             >
               Press "{altKey} {SHORTCUT_DELETE.label}" to confirm
             </Badge>

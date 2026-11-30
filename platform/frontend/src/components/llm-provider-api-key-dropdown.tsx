@@ -253,10 +253,7 @@ export function LlmProviderApiKeyDropdown({
                       : selectedKey.name}
                   </span>
                   {selectedKeyIsSubscription && (
-                    <Badge
-                      variant="secondary"
-                      className="shrink-0 px-1.5 py-0 text-[10px]"
-                    >
+                    <Badge size="xs" variant="secondary" className="shrink-0">
                       {selectedKey.requiresReauthentication
                         ? "Reconnect required"
                         : "Per-user"}
@@ -443,8 +440,9 @@ export function LlmProviderApiKeyDropdown({
                       />
                       <span className="truncate">{key.name}</span>
                       <Badge
+                        size="xs"
                         variant={key.connectRequired ? "outline" : "secondary"}
-                        className="shrink-0 px-1 py-0 text-[10px]"
+                        className="shrink-0 px-1"
                       >
                         {key.requiresReauthentication
                           ? "Reconnect required"

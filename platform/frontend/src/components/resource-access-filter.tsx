@@ -441,8 +441,9 @@ function CheckboxRow({
         <span className="shrink-0 font-medium">{label}</span>
         {badge && (
           <Badge
+            size="xs"
             variant="outline"
-            className="h-4 shrink-0 self-center px-1 text-[10px] font-normal"
+            className="h-4 shrink-0 self-center px-1 font-normal"
           >
             {badge}
           </Badge>

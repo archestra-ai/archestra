@@ -493,8 +493,8 @@ function GuardrailsDescription() {
 function BlobProvidersDescription() {
   return (
     <>
-      Object storage that features write files to, such as scheduled cost
-      exports. Configure a bucket once and reuse it everywhere.{" "}
+      Connect cloud storage once and reuse it wherever exported files are saved,
+      such as scheduled cost exports.{" "}
       <ExternalDocsLink href={getDocsUrl(DocsPage.PlatformBlobProviders)}>
         Learn more
       </ExternalDocsLink>

@@ -322,7 +322,7 @@ export function BlobProvidersTable({
           }
           emptyIcon={HardDrive}
           emptyMessage="No blob providers yet"
-          emptyDescription="Connect the bucket or container that features such as scheduled cost exports write files to."
+          emptyDescription="Connect Amazon S3, Google Cloud Storage, or Azure Blob Storage to save exported files like scheduled cost exports."
           hasActiveFilters={hasActiveFilters}
           filteredEmptyMessage="No blob providers match your filters"
           onClearFilters={clearFilters}

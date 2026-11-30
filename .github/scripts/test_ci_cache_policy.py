@@ -73,7 +73,7 @@ class CachePolicyTests(unittest.TestCase):
 
     def test_each_release_line_keeps_its_own_platform_e2e_cache(self):
         workflow = (ROOT / ".github/workflows/platform-e2e-tests.yml").read_text()
-        step = workflow.split("      - name: Resolve platform build cache\n", 1)[1].split("      - name:", 1)[0]
+        step = workflow.split("      - name: Resolve platform build cache\n", 1)[1].split("\n\n", 1)[0]
         script = "\n".join(line[10:] for line in step.split("        run: |\n", 1)[1].splitlines())
         main, line = ("registry.test/platform:buildcache", "min"), ("registry.test/platform:buildcache-release-1.4", "max")
         for base_ref, expected in (("refs/heads/main", main), ("main", main), ("feature/cache", main),

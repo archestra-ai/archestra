@@ -177,9 +177,16 @@ FROM node:24.22.3-alpine3.23@sha256:3946fb783fdce8a2812136ea694bc95c698c4f4096f3
 ARG TARGETARCH
 ARG DAGGER_VERSION
 RUN apk add --no-cache skopeo
-RUN skopeo copy --override-os linux --override-arch "${TARGETARCH}" \
-        "docker://registry.dagger.io/engine:${DAGGER_VERSION}" \
-        "docker-archive:/dagger-engine.tar:registry.dagger.io/engine:${DAGGER_VERSION}"
+# registry.dagger.io sometimes answers a layer request with a 5xx. Try the
+# copy three times so one failed request does not fail the image build.
+RUN for attempt in 1 2 3; do \
+        rm -f /dagger-engine.tar; \
+        if skopeo copy --override-os linux --override-arch "${TARGETARCH}" \
+            "docker://registry.dagger.io/engine:${DAGGER_VERSION}" \
+            "docker-archive:/dagger-engine.tar:registry.dagger.io/engine:${DAGGER_VERSION}"; then break; fi; \
+        if [ "${attempt}" -eq 3 ]; then exit 1; fi; \
+        sleep "$((attempt * 10))"; \
+    done
 
 # <----- M-Files VAF Add On ----->
 # Compile the add-on from this checkout's source so every platform image

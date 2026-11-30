@@ -182,9 +182,16 @@ ARG TARGETARCH
 ARG DAGGER_VERSION
 RUN apk add --no-cache skopeo
 # skopeo stages layers in /var/tmp, which the hardened Node image leaves out.
-RUN mkdir -p /var/tmp && skopeo copy --override-os linux --override-arch "${TARGETARCH}" \
-        "docker://registry.dagger.io/engine:${DAGGER_VERSION}" \
-        "docker-archive:/dagger-engine.tar:registry.dagger.io/engine:${DAGGER_VERSION}"
+# registry.dagger.io sometimes answers a layer request with a 5xx. Try the
+# copy three times so one failed request does not fail the image build.
+RUN mkdir -p /var/tmp && for attempt in 1 2 3; do \
+        rm -f /dagger-engine.tar; \
+        if skopeo copy --override-os linux --override-arch "${TARGETARCH}" \
+            "docker://registry.dagger.io/engine:${DAGGER_VERSION}" \
+            "docker-archive:/dagger-engine.tar:registry.dagger.io/engine:${DAGGER_VERSION}"; then break; fi; \
+        if [ "${attempt}" -eq 3 ]; then exit 1; fi; \
+        sleep "$((attempt * 10))"; \
+    done
 
 # <----- M-Files VAF Add On ----->
 # Compile the add-on from this checkout's source so every platform image

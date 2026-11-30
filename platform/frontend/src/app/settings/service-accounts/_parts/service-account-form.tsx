@@ -156,9 +156,13 @@ export function ServiceAccountFormSections({
         />
         <div className="space-y-2">
           <Label htmlFor="service-account-role">Roles</Label>
+          <FieldDescription id="service-account-role-description">
+            Roles decide what the account can do.
+          </FieldDescription>
           <RoleSelect
             multiple
             id="service-account-role"
+            aria-describedby="service-account-role-description"
             value={role}
             onValueChange={(value) => {
               form.setValue("role", value, { shouldDirty: true });
@@ -167,9 +171,6 @@ export function ServiceAccountFormSections({
             placeholder="Select a role"
             className="w-full"
           />
-          <FieldDescription>
-            Roles decide what the account can do.
-          </FieldDescription>
         </div>
         <RoleAssignmentBlockedNotice
           error={error}

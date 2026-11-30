@@ -110,7 +110,7 @@ function InviteByLinkCardContent({
           <>
             <div className="space-y-2">
               <Label htmlFor="email">Email address</Label>
-              <FieldDescription>
+              <FieldDescription id="email-description">
                 The email of the person you want to invite
               </FieldDescription>
               <Input
@@ -125,7 +125,11 @@ function InviteByLinkCardContent({
                 }}
                 disabled={createMutation.isPending}
                 aria-invalid={emailTaken ? true : undefined}
-                aria-describedby={emailTaken ? "email-problem" : undefined}
+                aria-describedby={
+                  emailTaken
+                    ? "email-description email-problem"
+                    : "email-description"
+                }
                 data-testid={E2eTestId.InviteEmailInput}
               />
               {email && !isValidEmail && (
@@ -146,9 +150,13 @@ function InviteByLinkCardContent({
 
             <div className="space-y-2">
               <Label htmlFor="role">Roles</Label>
+              <FieldDescription id="role-description">
+                The roles this person will have in your organization
+              </FieldDescription>
               <RoleSelect
                 multiple
                 id="role"
+                aria-describedby="role-description"
                 value={role}
                 onValueChange={(value) => {
                   setRole(value as AnyRoleName);
@@ -159,9 +167,6 @@ function InviteByLinkCardContent({
                 data-testid={E2eTestId.InviteRoleSelect}
                 className="w-full"
               />
-              <FieldDescription>
-                The roles this person will have in your organization
-              </FieldDescription>
             </div>
             <RoleAssignmentBlockedNotice
               error={createMutation.error}
@@ -170,10 +175,17 @@ function InviteByLinkCardContent({
           </>
         ) : (
           <div className="space-y-2">
-            <Label>Invitation link</Label>
+            <Label htmlFor="invitation-link">Invitation link</Label>
+            <FieldDescription id="invitation-link-description">
+              Send this link to{" "}
+              <span className="font-medium">{invitation.email}</span>. They join
+              with these roles:{" "}
+              <span className="font-medium">{roleNames(role).join(", ")}</span>
+            </FieldDescription>
             <div className="flex items-center gap-2">
               <Input
-                aria-label="Invitation link"
+                id="invitation-link"
+                aria-describedby="invitation-link-description"
                 value={invitationLink}
                 readOnly
                 className="flex-1"
@@ -194,12 +206,6 @@ function InviteByLinkCardContent({
                 )}
               </Button>
             </div>
-            <FieldDescription>
-              Send this link to{" "}
-              <span className="font-medium">{invitation.email}</span>. They join
-              with these roles:{" "}
-              <span className="font-medium">{roleNames(role).join(", ")}</span>
-            </FieldDescription>
           </div>
         )}
       </div>

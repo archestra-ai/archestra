@@ -169,9 +169,13 @@ export function CreateServiceAccountDialog({
           </div>
           <div className="space-y-2">
             <Label htmlFor="service-account-role">Roles</Label>
+            <FieldDescription id="service-account-role-description">
+              Roles decide what the account can do.
+            </FieldDescription>
             <RoleSelect
               multiple
               id="service-account-role"
+              aria-describedby="service-account-role-description"
               value={role}
               onValueChange={(value) => {
                 form.setValue("role", value, { shouldDirty: true });
@@ -180,9 +184,6 @@ export function CreateServiceAccountDialog({
               placeholder="Select a role"
               className="w-full"
             />
-            <FieldDescription>
-              Roles decide what the account can do.
-            </FieldDescription>
           </div>
           <RoleAssignmentBlockedNotice
             error={createMutation.error}

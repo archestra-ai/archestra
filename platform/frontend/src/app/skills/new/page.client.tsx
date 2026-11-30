@@ -34,8 +34,8 @@ import { WizardStepper } from "@/components/wizard-stepper";
 import { useSession } from "@/lib/auth/auth.query";
 import { useRouter } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
-import { parseManifestFields } from "@/lib/skills/manifest-compose";
 import type { SkillManifestProblem } from "@/lib/skills/manifest-problem";
+import { parseManifestFields } from "@/lib/skills/manifest-read";
 import {
   type SkillCatalogResult,
   useCreateSkill,

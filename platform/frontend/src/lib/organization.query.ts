@@ -32,7 +32,7 @@ import {
   handleApiError,
   throwOnApiError,
   toApiError,
-} from "./utils";
+} from "./utils/api";
 
 export const appearanceKeys = {
   all: ["appearance"] as const,

@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/collapsible";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Progress } from "@/components/ui/progress";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/utils/tailwind";
 import type {
   ConsultDiagnostics,
   ConsultView,

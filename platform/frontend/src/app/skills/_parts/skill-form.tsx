@@ -20,11 +20,11 @@ import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { setManifestFrontmatterField } from "@/lib/skills/manifest-compose";
 import {
   findFrontmatterNotKept,
   parseManifestFields,
-  setManifestFrontmatterField,
-} from "@/lib/skills/manifest-compose";
+} from "@/lib/skills/manifest-read";
 import { SkillAccessFields } from "./skill-access-fields";
 import {
   SKILL_WIZARD_EDITOR_CLASS,

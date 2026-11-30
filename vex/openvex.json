@@ -3,8 +3,8 @@
   "@id": "https://github.com/archestra-ai/archestra/blob/main/vex/openvex.json",
   "author": "Archestra (https://archestra.ai)",
   "role": "Document Creator",
-  "timestamp": "2026-11-23T08:58:18Z",
-  "version": 29,
+  "timestamp": "2026-11-30T08:31:38Z",
+  "version": 52,
   "statements": [
     {
       "vulnerability": {
@@ -492,6 +492,159 @@
     },
     {
       "vulnerability": {
+        "name": "CVE-2026-11856"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@7.88.1-10%2Bdeb12u15?arch=amd64&distro=debian-12.15"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@7.88.1-10%2Bdeb12u15?arch=amd64&distro=debian-12.15"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@7.88.1-10%2Bdeb12u15?arch=amd64&distro=debian-12.15"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@7.88.1-10%2Bdeb12u15?arch=amd64&distro=debian-12.15"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@7.88.1-10%2Bdeb12u15?arch=amd64&distro=debian-12.15"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The curl package holds only the curl command-line tool (/usr/bin/curl and, where present, the wcurl script that runs it); the library is the separate libcurl package. curl's advisory states the command-line tool is not affected: the flaw needs an application that reuses one libcurl handle with Digest authentication across different origins."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-11856"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The curl package holds only the curl command-line tool (/usr/bin/curl and, where present, the wcurl script that runs it); the library is the separate libcurl package. curl's advisory states the command-line tool is not affected: the flaw needs an application that reuses one libcurl handle with Digest authentication across different origins."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-11856"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7?arch=amd64&distro=debian-13.7"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The curl package holds only the curl command-line tool (/usr/bin/curl and, where present, the wcurl script that runs it); the library is the separate libcurl package. curl's advisory states the command-line tool is not affected: the flaw needs an application that reuses one libcurl handle with Digest authentication across different origins."
+    },
+    {
+      "vulnerability": {
         "name": "CVE-2026-119586"
       },
       "products": [
@@ -549,6 +702,1140 @@
       "timestamp": "2026-11-20T02:54:17Z",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "The injection is in the sqlite3 command-line shell's .recover command. The image installs only Alpine's sqlite-libs (/usr/lib/libsqlite3.so.3.53.4, no shell or recover code) and no sqlite3 executable."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/ffmpeg@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/ffmpeg@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/ffmpeg@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/ffmpeg@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/ffmpeg@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The flaw is in libavfilter's deband filter and is triggered only by a runtime 'coupling' command, which reaches a filter only from the filtergraph given to ffmpeg or ffplay (sendcmd or zmq filters) or from ffmpeg's interactive 'c' key on its terminal; media input cannot send filter commands. The image's command runs node, and nothing in the image outside the FFmpeg libraries and their documentation names the deband filter, so only whoever starts ffmpeg chooses the filtergraph."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/ffmpeg@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/ffmpeg@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/ffmpeg@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/ffmpeg@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/ffmpeg@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/ffmpeg@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/ffmpeg@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/ffmpeg@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The flaw is in libavfilter's deband filter and is triggered only by a runtime 'coupling' command, which reaches a filter only from the filtergraph given to ffmpeg or ffplay (sendcmd or zmq filters) or from ffmpeg's interactive 'c' key on its terminal; media input cannot send filter commands. The image's command runs node, and nothing in the image outside the FFmpeg libraries and their documentation names the deband filter, so only whoever starts ffmpeg chooses the filtergraph."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavfilter8@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavfilter8@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavfilter8@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavfilter8@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavfilter8@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The flaw is in libavfilter's deband filter and is triggered only by a runtime 'coupling' command, which reaches a filter only from the filtergraph given to ffmpeg or ffplay (sendcmd or zmq filters) or from ffmpeg's interactive 'c' key on its terminal; media input cannot send filter commands. The image's command runs node, and nothing in the image outside the FFmpeg libraries and their documentation names the deband filter, so only whoever starts ffmpeg chooses the filtergraph."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavfilter10@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavfilter10@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavfilter10@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavfilter10@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavfilter10@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavfilter10@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavfilter10@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavfilter10@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The flaw is in libavfilter's deband filter and is triggered only by a runtime 'coupling' command, which reaches a filter only from the filtergraph given to ffmpeg or ffplay (sendcmd or zmq filters) or from ffmpeg's interactive 'c' key on its terminal; media input cannot send filter commands. The image's command runs node, and nothing in the image outside the FFmpeg libraries and their documentation names the deband filter, so only whoever starts ffmpeg chooses the filtergraph."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavcodec59@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavcodec59@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavcodec59@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavcodec59@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavcodec59@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable deband filter is compiled into libavfilter (libavfilter/vf_deband.c), not into this package; libavfilter's status is stated separately."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavdevice59@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavdevice59@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavdevice59@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavdevice59@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavdevice59@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable deband filter is compiled into libavfilter (libavfilter/vf_deband.c), not into this package; libavfilter's status is stated separately."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavformat59@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavformat59@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavformat59@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavformat59@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavformat59@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable deband filter is compiled into libavfilter (libavfilter/vf_deband.c), not into this package; libavfilter's status is stated separately."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavutil57@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavutil57@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavutil57@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavutil57@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavutil57@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable deband filter is compiled into libavfilter (libavfilter/vf_deband.c), not into this package; libavfilter's status is stated separately."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libpostproc56@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libpostproc56@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libpostproc56@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libpostproc56@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libpostproc56@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable deband filter is compiled into libavfilter (libavfilter/vf_deband.c), not into this package; libavfilter's status is stated separately."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswresample4@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswresample4@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswresample4@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswresample4@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswresample4@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable deband filter is compiled into libavfilter (libavfilter/vf_deband.c), not into this package; libavfilter's status is stated separately."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswscale6@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswscale6@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswscale6@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswscale6@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswscale6@7%3A5.1.9-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&upstream=ffmpeg"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable deband filter is compiled into libavfilter (libavfilter/vf_deband.c), not into this package; libavfilter's status is stated separately."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavcodec61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavcodec61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavcodec61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavcodec61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavcodec61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavcodec61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavcodec61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavcodec61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable deband filter is compiled into libavfilter (libavfilter/vf_deband.c), not into this package; libavfilter's status is stated separately."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavdevice61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavdevice61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavdevice61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavdevice61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavdevice61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavdevice61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavdevice61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavdevice61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable deband filter is compiled into libavfilter (libavfilter/vf_deband.c), not into this package; libavfilter's status is stated separately."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavformat61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavformat61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavformat61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavformat61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavformat61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavformat61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavformat61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavformat61@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable deband filter is compiled into libavfilter (libavfilter/vf_deband.c), not into this package; libavfilter's status is stated separately."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavutil59@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavutil59@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavutil59@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavutil59@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavutil59@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavutil59@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavutil59@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libavutil59@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:38Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable deband filter is compiled into libavfilter (libavfilter/vf_deband.c), not into this package; libavfilter's status is stated separately."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libpostproc58@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libpostproc58@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libpostproc58@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libpostproc58@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libpostproc58@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libpostproc58@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libpostproc58@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libpostproc58@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:38Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable deband filter is compiled into libavfilter (libavfilter/vf_deband.c), not into this package; libavfilter's status is stated separately."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswresample5@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswresample5@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswresample5@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswresample5@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswresample5@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswresample5@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswresample5@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswresample5@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:38Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable deband filter is compiled into libavfilter (libavfilter/vf_deband.c), not into this package; libavfilter's status is stated separately."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-135736"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswscale8@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswscale8@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswscale8@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswscale8@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswscale8@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswscale8@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswscale8@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/libswscale8@7%3A7.1.5-0%2Bdeb13u1%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=ffmpeg"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:38Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerable deband filter is compiled into libavfilter (libavfilter/vf_deband.c), not into this package; libavfilter's status is stated separately."
     },
     {
       "vulnerability": {
@@ -1365,6 +2652,108 @@
       "timestamp": "2026-11-23T08:58:18Z",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "The underread is in clean_metalink_string() in src/metalink.c, which wget compiles only with libmetalink. Alpine's /usr/bin/wget in this image is built without it: its built-in feature list reads -metalink (wget --version) and it links no libmetalink (readelf -d)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-9079"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The curl package holds only the curl command-line tool (/usr/bin/curl and, where present, the wcurl script that runs it); the library is the separate libcurl package. curl's advisory states the command-line tool is not affected: the flaw needs an application that clears proxy credentials on a reused libcurl handle."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-9079"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7?arch=amd64&distro=debian-13.7"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T08:31:37Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The curl package holds only the curl command-line tool (/usr/bin/curl and, where present, the wcurl script that runs it); the library is the separate libcurl package. curl's advisory states the command-line tool is not affected: the flaw needs an application that clears proxy credentials on a reused libcurl handle."
     },
     {
       "vulnerability": {

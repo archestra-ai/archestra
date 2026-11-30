@@ -785,8 +785,9 @@ const NO_UNSEEN_KEYS: Set<NavDotKey> = new Set();
 function NavItemBadge({ label, tooltip }: { label: string; tooltip?: string }) {
   const badge = (
     <Badge
+      size="xs"
       variant="outline"
-      className="ml-auto shrink-0 border-transparent bg-sidebar-chip px-1.5 py-0 text-[10px] text-sidebar-emphasis dark:border-sidebar-emphasis dark:bg-sidebar group-data-[collapsible=icon]:hidden"
+      className="ml-auto shrink-0 border-transparent bg-sidebar-chip text-sidebar-emphasis dark:border-sidebar-emphasis dark:bg-sidebar group-data-[collapsible=icon]:hidden"
     >
       {label}
     </Badge>

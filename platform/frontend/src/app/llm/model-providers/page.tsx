@@ -60,6 +60,7 @@ import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import { SearchInput } from "@/components/search-input";
 import { StandardFormDialog } from "@/components/standard-dialog";
 import { TableRowActions } from "@/components/table-row-actions";
+import { Badge } from "@/components/ui/badge";
 import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { BulkActionsScope } from "@/components/ui/bulk-actions-context";
 import { createSelectColumn } from "@/components/ui/bulk-select-column";
@@ -70,7 +71,6 @@ import {
   InlineNoticeBody,
   InlineNoticeText,
 } from "@/components/ui/inline-notice";
-import { InlineTag } from "@/components/ui/inline-tag";
 import { PermissionButton } from "@/components/ui/permission-button";
 import {
   Select,
@@ -681,9 +681,13 @@ export default function ApiKeysPage() {
               {row.original.name}
             </span>
             {row.original.isPrimary && (
-              <InlineTag className="shrink-0 text-amber-500 bg-amber-500/15 border border-amber-500/20">
+              <Badge
+                variant="ghost"
+                size="xs"
+                className="shrink-0 text-amber-500 bg-amber-500/15 border border-amber-500/20"
+              >
                 Primary
-              </InlineTag>
+              </Badge>
             )}
             <LabelTags labels={row.original.labels ?? []} />
           </div>
@@ -708,7 +712,9 @@ export default function ApiKeysPage() {
               />
               <span className="truncate">{label}</span>
               {providerCatalog.isKeyHidden(row.original) && (
-                <InlineTag className="shrink-0">Turned off</InlineTag>
+                <Badge variant="ghost" size="xs" className="shrink-0">
+                  Turned off
+                </Badge>
               )}
             </div>
           );

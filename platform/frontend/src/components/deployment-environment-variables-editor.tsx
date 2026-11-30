@@ -175,8 +175,9 @@ export function DeploymentEnvironmentVariablesEditor({
                         </span>
                         {!entry.required && (
                           <Badge
+                            size="xs"
                             variant="secondary"
-                            className="px-1.5 py-0 text-[11px] font-normal"
+                            className="font-normal"
                           >
                             Optional
                           </Badge>

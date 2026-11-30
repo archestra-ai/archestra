@@ -193,7 +193,7 @@
       "id": 1003,
       "title": "API P95 request duration",
       "type": "stat",
-      "description": "95th-percentile HTTP handler duration across selected processes. This is API server latency, not full model generation time.",
+      "description": "95th-percentile duration of requests to /api routes across selected processes. LLM proxy, MCP gateway and long-poll routes under /v1 are left out: their duration is the model's, the tool's or a deliberate wait.",
       "datasource": {
         "type": "prometheus",
         "uid": "${metrics_datasource}"
@@ -207,7 +207,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job=~\"$job\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job=~\"$job\",route=~\"/api/.*\"}[$__rate_interval])))",
           "legendFormat": "auto",
           "instant": true,
           "range": false
@@ -468,7 +468,7 @@
             "type": "prometheus",
             "uid": "$metrics_datasource"
           },
-          "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job=~\"$job\"}[$__rate_interval])) by (le))",
+          "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job=~\"$job\",route=~\"/api/.*\"}[$__rate_interval])) by (le))",
           "hide": false,
           "instant": false,
           "legendFormat": "p95",
@@ -481,7 +481,7 @@
             "type": "prometheus",
             "uid": "$metrics_datasource"
           },
-          "expr": "histogram_quantile(0.50, sum(rate(http_request_duration_seconds_bucket{job=~\"$job\"}[$__rate_interval])) by (le))",
+          "expr": "histogram_quantile(0.50, sum(rate(http_request_duration_seconds_bucket{job=~\"$job\",route=~\"/api/.*\"}[$__rate_interval])) by (le))",
           "hide": false,
           "instant": false,
           "legendFormat": "p50",
@@ -492,7 +492,7 @@
       ],
       "title": "Request Duration",
       "type": "timeseries",
-      "description": "HTTP request latency from histogram observations, grouped as shown in the legend. Inference streaming can outlive the HTTP handler's recorded duration."
+      "description": "Latency of requests to /api routes, grouped as shown in the legend. LLM proxy, MCP gateway and long-poll routes under /v1 are left out: their duration is the model's, the tool's or a deliberate wait."
     },
     {
       "datasource": {
@@ -731,7 +731,7 @@
             "type": "prometheus",
             "uid": "$metrics_datasource"
           },
-          "expr": "topk(10, histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job=~\"$job\"}[$__rate_interval])) by (route, le)))",
+          "expr": "topk(10, histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job=~\"$job\",route!~\".*/poll\"}[$__rate_interval])) by (route, le)))",
           "hide": false,
           "instant": false,
           "legendFormat": "{{route}}",
@@ -742,7 +742,7 @@
       ],
       "title": "Top Slowest Routes (P95)",
       "type": "timeseries",
-      "description": "Routes with the highest 95th-percentile HTTP request duration. Low-volume routes can have unstable percentile estimates."
+      "description": "Routes with the highest 95th-percentile HTTP request duration, without long-poll routes, which wait on purpose. Low-volume routes can have unstable percentile estimates."
     },
     {
       "datasource": {

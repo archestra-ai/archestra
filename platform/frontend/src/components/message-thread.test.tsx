@@ -14,10 +14,6 @@ vi.mock("@/components/ai-elements/conversation", () => ({
   ConversationScrollButton: () => null,
 }));
 
-vi.mock("@/components/ai-elements/loader", () => ({
-  Loader: () => null,
-}));
-
 vi.mock("@/components/ai-elements/message", () => ({
   Message: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="message-bubble">{children}</div>

@@ -1254,10 +1254,6 @@ vi.mock("@/components/ui/input", () => ({
   ),
 }));
 
-vi.mock("@/components/ui/multi-select-combobox", () => ({
-  MultiSelectCombobox: () => null,
-}));
-
 vi.mock("@/components/ui/overlapped-icons", () => ({
   OverlappedIcons: () => null,
 }));

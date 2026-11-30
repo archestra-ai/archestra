@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.4.41](https://github.com/archestra-ai/archestra/compare/platform-v1.4.40...platform-v1.4.41) (2026-11-30)
+
+
+### Bug Fixes
+
+* **agent-runtime:** wait for a continuation's credentials before the turn (backport release/1.4) ([#11352](https://github.com/archestra-ai/archestra/issues/11352)) ([f90c00b](https://github.com/archestra-ai/archestra/commit/f90c00b689ab1b198b229caf498a2e16da19ae84))
+* **backend:** two request crashes reported by Sentry (backport release/1.4) ([#11380](https://github.com/archestra-ai/archestra/issues/11380)) ([9e2262b](https://github.com/archestra-ai/archestra/commit/9e2262bc708a7d57283d6208bb25970c490d2e97))
+* **deps:** bump the Go modules pinned in Dockerfiles (release/1.4) ([#11391](https://github.com/archestra-ai/archestra/issues/11391)) ([cdcdc9b](https://github.com/archestra-ai/archestra/commit/cdcdc9b8a9cc4bf7ff2152563b18bd5a76cd3ef4))
+* **plugins,skills:** Plugins and Skills fixes (backport release/1.4) ([#11326](https://github.com/archestra-ai/archestra/issues/11326)) ([f11404d](https://github.com/archestra-ai/archestra/commit/f11404d0e9d46a88db3f5c4c2d6788ffee460abd))
+* **proxy:** route a Codex ChatGPT login by its credential, not the client nam (backport release/1.4) ([#11370](https://github.com/archestra-ai/archestra/issues/11370)) ([05995d1](https://github.com/archestra-ai/archestra/commit/05995d11e8d5e6482ed82b209b8d0fb9a388f3ea))
+
+
+### Miscellaneous Chores
+
+* **deps:** bump PAM packages to 1.5.2-6+deb12u3 in release/1.4 images ([#11322](https://github.com/archestra-ai/archestra/issues/11322)) ([d37f864](https://github.com/archestra-ai/archestra/commit/d37f864871402d7f1ebc8c0ff58e154b23696fb6))
+* **deps:** bump zlib1g to 1:1.2.13.dfsg-1+deb12u1 in release/1.4 images ([#11392](https://github.com/archestra-ai/archestra/issues/11392)) ([d145967](https://github.com/archestra-ai/archestra/commit/d145967b4ff245aae32087850c252f160889456c))
+
 ## [1.4.40](https://github.com/archestra-ai/archestra/compare/platform-v1.4.39...platform-v1.4.40) (2026-11-26)
 
 

@@ -17,7 +17,15 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ArrowRight, Search, Trash2, UserPlus, Users } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Search,
+  Trash2,
+  UserPlus,
+  Users,
+} from "lucide-react";
 import {
   type ComponentType,
   useEffect,
@@ -32,7 +40,7 @@ import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import Link from "@/components/link";
 import { RoleAssignmentBlockedNotice } from "@/components/role-assignment-blocked-notice";
-import { TabbedDialogShell } from "@/components/tabbed-dialog-shell";
+import { StandardFormDialog } from "@/components/standard-dialog";
 import { TableRowActions } from "@/components/table-row-actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -44,6 +52,7 @@ import { RoleSelect } from "@/components/ui/role-select";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { TablePagination } from "@/components/ui/table-pagination";
 import { Textarea } from "@/components/ui/textarea";
+import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { hasUnsavedChanges } from "@/components/unsaved-changes-guard-utils";
 import {
@@ -113,16 +122,12 @@ type TeamManagementDialogProps =
       readOnly?: boolean;
     };
 
-const editNavItems = [
-  { id: "team", label: "Team" },
-  { id: "members", label: "Members" },
-  { id: "team-sync", label: "Team Sync" },
-] satisfies Array<{ id: TeamDialogSection; label: string }>;
-
-const createNavItems = [{ id: "team", label: "Team" }] satisfies Array<{
+interface TeamWizardStep {
   id: TeamDialogSection;
   label: string;
-}>;
+  disabled: boolean;
+  status?: string;
+}
 
 export function TeamManagementDialog(props: TeamManagementDialogProps) {
   const { open, onOpenChange } = props;
@@ -150,6 +155,7 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
   );
   const labelsRef = useRef<ProfileLabelsRef>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const stepContentRef = useRef<HTMLDivElement>(null);
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -165,34 +171,57 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
     enabled: open && (mode === "create" || canUpdateTeams),
   });
 
-  const navItems = useMemo(() => {
-    const syncItem = {
-      ...editNavItems[2],
-      disabled: !syncAvailable,
-      status: !syncAvailable ? "Enterprise license required" : undefined,
-    };
-    const items = [editNavItems[0], editNavItems[1], syncItem];
-    if (mode === "create") {
-      return team ? [editNavItems[0], editNavItems[1]] : createNavItems;
-    }
+  const wizardSteps = useMemo<TeamWizardStep[]>(
+    () => [
+      {
+        id: "team",
+        label: "Team",
+        disabled: Boolean(readOnly),
+      },
+      {
+        id: "members",
+        label: "Members",
+        disabled: !team || Boolean(readOnly),
+      },
+      {
+        id: "team-sync",
+        label: "Team Sync",
+        disabled: !team || !syncAvailable,
+        status: !syncAvailable ? "Enterprise license required" : undefined,
+      },
+    ],
+    [readOnly, syncAvailable, team],
+  );
+  const activeStepIndex = wizardSteps.findIndex(
+    (step) => step.id === activeSection,
+  );
+  const prevStep =
+    wizardSteps.slice(0, activeStepIndex).findLast((step) => !step.disabled) ??
+    null;
+  const nextStep =
+    wizardSteps.slice(activeStepIndex + 1).find((step) => !step.disabled) ??
+    null;
 
-    if (readOnly) {
-      return [syncItem];
-    }
-
-    if (!canUpdateTeams) {
-      return items;
-    }
-
-    return items;
-  }, [canUpdateTeams, mode, readOnly, team, syncAvailable]);
   const title =
     mode === "create" && !team
       ? "Create team"
       : readOnly
         ? "Team Sync"
         : "Edit team";
+  const descriptionText = readOnly
+    ? "View identity provider groups synced to this team."
+    : mode === "create" && !team
+      ? "Set up team details, then add members and configure Team Sync."
+      : "Manage team details, members, and Team Sync.";
   const canEditDetails = mode === "create" || canUpdateTeams;
+
+  const goToSection = (next: TeamDialogSection) => {
+    if (activeSection === "team" && next !== "team" && canEditDetails) {
+      const flushed = labelsRef.current?.saveUnsavedLabel();
+      if (flushed) setLabels(flushed);
+    }
+    setActiveSection(next);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -228,23 +257,40 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
     }
   }, [activeSection, readOnly, team, syncAvailable]);
 
+  const previousSectionRef = useRef(activeSection);
+  useEffect(() => {
+    if (!open) {
+      previousSectionRef.current = activeSection;
+      return;
+    }
+    if (previousSectionRef.current === activeSection) return;
+    previousSectionRef.current = activeSection;
+    if (nameError) return;
+    const heading =
+      stepContentRef.current?.querySelector<HTMLElement>("h2, h3");
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus();
+    }
+  }, [activeSection, nameError, open]);
+
+  const detailsDirty =
+    canEditDetails &&
+    hasUnsavedChanges(
+      teamDetailsSnapshot({
+        name: team?.name ?? "",
+        description: team?.description ?? "",
+        roles: (team?.roles ?? []).join(","),
+        parentId: team?.parentId ?? null,
+        labels: team?.labels ?? [],
+      }),
+      teamDetailsSnapshot({ name, description, roles, parentId, labels }),
+    );
+
   // What closing the dialog now would lose: edited details or staged member
   // changes. The shell asks before Esc, an outside click, the X or Cancel
   // drops them.
-  const isDirty =
-    !readOnly &&
-    (memberChanges.size > 0 ||
-      (canEditDetails &&
-        hasUnsavedChanges(
-          teamDetailsSnapshot({
-            name: team?.name ?? "",
-            description: team?.description ?? "",
-            roles: (team?.roles ?? []).join(","),
-            parentId: team?.parentId ?? null,
-            labels: team?.labels ?? [],
-          }),
-          teamDetailsSnapshot({ name, description, roles, parentId, labels }),
-        )));
+  const isDirty = !readOnly && (memberChanges.size > 0 || detailsDirty);
 
   const saveTeam = useMutation({
     mutationFn: async () => {
@@ -252,7 +298,10 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
       // Team details are only editable with org-level team management; a
       // team admin can still open the dialog to manage members, so skip the
       // details update they aren't allowed to make.
-      if (canEditDetails && activeSection === "team") {
+      if (
+        canEditDetails &&
+        (!team || detailsDirty || activeSection === "team")
+      ) {
         // Flush any label typed into the picker but not yet committed.
         const finalLabels = labelsRef.current?.saveUnsavedLabel() ?? labels;
         const body = {
@@ -346,8 +395,15 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
         queryClient.invalidateQueries({ queryKey: ["tools"] });
       }
       setMemberChanges(failedChanges);
-      if (mode === "create" && !team && savedTeam) {
+      const justCreated = mode === "create" && !team && !!savedTeam;
+      if (justCreated && savedTeam) {
         setCreatedTeam(savedTeam);
+        setName(savedTeam.name);
+        setDescription(savedTeam.description ?? "");
+        setRoles((savedTeam.roles ?? []).join(","));
+        setParentId(savedTeam.parentId ?? null);
+        if (savedTeam.labels) setLabels(savedTeam.labels);
+        setActiveSection("members");
       }
       if (memberBlocked) {
         setAssignmentBlocked(memberBlocked);
@@ -362,7 +418,7 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
         // Keep the dialog open so the remaining staged changes can be retried.
         return;
       }
-      if (mode === "create" && !team) {
+      if (justCreated) {
         toast.success("Team created");
         return;
       }
@@ -428,112 +484,238 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
 
   // A section with nothing of its own to save has one way out, not two.
   const sectionHasSave =
-    (activeSection === "team" && canEditDetails) ||
-    (activeSection === "members" && memberChanges.size > 0);
+    !readOnly &&
+    ((activeSection === "team" && canEditDetails) ||
+      memberChanges.size > 0 ||
+      detailsDirty);
+  const isCreatingFirstStep = mode === "create" && !team;
 
   return (
-    <TabbedDialogShell
+    <StandardFormDialog
       open={open}
       onOpenChange={onOpenChange}
       isDirty={isDirty}
       title={title}
-      description="Manage team details, members, and Team Sync."
-      sidebarLabel={name.trim() || (mode === "create" ? "New team" : "Team")}
-      sidebarDescription="Team"
-      sidebarIcon={<Users className="h-4 w-4 text-muted-foreground" />}
-      activeSection={activeSection}
-      // One entry is not a choice: a new team has only its details until it
-      // is created.
-      showSidebar={mode !== "create" || navItems.length > 1}
-      navItems={navItems}
-      onActiveSectionChange={setActiveSection}
+      description={descriptionText}
       onSubmit={handleSubmit}
-      className="max-w-5xl"
-      contentClassName="px-5 py-5"
-      sidebarClassName="w-[220px]"
+      className="max-w-3xl"
       footer={
-        sectionHasSave ? (
-          <>
-            <DialogCancelButton />
-            <Button type="submit" disabled={saveTeam.isPending}>
-              {saveTeam.isPending
-                ? mode === "create" && !team
-                  ? "Creating..."
-                  : "Saving..."
-                : mode === "create" && !team
-                  ? "Create team"
-                  : "Save changes"}
+        <>
+          {prevStep ? (
+            <Button
+              type="button"
+              variant="ghost"
+              className="mr-auto"
+              onClick={() => goToSection(prevStep.id)}
+            >
+              <ArrowLeft />
+              <span>Back</span>
             </Button>
-          </>
-        ) : (
-          // Asks first when another section holds unsaved edits.
-          <DialogCancelButton variant="default">Close</DialogCancelButton>
-        )
+          ) : null}
+          {sectionHasSave ? (
+            <>
+              <DialogCancelButton variant={nextStep ? "ghost" : "outline"} />
+              {nextStep ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => goToSection(nextStep.id)}
+                >
+                  <span>Next</span>
+                  <ArrowRight />
+                </Button>
+              ) : null}
+              <Button type="submit" disabled={saveTeam.isPending}>
+                <span>
+                  {saveTeam.isPending
+                    ? isCreatingFirstStep
+                      ? "Creating..."
+                      : "Saving..."
+                    : isCreatingFirstStep
+                      ? "Create team"
+                      : "Save changes"}
+                </span>
+              </Button>
+            </>
+          ) : nextStep ? (
+            <>
+              <DialogCancelButton variant="outline">
+                <span>Close</span>
+              </DialogCancelButton>
+              <Button type="button" onClick={() => goToSection(nextStep.id)}>
+                <span>Next</span>
+                <ArrowRight />
+              </Button>
+            </>
+          ) : (
+            // Asks first when another section holds unsaved edits.
+            <DialogCancelButton variant="default">
+              <span>Close</span>
+            </DialogCancelButton>
+          )}
+        </>
       }
     >
-      {activeSection === "team" && (
-        <TeamSection
-          team={team}
-          name={name}
-          description={description}
-          roles={roles}
-          onRolesChange={(value) => {
-            setRoles(value);
-            setAssignmentBlocked(null);
-          }}
-          parentId={parentId}
-          organizationTeams={organizationTeams}
-          canManageAllTeams={canUpdateTeams}
-          labels={labels}
-          labelsRef={labelsRef}
-          nameError={nameError}
-          nameInputRef={nameInputRef}
-          onNameChange={(value) => {
-            setName(value);
-            setNameError(null);
-          }}
-          onDescriptionChange={setDescription}
-          onParentIdChange={(value) => {
-            setParentId(value);
-            setAssignmentBlocked(null);
-          }}
-          onLabelsChange={setLabels}
-          readOnlyDetails={!canEditDetails}
+      <div className="space-y-5">
+        <TeamWizardStepper
+          steps={wizardSteps}
+          activeStep={activeSection}
+          allUnlocked={Boolean(team) && !readOnly}
+          onSelect={goToSection}
         />
-      )}
-      {activeSection === "members" && team && (
-        <MembersSection
-          open={open}
-          team={team}
-          changes={memberChanges}
-          onChangesChange={(changes) => {
-            setMemberChanges(changes);
-            setAssignmentBlocked(null);
-          }}
-          onGoToTeamSync={
-            syncAvailable ? () => setActiveSection("team-sync") : undefined
-          }
-        />
-      )}
-      {(activeSection === "team" || activeSection === "members") && (
-        <RoleAssignmentBlockedNotice
-          error={assignmentBlocked}
-          name={{
-            role: formatRoleName(roles),
-            team:
-              activeSection === "members"
-                ? team?.name
-                : organizationTeams.find(
-                    (candidate) => candidate.id === parentId,
-                  )?.name,
-          }}
-        />
-      )}
 
-      {activeSection === "team-sync" && mode === "edit" && team && (
-        <TeamSyncSection open={open} team={team} readOnly={readOnly} />
-      )}
-    </TabbedDialogShell>
+        <div ref={stepContentRef} className="space-y-4">
+          {activeSection === "team" && (
+            <TeamSection
+              team={team}
+              name={name}
+              description={description}
+              roles={roles}
+              onRolesChange={(value) => {
+                setRoles(value);
+                setAssignmentBlocked(null);
+              }}
+              parentId={parentId}
+              organizationTeams={organizationTeams}
+              canManageAllTeams={canUpdateTeams}
+              labels={labels}
+              labelsRef={labelsRef}
+              nameError={nameError}
+              nameInputRef={nameInputRef}
+              onNameChange={(value) => {
+                setName(value);
+                setNameError(null);
+              }}
+              onDescriptionChange={setDescription}
+              onParentIdChange={(value) => {
+                setParentId(value);
+                setAssignmentBlocked(null);
+              }}
+              onLabelsChange={setLabels}
+              readOnlyDetails={!canEditDetails}
+            />
+          )}
+          {activeSection === "members" && team && (
+            <MembersSection
+              open={open}
+              team={team}
+              changes={memberChanges}
+              onChangesChange={(changes) => {
+                setMemberChanges(changes);
+                setAssignmentBlocked(null);
+              }}
+              onGoToTeamSync={
+                syncAvailable ? () => goToSection("team-sync") : undefined
+              }
+            />
+          )}
+          {(activeSection === "team" || activeSection === "members") && (
+            <RoleAssignmentBlockedNotice
+              error={assignmentBlocked}
+              name={{
+                role: formatRoleName(roles),
+                team:
+                  activeSection === "members"
+                    ? team?.name
+                    : organizationTeams.find(
+                        (candidate) => candidate.id === parentId,
+                      )?.name,
+              }}
+            />
+          )}
+
+          {activeSection === "team-sync" && team && (
+            <TeamSyncSection open={open} team={team} readOnly={readOnly} />
+          )}
+        </div>
+      </div>
+    </StandardFormDialog>
+  );
+}
+
+function TeamWizardStepper({
+  steps,
+  activeStep,
+  allUnlocked,
+  onSelect,
+}: {
+  steps: ReadonlyArray<TeamWizardStep>;
+  activeStep: TeamDialogSection;
+  allUnlocked: boolean;
+  onSelect: (step: TeamDialogSection) => void;
+}) {
+  const activeIndex = steps.findIndex((step) => step.id === activeStep);
+
+  return (
+    <nav aria-label="Progress">
+      <ol
+        className="grid gap-2"
+        style={{
+          gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))`,
+        }}
+      >
+        {steps.map((step, index) => {
+          const isActive = index === activeIndex;
+          const isComplete = !step.disabled && index < activeIndex;
+          const isReachable = !step.disabled && (allUnlocked || isComplete);
+
+          return (
+            <li key={step.id} className="min-w-0">
+              <UnstyledButton
+                type="button"
+                disabled={step.disabled}
+                aria-current={isActive ? "step" : undefined}
+                aria-description={step.status}
+                onClick={() => onSelect(step.id)}
+                className="group block w-full min-w-0 space-y-1.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "block h-1 w-full rounded-full transition-colors duration-300",
+                    isActive
+                      ? "bg-primary"
+                      : isComplete
+                        ? "bg-primary/65"
+                        : isReachable
+                          ? "bg-primary/25 group-hover:bg-primary/45"
+                          : "bg-border",
+                  )}
+                />
+                <span
+                  className={cn(
+                    "flex items-center gap-1.5 text-xs transition-colors",
+                    isActive
+                      ? "font-medium text-foreground"
+                      : "text-muted-foreground",
+                    !step.disabled &&
+                      !isActive &&
+                      "group-hover:text-foreground",
+                  )}
+                >
+                  <span aria-hidden="true" className="inline-flex shrink-0">
+                    {isComplete ? (
+                      <Check className="size-3 text-primary" />
+                    ) : (
+                      <span className="tabular-nums">{index + 1}</span>
+                    )}
+                  </span>
+                  <span className="truncate">{step.label}</span>
+                </span>
+                {step.status && (
+                  <span
+                    aria-hidden="true"
+                    className="block truncate text-[11px] font-normal text-muted-foreground"
+                  >
+                    {step.status}
+                  </span>
+                )}
+              </UnstyledButton>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
   );
 }
 
@@ -576,6 +758,7 @@ function TeamSection(props: {
 
   return (
     <div className="space-y-6">
+      <h3 className="sr-only">Team details</h3>
       <div className="grid max-w-3xl gap-4">
         <div className="space-y-2">
           <Label htmlFor="team-name">Team name</Label>
@@ -1024,6 +1207,7 @@ function MembersSection({
 
   return (
     <div className="space-y-3">
+      <h3 className="sr-only">Team members</h3>
       <div className="space-y-2">
         <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2">
           <p className="flex min-w-0 items-center gap-1.5 truncate text-sm text-muted-foreground">

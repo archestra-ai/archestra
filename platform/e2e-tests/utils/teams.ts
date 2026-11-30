@@ -52,13 +52,15 @@ export async function createTeam(params: {
   await params.page.getByLabel("Team name").fill(params.name);
   await params.page.getByLabel("Description").fill(params.description);
   await dialog.getByRole("button", { name: "Create team" }).click();
-  // After a successful create the dialog stays open and switches to edit mode
-  // (so members/sync can be configured right away) — wait for the switch,
-  // then close it. Escape rather than Cancel: the "created" toast sits over
-  // the dialog footer on narrow viewports and intercepts the click.
-  await expect(
-    dialog.getByRole("button", { name: "Save changes" }),
-  ).toBeVisible({ timeout: 10_000 });
+  // After a successful create the wizard stays open and advances to the
+  // Members step (so members/sync can be configured right away) — wait for
+  // the step transition, then close it. Escape rather than Close: the
+  // "Team created" toast can sit over the dialog footer on narrow viewports.
+  await expect(dialog.getByRole("button", { name: "Members" })).toHaveAttribute(
+    "aria-current",
+    "step",
+    { timeout: 10_000 },
+  );
   await params.page.keyboard.press("Escape");
   await expect(dialog).not.toBeVisible({ timeout: 10_000 });
   await getVisibleTeamRow(params.page, params.name);

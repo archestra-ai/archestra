@@ -808,7 +808,12 @@ describe("TeamManagementDialog guards and footer", () => {
     expect(archestraApiSdk.createTeam).toHaveBeenCalledTimes(1);
   });
 
-  it("has no side navigation while a new team has only its details", () => {
+  it("locks later wizard steps during create until the team is created, then advances to Members", async () => {
+    vi.mocked(archestraApiSdk.createTeam).mockResolvedValue({
+      data: { ...team, id: "team-new", name: "Design" },
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
+    } as any);
+    const user = await setupUserEvent();
     render(
       <QueryClientProvider
         client={
@@ -820,9 +825,71 @@ describe("TeamManagementDialog guards and footer", () => {
     );
 
     expect(screen.getByRole("textbox", { name: "Team name" })).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: "Team" }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute(
+      "aria-current",
+      "step",
+    );
+    expect(screen.getByRole("button", { name: "Members" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Team Sync" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Create team" })).toBeVisible();
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Team name" }),
+      "Design",
+    );
+    await user.click(screen.getByRole("button", { name: "Create team" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Members" })).toHaveAttribute(
+        "aria-current",
+        "step",
+      ),
+    );
+    expect(screen.getByRole("button", { name: "Back" })).toBeVisible();
+  });
+
+  it("saves detail edits made on Step 1 alongside member changes when submitted from Step 2", async () => {
+    serveMembers([admin, member]);
+    const onOpenChange = vi.fn();
+    const user = await setupUserEvent();
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <TeamManagementDialog open onOpenChange={onOpenChange} team={team} />
+      </QueryClientProvider>,
+    );
+
+    const nameField = screen.getByRole("textbox", { name: "Team name" });
+    await user.clear(nameField);
+    await user.type(nameField, "Platform Core");
+
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByRole("button", { name: "Members" })).toHaveAttribute(
+      "aria-current",
+      "step",
+    );
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Remove from team Tomas Berg",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(archestraApiSdk.updateTeam).toHaveBeenCalledWith(
+        expect.objectContaining({
+          path: { id: "team-1" },
+          body: expect.objectContaining({ name: "Platform Core" }),
+        }),
+      ),
+    );
+    expect(archestraApiSdk.removeTeamMember).toHaveBeenCalledWith({
+      path: { id: "team-1", userId: "u-2" },
+    });
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 });

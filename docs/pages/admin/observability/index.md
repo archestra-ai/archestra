@@ -75,7 +75,7 @@ Each dashboard scopes its optional data sources and aggregates multi-replica met
 
 ## Real User Monitoring (RUM)
 
-Frontend monitoring requires an [Enterprise license](/pricing).
+:::enterprise-only frontend monitoring:::
 
 1. Set the collector endpoint in your environment:
    ```bash

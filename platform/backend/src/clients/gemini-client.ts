@@ -8,6 +8,13 @@ import logger from "@/logging";
 export const VERTEX_GLOBAL_LOCATION = "global";
 
 /**
+ * Vertex AI's multi-region locations. Each has its own host rather than the
+ * `<location>-aiplatform` one the SDK derives, and serves the generations that
+ * single regions leave to `global`.
+ */
+const VERTEX_MULTI_REGION_LOCATIONS = new Set(["eu", "us"]);
+
+/**
  * Creates a GoogleGenAI client based on configuration.
  * Supports two modes:
  * 1. Vertex AI mode: Uses ADC (Application Default Credentials) or service account key file
@@ -142,6 +149,14 @@ export function createVertexClientForLocation(
     `${logPrefix} Initializing GoogleGenAI with Vertex AI mode`,
   );
 
+  const baseUrl = VERTEX_MULTI_REGION_LOCATIONS.has(location)
+    ? `https://aiplatform.${location}.rep.googleapis.com/`
+    : undefined;
+  const httpOptions = {
+    ...(baseUrl && { baseUrl }),
+    ...(defaultHeaders && { headers: defaultHeaders }),
+  };
+
   // Always pass projectId in googleAuthOptions to ensure the correct GCP project
   // is used for API calls. Without this, ADC may use a different project from the
   // credentials. If credentialsFile is provided, also pass it via keyFilename.
@@ -149,7 +164,7 @@ export function createVertexClientForLocation(
     vertexai: true,
     project: vertexAi.project,
     location,
-    ...(defaultHeaders && { httpOptions: { headers: defaultHeaders } }),
+    ...(Object.keys(httpOptions).length > 0 && { httpOptions }),
     googleAuthOptions: {
       projectId: vertexAi.project,
       ...(hasCredentialsFile && {
@@ -168,8 +183,8 @@ export function isVertexAiEnabled(): boolean {
 
 /**
  * The Vertex AI location a model should be addressed at: the configured one,
- * except for models Vertex serves only from `global` — those go to `global`
- * when the deployment allows it.
+ * except for models a single region cannot serve — those go to `global` when
+ * the deployment allows it. A multi-region location serves them itself.
  *
  * A single configured location cannot serve the whole catalog: from Gemini 3 on
  * the generations are global-only, while Gemma MaaS and `gemini-embedding-001`
@@ -179,7 +194,10 @@ export function isVertexAiEnabled(): boolean {
 export function resolveVertexLocation(modelId?: string | null): string {
   const { location, allowGlobalEndpoint } = config.llm.gemini.vertexAi;
 
-  if (location === VERTEX_GLOBAL_LOCATION) {
+  if (
+    location === VERTEX_GLOBAL_LOCATION ||
+    VERTEX_MULTI_REGION_LOCATIONS.has(location)
+  ) {
     return location;
   }
   if (!modelId || !allowGlobalEndpoint) {
@@ -192,14 +210,18 @@ export function resolveVertexLocation(modelId?: string | null): string {
 
 /**
  * Whether a model is reachable at all under the current Vertex configuration.
- * False only for a global-only model on a deployment that pinned a region and
+ * False only for a global-only model on a deployment that pinned a single region and
  * has not opted into the global endpoint — the case where the catalog should
  * leave the model out rather than advertise one every request would 404 on.
  */
 export function isVertexModelReachable(modelId: string): boolean {
   const { location, allowGlobalEndpoint } = config.llm.gemini.vertexAi;
 
-  if (location === VERTEX_GLOBAL_LOCATION || allowGlobalEndpoint) {
+  if (
+    location === VERTEX_GLOBAL_LOCATION ||
+    VERTEX_MULTI_REGION_LOCATIONS.has(location) ||
+    allowGlobalEndpoint
+  ) {
     return true;
   }
   return !requiresGlobalVertexEndpoint(modelId);

@@ -1,5 +1,5 @@
 name: Issue Triage
-run-name: Triage issue #${{ github.event.issue.number || inputs.issue_number }}
+run-name: "Triage issue #${{ github.event.issue.number || inputs.issue_number }}"
 
 # Starts the Issue Triage agent on staging when an issue is opened. The agent
 # (archestra-ai/infra, archestra/automation/issue-triage.tf) reads the issue,

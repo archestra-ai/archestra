@@ -371,11 +371,18 @@ export function TeamsList() {
     },
   ];
 
+  const hasActiveFilters = Boolean(search) || hasLabelFilters;
+  const clearFilters = useCallback(
+    () => setFilters({ search: null, labels: null }),
+    [setFilters],
+  );
+
   return (
     <>
       <BulkActionsScope>
         <CollectionFilters>
           <FilterBar
+            onClearFilters={hasActiveFilters ? clearFilters : undefined}
             search={
               <SearchInput
                 isLoading={isLoading}
@@ -441,8 +448,8 @@ export function TeamsList() {
           onRowSelectionChange={setRowSelection}
           onPageRowIdsChange={onPageRowIdsChange}
           isLoading={isLoading}
-          hasActiveFilters={Boolean(search) || hasLabelFilters}
-          onClearFilters={() => setFilters({ search: null, labels: null })}
+          hasActiveFilters={hasActiveFilters}
+          onClearFilters={clearFilters}
           emptyIcon={Users}
           emptyMessage="No teams yet"
           filteredEmptyMessage="No teams match your filters"

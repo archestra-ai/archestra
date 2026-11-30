@@ -371,6 +371,19 @@ describe("Users settings — members table", () => {
     });
   });
 
+  it("offers Clear in the filter bar whenever search or role filters are active", () => {
+    renderPage({
+      members: [makeMember(1)],
+      total: 20,
+      searchParams: "name=zoe&role=editor&page=2",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(mocks.routerPush).toHaveBeenCalledWith("/settings/users?page=1", {
+      scroll: false,
+    });
+  });
+
   it("submits accepted and pending users in one mixed bulk request", () => {
     const accepted = makeMember(1);
     const pending = makeMember(2);

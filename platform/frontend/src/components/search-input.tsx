@@ -1,13 +1,15 @@
 "use client";
 
-import { Search } from "lucide-react";
+import { Search, X } from "lucide-react";
 import {
   forwardRef,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useState,
 } from "react";
+import { Button } from "@/components/ui/button";
 import { useReportSearchInFlight } from "@/lib/hooks/use-is-app-loading";
 import type { QueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
@@ -76,6 +78,12 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
 
     const activeSearchParams = queryParamsAdapter?.searchParams ?? searchParams;
     const searchValue = value ?? activeSearchParams.get(paramName) ?? "";
+    const [liveValue, setLiveValue] = useState(searchValue);
+    const [resetKey, setResetKey] = useState(0);
+    useEffect(() => {
+      setLiveValue(searchValue);
+    }, [searchValue]);
+    const showClearButton = liveValue.length > 0;
     // "Search service accounts by name or description" names the list and
     // the fields a term is matched against. When that sentence is longer than
     // the search box shows, the list's name goes (the page title already says
@@ -171,6 +179,18 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
       ],
     );
 
+    const handleClear = useCallback(() => {
+      setResetKey((current) => current + 1);
+      setLiveValue("");
+      setIsCommitPending(false);
+      // Skip the committed empty-string no-op only if the URL/caller never had
+      // a term yet (e.g. clearing while still inside the first debounce window).
+      if (searchValue !== "" || value !== undefined) {
+        handleChange("");
+      }
+      inputElement?.focus();
+    }, [handleChange, inputElement, searchValue, value]);
+
     return (
       // `relative` and `pl-9` are structural: the magnifier is absolutely
       // positioned inside the wrapper and the input reserves room for it. They
@@ -212,6 +232,8 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
           ref={setInputRef}
           initialValue={searchValue}
           onChange={handleChange}
+          onLiveChange={setLiveValue}
+          resetKey={resetKey}
           onPendingChange={setIsCommitPending}
           // The spinner is decorative; the field carries the state itself so
           // assistive tech hears it without a live region announcing every
@@ -222,10 +244,26 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
           spellCheck={false}
           placeholder={computedPlaceholder}
           aria-label={fullDescription}
-          className={cn("pl-9", inputClassName ?? "w-full")}
+          className={cn(
+            "pl-9",
+            showClearButton && "pr-8",
+            inputClassName ?? "w-full",
+          )}
           debounceMs={debounceMs}
           maxLength={maxLength}
         />
+        {showClearButton && (
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Clear search"
+            onClick={handleClear}
+            className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+          >
+            <X />
+          </Button>
+        )}
       </search>
     );
   },

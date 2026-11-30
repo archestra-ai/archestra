@@ -684,10 +684,23 @@ function MembersTab({
     ],
   );
 
+  const hasActiveFilters = Boolean(nameFilter || roleFilter);
+  const clearFilters = useCallback(() => {
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("name");
+    params.delete("role");
+    params.set("page", "1");
+    const query = params.toString();
+    router.push(query ? `${pathname}?${query}` : pathname, {
+      scroll: false,
+    });
+  }, [pathname, router, searchParams]);
+
   return (
     <BulkActionsScope>
       <CollectionFilters>
         <FilterBar
+          onClearFilters={hasActiveFilters ? clearFilters : undefined}
           actions={
             <TabButtons activeTab={activeTab} onTabChange={onTabChange} />
           }
@@ -780,16 +793,8 @@ function MembersTab({
           filteredEmptyMessage="No users match your filters"
           emptyDescription="Invite people to give them access to this organization."
           emptyAction={<InviteUserButton organizationId={organizationId} />}
-          hasActiveFilters={Boolean(nameFilter || roleFilter)}
-          onClearFilters={() => {
-            const params = new URLSearchParams(searchParams.toString());
-            params.delete("name");
-            params.delete("role");
-            params.set("page", "1");
-            router.push(`${pathname}?${params.toString()}`, {
-              scroll: false,
-            });
-          }}
+          hasActiveFilters={hasActiveFilters}
+          onClearFilters={clearFilters}
           fixedWidthColumnIds={[
             "avatar",
             "role",
@@ -1162,10 +1167,22 @@ function InvitationsTab({
     [],
   );
 
+  const hasActiveFilters = Boolean(emailFilter);
+  const clearFilters = useCallback(
+    () =>
+      updateQueryParams({
+        name: null,
+        page: "1",
+        tab: "invitations",
+      }),
+    [updateQueryParams],
+  );
+
   return (
     <div>
       <CollectionFilters>
         <FilterBar
+          onClearFilters={hasActiveFilters ? clearFilters : undefined}
           actions={
             <TabButtons activeTab={activeTab} onTabChange={onTabChange} />
           }
@@ -1198,14 +1215,8 @@ function InvitationsTab({
           filteredEmptyMessage="No invitations match your filters"
           emptyDescription="People you invite are listed here until they accept."
           emptyAction={<InviteUserButton organizationId={organizationId} />}
-          hasActiveFilters={Boolean(emailFilter)}
-          onClearFilters={() =>
-            updateQueryParams({
-              name: null,
-              page: "1",
-              tab: "invitations",
-            })
-          }
+          hasActiveFilters={hasActiveFilters}
+          onClearFilters={clearFilters}
           fixedWidthColumnIds={["role", "status", "expires", "actions"]}
           flexibleColumnIds={["email"]}
         />

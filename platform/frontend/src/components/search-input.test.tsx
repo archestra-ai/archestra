@@ -182,6 +182,55 @@ describe("SearchInput", () => {
         container.querySelector(".animate-spin.motion-reduce\\:animate-none"),
       ).toBeInTheDocument();
     });
+
+    it("clears the input and URL immediately when clicking Clear search, cancelling any pending debounce", () => {
+      vi.useFakeTimers();
+      try {
+        vi.mocked(usePathname).mockReturnValue("/settings/users");
+        vi.mocked(useSearchParams).mockReturnValue(
+          new URLSearchParams("name=zoe&page=2") as unknown as ReturnType<
+            typeof useSearchParams
+          >,
+        );
+
+        render(
+          <SearchInput
+            objectNamePlural="users"
+            searchFields={["name", "email"]}
+            paramName="name"
+            debounceMs={400}
+          />,
+        );
+
+        const input = screen.getByRole("textbox", {
+          name: "Search users by name or email",
+        });
+        expect(input).toHaveValue("zoe");
+
+        // Type another character so a debounce timer is armed, then click Clear immediately.
+        fireEvent.change(input, { target: { value: "zoey" } });
+        const clearButton = screen.getByRole("button", {
+          name: "Clear search",
+        });
+        fireEvent.click(clearButton);
+
+        expect(input).toHaveValue("");
+        expect(input).toHaveFocus();
+        expect(mockPush).toHaveBeenCalledWith("/settings/users?page=1", {
+          scroll: false,
+        });
+        expect(
+          screen.queryByRole("button", { name: "Clear search" }),
+        ).not.toBeInTheDocument();
+
+        // Advancing past the 400ms debounce does not resurrect "zoey".
+        mockPush.mockClear();
+        vi.advanceTimersByTime(500);
+        expect(mockPush).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe("generated placeholder", () => {

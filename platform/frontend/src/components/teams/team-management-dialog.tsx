@@ -759,7 +759,7 @@ function TeamSection(props: {
   return (
     <div className="space-y-6">
       <h3 className="sr-only">Team details</h3>
-      <div className="grid max-w-3xl gap-4">
+      <div className="grid gap-4">
         <div className="space-y-2">
           <Label htmlFor="team-name">Team name</Label>
           <Input

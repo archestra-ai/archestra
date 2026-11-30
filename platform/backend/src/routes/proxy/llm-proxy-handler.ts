@@ -1,7 +1,10 @@
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { enterOpenappaEncryptedChat } from "@/openappa/encrypted-chat";
-import { validateAzureModelOperation } from "@/services/azure-model-capabilities";
+import {
+  resolveAzureModelCapabilities,
+  validateAzureModelOperation,
+} from "@/services/azure-model-capabilities";
 import { resolvePricingQuote } from "@/services/billable-usage";
 import {
   fireworksModelAliases,
@@ -2211,6 +2214,7 @@ async function handleObservedLLMProxy<
     });
     let billingMode = credentialBillingMode;
 
+    let azureChatBackingModel: string | undefined;
     if (providerName === "azure") {
       const original = requestAdapter.getOriginalRequest() as Record<
         string,
@@ -2236,12 +2240,15 @@ async function handleObservedLLMProxy<
                 : type === "azure:responses"
                   ? "responses"
                   : "chat";
-      await validateAzureModelOperation({
+      const evidence = await validateAzureModelOperation({
         providerApiKeyId: perKeyChatApiKeyId,
         modelId: requestAdapter.getModel(),
         operation,
         parameters: original,
       });
+      if (operation === "chat" && evidence.status === "known") {
+        azureChatBackingModel = evidence.underlyingModelName ?? undefined;
+      }
     }
 
     // Every request owns its upstream work, including retries and pool members.
@@ -2260,11 +2267,13 @@ async function handleObservedLLMProxy<
       attemptSignal?: AbortSignal;
       /** The deployment and query of an Azure-shaped inbound URL. */
       azureRequest?: ReturnType<typeof getAzureProxyIngress>;
+      azureChatBackingModel?: string;
       /** Set when this client's key, not the request's, decides billing. */
       credentialBillingMode?: BillingMode;
     }) =>
       target.adapter.createClient(target.apiKey, {
         ...(target.azureRequest ? { azureRequest: target.azureRequest } : {}),
+        azureChatBackingModel: target.azureChatBackingModel,
         baseUrl: target.baseUrl,
         agent: resolvedAgent,
         abortSignal:
@@ -2389,6 +2398,15 @@ async function handleObservedLLMProxy<
         apiKey: memberApiKey,
       } = owned ?? (await memberCredential(member));
       const sameWire = inboundPoolWire(adapter.interactionType) === inbound;
+      // Pools can select the same deployment alias on distinct resources.
+      // The selected member's key, not the anchor key, owns its evidence.
+      const azureEvidence =
+        adapter.interactionType === "azure:chatCompletions"
+          ? await resolveAzureModelCapabilities({
+              providerApiKeyId: row.id,
+              modelId: member.modelId,
+            })
+          : undefined;
       return memberTransport({
         inbound,
         provider: member.provider,
@@ -2408,6 +2426,11 @@ async function handleObservedLLMProxy<
           },
           providerApiKeyId: row.id,
           model: member.modelId,
+          azureChatBackingModel:
+            azureEvidence?.status === "known" &&
+            azureEvidence.operations.includes("chat")
+              ? (azureEvidence.underlyingModelName ?? undefined)
+              : undefined,
           attemptSignal: signal,
         }),
       });
@@ -2462,6 +2485,7 @@ async function handleObservedLLMProxy<
             headers: mergedHeaders,
             providerApiKeyId: perKeyChatApiKeyId,
             model: requestAdapter.getModel(),
+            azureChatBackingModel,
             azureRequest:
               providerName === "azure"
                 ? getAzureProxyIngress(request)

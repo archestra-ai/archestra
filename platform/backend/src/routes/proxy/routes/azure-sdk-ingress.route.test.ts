@@ -1,5 +1,6 @@
 import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { azureModelEvidence } from "@archestra/shared/azure-models";
 import { AzureOpenAI, OpenAI } from "openai";
 import config from "@/config";
 import { createFastifyInstance } from "@/fastify-instance";
@@ -7,12 +8,14 @@ import {
   InteractionModel,
   LimitModel,
   LlmProviderApiKeyModel,
+  LlmProviderApiKeyModelLinkModel,
   ModelModel,
   VirtualApiKeyModel,
 } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { makePassthroughCredential } from "@/test/llm-proxy-credentials";
+import { azureCapabilityConfigurationHash } from "@/utils/azure-capability-scope";
 import azureRoutes from "./azure";
 
 describe("Azure SDK ingress over HTTP", () => {
@@ -64,7 +67,8 @@ describe("Azure SDK ingress over HTTP", () => {
         return;
       }
       if (
-        /^deepseek-v4\.1-flash(?:-|$)/i.test(body.model) &&
+        ["team-flash", "team-flash-latest"].includes(body.model) &&
+        request.headers["api-key"] === "controlled-upstream-key" &&
         !["none", "low", "high", "max"].includes(body.reasoning_effort)
       ) {
         response.statusCode = 400;
@@ -347,17 +351,65 @@ describe("Azure SDK ingress over HTTP", () => {
     expect(requests[1].url).toBe("/openai/v1/chat/completions");
   });
 
-  test("uses an Azure-supported DeepSeek Flash default without overriding callers", async () => {
+  test("chooses the default from the Azure key's backing model, not the deployment name", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
     const row = await LlmProviderApiKeyModel.findById(keyId);
-    await LlmProviderApiKeyModel.update(keyId, {
-      baseUrl: `${row?.baseUrl}/v1`,
-    });
+    if (!row?.baseUrl) throw new Error("Missing test Azure endpoint");
+    const baseUrl = `${row.baseUrl}/v1`;
+    await LlmProviderApiKeyModel.update(keyId, { baseUrl });
+    const selectedKey = await LlmProviderApiKeyModel.findById(keyId);
+    if (!selectedKey) throw new Error("Missing test Azure key");
+
+    async function linkDeployments(
+      key: NonNullable<typeof selectedKey>,
+      deployments: Array<[alias: string, backingModel: string]>,
+    ) {
+      const models = await Promise.all(
+        deployments.map(async ([alias, backingModel]) => {
+          const model = await ModelModel.upsert({
+            externalId: `azure/${alias}`,
+            provider: "azure",
+            modelId: alias,
+            inputModalities: ["text"],
+            outputModalities: ["text"],
+            lastSyncedAt: new Date(),
+          });
+          const evidence = azureModelEvidence({
+            underlyingModelName: backingModel,
+            source: "deployment",
+          });
+          if (!evidence) throw new Error("Missing test model evidence");
+          return {
+            id: model.id,
+            modelId: alias,
+            azureCapabilities: {
+              ...evidence,
+              configurationHash: azureCapabilityConfigurationHash(key),
+            },
+          };
+        }),
+      );
+      await LlmProviderApiKeyModelLinkModel.syncModelsForApiKey(
+        key.id,
+        models,
+        "azure",
+      );
+    }
+
+    await linkDeployments(selectedKey, [
+      ["team-flash", "DeepSeek-V4.1-Flash"],
+      ["team-flash-latest", "DeepSeek-V4.1-Flash-1017"],
+      ["team-r1", "DeepSeek-R1"],
+      ["deepseek-v4.1-flash-misleading", "DeepSeek-V4-Pro"],
+    ]);
     const client = new OpenAI({
       baseURL: `${endpoint}/v1/azure/${agentId}`,
       apiKey: token,
       maxRetries: 0,
     });
-    const body = { ...payload, model: "DeepSeek-V4.1-Flash" };
+    const body = { ...payload, model: "team-flash" };
 
     const completion = await client.chat.completions.create(body);
     expect(completion.choices[0].message.content).toBe("READY");
@@ -365,7 +417,7 @@ describe("Azure SDK ingress over HTTP", () => {
     let answer = "";
     for await (const chunk of await client.chat.completions.create({
       ...body,
-      model: "deepseek-v4.1-flash-1017",
+      model: "team-flash-latest",
       stream: true,
     })) {
       answer += chunk.choices[0]?.delta.content ?? "";
@@ -373,14 +425,44 @@ describe("Azure SDK ingress over HTTP", () => {
     expect(answer).toBe("READY");
 
     await client.chat.completions.create({ ...body, reasoning_effort: "none" });
-    await client.chat.completions.create({ ...body, model: "DeepSeek-R1" });
-    await client.chat.completions.create({ ...body, model: "sdk-deployment" });
+    await client.chat.completions.create({ ...body, model: "team-r1" });
+    await client.chat.completions.create({
+      ...body,
+      model: "deepseek-v4.1-flash-misleading",
+    });
+    await client.chat.completions.create({
+      ...body,
+      model: "deepseek-v4.1-flash-without-evidence",
+    });
+
+    const otherSecret = await makeSecret({
+      secret: { apiKey: "other-azure-key" },
+    });
+    const otherKey = await makeLlmProviderApiKey(
+      organizationId,
+      otherSecret.id,
+      {
+        provider: "azure",
+        baseUrl,
+      },
+    );
+    await linkDeployments(otherKey, [["team-flash", "DeepSeek-R1"]]);
+    const otherVirtual = await VirtualApiKeyModel.create({
+      organizationId,
+      name: "Other Azure resource",
+      providerApiKeys: [{ provider: "azure", providerApiKeyId: otherKey.id }],
+    });
+    await new OpenAI({
+      baseURL: `${endpoint}/v1/azure/${agentId}`,
+      apiKey: otherVirtual.value,
+      maxRetries: 0,
+    }).chat.completions.create(body);
 
     expect(
       requests.map(
         ({ body }) => (body as Record<string, unknown>).reasoning_effort,
       ),
-    ).toEqual(["low", "low", "none", "medium", undefined]);
+    ).toEqual(["low", "low", "none", "medium", undefined, undefined, "medium"]);
   });
 
   test("wire-encoded deployment names are decoded once before accounting", async () => {

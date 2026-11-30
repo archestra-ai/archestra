@@ -500,6 +500,7 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
       description={descriptionText}
       onSubmit={handleSubmit}
       className="max-w-3xl"
+      initialFocusRef={readOnly ? undefined : nameInputRef}
       footer={
         <>
           {prevStep ? (

@@ -133,16 +133,19 @@ vi.mock("@/components/form-dialog", () => ({
     open,
     title,
     description,
+    headerExtra,
     children,
   }: {
     open: boolean;
     title: React.ReactNode;
     description?: React.ReactNode;
+    headerExtra?: React.ReactNode;
     children: React.ReactNode;
   }) =>
     open ? (
       <section role="dialog" aria-label={String(title)}>
         <div data-testid="dialog-description">{description}</div>
+        {headerExtra}
         {children}
       </section>
     ) : null,
@@ -506,6 +509,33 @@ describe("environment dialog: what stops a save", () => {
 
     expect(save).toBeEnabled();
     expect(dialog.queryByText(/is not a CIDR range/)).not.toBeInTheDocument();
+  });
+
+  test("steps forward with Next and back with Back across the 2-step wizard", () => {
+    const { dialog, section } = openCreateDialog();
+
+    expect(section("General")).toHaveAttribute("aria-current", "step");
+    expect(section("Network Egress Policy")).not.toHaveAttribute(
+      "aria-current",
+    );
+    expect(
+      dialog.queryByRole("button", { name: "Back" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(dialog.getByRole("button", { name: "Next" }));
+
+    expect(section("Network Egress Policy")).toHaveAttribute(
+      "aria-current",
+      "step",
+    );
+    expect(section("General")).not.toHaveAttribute("aria-current");
+    expect(
+      dialog.queryByRole("button", { name: "Next" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(dialog.getByRole("button", { name: "Back" }));
+
+    expect(section("General")).toHaveAttribute("aria-current", "step");
   });
 });
 

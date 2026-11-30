@@ -10,7 +10,17 @@ import {
   RESOURCE_NAME_RULES,
 } from "@archestra/shared";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Layers, Pencil, Plus, Trash2, TriangleAlert, X } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Pencil,
+  Plus,
+  Trash2,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type ProfileLabel,
@@ -27,6 +37,7 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { FormDialog } from "@/components/form-dialog";
 import { useSelectedLabels } from "@/components/label-select";
 import { LabelTags } from "@/components/label-tags";
 import {
@@ -37,10 +48,6 @@ import {
 import { ReinstallConfirmBar } from "@/components/reinstall-confirm-bar";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { SearchInput } from "@/components/search-input";
-import {
-  type TabbedDialogNavItem,
-  TabbedDialogShell,
-} from "@/components/tabbed-dialog-shell";
 import { TableRowActions } from "@/components/table-row-actions";
 import {
   Accordion,
@@ -55,6 +62,11 @@ import { BulkActionsScope } from "@/components/ui/bulk-actions-context";
 import { createSelectColumn } from "@/components/ui/bulk-select-column";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
+import {
+  DialogBody,
+  DialogForm,
+  DialogStickyFooter,
+} from "@/components/ui/dialog";
 import { FieldDescription } from "@/components/ui/field-description";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -92,6 +104,7 @@ import {
   useUpdateDefaultEnvironment,
 } from "@/lib/organization.query";
 import { isImeComposing } from "@/lib/utils/ime";
+import { cn } from "@/lib/utils/tailwind";
 import {
   clearEnvironmentDialogParams,
   ENVIRONMENT_CREATE_PARAM,
@@ -677,6 +690,7 @@ function EnvironmentEditorDialog({
   const [registryError, setRegistryError] = useState<string | null>(null);
   const [labels, setLabels] = useState<ProfileLabel[]>([]);
   const labelsRef = useRef<ProfileLabelsRef>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const [showConfirm, setShowConfirm] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [activeSection, setActiveSection] =
@@ -968,7 +982,15 @@ function EnvironmentEditorDialog({
         ? "Update the default environment."
         : "Update this environment.";
 
-  const navItems: Array<TabbedDialogNavItem<EnvironmentDialogSection>> = [
+  const goToSection = (next: EnvironmentDialogSection) => {
+    if (activeSection === "general" && next !== "general") {
+      const flushed = labelsRef.current?.saveUnsavedLabel();
+      if (flushed) setLabels(flushed);
+    }
+    setActiveSection(next);
+  };
+
+  const wizardSteps: ReadonlyArray<EnvironmentWizardStep> = [
     {
       id: "general",
       label: "General",
@@ -987,11 +1009,13 @@ function EnvironmentEditorDialog({
   ];
 
   return (
-    <TabbedDialogShell
+    <FormDialog
       open={open}
       onOpenChange={onOpenChange}
       title={title}
       description={dialogDescriptionText}
+      className="max-w-3xl"
+      initialFocusRef={nameInputRef}
       headerExtra={
         <ExternalDocsLink
           href={ENVIRONMENTS_DOCS_URL}
@@ -1001,20 +1025,260 @@ function EnvironmentEditorDialog({
           Learn more
         </ExternalDocsLink>
       }
-      sidebarLabel={name.trim() || title}
-      sidebarDescription={
-        mode === "default" ? "Default environment" : "Environment"
-      }
-      sidebarIcon={<Layers className="h-4 w-4 text-muted-foreground" />}
-      activeSection={activeSection}
-      navItems={navItems}
-      onActiveSectionChange={setActiveSection}
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (canSave && !isPending) handleSave();
-      }}
-      footer={
-        showConfirm ? (
+    >
+      <DialogForm
+        className="flex min-h-0 flex-1 flex-col"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (canSave && !isPending) handleSave();
+        }}
+      >
+        <DialogBody className="space-y-5">
+          <EnvironmentWizardStepper
+            steps={wizardSteps}
+            activeStep={activeSection}
+            onSelect={goToSection}
+          />
+          <div hidden={activeSection !== "general"} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="environment-name">
+                Name <span className="text-destructive">*</span>
+              </Label>
+              <Input
+                id="environment-name"
+                ref={nameInputRef}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Production"
+                maxLength={RESOURCE_NAME_RULES.environment.maxLength}
+                disabled={isPending}
+                aria-invalid={nameTaken ? true : undefined}
+                aria-describedby={
+                  nameTaken ? "environment-name-error" : undefined
+                }
+              />
+              {nameTaken && (
+                <p
+                  id="environment-name-error"
+                  className="text-xs text-destructive"
+                >
+                  An environment with this name already exists.
+                </p>
+              )}
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="environment-description">Description</Label>
+              <Textarea
+                id="environment-description"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                maxLength={500}
+                className="min-h-20"
+                disabled={isPending}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="environment-namespace">Namespace</Label>
+              <Select
+                value={
+                  trimmedNamespace === ""
+                    ? NAMESPACE_DEFAULT_VALUE
+                    : trimmedNamespace
+                }
+                onValueChange={(value) => {
+                  setNamespace(value === NAMESPACE_DEFAULT_VALUE ? "" : value);
+                  setShowConfirm(false);
+                }}
+                disabled={isPending}
+              >
+                <SelectTrigger id="environment-namespace" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NAMESPACE_DEFAULT_VALUE}>
+                    {runtimeEnabled && orchestratorNamespace
+                      ? `Use default (${orchestratorNamespace})`
+                      : "Use default"}
+                  </SelectItem>
+                  {namespaceOptions.map((ns) => (
+                    <SelectItem key={ns} value={ns}>
+                      {ns}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {/* Held open while it contains the reason Save is disabled. */}
+            <Accordion
+              type="single"
+              collapsible
+              className="border-t"
+              value={advancedOpen || validationRegexError ? "advanced" : ""}
+              onValueChange={(value) => setAdvancedOpen(value === "advanced")}
+            >
+              <AccordionItem value="advanced">
+                <AccordionTrigger className="hover:no-underline">
+                  Advanced
+                </AccordionTrigger>
+                <AccordionContent className="space-y-4 pb-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="environment-validation-regex">
+                      Validation rule
+                    </Label>
+                    <FieldDescription>
+                      Allowlist regular expression: config values entered when
+                      installing into this environment are accepted only if they
+                      match. Leave empty to disable. To block a substring (e.g.{" "}
+                      <code>prod</code>), use a negative lookahead like{" "}
+                      <code className="rounded bg-muted px-1 py-0.5 font-mono">
+                        ^(?!.*(prod|production)).*$
+                      </code>
+                      .
+                    </FieldDescription>
+                    <Input
+                      id="environment-validation-regex"
+                      value={validationRegex}
+                      onChange={(e) => setValidationRegex(e.target.value)}
+                      placeholder="^(?!.*(prod|production)).*$"
+                      className="font-mono"
+                      disabled={isPending}
+                      aria-invalid={validationRegexError ? true : undefined}
+                    />
+                    {validationRegexError && (
+                      <p className="text-xs text-destructive">
+                        {validationRegexError}
+                      </p>
+                    )}
+                  </div>
+                  {runtimeEnabled && (
+                    <div className="space-y-2">
+                      <Label htmlFor="environment-trusted-registries">
+                        Trusted image registries
+                      </Label>
+                      <FieldDescription>
+                        List of trusted Docker image registries. Any MCP server
+                        whose image isn't on this list is held for admin
+                        approval before it can be installed. Leave empty to
+                        allow any image.
+                      </FieldDescription>
+                      <div className="flex gap-2">
+                        <Input
+                          id="environment-trusted-registries"
+                          value={registryDraft}
+                          onChange={(e) => {
+                            setRegistryDraft(e.target.value);
+                            setRegistryError(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              if (isImeComposing(e)) return;
+                              addTrustedRegistry();
+                            }
+                          }}
+                          autoCorrect="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          placeholder="ghcr.io/acme"
+                          className="font-mono"
+                          disabled={isPending}
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={addTrustedRegistry}
+                          disabled={isPending || registryDraft.trim() === ""}
+                        >
+                          <Plus className="h-4 w-4" />
+                          Add
+                        </Button>
+                      </div>
+                      {registryError && (
+                        <p className="text-xs text-destructive">
+                          {registryError}
+                        </p>
+                      )}
+                      {trustedImageRegistries.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {trustedImageRegistries.map((registry) => (
+                            <Badge
+                              key={registry}
+                              variant="secondary"
+                              className="gap-1 font-mono"
+                            >
+                              {registry}
+                              <UnstyledButton
+                                type="button"
+                                onClick={() => removeTrustedRegistry(registry)}
+                                disabled={isPending}
+                                aria-label={`Remove ${registry}`}
+                                className="rounded-full text-muted-foreground hover:text-foreground"
+                              >
+                                <X className="h-3 w-3" />
+                              </UnstyledButton>
+                            </Badge>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {mode !== "default" && (
+                    <ProfileLabels
+                      ref={labelsRef}
+                      labels={labels}
+                      onLabelsChange={setLabels}
+                    />
+                  )}
+                </AccordionContent>
+              </AccordionItem>
+            </Accordion>
+            {/* Only a saved environment has an id to hang grants on. The Default
+            environment is org configuration rather than a row, and is open to
+            all. */}
+            {mode === "edit" && environment && (
+              <ResourceAccessSection
+                resource="environment"
+                id={environment.id}
+                registerSave={registerPermissionsSave}
+              />
+            )}
+          </div>
+          <div hidden={activeSection !== "egress"} className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              Configure outbound network access for workloads in this
+              environment.
+            </p>
+            <NetworkPolicyFields
+              egressMode={egressMode}
+              setEgressMode={(value) => {
+                setEgressMode(value);
+                setEgressDirty(true);
+              }}
+              domainPreset={domainPreset}
+              setDomainPreset={(value) => {
+                setDomainPreset(value);
+                setEgressDirty(true);
+              }}
+              allowedDomainsText={allowedDomainsText}
+              setAllowedDomainsText={(value) => {
+                setAllowedDomainsText(value);
+                setEgressDirty(true);
+              }}
+              allowedCidrsText={allowedCidrsText}
+              setAllowedCidrsText={(value) => {
+                setAllowedCidrsText(value);
+                setEgressDirty(true);
+              }}
+              supportsFqdn={supportsFqdn}
+              enforcementStatus={
+                capabilities?.networkPolicy.enforcementStatus ?? null
+              }
+              baselineLoaded={egressBaselineLoaded}
+              disabled={isPending || !egressBaselineLoaded}
+            />
+          </div>
+        </DialogBody>
+        {showConfirm ? (
           <ReinstallConfirmBar
             mode="auto"
             className="mt-0"
@@ -1024,257 +1288,146 @@ function EnvironmentEditorDialog({
             onConfirm={() => void doSave()}
           />
         ) : (
-          <>
+          <DialogStickyFooter className="mt-0">
+            {activeSection === "egress" ? (
+              <Button
+                type="button"
+                variant="ghost"
+                className="mr-auto"
+                onClick={() => goToSection("general")}
+                disabled={isPending}
+              >
+                <ArrowLeft />
+                <span>Back</span>
+              </Button>
+            ) : null}
             <Button
               type="button"
-              variant="outline"
+              variant={activeSection === "general" ? "ghost" : "outline"}
               onClick={() => onOpenChange(false)}
               disabled={isPending}
             >
-              Cancel
+              <span>Cancel</span>
             </Button>
+            {activeSection === "general" ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => goToSection("egress")}
+                disabled={isPending}
+              >
+                <span>Next</span>
+                <ArrowRight />
+              </Button>
+            ) : null}
             <Button type="submit" disabled={!canSave || isPending}>
-              {isPending ? "Saving…" : "Save"}
+              <span>{isPending ? "Saving…" : "Save"}</span>
             </Button>
-          </>
-        )
-      }
-    >
-      <div hidden={activeSection !== "general"} className="space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="environment-name">
-            Name <span className="text-destructive">*</span>
-          </Label>
-          <Input
-            id="environment-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Production"
-            maxLength={RESOURCE_NAME_RULES.environment.maxLength}
-            disabled={isPending}
-            aria-invalid={nameTaken ? true : undefined}
-            aria-describedby={nameTaken ? "environment-name-error" : undefined}
-          />
-          {nameTaken && (
-            <p id="environment-name-error" className="text-xs text-destructive">
-              An environment with this name already exists.
-            </p>
-          )}
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="environment-description">Description</Label>
-          <Textarea
-            id="environment-description"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            maxLength={500}
-            className="min-h-20"
-            disabled={isPending}
-          />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="environment-namespace">Namespace</Label>
-          <Select
-            value={
-              trimmedNamespace === ""
-                ? NAMESPACE_DEFAULT_VALUE
-                : trimmedNamespace
-            }
-            onValueChange={(value) => {
-              setNamespace(value === NAMESPACE_DEFAULT_VALUE ? "" : value);
-              setShowConfirm(false);
-            }}
-            disabled={isPending}
-          >
-            <SelectTrigger id="environment-namespace" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NAMESPACE_DEFAULT_VALUE}>
-                {runtimeEnabled && orchestratorNamespace
-                  ? `Use default (${orchestratorNamespace})`
-                  : "Use default"}
-              </SelectItem>
-              {namespaceOptions.map((ns) => (
-                <SelectItem key={ns} value={ns}>
-                  {ns}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        {/* Held open while it contains the reason Save is disabled. */}
-        <Accordion
-          type="single"
-          collapsible
-          className="border-t"
-          value={advancedOpen || validationRegexError ? "advanced" : ""}
-          onValueChange={(value) => setAdvancedOpen(value === "advanced")}
-        >
-          <AccordionItem value="advanced">
-            <AccordionTrigger className="hover:no-underline">
-              Advanced
-            </AccordionTrigger>
-            <AccordionContent className="space-y-4 pb-4">
-              <div className="space-y-2">
-                <Label htmlFor="environment-validation-regex">
-                  Validation rule
-                </Label>
-                <FieldDescription>
-                  Allowlist regular expression: config values entered when
-                  installing into this environment are accepted only if they
-                  match. Leave empty to disable. To block a substring (e.g.{" "}
-                  <code>prod</code>), use a negative lookahead like{" "}
-                  <code className="rounded bg-muted px-1 py-0.5 font-mono">
-                    ^(?!.*(prod|production)).*$
-                  </code>
-                  .
-                </FieldDescription>
-                <Input
-                  id="environment-validation-regex"
-                  value={validationRegex}
-                  onChange={(e) => setValidationRegex(e.target.value)}
-                  placeholder="^(?!.*(prod|production)).*$"
-                  className="font-mono"
-                  disabled={isPending}
-                  aria-invalid={validationRegexError ? true : undefined}
-                />
-                {validationRegexError && (
-                  <p className="text-xs text-destructive">
-                    {validationRegexError}
-                  </p>
-                )}
-              </div>
-              {runtimeEnabled && (
-                <div className="space-y-2">
-                  <Label htmlFor="environment-trusted-registries">
-                    Trusted image registries
-                  </Label>
-                  <FieldDescription>
-                    List of trusted Docker image registries. Any MCP server
-                    whose image isn't on this list is held for admin approval
-                    before it can be installed. Leave empty to allow any image.
-                  </FieldDescription>
-                  <div className="flex gap-2">
-                    <Input
-                      id="environment-trusted-registries"
-                      value={registryDraft}
-                      onChange={(e) => {
-                        setRegistryDraft(e.target.value);
-                        setRegistryError(null);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          if (isImeComposing(e)) return;
-                          addTrustedRegistry();
-                        }
-                      }}
-                      autoCorrect="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      placeholder="ghcr.io/acme"
-                      className="font-mono"
-                      disabled={isPending}
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={addTrustedRegistry}
-                      disabled={isPending || registryDraft.trim() === ""}
-                    >
-                      <Plus className="h-4 w-4" />
-                      Add
-                    </Button>
-                  </div>
-                  {registryError && (
-                    <p className="text-xs text-destructive">{registryError}</p>
-                  )}
-                  {trustedImageRegistries.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {trustedImageRegistries.map((registry) => (
-                        <Badge
-                          key={registry}
-                          variant="secondary"
-                          className="gap-1 font-mono"
-                        >
-                          {registry}
-                          <UnstyledButton
-                            type="button"
-                            onClick={() => removeTrustedRegistry(registry)}
-                            disabled={isPending}
-                            aria-label={`Remove ${registry}`}
-                            className="rounded-full text-muted-foreground hover:text-foreground"
-                          >
-                            <X className="h-3 w-3" />
-                          </UnstyledButton>
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-              {mode !== "default" && (
-                <ProfileLabels
-                  ref={labelsRef}
-                  labels={labels}
-                  onLabelsChange={setLabels}
-                />
-              )}
-            </AccordionContent>
-          </AccordionItem>
-        </Accordion>
-        {/* Only a saved environment has an id to hang grants on. The Default
-            environment is org configuration rather than a row, and is open to
-            all. */}
-        {mode === "edit" && environment && (
-          <ResourceAccessSection
-            resource="environment"
-            id={environment.id}
-            registerSave={registerPermissionsSave}
-          />
+          </DialogStickyFooter>
         )}
-      </div>
-      <div hidden={activeSection !== "egress"} className="space-y-4">
-        <p className="text-sm text-muted-foreground">
-          Configure outbound network access for workloads in this environment.
-        </p>
-        <NetworkPolicyFields
-          egressMode={egressMode}
-          setEgressMode={(value) => {
-            setEgressMode(value);
-            setEgressDirty(true);
-          }}
-          domainPreset={domainPreset}
-          setDomainPreset={(value) => {
-            setDomainPreset(value);
-            setEgressDirty(true);
-          }}
-          allowedDomainsText={allowedDomainsText}
-          setAllowedDomainsText={(value) => {
-            setAllowedDomainsText(value);
-            setEgressDirty(true);
-          }}
-          allowedCidrsText={allowedCidrsText}
-          setAllowedCidrsText={(value) => {
-            setAllowedCidrsText(value);
-            setEgressDirty(true);
-          }}
-          supportsFqdn={supportsFqdn}
-          enforcementStatus={
-            capabilities?.networkPolicy.enforcementStatus ?? null
-          }
-          baselineLoaded={egressBaselineLoaded}
-          disabled={isPending || !egressBaselineLoaded}
-        />
-      </div>
-    </TabbedDialogShell>
+      </DialogForm>
+    </FormDialog>
   );
 }
 
 type EnvironmentDialogSection = "general" | "egress";
 
-/** The section list's mark for a section that holds something to fix. */
+interface EnvironmentWizardStep {
+  id: EnvironmentDialogSection;
+  label: string;
+  invalid?: boolean;
+  status?: string;
+}
+
+function EnvironmentWizardStepper({
+  steps,
+  activeStep,
+  onSelect,
+}: {
+  steps: ReadonlyArray<EnvironmentWizardStep>;
+  activeStep: EnvironmentDialogSection;
+  onSelect: (step: EnvironmentDialogSection) => void;
+}) {
+  const activeIndex = steps.findIndex((step) => step.id === activeStep);
+
+  return (
+    <nav aria-label="Progress">
+      <ol
+        className="grid gap-2"
+        style={{
+          gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))`,
+        }}
+      >
+        {steps.map((step, index) => {
+          const isActive = index === activeIndex;
+          const isComplete = !step.invalid && index < activeIndex;
+
+          return (
+            <li key={step.id} className="min-w-0">
+              <UnstyledButton
+                type="button"
+                aria-current={isActive ? "step" : undefined}
+                aria-description={step.status}
+                onClick={() => onSelect(step.id)}
+                className="group block w-full min-w-0 space-y-1.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "block h-1 w-full rounded-full transition-colors duration-300",
+                    step.invalid
+                      ? isActive
+                        ? "bg-destructive"
+                        : "bg-destructive/75 group-hover:bg-destructive"
+                      : isActive
+                        ? "bg-primary"
+                        : isComplete
+                          ? "bg-primary/65"
+                          : "bg-primary/25 group-hover:bg-primary/45",
+                  )}
+                />
+                <span
+                  className={cn(
+                    "flex items-center gap-1.5 text-xs transition-colors",
+                    isActive
+                      ? "font-medium text-foreground"
+                      : "text-muted-foreground group-hover:text-foreground",
+                  )}
+                >
+                  <span aria-hidden="true" className="inline-flex shrink-0">
+                    {step.invalid ? (
+                      <AlertCircle className="size-3 text-destructive" />
+                    ) : isComplete ? (
+                      <Check className="size-3 text-primary" />
+                    ) : (
+                      <span className="tabular-nums">{index + 1}</span>
+                    )}
+                  </span>
+                  <span className="truncate">{step.label}</span>
+                </span>
+                {step.status && (
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "block truncate text-[11px] font-normal",
+                      step.invalid
+                        ? "text-destructive"
+                        : "text-muted-foreground",
+                    )}
+                  >
+                    {step.status}
+                  </span>
+                )}
+              </UnstyledButton>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
+/** The wizard step's mark for a section that holds something to fix. */
 function sectionProblemMark(count: number) {
   return count > 0
     ? { invalid: true, status: `${countOf(count, "field")} to fix` }

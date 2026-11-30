@@ -177,22 +177,6 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
-      # NOTE: the Platform image build is fully self-contained inside Docker, so it does
-      # not need a host-side `pnpm install` / node toolchain. (The MCP Server Base leg
-      # sets use-build-action: false and never ran this step.)
-
-      # Untrusted PRs (Dependabot's, private mirrors) have no OIDC token: they
-      # log in with the DOCKERHUB_DHI_TOKEN secret (a Dependabot secret too).
-      # There is no build without the hardened base. Both legs build from
-      # dhi.io (the MCP Server Base too, whenever its input-hash reuse misses),
-      # and the action does nothing for a Dockerfile that does not.
-      - name: Log in to Docker Hardened Images
-        uses: $/.github/actions/dhi-login
-        with:
-          dockerfile: ${{ matrix.dockerfile || format('{0}/Dockerfile', matrix.context) }}
-          dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
-          token: ${{ env.UNTRUSTED_PR == 'true' && secrets.DOCKERHUB_DHI_TOKEN || '' }}
-
       # main keeps the `buildcache` tag. A release line reads and writes its
       # own (`buildcache-release-1.4`): its Dockerfile and base images differ
       # from main's, and main's builds replace a shared tag, so on a shared
@@ -214,6 +198,22 @@ jobs:
             echo "ref=${IMAGE_REPO}:buildcache" >> "${GITHUB_OUTPUT}"
             echo "mode=min" >> "${GITHUB_OUTPUT}"
           fi
+
+      # NOTE: the Platform image build is fully self-contained inside Docker, so it does
+      # not need a host-side `pnpm install` / node toolchain. (The MCP Server Base leg
+      # sets use-build-action: false and never ran this step.)
+
+      # Untrusted PRs (Dependabot's, private mirrors) have no OIDC token: they
+      # log in with the DOCKERHUB_DHI_TOKEN secret (a Dependabot secret too).
+      # There is no build without the hardened base. Both legs build from
+      # dhi.io (the MCP Server Base too, whenever its input-hash reuse misses),
+      # and the action does nothing for a Dockerfile that does not.
+      - name: Log in to Docker Hardened Images
+        uses: $/.github/actions/dhi-login
+        with:
+          dockerfile: ${{ matrix.dockerfile || format('{0}/Dockerfile', matrix.context) }}
+          dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
+          token: ${{ env.UNTRUSTED_PR == 'true' && secrets.DOCKERHUB_DHI_TOKEN || '' }}
 
       - name: Build Platform image
         if: ${{ matrix.use-build-action && env.UNTRUSTED_PR == 'true' }}

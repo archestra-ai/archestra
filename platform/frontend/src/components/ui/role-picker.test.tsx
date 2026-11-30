@@ -48,7 +48,9 @@ async function openArea(
     await user.click(screen.getByRole("button", { name: /^Custom roles/ }));
     return;
   }
-  await user.click(screen.getByRole("button", { name: /^Granular roles/ }));
+  await user.click(
+    screen.getByRole("button", { name: /^Granular permissions/ }),
+  );
   await user.click(
     screen.getByRole("button", { name: new RegExp(`^${name}`) }),
   );
@@ -167,7 +169,9 @@ describe("RolePicker", () => {
     render(<Harness />);
 
     await user.click(screen.getByRole("combobox", { name: "Roles" }));
-    await user.click(screen.getByRole("button", { name: /^Granular roles/ }));
+    await user.click(
+      screen.getByRole("button", { name: /^Granular permissions/ }),
+    );
     // The viewer holds the reader permissions but not log:admin, so Log Admin
     // stays out.
     await user.click(

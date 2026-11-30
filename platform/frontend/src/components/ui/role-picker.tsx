@@ -54,9 +54,9 @@ const DEFAULT_OPEN_SECTIONS: Record<SectionId, boolean> = {
  *
  * Opens onto a unified single-column list with Preset roles expanded by default
  * (showing plain-English summaries and 1-click "Only" switching) and Custom
- * roles and Granular roles collapsed below it. Any section can be collapsed or
- * expanded inline, and typing in the search field flattens all matching roles
- * and permissions into one instant list.
+ * roles and Granular permissions collapsed below it. Any section can be
+ * collapsed or expanded inline, and typing in the search field flattens all
+ * matching roles and permissions into one instant list.
  */
 export function RolePicker(props: RolePickerProps) {
   const {

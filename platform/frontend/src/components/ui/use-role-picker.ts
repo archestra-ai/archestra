@@ -30,7 +30,7 @@ export type RoleKind = "preset" | "granular" | "custom";
 /** What each kind is called wherever roles are listed or picked. */
 export const roleKindLabels: Record<RoleKind, string> = {
   preset: "Preset roles",
-  granular: "Granular roles",
+  granular: "Granular permissions",
   custom: "Custom roles",
 };
 

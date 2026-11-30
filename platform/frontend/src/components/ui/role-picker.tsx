@@ -2,13 +2,12 @@
 "use client";
 
 import {
-  ArrowLeft,
   Check,
   ChevronDown,
-  ChevronRight,
   Layers,
   Lock,
   Search,
+  Shield,
   UserCog,
   X,
 } from "lucide-react";
@@ -42,16 +41,22 @@ import {
 import { useIsMobile } from "@/lib/hooks/use-mobile";
 import { cn } from "@/lib/utils/tailwind";
 
-type PickerView = "root" | "custom" | "granular";
+type SectionId = "preset" | "custom" | "granular";
+
+const DEFAULT_OPEN_SECTIONS: Record<SectionId, boolean> = {
+  preset: true,
+  custom: false,
+  granular: false,
+};
 
 /**
- * Single-column role selector with progressive disclosure.
+ * Single-column role selector with collapsible sections.
  *
- * Opens onto a clean list of the four preset roles (each with its plain-English
- * summary; clicking one swaps the preset and closes immediately when no custom
- * or granular add-ons are active), followed by single-list drill-ins for
- * organization custom roles and granular permission areas. Typing in the search
- * field flattens all preset, custom, and granular roles into one instant list.
+ * Opens onto a unified single-column list with Preset roles expanded by default
+ * (showing plain-English summaries and 1-click "Only" switching) and Custom
+ * roles and Granular roles collapsed below it. Any section can be collapsed or
+ * expanded inline, and typing in the search field flattens all matching roles
+ * and permissions into one instant list.
  */
 export function RolePicker(props: RolePickerProps) {
   const {
@@ -72,7 +77,9 @@ export function RolePicker(props: RolePickerProps) {
   const [open, setOpen] = useState(false);
   const [side, setSide] = useState<"top" | "bottom">("bottom");
   const [query, setQuery] = useState("");
-  const [view, setView] = useState<PickerView>("root");
+  const [openSections, setOpenSections] = useState<Record<SectionId, boolean>>(
+    DEFAULT_OPEN_SECTIONS,
+  );
   const [openAreaId, setOpenAreaId] = useState<string | null>(null);
   const [expandedRole, setExpandedRole] = useState<string | null>(null);
 
@@ -89,8 +96,11 @@ export function RolePicker(props: RolePickerProps) {
     if (listScrollRef.current) {
       listScrollRef.current.scrollTop = 0;
     }
-  }, [view, trimmed]);
+  }, [trimmed]);
 
+  const presetSelectedCount = picker.presets.filter((option) =>
+    picker.isSelected(option.value),
+  ).length;
   const customSelectedCount = customGroup
     ? picker.groupState(customGroup).selectedCount
     : 0;
@@ -109,7 +119,7 @@ export function RolePicker(props: RolePickerProps) {
           : "bottom",
       );
       setQuery("");
-      setView("root");
+      setOpenSections(DEFAULT_OPEN_SECTIONS);
       setExpandedRole(null);
       const firstGranular = selected
         .map((role) => picker.optionsByValue.get(role))
@@ -118,8 +128,7 @@ export function RolePicker(props: RolePickerProps) {
     }
   };
 
-  // Escape closes the popover (or steps back? Standard dropdown expectation:
-  // Escape closes the dropdown without closing any surrounding Dialog).
+  // Escape closes the dropdown without closing any surrounding Dialog.
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -131,17 +140,32 @@ export function RolePicker(props: RolePickerProps) {
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [open]);
 
-  const navigateView = (nextView: PickerView, focusSelector?: string) => {
-    setExpandedRole(null);
-    setView(nextView);
-    requestAnimationFrame(() => {
-      if (focusSelector) {
-        rootRef.current?.querySelector<HTMLElement>(focusSelector)?.focus({
-          preventScroll: true,
+  const setSectionOpen = (
+    section: SectionId,
+    nextOpen: boolean,
+    headerEl?: HTMLElement | null,
+  ) => {
+    setOpenSections((current) => {
+      if (current[section] === nextOpen) return current;
+      if (nextOpen && headerEl) {
+        requestAnimationFrame(() => {
+          const scroller = listScrollRef.current;
+          if (!scroller) return;
+          const headerRect = headerEl.getBoundingClientRect();
+          const scrollerRect = scroller.getBoundingClientRect();
+          const relativeTop = headerRect.top - scrollerRect.top;
+          if (relativeTop > scroller.clientHeight * 0.45) {
+            const prefersReduced =
+              typeof window !== "undefined" &&
+              window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+            scroller.scrollBy?.({
+              top: relativeTop - 12,
+              behavior: prefersReduced ? "auto" : "smooth",
+            });
+          }
         });
-      } else if (!compact) {
-        inputRef.current?.focus({ preventScroll: true });
       }
+      return { ...current, [section]: nextOpen };
     });
   };
 
@@ -174,6 +198,7 @@ export function RolePicker(props: RolePickerProps) {
       return;
     }
 
+    const section = target.dataset.section as SectionId | undefined;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const moved = moveFocus({
@@ -182,10 +207,16 @@ export function RolePicker(props: RolePickerProps) {
         delta: event.key === "ArrowDown" ? 1 : -1,
       });
       if (!moved && event.key === "ArrowUp") inputRef.current?.focus();
-    } else if (event.key === "ArrowRight" && target.dataset.drill) {
-      event.preventDefault();
-      const targetView = target.dataset.drill as PickerView;
-      navigateView(targetView, '[data-nav="item"]');
+    } else if (event.key === "ArrowRight" && section) {
+      if (!openSections[section]) {
+        event.preventDefault();
+        setSectionOpen(section, true, target);
+      }
+    } else if (event.key === "ArrowLeft" && section) {
+      if (openSections[section]) {
+        event.preventDefault();
+        setSectionOpen(section, false);
+      }
     } else if (event.key === "ArrowRight" && target.dataset.area) {
       event.preventDefault();
       setOpenAreaId(target.dataset.area);
@@ -206,10 +237,6 @@ export function RolePicker(props: RolePickerProps) {
     ) {
       event.preventDefault();
       setExpandedRole(null);
-    } else if (event.key === "ArrowLeft" && !trimmed && view !== "root") {
-      event.preventDefault();
-      const returnDrill = view;
-      navigateView("root", `[data-drill="${returnDrill}"]`);
     } else if (event.key === " " && target.dataset.area) {
       const group = groups.find((entry) => entry.id === target.dataset.area);
       if (group?.kind !== "granular") return;
@@ -309,14 +336,14 @@ export function RolePicker(props: RolePickerProps) {
             <ChevronDown
               aria-hidden
               className={cn(
-                "size-3.5 shrink-0 text-muted-foreground/60 transition-transform duration-150",
-                isAreaOpen && "rotate-180 text-foreground",
+                "size-3.5 shrink-0 text-muted-foreground/60 motion-safe:transition-transform motion-safe:duration-150",
+                isAreaOpen ? "rotate-0 text-foreground" : "-rotate-90",
               )}
             />
           </UnstyledButton>
         </div>
         {isAreaOpen ? (
-          <div className="mt-0.5 mb-1 ml-3.5 space-y-0.5 border-l border-border/60 pl-2">
+          <div className="mt-0.5 mb-1 ml-3.5 space-y-0.5 border-l border-border/55 pl-1.5">
             {group.options.map((option) => renderRole(option))}
           </div>
         ) : null}
@@ -324,211 +351,95 @@ export function RolePicker(props: RolePickerProps) {
     );
   };
 
-  const rootList = (
-    <div
-      key="root-list"
-      ref={listScrollRef}
-      style={listStyle}
-      className="scrollbar-thin overflow-y-auto overscroll-contain p-1.5"
-      {...stopScrollChaining}
-    >
-      <SectionLabel>{roleKindLabels.preset}</SectionLabel>
-      <div className="space-y-0.5">
-        {picker.presets.map((option) =>
-          renderRole(option, { showDescription: true }),
-        )}
-      </div>
-      {picker.presets.length === 0 && picker.isPending ? (
-        <p className="px-2.5 py-2 text-xs text-muted-foreground">
-          Loading roles…
-        </p>
-      ) : null}
-      {customGroup || picker.granularGroups.length > 0 ? (
-        <div className="mt-1.5 space-y-0.5 border-t border-border/60 pt-1.5">
-          {customGroup ? (
-            <UnstyledButton
-              data-nav="item"
-              data-drill="custom"
-              onClick={(event) =>
-                navigateView(
-                  "custom",
-                  event.detail === 0 ? '[data-nav="item"]' : undefined,
-                )
-              }
-              className={cn(
-                "flex w-full cursor-pointer select-none items-center gap-2.5 rounded-md px-2.5 text-left text-sm outline-none transition-colors hover:bg-accent/60 focus-visible:bg-accent focus-visible:ring-1 focus-visible:ring-ring/50",
-                compact ? "min-h-10" : "min-h-8",
-              )}
-            >
-              <UserCog
-                aria-hidden
-                className="size-4 shrink-0 text-muted-foreground"
-              />
-              <span
-                className={cn(
-                  "min-w-0 flex-1 truncate",
-                  customSelectedCount > 0 && "font-medium",
-                )}
-              >
-                {customGroup.name}
-              </span>
-              {customSelectedCount > 0 ? (
-                <span className="shrink-0 rounded-full bg-primary/15 px-1.5 text-[11px] leading-4 font-medium text-primary tabular-nums">
-                  {customSelectedCount} selected
-                </span>
-              ) : (
-                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                  {customGroup.options.length}
-                </span>
-              )}
-              <ChevronRight
-                aria-hidden
-                className="size-4 shrink-0 text-muted-foreground/60"
-              />
-            </UnstyledButton>
-          ) : null}
-          {picker.granularGroups.length > 0 ? (
-            <UnstyledButton
-              data-nav="item"
-              data-drill="granular"
-              onClick={(event) =>
-                navigateView(
-                  "granular",
-                  event.detail === 0 ? '[data-nav="item"]' : undefined,
-                )
-              }
-              className={cn(
-                "flex w-full cursor-pointer select-none items-center gap-2.5 rounded-md px-2.5 text-left text-sm outline-none transition-colors hover:bg-accent/60 focus-visible:bg-accent focus-visible:ring-1 focus-visible:ring-ring/50",
-                compact ? "min-h-10" : "min-h-8",
-              )}
-            >
-              <Layers
-                aria-hidden
-                className="size-4 shrink-0 text-muted-foreground"
-              />
-              <span
-                className={cn(
-                  "min-w-0 flex-1 truncate",
-                  granularSelectedCount > 0 && "font-medium",
-                )}
-              >
-                {roleKindLabels.granular}
-              </span>
-              {granularSelectedCount > 0 ? (
-                <span className="shrink-0 rounded-full bg-primary/15 px-1.5 text-[11px] leading-4 font-medium text-primary tabular-nums">
-                  {granularSelectedCount} selected
-                </span>
-              ) : (
-                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                  {picker.granularGroups.length} areas
-                </span>
-              )}
-              <ChevronRight
-                aria-hidden
-                className="size-4 shrink-0 text-muted-foreground/60"
-              />
-            </UnstyledButton>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
-
   const canClearCustom =
     !!customGroup &&
     customSelectedCount > 0 &&
     selected.length - customSelectedCount >= picker.minSelected;
 
-  const customList = customGroup ? (
-    <div className="flex min-h-0 flex-col">
-      <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border/60 bg-muted/15 pr-3 pl-1.5">
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Back to all roles"
-          onClick={(event) =>
-            navigateView(
-              "root",
-              event.detail === 0 ? '[data-drill="custom"]' : undefined,
-            )
-          }
-        >
-          <ArrowLeft aria-hidden />
-        </Button>
-        <span className="min-w-0 flex-1 truncate text-xs font-medium">
-          {customGroup.name}
-        </span>
-        <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-          {customSelectedCount > 0 ? (
-            <span>
-              {customSelectedCount} of {customGroup.options.length} selected
-            </span>
-          ) : (
-            <span>
-              {customGroup.options.length}{" "}
-              {customGroup.options.length === 1 ? "role" : "roles"}
-            </span>
-          )}
-        </span>
-        {canClearCustom ? (
-          <UnstyledButton
-            onClick={() => picker.clearGroup(customGroup)}
-            className="ml-1 rounded-sm text-[11px] font-medium text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            <span>Clear</span>
-          </UnstyledButton>
+  const rootList = (
+    <div
+      key="root-list"
+      ref={listScrollRef}
+      style={listStyle}
+      className="scrollbar-thin space-y-0.5 overflow-y-auto overscroll-contain p-1.5"
+      {...stopScrollChaining}
+    >
+      <div>
+        <SectionHeader
+          section="preset"
+          icon={Shield}
+          label={roleKindLabels.preset}
+          expanded={openSections.preset}
+          selectedCount={presetSelectedCount}
+          showSelectedWhenExpanded={false}
+          defaultSummary={String(picker.presets.length)}
+          compact={compact}
+          onToggle={(el) => setSectionOpen("preset", !openSections.preset, el)}
+        />
+        {openSections.preset ? (
+          <div className="mt-0.5 mb-1 ml-[1.125rem] space-y-0.5 border-l border-border/55 pl-1.5">
+            {picker.presets.map((option) =>
+              renderRole(option, { showDescription: true }),
+            )}
+            {picker.presets.length === 0 && picker.isPending ? (
+              <p className="px-2.5 py-2 text-xs text-muted-foreground">
+                Loading roles…
+              </p>
+            ) : null}
+          </div>
         ) : null}
       </div>
-      <div
-        key="custom-list"
-        ref={listScrollRef}
-        style={listStyle}
-        className="scrollbar-thin space-y-0.5 overflow-y-auto overscroll-contain p-1.5"
-        {...stopScrollChaining}
-      >
-        {customGroup.options.map((option) =>
-          renderRole(option, { showDescription: Boolean(option.description) }),
-        )}
-      </div>
-    </div>
-  ) : null;
 
-  const granularList = (
-    <div className="flex min-h-0 flex-col">
-      <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border/60 bg-muted/15 pr-3 pl-1.5">
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Back to all roles"
-          onClick={(event) =>
-            navigateView(
-              "root",
-              event.detail === 0 ? '[data-drill="granular"]' : undefined,
-            )
-          }
-        >
-          <ArrowLeft aria-hidden />
-        </Button>
-        <span className="min-w-0 flex-1 truncate text-xs font-medium">
-          {roleKindLabels.granular}
-        </span>
-        <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-          {granularSelectedCount > 0 ? (
-            <span>{granularSelectedCount} selected</span>
-          ) : (
-            <span>{picker.granularGroups.length} areas</span>
-          )}
-        </span>
-      </div>
-      <div
-        key="granular-list"
-        ref={listScrollRef}
-        style={listStyle}
-        className="scrollbar-thin space-y-0.5 overflow-y-auto overscroll-contain p-1.5"
-        {...stopScrollChaining}
-      >
-        {picker.granularGroups.map(renderGranularArea)}
-      </div>
+      {customGroup ? (
+        <div>
+          <SectionHeader
+            section="custom"
+            icon={UserCog}
+            label={customGroup.name}
+            expanded={openSections.custom}
+            selectedCount={customSelectedCount}
+            defaultSummary={String(customGroup.options.length)}
+            compact={compact}
+            onClear={
+              canClearCustom ? () => picker.clearGroup(customGroup) : undefined
+            }
+            onToggle={(el) =>
+              setSectionOpen("custom", !openSections.custom, el)
+            }
+          />
+          {openSections.custom ? (
+            <div className="mt-0.5 mb-1 ml-[1.125rem] space-y-0.5 border-l border-border/55 pl-1.5">
+              {customGroup.options.map((option) =>
+                renderRole(option, {
+                  showDescription: Boolean(option.description),
+                }),
+              )}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {picker.granularGroups.length > 0 ? (
+        <div>
+          <SectionHeader
+            section="granular"
+            icon={Layers}
+            label={roleKindLabels.granular}
+            expanded={openSections.granular}
+            selectedCount={granularSelectedCount}
+            defaultSummary={`${picker.granularGroups.length} areas`}
+            compact={compact}
+            onToggle={(el) =>
+              setSectionOpen("granular", !openSections.granular, el)
+            }
+          />
+          {openSections.granular ? (
+            <div className="mt-0.5 mb-1 ml-[1.125rem] space-y-0.5 border-l border-border/55 pl-1.5">
+              {picker.granularGroups.map(renderGranularArea)}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 
@@ -727,13 +638,7 @@ export function RolePicker(props: RolePickerProps) {
               </UnstyledButton>
             ) : null}
           </div>
-          {trimmed
-            ? searchList
-            : view === "custom" && customList
-              ? customList
-              : view === "granular"
-                ? granularList
-                : rootList}
+          {trimmed ? searchList : rootList}
         </div>
       </PopoverContent>
     </Popover>
@@ -745,10 +650,10 @@ export function RolePicker(props: RolePickerProps) {
 // ============================================================================
 
 /**
- * Maximum height budget (~23.75rem desktop) used when deciding whether a dialog
+ * Maximum height budget (~24.75rem desktop) used when deciding whether a dialog
  * field has room below it before reaching the dialog footer.
  */
-const WIDE_MENU = { maxListRem: 20.5, chromeRem: 3.25 };
+const WIDE_MENU = { maxListRem: 21.5, chromeRem: 3.25 };
 const COMPACT_MENU = { maxListRem: 21, chromeRem: 4 };
 const COLLISION_PADDING = 16;
 
@@ -774,21 +679,78 @@ function sideClearOfDialogFooter(
     : "bottom";
 }
 
-function SectionLabel({
-  className,
-  children,
+function SectionHeader({
+  section,
+  icon: Icon,
+  label,
+  expanded,
+  selectedCount,
+  showSelectedWhenExpanded = true,
+  defaultSummary,
+  compact,
+  onClear,
+  onToggle,
 }: {
-  className?: string;
-  children: string;
+  section: SectionId;
+  icon: typeof Shield;
+  label: string;
+  expanded: boolean;
+  selectedCount: number;
+  showSelectedWhenExpanded?: boolean;
+  defaultSummary: string;
+  compact: boolean;
+  onClear?: () => void;
+  onToggle: (headerEl: HTMLElement) => void;
 }) {
+  const showSelectedBadge =
+    selectedCount > 0 && (showSelectedWhenExpanded || !expanded);
   return (
     <div
       className={cn(
-        "px-2.5 pt-1 pb-1 text-[11px] leading-4 font-medium text-muted-foreground/80",
-        className,
+        "flex items-center rounded-md transition-colors hover:bg-accent/60 has-[>[data-nav=item]:focus-visible]:bg-accent has-[>[data-nav=item]:focus-visible]:ring-1 has-[>[data-nav=item]:focus-visible]:ring-ring/50",
+        compact ? "min-h-10" : "min-h-8",
       )}
     >
-      {children}
+      <UnstyledButton
+        data-nav="item"
+        data-section={section}
+        aria-expanded={expanded}
+        onClick={(event) => onToggle(event.currentTarget)}
+        className={cn(
+          "flex min-w-0 flex-1 cursor-pointer select-none items-center gap-2.5 self-stretch rounded-md pl-2.5 text-left text-sm outline-none",
+          onClear ? "pr-1.5" : "pr-2.5",
+        )}
+      >
+        <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate font-medium text-foreground/90">
+          {label}
+        </span>
+        {showSelectedBadge ? (
+          <span className="shrink-0 rounded-full bg-primary/15 px-1.5 text-[11px] leading-4 font-medium text-primary tabular-nums">
+            {selectedCount} selected
+          </span>
+        ) : (
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+            {defaultSummary}
+          </span>
+        )}
+        <ChevronDown
+          aria-hidden
+          className={cn(
+            "size-4 shrink-0 text-muted-foreground/60 motion-safe:transition-transform motion-safe:duration-150",
+            expanded ? "rotate-0 text-muted-foreground" : "-rotate-90",
+          )}
+        />
+      </UnstyledButton>
+      {onClear ? (
+        <UnstyledButton
+          onClick={onClear}
+          aria-label={`Clear ${label.toLowerCase()}`}
+          className="mr-2.5 shrink-0 rounded-sm text-[11px] font-medium text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <span>Clear</span>
+        </UnstyledButton>
+      ) : null}
     </div>
   );
 }

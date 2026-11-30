@@ -103,6 +103,25 @@ describe("RolePicker", () => {
     ).toBeVisible();
   });
 
+  it("starts with Preset roles expanded by default and lets the user collapse and re-expand them", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    await user.click(screen.getByRole("combobox", { name: "Roles" }));
+    const presetHeader = screen.getByRole("button", { name: /^Preset roles/ });
+    expect(presetHeader).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("checkbox", { name: /^Member/ })).toBeVisible();
+
+    await user.click(presetHeader);
+    expect(presetHeader).toHaveAttribute("aria-expanded", "false");
+    expect(presetHeader).toHaveTextContent("1 selected");
+    expect(screen.queryByRole("checkbox", { name: /^Member/ })).toBeNull();
+
+    await user.click(presetHeader);
+    expect(presetHeader).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("checkbox", { name: /^Member/ })).toBeVisible();
+  });
+
   it("keeps the last required role", async () => {
     const user = userEvent.setup();
     render(<Harness />);

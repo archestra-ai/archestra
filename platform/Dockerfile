@@ -71,7 +71,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # go-archive 0.3.0 pulls klauspost/compress 1.18.7; CVE-2026-116591 is fixed in 1.20.2.
     # Keep all three security floors in the LAST `go get` before `go mod vendor`:
     # earlier OTel/x/sys and go-archive updates can pull older x/net, grpc, and compress versions.
-    go get golang.org/x/net@v0.63.0 google.golang.org/grpc@v1.83.2 github.com/klauspost/compress@v1.20.4 && \
+    go get golang.org/x/net@v0.63.0 google.golang.org/grpc@v1.83.2 github.com/klauspost/compress@v1.20.5 && \
     go mod vendor && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -mod=vendor \
     -ldflags "-X github.com/docker/cli/cli/version.Version=${DOCKER_CLI_VERSION#v}" \
@@ -131,7 +131,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # CVE-2026-116591: Dagger's transitive zstd decoder must use compress >= 1.20.2.
     # Keep these security floors in the LAST `go get` before `go mod tidy` — earlier
     # dependency updates can otherwise downgrade the explicit requirements.
-    go get golang.org/x/net@v0.63.0 google.golang.org/grpc@v1.83.2 github.com/klauspost/compress@v1.20.4 && \
+    go get golang.org/x/net@v0.63.0 google.golang.org/grpc@v1.83.2 github.com/klauspost/compress@v1.20.5 && \
     go mod tidy && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
     -ldflags "-X github.com/dagger/dagger/engine.Version=${DAGGER_VERSION} -X github.com/dagger/dagger/engine.Tag=${DAGGER_VERSION}" \

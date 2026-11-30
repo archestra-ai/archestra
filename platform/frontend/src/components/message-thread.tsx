@@ -16,6 +16,7 @@ import {
   FileVideo2,
   FileX,
   ImageOff,
+  Loader2,
   Paperclip,
   RefreshCcwIcon,
   TriangleAlert,
@@ -26,7 +27,6 @@ import {
   ConversationContent,
   ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
-import { Loader } from "@/components/ai-elements/loader";
 import { Message, MessageContent } from "@/components/ai-elements/message";
 import {
   Reasoning,
@@ -604,7 +604,9 @@ const MessageThread = ({
                   </div>
                 );
               })}
-              {status === "submitted" && <Loader />}
+              {status === "submitted" && (
+                <Loader2 className="size-4 animate-spin" />
+              )}
             </div>
           </ConversationContent>
           <ConversationScrollButton />

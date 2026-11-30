@@ -3,8 +3,8 @@
   "@id": "https://github.com/archestra-ai/archestra/blob/main/vex/openvex.json",
   "author": "Archestra (https://archestra.ai)",
   "role": "Document Creator",
-  "timestamp": "2026-11-30T08:31:38Z",
-  "version": 52,
+  "timestamp": "2026-11-30T12:57:37Z",
+  "version": 58,
   "statements": [
     {
       "vulnerability": {
@@ -220,6 +220,80 @@
       "timestamp": "2026-11-21T04:11:48Z",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "The flaw is in Git for Windows: its HTTP transport answers a server's NTLM challenge with the signed-in Windows user's credentials (SSPI), so a malicious server can capture their NTLM hash (GHSA-hv9c-4jm9-jh3x, fixed in Git for Windows 2.53.0(2)). These images ship Alpine Linux's git, a Linux build with no SSPI and no Windows credentials to send."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-103484"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/postgresql-18-pgvector@0.8.7-1.pgdg13%2B2?arch=amd64&distro=debian-13.8&upstream=pgvector"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/postgresql-18-pgvector@0.8.7-1.pgdg13%2B2?arch=amd64&distro=debian-13.8&upstream=pgvector"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/postgresql-18-pgvector@0.8.7-1.pgdg13%2B2?arch=amd64&distro=debian-13.8&upstream=pgvector"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/postgresql-18-pgvector@0.8.7-1.pgdg13%2B2?arch=amd64&distro=debian-13.8&upstream=pgvector"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/postgresql-18-pgvector@0.8.7-1.pgdg13%2B2?arch=amd64&distro=debian-13.8&upstream=pgvector"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/postgresql-18-pgvector@0.8.7-1.pgdg13%2B2?arch=amd64&distro=debian-13.8&upstream=pgvector"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/postgresql-18-pgvector@0.8.7-1.pgdg13%2B2?arch=amd64&distro=debian-13.8&upstream=pgvector"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/postgresql-18-pgvector@0.8.7-1.pgdg13%2B2?arch=amd64&distro=debian-13.8&upstream=pgvector"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "timestamp": "2026-11-30T12:57:37Z",
+      "status_notes": "pgvector 0.8.7 fixes the IVFFlat build overflow (commit ee00d39, contained in tag v0.8.7). The images install postgresql-18-pgvector 0.8.7-1.pgdg13+2 from apt.postgresql.org, whose vector.control has default_version 0.8.7; the scanner matched Debian 13's own unfixed pgvector 0.8.0 record."
     },
     {
       "vulnerability": {
@@ -487,6 +561,28 @@
       ],
       "status": "not_affected",
       "timestamp": "2026-11-23T08:58:18Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The use-after-free needs an application that sets CURLOPT_STREAM_DEPENDS and then calls curl_easy_reset(), which libcurl never calls itself. The image's only libcurl consumers, /usr/bin/curl and git's http and imap helpers, do not import curl_easy_reset (nm -D)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-10536"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            },
+            {
+              "@id": "pkg:deb/debian/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=curl"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T12:57:20Z",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The use-after-free needs an application that sets CURLOPT_STREAM_DEPENDS and then calls curl_easy_reset(), which libcurl never calls itself. The image's only libcurl consumers, /usr/bin/curl and git's http and imap helpers, do not import curl_easy_reset (nm -D)."
     },
@@ -2108,6 +2204,199 @@
     },
     {
       "vulnerability": {
+        "name": "CVE-2026-18924"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            },
+            {
+              "@id": "pkg:deb/debian/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=curl"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T12:57:21Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The use-after-free needs HTTP/2 server push, which libcurl accepts only after the application installs CURLMOPT_PUSHFUNCTION with curl_multi_setopt(); otherwise it refuses every PUSH_PROMISE. The image's only libcurl consumers, /usr/bin/curl and git's http and imap helpers, do not import curl_multi_setopt (nm -D)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-19445"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/python3.13@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8"
+            },
+            {
+              "@id": "pkg:deb/debian/python3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/python3.13-venv@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/python3.13@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8"
+            },
+            {
+              "@id": "pkg:deb/debian/python3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/python3.13-venv@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/python3.13@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8"
+            },
+            {
+              "@id": "pkg:deb/debian/python3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/python3.13-venv@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/python3.13@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8"
+            },
+            {
+              "@id": "pkg:deb/debian/python3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/python3.13-venv@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/python3.13@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8"
+            },
+            {
+              "@id": "pkg:deb/debian/python3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/python3.13-venv@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/python3.13@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8"
+            },
+            {
+              "@id": "pkg:deb/debian/python3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/python3.13-venv@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/python3.13@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8"
+            },
+            {
+              "@id": "pkg:deb/debian/python3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/python3.13-venv@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/python3.13@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8"
+            },
+            {
+              "@id": "pkg:deb/debian/python3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/python3.13-venv@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            },
+            {
+              "@id": "pkg:deb/debian/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?arch=amd64&distro=debian-13.8&upstream=python3.13"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T12:57:37Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The flaw needs a Python TLS server whose sni_callback assigns a different SSLContext to SSLSocket.context; TLS clients are not affected. No Python code shipped in these images sets sni_callback or calls set_servername_callback: among every .py file and bundled wheel, the only match is the definition in the standard library's ssl.py."
+    },
+    {
+      "vulnerability": {
         "name": "CVE-2026-34872"
       },
       "products": [
@@ -2655,6 +2944,57 @@
     },
     {
       "vulnerability": {
+        "name": "CVE-2026-8927"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@7.88.1-10%2Bdeb12u15?arch=amd64&distro=debian-12.15"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@7.88.1-10%2Bdeb12u15?arch=amd64&distro=debian-12.15"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@7.88.1-10%2Bdeb12u15?arch=amd64&distro=debian-12.15"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@7.88.1-10%2Bdeb12u15?arch=amd64&distro=debian-12.15"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@7.88.1-10%2Bdeb12u15?arch=amd64&distro=debian-12.15"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T12:57:37Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The curl package holds only the curl command-line tool (/usr/bin/curl, its man page, docs and zsh completion); the library is the separate libcurl package. curl's advisory states the command-line tool is not affected: the flaw needs an application that reuses one libcurl handle across environment-selected proxies with Digest proxy authentication."
+    },
+    {
+      "vulnerability": {
         "name": "CVE-2026-9079"
       },
       "products": [
@@ -2963,6 +3303,28 @@
       ],
       "status": "not_affected",
       "timestamp": "2026-11-23T08:58:18Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The crash and use-after-free follow a failed FTP wildcard LIST, which libcurl runs only for an application that sets CURLOPT_WILDCARDMATCH. The image's only libcurl consumers, /usr/bin/curl and git's http and imap helpers, never set it: neither the curl tool's nor git's sources contain CURLOPT_WILDCARDMATCH."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-92388"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8"
+            },
+            {
+              "@id": "pkg:deb/debian/libcurl4t64@8.14.1-2%2Bdeb13u7%2Bdhi1?arch=amd64&distro=debian-13.8&upstream=curl"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-11-30T12:57:21Z",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The crash and use-after-free follow a failed FTP wildcard LIST, which libcurl runs only for an application that sets CURLOPT_WILDCARDMATCH. The image's only libcurl consumers, /usr/bin/curl and git's http and imap helpers, never set it: neither the curl tool's nor git's sources contain CURLOPT_WILDCARDMATCH."
     }

@@ -44,6 +44,7 @@ import {
   AgentSelector,
   type AgentSelectorAgent,
 } from "@/components/agent-selector";
+import { ConnectStep } from "@/components/connect-rail";
 import { CreditWarningNotice } from "@/components/connection/credit-warning-notice";
 import { CreateLlmProviderApiKeyDialog } from "@/components/create-llm-provider-api-key-dialog";
 import { ExternalDocsLink } from "@/components/external-docs-link";
@@ -72,7 +73,6 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { WizardStep } from "@/components/wizard-step";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -2058,17 +2058,23 @@ export function ConnectCommandPanel({
     // marketplace URL, so a caller who can read them still has something to do.
     return (
       <>
-        <WizardStep
-          n={2}
+        <ConnectStep
+          variant="wizard"
+          number={2}
           title={showSetupSummary ? "Review the setup" : "Nothing to connect"}
           last={!skillsStepAvailable}
         >
           <NothingToConnectPanel />
-        </WizardStep>
+        </ConnectStep>
         {skillsStepAvailable && (
-          <WizardStep n={3} title="Install shared skills" last>
+          <ConnectStep
+            variant="wizard"
+            number={3}
+            title="Install shared skills"
+            last
+          >
             <SkillsMarketplaceStep client={client} />
-          </WizardStep>
+          </ConnectStep>
         )}
       </>
     );
@@ -2077,7 +2083,7 @@ export function ConnectCommandPanel({
   return (
     <>
       {showSetupSummary && (
-        <ConnectionSection compact={false} n={2} title="Review the setup">
+        <ConnectionSection compact={false} number={2} title="Review the setup">
           <ul className="grid gap-2">
             {gateway && (
               <SetupSummaryRow
@@ -2270,7 +2276,7 @@ export function ConnectCommandPanel({
 
       <ConnectionSection
         compact={!!connectRequest}
-        n={setupStep}
+        number={setupStep}
         title={
           connectRequest
             ? "Approve the connection"
@@ -2643,17 +2649,23 @@ export function ConnectCommandPanel({
       </ConnectionSection>
 
       {showDesktopGatewayStep && (
-        <WizardStep
-          n={setupStep + 1}
+        <ConnectStep
+          variant="wizard"
+          number={setupStep + 1}
           title="Enable your gateway in Claude Desktop"
           last
         >
           <ClaudeDesktopGatewaySteps gatewayName={oauthServerName} />
-        </WizardStep>
+        </ConnectStep>
       )}
 
       {showOAuthStep && (
-        <WizardStep n={setupStep + 1} title={FINISH_OAUTH_FLOW_TITLE} last>
+        <ConnectStep
+          variant="wizard"
+          number={setupStep + 1}
+          title={FINISH_OAUTH_FLOW_TITLE}
+          last
+        >
           <div className="flex flex-col gap-3 text-sm text-muted-foreground">
             <p>
               The script only registers the gateway — the gateway grants tool
@@ -2675,7 +2687,7 @@ export function ConnectCommandPanel({
               </li>
             </ol>
           </div>
-        </WizardStep>
+        </ConnectStep>
       )}
 
       <CreateLlmProviderApiKeyDialog
@@ -3138,8 +3150,8 @@ function NothingToConnectPanel() {
 function ConnectionSection({
   compact,
   ...props
-}: ComponentProps<typeof WizardStep> & { compact: boolean }) {
-  if (!compact) return <WizardStep {...props} />;
+}: ComponentProps<typeof ConnectStep> & { compact: boolean }) {
+  if (!compact) return <ConnectStep variant="wizard" {...props} />;
   return <section className="mb-6 max-w-2xl">{props.children}</section>;
 }
 

@@ -4169,6 +4169,60 @@ class McpClient {
   }
 
   /**
+   * Refresh an OAuth install's token for tool discovery through the same
+   * per-secret lock tool calls use, and record the outcome on the install.
+   *
+   * @returns The refreshed secret, or null if refresh failed
+   */
+  private async refreshOAuthTokenForDiscovery(params: {
+    catalogItem: InternalMcpCatalog;
+    mcpServerId: string;
+    secretId: string;
+    staleSecrets: Record<string, unknown>;
+  }): Promise<Record<string, unknown> | null> {
+    const { catalogItem, mcpServerId, secretId, staleSecrets } = params;
+    const refreshResult = await this.refreshOAuthTokenWithLock({
+      secretId,
+      staleAccessToken: staleSecrets.access_token,
+      catalogId: catalogItem.id,
+      connectionKey: `${catalogItem.id}:${mcpServerId}`,
+      targetMcpServerId: mcpServerId,
+      organizationId: catalogItem.organizationId ?? undefined,
+    });
+
+    if (!refreshResult.refreshed || !refreshResult.updatedSecret) {
+      logger.warn(
+        {
+          secretId,
+          catalogId: catalogItem.id,
+          classification: refreshResult.outcome.ok
+            ? undefined
+            : refreshResult.outcome.kind,
+        },
+        "OAuth token refresh for tool discovery failed",
+      );
+      const failureFields = refreshFailureToServerFields(refreshResult.outcome);
+      if (failureFields) {
+        await McpServerModel.recordOAuthRefreshFailure(
+          mcpServerId,
+          failureFields,
+        );
+      }
+      return null;
+    }
+
+    await McpServerModel.update(mcpServerId, {
+      oauthRefreshError: null,
+      oauthRefreshErrorMessage: null,
+      oauthRefreshErrorDescription: null,
+      oauthRefreshFailedAt: null,
+    });
+    await McpServerAlertMuteModel.deleteForMcpServer(mcpServerId);
+
+    return refreshResult.updatedSecret;
+  }
+
+  /**
    * Whether the calling identity could set up its own connection for a catalog
    * item — i.e. the item is visible and installable to it. A user token that
    * cannot (another user's personal-scope item, or a team item for a team it is
@@ -4741,10 +4795,10 @@ class McpClient {
     const {
       catalogItem,
       mcpServerId,
-      secrets,
       secretId,
       enterpriseTransportCredential,
     } = params;
+    let secrets = params.secrets;
 
     if (
       PlaywrightRuntimeModel.isManagedCatalogConfig(catalogItem) &&
@@ -4758,9 +4812,29 @@ class McpClient {
     // rate limit, a gateway that is restarting): one refused request must not
     // fail an install the person has just signed in for.
     const isLocal = catalogItem.serverType === "local";
-    const maxRetries = isLocal
+    let maxRetries = isLocal
       ? LOCAL_DISCOVERY_MAX_ATTEMPTS
       : REMOTE_DISCOVERY_MAX_ATTEMPTS;
+
+    // An OAuth install's access token expires while its refresh token stays
+    // valid: refresh it the way tool calls do, before connecting when it is
+    // about to expire and once more when the server refuses it.
+    const canRefreshOAuthToken =
+      !!catalogItem.oauthConfig && !!secretId && !!secrets.refresh_token;
+    let refreshedAfterAuthFailure = false;
+    if (
+      canRefreshOAuthToken &&
+      secretId &&
+      shouldProactivelyRefreshOAuthToken(secrets)
+    ) {
+      secrets =
+        (await this.refreshOAuthTokenForDiscovery({
+          catalogItem,
+          mcpServerId,
+          secretId,
+          staleSecrets: secrets,
+        })) ?? secrets;
+    }
 
     let lastError: Error | undefined;
 
@@ -4875,6 +4949,31 @@ class McpClient {
               { closeError, server: catalogItem.name },
               "Error closing MCP client after failed tool discovery (non-fatal)",
             );
+          }
+        }
+
+        const isAuthError =
+          error instanceof UnauthorizedError ||
+          httpStatus === 401 ||
+          isAuthRelatedError(lastError.message);
+        if (
+          isAuthError &&
+          canRefreshOAuthToken &&
+          secretId &&
+          !refreshedAfterAuthFailure
+        ) {
+          refreshedAfterAuthFailure = true;
+          const refreshedSecrets = await this.refreshOAuthTokenForDiscovery({
+            catalogItem,
+            mcpServerId,
+            secretId,
+            staleSecrets: secrets,
+          });
+          if (refreshedSecrets) {
+            secrets = refreshedSecrets;
+            // The retry with the new token is not a transient-failure retry.
+            maxRetries++;
+            continue;
           }
         }
 

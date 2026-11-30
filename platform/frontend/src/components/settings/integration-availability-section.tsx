@@ -11,15 +11,12 @@ import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { QueryLoadError } from "@/components/query-load-error";
 import { WithPermissions } from "@/components/roles/with-permissions";
+import { SearchableMultiSelect } from "@/components/searchable-multi-select";
 import {
   SettingsBlock,
   SettingsSaveBar,
 } from "@/components/settings/settings-block";
 import { SortableAgentList } from "@/components/settings/sortable-agent-list";
-import {
-  MultiSelectCombobox,
-  type MultiSelectOption,
-} from "@/components/ui/multi-select-combobox";
 import {
   useOrganization,
   useUpdateIntegrationSettings,
@@ -56,7 +53,7 @@ export function IntegrationAvailabilitySection({
   catalog: readonly string[];
   title: ReactNode;
   description?: ReactNode;
-  options: MultiSelectOption[];
+  options: IntegrationOption[];
   placeholder: string;
   emptyMessage: string;
   savedMessage: string;
@@ -152,10 +149,19 @@ export function IntegrationAvailabilitySection({
                   }
                 />
               ) : (
-                <MultiSelectCombobox
-                  options={options}
+                <SearchableMultiSelect
+                  chipVariant="neutral"
+                  items={options.map((option) => ({
+                    value: option.value,
+                    label: option.label,
+                    content: <OptionWithIcon option={option} />,
+                    selectedContent: <OptionWithIcon option={option} />,
+                  }))}
+                  // Every chip is a switched-on entry, so all of them stay in
+                  // view: "+N more" would hide the policy this field states.
+                  maxBadgeDisplay={options.length}
                   value={allowed}
-                  onChange={setAllowed}
+                  onValueChange={setAllowed}
                   placeholder={placeholder}
                   emptyMessage={emptyMessage}
                   disabled={
@@ -186,7 +192,7 @@ function selectionKey(ids: readonly string[]): string {
   return [...ids].sort().join(",");
 }
 
-function orderedOptions(options: MultiSelectOption[], allowed: string[]) {
+function orderedOptions(options: IntegrationOption[], allowed: string[]) {
   return [...options]
     .sort((a, b) => {
       const aIndex = allowed.indexOf(a.value);
@@ -205,4 +211,17 @@ function orderedOptions(options: MultiSelectOption[], allowed: string[]) {
 
 function orderedSelectionKey(ids: readonly string[]): string {
   return ids.join(",");
+}
+
+type IntegrationOption = { value: string; label: string; icon?: ReactNode };
+
+function OptionWithIcon({ option }: { option: IntegrationOption }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      {option.icon && (
+        <span className="flex shrink-0 items-center">{option.icon}</span>
+      )}
+      <span>{option.label}</span>
+    </span>
+  );
 }

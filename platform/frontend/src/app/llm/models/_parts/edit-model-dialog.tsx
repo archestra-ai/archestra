@@ -21,6 +21,7 @@ import Image from "@/components/image";
 import Link from "@/components/link";
 import { PROVIDER_CONFIG } from "@/components/llm-provider-api-key-form";
 import { ResourceAccessSection } from "@/components/resource-access-section";
+import { SearchableMultiSelect } from "@/components/searchable-multi-select";
 import { TabbedDialogShell } from "@/components/tabbed-dialog-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -34,7 +35,6 @@ import {
 } from "@/components/ui/form";
 import { GroupedNumberInput } from "@/components/ui/grouped-number-input";
 import { Input } from "@/components/ui/input";
-import { MultiSelectCombobox } from "@/components/ui/multi-select-combobox";
 import {
   Select,
   SelectContent,
@@ -808,10 +808,13 @@ export function EditModelDialog({
                 <FormItem>
                   <FormLabel>Input</FormLabel>
                   <FormControl>
-                    <MultiSelectCombobox
-                      options={inputModalityOptions}
+                    <SearchableMultiSelect
+                      chipVariant="neutral"
+                      items={inputModalityOptions}
+                      // A short, fixed list: show every modality the model has.
+                      maxBadgeDisplay={inputModalityOptions.length}
                       value={field.value}
-                      onChange={field.onChange}
+                      onValueChange={field.onChange}
                       placeholder="Add input modality…"
                       emptyMessage="No modalities found."
                     />
@@ -835,10 +838,13 @@ export function EditModelDialog({
                 <FormItem>
                   <FormLabel>Output</FormLabel>
                   <FormControl>
-                    <MultiSelectCombobox
-                      options={outputModalityOptions}
+                    <SearchableMultiSelect
+                      chipVariant="neutral"
+                      items={outputModalityOptions}
+                      // A short, fixed list: show every modality the model has.
+                      maxBadgeDisplay={outputModalityOptions.length}
                       value={field.value}
-                      onChange={field.onChange}
+                      onValueChange={field.onChange}
                       placeholder="Add output modality…"
                       emptyMessage="No modalities found."
                     />

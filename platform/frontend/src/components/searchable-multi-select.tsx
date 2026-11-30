@@ -44,6 +44,13 @@ interface SearchableMultiSelectProps {
   contentAvoidCollisions?: PopoverContentProps["avoidCollisions"];
   listClassName?: string;
   maxBadgeDisplay?: number;
+  /**
+   * How a picked item's chip looks: `"tinted"` (default) is a secondary
+   * Badge; `"neutral"` is a grey, square-cornered chip for fields that list
+   * settings rather than tags, such as model modalities or the integrations
+   * an organization allows.
+   */
+  chipVariant?: "tinted" | "neutral";
   maxSelected?: number;
   minSelected?: number;
   id?: string;
@@ -73,6 +80,7 @@ export function SearchableMultiSelect({
   contentAvoidCollisions,
   listClassName,
   maxBadgeDisplay = 3,
+  chipVariant = "tinted",
   maxSelected,
   minSelected = 0,
   id,
@@ -148,6 +156,10 @@ export function SearchableMultiSelect({
 
   const visibleBadges = selectedItems.slice(0, maxBadgeDisplay);
   const hiddenCount = selectedItems.length - maxBadgeDisplay;
+  const chipProps =
+    chipVariant === "neutral"
+      ? ({ variant: "outline", className: NEUTRAL_CHIP_CLASS } as const)
+      : ({ variant: "secondary" } as const);
 
   return (
     <Popover
@@ -194,7 +206,7 @@ export function SearchableMultiSelect({
             ) : showSelectedBadges ? (
               <>
                 {visibleBadges.map((item) => (
-                  <Badge key={item.value} variant="secondary">
+                  <Badge key={item.value} {...chipProps}>
                     {item.selectedContent ?? item.label}
                     <UnstyledButton
                       type="button"
@@ -217,7 +229,7 @@ export function SearchableMultiSelect({
                   </Badge>
                 ))}
                 {hiddenCount > 0 && (
-                  <Badge variant="secondary">+{hiddenCount} more</Badge>
+                  <Badge {...chipProps}>+{hiddenCount} more</Badge>
                 )}
               </>
             ) : (
@@ -336,3 +348,6 @@ export function SearchableMultiSelect({
     </Popover>
   );
 }
+
+const NEUTRAL_CHIP_CLASS =
+  "gap-1.5 rounded-md bg-muted px-2 py-0.5 text-sm font-normal";

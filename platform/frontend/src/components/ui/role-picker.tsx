@@ -4,10 +4,10 @@
 import {
   Check,
   ChevronDown,
-  Layers,
   Lock,
   Search,
-  Shield,
+  SlidersHorizontal,
+  UserCheck,
   UserCog,
   X,
 } from "lucide-react";
@@ -367,7 +367,7 @@ export function RolePicker(props: RolePickerProps) {
       <div>
         <SectionHeader
           section="preset"
-          icon={Shield}
+          icon={UserCheck}
           label={roleKindLabels.preset}
           expanded={openSections.preset}
           selectedCount={presetSelectedCount}
@@ -423,7 +423,7 @@ export function RolePicker(props: RolePickerProps) {
         <div>
           <SectionHeader
             section="granular"
-            icon={Layers}
+            icon={SlidersHorizontal}
             label={roleKindLabels.granular}
             expanded={openSections.granular}
             selectedCount={granularSelectedCount}
@@ -692,7 +692,7 @@ function SectionHeader({
   onToggle,
 }: {
   section: SectionId;
-  icon: typeof Shield;
+  icon: typeof UserCheck;
   label: string;
   expanded: boolean;
   selectedCount: number;

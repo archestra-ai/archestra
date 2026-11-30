@@ -533,10 +533,14 @@ function defaultAzureReasoningEffort(request: AzureRequest): {
     return {};
   }
 
-  return { reasoning_effort: DEFAULT_AZURE_REASONING_EFFORT };
+  // Foundry's DeepSeek V4.1 Flash accepts low, high and max, but not
+  // medium. Use the lowest enabled effort for its automatic default.
+  return {
+    reasoning_effort: /^deepseek-v4\.1-flash(?:-|$)/i.test(model)
+      ? "low"
+      : "medium",
+  };
 }
-
-const DEFAULT_AZURE_REASONING_EFFORT: ReasoningEffort = "medium";
 
 /**
  * Without synced deployment metadata a Claude deployment reaches Foundry's

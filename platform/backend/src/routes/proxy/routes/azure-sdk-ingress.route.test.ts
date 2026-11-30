@@ -63,6 +63,21 @@ describe("Azure SDK ingress over HTTP", () => {
         );
         return;
       }
+      if (
+        /^deepseek-v4\.1-flash(?:-|$)/i.test(body.model) &&
+        !["none", "low", "high", "max"].includes(body.reasoning_effort)
+      ) {
+        response.statusCode = 400;
+        response.end(
+          JSON.stringify({
+            error: {
+              code: "invalid_property_value",
+              message: `Unsupported reasoning_effort: ${body.reasoning_effort}`,
+            },
+          }),
+        );
+        return;
+      }
       if (request.url?.includes("/embeddings")) {
         response.end(
           JSON.stringify({
@@ -330,6 +345,42 @@ describe("Azure SDK ingress over HTTP", () => {
       maxRetries: 0,
     }).chat.completions.create(payload);
     expect(requests[1].url).toBe("/openai/v1/chat/completions");
+  });
+
+  test("uses an Azure-supported DeepSeek Flash default without overriding callers", async () => {
+    const row = await LlmProviderApiKeyModel.findById(keyId);
+    await LlmProviderApiKeyModel.update(keyId, {
+      baseUrl: `${row?.baseUrl}/v1`,
+    });
+    const client = new OpenAI({
+      baseURL: `${endpoint}/v1/azure/${agentId}`,
+      apiKey: token,
+      maxRetries: 0,
+    });
+    const body = { ...payload, model: "DeepSeek-V4.1-Flash" };
+
+    const completion = await client.chat.completions.create(body);
+    expect(completion.choices[0].message.content).toBe("READY");
+
+    let answer = "";
+    for await (const chunk of await client.chat.completions.create({
+      ...body,
+      model: "deepseek-v4.1-flash-1017",
+      stream: true,
+    })) {
+      answer += chunk.choices[0]?.delta.content ?? "";
+    }
+    expect(answer).toBe("READY");
+
+    await client.chat.completions.create({ ...body, reasoning_effort: "none" });
+    await client.chat.completions.create({ ...body, model: "DeepSeek-R1" });
+    await client.chat.completions.create({ ...body, model: "sdk-deployment" });
+
+    expect(
+      requests.map(
+        ({ body }) => (body as Record<string, unknown>).reasoning_effort,
+      ),
+    ).toEqual(["low", "low", "none", "medium", undefined]);
   });
 
   test("wire-encoded deployment names are decoded once before accounting", async () => {

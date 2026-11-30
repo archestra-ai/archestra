@@ -23,15 +23,27 @@ const mockUseMyClaudeCodeAccount = vi.fn();
 const mockDeleteApiKey = vi.fn();
 const mockUpdateApiKey = vi.fn();
 const mockSavePermissions = vi.fn();
-const { useDataTableQueryParamsMock, updateQueryParamsMock } = vi.hoisted(
-  () => ({
+const { useDataTableQueryParamsMock, updateQueryParamsMock, setFiltersMock } =
+  vi.hoisted(() => ({
     useDataTableQueryParamsMock: vi.fn(),
     updateQueryParamsMock: vi.fn(),
-  }),
-);
+    setFiltersMock: vi.fn(),
+  }));
+
+/** What the URL hook hands the page and the table for a given URL. */
+function urlState(query = "") {
+  return {
+    searchParams: new URLSearchParams(query),
+    updateQueryParams: updateQueryParamsMock,
+    setFilters: setFiltersMock,
+    pageIndex: 0,
+    pageSize: 10,
+    setPagination: vi.fn(),
+  };
+}
 
 vi.mock("@/app/_parts/use-settings-area-access");
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({
     alt,
     ...props
@@ -55,7 +67,7 @@ vi.mock("@/components/page-layout", () => ({
   ),
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/auth/auth.query");
 
@@ -251,10 +263,13 @@ vi.mock("@/components/ui/data-table", () => ({
     // whose contents are asserted, and dropping it would let a blank
     // ownership cell pass unnoticed.
     const access = columns.find((column) => column.accessorKey === "scope");
+    const provider = columns.find(
+      (column) => column.accessorKey === "provider",
+    );
     return (
       <div data-loading={isLoading}>
         {data.map((row) => (
-          <div key={row.id}>
+          <div key={row.id} data-testid={`provider-key-row-${row.id}`}>
             <span>{row.name}</span>
             {select?.cell?.({
               row: {
@@ -265,6 +280,7 @@ vi.mock("@/components/ui/data-table", () => ({
               },
               table: {},
             } as never)}
+            {provider?.cell?.({ row: { original: row } })}
             {access?.cell?.({ row: { original: row } })}
             {actions?.cell?.({ row: { original: row } })}
           </div>
@@ -361,9 +377,9 @@ vi.mock("@/components/ui/select", () => ({
 }));
 vi.mock("@/lib/entity-labels.query");
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import ApiKeysPage from "./page";
 
@@ -373,10 +389,7 @@ describe("ApiKeysPage", () => {
     vi.mocked(useSession).mockReturnValue({
       data: { user: { id: "viewer" } },
     } as ReturnType<typeof useSession>);
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams(),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    useDataTableQueryParamsMock.mockReturnValue(urlState());
     vi.mocked(usePathname).mockReturnValue("/llm/model-providers");
     vi.mocked(useRouter).mockReturnValue({
       replace: vi.fn(),
@@ -415,10 +428,7 @@ describe("ApiKeysPage", () => {
   });
 
   it("opens a subscription sign-in linked from an Agent catalog flow", async () => {
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams("connect=chatgpt"),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    useDataTableQueryParamsMock.mockReturnValue(urlState("connect=chatgpt"));
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
       isPending: false,
@@ -434,91 +444,79 @@ describe("ApiKeysPage", () => {
     );
   });
 
-  it.each(
-    SUBSCRIPTION_CREDENTIAL_KINDS,
-  )("opens the %s recovery flow for the current user only", async (kind) => {
-    const { provider, displayName } = SUBSCRIPTION_CREDENTIALS[kind];
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-      isPending: false,
-    } as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useSession).mockReturnValue({
-      data: { user: { id: "viewer" } },
-    } as ReturnType<typeof useSession>);
-    mockUseLlmProviderApiKeys.mockReturnValue({
-      data: [
-        {
-          id: "other-key",
-          provider,
-          scope: "personal",
-          userId: "other",
-          subscriptionKind: kind,
-        },
-        {
-          id: "own-key",
-          provider,
-          scope: "personal",
-          userId: "viewer",
-          subscriptionKind: kind,
-        },
-      ],
-      isPending: false,
-    });
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams(`reconnect=${kind}&search=kept`),
-      updateQueryParams: updateQueryParamsMock,
-    });
-    const { rerender } = render(<ApiKeysPage />);
-    expect(await screen.findByTestId("create-dialog")).toHaveTextContent(
-      `Reconnect ${displayName}`,
-    );
-    expect(screen.getByTestId("create-dialog")).toHaveTextContent("own-key");
-    expect(screen.getByTestId("create-dialog")).not.toHaveTextContent(
-      "other-key",
-    );
-    fireEvent.click(
-      within(screen.getByTestId("create-dialog")).getByRole("button", {
-        name: "Cancel",
-      }),
-    );
-    expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
-    expect(vi.mocked(useRouter)().replace).toHaveBeenCalledWith(
-      "/llm/model-providers?search=kept",
-      { scroll: false },
-    );
-    rerender(<ApiKeysPage />);
-    expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
-  });
+  it.each(SUBSCRIPTION_CREDENTIAL_KINDS)(
+    "opens the %s recovery flow for the current user only",
+    async (kind) => {
+      const { provider, displayName } = SUBSCRIPTION_CREDENTIALS[kind];
+      vi.mocked(useHasPermissions).mockReturnValue({
+        data: true,
+        isPending: false,
+      } as ReturnType<typeof useHasPermissions>);
+      vi.mocked(useSession).mockReturnValue({
+        data: { user: { id: "viewer" } },
+      } as ReturnType<typeof useSession>);
+      mockUseLlmProviderApiKeys.mockReturnValue({
+        data: [
+          {
+            id: "other-key",
+            provider,
+            scope: "personal",
+            userId: "other",
+            subscriptionKind: kind,
+          },
+          {
+            id: "own-key",
+            provider,
+            scope: "personal",
+            userId: "viewer",
+            subscriptionKind: kind,
+          },
+        ],
+        isPending: false,
+      });
+      useDataTableQueryParamsMock.mockReturnValue(
+        urlState(`reconnect=${kind}&search=kept`),
+      );
+      const { rerender } = render(<ApiKeysPage />);
+      expect(await screen.findByTestId("create-dialog")).toHaveTextContent(
+        `Reconnect ${displayName}`,
+      );
+      expect(screen.getByTestId("create-dialog")).toHaveTextContent("own-key");
+      expect(screen.getByTestId("create-dialog")).not.toHaveTextContent(
+        "other-key",
+      );
+      fireEvent.click(
+        within(screen.getByTestId("create-dialog")).getByRole("button", {
+          name: "Cancel",
+        }),
+      );
+      expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
+      expect(vi.mocked(useRouter)().replace).toHaveBeenCalledWith(
+        "/llm/model-providers?search=kept",
+        { scroll: false },
+      );
+      rerender(<ApiKeysPage />);
+      expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
+    },
+  );
 
   it("ignores unknown recovery kinds and opens self-service sign-in without key-read permission", async () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: false,
       isPending: false,
     } as ReturnType<typeof useHasPermissions>);
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams("reconnect=unknown"),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    useDataTableQueryParamsMock.mockReturnValue(urlState("reconnect=unknown"));
     const { rerender } = render(<ApiKeysPage />);
     expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams("reconnect=chatgpt"),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    useDataTableQueryParamsMock.mockReturnValue(urlState("reconnect=chatgpt"));
     rerender(<ApiKeysPage />);
     expect(await screen.findByTestId("create-dialog")).toHaveTextContent(
       "Sign in with ChatGPT",
     );
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams(),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    useDataTableQueryParamsMock.mockReturnValue(urlState());
     rerender(<ApiKeysPage />);
     expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams("reconnect=chatgpt"),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    useDataTableQueryParamsMock.mockReturnValue(urlState("reconnect=chatgpt"));
     rerender(<ApiKeysPage />);
     expect(await screen.findByTestId("create-dialog")).toHaveTextContent(
       "Sign in with ChatGPT",
@@ -526,10 +524,9 @@ describe("ApiKeysPage", () => {
   });
 
   it("opens an organization-wide key for the provider a link names", async () => {
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams("create=jev&access=organization"),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    useDataTableQueryParamsMock.mockReturnValue(
+      urlState("create=jev&access=organization"),
+    );
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
       isPending: false,
@@ -551,24 +548,21 @@ describe("ApiKeysPage", () => {
     );
   });
 
-  it.each([
-    "create=xai",
-    "reconnect=x-premium",
-  ])("does not open a hidden provider from %s", (query) => {
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-      isPending: false,
-    } as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useOrganization).mockReturnValue({
-      data: { modelProviderOverrides: { xai: { hidden: true } } },
-    } as unknown as ReturnType<typeof useOrganization>);
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams(query),
-      updateQueryParams: updateQueryParamsMock,
-    });
-    render(<ApiKeysPage />);
-    expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
-  });
+  it.each(["create=xai", "reconnect=x-premium"])(
+    "does not open a hidden provider from %s",
+    (query) => {
+      vi.mocked(useHasPermissions).mockReturnValue({
+        data: true,
+        isPending: false,
+      } as ReturnType<typeof useHasPermissions>);
+      vi.mocked(useOrganization).mockReturnValue({
+        data: { modelProviderOverrides: { xai: { hidden: true } } },
+      } as unknown as ReturnType<typeof useOrganization>);
+      useDataTableQueryParamsMock.mockReturnValue(urlState(query));
+      render(<ApiKeysPage />);
+      expect(screen.queryByTestId("create-dialog")).not.toBeInTheDocument();
+    },
+  );
 
   it("still offers subscriptions to a member who cannot read keys", () => {
     // Their key query never runs, so the cards must state the offer rather than
@@ -589,17 +583,15 @@ describe("ApiKeysPage", () => {
       data: true,
       isPending: false,
     } as unknown as ReturnType<typeof useHasPermissions>);
-    useDataTableQueryParamsMock.mockReturnValue({
-      searchParams: new URLSearchParams(
-        "search=claude&provider=anthropic&labels=stage%3Aproduction",
-      ),
-      updateQueryParams: updateQueryParamsMock,
-    });
+    useDataTableQueryParamsMock.mockReturnValue(
+      urlState("search=claude&provider=anthropic&labels=stage%3Aproduction"),
+    );
 
     render(<ApiKeysPage />);
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
 
-    expect(updateQueryParamsMock).toHaveBeenCalledWith({
+    // Through the filter writer, which also returns to the first page.
+    expect(setFiltersMock).toHaveBeenCalledWith({
       search: null,
       provider: null,
       labels: null,
@@ -655,6 +647,68 @@ describe("ApiKeysPage", () => {
       screen.getByTestId("subscription-provider-cards"),
     ).not.toHaveTextContent("SuperGrok");
     expect(personalCards().getAllByText("Connect")).toHaveLength(3);
+  });
+
+  it("drops only ChatGPT when its personal subscription is off, and names a renamed subscription", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          openai: { plans: { personal: { hidden: true } } },
+          xai: { plans: { personal: { displayName: "Company Grok" } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+
+    render(<ApiKeysPage />);
+
+    expect(personalCards().queryByText("ChatGPT")).toBeNull();
+    expect(personalCards().getByText("Company Grok")).toBeInTheDocument();
+    expect(personalCards().queryByText("SuperGrok")).toBeNull();
+    expect(personalCards().getAllByText("Connect")).toHaveLength(3);
+  });
+
+  it("keeps a ChatGPT sign-in in the table once ChatGPT is off", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          openai: { plans: { personal: { hidden: true } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+    mockUseLlmProviderApiKeys.mockReturnValue({
+      data: [
+        {
+          id: "chatgpt-key",
+          name: "My ChatGPT",
+          provider: "openai",
+          scope: "personal",
+          subscriptionKind: "chatgpt",
+        },
+        {
+          id: "openai-api-key",
+          name: "Team OpenAI",
+          provider: "openai",
+          scope: "org",
+          subscriptionKind: null,
+        },
+      ],
+      isPending: false,
+    });
+
+    render(<ApiKeysPage />);
+
+    // No card stands for it now, so the table keeps it deletable.
+    expect(screen.getByText("My ChatGPT")).toBeInTheDocument();
+    expect(personalCards().queryByText("My ChatGPT")).toBeNull();
+    expect(screen.getByText("Team OpenAI")).toBeInTheDocument();
   });
 
   it("offers no enterprise plan when the organization turned GitHub Copilot off", () => {
@@ -1286,6 +1340,69 @@ describe("ApiKeysPage", () => {
 
     expect(personalCards().queryByText("Claude Code")).toBeNull();
     expect(personalCards().getAllByText("Connect")).toHaveLength(4);
+  });
+
+  it("hides an unconnected Claude Code card when only Claude Code is turned off, keeping Anthropic API keys", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useFeature).mockImplementation(
+      (feature) => (feature === "agentRuntime") as never,
+    );
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          anthropic: { plans: { personal: { hidden: true } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+
+    render(<ApiKeysPage />);
+
+    expect(personalCards().queryByText("Claude Code")).toBeNull();
+  });
+
+  it("badges a listed Anthropic OAuth key as turned off when only Claude Code is off", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          anthropic: { plans: { personal: { hidden: true } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+    mockUseLlmProviderApiKeys.mockReturnValue({
+      data: [
+        {
+          id: "anthropic-oauth-key",
+          name: "My Claude OAuth Key",
+          provider: "anthropic",
+          plan: "personal",
+          subscriptionKind: null,
+          scope: "personal",
+        },
+        {
+          id: "anthropic-api-key",
+          name: "Company Anthropic Key",
+          provider: "anthropic",
+          plan: "apiKey",
+          subscriptionKind: null,
+          scope: "org",
+        },
+      ],
+      isPending: false,
+    });
+
+    render(<ApiKeysPage />);
+
+    const oauthRow = screen.getByTestId("provider-key-row-anthropic-oauth-key");
+    const apiRow = screen.getByTestId("provider-key-row-anthropic-api-key");
+    expect(within(oauthRow).getByText("Turned off")).toBeInTheDocument();
+    expect(within(apiRow).queryByText("Turned off")).not.toBeInTheDocument();
   });
 
   it("keeps a connected Claude Code subscription disconnectable without provider-key read permission while hiding provider API keys", () => {

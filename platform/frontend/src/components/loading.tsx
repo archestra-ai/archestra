@@ -38,7 +38,7 @@ export function LoadingSkeletons({
   return (
     <div className="space-y-4">
       {Array.from({ length: rows }).map((_, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: in this case, it's ok, no reordering of items
+        // oxlint-disable-next-line react/no-array-index-key -- in this case, it's ok, no reordering of items
         <Skeleton key={index} className="h-6 w-full" {...skeletonProps} />
       ))}
     </div>

@@ -37,20 +37,19 @@ describe("mcpServerTypeLabel", () => {
 });
 
 describe("usesInstallations", () => {
-  it.each([
-    "local",
-    "desktop_mcp",
-  ] as const)("a %s server is installed", (serverType) => {
-    expect(usesInstallations(serverType)).toBe(true);
-  });
+  it.each(["local", "desktop_mcp"] as const)(
+    "a %s server is installed",
+    (serverType) => {
+      expect(usesInstallations(serverType)).toBe(true);
+    },
+  );
 
-  it.each([
-    "remote",
-    "builtin",
-    undefined,
-  ] as const)("a %s server is not", (serverType) => {
-    expect(usesInstallations(serverType)).toBe(false);
-  });
+  it.each(["remote", "builtin", undefined] as const)(
+    "a %s server is not",
+    (serverType) => {
+      expect(usesInstallations(serverType)).toBe(false);
+    },
+  );
 });
 
 describe("runsInEnvironment", () => {

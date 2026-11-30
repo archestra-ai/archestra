@@ -4,8 +4,8 @@ import {
   modelActivityBaseline,
 } from "@/components/agent-run-liveness";
 import { hasRetainedSessionActivity } from "@/lib/agent-run-activity";
-import type { AgentRunSession } from "@/lib/agent-runtime.query";
 import { formatRuntimeDuration } from "@/lib/agent-runtime-time";
+import type { AgentRunSession } from "@/lib/agent-runtime.query";
 
 type RunStatusMarks = {
   glyph: "booting" | "live" | "off";

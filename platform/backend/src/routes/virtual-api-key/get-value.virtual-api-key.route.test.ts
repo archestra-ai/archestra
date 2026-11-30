@@ -36,9 +36,8 @@ describe("GET /api/llm-virtual-keys/:id/value", () => {
       (request as typeof request & { user: User }).user = user;
     });
 
-    const { default: virtualApiKeysRoutes } = await import(
-      "./virtual-api-key.routes"
-    );
+    const { default: virtualApiKeysRoutes } =
+      await import("./virtual-api-key.routes");
     await app.register(virtualApiKeysRoutes);
   });
 
@@ -121,9 +120,8 @@ describe("GET /api/llm-virtual-keys/:id/value with a service-account token", () 
 
       app = createFastifyInstance();
       await app.register(authPlugin);
-      const { default: virtualApiKeysRoutes } = await import(
-        "./virtual-api-key.routes"
-      );
+      const { default: virtualApiKeysRoutes } =
+        await import("./virtual-api-key.routes");
       await app.register(virtualApiKeysRoutes);
     },
   );

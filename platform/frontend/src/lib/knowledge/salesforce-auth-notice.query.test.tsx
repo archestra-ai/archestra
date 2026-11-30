@@ -31,40 +31,40 @@ function renderNoticeQuery() {
 const oauth = {
   config: { type: "salesforce", authMethod: "oauth_client_credentials" },
 };
-it.each([
-  undefined,
-  "soap_legacy",
-])("finds legacy method %s beyond a short filtered page, then clears after migration", async (authMethod) => {
-  const offsets: number[] = [];
-  let migrated = false;
-  server.use(
-    http.get(`${origin}/api/connectors`, ({ request }) => {
-      const url = new URL(request.url);
-      expect(url.searchParams.get("connectorType")).toBe("salesforce");
-      expect(url.searchParams.has("search")).toBe(false);
-      expect(url.searchParams.has("access")).toBe(false);
-      const offset = Number(url.searchParams.get("offset"));
-      offsets.push(offset);
-      return HttpResponse.json({
-        data:
-          offset === 0
-            ? Array.from({ length: 99 }, () => oauth)
-            : [
-                migrated
-                  ? oauth
-                  : { config: { type: "salesforce", authMethod } },
-              ],
-        pagination: { total: 101 },
-      });
-    }),
-  );
-  const { result, client } = renderNoticeQuery();
-  await waitFor(() => expect(result.current.data).toBe(true));
-  expect(offsets).toEqual([0, 100]);
-  migrated = true;
-  await act(() => client.invalidateQueries({ queryKey: ["connectors"] }));
-  await waitFor(() => expect(result.current.data).toBe(false));
-});
+it.each([undefined, "soap_legacy"])(
+  "finds legacy method %s beyond a short filtered page, then clears after migration",
+  async (authMethod) => {
+    const offsets: number[] = [];
+    let migrated = false;
+    server.use(
+      http.get(`${origin}/api/connectors`, ({ request }) => {
+        const url = new URL(request.url);
+        expect(url.searchParams.get("connectorType")).toBe("salesforce");
+        expect(url.searchParams.has("search")).toBe(false);
+        expect(url.searchParams.has("access")).toBe(false);
+        const offset = Number(url.searchParams.get("offset"));
+        offsets.push(offset);
+        return HttpResponse.json({
+          data:
+            offset === 0
+              ? Array.from({ length: 99 }, () => oauth)
+              : [
+                  migrated
+                    ? oauth
+                    : { config: { type: "salesforce", authMethod } },
+                ],
+          pagination: { total: 101 },
+        });
+      }),
+    );
+    const { result, client } = renderNoticeQuery();
+    await waitFor(() => expect(result.current.data).toBe(true));
+    expect(offsets).toEqual([0, 100]);
+    migrated = true;
+    await act(() => client.invalidateQueries({ queryKey: ["connectors"] }));
+    await waitFor(() => expect(result.current.data).toBe(false));
+  },
+);
 it("stops scanning as soon as it finds a password connector", async () => {
   let requests = 0;
   server.use(

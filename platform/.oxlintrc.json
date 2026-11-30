@@ -1,0 +1,770 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "oxc",
+    "react",
+    "jsx-a11y"
+  ],
+  "jsPlugins": [
+    "./tools/oxlint-plugins/archestra.mjs"
+  ],
+  "options": {
+    "reportUnusedDisableDirectives": "error",
+    "respectEslintDisableDirectives": false
+  },
+  "categories": {
+    "correctness": "off",
+    "suspicious": "off",
+    "pedantic": "off",
+    "perf": "off",
+    "style": "off",
+    "restriction": "off",
+    "nursery": "off"
+  },
+  "ignorePatterns": [
+    "*",
+    "!*/",
+    "!*.ts",
+    "!*.tsx",
+    "!e2e-tests/**/*.mts",
+    "!benchmarks/**/*.mjs",
+    "helm/",
+    "*.gen.ts",
+    "*.generated.ts",
+    "**/archestra-rs/*/index.d.ts"
+  ],
+  "rules": {
+    "array-callback-return": "error",
+    "constructor-super": "error",
+    "default-case-last": "error",
+    "eqeqeq": [
+      "error",
+      "always",
+      {
+        "null": "ignore"
+      }
+    ],
+    "for-direction": "error",
+    "getter-return": "error",
+    "no-array-constructor": "error",
+    "no-async-promise-executor": "error",
+    "no-case-declarations": "error",
+    "no-class-assign": "error",
+    "no-compare-neg-zero": "error",
+    "no-cond-assign": "error",
+    "no-console": [
+      "error",
+      {
+        "allow": [
+          "assert",
+          "error",
+          "info",
+          "warn"
+        ]
+      }
+    ],
+    "no-const-assign": "error",
+    "no-constant-condition": "error",
+    "no-constructor-return": "error",
+    "no-control-regex": "error",
+    "no-debugger": "error",
+    "no-dupe-class-members": "error",
+    "no-dupe-else-if": "error",
+    "no-dupe-keys": "error",
+    "no-duplicate-case": "error",
+    "no-empty-character-class": "error",
+    "no-empty-pattern": "error",
+    "no-eval": "error",
+    "no-ex-assign": "error",
+    "no-extra-boolean-cast": "error",
+    "no-extra-label": "error",
+    "no-fallthrough": [
+      "error",
+      {
+        "allowEmptyCase": true
+      }
+    ],
+    "no-func-assign": "error",
+    "no-global-assign": "error",
+    "no-import-assign": "error",
+    "no-inner-declarations": [
+      "error",
+      "functions",
+      {
+        "blockScopedFunctions": "allow"
+      }
+    ],
+    "no-irregular-whitespace": "error",
+    "no-label-var": "error",
+    "no-labels": [
+      "error",
+      {
+        "allowLoop": true
+      }
+    ],
+    "no-lone-blocks": "error",
+    "no-loss-of-precision": "error",
+    "no-misleading-character-class": "error",
+    "no-new-native-nonconstructor": "error",
+    "no-nonoctal-decimal-escape": "error",
+    "no-obj-calls": "error",
+    "no-prototype-builtins": "error",
+    "no-regex-spaces": "error",
+    "no-self-assign": "error",
+    "no-self-compare": "error",
+    "no-sequences": "error",
+    "no-setter-return": "error",
+    "no-shadow-restricted-names": "error",
+    "no-sparse-arrays": "error",
+    "no-template-curly-in-string": "error",
+    "no-this-before-super": "error",
+    "no-unneeded-ternary": "error",
+    "no-unreachable": "error",
+    "no-unsafe-finally": "error",
+    "no-unsafe-negation": "error",
+    "no-unsafe-optional-chaining": "error",
+    "no-unused-labels": "error",
+    "no-unused-private-class-members": "error",
+    "no-unused-vars": [
+      "error",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_",
+        "caughtErrorsIgnorePattern": "^_",
+        "ignoreRestSiblings": true
+      }
+    ],
+    "no-useless-backreference": "error",
+    "no-useless-catch": "error",
+    "no-useless-constructor": "error",
+    "no-useless-escape": "error",
+    "no-useless-rename": "error",
+    "no-with": "error",
+    "prefer-arrow-callback": [
+      "error",
+      {
+        "allowNamedFunctions": true
+      }
+    ],
+    "prefer-const": [
+      "error",
+      {
+        "destructuring": "all",
+        "ignoreReadBeforeAssign": true
+      }
+    ],
+    "prefer-exponentiation-operator": "error",
+    "prefer-numeric-literals": "error",
+    "prefer-object-has-own": "error",
+    "prefer-regex-literals": "error",
+    "prefer-rest-params": "error",
+    "radix": "error",
+    "require-yield": "error",
+    "use-isnan": "error",
+    "valid-typeof": "error",
+    "jsx-a11y/alt-text": "error",
+    "jsx-a11y/anchor-has-content": "error",
+    "jsx-a11y/anchor-is-valid": "error",
+    "jsx-a11y/aria-activedescendant-has-tabindex": "error",
+    "jsx-a11y/aria-props": "error",
+    "jsx-a11y/aria-proptypes": "error",
+    "jsx-a11y/aria-role": "error",
+    "jsx-a11y/aria-unsupported-elements": "error",
+    "jsx-a11y/autocomplete-valid": "error",
+    "jsx-a11y/click-events-have-key-events": "error",
+    "jsx-a11y/heading-has-content": "error",
+    "jsx-a11y/html-has-lang": "error",
+    "jsx-a11y/iframe-has-title": "error",
+    "jsx-a11y/img-redundant-alt": "error",
+    "jsx-a11y/interactive-supports-focus": "error",
+    "jsx-a11y/label-has-associated-control": "error",
+    "jsx-a11y/lang": "error",
+    "jsx-a11y/media-has-caption": "error",
+    "jsx-a11y/mouse-events-have-key-events": "error",
+    "jsx-a11y/no-access-key": "error",
+    "jsx-a11y/no-aria-hidden-on-focusable": "error",
+    "jsx-a11y/no-autofocus": [
+      "error",
+      {
+        "ignoreNonDOM": true
+      }
+    ],
+    "jsx-a11y/no-distracting-elements": "error",
+    "jsx-a11y/no-interactive-element-to-noninteractive-role": "error",
+    "jsx-a11y/no-noninteractive-element-to-interactive-role": "error",
+    "jsx-a11y/no-noninteractive-tabindex": "error",
+    "jsx-a11y/no-redundant-roles": "error",
+    "jsx-a11y/no-static-element-interactions": "error",
+    "jsx-a11y/role-supports-aria-props": "error",
+    "jsx-a11y/scope": "error",
+    "jsx-a11y/tabindex-no-positive": "error",
+    "oxc/approx-constant": "error",
+    "oxc/bad-min-max-func": "error",
+    "oxc/misrefactored-assign-op": "error",
+    "oxc/no-accumulating-spread": "error",
+    "oxc/no-const-enum": "error",
+    "react/button-has-type": "error",
+    "react/exhaustive-deps": "error",
+    "react/jsx-key": "error",
+    "react/jsx-no-comment-textnodes": "error",
+    "react/jsx-no-duplicate-props": "error",
+    "react/jsx-no-target-blank": "error",
+    "react/jsx-no-useless-fragment": [
+      "error",
+      {
+        "allowExpressions": true
+      }
+    ],
+    "react/no-array-index-key": "error",
+    "react/no-children-prop": "error",
+    "react/no-danger": "error",
+    "react/no-danger-with-children": "error",
+    "react/no-render-return-value": "error",
+    "react/rules-of-hooks": "off",
+    "react/void-dom-elements-no-children": "error",
+    "typescript/adjacent-overload-signatures": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-ignore": true,
+        "ts-expect-error": false,
+        "ts-nocheck": false,
+        "ts-check": false
+      }
+    ],
+    "typescript/consistent-type-imports": [
+      "error",
+      {
+        "disallowTypeAnnotations": false
+      }
+    ],
+    "typescript/no-empty-interface": "error",
+    "typescript/no-empty-object-type": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-extra-non-null-assertion": "error",
+    "typescript/no-invalid-void-type": "error",
+    "typescript/no-misused-new": "error",
+    "typescript/no-non-null-asserted-optional-chain": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-unnecessary-type-constraint": "error",
+    "typescript/no-unsafe-declaration-merging": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "typescript/no-useless-empty-export": "error",
+    "typescript/no-wrapper-object-types": "error",
+    "typescript/prefer-function-type": "error",
+    "typescript/prefer-literal-enum-member": "error",
+    "typescript/prefer-namespace-keyword": "error",
+    "unicorn/no-document-cookie": "error",
+    "unicorn/no-instanceof-array": "error",
+    "unicorn/no-thenable": "error",
+    "unicorn/no-useless-switch-case": "error",
+    "unicorn/prefer-array-flat-map": "error",
+    "unicorn/prefer-array-index-of": "error",
+    "unicorn/prefer-date-now": "error",
+    "unicorn/prefer-node-protocol": "error",
+    "archestra/icon-button-aria-label": "error",
+    "archestra/no-conditional-bare-jsx-text": "error",
+    "archestra/no-design-arena-import": "error",
+    "archestra/use-aria-props-for-role": "error",
+    "archestra/use-semantic-elements": "error"
+  },
+  "overrides": [
+    {
+      "files": [
+        "frontend/src/**/*.ts",
+        "frontend/src/**/*.tsx"
+      ],
+      "excludeFiles": [
+        "frontend/src/components/ui/**",
+        "frontend/src/static/**"
+      ],
+      "rules": {
+        "archestra/filename-convention": [
+          "error",
+          {
+            "match": "([-a-z0-9]+)[.]((?:(?:query|keys|utils|types|constants|context|server|client|ee|test-data|d)[.])*tsx?)"
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "frontend/src/**/*.test.ts",
+        "frontend/src/**/*.test.tsx"
+      ],
+      "excludeFiles": [
+        "frontend/src/components/ui/**",
+        "frontend/src/static/**"
+      ],
+      "rules": {
+        "archestra/filename-convention": [
+          "error",
+          {
+            "match": "([-a-z0-9]+)[.]((?:[-a-z0-9]+[.])*test[.]tsx?)"
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "frontend/src/**/*.ts",
+        "frontend/src/**/*.tsx"
+      ],
+      "rules": {
+        "react/rules-of-hooks": "error"
+      }
+    },
+    {
+      "files": [
+        "frontend/src/app/**/*.ts",
+        "frontend/src/app/**/*.tsx"
+      ],
+      "rules": {
+        "archestra/route-private-folder": "error"
+      }
+    },
+    {
+      "files": [
+        "frontend/src/**/*.hook.ts",
+        "frontend/src/**/*.hook.tsx",
+        "frontend/src/**/*.hook.test.ts",
+        "frontend/src/**/*.hook.test.tsx"
+      ],
+      "rules": {
+        "archestra/hook-file-name": "error"
+      }
+    },
+    {
+      "files": [
+        "frontend/**/*.ts",
+        "frontend/**/*.tsx"
+      ],
+      "rules": {
+        "archestra/integration-labels-via-catalog": "error"
+      }
+    },
+    {
+      "files": [
+        "frontend/src/**/*.tsx"
+      ],
+      "excludeFiles": [
+        "frontend/src/components/ui/**",
+        "**/*.test.tsx"
+      ],
+      "rules": {
+        "archestra/no-raw-button": "error"
+      }
+    },
+    {
+      "files": [
+        "**/*.test.ts",
+        "**/*.test.tsx"
+      ],
+      "rules": {
+        "typescript/no-invalid-void-type": "off"
+      }
+    },
+    {
+      "files": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "frontend/src/mocks/**"
+      ],
+      "rules": {
+        "typescript/no-non-null-assertion": "off"
+      }
+    },
+    {
+      "files": [
+        "**/*.ts",
+        "**/*.tsx"
+      ],
+      "excludeFiles": [
+        "**/*.ee.ts",
+        "**/*.ee.tsx",
+        "**/*.ee.test.ts",
+        "**/*.ee.test.tsx",
+        "**/*.ee.spec.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "./__arena__",
+                "message": "design-arena: do not commit"
+              },
+              {
+                "name": "@/app/_parts/__arena__",
+                "message": "design-arena: do not commit"
+              },
+              {
+                "name": "@/lib/utils",
+                "message": "Import from the focused @/lib/utils module instead of the barrel, which eagerly loads date-fns and other unrelated code."
+              },
+              {
+                "name": "@/lib/utils/index",
+                "message": "Import from the focused @/lib/utils module instead of the barrel, which eagerly loads date-fns and other unrelated code."
+              },
+              {
+                "name": "googleapis",
+                "message": "Import one API module, such as googleapis/build/src/apis/drive/v3.js, and auth classes from google-auth-library: the package root loads every Google API, about 100 MB in the server and 150 MB of declarations in each type check."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "**/*.ee",
+                  "**/*.ee.ts",
+                  "**/*.ee.tsx"
+                ],
+                "message": "Cannot import .ee.ts files from non-.ee.ts files. Enterprise Edition files should only be imported by other .ee.ts files. Use runtime conditional logic with config.enterpriseFeatures.core instead to avoid bundling enterprise code into OSS builds."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "frontend/**/*.ts",
+        "frontend/**/*.tsx"
+      ],
+      "excludeFiles": [
+        "**/*.ee.ts",
+        "**/*.ee.tsx",
+        "**/*.ee.test.ts",
+        "**/*.ee.test.tsx",
+        "**/*.ee.spec.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "./__arena__",
+                "message": "design-arena: do not commit"
+              },
+              {
+                "name": "@/app/_parts/__arena__",
+                "message": "design-arena: do not commit"
+              },
+              {
+                "name": "@/lib/utils",
+                "message": "Import from the focused @/lib/utils module instead of the barrel, which eagerly loads date-fns and other unrelated code."
+              },
+              {
+                "name": "@/lib/utils/index",
+                "message": "Import from the focused @/lib/utils module instead of the barrel, which eagerly loads date-fns and other unrelated code."
+              },
+              {
+                "name": "date-fns",
+                "message": "Import each function from its own module, for example `import { format } from \"date-fns/format\"`: the package root loads all of date-fns, about 0.6 s in every frontend test file."
+              },
+              {
+                "name": "lodash-es",
+                "message": "Import each function from its own module, for example `import isEqual from \"lodash-es/isEqual\"`: the package root loads all of lodash."
+              },
+              {
+                "name": "googleapis",
+                "message": "Import one API module, such as googleapis/build/src/apis/drive/v3.js, and auth classes from google-auth-library: the package root loads every Google API, about 100 MB in the server and 150 MB of declarations in each type check."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "**/*.ee",
+                  "**/*.ee.ts",
+                  "**/*.ee.tsx"
+                ],
+                "message": "Cannot import .ee.ts files from non-.ee.ts files. Enterprise Edition files should only be imported by other .ee.ts files. Use runtime conditional logic with config.enterpriseFeatures.core instead to avoid bundling enterprise code into OSS builds."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "frontend/**/*.ee.ts",
+        "frontend/**/*.ee.tsx",
+        "frontend/**/*.ee.test.ts",
+        "frontend/**/*.ee.test.tsx",
+        "frontend/**/*.ee.spec.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "./__arena__",
+                "message": "design-arena: do not commit"
+              },
+              {
+                "name": "@/app/_parts/__arena__",
+                "message": "design-arena: do not commit"
+              },
+              {
+                "name": "@/lib/utils",
+                "message": "Import from the focused @/lib/utils module instead of the barrel, which eagerly loads date-fns and other unrelated code."
+              },
+              {
+                "name": "@/lib/utils/index",
+                "message": "Import from the focused @/lib/utils module instead of the barrel, which eagerly loads date-fns and other unrelated code."
+              },
+              {
+                "name": "date-fns",
+                "message": "Import each function from its own module, for example `import { format } from \"date-fns/format\"`: the package root loads all of date-fns, about 0.6 s in every frontend test file."
+              },
+              {
+                "name": "lodash-es",
+                "message": "Import each function from its own module, for example `import isEqual from \"lodash-es/isEqual\"`: the package root loads all of lodash."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "frontend/src/app/consults/logs/_parts/consult-detail-sheet.tsx",
+        "frontend/src/lib/openappa/external-consults.query.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/*.ee",
+                  "**/*.ee.ts",
+                  "**/*.ee.tsx"
+                ],
+                "message": "Cannot import .ee.ts files from non-.ee.ts files. Enterprise Edition files should only be imported by other .ee.ts files. Use runtime conditional logic with config.enterpriseFeatures.core instead to avoid bundling enterprise code into OSS builds."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "scripts/**/*.ts"
+      ],
+      "rules": {
+        "no-console": "off"
+      }
+    },
+    {
+      "files": [
+        "backend/**"
+      ],
+      "rules": {
+        "no-console": [
+          "error",
+          {
+            "allow": [
+              "assert",
+              "error",
+              "info",
+              "warn"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "backend/src/**/*.ee.ts"
+      ],
+      "excludeFiles": [
+        "backend/src/**/*.ee.test.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "googleapis",
+                "message": "Use the per-API packages (@googleapis/drive, @googleapis/admin) and auth classes from google-auth-library: googleapis ships every Google API, about 200 MB in the image and 150 MB of declarations in each type check."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "backend/src/**/*.test.ts"
+      ],
+      "excludeFiles": [
+        "backend/src/**/*.ee.test.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "googleapis",
+                "message": "Use the per-API packages (@googleapis/drive, @googleapis/admin) and auth classes from google-auth-library: googleapis ships every Google API, about 200 MB in the image and 150 MB of declarations in each type check."
+              },
+              {
+                "name": "@/server",
+                "message": "Tests should import the small Fastify factory module, not the server entry point."
+              },
+              {
+                "name": "@/test",
+                "importNames": [
+                  "useRouteTestApp"
+                ],
+                "message": "Import useRouteTestApp directly from @/test/route-test-app."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "**/*.ee",
+                  "**/*.ee.ts",
+                  "**/*.ee.tsx"
+                ],
+                "message": "Cannot import .ee.ts files from non-.ee.ts files. Enterprise Edition files should only be imported by other .ee.ts files. Use runtime conditional logic with config.enterpriseFeatures.core instead to avoid bundling enterprise code into OSS builds."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "backend/src/**/*.ee.test.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "googleapis",
+                "message": "Use the per-API packages (@googleapis/drive, @googleapis/admin) and auth classes from google-auth-library: googleapis ships every Google API, about 200 MB in the image and 150 MB of declarations in each type check."
+              },
+              {
+                "name": "@/server",
+                "message": "Tests should import the small Fastify factory module, not the server entry point."
+              },
+              {
+                "name": "@/test",
+                "importNames": [
+                  "useRouteTestApp"
+                ],
+                "message": "Import useRouteTestApp directly from @/test/route-test-app."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "backend/src/**/*.unit.test.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "googleapis",
+                "message": "Use the per-API packages (@googleapis/drive, @googleapis/admin) and auth classes from google-auth-library: googleapis ships every Google API, about 200 MB in the image and 150 MB of declarations in each type check."
+              },
+              {
+                "name": "@/test",
+                "message": "Database-free unit tests should import test APIs directly from vitest."
+              },
+              {
+                "name": "@/config",
+                "message": "Database-free unit tests must not import the application config, which requires a database URL at runtime."
+              },
+              {
+                "name": "@/server",
+                "message": "Database-free unit tests must not load the server entry point."
+              },
+              {
+                "name": "@/models",
+                "message": "Database-free unit tests must not load models."
+              },
+              {
+                "name": "@/database",
+                "message": "Database-free unit tests must not load the database."
+              },
+              {
+                "name": "@archestra/shared",
+                "message": "Import from a focused @archestra/shared subpath so unit tests do not load the shared root barrel."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "@/models/**",
+                  "@/database/**"
+                ],
+                "message": "Database-free unit tests must not load models or database modules."
+              },
+              {
+                "group": [
+                  "**/*.ee",
+                  "**/*.ee.ts",
+                  "**/*.ee.tsx"
+                ],
+                "message": "Cannot import .ee.ts files from non-.ee.ts files. Enterprise Edition files should only be imported by other .ee.ts files. Use runtime conditional logic with config.enterpriseFeatures.core instead to avoid bundling enterprise code into OSS builds."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "backend/src/test/index.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "googleapis",
+                "message": "Use the per-API packages (@googleapis/drive, @googleapis/admin) and auth classes from google-auth-library: googleapis ships every Google API, about 200 MB in the image and 150 MB of declarations in each type check."
+              },
+              {
+                "name": "./route-test-app",
+                "message": "Keep route test helpers out of the general @/test barrel."
+              },
+              {
+                "name": "./route-test-app.ts",
+                "message": "Keep route test helpers out of the general @/test barrel."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "**/*.ee",
+                  "**/*.ee.ts",
+                  "**/*.ee.tsx"
+                ],
+                "message": "Cannot import .ee.ts files from non-.ee.ts files. Enterprise Edition files should only be imported by other .ee.ts files. Use runtime conditional logic with config.enterpriseFeatures.core instead to avoid bundling enterprise code into OSS builds."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

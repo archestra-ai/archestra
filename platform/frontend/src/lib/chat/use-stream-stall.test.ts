@@ -55,6 +55,7 @@ function beat(
   seconds: number,
 ): StallProps {
   let current = props;
+  // oxlint-disable-next-line oxc/no-accumulating-spread -- the loop copies one small props object per heartbeat
   for (let elapsed = 0; elapsed < seconds; elapsed += HEARTBEAT_SECONDS) {
     act(() => vi.advanceTimersByTime(HEARTBEAT_SECONDS * 1000));
     current = {

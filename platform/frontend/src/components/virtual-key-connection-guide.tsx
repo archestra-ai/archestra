@@ -21,11 +21,11 @@ import {
   Plug,
   Waypoints,
 } from "lucide-react";
-import Link from "next/link";
 import { useId, useMemo, useState } from "react";
 import { PROVIDER_ORIGINAL_URLS } from "@/app/connection/proxy-client-instructions";
 import { AutoRoutingUnavailableHint } from "@/components/auto-routing-model-control";
 import { KeyAutoRouters } from "@/components/credential-billing/key-auto-routers";
+import Link from "@/components/link";
 import { ProviderGroupedModelSelect } from "@/components/provider-grouped-model-select";
 import { SecretCopyButton } from "@/components/secret-copy-button";
 import {
@@ -559,6 +559,7 @@ export function RequestExample({
   virtualApiKeyId,
   grantedRouterIds,
   fields,
+  compactCode = false,
 }: {
   connectionBaseUrl: string;
   target: RequestTarget;
@@ -609,6 +610,7 @@ export function RequestExample({
    * which copies the real key when the reader may read it.
    */
   fields?: React.ReactNode;
+  compactCode?: boolean;
 }) {
   const providerCatalog = useModelProviderCatalog();
   const isPassthrough = keyType === "passthrough";
@@ -941,6 +943,7 @@ export function RequestExample({
           code={example}
           secret={secret}
           placeholder={`$${credentialEnvVar}`}
+          compact={compactCode}
         />
       </div>
     );
@@ -1137,14 +1140,16 @@ export function MaskedCodeExample({
  * real key in the command when the reader may read it (their own key, or one
  * just created), and the env var otherwise; the block itself stays masked.
  */
-function FloatingCodeExample({
+export function FloatingCodeExample({
   code,
   secret,
-  placeholder,
+  placeholder = MASKED_KEY,
+  compact = false,
 }: {
   code: string;
-  secret: RevealableSecret | undefined;
-  placeholder: string;
+  secret?: RevealableSecret;
+  placeholder?: string;
+  compact?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const [copying, setCopying] = useState(false);
@@ -1168,7 +1173,8 @@ function FloatingCodeExample({
       <pre
         className={cn(
           terminalCodeClass,
-          "m-0 max-h-[360px] overflow-auto px-4 py-3.5 pr-24 text-[12.5px] leading-7",
+          "m-0 max-h-[360px] overflow-auto px-4 py-3.5 pr-24 text-[12.5px]",
+          compact ? "leading-[22px]" : "leading-7",
         )}
       >
         <HighlightedCurl code={code} />
@@ -1265,18 +1271,18 @@ function HighlightedCurl({ code }: { code: string }) {
     const [, indent, command, rest] =
       line.match(/^(\s*)(curl|-H|-d)?(.*)$/) ?? [];
     return (
-      // biome-ignore lint/suspicious/noArrayIndexKey: lines are positional and never reorder
+      // oxlint-disable-next-line react/no-array-index-key -- lines are positional and never reorder
       <span key={lineIndex}>
         <span>{indent}</span>
         {command && <span className="text-primary">{command}</span>}
         {rest.split(/("[^"]*"|'[^']*')/).map((part, partIndex) =>
           /^["']/.test(part) ? (
-            // biome-ignore lint/suspicious/noArrayIndexKey: parts are positional and never reorder
+            // oxlint-disable-next-line react/no-array-index-key -- parts are positional and never reorder
             <span key={partIndex} className="text-terminal-success">
               {part}
             </span>
           ) : (
-            // biome-ignore lint/suspicious/noArrayIndexKey: parts are positional and never reorder
+            // oxlint-disable-next-line react/no-array-index-key -- parts are positional and never reorder
             <span key={partIndex}>{part}</span>
           ),
         )}

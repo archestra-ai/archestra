@@ -26,7 +26,6 @@ import openAiProxyRoutes from "./openai";
 // One model on two providers: Z.ai answers on the OpenAI wire and Bedrock on
 // Converse. The caller's virtual key holds neither key; the pool granted to it
 // is enough. Only the HTTP upstreams are mocked.
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 setupTestCacheManager();
 const codec = new EventStreamCodec(toUtf8, fromUtf8);

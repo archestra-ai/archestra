@@ -2,9 +2,9 @@
 
 import { DEFAULT_ADMIN_EMAIL } from "@archestra/shared";
 import { AlertTriangle } from "lucide-react";
-import Link from "next/link";
 import { GuardrailsDisabledWarning } from "@/app/openappa/_parts/guardrails-deployment-toggle";
 import { IntentPrefetchLink } from "@/components/intent-prefetch-link";
+import Link from "@/components/link";
 import {
   DropdownMenu,
   DropdownMenuContent,

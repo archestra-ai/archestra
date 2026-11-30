@@ -1072,6 +1072,40 @@ describe("validateExternalIdpToken", () => {
     expect(result?.isExternalIdp).toBe(true);
   });
 
+  test("matches the email claim to a user regardless of letter case", async ({
+    makeOrganization,
+    makeIdentityProvider,
+    makeAgent,
+    makeUser,
+    makeMember,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser({ email: "first.last@example.com" });
+    await makeMember(user.id, org.id, { role: "admin" });
+    const idp = await makeIdentityProvider(org.id, {
+      oidcConfig: {
+        clientId: "test-client",
+        jwksEndpoint: "https://example.com/.well-known/jwks.json",
+      },
+    });
+    const agent = await makeAgent({
+      organizationId: org.id,
+      identityProviderId: idp.id,
+    });
+
+    // Entra sends the email claim with the capitals from the directory.
+    mockValidateJwt.mockResolvedValueOnce({
+      sub: "user-123",
+      email: "First.Last@example.com",
+      name: "First Last",
+      rawClaims: { sub: "user-123", email: "First.Last@example.com" },
+    });
+
+    const result = await validateExternalIdpToken(agent.id, FAKE_JWT);
+    expect(result?.userId).toBe(user.id);
+    expect(result?.isExternalIdp).toBe(true);
+  });
+
   test("returns null when the identity provider OIDC config has no clientId for audience validation", async ({
     makeOrganization,
     makeIdentityProvider,
@@ -1838,106 +1872,104 @@ describe("createAgentServer tools/list", () => {
     ).toBe(false);
   });
 
-  test.for([
-    "agent",
-    "mcp_gateway",
-  ] as const)("%s keeps APPA session controls directly available", async (agentType, {
-    makeAgent,
-    makeMember,
-    makeOrganization,
-    makeUser,
-  }) => {
-    const previousEnabled = config.openappa.enabled;
-    config.openappa.enabled = true;
-    await GuardrailsDeploymentModel.setEnabled(true);
-    onTestFinished(() => {
-      config.openappa.enabled = previousEnabled;
-    });
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: "admin" });
-    const agent = await makeAgent({
-      organizationId: org.id,
+  test.for(["agent", "mcp_gateway"] as const)(
+    "%s keeps APPA session controls directly available",
+    async (
       agentType,
-      toolExposureMode: "search_and_run_only",
-    });
-
-    const { server } = await createAgentServer({
-      agentId: agent.id,
-      tokenAuth: {
-        tokenId: `${OAUTH_TOKEN_ID_PREFIX}${crypto.randomUUID()}`,
-        teamId: null,
-        isOrganizationToken: false,
+      { makeAgent, makeMember, makeOrganization, makeUser },
+    ) => {
+      const previousEnabled = config.openappa.enabled;
+      config.openappa.enabled = true;
+      await GuardrailsDeploymentModel.setEnabled(true);
+      onTestFinished(() => {
+        config.openappa.enabled = previousEnabled;
+      });
+      const org = await makeOrganization();
+      const user = await makeUser();
+      await makeMember(user.id, org.id, { role: "admin" });
+      const agent = await makeAgent({
         organizationId: org.id,
-        isUserToken: true,
-        userId: user.id,
-      },
-    });
-    const listToolsHandler = (
-      server.server as unknown as {
-        _requestHandlers: Map<string, TestListToolsHandler>;
-      }
-    )._requestHandlers.get("tools/list");
-    if (!listToolsHandler) throw new Error("Expected tools/list handler");
+        agentType,
+        toolExposureMode: "search_and_run_only",
+      });
 
-    const response = await listToolsHandler({
-      method: "tools/list",
-      params: {},
-    });
-    const names = response.tools.map((tool) => tool.name);
+      const { server } = await createAgentServer({
+        agentId: agent.id,
+        tokenAuth: {
+          tokenId: `${OAUTH_TOKEN_ID_PREFIX}${crypto.randomUUID()}`,
+          teamId: null,
+          isOrganizationToken: false,
+          organizationId: org.id,
+          isUserToken: true,
+          userId: user.id,
+        },
+      });
+      const listToolsHandler = (
+        server.server as unknown as {
+          _requestHandlers: Map<string, TestListToolsHandler>;
+        }
+      )._requestHandlers.get("tools/list");
+      if (!listToolsHandler) throw new Error("Expected tools/list handler");
 
-    expect(names).toContain(
-      archestraMcpBranding.getToolName(TOOL_GET_REMEDY_PLANS_SHORT_NAME),
-    );
-    expect(names).toContain(
-      archestraMcpBranding.getToolName(TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME),
-    );
-    // A client that defers tools to a tool search must still declare
-    // OpenAPPA's session tools from its first request. The policy tools stay
-    // behind the search.
-    const alwaysLoaded = response.tools
-      .filter(
-        (tool) =>
-          (tool as { _meta?: Record<string, unknown> })._meta?.[
-            "anthropic/alwaysLoad"
-          ] === true,
-      )
-      .map((tool) => archestraMcpBranding.getToolShortName(tool.name))
-      .sort();
-    expect(alwaysLoaded).toEqual([
-      "ask_user",
-      "execute_remedy_plan",
-      "get_remedy_plans",
-      "list_peer_messages",
-      "read_peer_message",
-      "yell",
-    ]);
-    for (const inboxTool of [
-      "list_peer_messages",
-      "read_peer_message",
-    ] as const) {
-      expect(names).toContain(archestraMcpBranding.getToolName(inboxTool));
-    }
-    for (const policyTool of [
-      "get_guardrails_policy",
-      "list_guardrails_battery_fits",
-      "validate_guardrails_policy",
-      "preview_guardrails_policy_change",
-      "get_guardrails_policy_change_status",
-    ] as const) {
-      const policy = response.tools.find(
-        (tool) => tool.name === archestraMcpBranding.getToolName(policyTool),
+      const response = await listToolsHandler({
+        method: "tools/list",
+        params: {},
+      });
+      const names = response.tools.map((tool) => tool.name);
+
+      expect(names).toContain(
+        archestraMcpBranding.getToolName(TOOL_GET_REMEDY_PLANS_SHORT_NAME),
       );
-      if (agentType === "agent") {
-        expect(policy?.annotations).toMatchObject({ readOnlyHint: true });
-      } else {
-        expect(policy).toBeUndefined();
+      expect(names).toContain(
+        archestraMcpBranding.getToolName(TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME),
+      );
+      // A client that defers tools to a tool search must still declare
+      // OpenAPPA's session tools from its first request. The policy tools stay
+      // behind the search.
+      const alwaysLoaded = response.tools
+        .filter(
+          (tool) =>
+            (tool as { _meta?: Record<string, unknown> })._meta?.[
+              "anthropic/alwaysLoad"
+            ] === true,
+        )
+        .map((tool) => archestraMcpBranding.getToolShortName(tool.name))
+        .sort();
+      expect(alwaysLoaded).toEqual([
+        "ask_user",
+        "execute_remedy_plan",
+        "get_remedy_plans",
+        "list_peer_messages",
+        "read_peer_message",
+        "yell",
+      ]);
+      for (const inboxTool of [
+        "list_peer_messages",
+        "read_peer_message",
+      ] as const) {
+        expect(names).toContain(archestraMcpBranding.getToolName(inboxTool));
       }
-    }
-    expect(names).not.toContain(
-      archestraMcpBranding.getToolName("update_guardrails_policy"),
-    );
-  });
+      for (const policyTool of [
+        "get_guardrails_policy",
+        "list_guardrails_battery_fits",
+        "validate_guardrails_policy",
+        "preview_guardrails_policy_change",
+        "get_guardrails_policy_change_status",
+      ] as const) {
+        const policy = response.tools.find(
+          (tool) => tool.name === archestraMcpBranding.getToolName(policyTool),
+        );
+        if (agentType === "agent") {
+          expect(policy?.annotations).toMatchObject({ readOnlyHint: true });
+        } else {
+          expect(policy).toBeUndefined();
+        }
+      }
+      expect(names).not.toContain(
+        archestraMcpBranding.getToolName("update_guardrails_policy"),
+      );
+    },
+  );
 
   test("keeps yell when an administrator turns break the glass off", async ({
     makeAgent,
@@ -2179,94 +2211,90 @@ describe("createAgentServer tools/list", () => {
     ).not.toBe(true);
   });
 
-  test.for([
-    null,
-    "Example Workspace",
-  ])("a client discovers branded handoff and existing-session controls (%s)", async (appName, {
-    makeAgent,
-    makeMember,
-    makeOrganization,
-    makeUser,
-  }) => {
-    const sandboxInstalled = vi
-      .spyOn(agentSandboxApi, "isInstalled", "get")
-      .mockReturnValue(true);
-    onTestFinished(() => {
-      sandboxInstalled.mockRestore();
-      archestraMcpBranding.syncFromOrganization(null);
-    });
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: "admin" });
-    const agent = await makeAgent({
-      organizationId: org.id,
-      agentType: "mcp_gateway",
-      toolExposureMode: "search_and_run_only",
-    });
-    const { server } = await createAgentServer({
-      agentId: agent.id,
-      tokenAuth: {
-        tokenId: `${OAUTH_TOKEN_ID_PREFIX}${crypto.randomUUID()}`,
-        teamId: null,
-        isOrganizationToken: false,
+  test.for([null, "Example Workspace"])(
+    "a client discovers branded handoff and existing-session controls (%s)",
+    async (appName, { makeAgent, makeMember, makeOrganization, makeUser }) => {
+      const sandboxInstalled = vi
+        .spyOn(agentSandboxApi, "isInstalled", "get")
+        .mockReturnValue(true);
+      onTestFinished(() => {
+        sandboxInstalled.mockRestore();
+        archestraMcpBranding.syncFromOrganization(null);
+      });
+      const org = await makeOrganization();
+      const user = await makeUser();
+      await makeMember(user.id, org.id, { role: "admin" });
+      const agent = await makeAgent({
         organizationId: org.id,
-        isUserToken: true,
-        userId: user.id,
-      },
-    });
-    const handlers = (
-      server.server as unknown as {
-        _requestHandlers: Map<string, TestListToolsHandler>;
-      }
-    )._requestHandlers;
-    archestraMcpBranding.syncFromOrganization({ appName, iconLogo: null });
-    const list = handlers.get("tools/list");
-    if (!list) throw new Error("Missing tool list handler");
-    const response = await list({ method: "tools/list", params: {} });
-    const names = response.tools.map((tool) => tool.name);
-    const controlNames = (
-      [
-        "get_agent_run",
-        "list_agent_runs",
-        "steer_agent_run",
-        "cancel_agent_run",
-      ] as const
-    ).map((name) => archestraMcpBranding.getToolName(name));
-    for (const name of controlNames) expect(names).not.toContain(name);
-    const found = await executeArchestraTool(
-      archestraMcpBranding.getToolName("search_tools"),
-      {
-        query:
-          "(get_agent_run|list_agent_runs|steer_agent_run|cancel_agent_run)$",
-        mode: "regex",
-      },
-      {
-        agent: { id: agent.id, name: agent.name },
+        agentType: "mcp_gateway",
+        toolExposureMode: "search_and_run_only",
+      });
+      const { server } = await createAgentServer({
         agentId: agent.id,
-        organizationId: org.id,
-        userId: user.id,
-      },
-    );
-    expect(found.isError).not.toBe(true);
-    expect(
-      (found.structuredContent as { tools: { toolName: string }[] }).tools
-        .map((tool) => tool.toolName)
-        .sort(),
-    ).toEqual(controlNames.sort());
-    expect(names).not.toContain(
-      archestraMcpBranding.getToolName("start_agent_run"),
-    );
-    const discovery = response.tools.find(
-      (tool) => tool.name === archestraMcpBranding.getToolName("search_tools"),
-    );
-    expect(discovery?.description).toContain(
-      `hand this work over to ${appName ?? archestraMcpBranding.appName}`,
-    );
-    expect(discovery?.description).toContain(
-      `spin this up in ${appName ?? archestraMcpBranding.appName}`,
-    );
-    expect(discovery?.description).toContain("resume locally");
-  });
+        tokenAuth: {
+          tokenId: `${OAUTH_TOKEN_ID_PREFIX}${crypto.randomUUID()}`,
+          teamId: null,
+          isOrganizationToken: false,
+          organizationId: org.id,
+          isUserToken: true,
+          userId: user.id,
+        },
+      });
+      const handlers = (
+        server.server as unknown as {
+          _requestHandlers: Map<string, TestListToolsHandler>;
+        }
+      )._requestHandlers;
+      archestraMcpBranding.syncFromOrganization({ appName, iconLogo: null });
+      const list = handlers.get("tools/list");
+      if (!list) throw new Error("Missing tool list handler");
+      const response = await list({ method: "tools/list", params: {} });
+      const names = response.tools.map((tool) => tool.name);
+      const controlNames = (
+        [
+          "get_agent_run",
+          "list_agent_runs",
+          "steer_agent_run",
+          "cancel_agent_run",
+        ] as const
+      ).map((name) => archestraMcpBranding.getToolName(name));
+      for (const name of controlNames) expect(names).not.toContain(name);
+      const found = await executeArchestraTool(
+        archestraMcpBranding.getToolName("search_tools"),
+        {
+          query:
+            "(get_agent_run|list_agent_runs|steer_agent_run|cancel_agent_run)$",
+          mode: "regex",
+        },
+        {
+          agent: { id: agent.id, name: agent.name },
+          agentId: agent.id,
+          organizationId: org.id,
+          userId: user.id,
+        },
+      );
+      expect(found.isError).not.toBe(true);
+      expect(
+        (found.structuredContent as { tools: { toolName: string }[] }).tools
+          .map((tool) => tool.toolName)
+          .sort(),
+      ).toEqual(controlNames.sort());
+      expect(names).not.toContain(
+        archestraMcpBranding.getToolName("start_agent_run"),
+      );
+      const discovery = response.tools.find(
+        (tool) =>
+          tool.name === archestraMcpBranding.getToolName("search_tools"),
+      );
+      expect(discovery?.description).toContain(
+        `hand this work over to ${appName ?? archestraMcpBranding.appName}`,
+      );
+      expect(discovery?.description).toContain(
+        `spin this up in ${appName ?? archestraMcpBranding.appName}`,
+      );
+      expect(discovery?.description).toContain("resume locally");
+    },
+  );
 
   test("defers task controls when the gateway can start delegated tasks", async ({
     makeAgent,
@@ -2325,94 +2353,97 @@ describe("createAgentServer tools/list", () => {
     );
   });
 
-  test.for([
-    "agent",
-    "mcp_gateway",
-  ] as const)("%s keeps its skill and runtime exposure consistent", async (agentType, {
-    makeAgent,
-    makeMember,
-    makeOrganization,
-    makeUser,
-    seedAndAssignArchestraTools,
-  }) => {
-    const org = await makeOrganization();
-    const adminUser = await makeUser();
-    await makeMember(adminUser.id, org.id, { role: "admin" });
-    const config = (await import("@/config")).default;
-    const originalSandboxEnabled = config.skillsSandbox.enabled;
-    (config.skillsSandbox as { enabled: boolean }).enabled = true;
+  test.for(["agent", "mcp_gateway"] as const)(
+    "%s keeps its skill and runtime exposure consistent",
+    async (
+      agentType,
+      {
+        makeAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+        seedAndAssignArchestraTools,
+      },
+    ) => {
+      const org = await makeOrganization();
+      const adminUser = await makeUser();
+      await makeMember(adminUser.id, org.id, { role: "admin" });
+      const config = (await import("@/config")).default;
+      const originalSandboxEnabled = config.skillsSandbox.enabled;
+      (config.skillsSandbox as { enabled: boolean }).enabled = true;
 
-    try {
-      const agent = await makeAgent({
-        organizationId: org.id,
-        agentType,
-        toolExposureMode: "search_and_run_only",
-      });
-      await seedAndAssignArchestraTools(agent.id);
-
-      const { server } = await createAgentServer({
-        agentId: agent.id,
-        tokenAuth: {
-          tokenId: `${OAUTH_TOKEN_ID_PREFIX}${crypto.randomUUID()}`,
-          teamId: null,
-          isOrganizationToken: false,
+      try {
+        const agent = await makeAgent({
           organizationId: org.id,
-          isUserToken: true,
-          userId: adminUser.id,
-        },
-      });
-      const listToolsHandler = (
-        server.server as unknown as {
-          _requestHandlers: Map<string, TestListToolsHandler>;
+          agentType,
+          toolExposureMode: "search_and_run_only",
+        });
+        await seedAndAssignArchestraTools(agent.id);
+
+        const { server } = await createAgentServer({
+          agentId: agent.id,
+          tokenAuth: {
+            tokenId: `${OAUTH_TOKEN_ID_PREFIX}${crypto.randomUUID()}`,
+            teamId: null,
+            isOrganizationToken: false,
+            organizationId: org.id,
+            isUserToken: true,
+            userId: adminUser.id,
+          },
+        });
+        const listToolsHandler = (
+          server.server as unknown as {
+            _requestHandlers: Map<string, TestListToolsHandler>;
+          }
+        )._requestHandlers.get("tools/list");
+
+        expect(listToolsHandler).toBeDefined();
+        if (!listToolsHandler) {
+          throw new Error("Expected tools/list handler to be registered");
         }
-      )._requestHandlers.get("tools/list");
 
-      expect(listToolsHandler).toBeDefined();
-      if (!listToolsHandler) {
-        throw new Error("Expected tools/list handler to be registered");
-      }
+        const response = await listToolsHandler({
+          method: "tools/list",
+          params: {},
+        });
+        const names = new Set(response.tools.map((tool) => tool.name));
 
-      const response = await listToolsHandler({
-        method: "tools/list",
-        params: {},
-      });
-      const names = new Set(response.tools.map((tool) => tool.name));
-
-      // Session primitives remain directly available on both surfaces.
-      for (const exposed of [
-        TOOL_ASK_USER_FULL_NAME,
-        TOOL_SEARCH_TOOLS_FULL_NAME,
-        TOOL_RUN_TOOL_FULL_NAME,
-      ]) {
-        expect(names.has(exposed)).toBe(true);
+        // Session primitives remain directly available on both surfaces.
+        for (const exposed of [
+          TOOL_ASK_USER_FULL_NAME,
+          TOOL_SEARCH_TOOLS_FULL_NAME,
+          TOOL_RUN_TOOL_FULL_NAME,
+        ]) {
+          expect(names.has(exposed)).toBe(true);
+        }
+        for (const runtimeTool of [
+          TOOL_LIST_SKILLS_FULL_NAME,
+          TOOL_LOAD_SKILL_FULL_NAME,
+          TOOL_RUN_COMMAND_FULL_NAME,
+          TOOL_DOWNLOAD_FILE_FULL_NAME,
+          TOOL_UPLOAD_FILE_FULL_NAME,
+          TOOL_GET_AGENT_RUN_FULL_NAME,
+          TOOL_LIST_AGENT_RUNS_FULL_NAME,
+          TOOL_STEER_AGENT_RUN_FULL_NAME,
+          TOOL_CANCEL_AGENT_RUN_FULL_NAME,
+          TOOL_POST_AGENT_RUN_MESSAGE_FULL_NAME,
+        ]) {
+          expect(names.has(runtimeTool)).toBe(agentType === "agent");
+        }
+        // authoring + unrelated tools remain hidden behind search_tools/run_tool
+        for (const hidden of [
+          TOOL_CREATE_SKILL_FULL_NAME,
+          TOOL_UPDATE_SKILL_FULL_NAME,
+          TOOL_WHOAMI_FULL_NAME,
+        ]) {
+          expect(names.has(hidden)).toBe(false);
+        }
+      } finally {
+        (config.skillsSandbox as { enabled: boolean }).enabled =
+          originalSandboxEnabled;
       }
-      for (const runtimeTool of [
-        TOOL_LIST_SKILLS_FULL_NAME,
-        TOOL_LOAD_SKILL_FULL_NAME,
-        TOOL_RUN_COMMAND_FULL_NAME,
-        TOOL_DOWNLOAD_FILE_FULL_NAME,
-        TOOL_UPLOAD_FILE_FULL_NAME,
-        TOOL_GET_AGENT_RUN_FULL_NAME,
-        TOOL_LIST_AGENT_RUNS_FULL_NAME,
-        TOOL_STEER_AGENT_RUN_FULL_NAME,
-        TOOL_CANCEL_AGENT_RUN_FULL_NAME,
-        TOOL_POST_AGENT_RUN_MESSAGE_FULL_NAME,
-      ]) {
-        expect(names.has(runtimeTool)).toBe(agentType === "agent");
-      }
-      // authoring + unrelated tools remain hidden behind search_tools/run_tool
-      for (const hidden of [
-        TOOL_CREATE_SKILL_FULL_NAME,
-        TOOL_UPDATE_SKILL_FULL_NAME,
-        TOOL_WHOAMI_FULL_NAME,
-      ]) {
-        expect(names.has(hidden)).toBe(false);
-      }
-    } finally {
-      (config.skillsSandbox as { enabled: boolean }).enabled =
-        originalSandboxEnabled;
-    }
-  });
+    },
+  );
 
   test("keeps a UI-providing tool top-level in search_and_run_only, hides a non-UI sibling", async ({
     makeAgent,
@@ -2791,9 +2822,8 @@ describe("createAgentServer tools/list", () => {
       parameters: { type: "object", properties: {} },
       meta: { _meta: { ui: { resourceUri: "ui://archestra-app/excluded" } } },
     });
-    const { agentToolExclusionsService } = await import(
-      "@/services/agent-tool-exclusions"
-    );
+    const { agentToolExclusionsService } =
+      await import("@/services/agent-tool-exclusions");
     await agentToolExclusionsService.replaceExclusions({
       agentId: agent.id,
       organizationId: org.id,
@@ -3724,147 +3754,153 @@ describe("createAgentServer tools/list", () => {
     expect(chatResponse.structuredContent).toMatchObject({ id: app.id });
   });
 
-  test.for([
-    false,
-    true,
-  ])("search_tools capability summary respects RBAC in Auto mode=%s", async (accessAllTools, {
-    makeAgent,
-    makeCustomRole,
-    makeMember,
-    makeOrganization,
-    makeUser,
-    seedAndAssignArchestraTools,
-  }) => {
-    const previousSandboxEnabled = config.skillsSandbox.enabled;
-    config.skillsSandbox.enabled = true;
-    onTestFinished(() => {
-      config.skillsSandbox.enabled = previousSandboxEnabled;
-    });
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const role = await makeCustomRole(org.id, { permission: {} });
-    await makeMember(user.id, org.id, { role: role.role });
-    const gateway = await makeAgent({
-      organizationId: org.id,
-      agentType: "mcp_gateway",
-      toolExposureMode: "search_and_run_only",
+  test.for([false, true])(
+    "search_tools capability summary respects RBAC in Auto mode=%s",
+    async (
       accessAllTools,
-    });
-    // Auto mode discovers these from a different agent's seed, without any
-    // assignment on the gateway. Both sources must produce the same RBAC-safe
-    // summary. Identity is public; skill/file/runtime tools require a grant.
-    const seedAgent = accessAllTools
-      ? await makeAgent({ organizationId: org.id })
-      : gateway;
-    await seedAndAssignArchestraTools(seedAgent.id);
-    const { server } = await createAgentServer({
-      agentId: gateway.id,
-      tokenAuth: {
-        tokenId: `${OAUTH_TOKEN_ID_PREFIX}${crypto.randomUUID()}`,
-        teamId: null,
-        isOrganizationToken: false,
-        organizationId: org.id,
-        isUserToken: true,
-        userId: user.id,
+      {
+        makeAgent,
+        makeCustomRole,
+        makeMember,
+        makeOrganization,
+        makeUser,
+        seedAndAssignArchestraTools,
       },
-    });
-    const handler = (
-      server.server as unknown as {
-        _requestHandlers: Map<string, TestListToolsHandler>;
+    ) => {
+      const previousSandboxEnabled = config.skillsSandbox.enabled;
+      config.skillsSandbox.enabled = true;
+      onTestFinished(() => {
+        config.skillsSandbox.enabled = previousSandboxEnabled;
+      });
+      const org = await makeOrganization();
+      const user = await makeUser();
+      const role = await makeCustomRole(org.id, { permission: {} });
+      await makeMember(user.id, org.id, { role: role.role });
+      const gateway = await makeAgent({
+        organizationId: org.id,
+        agentType: "mcp_gateway",
+        toolExposureMode: "search_and_run_only",
+        accessAllTools,
+      });
+      // Auto mode discovers these from a different agent's seed, without any
+      // assignment on the gateway. Both sources must produce the same RBAC-safe
+      // summary. Identity is public; skill/file/runtime tools require a grant.
+      const seedAgent = accessAllTools
+        ? await makeAgent({ organizationId: org.id })
+        : gateway;
+      await seedAndAssignArchestraTools(seedAgent.id);
+      const { server } = await createAgentServer({
+        agentId: gateway.id,
+        tokenAuth: {
+          tokenId: `${OAUTH_TOKEN_ID_PREFIX}${crypto.randomUUID()}`,
+          teamId: null,
+          isOrganizationToken: false,
+          organizationId: org.id,
+          isUserToken: true,
+          userId: user.id,
+        },
+      });
+      const handler = (
+        server.server as unknown as {
+          _requestHandlers: Map<string, TestListToolsHandler>;
+        }
+      )._requestHandlers.get("tools/list");
+      if (!handler) throw new Error("Missing tool list handler");
+      const response = await handler({ method: "tools/list", params: {} });
+      const description = response.tools.find(
+        (tool) => tool.name === TOOL_SEARCH_TOOLS_FULL_NAME,
+      )?.description;
+      expect(description).toContain(
+        "Available built-in capabilities to discover: Identity",
+      );
+      for (const hidden of [
+        "Files",
+        "Skills",
+        "Code Sandbox",
+        "Agent Runtime",
+        "'read file'",
+        "'load skill'",
+        "'run command'",
+      ]) {
+        expect(description).not.toContain(hidden);
       }
-    )._requestHandlers.get("tools/list");
-    if (!handler) throw new Error("Missing tool list handler");
-    const response = await handler({ method: "tools/list", params: {} });
-    const description = response.tools.find(
-      (tool) => tool.name === TOOL_SEARCH_TOOLS_FULL_NAME,
-    )?.description;
-    expect(description).toContain(
-      "Available built-in capabilities to discover: Identity",
-    );
-    for (const hidden of [
-      "Files",
-      "Skills",
-      "Code Sandbox",
-      "Agent Runtime",
-      "'read file'",
-      "'load skill'",
-      "'run command'",
-    ]) {
-      expect(description).not.toContain(hidden);
-    }
-  });
+    },
+  );
 
-  test.for([
-    false,
-    true,
-  ])("search_tools summarizes knowledge only when the caller has sources (visible=%s)", async (visible, {
-    makeAgent,
-    makeAgentTool,
-    makeInternalMcpCatalog,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-    makeMember,
-    makeOrganization,
-    makeTeam,
-    makeTeamMember,
-    makeTool,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const owner = await makeUser();
-    const viewer = await makeUser();
-    await makeMember(owner.id, org.id, { role: "member" });
-    await makeMember(viewer.id, org.id, { role: "member" });
-    const team = await makeTeam(org.id, owner.id);
-    await makeTeamMember(team.id, owner.id);
-    if (visible) await makeTeamMember(team.id, viewer.id);
-    const kb = await makeKnowledgeBase(org.id, {
-      name: "Restricted handbook",
-      access: { teams: [team.id] },
-    });
-    await makeKnowledgeBaseConnector(kb.id, org.id, {
-      access: { teams: [team.id] },
-    });
-    const gateway = await makeAgent({
-      organizationId: org.id,
-      agentType: "mcp_gateway",
-      toolExposureMode: "search_and_run_only",
-      knowledgeBaseIds: [kb.id],
-    });
-    await makeInternalMcpCatalog({
-      id: ARCHESTRA_MCP_CATALOG_ID,
-      name: "Archestra",
-      serverType: "builtin",
-    });
-    const knowledge = await makeTool({
-      catalogId: ARCHESTRA_MCP_CATALOG_ID,
-      name: archestraMcpBranding.getToolName("query_knowledge_sources"),
-    });
-    await makeAgentTool(gateway.id, knowledge.id);
-    const { server } = await createAgentServer({
-      agentId: gateway.id,
-      tokenAuth: {
-        tokenId: `${OAUTH_TOKEN_ID_PREFIX}${crypto.randomUUID()}`,
-        teamId: null,
-        isOrganizationToken: false,
-        organizationId: org.id,
-        isUserToken: true,
-        userId: viewer.id,
+  test.for([false, true])(
+    "search_tools summarizes knowledge only when the caller has sources (visible=%s)",
+    async (
+      visible,
+      {
+        makeAgent,
+        makeAgentTool,
+        makeInternalMcpCatalog,
+        makeKnowledgeBase,
+        makeKnowledgeBaseConnector,
+        makeMember,
+        makeOrganization,
+        makeTeam,
+        makeTeamMember,
+        makeTool,
+        makeUser,
       },
-    });
-    const handler = (
-      server.server as unknown as {
-        _requestHandlers: Map<string, TestListToolsHandler>;
-      }
-    )._requestHandlers.get("tools/list");
-    if (!handler) throw new Error("Missing tool list handler");
-    const response = await handler({ method: "tools/list", params: {} });
-    const description =
-      response.tools.find((tool) => tool.name === TOOL_SEARCH_TOOLS_FULL_NAME)
-        ?.description ?? "";
-    expect(description.includes("Knowledge Management")).toBe(visible);
-    expect(description.includes(kb.name)).toBe(visible);
-  });
+    ) => {
+      const org = await makeOrganization();
+      const owner = await makeUser();
+      const viewer = await makeUser();
+      await makeMember(owner.id, org.id, { role: "member" });
+      await makeMember(viewer.id, org.id, { role: "member" });
+      const team = await makeTeam(org.id, owner.id);
+      await makeTeamMember(team.id, owner.id);
+      if (visible) await makeTeamMember(team.id, viewer.id);
+      const kb = await makeKnowledgeBase(org.id, {
+        name: "Restricted handbook",
+        access: { teams: [team.id] },
+      });
+      await makeKnowledgeBaseConnector(kb.id, org.id, {
+        access: { teams: [team.id] },
+      });
+      const gateway = await makeAgent({
+        organizationId: org.id,
+        agentType: "mcp_gateway",
+        toolExposureMode: "search_and_run_only",
+        knowledgeBaseIds: [kb.id],
+      });
+      await makeInternalMcpCatalog({
+        id: ARCHESTRA_MCP_CATALOG_ID,
+        name: "Archestra",
+        serverType: "builtin",
+      });
+      const knowledge = await makeTool({
+        catalogId: ARCHESTRA_MCP_CATALOG_ID,
+        name: archestraMcpBranding.getToolName("query_knowledge_sources"),
+      });
+      await makeAgentTool(gateway.id, knowledge.id);
+      const { server } = await createAgentServer({
+        agentId: gateway.id,
+        tokenAuth: {
+          tokenId: `${OAUTH_TOKEN_ID_PREFIX}${crypto.randomUUID()}`,
+          teamId: null,
+          isOrganizationToken: false,
+          organizationId: org.id,
+          isUserToken: true,
+          userId: viewer.id,
+        },
+      });
+      const handler = (
+        server.server as unknown as {
+          _requestHandlers: Map<string, TestListToolsHandler>;
+        }
+      )._requestHandlers.get("tools/list");
+      if (!handler) throw new Error("Missing tool list handler");
+      const response = await handler({ method: "tools/list", params: {} });
+      const description =
+        response.tools.find((tool) => tool.name === TOOL_SEARCH_TOOLS_FULL_NAME)
+          ?.description ?? "";
+      expect(description.includes("Knowledge Management")).toBe(visible);
+      expect(description.includes(kb.name)).toBe(visible);
+    },
+  );
 
   test("adds assigned MCP server names and descriptions to search_tools description", async ({
     makeAgent,
@@ -4079,98 +4115,102 @@ describe("createAgentServer tools/list", () => {
         error: new McpServerStoppedError("connection_closed"),
       },
       { label: "unexpected error", error: new Error("PRIVATE_SENTINEL") },
-    ])("settles a detached $label without losing its error contract", async ({
-      error,
-    }, {
-      makeAgent,
-      makeAgentTool,
-      makeInternalMcpCatalog,
-      makeOrganization,
-      makeTool,
-    }) => {
-      config.mcpGateway.toolCallTimeoutMs = 20;
-      const org = await makeOrganization();
-      const agent = await makeAgent({ organizationId: org.id });
-      const catalog = await makeInternalMcpCatalog({
-        organizationId: org.id,
-        name: "qa-errors",
-      });
-      const tool = await makeTool({
-        catalogId: catalog.id,
-        name: "qa-errors__execute",
-        parameters: { type: "object", properties: {} },
-      });
-      await makeAgentTool(agent.id, tool.id);
-      let rejectExecution!: (reason: unknown) => void;
-      const pending = new Promise<never>((_resolve, reject) => {
-        rejectExecution = reject;
-      });
-      const execute = vi
-        .spyOn(mcpClient, "executeToolCallForOwner")
-        .mockImplementationOnce(() => pending);
-      onTestFinished(() => execute.mockRestore());
-      const { server } = await createAgentServer({
-        agentId: agent.id,
-        mrtr: { enabled: true },
-      });
-      const handler = (
-        server.server as unknown as {
-          _requestHandlers: Map<string, TestCallToolHandler>;
-        }
-      )._requestHandlers.get("tools/call");
-      if (!handler) throw new Error("Expected tools/call handler");
-      const result = await handler(
+    ])(
+      "settles a detached $label without losing its error contract",
+      async (
+        { error },
         {
-          method: "tools/call",
-          params: {
-            name: tool.name,
-            arguments: {},
-            _meta: {
-              "io.modelcontextprotocol/clientCapabilities": {
-                extensions: { [MCP_TASKS_EXTENSION_ID]: {} },
+          makeAgent,
+          makeAgentTool,
+          makeInternalMcpCatalog,
+          makeOrganization,
+          makeTool,
+        },
+      ) => {
+        config.mcpGateway.toolCallTimeoutMs = 20;
+        const org = await makeOrganization();
+        const agent = await makeAgent({ organizationId: org.id });
+        const catalog = await makeInternalMcpCatalog({
+          organizationId: org.id,
+          name: "qa-errors",
+        });
+        const tool = await makeTool({
+          catalogId: catalog.id,
+          name: "qa-errors__execute",
+          parameters: { type: "object", properties: {} },
+        });
+        await makeAgentTool(agent.id, tool.id);
+        let rejectExecution!: (reason: unknown) => void;
+        const pending = new Promise<never>((_resolve, reject) => {
+          rejectExecution = reject;
+        });
+        const execute = vi
+          .spyOn(mcpClient, "executeToolCallForOwner")
+          .mockImplementationOnce(() => pending);
+        onTestFinished(() => execute.mockRestore());
+        const { server } = await createAgentServer({
+          agentId: agent.id,
+          mrtr: { enabled: true },
+        });
+        const handler = (
+          server.server as unknown as {
+            _requestHandlers: Map<string, TestCallToolHandler>;
+          }
+        )._requestHandlers.get("tools/call");
+        if (!handler) throw new Error("Expected tools/call handler");
+        const result = await handler(
+          {
+            method: "tools/call",
+            params: {
+              name: tool.name,
+              arguments: {},
+              _meta: {
+                "io.modelcontextprotocol/clientCapabilities": {
+                  extensions: { [MCP_TASKS_EXTENSION_ID]: {} },
+                },
               },
             },
           },
-        },
-        { sendRequest: vi.fn() },
-      );
-      expect(result.resultType).toBe("task");
-      expect(result.taskId).toBeDefined();
-      await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
-      rejectExecution(error);
-      await vi.waitFor(async () => {
-        const state = await handleTaskMethod({
-          body: {
-            method: "tasks/get",
-            params: { taskId: result.taskId },
-          },
-          agentId: agent.id,
-          principal: "anonymous",
-        });
-        expect(state).toMatchObject({
-          result:
-            error instanceof McpServerStoppedError
-              ? {
-                  status: "failed",
-                  error: { code: -32603, message: error.message },
-                }
-              : {
-                  status: "completed",
-                  result: {
-                    resultType: "complete",
-                    isError: true,
-                    content: [
-                      {
-                        type: "text",
-                        text: "Error: An internal error occurred while executing tool",
-                      },
-                    ],
+          { sendRequest: vi.fn() },
+        );
+        expect(result.resultType).toBe("task");
+        expect(result.taskId).toBeDefined();
+        await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+        rejectExecution(error);
+        await vi.waitFor(async () => {
+          const state = await handleTaskMethod({
+            body: {
+              method: "tasks/get",
+              params: { taskId: result.taskId },
+            },
+            agentId: agent.id,
+            principal: "anonymous",
+          });
+          expect(state).toMatchObject({
+            result:
+              error instanceof McpServerStoppedError
+                ? {
+                    status: "failed",
+                    error: { code: -32603, message: error.message },
+                  }
+                : {
+                    status: "completed",
+                    result: {
+                      resultType: "complete",
+                      isError: true,
+                      content: [
+                        {
+                          type: "text",
+                          text: "Error: An internal error occurred while executing tool",
+                        },
+                      ],
+                    },
                   },
-                },
+          });
+          expect(JSON.stringify(state)).not.toContain("PRIVATE_SENTINEL");
         });
-        expect(JSON.stringify(state)).not.toContain("PRIVATE_SENTINEL");
-      });
-    });
+      },
+    );
 
     test("returns the real yell missing-identity reason as tool content", async ({
       makeAgent,
@@ -4300,64 +4340,66 @@ describe("createAgentServer tools/list", () => {
         },
         protocol: true,
       },
-    ])("handles $label without leaking execution details", async ({
-      error,
-      message,
-      protocol,
-    }, {
-      makeAgent,
-      makeAgentTool,
-      makeInternalMcpCatalog,
-      makeOrganization,
-      makeTool,
-    }) => {
-      const org = await makeOrganization();
-      const agent = await makeAgent({ organizationId: org.id });
-      const catalog = await makeInternalMcpCatalog({
-        organizationId: org.id,
-        name: "qa-errors",
-      });
-      const tool = await makeTool({
-        catalogId: catalog.id,
-        name: "qa-errors__execute",
-        parameters: { type: "object", properties: {} },
-      });
-      await makeAgentTool(agent.id, tool.id);
-      const execute = vi
-        .spyOn(mcpClient, "executeToolCallForOwner")
-        .mockRejectedValueOnce(error);
-      onTestFinished(() => execute.mockRestore());
-      const { server } = await createAgentServer({ agentId: agent.id });
-      const handler = (
-        server.server as unknown as {
-          _requestHandlers: Map<string, TestCallToolHandler>;
-        }
-      )._requestHandlers.get("tools/call");
-      if (!handler) throw new Error("Expected tools/call handler");
-      const response = handler(
-        { method: "tools/call", params: { name: tool.name, arguments: {} } },
-        { sendRequest: vi.fn() },
-      );
-      if (protocol) {
-        await expect(response).rejects.toBe(error);
-      } else {
-        const result = await response;
-        expect(result).toMatchObject({
-          resultType: "complete",
-          isError: true,
-          content: [
-            {
-              type: "text",
-              text:
-                message ??
-                "Error: An internal error occurred while executing tool",
-            },
-          ],
+    ])(
+      "handles $label without leaking execution details",
+      async (
+        { error, message, protocol },
+        {
+          makeAgent,
+          makeAgentTool,
+          makeInternalMcpCatalog,
+          makeOrganization,
+          makeTool,
+        },
+      ) => {
+        const org = await makeOrganization();
+        const agent = await makeAgent({ organizationId: org.id });
+        const catalog = await makeInternalMcpCatalog({
+          organizationId: org.id,
+          name: "qa-errors",
         });
-        expect(JSON.stringify(result)).not.toContain("PRIVATE_SENTINEL");
-      }
-      expect(execute).toHaveBeenCalledOnce();
-    });
+        const tool = await makeTool({
+          catalogId: catalog.id,
+          name: "qa-errors__execute",
+          parameters: { type: "object", properties: {} },
+        });
+        await makeAgentTool(agent.id, tool.id);
+        const execute = vi
+          .spyOn(mcpClient, "executeToolCallForOwner")
+          .mockRejectedValueOnce(error);
+        onTestFinished(() => execute.mockRestore());
+        const { server } = await createAgentServer({ agentId: agent.id });
+        const handler = (
+          server.server as unknown as {
+            _requestHandlers: Map<string, TestCallToolHandler>;
+          }
+        )._requestHandlers.get("tools/call");
+        if (!handler) throw new Error("Expected tools/call handler");
+        const response = handler(
+          { method: "tools/call", params: { name: tool.name, arguments: {} } },
+          { sendRequest: vi.fn() },
+        );
+        if (protocol) {
+          await expect(response).rejects.toBe(error);
+        } else {
+          const result = await response;
+          expect(result).toMatchObject({
+            resultType: "complete",
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text:
+                  message ??
+                  "Error: An internal error occurred while executing tool",
+              },
+            ],
+          });
+          expect(JSON.stringify(result)).not.toContain("PRIVATE_SENTINEL");
+        }
+        expect(execute).toHaveBeenCalledOnce();
+      },
+    );
   });
 
   test("preserves user context when calling restricted Archestra tools", async ({
@@ -4532,80 +4574,80 @@ describe("createAgentServer tools/list", () => {
       content: { [ASK_USER_OTHER_ANSWER_FIELD]: "  Only this time  " },
       expected: { selected: [], text: "Only this time" },
     },
-  ])("ask_user elicits a form and returns $answer through the MCP caller", async ({
-    content,
-    expected,
-  }, { makeAgent, makeOrganization }) => {
-    const org = await makeOrganization();
-    const agent = await makeAgent({ organizationId: org.id });
-    const { server } = await createAgentServer({ agentId: agent.id });
-    const callToolHandler = (
-      server.server as unknown as {
-        _requestHandlers: Map<string, TestCallToolHandler>;
+  ])(
+    "ask_user elicits a form and returns $answer through the MCP caller",
+    async ({ content, expected }, { makeAgent, makeOrganization }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const { server } = await createAgentServer({ agentId: agent.id });
+      const callToolHandler = (
+        server.server as unknown as {
+          _requestHandlers: Map<string, TestCallToolHandler>;
+        }
+      )._requestHandlers.get("tools/call");
+      expect(callToolHandler).toBeDefined();
+      if (!callToolHandler) {
+        throw new Error("Expected tools/call handler to be registered");
       }
-    )._requestHandlers.get("tools/call");
-    expect(callToolHandler).toBeDefined();
-    if (!callToolHandler) {
-      throw new Error("Expected tools/call handler to be registered");
-    }
 
-    const sendRequest = vi.fn().mockResolvedValue({
-      action: "accept",
-      content,
-    });
-    const result = await callToolHandler(
-      {
-        method: "tools/call",
-        params: {
-          name: TOOL_ASK_USER_FULL_NAME,
-          arguments: {
-            question: "Accept this change for the rest of this session?",
-            options: [
-              { label: "Accept for this session" },
-              { label: "Do not accept" },
-            ],
-          },
-          _meta: {
-            "io.modelcontextprotocol/clientCapabilities": {
-              elicitation: {},
+      const sendRequest = vi.fn().mockResolvedValue({
+        action: "accept",
+        content,
+      });
+      const result = await callToolHandler(
+        {
+          method: "tools/call",
+          params: {
+            name: TOOL_ASK_USER_FULL_NAME,
+            arguments: {
+              question: "Accept this change for the rest of this session?",
+              options: [
+                { label: "Accept for this session" },
+                { label: "Do not accept" },
+              ],
+            },
+            _meta: {
+              "io.modelcontextprotocol/clientCapabilities": {
+                elicitation: {},
+              },
             },
           },
         },
-      },
-      { sendRequest },
-    );
+        { sendRequest },
+      );
 
-    expect(sendRequest).toHaveBeenCalledWith(
-      {
-        method: "elicitation/create",
-        params: {
-          mode: "form",
-          message: "Accept this change for the rest of this session?",
-          requestedSchema: expect.objectContaining({
-            type: "object",
-            properties: expect.objectContaining({
-              choice: expect.objectContaining({
-                enum: ["Accept for this session", "Do not accept"],
+      expect(sendRequest).toHaveBeenCalledWith(
+        {
+          method: "elicitation/create",
+          params: {
+            mode: "form",
+            message: "Accept this change for the rest of this session?",
+            requestedSchema: expect.objectContaining({
+              type: "object",
+              properties: expect.objectContaining({
+                choice: expect.objectContaining({
+                  enum: ["Accept for this session", "Do not accept"],
+                }),
+                [ASK_USER_OTHER_ANSWER_FIELD]: {
+                  type: "string",
+                  title: "Type something",
+                },
               }),
-              [ASK_USER_OTHER_ANSWER_FIELD]: {
-                type: "string",
-                title: "Type something",
-              },
+              required: [],
             }),
-            required: [],
-          }),
+          },
         },
-      },
-      expect.any(Object),
-      // A person answers a form in minutes, not the SDK's default 60 seconds.
-      { timeout: 10 * 60 * 1000 },
-    );
-    expect(result.isError).not.toBe(true);
-    expect(result.structuredContent).toEqual({
-      action: "accept",
-      ...expected,
-    });
-  });
+        expect.any(Object),
+        // A person answers a form in minutes, not the SDK's default 60 seconds.
+        { timeout: 10 * 60 * 1000 },
+      );
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toEqual({
+        action: "accept",
+        ...expected,
+      });
+    },
+  );
 
   test.for([
     {
@@ -4655,46 +4697,45 @@ describe("createAgentServer tools/list", () => {
       answer: { action: "decline" },
       noPerson: false,
     },
-  ])("ask_user treats a Codex form answer $case as unanswered when no person gave it", async ({
-    callMeta,
-    answer,
-    noPerson,
-  }, { makeAgent, makeOrganization }) => {
-    const org = await makeOrganization();
-    const agent = await makeAgent({ organizationId: org.id });
-    const { server } = await createAgentServer({ agentId: agent.id });
-    const handler = (
-      server.server as unknown as {
-        _requestHandlers: Map<string, TestCallToolHandler>;
-      }
-    )._requestHandlers.get("tools/call");
-    if (!handler) throw new Error("Expected tools/call handler");
-    const result = await handler(
-      {
-        method: "tools/call",
-        params: {
-          name: TOOL_ASK_USER_FULL_NAME,
-          arguments: {
-            question: "Choose one",
-            options: [{ label: "One" }, { label: "Two" }],
-          },
-          _meta: {
-            "io.modelcontextprotocol/clientCapabilities": { elicitation: {} },
-            ...callMeta,
+  ])(
+    "ask_user treats a Codex form answer $case as unanswered when no person gave it",
+    async ({ callMeta, answer, noPerson }, { makeAgent, makeOrganization }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const { server } = await createAgentServer({ agentId: agent.id });
+      const handler = (
+        server.server as unknown as {
+          _requestHandlers: Map<string, TestCallToolHandler>;
+        }
+      )._requestHandlers.get("tools/call");
+      if (!handler) throw new Error("Expected tools/call handler");
+      const result = await handler(
+        {
+          method: "tools/call",
+          params: {
+            name: TOOL_ASK_USER_FULL_NAME,
+            arguments: {
+              question: "Choose one",
+              options: [{ label: "One" }, { label: "Two" }],
+            },
+            _meta: {
+              "io.modelcontextprotocol/clientCapabilities": { elicitation: {} },
+              ...callMeta,
+            },
           },
         },
-      },
-      { sendRequest: vi.fn().mockResolvedValue(answer) },
-    );
-    const text = JSON.stringify(result.content);
-    if (noPerson) {
-      expect(result.isError).toBe(true);
-      expect(text).toContain("This client did not answer the choice form");
-      expect(text).not.toContain("declined");
-    } else {
-      expect(text).toContain("The MCP client declined the choice form");
-    }
-  });
+        { sendRequest: vi.fn().mockResolvedValue(answer) },
+      );
+      const text = JSON.stringify(result.content);
+      if (noPerson) {
+        expect(result.isError).toBe(true);
+        expect(text).toContain("This client did not answer the choice form");
+        expect(text).not.toContain("declined");
+      } else {
+        expect(text).toContain("The MCP client declined the choice form");
+      }
+    },
+  );
 
   test("ask_user reports a question nobody answered in time, not a client without forms", async ({
     makeAgent,
@@ -4794,53 +4835,52 @@ describe("createAgentServer tools/list", () => {
     expect(result.resultType).toBe("input_required");
   });
 
-  test.for([
-    false,
-    true,
-  ])("ask_user reports an unavailable form when the client never declared elicitation (MRTR=%s)", async (mrtrEnabled, {
-    makeAgent,
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeAgent({ organizationId: org.id });
-    const { server } = await createAgentServer({
-      agentId: agent.id,
-      mrtr: { enabled: mrtrEnabled, clientCapabilities: {} },
-    });
-    const callToolHandler = (
-      server.server as unknown as {
-        _requestHandlers: Map<string, TestCallToolHandler>;
+  test.for([false, true])(
+    "ask_user reports an unavailable form when the client never declared elicitation (MRTR=%s)",
+    async (mrtrEnabled, { makeAgent, makeOrganization }) => {
+      const org = await makeOrganization();
+      const agent = await makeAgent({ organizationId: org.id });
+      const { server } = await createAgentServer({
+        agentId: agent.id,
+        mrtr: { enabled: mrtrEnabled, clientCapabilities: {} },
+      });
+      const callToolHandler = (
+        server.server as unknown as {
+          _requestHandlers: Map<string, TestCallToolHandler>;
+        }
+      )._requestHandlers.get("tools/call");
+      expect(callToolHandler).toBeDefined();
+      if (!callToolHandler) {
+        throw new Error("Expected tools/call handler to be registered");
       }
-    )._requestHandlers.get("tools/call");
-    expect(callToolHandler).toBeDefined();
-    if (!callToolHandler) {
-      throw new Error("Expected tools/call handler to be registered");
-    }
 
-    const sendRequest = vi.fn().mockImplementation(() => new Promise(() => {}));
-    const result = await callToolHandler(
-      {
-        method: "tools/call",
-        params: {
-          name: TOOL_ASK_USER_FULL_NAME,
-          arguments: {
-            question: "Accept this change for the rest of this session?",
-            options: [
-              { label: "Accept for this session" },
-              { label: "Do not accept" },
-            ],
+      const sendRequest = vi
+        .fn()
+        .mockImplementation(() => new Promise(() => {}));
+      const result = await callToolHandler(
+        {
+          method: "tools/call",
+          params: {
+            name: TOOL_ASK_USER_FULL_NAME,
+            arguments: {
+              question: "Accept this change for the rest of this session?",
+              options: [
+                { label: "Accept for this session" },
+                { label: "Do not accept" },
+              ],
+            },
           },
         },
-      },
-      { sendRequest },
-    );
+        { sendRequest },
+      );
 
-    expect(sendRequest).not.toHaveBeenCalled();
-    expect(result.isError).toBe(true);
-    expect((result.content?.[0] as { text?: string })?.text).toContain(
-      "did not answer the choice form",
-    );
-  });
+      expect(sendRequest).not.toHaveBeenCalled();
+      expect(result.isError).toBe(true);
+      expect((result.content?.[0] as { text?: string })?.text).toContain(
+        "did not answer the choice form",
+      );
+    },
+  );
 
   test("advertises the healthy-connection tool when two assigned tools share a name across different catalog items", async ({
     makeAgent,

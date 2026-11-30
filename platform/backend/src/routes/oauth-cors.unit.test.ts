@@ -6,6 +6,7 @@ import {
   createOAuthAwareCorsDelegate,
   isOAuthAuthorizePath,
   isPublicOAuthCorsPath,
+  isSamlAssertionPost,
 } from "./oauth-cors";
 
 describe("isPublicOAuthCorsPath", () => {
@@ -128,23 +129,43 @@ describe("createOAuthAwareCorsDelegate (wired into @fastify/cors)", () => {
     await app.close();
   });
 
-  test.each([
-    FOREIGN_ORIGIN,
-    RESTRICTED_ORIGIN,
-  ])("disables CORS on the authorize endpoint (no allow-origin) for origin %s", async (origin) => {
-    const app = await buildApp();
-    const response = await app.inject({
-      method: "OPTIONS",
-      url: "/api/auth/oauth2/authorize?client_id=abc",
-      headers: { origin, "access-control-request-method": "GET" },
-    });
-    // CORS is disabled: even the configured origin gets no allow-origin
-    // header, so the browser blocks any cross-origin fetch. Top-level
-    // navigation is not subject to CORS, so the flow itself is unaffected.
-    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+  test.each([FOREIGN_ORIGIN, RESTRICTED_ORIGIN])(
+    "disables CORS on the authorize endpoint (no allow-origin) for origin %s",
+    async (origin) => {
+      const app = await buildApp();
+      const response = await app.inject({
+        method: "OPTIONS",
+        url: "/api/auth/oauth2/authorize?client_id=abc",
+        headers: { origin, "access-control-request-method": "GET" },
+      });
+      // CORS is disabled: even the configured origin gets no allow-origin
+      // header, so the browser blocks any cross-origin fetch. Top-level
+      // navigation is not subject to CORS, so the flow itself is unaffected.
+      expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+      expect(
+        response.headers["access-control-allow-credentials"],
+      ).toBeUndefined();
+      await app.close();
+    },
+  );
+});
+
+describe("isSamlAssertionPost", () => {
+  test("is the identity provider's form post to the ACS endpoint", () => {
     expect(
-      response.headers["access-control-allow-credentials"],
-    ).toBeUndefined();
-    await app.close();
+      isSamlAssertionPost({
+        method: "POST",
+        url: "/api/auth/sso/saml2/sp/acs/okta?RelayState=x",
+      }),
+    ).toBe(true);
+  });
+
+  test.each([
+    { method: "GET", url: "/api/auth/sso/saml2/sp/acs/okta" },
+    { method: "POST", url: "/api/auth/sign-in/email" },
+    { method: "POST", url: "/api/auth/sso/saml2/sp/metadata" },
+    { method: "POST", url: "/x/api/auth/sso/saml2/sp/acs/okta" },
+  ])("is not $method $url", (request) => {
+    expect(isSamlAssertionPost(request)).toBe(false);
   });
 });

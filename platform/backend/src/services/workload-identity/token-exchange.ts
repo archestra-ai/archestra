@@ -1,15 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
-import {
-  createLocalJWKSet,
-  decodeJwt,
-  decodeProtectedHeader,
-  type JWTPayload,
-  errors as joseErrors,
-  jwtVerify,
-} from "jose";
 import logger from "@/logging";
-import AuditLogModel from "@/models/audit-log";
 import ServiceAccountModel from "@/models/service-account";
 import ServiceAccountFederatedCredentialModel from "@/models/service-account-federated-credential";
 import type { AuditOutcome } from "@/types/audit-log";

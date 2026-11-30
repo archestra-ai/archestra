@@ -55,9 +55,10 @@ type OpenrouterStreamChunk = Openrouter.Types.ChatCompletionChunk;
 // ADAPTER CLASSES (delegate to OpenAI adapters, override provider)
 // =============================================================================
 
-class OpenrouterRequestAdapter
-  implements LLMRequestAdapter<OpenrouterRequest, OpenrouterMessages>
-{
+class OpenrouterRequestAdapter implements LLMRequestAdapter<
+  OpenrouterRequest,
+  OpenrouterMessages
+> {
   readonly provider = "openrouter" as const;
   private delegate: OpenAIRequestAdapter<OpenrouterRequest>;
   private readonly request: OpenrouterRequest;
@@ -192,9 +193,7 @@ function withCacheControlOnTextPart(
   } as OpenrouterMessage;
 }
 
-class OpenrouterResponseAdapter
-  implements LLMResponseAdapter<OpenrouterResponse>
-{
+class OpenrouterResponseAdapter implements LLMResponseAdapter<OpenrouterResponse> {
   readonly provider = "openrouter" as const;
   private delegate: OpenAIResponseAdapter;
 
@@ -240,9 +239,10 @@ class OpenrouterResponseAdapter
   }
 }
 
-class OpenrouterStreamAdapter
-  implements LLMStreamAdapter<OpenrouterStreamChunk, OpenrouterResponse>
-{
+class OpenrouterStreamAdapter implements LLMStreamAdapter<
+  OpenrouterStreamChunk,
+  OpenrouterResponse
+> {
   readonly provider = "openrouter" as const;
   private delegate: OpenAIStreamAdapter;
 

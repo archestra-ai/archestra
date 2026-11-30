@@ -2,9 +2,9 @@
 "use client";
 
 import { normalizeVersion } from "@archestra/shared/version";
-import Link from "next/link";
 import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import Link from "@/components/link";
 import { useSession } from "@/lib/auth/auth.query";
 import config from "@/lib/config/config";
 import { useConfig } from "@/lib/config/config.query";

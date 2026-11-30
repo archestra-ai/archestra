@@ -2,7 +2,6 @@
 "use client";
 
 import { ArrowLeft, ArrowRight } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import {
@@ -19,6 +18,7 @@ import { Form } from "@/components/ui/form";
 import { WizardFooter } from "@/components/wizard-footer";
 import { WizardStepper } from "@/components/wizard-stepper";
 import { useAllPermissions } from "@/lib/auth/auth.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useCreateRole, useRoles } from "@/lib/role.query";
 import { allPermissionRows, countGranted } from "./permission-list-model.ee";
 import {

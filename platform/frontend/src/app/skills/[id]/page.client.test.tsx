@@ -1,8 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/hooks/use-app-name");
 // The scope check behind the save row asks which teams the caller belongs to.
@@ -12,6 +12,8 @@ vi.mock("@/components/editor");
 vi.mock("@/lib/skills/skill.query", () => ({
   useSkill: vi.fn(),
   useUpdateSkill: vi.fn(),
+  // The name check's lookup among the reader's skills; none by default.
+  useSkillsPaginated: vi.fn(() => ({ data: { data: [] } })),
 }));
 vi.mock("../_parts/skill-version-history-dialog", () => ({
   SkillVersionHistoryDialog: () => null,
@@ -43,7 +45,6 @@ vi.mock("../_parts/github-sync-panel", () => ({
   GithubSnapshotNotice: () => <div data-testid="github-snapshot-notice" />,
 }));
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useHasPermissions,
   useMissingPermissions,
@@ -51,6 +52,7 @@ import {
   useSession,
 } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useSkill, useUpdateSkill } from "@/lib/skills/skill.query";
 import { useMyTeams } from "@/lib/teams/team.query";
 import { SkillDetailPage } from "./page.client";
@@ -93,7 +95,7 @@ function mockSkill(overrides: Record<string, unknown> = {}) {
       ...overrides,
     },
     isPending: false,
-    // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
   } as any);
 }
 
@@ -108,6 +110,9 @@ const editor = () =>
   screen.getByRole("textbox", {
     name: "File contents",
   }) as HTMLTextAreaElement;
+
+/** A section's tab. The header renders the row twice, for wide and narrow. */
+const sectionTab = (name: string) => screen.getAllByRole("link", { name })[0];
 
 const save = async () => {
   const user = userEvent.setup();
@@ -135,21 +140,21 @@ describe("SkillDetailPage", () => {
     vi.mocked(useAppName).mockReturnValue("Archestra");
     vi.mocked(useSession).mockReturnValue({
       data: { user: { id: "user-1" } },
-      // biome-ignore lint/suspicious/noExplicitAny: partial session is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial session is enough
     } as any);
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     vi.mocked(useMissingPermissions).mockReturnValue({});
     vi.mocked(useMyTeams).mockReturnValue({
       data: [],
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     vi.mocked(useUpdateSkill).mockReturnValue({
       mutateAsync: updateMutateAsync,
       isPending: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial mutation is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial mutation is enough
     } as any);
     mockSkill();
   });
@@ -178,6 +183,30 @@ describe("SkillDetailPage", () => {
     expect(screen.queryByRole("link", { name: /Configuration/ })).toBeNull();
     // Clean: there is nothing to write yet.
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("keeps a stored name the naming rules would refuse saveable, and asks the rules only of a new one", async () => {
+    // Saved before the rules were asked, or imported from a repository.
+    mockSkill({ name: "PDF Tools" });
+    renderPage();
+    const user = userEvent.setup();
+
+    // The stored name is not this edit's to fix.
+    expect(document.getElementById("skill-name-problem")).toBeNull();
+    await user.type(screen.getByLabelText("Description"), " And forms.");
+    expect(screen.getByRole("button", { name: "Save" })).not.toHaveAttribute(
+      "aria-disabled",
+    );
+
+    // A new name is.
+    await user.type(screen.getByLabelText("Skill name"), " 2");
+    expect(document.getElementById("skill-name-problem")).toHaveTextContent(
+      "This name can't be used. Skill name can only contain lowercase letters, digits and single hyphens, up to 64 characters.",
+    );
+    expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 
   it("writes the name and description fields back into the manifest", async () => {
@@ -344,7 +373,7 @@ describe("SkillDetailPage", () => {
   it("offers no save row to someone who may not change this skill", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     vi.mocked(useScopedCapabilities).mockReturnValue({
       data: [],
@@ -357,6 +386,71 @@ describe("SkillDetailPage", () => {
       screen.getByText(/view this skill's configuration but not change it/i),
     ).toBeInTheDocument();
     expect(editor()).toHaveAttribute("readonly");
+  });
+
+  it("drops the edits when the reader discards them on the way to another section", async () => {
+    renderPage();
+    const user = userEvent.setup();
+    await user.type(editor(), " Unsaved line.");
+
+    await user.click(sectionTab("Usage"));
+    const prompt = await screen.findByRole("dialog");
+    await user.click(within(prompt).getByRole("button", { name: "Discard" }));
+
+    expect(replace).toHaveBeenCalledWith("/skills/skill-1?section=usage", {
+      scroll: false,
+    });
+    // The section change keeps this page mounted, so the draft has to be
+    // reset here: it used to survive, and the same prompt came back on the
+    // way out of the next section. (The router is a mock, so Settings is
+    // still on screen to look at.)
+    expect(editor().value).not.toContain("Unsaved line.");
+    expect(
+      screen.queryByRole("button", { name: "Discard changes" }),
+    ).not.toBeInTheDocument();
+
+    // Nothing is unsaved any more, so the next section change just happens.
+    replace.mockClear();
+    await user.click(sectionTab("Permissions"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps the edits when the reader chooses to keep editing", async () => {
+    renderPage();
+    const user = userEvent.setup();
+    await user.type(editor(), " Unsaved line.");
+
+    await user.click(sectionTab("Usage"));
+    const prompt = await screen.findByRole("dialog");
+    await user.click(
+      within(prompt).getByRole("button", { name: "Keep editing" }),
+    );
+
+    expect(editor().value).toContain("Unsaved line.");
+    expect(replace).not.toHaveBeenCalledWith(
+      "/skills/skill-1?section=usage",
+      expect.anything(),
+    );
+  });
+
+  it("says a failed load is a failed load, not a missing skill", () => {
+    const refetch = vi.fn();
+    vi.mocked(useSkill).mockReturnValue({
+      data: undefined,
+      isPending: false,
+      isError: true,
+      error: new Error("Failed to fetch"),
+      refetch,
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
+    } as any);
+    renderPage();
+
+    expect(screen.getByText("Couldn't load this skill")).toBeInTheDocument();
+    expect(screen.queryByText("Skill not found")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Skills/ })).toHaveAttribute(
+      "href",
+      "/skills",
+    );
   });
 
   it("keeps usage a section of the same page, including its older URL", () => {
@@ -375,7 +469,7 @@ describe("SkillDetailPage", () => {
     vi.mocked(useSkill).mockReturnValue({
       data: null,
       isPending: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     renderPage();
 

@@ -393,20 +393,9 @@ class LimitModel {
     // Rows whose media cost is unavailable, found through the partial
     // interactions_media_cost_unavailable_idx instead of reading every row's
     // response: detoasting the window's payloads dominated this read.
-    const flagged = alias(interactions, "media_cost_flagged");
-    const mediaCostUnavailable = db
-      .select({ id: flagged.id })
-      .from(flagged)
-      .where(
-        and(
-          sql`${flagged.response}->'__mediaUsage'->>'costAvailable' = 'false'`,
-          buildUsagePeriodStartCondition(
-            params.cleanupInterval,
-            flagged.createdAt,
-          ),
-        ),
-      )
-      .as("media_cost_unavailable");
+    const mediaCostUnavailable = buildMediaCostUnavailableSubquery(
+      params.cleanupInterval,
+    );
     const costUnavailable = sql`(${mediaCostUnavailable.id} IS NOT NULL)`;
     const conditions: SQL[] = [
       isNotNull(interactions.userId),
@@ -2700,12 +2689,21 @@ async function getDefaultUserLimitUsage(params: {
     );
   }
 
+  // Summed per model in SQL. Fetching each call of the window, and with it
+  // the flag inside its response, detoasted every payload on each request the
+  // limit is checked for. Calls whose media cost is unavailable are found
+  // through the partial interactions_media_cost_unavailable_idx instead.
+  const mediaCostUnavailable = buildMediaCostUnavailableSubquery(
+    params.cleanupInterval,
+  );
+  const costUnavailable = sql`(${mediaCostUnavailable.id} IS NOT NULL)`;
   const selection = {
     model: schema.interactionsTable.model,
-    costUnavailable: sql<boolean>`${schema.interactionsTable.response}->'__mediaUsage'->>'costAvailable' = 'false'`,
-    cost: schema.interactionsTable.cost,
-    inputTokens: schema.interactionsTable.inputTokens,
-    outputTokens: schema.interactionsTable.outputTokens,
+    knownCost: sql<string>`coalesce(sum(${schema.interactionsTable.cost}) FILTER (WHERE ${schema.interactionsTable.cost} IS NOT NULL AND NOT ${costUnavailable}), 0)::text`,
+    tokensIn: sql<number>`coalesce(sum(${schema.interactionsTable.inputTokens}) FILTER (WHERE NOT ${costUnavailable}), 0)::bigint`,
+    tokensOut: sql<number>`coalesce(sum(${schema.interactionsTable.outputTokens}) FILTER (WHERE NOT ${costUnavailable}), 0)::bigint`,
+    unpricedTokensIn: sql<number>`coalesce(sum(${schema.interactionsTable.inputTokens}) FILTER (WHERE ${schema.interactionsTable.cost} IS NULL AND NOT ${costUnavailable}), 0)::bigint`,
+    unpricedTokensOut: sql<number>`coalesce(sum(${schema.interactionsTable.outputTokens}) FILTER (WHERE ${schema.interactionsTable.cost} IS NULL AND NOT ${costUnavailable}), 0)::bigint`,
   };
 
   // Environment-scoped usage filters on the environment snapshotted on the
@@ -2713,16 +2711,21 @@ async function getDefaultUserLimitUsage(params: {
   // this already scopes to the org without joining the agent — and, like the
   // incremental environment counter, it must count usage even after the
   // originating agent is deleted (no `notDeleted(agent)` join).
-  const interactions = params.environmentId
+  const groups = params.environmentId
     ? await db
         .select(selection)
         .from(schema.interactionsTable)
+        .leftJoin(
+          mediaCostUnavailable,
+          eq(mediaCostUnavailable.id, schema.interactionsTable.id),
+        )
         .where(
           and(
             ...conditions,
             eq(schema.interactionsTable.environmentId, params.environmentId),
           ),
         )
+        .groupBy(schema.interactionsTable.model)
     : await db
         .select(selection)
         .from(schema.interactionsTable)
@@ -2730,28 +2733,31 @@ async function getDefaultUserLimitUsage(params: {
           schema.agentsTable,
           eq(schema.interactionsTable.profileId, schema.agentsTable.id),
         )
+        .leftJoin(
+          mediaCostUnavailable,
+          eq(mediaCostUnavailable.id, schema.interactionsTable.id),
+        )
         .where(
           and(
             ...conditions,
             eq(schema.agentsTable.organizationId, params.organizationId),
             notDeleted(schema.agentsTable),
           ),
-        );
-
-  const modelsMissingCost = Array.from(
-    new Set(
-      interactions
-        .filter(
-          (interaction) =>
-            interaction.cost === null &&
-            interaction.model !== null &&
-            !interaction.costUnavailable,
         )
-        .map((interaction) => interaction.model as string),
+        .groupBy(schema.interactionsTable.model);
+
+  const modelEntriesByModelId = await ModelModel.findByModelIdsOnly([
+    ...new Set(
+      groups
+        .filter(
+          (group) =>
+            group.model !== null &&
+            (Number(group.unpricedTokensIn) > 0 ||
+              Number(group.unpricedTokensOut) > 0),
+        )
+        .map((group) => group.model as string),
     ),
-  );
-  const modelEntriesByModelId =
-    await ModelModel.findByModelIdsOnly(modelsMissingCost);
+  ]);
 
   const receipt = schema.interactionBillingTable;
   const componentMatches = params.models?.length
@@ -2800,30 +2806,26 @@ async function getDefaultUserLimitUsage(params: {
   let estimated = Boolean(settled?.estimated);
   let tokensIn = 0;
   let tokensOut = 0;
-  for (const interaction of interactions) {
+  for (const group of groups) {
     // Media with no cost is not counted, and no price would change that, so
-    // it is not an estimate either.
-    if (interaction.costUnavailable) continue;
-    const inputTokens = interaction.inputTokens ?? 0;
-    const outputTokens = interaction.outputTokens ?? 0;
-    tokensIn += inputTokens;
-    tokensOut += outputTokens;
+    // it is not an estimate either: the sums above leave those calls out.
+    tokensIn += Number(group.tokensIn);
+    tokensOut += Number(group.tokensOut);
+    cost = sumMoney([cost, group.knownCost]);
 
-    if (interaction.cost !== null) {
-      cost = sumMoney([cost, interaction.cost]);
+    if (!group.model) {
       continue;
     }
 
-    if (!interaction.model) {
-      continue;
-    }
-
-    const modelEntry = modelEntriesByModelId.get(interaction.model) ?? null;
     const pricing = ModelModel.getEffectivePricing(
-      modelEntry,
-      interaction.model,
+      modelEntriesByModelId.get(group.model) ?? null,
+      group.model,
     );
-    const legacy = priceLegacyTokens(inputTokens, outputTokens, pricing);
+    const legacy = priceLegacyTokens(
+      Number(group.unpricedTokensIn),
+      Number(group.unpricedTokensOut),
+      pricing,
+    );
     estimated ||= legacy.estimated;
     cost = sumMoney([cost, legacy.cost]);
   }
@@ -2836,6 +2838,28 @@ async function getDefaultUserLimitUsage(params: {
     tokensIn,
     tokensOut,
   };
+}
+
+/**
+ * The calls of the window whose media cost is unavailable, as a subquery to
+ * left join on the call's id. It reads the partial
+ * interactions_media_cost_unavailable_idx, so a spend read does not detoast
+ * every response of the window to find the few calls that carry the flag.
+ */
+function buildMediaCostUnavailableSubquery(
+  cleanupInterval: LimitCleanupInterval,
+) {
+  const flagged = alias(schema.interactionsTable, "media_cost_flagged");
+  return db
+    .select({ id: flagged.id })
+    .from(flagged)
+    .where(
+      and(
+        sql`${flagged.response}->'__mediaUsage'->>'costAvailable' = 'false'`,
+        buildUsagePeriodStartCondition(cleanupInterval, flagged.createdAt),
+      ),
+    )
+    .as("media_cost_unavailable");
 }
 
 /**

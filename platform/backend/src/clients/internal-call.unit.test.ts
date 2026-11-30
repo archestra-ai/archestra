@@ -57,20 +57,18 @@ describe("internal call proofs", () => {
     expect(request.raw.rawHeaders).toEqual([]);
   });
 
-  it.each([
-    "=",
-    ", #",
-    "\n",
-    " ",
-  ])("rejects a valid proof with suffix %j", (suffix) => {
-    for (const header of [internalCallHeader(), guardrailCallHeader()]) {
-      const [[name, value]] = Object.entries(header);
-      expect(takeInternalCall({ [name]: value + suffix })).toEqual({
-        inProcess: false,
-        guardrail: false,
-      });
-    }
-  });
+  it.each(["=", ", #", "\n", " "])(
+    "rejects a valid proof with suffix %j",
+    (suffix) => {
+      for (const header of [internalCallHeader(), guardrailCallHeader()]) {
+        const [[name, value]] = Object.entries(header);
+        expect(takeInternalCall({ [name]: value + suffix })).toEqual({
+          inProcess: false,
+          guardrail: false,
+        });
+      }
+    },
+  );
 
   it("an in-process proof is not a guardrail proof", () => {
     const headers = { ...internalCallHeader() };
@@ -91,9 +89,8 @@ describe("internal call proofs", () => {
   });
 
   it("rejects each proof's value presented under the other header", () => {
-    const [[inProcessHeader, inProcessValue]] = Object.entries(
-      internalCallHeader(),
-    );
+    const [[inProcessHeader, inProcessValue]] =
+      Object.entries(internalCallHeader());
     const [[guardrailHeader, guardrailValue]] = Object.entries(
       guardrailCallHeader(),
     );

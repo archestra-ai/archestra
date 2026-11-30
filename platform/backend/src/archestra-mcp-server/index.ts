@@ -684,8 +684,7 @@ async function resolveToolAssignment(params: {
         exclusionSets,
         disallowOAuthApp: Boolean(
           context.tokenAuth?.oauthExecution ||
-            (context.tokenAuth?.oauthClientId &&
-              !context.tokenAuth.isUserToken),
+          (context.tokenAuth?.oauthClientId && !context.tokenAuth.isUserToken),
         ),
       }))
     ) {

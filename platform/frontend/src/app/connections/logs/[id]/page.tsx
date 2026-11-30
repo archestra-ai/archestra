@@ -1,10 +1,7 @@
+import { useParams } from "@/lib/navigation";
 import { ConnectionEventDetailPage } from "./page.client";
 
-export default async function ConnectionEventDetailPageServer({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const id = (await params).id;
+export default function ConnectionEventDetailPageServer() {
+  const { id } = useParams<{ id: string }>();
   return <ConnectionEventDetailPage id={id} />;
 }

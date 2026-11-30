@@ -15,7 +15,6 @@ import {
   withAgentRuntimeDefaults,
 } from "@archestra/shared";
 import { Bot, Code, Laptop, MessageSquare, Network } from "lucide-react";
-import Image from "next/image";
 import type { ReactNode } from "react";
 import type { AgentFormInitialValues } from "@/components/agent-form";
 import { AgentIcon } from "@/components/agent-icon";
@@ -25,6 +24,7 @@ import { CatalogSourceCard } from "@/components/catalog-source-card";
 import { ChannelIcon } from "@/components/channel-icon";
 import { ClientMarkTile } from "@/components/client-mark-tile";
 import { CATALOG_AGENT_MARKS } from "@/components/client-marks";
+import Image from "@/components/image";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import { runtimeTemplatePosition } from "@/lib/agent-runtime-template-order";
@@ -192,25 +192,23 @@ export function useAvailableAgentCatalogTemplates() {
           ...builtIns,
           ...(custom.data ?? [])
             .filter((item) => !item.hidden && usable.has(item.id))
-            .map(
-              (item): AgentCatalogTemplate => ({
-                id: item.id,
-                customTemplateId: item.id,
+            .map((item): AgentCatalogTemplate => ({
+              id: item.id,
+              customTemplateId: item.id,
+              name: item.name,
+              description: item.description,
+              summary:
+                item.description ||
+                "Run an agent from this custom runtime template.",
+              icon: item.icon,
+              initialValues: {
                 name: item.name,
                 description: item.description,
-                summary:
-                  item.description ||
-                  "Run an agent from this custom runtime template.",
                 icon: item.icon,
-                initialValues: {
-                  name: item.name,
-                  description: item.description,
-                  icon: item.icon,
-                  accessAllTools: true,
-                  runtime: buildCustomAgentRuntime({ image: item.image }),
-                },
-              }),
-            ),
+                accessAllTools: true,
+                runtime: buildCustomAgentRuntime({ image: item.image }),
+              },
+            })),
         ].sort((a, b) => {
           const position = (id: string) =>
             runtimeTemplatePosition(

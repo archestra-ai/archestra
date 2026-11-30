@@ -155,27 +155,23 @@ describe("DELETE /api/llm-models/:id", () => {
     expect((await remove(guardrailModel.id)).statusCode).toBe(409);
   });
 
-  test.for([
-    "embedding",
-    "reranker",
-    "ocr",
-  ] as const)("protects the %s model by provider and name", async (kind, {
-    makeLlmProviderApiKey,
-    makeSecret,
-  }) => {
-    const model = await createModel();
-    const secret = await makeSecret();
-    const key = await makeLlmProviderApiKey(organizationId, secret.id, {
-      provider: model.provider,
-    });
-    await OrganizationModel.patch(organizationId, {
-      [`${kind}Model`]: model.modelId,
-      [`${kind}ChatApiKeyId`]: key.id,
-    });
-    expect((await remove(model.id)).statusCode).toBe(409);
-    const otherProvider = await createModel(model.modelId, "anthropic");
-    expect((await remove(otherProvider.id)).statusCode).toBe(200);
-  });
+  test.for(["embedding", "reranker", "ocr"] as const)(
+    "protects the %s model by provider and name",
+    async (kind, { makeLlmProviderApiKey, makeSecret }) => {
+      const model = await createModel();
+      const secret = await makeSecret();
+      const key = await makeLlmProviderApiKey(organizationId, secret.id, {
+        provider: model.provider,
+      });
+      await OrganizationModel.patch(organizationId, {
+        [`${kind}Model`]: model.modelId,
+        [`${kind}ChatApiKeyId`]: key.id,
+      });
+      expect((await remove(model.id)).statusCode).toBe(409);
+      const otherProvider = await createModel(model.modelId, "anthropic");
+      expect((await remove(otherProvider.id)).statusCode).toBe(200);
+    },
+  );
 
   for (const inTrash of [false, true]) {
     test(`preserves a chat model (in trash: ${inTrash})`, async ({
@@ -455,37 +451,35 @@ describe("DELETE /api/llm-models/:id", () => {
     expect((await remove(otherProvider.id)).statusCode).toBe(200);
   });
 
-  test.for([
-    "pending",
-    "running",
-    "completed",
-    "failed",
-  ] as const)("handles a %s cost backfill", async (status) => {
-    const model = await createModel();
-    const backfill = await ModelCostBackfillModel.create({
-      organizationId,
-      modelId: model.id,
-      since: new Date(),
-      cutoff: new Date(),
-      rowsEstimated: 0,
-      createdByUserId: adminId,
-      pricing: {
-        provider: model.provider,
-        pricePerMillionInput: "1",
-        pricePerMillionOutput: "2",
-        pricePerMillionCacheRead: null,
-        pricePerMillionCacheWrite: null,
-        source: "custom",
-        cacheSource: null,
-      },
-    });
-    if (!backfill) throw new Error("Expected a backfill");
-    await db
-      .update(schema.modelCostBackfillsTable)
-      .set({ status })
-      .where(eq(schema.modelCostBackfillsTable.id, backfill.id));
-    expect((await remove(model.id)).statusCode).toBe(409);
-  });
+  test.for(["pending", "running", "completed", "failed"] as const)(
+    "handles a %s cost backfill",
+    async (status) => {
+      const model = await createModel();
+      const backfill = await ModelCostBackfillModel.create({
+        organizationId,
+        modelId: model.id,
+        since: new Date(),
+        cutoff: new Date(),
+        rowsEstimated: 0,
+        createdByUserId: adminId,
+        pricing: {
+          provider: model.provider,
+          pricePerMillionInput: "1",
+          pricePerMillionOutput: "2",
+          pricePerMillionCacheRead: null,
+          pricePerMillionCacheWrite: null,
+          source: "custom",
+          cacheSource: null,
+        },
+      });
+      if (!backfill) throw new Error("Expected a backfill");
+      await db
+        .update(schema.modelCostBackfillsTable)
+        .set({ status })
+        .where(eq(schema.modelCostBackfillsTable.id, backfill.id));
+      expect((await remove(model.id)).statusCode).toBe(409);
+    },
+  );
 });
 
 async function createModel(

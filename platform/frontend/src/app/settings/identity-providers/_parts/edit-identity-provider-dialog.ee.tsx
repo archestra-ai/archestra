@@ -47,7 +47,7 @@ export function EditIdentityProviderDialog({
     useState<IdentityProviderDialogSection>("general");
 
   const form = useForm<IdentityProviderFormValues>({
-    // biome-ignore lint/suspicious/noExplicitAny: Version mismatch between @hookform/resolvers and Zod
+    // oxlint-disable-next-line typescript/no-explicit-any -- Version mismatch between @hookform/resolvers and Zod
     resolver: zodResolver(IdentityProviderFormSchema as any),
     defaultValues: {
       providerId: "",

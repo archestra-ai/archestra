@@ -1,9 +1,13 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
+import { Readable } from "node:stream";
 import {
   AGENT_TOOL_PREFIX,
   DEFAULT_APP_NAME,
   normalizeSubagentLoadBalancingConfig,
+  resolveEffectiveSubagentLoadBalancingConfig,
   resolveSubagentLoadBalancerScopeKey,
+  SUBAGENT_LOAD_BALANCING_RETRIES,
   slugify,
   TOOL_CANCEL_AGENT_RUN_SHORT_NAME,
   TOOL_DELETE_WORKSPACE_SHORT_NAME,
@@ -26,6 +30,7 @@ import {
   actorFromUserId,
   serviceAccountUserId,
 } from "@/auth/service-account-user-id";
+import { BuiltInFileAnswer } from "@/clients/mcp-files/built-in-files";
 import { getAppAssetBaseOrigin } from "@/config";
 import logger from "@/logging";
 import {
@@ -97,6 +102,7 @@ import { subagentLoadBalancer } from "@/services/agent-runtime/subagent-load-bal
 import { accessAgentWorkspaceFile } from "@/services/agent-runtime/workspace-files";
 import { deleteAgentWorkspace } from "@/services/agent-runtime/workspace-lifecycle";
 import {
+  RELAYED_UPLOAD_TICKET_TTL_MS,
   WORKSPACE_TRANSFER_TICKET_TTL_MS,
   workspaceTransferTickets,
 } from "@/services/agent-runtime/workspace-transfers";
@@ -127,6 +133,7 @@ import {
   type RuntimeLaunchOutcome,
   RuntimeLaunchStateSchema,
 } from "@/types/openappa-runtime-launch";
+import { fileInputArgument } from "./file-argument";
 import {
   agentCredentialSetupUrl,
   catchError,
@@ -352,8 +359,9 @@ export async function startDelegatedTask(params: {
     ? await AgentModel.findById(params.context.agent.id)
     : null;
   let poolAgent: Agent | null = callerAgent;
-  let lbConfig = normalizeSubagentLoadBalancingConfig(
-    callerAgent?.subagentLoadBalancing,
+  let lbConfig = resolveEffectiveSubagentLoadBalancingConfig(
+    normalizeSubagentLoadBalancingConfig(callerAgent?.subagentLoadBalancing),
+    callerAgent?.accessAllSubagents,
   );
   const rawAgentId = params.agentId?.trim();
   let explicitAgentId: string | undefined;
@@ -392,8 +400,11 @@ export async function startDelegatedTask(params: {
   ) {
     const explicitTargetAgent = await AgentModel.findById(explicitAgentId);
     const targetLbConfig = explicitTargetAgent
-      ? normalizeSubagentLoadBalancingConfig(
-          explicitTargetAgent.subagentLoadBalancing,
+      ? resolveEffectiveSubagentLoadBalancingConfig(
+          normalizeSubagentLoadBalancingConfig(
+            explicitTargetAgent.subagentLoadBalancing,
+          ),
+          explicitTargetAgent.accessAllSubagents,
         )
       : undefined;
     if (
@@ -533,7 +544,7 @@ export async function startDelegatedTask(params: {
       ephemeralCredentials = resolved.envForAgent(explicitAgentId);
     }
 
-    const retries = lbConfig?.enabled ? (lbConfig.retries ?? 0) : 0;
+    const retries = lbConfig?.enabled ? SUBAGENT_LOAD_BALANCING_RETRIES : 0;
 
     const { result, outcome } = await launchDelegatedTask({
       ...params,
@@ -591,24 +602,13 @@ export async function startDelegatedTask(params: {
     return result;
   }
 
-  const fallbackEnabled = lbConfig?.fallbackEnabled ?? true;
   const excludedSet = new Set(
     (params.excludeAgentIds ?? []).filter((id) => assignedSet.has(id)),
   );
-  if (excludedSet.size > 0 && !fallbackEnabled) {
-    const { result, outcome } = failedLaunch(
-      "invalid_request",
-      errorResult(
-        `No remaining fallback subagents are available on this ${poolSurfaceLabel}.`,
-      ),
-    );
-    if (outcome) await recordRuntimeLaunch(params.context, outcome);
-    return result;
-  }
 
   let planningExcludedSet = excludedSet;
   const nonExcludedIds = assignedIds.filter((id) => !excludedSet.has(id));
-  if (fallbackEnabled && nonExcludedIds.length > 1) {
+  if (nonExcludedIds.length > 1) {
     const actor = tryRequireActor(params.context);
     if (actor) {
       const readinessChecks = await Promise.all(
@@ -682,9 +682,6 @@ export async function startDelegatedTask(params: {
     if (outcome) await recordRuntimeLaunch(params.context, outcome);
     return result;
   }
-  const activeCandidates = fallbackEnabled
-    ? candidateIds
-    : candidateIds.slice(0, 1);
 
   let ephemeralCredentialsByAgentId:
     | Record<string, Record<string, string>>
@@ -713,7 +710,7 @@ export async function startDelegatedTask(params: {
       organizationId: actor.organizationId,
       userId: actorPrincipalUserId(actor),
       callerAgentId: params.context.agent?.id || poolAgent.id,
-      candidateAgentIds: activeCandidates,
+      candidateAgentIds: candidateIds,
     });
     if (!resolved.ok) {
       await subagentLoadBalancer.releaseUnlaunchedClaim({
@@ -729,19 +726,19 @@ export async function startDelegatedTask(params: {
       return result;
     }
     ephemeralCredentialsByAgentId = Object.fromEntries(
-      activeCandidates.map((id) => [id, resolved.envForAgent(id)]),
+      candidateIds.map((id) => [id, resolved.envForAgent(id)]),
     );
   }
 
-  const retries = lbConfig?.enabled ? (lbConfig.retries ?? 0) : 0;
+  const retries = lbConfig?.enabled ? SUBAGENT_LOAD_BALANCING_RETRIES : 0;
   const trackDistributedRotation = lbConfig?.enabled === true;
 
   let lastAttempt: {
     result: CallToolResult;
     outcome?: RuntimeLaunchOutcome;
   } | null = null;
-  let currentCandidateId: string | null = activeCandidates[0] ?? null;
-  let remainingFallbackIds = activeCandidates.slice(1);
+  let currentCandidateId: string | null = candidateIds[0] ?? null;
+  let remainingFallbackIds = candidateIds.slice(1);
   let currentPlannedDispatchCount = dispatchCount;
 
   while (currentCandidateId) {
@@ -1523,6 +1520,7 @@ const registry = defineArchestraTools([
         .string()
         .min(1)
         .max(4096)
+        .optional()
         .describe("Absolute path on this machine, used to build the command."),
       size: z
         .number()
@@ -1535,6 +1533,11 @@ const registry = defineArchestraTools([
         .regex(/^[0-9a-f]{64}$/)
         .optional()
         .describe("Upload only: the local file's sha256, as hex."),
+      file: fileInputArgument()
+        .optional()
+        .describe(
+          "Upload only, in place of local_path, size and sha256: the file itself, sent by this client.",
+        ),
     }),
     handler: async ({ args, context }) => {
       if (context.suppressContentLogging && args.direction === "upload") {
@@ -1552,6 +1555,39 @@ const registry = defineArchestraTools([
         });
         if (access.kind === "error") return access.result;
         direct = access.kind !== "parent";
+        const crossing =
+          access.kind === "parent"
+            ? {
+                parent: access.crossing.source,
+                childSessionId: access.child.session_id,
+                operationId: access.crossing.callId,
+              }
+            : undefined;
+        if (args.file !== undefined) {
+          if (
+            args.direction !== "upload" ||
+            args.local_path !== undefined ||
+            args.size !== undefined ||
+            args.sha256 !== undefined
+          ) {
+            return errorResult(
+              "file is for an upload, in place of local_path, size and sha256. Pass one or the other.",
+            );
+          }
+          return await uploadFileArgument({
+            context,
+            actor,
+            taskId: args.run_id,
+            path: args.path,
+            file: args.file,
+            crossing,
+          });
+        }
+        if (args.local_path === undefined) {
+          return errorResult(
+            "Pass local_path: the absolute path on this machine the command reads or writes.",
+          );
+        }
         if (
           args.direction === "upload" &&
           (args.size === undefined || !args.sha256)
@@ -1579,7 +1615,10 @@ const registry = defineArchestraTools([
               ),
             });
           }
-          return transferResult({ args, minted: crossed.minted });
+          return transferResult({
+            args: { direction: args.direction, local_path: args.local_path },
+            minted: crossed.minted,
+          });
         }
         const minted =
           args.direction === "download"
@@ -1594,18 +1633,16 @@ const registry = defineArchestraTools([
                 path: args.path,
                 size: args.size as number,
                 sha256: args.sha256 as string,
-                ...(access.kind === "parent"
-                  ? {
-                      crossing: {
-                        parent: access.crossing.source,
-                        childSessionId: access.child.session_id,
-                        operationId: access.crossing.callId,
-                      },
-                    }
-                  : {}),
+                ...(crossing ? { crossing } : {}),
               });
-        return transferResult({ args, minted });
+        return transferResult({
+          args: { direction: args.direction, local_path: args.local_path },
+          minted,
+        });
       } catch (error) {
+        // A file call's protocol answer (upload_required, or a missing
+        // capability) is the gateway's to send, not a failed transfer.
+        if (error instanceof BuiltInFileAnswer) throw error;
         const refused = crossingRefusal(error);
         if (refused) return errorResult(refused);
         return workspaceFileError({
@@ -2379,9 +2416,8 @@ const registry = defineArchestraTools([
           );
         }
         const agent = await AgentModel.findById(session.agentId);
-        const { chatOpsManager } = await import(
-          "@/agents/chatops/chatops-manager"
-        );
+        const { chatOpsManager } =
+          await import("@/agents/chatops/chatops-manager");
         const sent = await chatOpsManager.notifyBindingThread({
           taskId: task.row.id,
           bindingId: target.bindingId,
@@ -2493,9 +2529,8 @@ const registry = defineArchestraTools([
         if ("error" in file) return errorResult(file.error);
         const { filename, data } = file;
 
-        const { chatOpsManager } = await import(
-          "@/agents/chatops/chatops-manager"
-        );
+        const { chatOpsManager } =
+          await import("@/agents/chatops/chatops-manager");
         await chatOpsManager.uploadFileToBindingThread({
           bindingId: target.bindingId,
           threadId: target.threadId,
@@ -3003,6 +3038,88 @@ async function runtimeCrossingForStart(
 }
 
 /**
+ * An upload whose bytes come with the call, under the MCP File Uploads
+ * extension: inline, or uploaded to the gateway, which streams them into a
+ * ticket minted here. The ticket is the same authority a command would get,
+ * so the runtime checks, destination guard and crossing all apply.
+ */
+async function uploadFileArgument(params: {
+  context: ArchestraContext;
+  actor: A2AActor;
+  taskId: string;
+  path: string;
+  file: unknown;
+  crossing?: {
+    parent: import("@/openappa/service").OpenAppaSession;
+    childSessionId: string;
+    operationId: string;
+  };
+}): Promise<CallToolResult> {
+  const { context, actor, taskId, path, crossing } = params;
+  if (!context.files) {
+    return errorResult(
+      "This client cannot send files to this tool. Pass local_path, size and sha256 instead, then run the returned command.",
+    );
+  }
+  const taken = await context.files.take({
+    name: "file",
+    value: params.file,
+    descriptor: {},
+  });
+  switch (taken.kind) {
+    case "refused":
+      return errorResult(taken.message);
+    case "uploaded":
+      return structuredSuccessResult({
+        direction: "upload",
+        status: "stored",
+        ...taken.receipt,
+      });
+    case "inline": {
+      const minted = await workspaceTransferTickets.mintUpload({
+        actor,
+        taskId,
+        path,
+        size: taken.bytes.length,
+        sha256: createHash("sha256").update(taken.bytes).digest("hex"),
+        ...(crossing ? { crossing } : {}),
+      });
+      const receipt = await workspaceTransferTickets.receive({
+        ticket: await workspaceTransferTickets.resolve(
+          minted.ticket.id,
+          minted.token,
+        ),
+        body: Readable.from([taken.bytes]),
+      });
+      return structuredSuccessResult({
+        direction: "upload",
+        status: "stored",
+        ...receipt,
+      });
+    }
+    case "pending": {
+      const { input } = taken;
+      const relayed = await workspaceTransferTickets.mintRelayedUpload({
+        actor,
+        taskId,
+        path,
+        size: input.size,
+        ...(input.digest && {
+          sha256: Buffer.from(input.digest.value, "base64url").toString("hex"),
+        }),
+        ttlMs: RELAYED_UPLOAD_TICKET_TTL_MS,
+        ...(crossing ? { crossing } : {}),
+      });
+      return context.files.requireUpload({
+        input,
+        sink: { kind: "workspace-transfer", ticketId: relayed.ticketId },
+        expiresAt: relayed.expiresAt,
+      });
+    }
+  }
+}
+
+/**
  * Only metadata and a command cross this boundary. The file itself moves over
  * HTTP, so its bytes never reach a model context.
  */
@@ -3109,7 +3226,6 @@ async function protectedFileAccess(params: {
     return { kind: "error", result: errorResult(relation.reason) };
   }
   if (relation.kind === "producer") return { kind: "producer" };
-  if (relation.kind === "waived") return { kind: "open" };
   return {
     kind: "parent",
     child: relation.child,
@@ -3178,7 +3294,7 @@ async function governedRunOutput(params: {
     taskId: params.task.id,
   });
   if (crossed.kind === "producer") return withheld();
-  if (crossed.kind === "waived") return undefined;
+  if (crossed.kind === "ungoverned") return undefined;
   if (crossed.kind === "refused") {
     return crossed.cause === "unparented"
       ? withheld(crossed.reason)

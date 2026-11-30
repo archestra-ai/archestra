@@ -17,9 +17,9 @@ import {
   RotateCcw,
   Wrench,
 } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import Link from "@/components/link";
 import {
   OAuthConfirmationDialog,
   type OAuthInstallResult,
@@ -49,7 +49,6 @@ import { PermissionButton } from "@/components/ui/permission-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WizardStepper } from "@/components/wizard-stepper";
 import { useSession } from "@/lib/auth/auth.query";
-import { useInitiateOAuth } from "@/lib/auth/oauth.query";
 import {
   setOAuthCatalogId,
   setOAuthReturnUrl,
@@ -58,6 +57,7 @@ import {
   setOAuthState,
   setOAuthTeamId,
 } from "@/lib/auth/oauth-session";
+import { useInitiateOAuth } from "@/lib/auth/oauth.query";
 import { useDesktopDevices } from "@/lib/desktop-device.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { addDesktopMcpServer, DESKTOP_MCP_COPY } from "@/lib/mcp/desktop-mcp";

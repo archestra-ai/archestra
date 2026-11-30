@@ -1,12 +1,12 @@
 "use client";
 
 import { Route } from "lucide-react";
-import { useParams } from "next/navigation";
 import { EmptyState } from "@/components/empty-state";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { AutoRouterIdContext, useAutoRouter } from "@/lib/auto-routing.query";
+import { useParams } from "@/lib/navigation";
 import { ConfigureAutoRoutingButton } from "../_parts/configure-button";
 import { RouterStatus, routerStatus } from "../_parts/router-status";
 

@@ -10,77 +10,77 @@ describe("GeminiOpenaiResponseAdapter", () => {
     { indexed: true, firstCalls: false },
     { indexed: false, firstCalls: true },
     { indexed: false, firstCalls: false },
-  ])("uses the same candidate-zero view for policy, wire and audit ($indexed/$firstCalls)", ({
-    indexed,
-    firstCalls,
-  }) => {
-    const adapter = makeGeminiOpenaiAdapterFactory({
-      chatcmplId: "chatcmpl-test",
-      createdUnix: 123,
-      requestedModel: "pool",
-    }).createResponseAdapter({
-      candidates: [0, 1].map((index) => ({
-        ...(indexed ? { index } : {}),
-        content: {
-          role: "model",
-          parts:
-            index === 0 && !firstCalls
-              ? [{ text: "answer" }]
-              : [
-                  {
-                    functionCall: {
-                      id: `call-${index}`,
-                      name: `lookup_${index}`,
-                      args: {},
+  ])(
+    "uses the same candidate-zero view for policy, wire and audit ($indexed/$firstCalls)",
+    ({ indexed, firstCalls }) => {
+      const adapter = makeGeminiOpenaiAdapterFactory({
+        chatcmplId: "chatcmpl-test",
+        createdUnix: 123,
+        requestedModel: "pool",
+      }).createResponseAdapter({
+        candidates: [0, 1].map((index) => ({
+          ...(indexed ? { index } : {}),
+          content: {
+            role: "model",
+            parts:
+              index === 0 && !firstCalls
+                ? [{ text: "answer" }]
+                : [
+                    {
+                      functionCall: {
+                        id: `call-${index}`,
+                        name: `lookup_${index}`,
+                        args: {},
+                      },
+                      thoughtSignature: `signature-${index}`,
                     },
-                    thoughtSignature: `signature-${index}`,
-                  },
-                ],
-        },
-        finishReason: "STOP",
-      })),
-      usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 40 },
-    } as Gemini.Types.GenerateContentResponse);
-    expect(adapter.getToolCalls().map((call) => call.id)).toEqual(
-      firstCalls ? ["call-0"] : [],
-    );
-    expect(adapter.hasToolCalls()).toBe(firstCalls);
-    for (const response of [
-      adapter.getOriginalResponse(),
-      adapter.getLoggedResponse?.(),
-    ]) {
-      expect(JSON.stringify(response)).not.toContain("lookup_1");
-      if (firstCalls) expect(JSON.stringify(response)).toContain("lookup_0");
-    }
-    expect(adapter.getUsage()).toMatchObject({
-      inputTokens: 12,
-      outputTokens: 40,
-    });
-    const approved = adapter
-      .getToolCalls()
-      .map((call) => ({ ...call, name: "policy_notice", arguments: "{}" }));
-    const rewritten = adapter.withRewrittenToolCalls?.(approved);
-    expect(JSON.stringify(rewritten)).not.toContain("lookup_1");
-    expect(JSON.stringify(adapter.getLoggedResponse?.())).not.toContain(
-      "lookup_1",
-    );
-    if (firstCalls) {
-      expect(JSON.stringify(rewritten)).toContain("policy_notice");
-      expect(JSON.stringify(adapter.getLoggedResponse?.())).toContain(
-        "signature-0",
+                  ],
+          },
+          finishReason: "STOP",
+        })),
+        usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 40 },
+      } as Gemini.Types.GenerateContentResponse);
+      expect(adapter.getToolCalls().map((call) => call.id)).toEqual(
+        firstCalls ? ["call-0"] : [],
       );
-    }
-    // A plugin cannot introduce an alternative candidate that policy never saw.
-    expect(() =>
-      adapter.withRewrittenToolCalls?.([
-        { id: "call-1", name: "lookup_1", arguments: "{}" },
-      ]),
-    ).toThrow();
-    adapter.withRewrittenToolCalls?.([]);
-    expect(JSON.stringify(adapter.getLoggedResponse?.())).not.toContain(
-      "functionCall",
-    );
-  });
+      expect(adapter.hasToolCalls()).toBe(firstCalls);
+      for (const response of [
+        adapter.getOriginalResponse(),
+        adapter.getLoggedResponse?.(),
+      ]) {
+        expect(JSON.stringify(response)).not.toContain("lookup_1");
+        if (firstCalls) expect(JSON.stringify(response)).toContain("lookup_0");
+      }
+      expect(adapter.getUsage()).toMatchObject({
+        inputTokens: 12,
+        outputTokens: 40,
+      });
+      const approved = adapter
+        .getToolCalls()
+        .map((call) => ({ ...call, name: "policy_notice", arguments: "{}" }));
+      const rewritten = adapter.withRewrittenToolCalls?.(approved);
+      expect(JSON.stringify(rewritten)).not.toContain("lookup_1");
+      expect(JSON.stringify(adapter.getLoggedResponse?.())).not.toContain(
+        "lookup_1",
+      );
+      if (firstCalls) {
+        expect(JSON.stringify(rewritten)).toContain("policy_notice");
+        expect(JSON.stringify(adapter.getLoggedResponse?.())).toContain(
+          "signature-0",
+        );
+      }
+      // A plugin cannot introduce an alternative candidate that policy never saw.
+      expect(() =>
+        adapter.withRewrittenToolCalls?.([
+          { id: "call-1", name: "lookup_1", arguments: "{}" },
+        ]),
+      ).toThrow();
+      adapter.withRewrittenToolCalls?.([]);
+      expect(JSON.stringify(adapter.getLoggedResponse?.())).not.toContain(
+        "functionCall",
+      );
+    },
+  );
 
   test("names a call Gemini gave no id the same way for policy and on the wire, rewritten or not", () => {
     const call = { functionCall: { name: "read", args: {} } };
@@ -154,7 +154,7 @@ describe("GeminiOpenaiResponseAdapter", () => {
     const refusal = adapter.toRefusalResponse(
       "blocked by policy",
       "Sorry, that tool is disabled.",
-      // biome-ignore lint/suspicious/noExplicitAny: crossing typed boundary
+      // oxlint-disable-next-line typescript/no-explicit-any -- crossing typed boundary
     ) as any;
     expect(refusal.object).toBe("chat.completion");
     expect(refusal.choices[0].finish_reason).toBe("stop");
@@ -266,46 +266,46 @@ describe("GeminiOpenaiStreamAdapter", () => {
     );
   });
 
-  test.for([
-    true,
-    false,
-  ])("keeps its single-choice calls aligned when upstream includes alternatives (first calls=%s)", (firstCalls) => {
-    const adapter = makeGeminiOpenaiAdapterFactory({
-      chatcmplId: "chatcmpl-test",
-      createdUnix: 123,
-      requestedModel: "pool",
-    }).createStreamAdapter();
-    adapter.processChunk({
-      candidates: [0, 1].map((index) => ({
-        index,
-        content: {
-          role: "model",
-          parts:
-            index === 0 && !firstCalls
-              ? [{ text: "answer" }]
-              : [
-                  {
-                    functionCall: {
-                      id: `call-${index}`,
-                      name: `lookup_${index}`,
-                      args: {},
+  test.for([true, false])(
+    "keeps its single-choice calls aligned when upstream includes alternatives (first calls=%s)",
+    (firstCalls) => {
+      const adapter = makeGeminiOpenaiAdapterFactory({
+        chatcmplId: "chatcmpl-test",
+        createdUnix: 123,
+        requestedModel: "pool",
+      }).createStreamAdapter();
+      adapter.processChunk({
+        candidates: [0, 1].map((index) => ({
+          index,
+          content: {
+            role: "model",
+            parts:
+              index === 0 && !firstCalls
+                ? [{ text: "answer" }]
+                : [
+                    {
+                      functionCall: {
+                        id: `call-${index}`,
+                        name: `lookup_${index}`,
+                        args: {},
+                      },
                     },
-                  },
-                ],
-        },
-      })),
-    } as Parameters<typeof adapter.processChunk>[0]);
-    expect(adapter.state.toolCalls.map((call) => call.name)).toEqual(
-      firstCalls ? ["lookup_0"] : [],
-    );
-    const raw = adapter.getRawToolCallEvents().join("");
-    expect(raw).not.toContain("lookup_1");
-    if (firstCalls) expect(raw).toContain("lookup_0");
-    else expect(raw).toBe("");
-    expect(JSON.stringify(adapter.toProviderResponse())).not.toContain(
-      "lookup_1",
-    );
-  });
+                  ],
+          },
+        })),
+      } as Parameters<typeof adapter.processChunk>[0]);
+      expect(adapter.state.toolCalls.map((call) => call.name)).toEqual(
+        firstCalls ? ["lookup_0"] : [],
+      );
+      const raw = adapter.getRawToolCallEvents().join("");
+      expect(raw).not.toContain("lookup_1");
+      if (firstCalls) expect(raw).toContain("lookup_0");
+      else expect(raw).toBe("");
+      expect(JSON.stringify(adapter.toProviderResponse())).not.toContain(
+        "lookup_1",
+      );
+    },
+  );
 
   test("keeps every text and signed tool part while withholding thought text", () => {
     const adapter = makeGeminiOpenaiAdapterFactory({
@@ -419,43 +419,47 @@ describe("GeminiOpenaiStreamAdapter", () => {
     expect(adapter.getRawToolCallEvents()).toHaveLength(0);
   });
 
-  test.each([
-    false,
-    true,
-  ])("ends a function-calling turn with the client-visible finish reason (refused=%s)", (refused) => {
-    const adapter = makeGeminiOpenaiAdapterFactory({
-      chatcmplId: "chatcmpl-test",
-      createdUnix: 123,
-      requestedModel: "gemini:gemini-2.5-flash",
-    }).createStreamAdapter();
+  test.each([false, true])(
+    "ends a function-calling turn with the client-visible finish reason (refused=%s)",
+    (refused) => {
+      const adapter = makeGeminiOpenaiAdapterFactory({
+        chatcmplId: "chatcmpl-test",
+        createdUnix: 123,
+        requestedModel: "gemini:gemini-2.5-flash",
+      }).createStreamAdapter();
 
-    adapter.processChunk({
-      candidates: [
-        {
-          content: {
-            parts: [
-              {
-                functionCall: { id: "call-1", name: "read", args: { p: "a" } },
-              },
-            ],
-            role: "model",
+      adapter.processChunk({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  functionCall: {
+                    id: "call-1",
+                    name: "read",
+                    args: { p: "a" },
+                  },
+                },
+              ],
+              role: "model",
+            },
+            finishReason: "STOP",
+            index: 0,
           },
-          finishReason: "STOP",
-          index: 0,
-        },
-      ],
-      modelVersion: "gemini-2.5-flash",
-      responseId: "gemini-response",
-    } as unknown as Parameters<typeof adapter.processChunk>[0]);
-    if (refused) {
-      adapter.formatCompleteTextSSE("blocked by policy");
-    } else {
-      adapter.formatToolCallsSSE?.(adapter.state.toolCalls);
-    }
-    expect(adapter.formatEndSSE()).toContain(
-      `"finish_reason":"${refused ? "stop" : "tool_calls"}"`,
-    );
-  });
+        ],
+        modelVersion: "gemini-2.5-flash",
+        responseId: "gemini-response",
+      } as unknown as Parameters<typeof adapter.processChunk>[0]);
+      if (refused) {
+        adapter.formatCompleteTextSSE("blocked by policy");
+      } else {
+        adapter.formatToolCallsSSE?.(adapter.state.toolCalls);
+      }
+      expect(adapter.formatEndSSE()).toContain(
+        `"finish_reason":"${refused ? "stop" : "tool_calls"}"`,
+      );
+    },
+  );
 
   test("restores client tool names in OpenAI-shaped stream events", () => {
     const clientToolName = "1 report/tool";

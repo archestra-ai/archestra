@@ -12,12 +12,10 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { usePathname } from "next/navigation";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { agentCatalogToolsQueryKey } from "@/lib/agent-query-keys";
 import { appInteractive } from "@/lib/app-interactive";
-import { awaitBootstrapSeed } from "@/lib/auth/auth.query";
 import { callApi } from "@/lib/chat/api-call";
 import { chatMessageQueue } from "@/lib/chat/chat-message-queue";
 import { conversationStorageKeys } from "@/lib/chat/chat-utils";
@@ -34,6 +32,7 @@ import {
   encryptedChatRequestHeaders,
   storeEncryptedChatKey,
 } from "@/lib/chat/encrypted-chat";
+import { usePathname } from "@/lib/navigation";
 import { PERSISTED_QUERY_META } from "@/lib/query-persistence";
 import { invalidateToolAssignmentQueries } from "@/lib/use-invalidate-tool-assignment-queries";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
@@ -538,6 +537,17 @@ type WithThinkingEffortSetting<TBody> = Omit<TBody, "thinkingEffort"> & {
   thinkingEffort?: ThinkingEffortSetting;
 };
 
+function invalidateProjectRecents(
+  queryClient: QueryClient,
+  projectId: string | null,
+) {
+  if (projectId) {
+    void queryClient.invalidateQueries({
+      queryKey: ["projects", projectId, "conversations"],
+    });
+  }
+}
+
 export function useCreateConversation() {
   const queryClient = useQueryClient();
 
@@ -596,6 +606,7 @@ export function useCreateConversation() {
         storeEncryptedChatKey(newConversation.id, variables.encryptedChatKey);
       }
       queryClient.invalidateQueries({ queryKey: ["conversations"] });
+      invalidateProjectRecents(queryClient, newConversation.projectId);
       // Immediately populate the individual conversation cache to avoid loading state
       queryClient.setQueryData(
         ["conversation", newConversation.id],
@@ -1025,6 +1036,7 @@ export function useGenerateConversationTitle() {
             : c,
         ),
       );
+      invalidateProjectRecents(queryClient, data.projectId);
     },
   });
 }

@@ -231,11 +231,14 @@ describe("protected runtime protocol", () => {
           secret,
         }),
       ).toEqual({
-        session: (
-          context.resources.get(
-            APPA_PLUGIN_TRUSTED_CONTEXT,
-          ) as AppaTrustedContext
-        ).session,
+        session: {
+          ...(
+            context.resources.get(
+              APPA_PLUGIN_TRUSTED_CONTEXT,
+            ) as AppaTrustedContext
+          ).session,
+          presenter: "delegated",
+        },
         toolCallId: "spawn-one",
         spawn: true,
       });
@@ -685,8 +688,6 @@ describe("protected runtime protocol", () => {
       subagentLoadBalancing: {
         enabled: true,
         algorithm: "round_robin",
-        retries: 1,
-        fallbackEnabled: true,
       },
     });
     await makeAgentTool(lobsterEnv.id, workerDelegationTool.id);
@@ -702,8 +703,6 @@ describe("protected runtime protocol", () => {
       subagentLoadBalancing: {
         enabled: true,
         algorithm: "round_robin",
-        retries: 0,
-        fallbackEnabled: true,
       },
     });
     await makeAgentTool(lbGateway.id, workerDelegationTool.id);
@@ -806,8 +805,6 @@ describe("protected runtime protocol", () => {
       subagentLoadBalancing: {
         enabled: true,
         algorithm: "round_robin",
-        retries: 0,
-        fallbackEnabled: true,
       },
     });
     const autoCtx = request(org.id);

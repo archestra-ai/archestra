@@ -18,7 +18,6 @@ import {
   SlidersHorizontal,
   Wrench,
 } from "lucide-react";
-import Link from "next/link";
 import {
   memo,
   type ReactNode,
@@ -38,6 +37,7 @@ import {
 import { PromptInputButton } from "@/components/ai-elements/prompt-input";
 import { McpInstallDialogs } from "@/components/chat/mcp-install-dialogs";
 import { RuntimeCapableIndicator } from "@/components/chat/runtime-capable-indicator";
+import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { platformOwnedStyles } from "@/components/scope-vocabulary";
 import { Button } from "@/components/ui/button";
@@ -68,6 +68,10 @@ import {
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import {
+  useAgentDelegations,
+  useAllProfileTools,
+} from "@/lib/agent-tools.query";
+import {
   useAgentCredentialReadinessPages,
   useChatAgentPages,
   useChatAgentReferences,
@@ -77,10 +81,6 @@ import {
   useProfile,
   useUpdateProfile,
 } from "@/lib/agent.query";
-import {
-  useAgentDelegations,
-  useAllProfileTools,
-} from "@/lib/agent-tools.query";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -852,9 +852,9 @@ export const InitialAgentSelector = memo(function InitialAgentSelector({
                 </div>
               ) : (
                 agentGroups.map((group, groupIndex) => (
-                  // biome-ignore lint/a11y/useSemanticElements: a listbox groups its options with role="group"; a fieldset is for form controls
                   <div
                     key={group.label}
+                    // oxlint-disable-next-line archestra/use-semantic-elements -- a listbox groups its options with role="group"; a fieldset is for form controls
                     role="group"
                     aria-labelledby={`${groupIdPrefix}-${groupIndex}`}
                   >

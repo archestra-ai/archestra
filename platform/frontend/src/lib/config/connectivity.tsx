@@ -69,7 +69,6 @@ export function ConnectivityProvider({ children }: { children: ReactNode }) {
 
   // Count repeated results of the same failure mode. The timestamps re-run
   // this effect when a second poll settles with an unchanged status.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: timestamps re-trigger repeated settled polls
   useEffect(() => {
     const failureKind = isError
       ? "backend-unreachable"

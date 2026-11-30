@@ -20,7 +20,6 @@ import {
   Trash2,
   UsersRound,
 } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ChatListSkeleton } from "@/app/_parts/chat-list-skeleton";
 import { ConversationProjectActions } from "@/app/_parts/conversation-project-actions";
@@ -92,14 +91,14 @@ import {
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useIsAuthenticated } from "@/lib/auth/use-is-authenticated";
 import {
+  getConversationDisplayTitle,
+  getConversationShareTooltip,
+} from "@/lib/chat/chat-utils";
+import {
   useConversations,
   useGenerateConversationTitle,
   useUpdateConversation,
 } from "@/lib/chat/chat.query";
-import {
-  getConversationDisplayTitle,
-  getConversationShareTooltip,
-} from "@/lib/chat/chat-utils";
 import { conversationHref } from "@/lib/chat/conversation-href";
 import { isActionAvailableForConversation } from "@/lib/chat/encrypted-chat";
 import { useGlobalChat } from "@/lib/chat/global-chat.context";
@@ -107,6 +106,7 @@ import { groupConversationsByDay } from "@/lib/chat/group-conversations-by-date"
 import { buildPinnedSidebarItems } from "@/lib/chat/pinned-sidebar-items";
 import { useFeature } from "@/lib/config/config.query";
 import type { Once } from "@/lib/hooks/use-once";
+import { usePathname, useRouter } from "@/lib/navigation";
 import {
   SIDEBAR_PINNED_PROJECTS_QUERY,
   useCreateProject,
@@ -135,7 +135,8 @@ function ChatListFadeIn({
     fadeIn.pending() ? "animate-in fade-in-0 duration-300" : "",
   );
 
-  useEffect(() => fadeIn.done(), [fadeIn.done]);
+  const { done } = fadeIn;
+  useEffect(() => done(), [done]);
 
   return <div className={className}>{children}</div>;
 }

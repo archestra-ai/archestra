@@ -1453,7 +1453,7 @@ describe("ConnectorSyncService", () => {
       estimateTotalItems: vi.fn().mockResolvedValue(0),
       sync: vi.fn().mockImplementation(() =>
         (async function* () {
-          yield* []; // biome: generator must contain yield
+          yield* []; // require-yield: a generator must contain yield
           throw new Error("Connection failed");
         })(),
       ),

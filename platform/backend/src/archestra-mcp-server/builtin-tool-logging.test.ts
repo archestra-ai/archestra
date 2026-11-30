@@ -79,59 +79,59 @@ describe("built-in tool argument logging", () => {
     expectSafeLogs("todo_write", args, marker);
   });
 
-  test.for([
-    "agent",
-    "mcp_gateway",
-  ] as const)("create and edit %s keep arguments private without changing persistence", async (type) => {
-    const marker = `PRIVATE-${type}-CONTENT`;
-    const args = {
-      name: "Logging privacy regression",
-      labels: [{ key: "privacy", value: marker }],
-      ...(type === "agent"
-        ? {
-            description: `${marker} description`,
-            systemPrompt: `${marker} instructions`,
-            suggestedPrompts: [
-              { summaryTitle: `${marker} title`, prompt: `${marker} prompt` },
-            ],
-          }
-        : {}),
-    };
-    const result = await executeArchestraTool(
-      `archestra__create_${type}`,
-      args,
-      context,
-    );
-    expect(result.isError, JSON.stringify(result.content)).toBe(false);
-    const text = result.content
-      .map((part) => (part.type === "text" ? part.text : ""))
-      .join("\n");
-    const id = /ID: ([0-9a-f-]+)/.exec(text)?.[1];
-    expect(id).toBeDefined();
-    const created = await AgentModel.findById(
-      id as string,
-      context.userId,
-      true,
-    );
-    expect(created).toMatchObject(args);
-    expectSafeLogs(`create_${type}`, args, marker);
+  test.for(["agent", "mcp_gateway"] as const)(
+    "create and edit %s keep arguments private without changing persistence",
+    async (type) => {
+      const marker = `PRIVATE-${type}-CONTENT`;
+      const args = {
+        name: "Logging privacy regression",
+        labels: [{ key: "privacy", value: marker }],
+        ...(type === "agent"
+          ? {
+              description: `${marker} description`,
+              systemPrompt: `${marker} instructions`,
+              suggestedPrompts: [
+                { summaryTitle: `${marker} title`, prompt: `${marker} prompt` },
+              ],
+            }
+          : {}),
+      };
+      const result = await executeArchestraTool(
+        `archestra__create_${type}`,
+        args,
+        context,
+      );
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      const text = result.content
+        .map((part) => (part.type === "text" ? part.text : ""))
+        .join("\n");
+      const id = /ID: ([0-9a-f-]+)/.exec(text)?.[1];
+      expect(id).toBeDefined();
+      const created = await AgentModel.findById(
+        id as string,
+        context.userId,
+        true,
+      );
+      expect(created).toMatchObject(args);
+      expectSafeLogs(`create_${type}`, args, marker);
 
-    stdout.length = 0;
-    otel.length = 0;
-    const editArgs = {
-      ...args,
-      id,
-      labels: [{ key: "privacy", value: `${marker} edited` }],
-    };
-    const edited = await executeArchestraTool(
-      `archestra__edit_${type}`,
-      editArgs,
-      context,
-    );
-    expect(edited.isError, JSON.stringify(edited.content)).toBe(false);
-    expect(
-      await AgentModel.findById(id as string, context.userId, true),
-    ).toMatchObject(editArgs);
-    expectSafeLogs(`edit_${type}`, editArgs, marker);
-  });
+      stdout.length = 0;
+      otel.length = 0;
+      const editArgs = {
+        ...args,
+        id,
+        labels: [{ key: "privacy", value: `${marker} edited` }],
+      };
+      const edited = await executeArchestraTool(
+        `archestra__edit_${type}`,
+        editArgs,
+        context,
+      );
+      expect(edited.isError, JSON.stringify(edited.content)).toBe(false);
+      expect(
+        await AgentModel.findById(id as string, context.userId, true),
+      ).toMatchObject(editArgs);
+      expectSafeLogs(`edit_${type}`, editArgs, marker);
+    },
+  );
 });

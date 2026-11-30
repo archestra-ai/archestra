@@ -1,9 +1,8 @@
 "use client";
 
 import { Check, ChevronsUpDown, type LucideIcon } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
 import { Fragment, type ReactNode, useState } from "react";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -18,6 +17,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { usePathname, useRouter } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 
 export type SectionNavItem = {

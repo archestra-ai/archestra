@@ -1,7 +1,6 @@
 "use client";
 
 import { Circle, MessageSquarePlus, Settings, Square, X } from "lucide-react";
-import { useParams, usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
@@ -20,6 +19,7 @@ import {
   toRoutePattern,
 } from "@/lib/dev-feedback/element-anchor";
 import { screenRecorder } from "@/lib/dev-feedback/screen-recorder";
+import { useParams, usePathname } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import {
   CommentPopover,
@@ -88,7 +88,6 @@ export function DevFeedbackOverlay() {
   }, [recordingSince, stopClip]);
 
   // Navigating away drops whatever was being written for the old page.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on route change only
   useEffect(() => {
     setDraft(null);
     setOpenCommentId(null);

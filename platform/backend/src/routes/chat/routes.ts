@@ -164,10 +164,10 @@ import {
 import { projectService } from "@/services/project";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { generateConversationTitle } from "@/services/title-generation";
-import { isSkillSandboxAvailableForAgent } from "@/skills/skill-sandbox-availability";
 import { fileStore } from "@/skills-sandbox/file-store";
 import { resolveProjectFileScope } from "@/skills-sandbox/project-file-scope";
 import { skillSandboxRuntimeService } from "@/skills-sandbox/skill-sandbox-runtime-service";
+import { isSkillSandboxAvailableForAgent } from "@/skills/skill-sandbox-availability";
 import { renderSystemPrompt } from "@/templating";
 import type { ConversationContentKey } from "@/types";
 import {
@@ -657,9 +657,11 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
         ? await AgentModel.findLlmSelectionFieldsById(conversation.agentId)
         : null;
       const poolSelection = conversation.modelPoolId
-        ? await (conversation.modelPoolId === poolAgent?.modelPoolId
-            ? resolveAgentModelPool
-            : resolveChatModelPool)({
+        ? await (
+            conversation.modelPoolId === poolAgent?.modelPoolId
+              ? resolveAgentModelPool
+              : resolveChatModelPool
+          )({
             organizationId,
             userId: user.id,
             modelPoolId: conversation.modelPoolId,
@@ -2729,7 +2731,7 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(400, "No response body");
       }
 
-      // biome-ignore lint/suspicious/noExplicitAny: Fastify reply.send accepts ReadableStream but TypeScript requires explicit cast
+      // oxlint-disable-next-line typescript/no-explicit-any -- Fastify reply.send accepts ReadableStream but TypeScript requires explicit cast
       return reply.send(response.body as any);
     },
   );
@@ -2903,8 +2905,8 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
       );
       const deployment = await getGuardrailsDeployment();
       if (!deployment.active) return reply.send(null);
-      // A superyelled conversation is out of OpenAPPA: its label no longer
-      // applies.
+      // A conversation that started while enforcement was off is out of
+      // OpenAPPA: it has no label.
       if (
         await startedUnenforced(
           chatOpenAppaSession(organizationId, user.id, id),
@@ -2915,6 +2917,8 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
         await getOpenappaStatus({
           organizationId,
           sessionId: id,
+          // The owner of a chat conversation, read as its own session.
+          presenter: "attended",
         }),
       );
     },
@@ -3390,9 +3394,11 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // chosen key is honored instead of being re-derived.
       const llmSelection = effectiveModelPoolId
         ? {
-            ...(await (effectiveModelPoolId === agent.modelPoolId
-              ? resolveAgentModelPool
-              : resolveChatModelPool)({
+            ...(await (
+              effectiveModelPoolId === agent.modelPoolId
+                ? resolveAgentModelPool
+                : resolveChatModelPool
+            )({
               organizationId,
               userId: user.id,
               modelPoolId: effectiveModelPoolId,
@@ -3609,9 +3615,11 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                 )
               )?.modelPoolId
             : null;
-        const pooled = await (body.modelPoolId === agentModelPoolId
-          ? resolveAgentModelPool
-          : resolveChatModelPool)({
+        const pooled = await (
+          body.modelPoolId === agentModelPoolId
+            ? resolveAgentModelPool
+            : resolveChatModelPool
+        )({
           organizationId,
           userId: user.id,
           modelPoolId: body.modelPoolId,

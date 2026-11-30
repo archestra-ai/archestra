@@ -149,23 +149,23 @@ test("refuses an existing same-name gateway before writing credentials", () => {
   );
 });
 
-test.each([
-  "archestra",
-  "archestra-openai",
-])("refuses a configured %s provider that could impersonate an unloaded connection extension", (provider) => {
-  const f = fixture();
-  mkdirSync(path.join(f.home, ".pi/agent"), { recursive: true });
-  writeFileSync(
-    path.join(f.home, ".pi/agent/models.json"),
-    JSON.stringify({
-      providers: { [provider]: { baseUrl: "https://other.example" } },
-    }),
-  );
-  expect(f.run().status).not.toBe(0);
-  expect(existsSync(path.join(f.home, ".archestra/pi/connection.json"))).toBe(
-    false,
-  );
-});
+test.each(["archestra", "archestra-openai"])(
+  "refuses a configured %s provider that could impersonate an unloaded connection extension",
+  (provider) => {
+    const f = fixture();
+    mkdirSync(path.join(f.home, ".pi/agent"), { recursive: true });
+    writeFileSync(
+      path.join(f.home, ".pi/agent/models.json"),
+      JSON.stringify({
+        providers: { [provider]: { baseUrl: "https://other.example" } },
+      }),
+    );
+    expect(f.run().status).not.toBe(0);
+    expect(existsSync(path.join(f.home, ".archestra/pi/connection.json"))).toBe(
+      false,
+    );
+  },
+);
 
 test.each([
   {
@@ -182,30 +182,29 @@ test.each([
     expected: ["--provider", "archestra", "--model", "test-model"],
     tail: ["--", "space 日本語", "--provider", "literal"],
   },
-])("arcpi resolves an exact catalog model and preserves literal arguments: $args", ({
-  args,
-  expected,
-  tail,
-}) => {
-  const f = fixture();
-  expect(f.run().status).toBe(0);
-  writeFileSync(
-    path.join(f.home, "bin/pi"),
-    `#!/usr/bin/env node\nrequire("node:fs").writeFileSync(process.env.ARCPI_TEST_ARGS, JSON.stringify(process.argv.slice(2)));\n`,
-  );
-  const output = path.join(f.home, "arguments.json");
-  const result = spawnSync(path.join(f.home, ".local/bin/arcpi"), args, {
-    encoding: "utf8",
-    env: { ...process.env, HOME: f.home, ARCPI_TEST_ARGS: output },
-  });
-  expect(result.status, result.stderr).toBe(0);
-  expect(JSON.parse(readFileSync(output, "utf8"))).toEqual([
-    ...expected,
-    "--extension",
-    path.join(f.home, ".pi/agent/extensions/archestra-pi.js"),
-    ...(tail ?? []),
-  ]);
-});
+])(
+  "arcpi resolves an exact catalog model and preserves literal arguments: $args",
+  ({ args, expected, tail }) => {
+    const f = fixture();
+    expect(f.run().status).toBe(0);
+    writeFileSync(
+      path.join(f.home, "bin/pi"),
+      `#!/usr/bin/env node\nrequire("node:fs").writeFileSync(process.env.ARCPI_TEST_ARGS, JSON.stringify(process.argv.slice(2)));\n`,
+    );
+    const output = path.join(f.home, "arguments.json");
+    const result = spawnSync(path.join(f.home, ".local/bin/arcpi"), args, {
+      encoding: "utf8",
+      env: { ...process.env, HOME: f.home, ARCPI_TEST_ARGS: output },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(readFileSync(output, "utf8"))).toEqual([
+      ...expected,
+      "--extension",
+      path.join(f.home, ".pi/agent/extensions/archestra-pi.js"),
+      ...(tail ?? []),
+    ]);
+  },
+);
 
 test.each([
   ["--provider", "archestra", "--provider", "openai"],
@@ -216,21 +215,24 @@ test.each([
   ["--model"],
   ["--model", "--provider", "archestra"],
   ["--provider", "archestra", "--model", "archestra-openai/test-model"],
-])("arcpi refuses unsafe or ambiguous overrides before starting Pi: %j", (...args) => {
-  const f = fixture();
-  expect(f.run().status).toBe(0);
-  const marker = path.join(f.home, "started");
-  writeFileSync(
-    path.join(f.home, "bin/pi"),
-    `#!/usr/bin/env node\nrequire("node:fs").writeFileSync(process.env.ARCPI_TEST_MARKER, "started");\n`,
-  );
-  const result = spawnSync(path.join(f.home, ".local/bin/arcpi"), args, {
-    encoding: "utf8",
-    env: { ...process.env, HOME: f.home, ARCPI_TEST_MARKER: marker },
-  });
-  expect(result.status).toBe(1);
-  expect(existsSync(marker)).toBe(false);
-});
+])(
+  "arcpi refuses unsafe or ambiguous overrides before starting Pi: %j",
+  (...args) => {
+    const f = fixture();
+    expect(f.run().status).toBe(0);
+    const marker = path.join(f.home, "started");
+    writeFileSync(
+      path.join(f.home, "bin/pi"),
+      `#!/usr/bin/env node\nrequire("node:fs").writeFileSync(process.env.ARCPI_TEST_MARKER, "started");\n`,
+    );
+    const result = spawnSync(path.join(f.home, ".local/bin/arcpi"), args, {
+      encoding: "utf8",
+      env: { ...process.env, HOME: f.home, ARCPI_TEST_MARKER: marker },
+    });
+    expect(result.status).toBe(1);
+    expect(existsSync(marker)).toBe(false);
+  },
+);
 
 test("refuses a symlinked configuration ancestor before writes", () => {
   const f = fixture();
@@ -251,46 +253,47 @@ test("refuses an unsupported Pi version before writes", () => {
   );
 });
 
-test.each([
-  "18.20.8",
-  "20.19.0",
-  "22.18.0",
-])("refuses setup under Node %s before writing configuration", (version) => {
-  const f = fixture("1.4.0", version);
-  const result = f.run();
-  expect(result.status).not.toBe(0);
-  expect(result.stderr).toContain("Node.js 22.19.0 or later");
-  expect(
-    existsSync(path.join(f.home, ".archestra/pi/install-state.json")),
-  ).toBe(false);
-  expect(existsSync(path.join(f.home, ".local/bin/arcpi"))).toBe(false);
-});
+test.each(["18.20.8", "20.19.0", "22.18.0"])(
+  "refuses setup under Node %s before writing configuration",
+  (version) => {
+    const f = fixture("1.4.0", version);
+    const result = f.run();
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Node.js 22.19.0 or later");
+    expect(
+      existsSync(path.join(f.home, ".archestra/pi/install-state.json")),
+    ).toBe(false);
+    expect(existsSync(path.join(f.home, ".local/bin/arcpi"))).toBe(false);
+  },
+);
 
-test.each([
-  "22.19.0",
-  "24.22.0",
-])("accepts supported setup Node %s", (version) => {
-  const f = fixture("1.4.0", version);
-  const result = f.run();
-  expect(result.status, result.stderr).toBe(0);
-  expect(existsSync(path.join(f.home, ".archestra/pi/connection.json"))).toBe(
-    true,
-  );
-});
+test.each(["22.19.0", "24.22.0"])(
+  "accepts supported setup Node %s",
+  (version) => {
+    const f = fixture("1.4.0", version);
+    const result = f.run();
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(path.join(f.home, ".archestra/pi/connection.json"))).toBe(
+      true,
+    );
+  },
+);
 
 test.each([
   ".pi/agent/extensions/archestra-pi.js",
   ".archestra/pi/connection.json",
   ".archestra/pi/lifecycle.cjs",
-])("disconnect stays retryable through arcpi after a restoration error at %s", (target) => {
-  const f = fixture();
-  const installed = f.run();
-  expect(installed.status, installed.stderr).toBe(0);
-  const preload = path.join(f.home, "network.cjs");
-  writeFileSync(
-    preload,
-    readFileSync(preload, "utf8") +
-      `
+])(
+  "disconnect stays retryable through arcpi after a restoration error at %s",
+  (target) => {
+    const f = fixture();
+    const installed = f.run();
+    expect(installed.status, installed.stderr).toBe(0);
+    const preload = path.join(f.home, "network.cjs");
+    writeFileSync(
+      preload,
+      readFileSync(preload, "utf8") +
+        `
 if (process.env.PI_TEST_RESTORE_FAILURE) {
   const fs = require("node:fs"), path = require("node:path"), remove = fs.rmSync;
   fs.rmSync = (file, options) => {
@@ -299,34 +302,35 @@ if (process.env.PI_TEST_RESTORE_FAILURE) {
   };
 }
 `,
-  );
-  const disconnect = (fail: string) =>
-    spawnSync(path.join(f.home, ".local/bin/arcpi"), ["--disconnect"], {
-      encoding: "utf8",
-      env: { ...process.env, HOME: f.home, PI_TEST_RESTORE_FAILURE: fail },
-    });
-  const failed = disconnect(target);
-  expect(failed.status).not.toBe(0);
-  expect(failed.stderr).toContain("Test restoration error");
-  for (const file of [
-    ".local/bin/arcpi",
-    ".archestra/pi/launch.cjs",
-    ".archestra/pi/lifecycle.cjs",
-    ".archestra/pi/connection.json",
-    ".archestra/pi/install-state.json",
-  ])
-    expect(existsSync(path.join(f.home, file)), file).toBe(true);
-  const retry = disconnect("");
-  expect(retry.status, retry.stderr).toBe(0);
-  expect(retry.stdout).toContain("Disconnected Pi");
-  expect(
-    existsSync(path.join(f.home, ".archestra/pi/install-state.json")),
-  ).toBe(false);
-  expect(existsSync(path.join(f.home, ".local/bin/arcpi"))).toBe(false);
-  expect(
-    readFileSync(path.join(f.home, ".pi/agent/mcp-auth.json"), "utf8"),
-  ).toContain("test-oauth");
-});
+    );
+    const disconnect = (fail: string) =>
+      spawnSync(path.join(f.home, ".local/bin/arcpi"), ["--disconnect"], {
+        encoding: "utf8",
+        env: { ...process.env, HOME: f.home, PI_TEST_RESTORE_FAILURE: fail },
+      });
+    const failed = disconnect(target);
+    expect(failed.status).not.toBe(0);
+    expect(failed.stderr).toContain("Test restoration error");
+    for (const file of [
+      ".local/bin/arcpi",
+      ".archestra/pi/launch.cjs",
+      ".archestra/pi/lifecycle.cjs",
+      ".archestra/pi/connection.json",
+      ".archestra/pi/install-state.json",
+    ])
+      expect(existsSync(path.join(f.home, file)), file).toBe(true);
+    const retry = disconnect("");
+    expect(retry.status, retry.stderr).toBe(0);
+    expect(retry.stdout).toContain("Disconnected Pi");
+    expect(
+      existsSync(path.join(f.home, ".archestra/pi/install-state.json")),
+    ).toBe(false);
+    expect(existsSync(path.join(f.home, ".local/bin/arcpi"))).toBe(false);
+    expect(
+      readFileSync(path.join(f.home, ".pi/agent/mcp-auth.json"), "utf8"),
+    ).toContain("test-oauth");
+  },
+);
 
 test("requires both transport sections", () => {
   expect(() => piSetup.bash.sections({ ...context, proxy: null })).toThrow();
@@ -634,142 +638,148 @@ test("renders executable lifecycle files and existing shared startup menu for bo
   expect(ps).toContain("lifecycle.cjs");
 });
 
-test.each([
-  "",
-  "\uFEFF",
-])("Windows installer writes one BOM, hashes actual bytes, upgrades safely and restores original encoding %j", (originalBom) => {
-  const f = fixture();
-  const privateRoot = path.join(f.home, ".archestra/pi");
-  mkdirSync(privateRoot, { recursive: true });
-  const original = Buffer.from(
-    `${originalBom}# Managed Pi launcher\n# Original ✓ · ⠋\r\n`,
-  );
-  for (const name of ["startup.ps1", "path.ps1"])
-    writeFileSync(path.join(privateRoot, name), original);
-  const profile = Buffer.from("\uFEFF# User profile ✓\r\n");
-  writeFileSync(path.join(f.home, ".profile"), profile);
-  // Exercise the decoded Windows installer, with only native process/OS
-  // boundaries replaced. This is not execution of PowerShell on Windows.
-  const rendered = piSetup.powerShell
-    .sections({
-      ...context,
-      appName: "Archestra",
-      platform: "windows",
-    })
-    .join("\n");
-  const encoded = rendered.match(/\$archNodeScript = '([A-Za-z0-9+/=]+)'/);
-  if (!encoded) throw new Error("Missing Windows Node payload");
-  const payload = Buffer.from(encoded[1], "base64").toString("utf8");
-  const native = path.join(f.home, "bin/pi.exe");
-  writeFileSync(native, "Native process boundary fixture");
-  const run = () =>
-    new Function("require", "process", "console", payload)(
-      (id: string) => {
-        if (id === "node:os") return { homedir: () => f.home };
-        if (id === "node:child_process")
-          return {
-            execFileSync: (command: string, args: string[]) => {
-              if (command === native) {
-                expect(args).toEqual(["--version"]);
-                return "1.4.0";
-              }
-              expect(command).toBe("powershell.exe");
-              expect(args.slice(0, 3)).toEqual([
-                "-NoProfile",
-                "-File",
-                path.join(privateRoot, "path.ps1"),
-              ]);
-              return args[3] === "read" ? JSON.stringify("") : "";
-            },
-          };
-        return require(id);
-      },
-      {
-        ...process,
-        platform: "win32",
-        env: { PATH: path.dirname(native) },
-      },
-      { log: () => {} },
+test.each(["", "\uFEFF"])(
+  "Windows installer writes one BOM, hashes actual bytes, upgrades safely and restores original encoding %j",
+  (originalBom) => {
+    const f = fixture();
+    const privateRoot = path.join(f.home, ".archestra/pi");
+    mkdirSync(privateRoot, { recursive: true });
+    const original = Buffer.from(
+      `${originalBom}# Managed Pi launcher\n# Original ✓ · ⠋\r\n`,
     );
-  run();
-  const startupFile = path.join(privateRoot, "startup.ps1");
-  const first = readFileSync(startupFile);
-  for (const name of ["startup.ps1", "path.ps1"]) {
-    const bytes = readFileSync(path.join(privateRoot, name));
-    expect(bytes.subarray(0, 3)).toEqual(Buffer.from([0xef, 0xbb, 0xbf]));
-    expect(bytes.subarray(3, 6)).not.toEqual(Buffer.from([0xef, 0xbb, 0xbf]));
-  }
-  // Model PowerShell 5's BOM detection vs its legacy ANSI source decoder.
-  const decoded = new TextDecoder("utf-8").decode(first);
-  const legacy = new TextDecoder("windows-1252").decode(first.subarray(3));
-  const braille = decoded.match(/[\u2801-\u28FF]/)?.[0];
-  expect(braille).toBeDefined();
-  for (const glyph of ["✓", "·", braille as string]) {
-    expect(decoded).toContain(glyph);
-    expect(legacy).toContain(
-      new TextDecoder("windows-1252").decode(Buffer.from(glyph)),
+    for (const name of ["startup.ps1", "path.ps1"])
+      writeFileSync(path.join(privateRoot, name), original);
+    const profile = Buffer.from("\uFEFF# User profile ✓\r\n");
+    writeFileSync(path.join(f.home, ".profile"), profile);
+    // Exercise the decoded Windows installer, with only native process/OS
+    // boundaries replaced. This is not execution of PowerShell on Windows.
+    const rendered = piSetup.powerShell
+      .sections({
+        ...context,
+        appName: "Archestra",
+        platform: "windows",
+      })
+      .join("\n");
+    const encoded = rendered.match(/\$archNodeScript = '([A-Za-z0-9+/=]+)'/);
+    if (!encoded) throw new Error("Missing Windows Node payload");
+    const payload = Buffer.from(encoded[1], "base64").toString("utf8");
+    const native = path.join(f.home, "bin/pi.exe");
+    writeFileSync(native, "Native process boundary fixture");
+    const run = () =>
+      new Function("require", "process", "console", payload)(
+        (id: string) => {
+          if (id === "node:os") return { homedir: () => f.home };
+          if (id === "node:child_process")
+            return {
+              execFileSync: (command: string, args: string[]) => {
+                if (command === native) {
+                  expect(args).toEqual(["--version"]);
+                  return "1.4.0";
+                }
+                expect(command).toBe("powershell.exe");
+                expect(args.slice(0, 3)).toEqual([
+                  "-NoProfile",
+                  "-File",
+                  path.join(privateRoot, "path.ps1"),
+                ]);
+                return args[3] === "read" ? JSON.stringify("") : "";
+              },
+            };
+          return require(id);
+        },
+        {
+          ...process,
+          platform: "win32",
+          env: { PATH: path.dirname(native) },
+        },
+        { log: () => {} },
+      );
+    run();
+    const startupFile = path.join(privateRoot, "startup.ps1");
+    const first = readFileSync(startupFile);
+    for (const name of ["startup.ps1", "path.ps1"]) {
+      const bytes = readFileSync(path.join(privateRoot, name));
+      expect(bytes.subarray(0, 3)).toEqual(Buffer.from([0xef, 0xbb, 0xbf]));
+      expect(bytes.subarray(3, 6)).not.toEqual(Buffer.from([0xef, 0xbb, 0xbf]));
+    }
+    // Model PowerShell 5's BOM detection vs its legacy ANSI source decoder.
+    const decoded = new TextDecoder("utf-8").decode(first);
+    const legacy = new TextDecoder("windows-1252").decode(first.subarray(3));
+    const braille = decoded.match(/[\u2801-\u28FF]/)?.[0];
+    expect(braille).toBeDefined();
+    for (const glyph of ["✓", "·", braille as string]) {
+      expect(decoded).toContain(glyph);
+      expect(legacy).toContain(
+        new TextDecoder("windows-1252").decode(Buffer.from(glyph)),
+      );
+    }
+    expect(legacy).toContain("â");
+    const hash = (bytes: Buffer) =>
+      createHash("sha256").update(bytes).digest("hex");
+    expect(f.json(".archestra/pi/connection.json").guardSha256).toBe(
+      hash(first),
     );
-  }
-  expect(legacy).toContain("â");
-  const hash = (bytes: Buffer) =>
-    createHash("sha256").update(bytes).digest("hex");
-  expect(f.json(".archestra/pi/connection.json").guardSha256).toBe(hash(first));
-  // Simulate the previous BOM-less managed installation, preserving its
-  // original before-image and snapshot's exact last-written bytes.
-  writeFileSync(startupFile, first.subarray(3));
-  const state = f.json(".archestra/pi/install-state.json");
-  state.files[".archestra/pi/startup.ps1"].expected = first
-    .subarray(3)
-    .toString("base64");
-  writeFileSync(
-    path.join(privateRoot, "install-state.json"),
-    JSON.stringify(state),
-  );
-  run();
-  run();
-  expect(readFileSync(startupFile)).toEqual(first);
-  expect(f.json(".archestra/pi/connection.json").guardSha256).toBe(hash(first));
-  for (const name of [
-    "launch.cjs",
-    "lifecycle.cjs",
-    "connection.json",
-    "arcpi.cmd",
-  ]) {
-    const file =
-      name === "arcpi.cmd"
-        ? path.join(f.home, ".local/bin", name)
-        : path.join(privateRoot, name);
-    expect(readFileSync(file).subarray(0, 3)).not.toEqual(
-      Buffer.from([0xef, 0xbb, 0xbf]),
+    // Simulate the previous BOM-less managed installation, preserving its
+    // original before-image and snapshot's exact last-written bytes.
+    writeFileSync(startupFile, first.subarray(3));
+    const state = f.json(".archestra/pi/install-state.json");
+    state.files[".archestra/pi/startup.ps1"].expected = first
+      .subarray(3)
+      .toString("base64");
+    writeFileSync(
+      path.join(privateRoot, "install-state.json"),
+      JSON.stringify(state),
     );
-  }
-  expect(
-    [...readFileSync(path.join(f.home, ".local/bin/arcpi.cmd"))].every(
-      (byte) => byte < 128,
-    ),
-  ).toBe(true);
-  // Run the real restoration helper, replacing only the Windows PATH process.
-  const restoreFile = path.join(f.home, "restore.cjs");
-  writeFileSync(
-    restoreFile,
-    `require("node:child_process").execFileSync = () => "";
+    run();
+    run();
+    expect(readFileSync(startupFile)).toEqual(first);
+    expect(f.json(".archestra/pi/connection.json").guardSha256).toBe(
+      hash(first),
+    );
+    for (const name of [
+      "launch.cjs",
+      "lifecycle.cjs",
+      "connection.json",
+      "arcpi.cmd",
+    ]) {
+      const file =
+        name === "arcpi.cmd"
+          ? path.join(f.home, ".local/bin", name)
+          : path.join(privateRoot, name);
+      expect(readFileSync(file).subarray(0, 3)).not.toEqual(
+        Buffer.from([0xef, 0xbb, 0xbf]),
+      );
+    }
+    expect(
+      [...readFileSync(path.join(f.home, ".local/bin/arcpi.cmd"))].every(
+        (byte) => byte < 128,
+      ),
+    ).toBe(true);
+    // Run the real restoration helper, replacing only the Windows PATH process.
+    const restoreFile = path.join(f.home, "restore.cjs");
+    writeFileSync(
+      restoreFile,
+      `require("node:child_process").execFileSync = () => "";
 const { PiInstallation } = require(process.argv[2]);
 new PiInstallation().disconnect();`,
-  );
-  const restored = spawnSync(
-    process.execPath,
-    [restoreFile, path.join(privateRoot, "lifecycle.cjs")],
-    {
-      env: { ...process.env, HOME: f.home },
-      encoding: "utf8",
-    },
-  );
-  expect(restored.status, restored.stderr).toBe(0);
-  for (const name of ["startup.ps1", "path.ps1"])
-    expect(readFileSync(path.join(privateRoot, name))).toEqual(original);
-  expect(readFileSync(path.join(f.home, ".profile"))).toEqual(profile);
-  expect(existsSync(path.join(privateRoot, "install-state.json"))).toBe(false);
-});
+    );
+    const restored = spawnSync(
+      process.execPath,
+      [restoreFile, path.join(privateRoot, "lifecycle.cjs")],
+      {
+        env: { ...process.env, HOME: f.home },
+        encoding: "utf8",
+      },
+    );
+    expect(restored.status, restored.stderr).toBe(0);
+    for (const name of ["startup.ps1", "path.ps1"])
+      expect(readFileSync(path.join(privateRoot, name))).toEqual(original);
+    expect(readFileSync(path.join(f.home, ".profile"))).toEqual(profile);
+    expect(existsSync(path.join(privateRoot, "install-state.json"))).toBe(
+      false,
+    );
+  },
+);
 
 test("checks the router's actual qualified model identity and Pi's native OAuth namespace", () => {
   const f = fixture();
@@ -1005,90 +1015,89 @@ sys.stdout.buffer.write(out)
 sys.exit(os.waitstatus_to_exitcode(status))
 `;
 
-test.each([
-  "network",
-  "body",
-  "malformed",
-  "http",
-])("native Pi %s failure distinguishes transport from invalid credentials before Enter", (failure) => {
-  const f = fixture();
-  expect(f.run().status).toBe(0);
-  const root = path.join(f.home, ".archestra/pi");
-  const state = f.json(".archestra/pi/install-state.json");
-  const paths = [
-    ".archestra/pi/install-state.json",
-    ...Object.keys(state.files),
-    ...Object.keys(state.profiles),
-    ".pi/agent/mcp-auth.json",
-    ".pi/agent/mcp.json",
-  ];
-  const before = paths.map((file) =>
-    readFileSync(path.join(f.home, file), "utf8"),
-  );
-  const network = path.join(f.home, "network.cjs");
-  const healthy = readFileSync(network, "utf8");
-  writeFileSync(
-    network,
-    failure === "network"
-      ? 'global.fetch = async () => { throw new TypeError("synthetic transport failure"); };'
-      : failure === "body"
-        ? 'global.fetch = async () => new Response(new ReadableStream({ start(controller) { controller.error(new TypeError("synthetic body failure")); } }), { headers: { "content-type": "application/json" } });'
-        : failure === "malformed"
-          ? 'global.fetch = async () => new Response("invalid json", { headers: { "content-type": "application/json" } });'
-          : 'global.fetch = async () => new Response("unauthorized", { status: 401 });',
-  );
-  const env = { ...process.env, HOME: f.home, PI_CODING_AGENT_DIR: "" };
-  const check = () =>
-    spawnSync(process.execPath, [path.join(root, "lifecycle.cjs"), "check"], {
-      env,
-      encoding: "utf8",
-    });
-  const checked = check();
-  const runGuard = () =>
-    spawnSync("python3", ["-c", outagePty, path.join(root, "startup.sh")], {
-      env,
-      encoding: "utf8",
-      timeout: 30000,
-    });
-  const guard = runGuard();
-  expect(guard.status, guard.stderr).toBe(0);
-  if (failure === "network" || failure === "body") {
-    expect(existsSync(path.join(root, "connection.json")), guard.stdout).toBe(
-      true,
+test.each(["network", "body", "malformed", "http"])(
+  "native Pi %s failure distinguishes transport from invalid credentials before Enter",
+  (failure) => {
+    const f = fixture();
+    expect(f.run().status).toBe(0);
+    const root = path.join(f.home, ".archestra/pi");
+    const state = f.json(".archestra/pi/install-state.json");
+    const paths = [
+      ".archestra/pi/install-state.json",
+      ...Object.keys(state.files),
+      ...Object.keys(state.profiles),
+      ".pi/agent/mcp-auth.json",
+      ".pi/agent/mcp.json",
+    ];
+    const before = paths.map((file) =>
+      readFileSync(path.join(f.home, file), "utf8"),
     );
-    expect(guard.stdout).toContain("connections stay configured");
-    expect(checked.status, checked.stderr).toBe(1);
-    expect(JSON.parse(checked.stdout)).toMatchObject({
-      transport: "down",
-      llm: "down",
-      mcp: "down",
-    });
-    expect(
-      paths.map((file) => readFileSync(path.join(f.home, file), "utf8")),
-    ).toEqual(before);
-    writeFileSync(network, healthy);
-    const recovered = check();
-    expect(recovered.status, recovered.stderr).toBe(0);
-    expect(JSON.parse(recovered.stdout)).toMatchObject({
-      transport: "ok",
-      llm: "ok",
-      mcp: "ok",
-    });
-    const next = runGuard();
-    expect(next.status, next.stderr).toBe(0);
-    expect(next.stdout).not.toContain("Failed to connect");
-    expect(
-      paths.map((file) => readFileSync(path.join(f.home, file), "utf8")),
-    ).toEqual(before);
-  } else {
-    // Answered HTTP errors and malformed JSON remain explicit resource failures.
-    expect(checked.status, checked.stderr).toBe(0);
-    expect(JSON.parse(checked.stdout)).toMatchObject({
-      transport: "ok",
-      llm: "down",
-      mcp: "down",
-    });
-    expect(guard.stdout).toContain("Disconnect all");
-    expect(existsSync(path.join(root, "connection.json"))).toBe(false);
-  }
-}, 45000);
+    const network = path.join(f.home, "network.cjs");
+    const healthy = readFileSync(network, "utf8");
+    writeFileSync(
+      network,
+      failure === "network"
+        ? 'global.fetch = async () => { throw new TypeError("synthetic transport failure"); };'
+        : failure === "body"
+          ? 'global.fetch = async () => new Response(new ReadableStream({ start(controller) { controller.error(new TypeError("synthetic body failure")); } }), { headers: { "content-type": "application/json" } });'
+          : failure === "malformed"
+            ? 'global.fetch = async () => new Response("invalid json", { headers: { "content-type": "application/json" } });'
+            : 'global.fetch = async () => new Response("unauthorized", { status: 401 });',
+    );
+    const env = { ...process.env, HOME: f.home, PI_CODING_AGENT_DIR: "" };
+    const check = () =>
+      spawnSync(process.execPath, [path.join(root, "lifecycle.cjs"), "check"], {
+        env,
+        encoding: "utf8",
+      });
+    const checked = check();
+    const runGuard = () =>
+      spawnSync("python3", ["-c", outagePty, path.join(root, "startup.sh")], {
+        env,
+        encoding: "utf8",
+        timeout: 30000,
+      });
+    const guard = runGuard();
+    expect(guard.status, guard.stderr).toBe(0);
+    if (failure === "network" || failure === "body") {
+      expect(existsSync(path.join(root, "connection.json")), guard.stdout).toBe(
+        true,
+      );
+      expect(guard.stdout).toContain("connections stay configured");
+      expect(checked.status, checked.stderr).toBe(1);
+      expect(JSON.parse(checked.stdout)).toMatchObject({
+        transport: "down",
+        llm: "down",
+        mcp: "down",
+      });
+      expect(
+        paths.map((file) => readFileSync(path.join(f.home, file), "utf8")),
+      ).toEqual(before);
+      writeFileSync(network, healthy);
+      const recovered = check();
+      expect(recovered.status, recovered.stderr).toBe(0);
+      expect(JSON.parse(recovered.stdout)).toMatchObject({
+        transport: "ok",
+        llm: "ok",
+        mcp: "ok",
+      });
+      const next = runGuard();
+      expect(next.status, next.stderr).toBe(0);
+      expect(next.stdout).not.toContain("Failed to connect");
+      expect(
+        paths.map((file) => readFileSync(path.join(f.home, file), "utf8")),
+      ).toEqual(before);
+    } else {
+      // Answered HTTP errors and malformed JSON remain explicit resource failures.
+      expect(checked.status, checked.stderr).toBe(0);
+      expect(JSON.parse(checked.stdout)).toMatchObject({
+        transport: "ok",
+        llm: "down",
+        mcp: "down",
+      });
+      expect(guard.stdout).toContain("Disconnect all");
+      expect(existsSync(path.join(root, "connection.json"))).toBe(false);
+    }
+  },
+  45000,
+);

@@ -40,9 +40,8 @@ describe("sandbox metrics", () => {
   });
 
   test("records command metrics after initialization", async () => {
-    const { initializeSandboxMetrics, reportCommand } = await import(
-      "./sandbox"
-    );
+    const { initializeSandboxMetrics, reportCommand } =
+      await import("./sandbox");
 
     initializeSandboxMetrics();
     reportCommand({ status: "timeout", durationSeconds: 1.5 });
@@ -67,9 +66,8 @@ describe("sandbox metrics", () => {
   });
 
   test("does not report runtime error/status before initialization", async () => {
-    const { reportRuntimeError, reportRuntimeStatus } = await import(
-      "./sandbox"
-    );
+    const { reportRuntimeError, reportRuntimeStatus } =
+      await import("./sandbox");
 
     expect(() =>
       reportRuntimeError({ code: "engine_unreachable" }),
@@ -81,9 +79,8 @@ describe("sandbox metrics", () => {
   });
 
   test("reportRuntimeError increments the labeled counter", async () => {
-    const { initializeSandboxMetrics, reportRuntimeError } = await import(
-      "./sandbox"
-    );
+    const { initializeSandboxMetrics, reportRuntimeError } =
+      await import("./sandbox");
 
     initializeSandboxMetrics();
     reportRuntimeError({ code: "engine_unreachable" });
@@ -100,9 +97,8 @@ describe("sandbox metrics", () => {
   });
 
   test("reportRuntimeStatus sets current status to 1 and others to 0", async () => {
-    const { initializeSandboxMetrics, reportRuntimeStatus } = await import(
-      "./sandbox"
-    );
+    const { initializeSandboxMetrics, reportRuntimeStatus } =
+      await import("./sandbox");
 
     initializeSandboxMetrics();
     reportRuntimeStatus({ status: "error" });

@@ -1,5 +1,4 @@
 import logger from "@/logging";
-import generatedCatalog from "./skill-catalog.generated.json";
 import {
   buildSkillCatalogIndex,
   type CompactSkillCatalog,
@@ -8,6 +7,7 @@ import {
   type SkillCatalogSearchIndex,
   searchSkillCatalogIndex,
 } from "./skill-catalog-index";
+import generatedCatalog from "./skill-catalog.generated.json";
 
 /**
  * Process-wide search over the crawled public-GitHub skill catalog (the

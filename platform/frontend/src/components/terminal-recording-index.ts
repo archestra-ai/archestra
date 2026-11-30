@@ -5,7 +5,7 @@ export function indexTerminalRecording(content: string): number[] {
   let synchronized = false;
   let clearEnd = -1;
   const controls =
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal protocol bytes are intentional
+    // oxlint-disable-next-line no-control-regex -- terminal protocol bytes are intentional
     /\x1b\](?:[^\x07\x1b]|\x1b(?!\\))*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\r?\n/g;
   for (const match of content.matchAll(controls)) {
     const token = match[0];
@@ -23,7 +23,7 @@ export function indexTerminalRecording(content: string): number[] {
     }
     // A clear/home starts a new screen; retain the preceding one. Synchronized
     // output termination is a complete TUI frame. Newlines cover ordinary CLIs.
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: CSI screen controls delimit recorded frames
+    // oxlint-disable-next-line no-control-regex -- CSI screen controls delimit recorded frames
     const offset = /^\x1b\[(?:[23]J|(?:1;1)?H)$/.test(token)
       ? match.index
       : token === "\x1b[?2026l" || token.endsWith("\n")

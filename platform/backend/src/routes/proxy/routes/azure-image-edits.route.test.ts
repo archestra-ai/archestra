@@ -215,38 +215,36 @@ test("real SDK edits preserve multiple inputs and a mask with governed credentia
   );
 });
 
-test.for([
-  false,
-  true,
-])("multipart image[] with only a virtual-key bearer reaches Azure (agent path: %s)", async (withAgent, {
-  media,
-}) => {
-  const form = new FormData();
-  form.set("model", "gpt-image-1");
-  form.set("prompt", "Add a friendly robot behind the subject.");
-  form.append(
-    "image[]",
-    new Blob([new Uint8Array(media.image)], { type: "image/png" }),
-    "edit.png",
-  );
-  const response = await fetch(
-    `${media.baseUrl}${withAgent ? `/${media.agentId}` : ""}/images/edits`,
-    {
-      method: "POST",
-      headers: { Authorization: `Bearer ${media.key}` },
-      body: form,
-    },
-  );
-  expect(response.status, await response.clone().text()).toBe(200);
-  expect((await response.json()).data[0].b64_json).toBe(
-    media.image.toString("base64"),
-  );
-  expect(media.requests).toHaveLength(1);
-  expect(media.requests[0]).toMatchObject({
-    apiKey: "fixture-image-provider-key",
-    files: [{ hash: createHash("sha256").update(media.image).digest("hex") }],
-  });
-});
+test.for([false, true])(
+  "multipart image[] with only a virtual-key bearer reaches Azure (agent path: %s)",
+  async (withAgent, { media }) => {
+    const form = new FormData();
+    form.set("model", "gpt-image-1");
+    form.set("prompt", "Add a friendly robot behind the subject.");
+    form.append(
+      "image[]",
+      new Blob([new Uint8Array(media.image)], { type: "image/png" }),
+      "edit.png",
+    );
+    const response = await fetch(
+      `${media.baseUrl}${withAgent ? `/${media.agentId}` : ""}/images/edits`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${media.key}` },
+        body: form,
+      },
+    );
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect((await response.json()).data[0].b64_json).toBe(
+      media.image.toString("base64"),
+    );
+    expect(media.requests).toHaveLength(1);
+    expect(media.requests[0]).toMatchObject({
+      apiKey: "fixture-image-provider-key",
+      files: [{ hash: createHash("sha256").update(media.image).digest("hex") }],
+    });
+  },
+);
 
 test("current external JavaScript and Python SDKs work with only URL/key changes when installed for a smoke run", async ({
   media,
@@ -532,83 +530,83 @@ test("rejects unsupported stream/partial fields, duplicate masks, invalid MIME a
   expect(media.requests).toHaveLength(0);
 });
 
-test.for([
-  400, 401, 429, 500,
-])("relays upstream HTTP %i without retrying a paid edit", async (status, {
-  media,
-}) => {
-  media.respond((_request, response) => {
-    response.writeHead(status, {
-      "content-type": "application/json",
-      "retry-after": "3600",
+test.for([400, 401, 429, 500])(
+  "relays upstream HTTP %i without retrying a paid edit",
+  async (status, { media }) => {
+    media.respond((_request, response) => {
+      response.writeHead(status, {
+        "content-type": "application/json",
+        "retry-after": "3600",
+      });
+      response.end(
+        JSON.stringify({
+          error: {
+            message: `fixture-image-provider-key ${media.image.toString("base64")}`,
+            type: "invalid_request_error",
+          },
+        }),
+      );
     });
-    response.end(
-      JSON.stringify({
-        error: {
-          message: `fixture-image-provider-key ${media.image.toString("base64")}`,
-          type: "invalid_request_error",
+    {
+      const error = await media.client.images
+        .edit({
+          model: "gpt-image-1",
+          prompt: "A circle.",
+          image: await toFile(media.image, "one.png"),
+        })
+        .catch((error: unknown) => error);
+      expect(error).toMatchObject({
+        status,
+        headers: expect.objectContaining({}),
+      });
+      expect(
+        (error as InstanceType<typeof OpenAI.APIError>).headers?.get(
+          "retry-after",
+        ),
+      ).toBe("3600");
+      const rows = await InteractionModel.getAllInteractionsForProfile(
+        media.agentId,
+      );
+      const evidence = JSON.stringify([error, rows], (_key, value) =>
+        value instanceof Error ? { ...value, message: value.message } : value,
+      );
+      expect(evidence).not.toContain("fixture-image-provider-key");
+      expect(evidence).not.toContain(media.image.toString("base64"));
+      expect(rows.at(-1)).toMatchObject({
+        inputTokens: null,
+        outputTokens: null,
+        cost: null,
+        response: {
+          __mediaUsage: { tokensAvailable: false, costAvailable: false },
         },
-      }),
-    );
-  });
-  {
-    const error = await media.client.images
-      .edit({
-        model: "gpt-image-1",
-        prompt: "A circle.",
-        image: await toFile(media.image, "one.png"),
-      })
-      .catch((error: unknown) => error);
-    expect(error).toMatchObject({
-      status,
-      headers: expect.objectContaining({}),
-    });
-    expect(
-      (error as InstanceType<typeof OpenAI.APIError>).headers?.get(
-        "retry-after",
-      ),
-    ).toBe("3600");
-    const rows = await InteractionModel.getAllInteractionsForProfile(
-      media.agentId,
-    );
-    const evidence = JSON.stringify([error, rows], (_key, value) =>
-      value instanceof Error ? { ...value, message: value.message } : value,
-    );
-    expect(evidence).not.toContain("fixture-image-provider-key");
-    expect(evidence).not.toContain(media.image.toString("base64"));
-    expect(rows.at(-1)).toMatchObject({
-      inputTokens: null,
-      outputTokens: null,
-      cost: null,
-      response: {
-        __mediaUsage: { tokensAvailable: false, costAvailable: false },
-      },
-    });
-    expect(media.requests).toHaveLength(1);
-  }
-});
+      });
+      expect(media.requests).toHaveLength(1);
+    }
+  },
+);
 
-test.for([
-  0, 1, 2,
-])("returns a large base64 image with %i padding bytes without retrying", async (padding, {
-  media,
-}) => {
-  // Exercise all padding cases with an output large enough to overflow a
-  // repeated-group base64 regex, using only synthetic image bytes.
-  const bytes = 6_000_000 - padding;
-  const output = Buffer.alloc(bytes, 0xa5).toString("base64");
-  media.respond((_request, response) => {
-    response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify({ created: 1, data: [{ b64_json: output }] }));
-  });
-  const result = await media.client.images.edit({
-    model: "gpt-image-1",
-    prompt: "A circle.",
-    image: await toFile(media.image, "one.png"),
-  });
-  expect(result.data?.[0].b64_json).toBe(output);
-  expect(media.requests).toHaveLength(1);
-});
+test.for([0, 1, 2])(
+  "returns a large base64 image with %i padding bytes without retrying",
+  async (padding, { media }) => {
+    // Exercise all padding cases with an output large enough to overflow a
+    // repeated-group base64 regex, using only synthetic image bytes.
+    const bytes = 6_000_000 - padding;
+    const output = Buffer.alloc(bytes, 0xa5).toString("base64");
+    media.respond((_request, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({ created: 1, data: [{ b64_json: output }] }),
+      );
+    });
+    const result = await media.client.images.edit({
+      model: "gpt-image-1",
+      prompt: "A circle.",
+      image: await toFile(media.image, "one.png"),
+    });
+    expect(result.data?.[0].b64_json).toBe(output);
+    expect(media.requests).toHaveLength(1);
+  },
+);
 
 test.for([
   "",
@@ -622,49 +620,49 @@ test.for([
   "AAA ",
   "AAAé",
   `${"AAAA".repeat(2_000_000)}AA=A`,
-])("rejects malformed base64 provider output (case %#) without retrying", async (output, {
-  media,
-}) => {
-  media.respond((_request, response) => {
-    response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify({ created: 1, data: [{ b64_json: output }] }));
-  });
-  await expect(
-    media.client.images.edit({
-      model: "gpt-image-1",
-      prompt: "A circle.",
-      image: await toFile(media.image, "one.png"),
-    }),
-  ).rejects.toMatchObject({ status: 502 });
-  expect(media.requests).toHaveLength(1);
-});
-
-test.for([
-  "empty",
-  "malformed-json",
-  "oversized",
-])("rejects %s provider output without reporting success or retrying", async (kind, {
-  media,
-}) => {
-  media.respond((_request, response) => {
-    response.writeHead(200, {
-      "content-type": "application/json",
-      ...(kind === "oversized" && {
-        "content-length": String(config.api.bodyLimit + 1),
-      }),
+])(
+  "rejects malformed base64 provider output (case %#) without retrying",
+  async (output, { media }) => {
+    media.respond((_request, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({ created: 1, data: [{ b64_json: output }] }),
+      );
     });
-    response.end(
-      kind === "malformed-json"
-        ? "invalid-json"
-        : JSON.stringify({ created: 1, data: [] }),
-    );
-  });
-  await expect(
-    media.client.images.edit({
-      model: "gpt-image-1",
-      prompt: "A circle.",
-      image: await toFile(media.image, "one.png"),
-    }),
-  ).rejects.toMatchObject({ status: 502 });
-  expect(media.requests).toHaveLength(1);
-});
+    await expect(
+      media.client.images.edit({
+        model: "gpt-image-1",
+        prompt: "A circle.",
+        image: await toFile(media.image, "one.png"),
+      }),
+    ).rejects.toMatchObject({ status: 502 });
+    expect(media.requests).toHaveLength(1);
+  },
+);
+
+test.for(["empty", "malformed-json", "oversized"])(
+  "rejects %s provider output without reporting success or retrying",
+  async (kind, { media }) => {
+    media.respond((_request, response) => {
+      response.writeHead(200, {
+        "content-type": "application/json",
+        ...(kind === "oversized" && {
+          "content-length": String(config.api.bodyLimit + 1),
+        }),
+      });
+      response.end(
+        kind === "malformed-json"
+          ? "invalid-json"
+          : JSON.stringify({ created: 1, data: [] }),
+      );
+    });
+    await expect(
+      media.client.images.edit({
+        model: "gpt-image-1",
+        prompt: "A circle.",
+        image: await toFile(media.image, "one.png"),
+      }),
+    ).rejects.toMatchObject({ status: 502 });
+    expect(media.requests).toHaveLength(1);
+  },
+);

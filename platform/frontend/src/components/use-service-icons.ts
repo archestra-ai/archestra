@@ -1,5 +1,9 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import type { ServiceIcon } from "./service-logo-picker.utils";
+import {
+  buildIconList,
+  filterIcons,
+  type ServiceIcon,
+} from "./service-logo-picker.utils";
 
 const PAGE_SIZE = 120;
 
@@ -13,12 +17,8 @@ export function useServiceIcons(query: string) {
 
   return useInfiniteQuery({
     queryKey: ["service-icons", normalizedQuery],
-    queryFn: ({ pageParam, signal }) =>
-      fetchServiceIcons({
-        query: normalizedQuery,
-        offset: pageParam,
-        signal,
-      }),
+    queryFn: ({ pageParam }) =>
+      fetchServiceIcons({ query: normalizedQuery, offset: pageParam }),
     initialPageParam: 0,
     getNextPageParam: (lastPage, pages) => {
       const loadedCount = pages.reduce(
@@ -31,24 +31,30 @@ export function useServiceIcons(query: string) {
   });
 }
 
+/**
+ * One page of the icons matching `query`. The icon set (a few thousand
+ * brands) is a chunk of its own (see `service-icons-plugin.ts`), downloaded
+ * the first time a picker asks.
+ */
 async function fetchServiceIcons({
   query,
   offset,
-  signal,
 }: {
   query: string;
   offset: number;
-  signal: AbortSignal;
 }): Promise<ServiceIconsResponse> {
-  const searchParams = new URLSearchParams({ limit: String(PAGE_SIZE) });
-  if (query) searchParams.set("q", query);
-  if (offset > 0) searchParams.set("offset", String(offset));
-
-  const response = await fetch(`/api/service-icons?${searchParams}`, {
-    signal,
-  });
-  if (!response.ok) {
-    throw new Error("Failed to load service icons");
-  }
-  return response.json() as Promise<ServiceIconsResponse>;
+  allIcons ??= import("virtual:service-icons")
+    .then((icons) => buildIconList(icons.default))
+    .catch((error) => {
+      // Let the next call try the download again.
+      allIcons = undefined;
+      throw error;
+    });
+  const matching = filterIcons(await allIcons, query);
+  return {
+    data: matching.slice(offset, offset + PAGE_SIZE),
+    total: matching.length,
+  };
 }
+
+let allIcons: Promise<ServiceIcon[]> | undefined;

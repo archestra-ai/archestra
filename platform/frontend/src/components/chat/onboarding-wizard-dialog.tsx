@@ -334,7 +334,6 @@ function EditPageDialog({
               </div>
             </div>
             <div className="flex-1 min-h-0 flex items-center justify-center overflow-hidden">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={draft.image}
                 alt=""
@@ -381,7 +380,6 @@ function TwoColumnPage({ page }: { page: OnboardingWizardDialogPage }) {
       </div>
       {hasImage && (
         <div className="flex items-center justify-center min-h-0">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={page.image ?? undefined}
             alt=""

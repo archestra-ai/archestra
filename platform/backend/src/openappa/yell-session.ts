@@ -1,9 +1,5 @@
 import { createHash } from "node:crypto";
-import {
-  isYellToolShortName,
-  TimeInMs,
-  type YellToolShortName,
-} from "@archestra/shared";
+import { isYellToolShortName, TimeInMs } from "@archestra/shared";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";

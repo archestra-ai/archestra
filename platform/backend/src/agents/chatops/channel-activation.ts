@@ -149,9 +149,8 @@ export async function stopChannelThreadReply(params: {
     pinnedAgentId: params.scope?.slice("agent:".length),
   });
   if (runs.length === 0) return;
-  const { cancelDetachedAgentTask } = await import(
-    "@/services/agent-runtime/start-task"
-  );
+  const { cancelDetachedAgentTask } =
+    await import("@/services/agent-runtime/start-task");
   await Promise.all(
     runs.map(async (run) => {
       try {

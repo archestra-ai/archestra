@@ -99,6 +99,39 @@ def inspect_image(reference, image_id, arch):
         raise ValueError("Loaded bytes do not match the built image or architecture")
 
 
+def load_image(archive, reference, arch):
+    """Load an OCI archive into the Docker daemon and return the ID Docker
+    gives the image, with the archive's proof.
+
+    The containerd image store keeps the archive's own manifests, so the image
+    is the archive's root index. The classic store takes a docker-archive and
+    names the image by its config digest. Either ID is a digest of the
+    archive's content, so the image Docker scans is the image in the archive."""
+    proof = oci_module().inspect(archive, None, arch)
+    if "io.containerd.snapshotter" in command("docker", "info", "--format", "{{json .DriverStatus}}"):
+        subprocess.run(("docker", "load", "--input", str(archive)), check=True)
+        local_id = proof["root"]
+    else:
+        scan = archive.with_suffix("").with_suffix(".scan.tar")
+        try:
+            subprocess.run(("skopeo", "copy", "--override-os", "linux", "--override-arch", arch,
+                            f"oci-archive:{archive}", f"docker-archive:{scan}:{reference}"), check=True)
+            subprocess.run(("docker", "load", "--input", str(scan)), check=True)
+        finally:
+            scan.unlink(missing_ok=True)
+        local_id = proof["config"]
+    inspect_image(local_id, local_id, arch)
+    return local_id, proof
+
+
+def scanned_image(record):
+    """The ID Docker gave the sealed image: the archive's config or root index."""
+    local_id = record.get("local_id")
+    if local_id not in (record["image_id"], record["oci"]["root"]):
+        raise ValueError("The scanned image is not the candidate archive's image")
+    return local_id
+
+
 def verify_record(record, expected, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
     if record.get("schema") != 1 or any(record.get(key) != value for key, value in expected.items()):
@@ -152,20 +185,20 @@ def main():
             output.write(f"version={record['version']}\nprevious-image={record['previous_image']}\n")
     elif mode == "seal":
         record = json.loads((directory / "build.json").read_text())
-        image_id = command("docker", "image", "inspect", os.environ["IMAGE_REFERENCE"], "--format", "{{.Id}}")
-        inspect_image(os.environ["IMAGE_REFERENCE"], image_id, arch)
-        record.update(image_id=image_id, archive_digest=file_digest(directory / "image.oci.tar"),
-                      oci=oci_module().inspect(directory / "image.oci.tar", image_id, arch))
+        local_id, proof = load_image(directory / "image.oci.tar", os.environ["IMAGE_REFERENCE"], arch)
+        record.update(image_id=proof["config"], local_id=local_id,
+                      archive_digest=file_digest(directory / "image.oci.tar"), oci=proof)
         (directory / "build.json").write_text(json.dumps(record))
     elif mode in ("verify", "scanned"):
         record = json.loads((directory / "build.json").read_text())
         verify_record(record, {**identity(), "image": image, "arch": arch})
         if record["archive_digest"] != file_digest(directory / "image.oci.tar"):
             raise ValueError("Candidate archive changed in transit")
-        inspect_image(record["image_id"], record["image_id"], arch)
+        local_id = scanned_image(record)
+        inspect_image(local_id, local_id, arch)
         if mode == "verify":
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-                output.write(f"reference=local://{record['image_id']}\n")
+                output.write(f"reference=local://{local_id}\n")
         else:
             if os.environ["SCAN_OUTCOME"] != "success":
                 raise ValueError("Scan did not succeed")

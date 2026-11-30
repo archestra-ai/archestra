@@ -130,7 +130,7 @@ export class GitlabConnector extends BaseConnector {
             page: 1,
             showExpanded: true,
           });
-          // biome-ignore lint/suspicious/noExplicitAny: Gitbeaker expanded response includes paginationInfo
+          // oxlint-disable-next-line typescript/no-explicit-any -- Gitbeaker expanded response includes paginationInfo
           const expanded = result as any;
           total += expanded?.paginationInfo?.total ?? 0;
         }
@@ -142,7 +142,7 @@ export class GitlabConnector extends BaseConnector {
             page: 1,
             showExpanded: true,
           });
-          // biome-ignore lint/suspicious/noExplicitAny: Gitbeaker expanded response includes paginationInfo
+          // oxlint-disable-next-line typescript/no-explicit-any -- Gitbeaker expanded response includes paginationInfo
           const expanded = result as any;
           total += expanded?.paginationInfo?.total ?? 0;
         }
@@ -351,14 +351,14 @@ export class GitlabConnector extends BaseConnector {
       if (scope && !scope.has(groupId)) continue;
       const name = `${project.pathWithNamespace} members`;
 
-      // biome-ignore lint/suspicious/noExplicitAny: Gitbeaker Camelize types
+      // oxlint-disable-next-line typescript/no-explicit-any -- Gitbeaker Camelize types
       let rawMembers: any[];
       try {
         await this.rateLimit();
         rawMembers = (await client.ProjectMembers.all(project.id, {
           includeInherited: true,
           perPage: 100,
-          // biome-ignore lint/suspicious/noExplicitAny: Gitbeaker Camelize types
+          // oxlint-disable-next-line typescript/no-explicit-any -- Gitbeaker Camelize types
         })) as any[];
       } catch (error) {
         this.log.error(
@@ -456,7 +456,7 @@ export class GitlabConnector extends BaseConnector {
     };
     try {
       await this.rateLimit();
-      // biome-ignore lint/suspicious/noExplicitAny: Gitbeaker Camelize types
+      // oxlint-disable-next-line typescript/no-explicit-any -- Gitbeaker Camelize types
       const user: any = await client.Users.show(params.userId);
       profile = {
         email: user.email ? String(user.email) : userPublicEmail(user),
@@ -513,7 +513,7 @@ export class GitlabConnector extends BaseConnector {
           "Fetching issues batch",
         );
 
-        // biome-ignore lint/suspicious/noExplicitAny: Gitbeaker Camelize types
+        // oxlint-disable-next-line typescript/no-explicit-any -- Gitbeaker Camelize types
         const issues: any[] = await client.Issues.all({
           projectId: project.id,
           perPage: BATCH_SIZE,
@@ -606,7 +606,7 @@ export class GitlabConnector extends BaseConnector {
           "Fetching merge requests batch",
         );
 
-        // biome-ignore lint/suspicious/noExplicitAny: Gitbeaker Camelize types
+        // oxlint-disable-next-line typescript/no-explicit-any -- Gitbeaker Camelize types
         const mergeRequests: any[] = await client.MergeRequests.all({
           projectId: project.id,
           perPage: BATCH_SIZE,
@@ -691,12 +691,12 @@ export class GitlabConnector extends BaseConnector {
       "Fetching repository tree",
     );
 
-    // biome-ignore lint/suspicious/noExplicitAny: Gitbeaker Camelize types
+    // oxlint-disable-next-line typescript/no-explicit-any -- Gitbeaker Camelize types
     let treeItems: any[];
     try {
       treeItems = (await client.Repositories.allRepositoryTrees(project.id, {
         recursive: true,
-        // biome-ignore lint/suspicious/noExplicitAny: Gitbeaker Camelize types
+        // oxlint-disable-next-line typescript/no-explicit-any -- Gitbeaker Camelize types
       })) as any[];
     } catch (err) {
       this.log.error(
@@ -882,7 +882,7 @@ function isBotUsername(username: string): boolean {
   return username.startsWith("project_bot") || username.startsWith("group_bot");
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: GitLab API response types
+// oxlint-disable-next-line typescript/no-explicit-any -- GitLab API response types
 function userPublicEmail(user: any): string | null {
   return user.public_email ? String(user.public_email) : null;
 }
@@ -911,7 +911,7 @@ async function getProjects(
   if (config.projectIds && config.projectIds.length > 0) {
     const projects: GitlabProject[] = [];
     for (const projectId of config.projectIds) {
-      // biome-ignore lint/suspicious/noExplicitAny: Gitbeaker Camelize types
+      // oxlint-disable-next-line typescript/no-explicit-any -- Gitbeaker Camelize types
       const project: any = await client.Projects.show(projectId);
       projects.push({
         id: project.id,
@@ -927,7 +927,7 @@ async function getProjects(
   if (config.groupId) {
     const groupProjects = (await client.Groups.allProjects(config.groupId, {
       perPage: 100,
-      // biome-ignore lint/suspicious/noExplicitAny: Gitbeaker Camelize types
+      // oxlint-disable-next-line typescript/no-explicit-any -- Gitbeaker Camelize types
     })) as any[];
     return groupProjects.map((p) => ({
       id: p.id,
@@ -941,7 +941,7 @@ async function getProjects(
   const allProjects = (await client.Projects.all({
     membership: true,
     perPage: 100,
-    // biome-ignore lint/suspicious/noExplicitAny: Gitbeaker Camelize types
+    // oxlint-disable-next-line typescript/no-explicit-any -- Gitbeaker Camelize types
   })) as any[];
   return allProjects.map((p) => ({
     id: p.id,
@@ -959,7 +959,7 @@ async function getIssueNotes(
 ): Promise<Array<{ author: string; body: string; date: string }>> {
   const notes = (await client.IssueNotes.all(projectId, issueIid, {
     perPage: 100,
-    // biome-ignore lint/suspicious/noExplicitAny: Gitbeaker Camelize types
+    // oxlint-disable-next-line typescript/no-explicit-any -- Gitbeaker Camelize types
   })) as any[];
   return notes
     .filter((n) => !n.system)
@@ -979,7 +979,7 @@ async function getMergeRequestNotes(
 ): Promise<Array<{ author: string; body: string; date: string }>> {
   const notes = (await client.MergeRequestNotes.all(projectId, mrIid, {
     perPage: 100,
-    // biome-ignore lint/suspicious/noExplicitAny: Gitbeaker Camelize types
+    // oxlint-disable-next-line typescript/no-explicit-any -- Gitbeaker Camelize types
   })) as any[];
   return notes
     .filter((n) => !n.system)
@@ -1010,7 +1010,7 @@ async function getFileContent(
   projectId: number,
   filePath: string,
 ): Promise<string> {
-  // biome-ignore lint/suspicious/noExplicitAny: Gitbeaker Camelize types
+  // oxlint-disable-next-line typescript/no-explicit-any -- Gitbeaker Camelize types
   const file: any = await client.RepositoryFiles.show(
     projectId,
     filePath,
@@ -1042,7 +1042,7 @@ function markdownFileToDocument(
 }
 
 function issueToDocument(
-  // biome-ignore lint/suspicious/noExplicitAny: GitLab API response types
+  // oxlint-disable-next-line typescript/no-explicit-any -- GitLab API response types
   issue: any,
   notes: Array<{ author: string; body: string; date: string }>,
   project: GitlabProject,
@@ -1075,7 +1075,7 @@ function issueToDocument(
 }
 
 function mergeRequestToDocument(
-  // biome-ignore lint/suspicious/noExplicitAny: GitLab API response types
+  // oxlint-disable-next-line typescript/no-explicit-any -- GitLab API response types
   mr: any,
   notes: Array<{ author: string; body: string; date: string }>,
   project: GitlabProject,

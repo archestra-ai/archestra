@@ -387,7 +387,7 @@ function ArgvView({ argv }: { argv: string[] }) {
         const program = line.text.split(" ")[0];
         return (
           <div
-            // biome-ignore lint/suspicious/noArrayIndexKey: static, ordered argv
+            // oxlint-disable-next-line react/no-array-index-key -- static, ordered argv
             key={index}
             className={cn(
               "flex min-w-0 gap-2",
@@ -440,7 +440,7 @@ function ScriptBlock({ script }: { script: string }) {
         );
         if (!inline) {
           return (
-            // biome-ignore lint/suspicious/noArrayIndexKey: static, ordered steps
+            // oxlint-disable-next-line react/no-array-index-key -- static, ordered steps
             <div key={index} className="whitespace-pre-wrap break-words">
               <StepText text={step} />
             </div>
@@ -449,7 +449,7 @@ function ScriptBlock({ script }: { script: string }) {
         const [, joiner = "", program, body] = inline;
         const code = body.replaceAll(`'"'"'`, "'").replaceAll(`'\\''`, "'");
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: static, ordered steps
+          // oxlint-disable-next-line react/no-array-index-key -- static, ordered steps
           <div key={index} className="min-w-0">
             <StepText text={`${joiner}${program}`} />
             <pre className="mt-0.5 ml-1 whitespace-pre-wrap break-words rounded-sm bg-background/60 px-3 py-2 font-mono text-[12.5px] leading-[1.6] text-foreground/80 dark:bg-white/[0.03]">

@@ -58,23 +58,26 @@ test.each([
   ],
   ["agent-workspace:invalid|runtime", undefined, undefined],
   ["raw-client|root", undefined, undefined],
-] as const)("recovers only the established review caller for %s", (sessionId, parentId, callerId) => {
-  expect(
-    reviewSessionFromTrajectory({
-      organizationId: "organization",
-      trajectory: {
-        session_id: sessionId,
-        ...(parentId ? { parent_id: parentId } : {}),
-      },
-      context: { userId: "chat-user", conversationId: "chat-root" },
-    }),
-  ).toEqual({
-    organization_id: "organization",
-    session_id: sessionId,
-    ...(parentId ? { parent_id: parentId } : {}),
-    ...(callerId ? { caller_id: callerId } : {}),
-  });
-});
+] as const)(
+  "recovers only the established review caller for %s",
+  (sessionId, parentId, callerId) => {
+    expect(
+      reviewSessionFromTrajectory({
+        organizationId: "organization",
+        trajectory: {
+          session_id: sessionId,
+          ...(parentId ? { parent_id: parentId } : {}),
+        },
+        context: { userId: "chat-user", conversationId: "chat-root" },
+      }),
+    ).toEqual({
+      organization_id: "organization",
+      session_id: sessionId,
+      ...(parentId ? { parent_id: parentId } : {}),
+      ...(callerId ? { caller_id: callerId } : {}),
+    });
+  },
+);
 
 test("warns when no review caller can be recovered, and only then", () => {
   vi.mocked(logger.warn).mockClear();
@@ -183,41 +186,48 @@ test.each([
   "review_cancelled",
   "review_unavailable",
   "review_invalid",
-] as const)("%s history survives expiry without creating a live review or ruling", async (outcome) => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  try {
-    const active = session("failed-history");
-    const lookup = { session: active, callId: "control-1", offerId: "offer-1" };
-    await recordHitlReviewResult({ ...lookup, outcome });
-    vi.setSystemTime(Date.now() + 11 * 60 * 1000);
-    expect(await getHitlReviewResult(lookup)).toEqual({ outcome: outcome });
-    expect(await getHitlReviewResult(lookup)).not.toEqual({
-      outcome: "review_required",
-    });
-    expect(await getHitlReview(lookup)).toBeUndefined();
-    expect(await consumeHitlRuling(lookup)).toBeUndefined();
-    expect(
-      await getHitlAskUserArguments({
+] as const)(
+  "%s history survives expiry without creating a live review or ruling",
+  async (outcome) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const active = session("failed-history");
+      const lookup = {
         session: active,
-        offerIds: [lookup.offerId],
-      }),
-    ).toBeUndefined();
-    expect(await recordHitlRuling({ ...lookup, ruling: "approve" })).toBe(
-      false,
-    );
-    for (const other of [
-      { ...lookup, callId: "other-call" },
-      { ...lookup, offerId: "other-offer" },
-      { ...lookup, session: { ...active, organization_id: "other-org" } },
-      { ...lookup, session: { ...active, caller_id: "user:other" } },
-      { ...lookup, session: session("other-run") },
-      { ...lookup, session: { ...active, parent_id: "other-parent" } },
-    ])
-      expect(await getHitlReviewResult(other)).toBeUndefined();
-  } finally {
-    vi.useRealTimers();
-  }
-});
+        callId: "control-1",
+        offerId: "offer-1",
+      };
+      await recordHitlReviewResult({ ...lookup, outcome });
+      vi.setSystemTime(Date.now() + 11 * 60 * 1000);
+      expect(await getHitlReviewResult(lookup)).toEqual({ outcome: outcome });
+      expect(await getHitlReviewResult(lookup)).not.toEqual({
+        outcome: "review_required",
+      });
+      expect(await getHitlReview(lookup)).toBeUndefined();
+      expect(await consumeHitlRuling(lookup)).toBeUndefined();
+      expect(
+        await getHitlAskUserArguments({
+          session: active,
+          offerIds: [lookup.offerId],
+        }),
+      ).toBeUndefined();
+      expect(await recordHitlRuling({ ...lookup, ruling: "approve" })).toBe(
+        false,
+      );
+      for (const other of [
+        { ...lookup, callId: "other-call" },
+        { ...lookup, offerId: "other-offer" },
+        { ...lookup, session: { ...active, organization_id: "other-org" } },
+        { ...lookup, session: { ...active, caller_id: "user:other" } },
+        { ...lookup, session: session("other-run") },
+        { ...lookup, session: { ...active, parent_id: "other-parent" } },
+      ])
+        expect(await getHitlReviewResult(other)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("review history expires after thirty days without reviving an approval", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -463,63 +473,65 @@ test.each([
       new_string: "# Replacement\n" + "Exact **text**  ".repeat(200),
     },
   },
-])("Grok previews $tool without Markdown scaffolding or artificial wraps and binds its exact answer", async ({
-  tool,
-  args,
-}) => {
-  const active = session(`grok-plain-${tool}`);
-  await stageHitlReview({
-    session: active,
-    review: {
-      offerId: "offer-1",
-      text: runtimeReview("  - the readers must be the public audience"),
-      tool,
-      arguments: JSON.stringify(args),
-    },
-  });
-  const review = await getHitlAskUserArguments({
-    session: active,
-    offerIds: ["offer-1"],
-  });
-  if (!review) throw new Error("Missing review");
-  const native = new AppaGrokAdapter().nativeQuestion;
-  const card = native.fromAskUser(review).questions[0];
-  expect(card.question).toBe(review.shortQuestion);
-  expect(card.question).not.toContain("file_path");
-  const preview = card.options[0].preview;
-  if (!preview) throw new Error("Missing plain review preview");
-  expect(preview).toContain("the readers must be the public audience");
-  expect(preview).not.toContain(`**${tool}`);
-  expect(preview).not.toContain("```yaml");
-  expect(card.options[1].preview).toBe(preview);
-  const marker = "Full arguments (YAML, not summarized):\n";
-  const tail = "\n\nApprove lets this exact call run. Deny keeps it blocked.";
-  const yaml = preview.slice(
-    preview.indexOf(marker) + marker.length,
-    -tail.length,
-  );
-  expect(loadYaml(yaml)).toEqual(args);
-  if ("file_path" in args) expect(preview).toContain(args.file_path);
-  for (const label of ["Approve", "Deny"]) {
-    const opening = `User has answered your questions: "${card.question}"="${label}"`;
-    const ending = ". You can now continue with the user's answers in mind.";
-    for (const content of [
-      `${opening}${ending}`,
-      `${opening} selected preview:\n${preview}${ending}`,
-    ]) {
-      expect(native.rulingFromResult({ content }, review)).toBe(
-        label === "Approve" ? "approve" : "deny",
-      );
+])(
+  "Grok previews $tool without Markdown scaffolding or artificial wraps and binds its exact answer",
+  async ({ tool, args }) => {
+    const active = session(`grok-plain-${tool}`);
+    await stageHitlReview({
+      session: active,
+      review: {
+        offerId: "offer-1",
+        text: runtimeReview("  - the readers must be the public audience"),
+        tool,
+        arguments: JSON.stringify(args),
+      },
+    });
+    const review = await getHitlAskUserArguments({
+      session: active,
+      offerIds: ["offer-1"],
+    });
+    if (!review) throw new Error("Missing review");
+    const native = new AppaGrokAdapter().nativeQuestion;
+    const card = native.fromAskUser(review).questions[0];
+    expect(card.question).toBe(review.shortQuestion);
+    expect(card.question).not.toContain("file_path");
+    const preview = card.options[0].preview;
+    if (!preview) throw new Error("Missing plain review preview");
+    expect(preview).toContain("the readers must be the public audience");
+    expect(preview).not.toContain(`**${tool}`);
+    expect(preview).not.toContain("```yaml");
+    expect(card.options[1].preview).toBe(preview);
+    const marker = "Full arguments (YAML, not summarized):\n";
+    const tail = "\n\nApprove lets this exact call run. Deny keeps it blocked.";
+    const yaml = preview.slice(
+      preview.indexOf(marker) + marker.length,
+      -tail.length,
+    );
+    expect(loadYaml(yaml)).toEqual(args);
+    if ("file_path" in args) expect(preview).toContain(args.file_path);
+    for (const label of ["Approve", "Deny"]) {
+      const opening = `User has answered your questions: "${card.question}"="${label}"`;
+      const ending = ". You can now continue with the user's answers in mind.";
+      for (const content of [
+        `${opening}${ending}`,
+        `${opening} selected preview:\n${preview}${ending}`,
+      ]) {
+        expect(native.rulingFromResult({ content }, review)).toBe(
+          label === "Approve" ? "approve" : "deny",
+        );
+      }
+      for (const content of [
+        `${opening} selected preview:\n${review.callPreview}${ending}`,
+        `${opening} selected preview:\n${preview} altered${ending}`,
+        `User has answered your questions: "${review.question}"="${label}"${ending}`,
+      ]) {
+        expect(native.rulingFromResult({ content }, review)).toBe(
+          "unrecognized",
+        );
+      }
     }
-    for (const content of [
-      `${opening} selected preview:\n${review.callPreview}${ending}`,
-      `${opening} selected preview:\n${preview} altered${ending}`,
-      `User has answered your questions: "${review.question}"="${label}"${ending}`,
-    ]) {
-      expect(native.rulingFromResult({ content }, review)).toBe("unrecognized");
-    }
-  }
-});
+  },
+);
 
 test("shows a command in full under its description, wrapped to the pane", async () => {
   const command = "rm -rf __pycache__ && echo **done** `whoami`\n```\nEOF";
@@ -627,51 +639,54 @@ test("shows any other call's arguments in full as YAML", async () => {
 test.each([
   ["no arguments", undefined],
   ["empty arguments", "{}"],
-])("says the call has no arguments when the review has %s", async (_, reviewedArguments) => {
-  const active = session("bare-call");
-  await stageHitlReview({
-    session: active,
-    review: {
-      offerId: "offer-1",
-      text: "Full review text.",
-      tool: "local_tool",
-      ...(reviewedArguments ? { arguments: reviewedArguments } : {}),
-    },
-  });
+])(
+  "says the call has no arguments when the review has %s",
+  async (_, reviewedArguments) => {
+    const active = session("bare-call");
+    await stageHitlReview({
+      session: active,
+      review: {
+        offerId: "offer-1",
+        text: "Full review text.",
+        tool: "local_tool",
+        ...(reviewedArguments ? { arguments: reviewedArguments } : {}),
+      },
+    });
 
-  const question = await getHitlAskUserArguments({
-    session: active,
-    offerIds: ["offer-1"],
-  });
-  expect(question?.question).toBe("Full review text.");
-  expect(question?.shortQuestion).toBe("Approve the local_tool call?");
-  expect(question?.callPreview).toBe(
-    "**local\\_tool call**\n\nThis call has no arguments.",
-  );
-});
+    const question = await getHitlAskUserArguments({
+      session: active,
+      offerIds: ["offer-1"],
+    });
+    expect(question?.question).toBe("Full review text.");
+    expect(question?.shortQuestion).toBe("Approve the local_tool call?");
+    expect(question?.callPreview).toBe(
+      "**local\\_tool call**\n\nThis call has no arguments.",
+    );
+  },
+);
 
-test.each([
-  "[1,2]",
-  "{incomplete JSON",
-])("never treats unparsed arguments as an empty call: %s", async (raw) => {
-  const active = session("unparsed-review");
-  await stageHitlReview({
-    session: active,
-    review: {
-      offerId: "raw",
-      text: "Full policy review.",
-      tool: "example_tool",
-      arguments: raw,
-    },
-  });
-  const asked = await getHitlAskUserArguments({
-    session: active,
-    offerIds: ["raw"],
-  });
-  expect(asked?.question).toContain(raw);
-  expect(asked?.question).toContain("Full policy review.");
-  expect(asked?.callPreview).toBeUndefined();
-});
+test.each(["[1,2]", "{incomplete JSON"])(
+  "never treats unparsed arguments as an empty call: %s",
+  async (raw) => {
+    const active = session("unparsed-review");
+    await stageHitlReview({
+      session: active,
+      review: {
+        offerId: "raw",
+        text: "Full policy review.",
+        tool: "example_tool",
+        arguments: raw,
+      },
+    });
+    const asked = await getHitlAskUserArguments({
+      session: active,
+      offerIds: ["raw"],
+    });
+    expect(asked?.question).toContain(raw);
+    expect(asked?.question).toContain("Full policy review.");
+    expect(asked?.callPreview).toBeUndefined();
+  },
+);
 
 /** A review as the OpenAPPA runtime writes it, with the given coverage lines. */
 function runtimeReview(coverage: string): string {
@@ -708,32 +723,31 @@ test.each([
     expectedAccepted:
       "\n\nApproving also accepts:\n• the readers must be the public\n  audience",
   },
-])("asks about the call itself when the ruling covers $case", async ({
-  coverage,
-  expected,
-  expectedAccepted,
-}) => {
-  const active = session("form-question");
-  await stageHitlReview({
-    session: active,
-    review: {
-      offerId: "offer-1",
-      text: runtimeReview(coverage),
-      tool: "send_report",
-      arguments: '{"to":"finance@example.com"}',
-    },
-  });
+])(
+  "asks about the call itself when the ruling covers $case",
+  async ({ coverage, expected, expectedAccepted }) => {
+    const active = session("form-question");
+    await stageHitlReview({
+      session: active,
+      review: {
+        offerId: "offer-1",
+        text: runtimeReview(coverage),
+        tool: "send_report",
+        arguments: '{"to":"finance@example.com"}',
+      },
+    });
 
-  const question = await getHitlAskUserArguments({
-    session: active,
-    offerIds: ["offer-1"],
-  });
-  expect(question?.question).toBe(expected);
-  expect(question?.shortQuestion).toBe("Approve the send_report call?");
-  expect(question?.callPreview).toBe(
-    `**send\\_report call**\n\n\`\`\`yaml\nto: finance@example.com\n\`\`\`${expectedAccepted}`,
-  );
-});
+    const question = await getHitlAskUserArguments({
+      session: active,
+      offerIds: ["offer-1"],
+    });
+    expect(question?.question).toBe(expected);
+    expect(question?.shortQuestion).toBe("Approve the send_report call?");
+    expect(question?.callPreview).toBe(
+      `**send\\_report call**\n\n\`\`\`yaml\nto: finance@example.com\n\`\`\`${expectedAccepted}`,
+    );
+  },
+);
 
 describe.each([
   // `title` is the tool label as the preview's markdown writes it.
@@ -748,88 +762,93 @@ describe.each([
   test.each([
     { label: "Approve", ruling: "approve" },
     { label: "Deny", ruling: "deny" },
-  ] as const)("shows the command once and reads $label for that exact question", async ({
-    label,
-    ruling,
-  }) => {
-    const active = session("command-review");
-    await stageHitlReview({
-      session: active,
-      review: {
-        offerId: "offer-1",
-        text: runtimeReview("  - the readers must be the public audience"),
-        tool,
-        // The runtime returns the arguments as the proxy evaluated them.
-        arguments: JSON.stringify({
-          cmd: 'git push -u origin "feature"',
-          command: 'git push -u origin "feature"',
-          description: "Push the branch",
-        }),
-      },
-    });
+  ] as const)(
+    "shows the command once and reads $label for that exact question",
+    async ({ label, ruling }) => {
+      const active = session("command-review");
+      await stageHitlReview({
+        session: active,
+        review: {
+          offerId: "offer-1",
+          text: runtimeReview("  - the readers must be the public audience"),
+          tool,
+          // The runtime returns the arguments as the proxy evaluated them.
+          arguments: JSON.stringify({
+            cmd: 'git push -u origin "feature"',
+            command: 'git push -u origin "feature"',
+            description: "Push the branch",
+          }),
+        },
+      });
 
-    const question = await getHitlAskUserArguments({
-      session: active,
-      offerIds: ["offer-1"],
-    });
-    const argumentLines =
-      'command      git push -u origin "feature"\ndescription  Push the branch';
-    expect(question?.question).toBe(
-      `Approve ${tool}?\n\nApproving also accepts:\n  - the readers must be the public audience\n\n${argumentLines}\n\nApprove lets this exact call run. Deny keeps it blocked.`,
-    );
-    expect(question?.callPreview).toBe(
-      `**${title} command**\n*Push the branch*\n\n\`\`\`sh\ngit push -u origin "feature"\n\`\`\`\n\nApproving also accepts:\n• the readers must be the public\n  audience`,
-    );
-    if (!question) throw new Error("Missing review question");
-    const nativeQuestion = adapter.nativeQuestion;
-    const asked = nativeQuestion.fromAskUser(question).questions[0];
-    expect(asked.header).toBe("Approval");
-    const options = [
-      { label: "Approve", description: "Allow this exact tool call." },
-      { label: "Deny", description: "Keep this tool call blocked." },
-    ];
-    if (adapter.id === "claude-code") {
-      expect(asked.question).toBe(`Approve the ${tool} command?`);
-      expect(asked.options).toEqual(
-        options.map((option) => ({ ...option, preview: question.callPreview })),
+      const question = await getHitlAskUserArguments({
+        session: active,
+        offerIds: ["offer-1"],
+      });
+      const argumentLines =
+        'command      git push -u origin "feature"\ndescription  Push the branch';
+      expect(question?.question).toBe(
+        `Approve ${tool}?\n\nApproving also accepts:\n  - the readers must be the public audience\n\n${argumentLines}\n\nApprove lets this exact call run. Deny keeps it blocked.`,
       );
-    } else {
-      expect(asked.question).toBe(question.question);
-      expect(asked.options).toEqual(options);
-    }
-    if (adapter.id === "codex")
-      expect(asked).toHaveProperty("id", "archestra_question");
-    if (adapter.id === "opencode")
-      expect(asked).toHaveProperty("multiple", false);
-    const content =
-      adapter.id === "codex"
-        ? JSON.stringify({
-            answers: { archestra_question: { answers: [label] } },
-          })
-        : adapter.id === "opencode"
-          ? `User has answered your questions: "${asked.question}"="${label}". You can now continue with the user's answers in mind.`
-          : `Your questions have been answered: "${asked.question}"="${label}". You can now continue with these answers in mind.`;
-    expect(nativeQuestion.rulingFromResult({ content }, question)).toBe(ruling);
-    if (adapter.id === "opencode") {
+      expect(question?.callPreview).toBe(
+        `**${title} command**\n*Push the branch*\n\n\`\`\`sh\ngit push -u origin "feature"\n\`\`\`\n\nApproving also accepts:\n• the readers must be the public\n  audience`,
+      );
+      if (!question) throw new Error("Missing review question");
+      const nativeQuestion = adapter.nativeQuestion;
+      const asked = nativeQuestion.fromAskUser(question).questions[0];
+      expect(asked.header).toBe("Approval");
+      const options = [
+        { label: "Approve", description: "Allow this exact tool call." },
+        { label: "Deny", description: "Keep this tool call blocked." },
+      ];
+      if (adapter.id === "claude-code") {
+        expect(asked.question).toBe(`Approve the ${tool} command?`);
+        expect(asked.options).toEqual(
+          options.map((option) => ({
+            ...option,
+            preview: question.callPreview,
+          })),
+        );
+      } else {
+        expect(asked.question).toBe(question.question);
+        expect(asked.options).toEqual(options);
+      }
+      if (adapter.id === "codex")
+        expect(asked).toHaveProperty("id", "archestra_question");
+      if (adapter.id === "opencode")
+        expect(asked).toHaveProperty("multiple", false);
+      const content =
+        adapter.id === "codex"
+          ? JSON.stringify({
+              answers: { archestra_question: { answers: [label] } },
+            })
+          : adapter.id === "opencode"
+            ? `User has answered your questions: "${asked.question}"="${label}". You can now continue with the user's answers in mind.`
+            : `Your questions have been answered: "${asked.question}"="${label}". You can now continue with these answers in mind.`;
+      expect(nativeQuestion.rulingFromResult({ content }, question)).toBe(
+        ruling,
+      );
+      if (adapter.id === "opencode") {
+        expect(
+          nativeQuestion.rulingFromResult(
+            {
+              content: `User has answered your questions: "Approve ${tool}?"="${label}". You can now continue with the user's answers in mind.`,
+            },
+            question,
+          ),
+        ).toBe("unrecognized");
+      }
       expect(
-        nativeQuestion.rulingFromResult(
-          {
-            content: `User has answered your questions: "Approve ${tool}?"="${label}". You can now continue with the user's answers in mind.`,
-          },
-          question,
-        ),
-      ).toBe("unrecognized");
-    }
-    expect(
-      await recordHitlRuling({ session: active, offerId: "offer-1", ruling }),
-    ).toBe(true);
-    expect(
-      await consumeHitlRuling({ session: active, offerId: "offer-1" }),
-    ).toBe(ruling);
-    expect(
-      await consumeHitlRuling({ session: active, offerId: "offer-1" }),
-    ).toBeUndefined();
-  });
+        await recordHitlRuling({ session: active, offerId: "offer-1", ruling }),
+      ).toBe(true);
+      expect(
+        await consumeHitlRuling({ session: active, offerId: "offer-1" }),
+      ).toBe(ruling);
+      expect(
+        await consumeHitlRuling({ session: active, offerId: "offer-1" }),
+      ).toBeUndefined();
+    },
+  );
 });
 
 test("asks the full question when Claude Code would withhold the preview", async () => {

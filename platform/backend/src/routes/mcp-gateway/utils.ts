@@ -88,6 +88,13 @@ import mcpClient, {
   McpServerStoppedError,
   type TokenAuthContext,
 } from "@/clients/mcp-client";
+import { BuiltInFileAnswer } from "@/clients/mcp-files/built-in-files";
+import {
+  holdsFileShapedUpload,
+  redactFileShapedData,
+  schemaDeclaresFileInput,
+  withoutFileArguments,
+} from "@/clients/mcp-files/file-input";
 import { isToolRejectedForMcpHeaders } from "@/clients/mcp-param-headers";
 import config from "@/config";
 import logger from "@/logging";
@@ -164,7 +171,14 @@ import { ApiError } from "@/types/api";
 import { APP_LAUNCH_TOOL_NAME } from "@/types/app";
 import { deriveAuthMethod } from "@/utils/auth-method";
 import { estimateToolResultContentLength } from "@/utils/tool-result-preview";
+import {
+  answerBuiltInUploadRequest,
+  createBuiltInFiles,
+  inputResponsesBeforeUpload,
+  redactBuiltInFileArguments,
+} from "./built-in-files";
 import { cursorFormSchema } from "./cursor-forms";
+import { GatewayFileCall } from "./files";
 import { grokCanonicalToolName, grokToolName } from "./grok-tool-names";
 import {
   buildInputRequiredResult,
@@ -195,6 +209,7 @@ import {
   TASK_TTL_MS,
 } from "./tasks";
 import { refuseUndeclaredMcpToolCall } from "./undeclared-tool-call";
+import { FILE_UPLOAD_STATE_TTL_MS, readFilesDeclaration } from "./upload-store";
 
 export { deriveAuthMethod };
 
@@ -360,6 +375,13 @@ export async function buildAgentMcpToolList(params: {
       >
     >;
   lookups?: RequestLookups;
+  /**
+   * Whether tools that take files (`x-mcp-file`) are listed as they are.
+   * Only a client of the File Uploads extension can fill such an argument,
+   * so for any other, which is the default, another server's file tool is
+   * left out and a built-in tool is shown without its file argument.
+   */
+  includeFileTools?: boolean;
 }): Promise<{
   tools: McpListTool[];
   unattestedTools: McpListTool[];
@@ -420,7 +442,13 @@ export async function buildAgentMcpToolList(params: {
         !isToolRejectedForMcpHeaders({
           toolName: tool.name,
           inputSchema: tool.parameters,
-        }),
+        }) &&
+        // A built-in tool's file argument is optional: it is shown without
+        // it below. Another server's file tool is listed only to file
+        // clients, as that server itself lists it.
+        (params.includeFileTools ||
+          tool.catalogId === ARCHESTRA_MCP_CATALOG_ID ||
+          !schemaDeclaresFileInput(tool.parameters)),
     ),
     agentId,
     tokenAuth,
@@ -467,7 +495,7 @@ export async function buildAgentMcpToolList(params: {
   // most: the rest is found with search_tools, and is not read here at all.
   const disallowOAuthApp = Boolean(
     tokenAuth?.oauthExecution ||
-      (tokenAuth?.oauthClientId && !tokenAuth.isUserToken),
+    (tokenAuth?.oauthClientId && !tokenAuth.isUserToken),
   );
   // Compact external gateways expose skill delegation through search/run only.
   const resolveSkillDelegations =
@@ -739,7 +767,9 @@ export async function buildAgentMcpToolList(params: {
               : (appLaunchDescription(catalogId, name) ??
                 description ??
                 undefined),
-      inputSchema: parameters,
+      inputSchema: params.includeFileTools
+        ? parameters
+        : withoutFileArguments(parameters),
       ...advertisedOutputSchema(meta?.outputSchema),
       annotations: meta?.annotations || {},
       _meta: ALWAYS_LOADED_SHORT_NAMES.has(
@@ -817,6 +847,8 @@ export async function createAgentServer(params: {
     clientCapabilities?: unknown;
     /** Rounds already spent, read from a verified requestState. */
     round?: number;
+    /** Files extension: the upload session a verified requestState resumes. */
+    uploadSessionId?: string;
   };
 }): Promise<{ server: McpServer; agent: AgentInfo }> {
   const { agentId, tokenAuth, runId, mrtr } = params;
@@ -878,6 +910,9 @@ export async function createAgentServer(params: {
       agent,
       tokenAuth,
       lookups: params.lookups,
+      // The extension exists only in 2026-07-28, where each request declares it.
+      includeFileTools:
+        mrtrEnabled && readFilesDeclaration(mrtr?.clientCapabilities) !== null,
     });
     // Log tools/list request
     try {
@@ -887,7 +922,7 @@ export async function createAgentServer(params: {
         method: "tools/list",
         durationMs: Math.max(0, Date.now() - startedAt),
         toolCall: null,
-        // biome-ignore lint/suspicious/noExplicitAny: toolResult structure varies by method type
+        // oxlint-disable-next-line typescript/no-explicit-any -- toolResult structure varies by method type
         toolResult: { tools: unattestedTools } as any,
         userId: tokenAuth?.userId ?? null,
         runId: runId ?? null,
@@ -1041,9 +1076,13 @@ export async function createAgentServer(params: {
     // sync threshold and detaches into a durable background task when it
     // outlives it. Everything below (dispatch, policies, envelope, metrics,
     // persistence) runs identically either way; only who is waiting for the
-    // outcome changes.
+    // outcome changes. The first leg of a call that needs files uploaded
+    // stays synchronous: its upload request must reach a caller who is still
+    // waiting (File Uploads), and a detached task has none.
     const taskEligible =
-      mrtrEnabled && clientDeclaredTasks({ params: request.params });
+      mrtrEnabled &&
+      clientDeclaredTasks({ params: request.params }) &&
+      !(mrtr?.uploadSessionId === undefined && holdsFileShapedUpload(args));
 
     // A connection that needs signing in again is offered to the person as a
     // link their client opens, then the call re-runs (see reauth-elicitation).
@@ -1064,6 +1103,13 @@ export async function createAgentServer(params: {
         );
       },
     };
+
+    // Who this call's requestState is bound to.
+    const callPrincipal = deriveStatePrincipal({
+      userId: tokenAuth?.userId,
+      tokenId: tokenAuth?.tokenId,
+      organizationId: tokenAuth?.organizationId,
+    });
 
     const executeCallToolRequest = async (
       taskAbortSignal: AbortSignal,
@@ -1186,7 +1232,7 @@ export async function createAgentServer(params: {
               toolCall: {
                 id: `blocked-${Date.now()}`,
                 name,
-                arguments: args || {},
+                arguments: redactBuiltInFileArguments(name, args ?? {}),
               },
               toolResult: blockedResult,
               userId: tokenAuth?.userId ?? null,
@@ -1224,70 +1270,95 @@ export async function createAgentServer(params: {
               : "Archestra MCP tool call received",
           );
 
-          // Handle Archestra and agent delegation tools directly
-          const response = await startActiveMcpSpan({
-            toolName: name,
-            mcpServerName,
-            agent,
-            teams,
-            userTeams,
-            agentType: agent.agentType,
-            toolCallId: `archestra-${Date.now()}`,
-            toolArgs: args,
-            user: mcpUser,
-            callback: async (span) => {
-              const runArchestraTool = () =>
-                executeArchestraTool(name, args, {
-                  openappaSession: params.openappaSession,
-                  currentToolCallId: params.currentToolCallId,
-                  agent: { id: agent.id, name: agent.name },
-                  agentId: agent.id,
-                  userId: tokenAuth?.serviceAccountId
-                    ? serviceAccountUserId(tokenAuth.serviceAccountId)
-                    : tokenAuth?.userId,
-                  organizationId: tokenAuth?.organizationId,
-                  tokenAuth,
-                  ...(runId ? { runId } : {}),
-                  mrtr: {
-                    enabled: mrtrEnabled,
-                    inputResponses: mrtr?.inputResponses,
-                    clientCapabilities: mrtr?.clientCapabilities,
-                    round: mrtr?.round,
-                  },
-                  inspectableReviewForm: params.cursorForms === true,
-                  elicitation: {
-                    elicit: createGatewayUserElicit({
-                      extra,
-                      mrtr,
-                      mrtrEnabled,
-                      cursorForms: params.cursorForms === true,
-                      agentId,
-                      toolName: name,
-                      requestMeta: request.params._meta as
-                        | Record<string, unknown>
-                        | undefined,
-                    }),
-                  },
-                });
-              // run_tool reaches upstream servers, so its call can fail on an
-              // expired connection just like a direct one.
-              const result = await recoverExpiredAuthWithUrlElicitation({
-                result: await runArchestraTool(),
-                clientCapabilities: mrtr?.clientCapabilities,
-                mrtrEnabled,
-                inputResponses: mrtr?.inputResponses,
-                extra: reauthExtra,
-                rerun: runArchestraTool,
-                agentId,
-                toolName: name,
-              });
-              span.setAttribute(
-                ATTR_MCP_IS_ERROR_RESULT,
-                result.isError ?? false,
-              );
-              return result;
-            },
+          // File Uploads: input the caller gave before an upload request
+          // is kept with the upload, so the retry after it is not asked again.
+          const restoredInput = mrtr?.uploadSessionId
+            ? await inputResponsesBeforeUpload(mrtr.uploadSessionId)
+            : undefined;
+          const builtInMrtr = restoredInput
+            ? {
+                ...mrtr,
+                inputResponses: { ...restoredInput, ...mrtr?.inputResponses },
+              }
+            : mrtr;
+          const recordedArgs = redactBuiltInFileArguments(name, args ?? {});
+          const builtInFiles = createBuiltInFiles({
+            agentId,
+            wireName,
+            principal: callPrincipal,
+            declaration: mrtrEnabled
+              ? readFilesDeclaration(mrtr?.clientCapabilities)
+              : null,
+            uploadSessionId: mrtr?.uploadSessionId,
           });
+
+          // Handle Archestra and agent delegation tools directly
+          const response = await builtInFiles.run(() =>
+            startActiveMcpSpan({
+              toolName: name,
+              mcpServerName,
+              agent,
+              teams,
+              userTeams,
+              agentType: agent.agentType,
+              toolCallId: `archestra-${Date.now()}`,
+              toolArgs: recordedArgs,
+              user: mcpUser,
+              callback: async (span) => {
+                const runArchestraTool = () =>
+                  executeArchestraTool(name, args, {
+                    openappaSession: params.openappaSession,
+                    currentToolCallId: params.currentToolCallId,
+                    agent: { id: agent.id, name: agent.name },
+                    agentId: agent.id,
+                    userId: tokenAuth?.serviceAccountId
+                      ? serviceAccountUserId(tokenAuth.serviceAccountId)
+                      : tokenAuth?.userId,
+                    organizationId: tokenAuth?.organizationId,
+                    tokenAuth,
+                    ...(runId ? { runId } : {}),
+                    mrtr: {
+                      enabled: mrtrEnabled,
+                      inputResponses: builtInMrtr?.inputResponses,
+                      clientCapabilities: mrtr?.clientCapabilities,
+                      round: mrtr?.round,
+                    },
+                    files: builtInFiles,
+                    inspectableReviewForm: params.cursorForms === true,
+                    elicitation: {
+                      elicit: createGatewayUserElicit({
+                        extra,
+                        mrtr: builtInMrtr,
+                        mrtrEnabled,
+                        cursorForms: params.cursorForms === true,
+                        agentId,
+                        toolName: name,
+                        requestMeta: request.params._meta as
+                          | Record<string, unknown>
+                          | undefined,
+                      }),
+                    },
+                  });
+                // run_tool reaches upstream servers, so its call can fail on an
+                // expired connection just like a direct one.
+                const result = await recoverExpiredAuthWithUrlElicitation({
+                  result: await runArchestraTool(),
+                  clientCapabilities: mrtr?.clientCapabilities,
+                  mrtrEnabled,
+                  inputResponses: mrtr?.inputResponses,
+                  extra: reauthExtra,
+                  rerun: runArchestraTool,
+                  agentId,
+                  toolName: name,
+                });
+                span.setAttribute(
+                  ATTR_MCP_IS_ERROR_RESULT,
+                  result.isError ?? false,
+                );
+                return result;
+              },
+            }),
+          );
 
           const durationSeconds = (Date.now() - startTime) / 1000;
           metrics.mcp.reportMcpToolCall({
@@ -1339,7 +1410,7 @@ export async function createAgentServer(params: {
               toolCall: {
                 id: `archestra-${Date.now()}`,
                 name,
-                arguments: args || {},
+                arguments: recordedArgs,
               },
               toolResult: archestraResult,
               userId: tokenAuth?.userId ?? null,
@@ -1382,6 +1453,25 @@ export async function createAgentServer(params: {
           arguments: args || {},
         };
 
+        // Files extension: a call to a tool that takes files is made by the
+        // file call itself (see files.ts), which may answer with an upload
+        // request or a protocol error instead of a tool result.
+        const fileCall = new GatewayFileCall({
+          agentId,
+          toolName: name,
+          wireName,
+          principal: deriveStatePrincipal({
+            userId: tokenAuth?.userId,
+            tokenId: tokenAuth?.tokenId,
+            organizationId: tokenAuth?.organizationId,
+          }),
+          args: args ?? {},
+          declaration: mrtrEnabled
+            ? readFilesDeclaration(mrtr?.clientCapabilities)
+            : null,
+          uploadSessionId: mrtr?.uploadSessionId,
+        });
+
         // Execute the tool call via McpClient with tracing
         const result = await startActiveMcpSpan({
           toolName: name,
@@ -1391,7 +1481,7 @@ export async function createAgentServer(params: {
           userTeams,
           agentType: agent.agentType,
           toolCallId,
-          toolArgs: args,
+          toolArgs: args && redactFileShapedData(args),
           user: mcpUser,
           callback: async (span) => {
             const runUpstream = () =>
@@ -1401,6 +1491,7 @@ export async function createAgentServer(params: {
                 tokenAuth,
                 {
                   availableTool,
+                  upstreamHttpFor: fileCall.planFor,
                   // Tasks: tasks/cancel on this replica aborts the gateway-side
                   // await; whether the upstream stops working is up to the
                   // upstream (stateless HTTP servers run on — see tasks.ts).
@@ -1469,6 +1560,15 @@ export async function createAgentServer(params: {
           },
         });
 
+        // Not a tool result: the caller uploads and retries, or the call
+        // fails at the protocol level. Neither is a finished tool call.
+        if (fileCall.interim?.kind === "upload_required") {
+          return fileCall.interim.result;
+        }
+        if (fileCall.interim?.kind === "error") {
+          throw fileCall.interim.error;
+        }
+
         const durationSeconds = (Date.now() - startTime) / 1000;
         metrics.mcp.reportMcpToolCall({
           agentId: agent.id,
@@ -1511,6 +1611,20 @@ export async function createAgentServer(params: {
           structuredContent: result.structuredContent,
         });
       } catch (error) {
+        // File Uploads: a built-in tool asked for a file, or refused one in a
+        // way that is a protocol error. Neither is a failed tool call.
+        if (error instanceof BuiltInFileAnswer) {
+          if (error.answer.kind === "error") throw error.answer.error;
+          return answerBuiltInUploadRequest({
+            answer: error.answer,
+            agentId,
+            wireName,
+            args: args ?? {},
+            principal: callPrincipal,
+            uploadSessionId: mrtr?.uploadSessionId,
+            inputResponses: mrtr?.inputResponses,
+          });
+        }
         // MRTR: not a failure. The call needs input the gateway does not have,
         // so it answers with an InputRequiredResult and the client retries the
         // whole call with the answer attached. Handled before the metrics below
@@ -1565,6 +1679,11 @@ export async function createAgentServer(params: {
               // that canonical name would reject its unchanged retry.
               requestParams: { name: wireName, arguments: args ?? {} },
               keys: [error.key],
+              // An upload this call already made stays with it.
+              ...(mrtr?.uploadSessionId !== undefined && {
+                uploadSessionId: mrtr.uploadSessionId,
+                ttlMs: FILE_UPLOAD_STATE_TTL_MS,
+              }),
             }),
           });
         }

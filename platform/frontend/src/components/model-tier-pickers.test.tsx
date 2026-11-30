@@ -7,11 +7,11 @@ import {
   ModelTierPickers,
   type ModelTierSelection,
 } from "@/components/model-tier-pickers";
-import type { LlmModel } from "@/lib/llm-models.query";
 import { llmModelsQueryKey } from "@/lib/llm-models-query-keys";
+import type { LlmModel } from "@/lib/llm-models.query";
 import { useOrganization } from "@/lib/organization.query";
 
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({ alt, src }: { alt: string; src: string }) => (
     <img alt={alt} src={src} />
   ),

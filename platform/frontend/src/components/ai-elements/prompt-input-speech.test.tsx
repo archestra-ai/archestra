@@ -91,32 +91,34 @@ describe("voice composer workflow", () => {
     );
     expect(submitted).not.toHaveBeenCalled();
   });
-  it.each([
-    "button",
-    "Enter",
-  ])("finalizes %s submission before the normal form callback, exactly once", async (mode) => {
-    const { user, submitted } = setup();
-    await user.click(screen.getByRole("button", { name: "Start voice input" }));
-    act(() => Recognition.runs[0].result("interim"));
-    if (mode === "button")
+  it.each(["button", "Enter"])(
+    "finalizes %s submission before the normal form callback, exactly once",
+    async (mode) => {
+      const { user, submitted } = setup();
       await user.click(
-        screen.getByRole("button", { name: "Send voice input" }),
+        screen.getByRole("button", { name: "Start voice input" }),
       );
-    else {
-      await user.click(screen.getByPlaceholderText("Message"));
-      await user.keyboard("{Enter}{Enter}");
-    }
-    expect(submitted).not.toHaveBeenCalled();
-    act(() => {
-      Recognition.runs[0].result("Final transcript");
-      Recognition.runs[0].onend?.();
-    });
-    await waitFor(() => expect(submitted).toHaveBeenCalledOnce());
-    expect(submitted.mock.calls[0][0]).toMatchObject({
-      text: "Typed draft Final transcript",
-      files: [],
-    });
-  });
+      act(() => Recognition.runs[0].result("interim"));
+      if (mode === "button")
+        await user.click(
+          screen.getByRole("button", { name: "Send voice input" }),
+        );
+      else {
+        await user.click(screen.getByPlaceholderText("Message"));
+        await user.keyboard("{Enter}{Enter}");
+      }
+      expect(submitted).not.toHaveBeenCalled();
+      act(() => {
+        Recognition.runs[0].result("Final transcript");
+        Recognition.runs[0].onend?.();
+      });
+      await waitFor(() => expect(submitted).toHaveBeenCalledOnce());
+      expect(submitted.mock.calls[0][0]).toMatchObject({
+        text: "Typed draft Final transcript",
+        files: [],
+      });
+    },
+  );
   it("cancels with Escape and ignores late results, preserving the original draft", async () => {
     const { user, submitted } = setup();
     await user.click(screen.getByRole("button", { name: "Start voice input" }));

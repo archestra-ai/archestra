@@ -25,7 +25,7 @@ describe("HeadersReadOnlyTable", () => {
 
 function TestForm({ onSubmit }: { onSubmit: () => void }) {
   const form = useForm<McpCatalogFormValues>({
-    // biome-ignore lint/suspicious/noExplicitAny: Version mismatch between @hookform/resolvers and Zod
+    // oxlint-disable-next-line typescript/no-explicit-any -- Version mismatch between @hookform/resolvers and Zod
     resolver: zodResolver(formSchema as any),
     defaultValues: {
       name: "Remote MCP",

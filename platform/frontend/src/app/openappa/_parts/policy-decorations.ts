@@ -38,14 +38,12 @@ export type PolicyAnnotation =
 export function policyAnnotations(
   declarations: PolicyDeclarations,
 ): PolicyAnnotation[] {
-  const batteries = declarations.batteries.map(
-    (battery): PolicyAnnotation => ({
-      kind: "battery",
-      line: battery.line,
-      name: battery.name,
-      status: enforcedStatus(declarations, battery),
-    }),
-  );
+  const batteries = declarations.batteries.map((battery): PolicyAnnotation => ({
+    kind: "battery",
+    line: battery.line,
+    name: battery.name,
+    status: enforcedStatus(declarations, battery),
+  }));
   const aliases = declarations.unusedAliases.map(
     ({ line, namespace }): PolicyAnnotation => ({
       kind: "unusedAlias",

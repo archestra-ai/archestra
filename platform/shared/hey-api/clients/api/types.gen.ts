@@ -17269,8 +17269,6 @@ export type GetAgentCatalogResponses = {
                     weights?: {
                         [key: string]: number;
                     };
-                    retries: number;
-                    fallbackEnabled: boolean;
                 } | null;
                 builtInAgentConfig: {
                     name: 'openappa-configuration-agent';
@@ -17676,8 +17674,6 @@ export type GetAgentsResponses = {
                 weights?: {
                     [key: string]: number;
                 };
-                retries: number;
-                fallbackEnabled: boolean;
             } | null;
             builtInAgentConfig: {
                 name: 'openappa-configuration-agent';
@@ -17839,8 +17835,6 @@ export type CreateAgentData = {
             weights?: {
                 [key: string]: number;
             };
-            retries?: number;
-            fallbackEnabled?: boolean;
         } | null;
         builtInAgentConfig?: {
             name: 'openappa-configuration-agent';
@@ -18138,8 +18132,6 @@ export type CreateAgentResponses = {
             weights?: {
                 [key: string]: number;
             };
-            retries: number;
-            fallbackEnabled: boolean;
         } | null;
         builtInAgentConfig: {
             name: 'openappa-configuration-agent';
@@ -19438,8 +19430,6 @@ export type GetDefaultMcpGatewayResponses = {
             weights?: {
                 [key: string]: number;
             };
-            retries: number;
-            fallbackEnabled: boolean;
         } | null;
         builtInAgentConfig: {
             name: 'openappa-configuration-agent';
@@ -19764,8 +19754,6 @@ export type ImportAgentResponses = {
                 weights?: {
                     [key: string]: number;
                 };
-                retries: number;
-                fallbackEnabled: boolean;
             } | null;
             builtInAgentConfig: {
                 name: 'openappa-configuration-agent';
@@ -20099,8 +20087,6 @@ export type GetAgentResponses = {
             weights?: {
                 [key: string]: number;
             };
-            retries: number;
-            fallbackEnabled: boolean;
         } | null;
         builtInAgentConfig: {
             name: 'openappa-configuration-agent';
@@ -20251,8 +20237,6 @@ export type UpdateAgentData = {
             weights?: {
                 [key: string]: number;
             };
-            retries?: number;
-            fallbackEnabled?: boolean;
         } | null;
         builtInAgentConfig?: {
             name: 'openappa-configuration-agent';
@@ -20449,8 +20433,6 @@ export type UpdateAgentResponses = {
             weights?: {
                 [key: string]: number;
             };
-            retries: number;
-            fallbackEnabled: boolean;
         } | null;
         builtInAgentConfig: {
             name: 'openappa-configuration-agent';
@@ -21028,8 +21010,6 @@ export type GetAgentVersionResponses = {
                 weights?: {
                     [key: string]: number;
                 };
-                retries: number;
-                fallbackEnabled: boolean;
             } | null;
             tools: Array<{
                 toolId: string;
@@ -21253,8 +21233,6 @@ export type RestoreAgentVersionResponses = {
             weights?: {
                 [key: string]: number;
             };
-            retries: number;
-            fallbackEnabled: boolean;
         } | null;
         builtInAgentConfig: {
             name: 'openappa-configuration-agent';
@@ -21520,8 +21498,6 @@ export type CloneAgentResponses = {
             weights?: {
                 [key: string]: number;
             };
-            retries: number;
-            fallbackEnabled: boolean;
         } | null;
         builtInAgentConfig: {
             name: 'openappa-configuration-agent';
@@ -24023,8 +23999,6 @@ export type RestoreAgentResponses = {
             weights?: {
                 [key: string]: number;
             };
-            retries: number;
-            fallbackEnabled: boolean;
         } | null;
         builtInAgentConfig: {
             name: 'openappa-configuration-agent';
@@ -34914,7 +34888,7 @@ export type GetAuditLogsData = {
         /**
          * Filter by action type (dotted name, e.g. agent.created)
          */
-        action?: 'resourcePermissions.updated' | 'hook.created' | 'hook.updated' | 'hook.deleted' | 'agent.created' | 'agent.updated' | 'agent.deleted' | 'agent.restored' | 'agent.imported' | 'agent.purged' | 'agent.bulk_deleted' | 'agentRun.created' | 'agentRun.canceled' | 'agentRun.updated' | 'agentRun.deleted' | 'agentRun.bulk_canceled' | 'agentRun.bulk_deleted' | 'agentRun.bulk_files_deleted' | 'agentRun.reviewDecided' | 'agentRun.terminal_attached' | 'agentRun.terminal_detached' | 'agentRun.terminal_interrupted' | 'blobProvider.created' | 'blobProvider.updated' | 'blobProvider.deleted' | 'blobProvider.tested' | 'browserStorageState.deleted' | 'costExport.created' | 'costExport.updated' | 'costExport.deleted' | 'costExport.run' | 'credential.created' | 'credential.updated' | 'credential.deleted' | 'agentTool.created' | 'agentTool.updated' | 'agentTool.deleted' | 'agentTool.bulk_assigned' | 'agentTool.bulk_removed' | 'agentTool.bulk_updated' | 'apiKey.created' | 'apiKey.deleted' | 'apiKey.bulk_deleted' | 'app.created' | 'app.updated' | 'app.deleted' | 'app.bulk_deleted' | 'chatOpsBinding.created' | 'chatOpsBinding.updated' | 'chatOpsBinding.deleted' | 'chatOpsBinding.refreshed' | 'chatOpsConfig.updated' | 'plugin.created' | 'plugin.updated' | 'plugin.deleted' | 'plugin.syncTriggered' | 'clientConnection.updated' | 'clientPrivacy.updated' | 'connectedClient.disconnected' | 'desktopDeviceSignIn.updated' | 'desktopDevice.updated' | 'desktopDevice.deleted' | 'connector.created' | 'connector.updated' | 'connector.deleted' | 'connector.restored' | 'connector.purged' | 'connector.bulk_updated' | 'connector.bulk_deleted' | 'connector.permission_sync_triggered' | 'connector.synced' | 'defaultUserLimit.created' | 'defaultUserLimit.updated' | 'defaultUserLimit.deleted' | 'environment.created' | 'environment.updated' | 'environment.deleted' | 'environment.bulk_deleted' | 'identityProvider.created' | 'identityProvider.updated' | 'identityProvider.deleted' | 'internalMcpCatalog.created' | 'internalMcpCatalog.updated' | 'internalMcpCatalog.deleted' | 'internalMcpCatalog.restored' | 'internalMcpCatalog.reinstalled' | 'invitation.created' | 'invitation.deleted' | 'knowledgeBase.created' | 'knowledgeBase.updated' | 'knowledgeBase.deleted' | 'knowledgeBase.restored' | 'knowledgeBase.purged' | 'knowledgeBase.bulk_deleted' | 'knowledgeDirectory.created' | 'knowledgeDirectory.updated' | 'knowledgeDirectory.deleted' | 'knowledgeDirectory.bulk_deleted' | 'knowledgeFile.created' | 'knowledgeFile.updated' | 'knowledgeFile.content_upserted' | 'knowledgeFile.deleted' | 'knowledgeFile.bulk_deleted' | 'limit.created' | 'limit.updated' | 'limit.reset' | 'limit.deleted' | 'limit.bulk_deleted' | 'llmModel.updated' | 'llmModel.deleted' | 'llmModel.synced' | 'llmModel.bulk_updated' | 'llmModel.cost_backfill_started' | 'modelPool.created' | 'modelPool.updated' | 'modelPool.deleted' | 'autoRouter.created' | 'autoRouter.updated' | 'autoRouter.deleted' | 'oauthClient.created' | 'oauthClient.updated' | 'oauthClient.deleted' | 'oauthClient.rotated' | 'oauthClient.bulk_deleted' | 'oauthClient.token_exchanged' | 'oauthClientFederatedCredential.created' | 'oauthClientFederatedCredential.updated' | 'oauthClientFederatedCredential.deleted' | 'llmProviderApiKey.created' | 'llmProviderApiKey.updated' | 'llmProviderApiKey.deleted' | 'llmProxy.updated' | 'llmProviderApiKey.bulk_deleted' | 'mcpServer.created' | 'mcpServer.updated' | 'mcpServer.deleted' | 'mcpServer.restored' | 'mcpServer.reinstalled' | 'mcpServer.hardReset' | 'mcpServer.bulk_deleted' | 'member.bulk_deleted' | 'member.provisioning_updated' | 'member.soft_deleted' | 'member.created' | 'member.role_updated' | 'member.deleted' | 'organization.updated' | 'project.created' | 'project.updated' | 'project.deleted' | 'project.restored' | 'project.purged' | 'project.bulk_deleted' | 'role.created' | 'role.updated' | 'role.deleted' | 'role.bulk_deleted' | 'scheduleTrigger.created' | 'scheduleTrigger.updated' | 'scheduleTrigger.deleted' | 'scheduleTrigger.triggered' | 'serviceAccount.created' | 'serviceAccount.updated' | 'serviceAccount.deleted' | 'serviceAccount.bulk_deleted' | 'serviceAccount.bulk_updated' | 'serviceAccount.token_exchanged' | 'serviceAccountFederatedCredential.created' | 'serviceAccountFederatedCredential.updated' | 'serviceAccountFederatedCredential.deleted' | 'skill.created' | 'skill.updated' | 'skill.deleted' | 'skill.bulk_deleted' | 'skill.restored' | 'skill.purged' | 'skill.imported' | 'skillShareLink.created' | 'skillShareLink.rotated' | 'skillShareLink.revoked' | 'team.created' | 'team.updated' | 'team.deleted' | 'team.bulk_deleted' | 'guardrailsPolicy.updated' | 'openappaYell.updated' | 'openappaBatteryInstall.created' | 'openappaBatteryInstall.updated' | 'openappaBatteryInstall.deleted' | 'openappaBatteryPackage.updated' | 'openappaBatteryPackage.deleted' | 'openappaCredentialBinding.updated' | 'user.password_reset' | 'userToken.rotated' | 'userLimitUsage.reset' | 'virtualApiKey.created' | 'virtualApiKey.updated' | 'virtualApiKey.deleted' | 'virtualApiKey.bulk_deleted' | 'auth.impersonation_started' | 'auth.impersonation_stopped' | 'auth.signed_in' | 'auth.signed_out' | 'auth.signed_up' | 'auth.sso_callback' | 'auth.sessions_revoked' | 'unknown.created' | 'unknown.updated' | 'unknown.deleted';
+        action?: 'resourcePermissions.updated' | 'hook.created' | 'hook.updated' | 'hook.deleted' | 'agent.created' | 'agent.updated' | 'agent.deleted' | 'agent.restored' | 'agent.imported' | 'agent.purged' | 'agent.bulk_deleted' | 'agentRun.created' | 'agentRun.canceled' | 'agentRun.updated' | 'agentRun.deleted' | 'agentRun.bulk_canceled' | 'agentRun.bulk_deleted' | 'agentRun.bulk_files_deleted' | 'agentRun.reviewDecided' | 'agentRun.terminal_attached' | 'agentRun.terminal_detached' | 'agentRun.terminal_interrupted' | 'blobProvider.created' | 'blobProvider.updated' | 'blobProvider.deleted' | 'blobProvider.tested' | 'browserStorageState.deleted' | 'costExport.created' | 'costExport.updated' | 'costExport.deleted' | 'costExport.run' | 'credential.created' | 'credential.updated' | 'credential.deleted' | 'agentTool.created' | 'agentTool.updated' | 'agentTool.deleted' | 'agentTool.bulk_assigned' | 'agentTool.bulk_removed' | 'agentTool.bulk_updated' | 'apiKey.created' | 'apiKey.deleted' | 'apiKey.bulk_deleted' | 'app.created' | 'app.updated' | 'app.deleted' | 'app.bulk_deleted' | 'chatOpsBinding.created' | 'chatOpsBinding.updated' | 'chatOpsBinding.deleted' | 'chatOpsBinding.refreshed' | 'chatOpsConfig.updated' | 'plugin.created' | 'plugin.updated' | 'plugin.deleted' | 'plugin.restored' | 'plugin.purged' | 'plugin.syncTriggered' | 'clientConnection.updated' | 'clientPrivacy.updated' | 'connectedClient.disconnected' | 'desktopDeviceSignIn.updated' | 'desktopDevice.updated' | 'desktopDevice.deleted' | 'connector.created' | 'connector.updated' | 'connector.deleted' | 'connector.restored' | 'connector.purged' | 'connector.bulk_updated' | 'connector.bulk_deleted' | 'connector.permission_sync_triggered' | 'connector.synced' | 'defaultUserLimit.created' | 'defaultUserLimit.updated' | 'defaultUserLimit.deleted' | 'environment.created' | 'environment.updated' | 'environment.deleted' | 'environment.bulk_deleted' | 'identityProvider.created' | 'identityProvider.updated' | 'identityProvider.deleted' | 'internalMcpCatalog.created' | 'internalMcpCatalog.updated' | 'internalMcpCatalog.deleted' | 'internalMcpCatalog.restored' | 'internalMcpCatalog.reinstalled' | 'invitation.created' | 'invitation.deleted' | 'knowledgeBase.created' | 'knowledgeBase.updated' | 'knowledgeBase.deleted' | 'knowledgeBase.restored' | 'knowledgeBase.purged' | 'knowledgeBase.bulk_deleted' | 'knowledgeDirectory.created' | 'knowledgeDirectory.updated' | 'knowledgeDirectory.deleted' | 'knowledgeDirectory.bulk_deleted' | 'knowledgeFile.created' | 'knowledgeFile.updated' | 'knowledgeFile.content_upserted' | 'knowledgeFile.deleted' | 'knowledgeFile.bulk_deleted' | 'limit.created' | 'limit.updated' | 'limit.reset' | 'limit.deleted' | 'limit.bulk_deleted' | 'llmModel.updated' | 'llmModel.deleted' | 'llmModel.synced' | 'llmModel.bulk_updated' | 'llmModel.cost_backfill_started' | 'modelPool.created' | 'modelPool.updated' | 'modelPool.deleted' | 'autoRouter.created' | 'autoRouter.updated' | 'autoRouter.deleted' | 'oauthClient.created' | 'oauthClient.updated' | 'oauthClient.deleted' | 'oauthClient.rotated' | 'oauthClient.bulk_deleted' | 'oauthClient.token_exchanged' | 'oauthClientFederatedCredential.created' | 'oauthClientFederatedCredential.updated' | 'oauthClientFederatedCredential.deleted' | 'llmProviderApiKey.created' | 'llmProviderApiKey.updated' | 'llmProviderApiKey.deleted' | 'llmProxy.updated' | 'llmProviderApiKey.bulk_deleted' | 'mcpServer.created' | 'mcpServer.updated' | 'mcpServer.deleted' | 'mcpServer.restored' | 'mcpServer.reinstalled' | 'mcpServer.hardReset' | 'mcpServer.bulk_deleted' | 'member.bulk_deleted' | 'member.provisioning_updated' | 'member.soft_deleted' | 'member.created' | 'member.role_updated' | 'member.deleted' | 'organization.updated' | 'project.created' | 'project.updated' | 'project.deleted' | 'project.restored' | 'project.purged' | 'project.bulk_deleted' | 'role.created' | 'role.updated' | 'role.deleted' | 'role.bulk_deleted' | 'scheduleTrigger.created' | 'scheduleTrigger.updated' | 'scheduleTrigger.deleted' | 'scheduleTrigger.triggered' | 'serviceAccount.created' | 'serviceAccount.updated' | 'serviceAccount.deleted' | 'serviceAccount.bulk_deleted' | 'serviceAccount.bulk_updated' | 'serviceAccount.token_exchanged' | 'serviceAccountFederatedCredential.created' | 'serviceAccountFederatedCredential.updated' | 'serviceAccountFederatedCredential.deleted' | 'skill.created' | 'skill.updated' | 'skill.deleted' | 'skill.bulk_deleted' | 'skill.restored' | 'skill.bulk_restored' | 'skill.purged' | 'skill.bulk_purged' | 'skill.imported' | 'skillShareLink.created' | 'skillShareLink.rotated' | 'skillShareLink.revoked' | 'team.created' | 'team.updated' | 'team.deleted' | 'team.bulk_deleted' | 'guardrailsPolicy.updated' | 'openappaYell.updated' | 'openappaBatteryInstall.created' | 'openappaBatteryInstall.updated' | 'openappaBatteryInstall.deleted' | 'openappaBatteryPackage.updated' | 'openappaBatteryPackage.deleted' | 'openappaCredentialBinding.updated' | 'user.password_reset' | 'userToken.rotated' | 'userLimitUsage.reset' | 'virtualApiKey.created' | 'virtualApiKey.updated' | 'virtualApiKey.deleted' | 'virtualApiKey.bulk_deleted' | 'auth.impersonation_started' | 'auth.impersonation_stopped' | 'auth.signed_in' | 'auth.signed_out' | 'auth.signed_up' | 'auth.sso_callback' | 'auth.sessions_revoked' | 'unknown.created' | 'unknown.updated' | 'unknown.deleted';
         /**
          * Filter by outcome (success, failure, or denied)
          */
@@ -35021,7 +34995,7 @@ export type GetAuditLogsResponses = {
             actorName: string | null;
             actorEmail: string | null;
             impersonatedBy: string | null;
-            action: 'resourcePermissions.updated' | 'hook.created' | 'hook.updated' | 'hook.deleted' | 'agent.created' | 'agent.updated' | 'agent.deleted' | 'agent.restored' | 'agent.imported' | 'agent.purged' | 'agent.bulk_deleted' | 'agentRun.created' | 'agentRun.canceled' | 'agentRun.updated' | 'agentRun.deleted' | 'agentRun.bulk_canceled' | 'agentRun.bulk_deleted' | 'agentRun.bulk_files_deleted' | 'agentRun.reviewDecided' | 'agentRun.terminal_attached' | 'agentRun.terminal_detached' | 'agentRun.terminal_interrupted' | 'blobProvider.created' | 'blobProvider.updated' | 'blobProvider.deleted' | 'blobProvider.tested' | 'browserStorageState.deleted' | 'costExport.created' | 'costExport.updated' | 'costExport.deleted' | 'costExport.run' | 'credential.created' | 'credential.updated' | 'credential.deleted' | 'agentTool.created' | 'agentTool.updated' | 'agentTool.deleted' | 'agentTool.bulk_assigned' | 'agentTool.bulk_removed' | 'agentTool.bulk_updated' | 'apiKey.created' | 'apiKey.deleted' | 'apiKey.bulk_deleted' | 'app.created' | 'app.updated' | 'app.deleted' | 'app.bulk_deleted' | 'chatOpsBinding.created' | 'chatOpsBinding.updated' | 'chatOpsBinding.deleted' | 'chatOpsBinding.refreshed' | 'chatOpsConfig.updated' | 'plugin.created' | 'plugin.updated' | 'plugin.deleted' | 'plugin.syncTriggered' | 'clientConnection.updated' | 'clientPrivacy.updated' | 'connectedClient.disconnected' | 'desktopDeviceSignIn.updated' | 'desktopDevice.updated' | 'desktopDevice.deleted' | 'connector.created' | 'connector.updated' | 'connector.deleted' | 'connector.restored' | 'connector.purged' | 'connector.bulk_updated' | 'connector.bulk_deleted' | 'connector.permission_sync_triggered' | 'connector.synced' | 'defaultUserLimit.created' | 'defaultUserLimit.updated' | 'defaultUserLimit.deleted' | 'environment.created' | 'environment.updated' | 'environment.deleted' | 'environment.bulk_deleted' | 'identityProvider.created' | 'identityProvider.updated' | 'identityProvider.deleted' | 'internalMcpCatalog.created' | 'internalMcpCatalog.updated' | 'internalMcpCatalog.deleted' | 'internalMcpCatalog.restored' | 'internalMcpCatalog.reinstalled' | 'invitation.created' | 'invitation.deleted' | 'knowledgeBase.created' | 'knowledgeBase.updated' | 'knowledgeBase.deleted' | 'knowledgeBase.restored' | 'knowledgeBase.purged' | 'knowledgeBase.bulk_deleted' | 'knowledgeDirectory.created' | 'knowledgeDirectory.updated' | 'knowledgeDirectory.deleted' | 'knowledgeDirectory.bulk_deleted' | 'knowledgeFile.created' | 'knowledgeFile.updated' | 'knowledgeFile.content_upserted' | 'knowledgeFile.deleted' | 'knowledgeFile.bulk_deleted' | 'limit.created' | 'limit.updated' | 'limit.reset' | 'limit.deleted' | 'limit.bulk_deleted' | 'llmModel.updated' | 'llmModel.deleted' | 'llmModel.synced' | 'llmModel.bulk_updated' | 'llmModel.cost_backfill_started' | 'modelPool.created' | 'modelPool.updated' | 'modelPool.deleted' | 'autoRouter.created' | 'autoRouter.updated' | 'autoRouter.deleted' | 'oauthClient.created' | 'oauthClient.updated' | 'oauthClient.deleted' | 'oauthClient.rotated' | 'oauthClient.bulk_deleted' | 'oauthClient.token_exchanged' | 'oauthClientFederatedCredential.created' | 'oauthClientFederatedCredential.updated' | 'oauthClientFederatedCredential.deleted' | 'llmProviderApiKey.created' | 'llmProviderApiKey.updated' | 'llmProviderApiKey.deleted' | 'llmProxy.updated' | 'llmProviderApiKey.bulk_deleted' | 'mcpServer.created' | 'mcpServer.updated' | 'mcpServer.deleted' | 'mcpServer.restored' | 'mcpServer.reinstalled' | 'mcpServer.hardReset' | 'mcpServer.bulk_deleted' | 'member.bulk_deleted' | 'member.provisioning_updated' | 'member.soft_deleted' | 'member.created' | 'member.role_updated' | 'member.deleted' | 'organization.updated' | 'project.created' | 'project.updated' | 'project.deleted' | 'project.restored' | 'project.purged' | 'project.bulk_deleted' | 'role.created' | 'role.updated' | 'role.deleted' | 'role.bulk_deleted' | 'scheduleTrigger.created' | 'scheduleTrigger.updated' | 'scheduleTrigger.deleted' | 'scheduleTrigger.triggered' | 'serviceAccount.created' | 'serviceAccount.updated' | 'serviceAccount.deleted' | 'serviceAccount.bulk_deleted' | 'serviceAccount.bulk_updated' | 'serviceAccount.token_exchanged' | 'serviceAccountFederatedCredential.created' | 'serviceAccountFederatedCredential.updated' | 'serviceAccountFederatedCredential.deleted' | 'skill.created' | 'skill.updated' | 'skill.deleted' | 'skill.bulk_deleted' | 'skill.restored' | 'skill.purged' | 'skill.imported' | 'skillShareLink.created' | 'skillShareLink.rotated' | 'skillShareLink.revoked' | 'team.created' | 'team.updated' | 'team.deleted' | 'team.bulk_deleted' | 'guardrailsPolicy.updated' | 'openappaYell.updated' | 'openappaBatteryInstall.created' | 'openappaBatteryInstall.updated' | 'openappaBatteryInstall.deleted' | 'openappaBatteryPackage.updated' | 'openappaBatteryPackage.deleted' | 'openappaCredentialBinding.updated' | 'user.password_reset' | 'userToken.rotated' | 'userLimitUsage.reset' | 'virtualApiKey.created' | 'virtualApiKey.updated' | 'virtualApiKey.deleted' | 'virtualApiKey.bulk_deleted' | 'auth.impersonation_started' | 'auth.impersonation_stopped' | 'auth.signed_in' | 'auth.signed_out' | 'auth.signed_up' | 'auth.sso_callback' | 'auth.sessions_revoked' | 'unknown.created' | 'unknown.updated' | 'unknown.deleted' | string;
+            action: 'resourcePermissions.updated' | 'hook.created' | 'hook.updated' | 'hook.deleted' | 'agent.created' | 'agent.updated' | 'agent.deleted' | 'agent.restored' | 'agent.imported' | 'agent.purged' | 'agent.bulk_deleted' | 'agentRun.created' | 'agentRun.canceled' | 'agentRun.updated' | 'agentRun.deleted' | 'agentRun.bulk_canceled' | 'agentRun.bulk_deleted' | 'agentRun.bulk_files_deleted' | 'agentRun.reviewDecided' | 'agentRun.terminal_attached' | 'agentRun.terminal_detached' | 'agentRun.terminal_interrupted' | 'blobProvider.created' | 'blobProvider.updated' | 'blobProvider.deleted' | 'blobProvider.tested' | 'browserStorageState.deleted' | 'costExport.created' | 'costExport.updated' | 'costExport.deleted' | 'costExport.run' | 'credential.created' | 'credential.updated' | 'credential.deleted' | 'agentTool.created' | 'agentTool.updated' | 'agentTool.deleted' | 'agentTool.bulk_assigned' | 'agentTool.bulk_removed' | 'agentTool.bulk_updated' | 'apiKey.created' | 'apiKey.deleted' | 'apiKey.bulk_deleted' | 'app.created' | 'app.updated' | 'app.deleted' | 'app.bulk_deleted' | 'chatOpsBinding.created' | 'chatOpsBinding.updated' | 'chatOpsBinding.deleted' | 'chatOpsBinding.refreshed' | 'chatOpsConfig.updated' | 'plugin.created' | 'plugin.updated' | 'plugin.deleted' | 'plugin.restored' | 'plugin.purged' | 'plugin.syncTriggered' | 'clientConnection.updated' | 'clientPrivacy.updated' | 'connectedClient.disconnected' | 'desktopDeviceSignIn.updated' | 'desktopDevice.updated' | 'desktopDevice.deleted' | 'connector.created' | 'connector.updated' | 'connector.deleted' | 'connector.restored' | 'connector.purged' | 'connector.bulk_updated' | 'connector.bulk_deleted' | 'connector.permission_sync_triggered' | 'connector.synced' | 'defaultUserLimit.created' | 'defaultUserLimit.updated' | 'defaultUserLimit.deleted' | 'environment.created' | 'environment.updated' | 'environment.deleted' | 'environment.bulk_deleted' | 'identityProvider.created' | 'identityProvider.updated' | 'identityProvider.deleted' | 'internalMcpCatalog.created' | 'internalMcpCatalog.updated' | 'internalMcpCatalog.deleted' | 'internalMcpCatalog.restored' | 'internalMcpCatalog.reinstalled' | 'invitation.created' | 'invitation.deleted' | 'knowledgeBase.created' | 'knowledgeBase.updated' | 'knowledgeBase.deleted' | 'knowledgeBase.restored' | 'knowledgeBase.purged' | 'knowledgeBase.bulk_deleted' | 'knowledgeDirectory.created' | 'knowledgeDirectory.updated' | 'knowledgeDirectory.deleted' | 'knowledgeDirectory.bulk_deleted' | 'knowledgeFile.created' | 'knowledgeFile.updated' | 'knowledgeFile.content_upserted' | 'knowledgeFile.deleted' | 'knowledgeFile.bulk_deleted' | 'limit.created' | 'limit.updated' | 'limit.reset' | 'limit.deleted' | 'limit.bulk_deleted' | 'llmModel.updated' | 'llmModel.deleted' | 'llmModel.synced' | 'llmModel.bulk_updated' | 'llmModel.cost_backfill_started' | 'modelPool.created' | 'modelPool.updated' | 'modelPool.deleted' | 'autoRouter.created' | 'autoRouter.updated' | 'autoRouter.deleted' | 'oauthClient.created' | 'oauthClient.updated' | 'oauthClient.deleted' | 'oauthClient.rotated' | 'oauthClient.bulk_deleted' | 'oauthClient.token_exchanged' | 'oauthClientFederatedCredential.created' | 'oauthClientFederatedCredential.updated' | 'oauthClientFederatedCredential.deleted' | 'llmProviderApiKey.created' | 'llmProviderApiKey.updated' | 'llmProviderApiKey.deleted' | 'llmProxy.updated' | 'llmProviderApiKey.bulk_deleted' | 'mcpServer.created' | 'mcpServer.updated' | 'mcpServer.deleted' | 'mcpServer.restored' | 'mcpServer.reinstalled' | 'mcpServer.hardReset' | 'mcpServer.bulk_deleted' | 'member.bulk_deleted' | 'member.provisioning_updated' | 'member.soft_deleted' | 'member.created' | 'member.role_updated' | 'member.deleted' | 'organization.updated' | 'project.created' | 'project.updated' | 'project.deleted' | 'project.restored' | 'project.purged' | 'project.bulk_deleted' | 'role.created' | 'role.updated' | 'role.deleted' | 'role.bulk_deleted' | 'scheduleTrigger.created' | 'scheduleTrigger.updated' | 'scheduleTrigger.deleted' | 'scheduleTrigger.triggered' | 'serviceAccount.created' | 'serviceAccount.updated' | 'serviceAccount.deleted' | 'serviceAccount.bulk_deleted' | 'serviceAccount.bulk_updated' | 'serviceAccount.token_exchanged' | 'serviceAccountFederatedCredential.created' | 'serviceAccountFederatedCredential.updated' | 'serviceAccountFederatedCredential.deleted' | 'skill.created' | 'skill.updated' | 'skill.deleted' | 'skill.bulk_deleted' | 'skill.restored' | 'skill.bulk_restored' | 'skill.purged' | 'skill.bulk_purged' | 'skill.imported' | 'skillShareLink.created' | 'skillShareLink.rotated' | 'skillShareLink.revoked' | 'team.created' | 'team.updated' | 'team.deleted' | 'team.bulk_deleted' | 'guardrailsPolicy.updated' | 'openappaYell.updated' | 'openappaBatteryInstall.created' | 'openappaBatteryInstall.updated' | 'openappaBatteryInstall.deleted' | 'openappaBatteryPackage.updated' | 'openappaBatteryPackage.deleted' | 'openappaCredentialBinding.updated' | 'user.password_reset' | 'userToken.rotated' | 'userLimitUsage.reset' | 'virtualApiKey.created' | 'virtualApiKey.updated' | 'virtualApiKey.deleted' | 'virtualApiKey.bulk_deleted' | 'auth.impersonation_started' | 'auth.impersonation_stopped' | 'auth.signed_in' | 'auth.signed_out' | 'auth.signed_up' | 'auth.sso_callback' | 'auth.sessions_revoked' | 'unknown.created' | 'unknown.updated' | 'unknown.deleted' | string;
             outcome: 'success' | 'failure' | 'denied';
             resourceType: string | null;
             resourceId: string | null;
@@ -35254,7 +35228,7 @@ export type GetAuditLogResponses = {
         actorName: string | null;
         actorEmail: string | null;
         impersonatedBy: string | null;
-        action: 'resourcePermissions.updated' | 'hook.created' | 'hook.updated' | 'hook.deleted' | 'agent.created' | 'agent.updated' | 'agent.deleted' | 'agent.restored' | 'agent.imported' | 'agent.purged' | 'agent.bulk_deleted' | 'agentRun.created' | 'agentRun.canceled' | 'agentRun.updated' | 'agentRun.deleted' | 'agentRun.bulk_canceled' | 'agentRun.bulk_deleted' | 'agentRun.bulk_files_deleted' | 'agentRun.reviewDecided' | 'agentRun.terminal_attached' | 'agentRun.terminal_detached' | 'agentRun.terminal_interrupted' | 'blobProvider.created' | 'blobProvider.updated' | 'blobProvider.deleted' | 'blobProvider.tested' | 'browserStorageState.deleted' | 'costExport.created' | 'costExport.updated' | 'costExport.deleted' | 'costExport.run' | 'credential.created' | 'credential.updated' | 'credential.deleted' | 'agentTool.created' | 'agentTool.updated' | 'agentTool.deleted' | 'agentTool.bulk_assigned' | 'agentTool.bulk_removed' | 'agentTool.bulk_updated' | 'apiKey.created' | 'apiKey.deleted' | 'apiKey.bulk_deleted' | 'app.created' | 'app.updated' | 'app.deleted' | 'app.bulk_deleted' | 'chatOpsBinding.created' | 'chatOpsBinding.updated' | 'chatOpsBinding.deleted' | 'chatOpsBinding.refreshed' | 'chatOpsConfig.updated' | 'plugin.created' | 'plugin.updated' | 'plugin.deleted' | 'plugin.syncTriggered' | 'clientConnection.updated' | 'clientPrivacy.updated' | 'connectedClient.disconnected' | 'desktopDeviceSignIn.updated' | 'desktopDevice.updated' | 'desktopDevice.deleted' | 'connector.created' | 'connector.updated' | 'connector.deleted' | 'connector.restored' | 'connector.purged' | 'connector.bulk_updated' | 'connector.bulk_deleted' | 'connector.permission_sync_triggered' | 'connector.synced' | 'defaultUserLimit.created' | 'defaultUserLimit.updated' | 'defaultUserLimit.deleted' | 'environment.created' | 'environment.updated' | 'environment.deleted' | 'environment.bulk_deleted' | 'identityProvider.created' | 'identityProvider.updated' | 'identityProvider.deleted' | 'internalMcpCatalog.created' | 'internalMcpCatalog.updated' | 'internalMcpCatalog.deleted' | 'internalMcpCatalog.restored' | 'internalMcpCatalog.reinstalled' | 'invitation.created' | 'invitation.deleted' | 'knowledgeBase.created' | 'knowledgeBase.updated' | 'knowledgeBase.deleted' | 'knowledgeBase.restored' | 'knowledgeBase.purged' | 'knowledgeBase.bulk_deleted' | 'knowledgeDirectory.created' | 'knowledgeDirectory.updated' | 'knowledgeDirectory.deleted' | 'knowledgeDirectory.bulk_deleted' | 'knowledgeFile.created' | 'knowledgeFile.updated' | 'knowledgeFile.content_upserted' | 'knowledgeFile.deleted' | 'knowledgeFile.bulk_deleted' | 'limit.created' | 'limit.updated' | 'limit.reset' | 'limit.deleted' | 'limit.bulk_deleted' | 'llmModel.updated' | 'llmModel.deleted' | 'llmModel.synced' | 'llmModel.bulk_updated' | 'llmModel.cost_backfill_started' | 'modelPool.created' | 'modelPool.updated' | 'modelPool.deleted' | 'autoRouter.created' | 'autoRouter.updated' | 'autoRouter.deleted' | 'oauthClient.created' | 'oauthClient.updated' | 'oauthClient.deleted' | 'oauthClient.rotated' | 'oauthClient.bulk_deleted' | 'oauthClient.token_exchanged' | 'oauthClientFederatedCredential.created' | 'oauthClientFederatedCredential.updated' | 'oauthClientFederatedCredential.deleted' | 'llmProviderApiKey.created' | 'llmProviderApiKey.updated' | 'llmProviderApiKey.deleted' | 'llmProxy.updated' | 'llmProviderApiKey.bulk_deleted' | 'mcpServer.created' | 'mcpServer.updated' | 'mcpServer.deleted' | 'mcpServer.restored' | 'mcpServer.reinstalled' | 'mcpServer.hardReset' | 'mcpServer.bulk_deleted' | 'member.bulk_deleted' | 'member.provisioning_updated' | 'member.soft_deleted' | 'member.created' | 'member.role_updated' | 'member.deleted' | 'organization.updated' | 'project.created' | 'project.updated' | 'project.deleted' | 'project.restored' | 'project.purged' | 'project.bulk_deleted' | 'role.created' | 'role.updated' | 'role.deleted' | 'role.bulk_deleted' | 'scheduleTrigger.created' | 'scheduleTrigger.updated' | 'scheduleTrigger.deleted' | 'scheduleTrigger.triggered' | 'serviceAccount.created' | 'serviceAccount.updated' | 'serviceAccount.deleted' | 'serviceAccount.bulk_deleted' | 'serviceAccount.bulk_updated' | 'serviceAccount.token_exchanged' | 'serviceAccountFederatedCredential.created' | 'serviceAccountFederatedCredential.updated' | 'serviceAccountFederatedCredential.deleted' | 'skill.created' | 'skill.updated' | 'skill.deleted' | 'skill.bulk_deleted' | 'skill.restored' | 'skill.purged' | 'skill.imported' | 'skillShareLink.created' | 'skillShareLink.rotated' | 'skillShareLink.revoked' | 'team.created' | 'team.updated' | 'team.deleted' | 'team.bulk_deleted' | 'guardrailsPolicy.updated' | 'openappaYell.updated' | 'openappaBatteryInstall.created' | 'openappaBatteryInstall.updated' | 'openappaBatteryInstall.deleted' | 'openappaBatteryPackage.updated' | 'openappaBatteryPackage.deleted' | 'openappaCredentialBinding.updated' | 'user.password_reset' | 'userToken.rotated' | 'userLimitUsage.reset' | 'virtualApiKey.created' | 'virtualApiKey.updated' | 'virtualApiKey.deleted' | 'virtualApiKey.bulk_deleted' | 'auth.impersonation_started' | 'auth.impersonation_stopped' | 'auth.signed_in' | 'auth.signed_out' | 'auth.signed_up' | 'auth.sso_callback' | 'auth.sessions_revoked' | 'unknown.created' | 'unknown.updated' | 'unknown.deleted' | string;
+        action: 'resourcePermissions.updated' | 'hook.created' | 'hook.updated' | 'hook.deleted' | 'agent.created' | 'agent.updated' | 'agent.deleted' | 'agent.restored' | 'agent.imported' | 'agent.purged' | 'agent.bulk_deleted' | 'agentRun.created' | 'agentRun.canceled' | 'agentRun.updated' | 'agentRun.deleted' | 'agentRun.bulk_canceled' | 'agentRun.bulk_deleted' | 'agentRun.bulk_files_deleted' | 'agentRun.reviewDecided' | 'agentRun.terminal_attached' | 'agentRun.terminal_detached' | 'agentRun.terminal_interrupted' | 'blobProvider.created' | 'blobProvider.updated' | 'blobProvider.deleted' | 'blobProvider.tested' | 'browserStorageState.deleted' | 'costExport.created' | 'costExport.updated' | 'costExport.deleted' | 'costExport.run' | 'credential.created' | 'credential.updated' | 'credential.deleted' | 'agentTool.created' | 'agentTool.updated' | 'agentTool.deleted' | 'agentTool.bulk_assigned' | 'agentTool.bulk_removed' | 'agentTool.bulk_updated' | 'apiKey.created' | 'apiKey.deleted' | 'apiKey.bulk_deleted' | 'app.created' | 'app.updated' | 'app.deleted' | 'app.bulk_deleted' | 'chatOpsBinding.created' | 'chatOpsBinding.updated' | 'chatOpsBinding.deleted' | 'chatOpsBinding.refreshed' | 'chatOpsConfig.updated' | 'plugin.created' | 'plugin.updated' | 'plugin.deleted' | 'plugin.restored' | 'plugin.purged' | 'plugin.syncTriggered' | 'clientConnection.updated' | 'clientPrivacy.updated' | 'connectedClient.disconnected' | 'desktopDeviceSignIn.updated' | 'desktopDevice.updated' | 'desktopDevice.deleted' | 'connector.created' | 'connector.updated' | 'connector.deleted' | 'connector.restored' | 'connector.purged' | 'connector.bulk_updated' | 'connector.bulk_deleted' | 'connector.permission_sync_triggered' | 'connector.synced' | 'defaultUserLimit.created' | 'defaultUserLimit.updated' | 'defaultUserLimit.deleted' | 'environment.created' | 'environment.updated' | 'environment.deleted' | 'environment.bulk_deleted' | 'identityProvider.created' | 'identityProvider.updated' | 'identityProvider.deleted' | 'internalMcpCatalog.created' | 'internalMcpCatalog.updated' | 'internalMcpCatalog.deleted' | 'internalMcpCatalog.restored' | 'internalMcpCatalog.reinstalled' | 'invitation.created' | 'invitation.deleted' | 'knowledgeBase.created' | 'knowledgeBase.updated' | 'knowledgeBase.deleted' | 'knowledgeBase.restored' | 'knowledgeBase.purged' | 'knowledgeBase.bulk_deleted' | 'knowledgeDirectory.created' | 'knowledgeDirectory.updated' | 'knowledgeDirectory.deleted' | 'knowledgeDirectory.bulk_deleted' | 'knowledgeFile.created' | 'knowledgeFile.updated' | 'knowledgeFile.content_upserted' | 'knowledgeFile.deleted' | 'knowledgeFile.bulk_deleted' | 'limit.created' | 'limit.updated' | 'limit.reset' | 'limit.deleted' | 'limit.bulk_deleted' | 'llmModel.updated' | 'llmModel.deleted' | 'llmModel.synced' | 'llmModel.bulk_updated' | 'llmModel.cost_backfill_started' | 'modelPool.created' | 'modelPool.updated' | 'modelPool.deleted' | 'autoRouter.created' | 'autoRouter.updated' | 'autoRouter.deleted' | 'oauthClient.created' | 'oauthClient.updated' | 'oauthClient.deleted' | 'oauthClient.rotated' | 'oauthClient.bulk_deleted' | 'oauthClient.token_exchanged' | 'oauthClientFederatedCredential.created' | 'oauthClientFederatedCredential.updated' | 'oauthClientFederatedCredential.deleted' | 'llmProviderApiKey.created' | 'llmProviderApiKey.updated' | 'llmProviderApiKey.deleted' | 'llmProxy.updated' | 'llmProviderApiKey.bulk_deleted' | 'mcpServer.created' | 'mcpServer.updated' | 'mcpServer.deleted' | 'mcpServer.restored' | 'mcpServer.reinstalled' | 'mcpServer.hardReset' | 'mcpServer.bulk_deleted' | 'member.bulk_deleted' | 'member.provisioning_updated' | 'member.soft_deleted' | 'member.created' | 'member.role_updated' | 'member.deleted' | 'organization.updated' | 'project.created' | 'project.updated' | 'project.deleted' | 'project.restored' | 'project.purged' | 'project.bulk_deleted' | 'role.created' | 'role.updated' | 'role.deleted' | 'role.bulk_deleted' | 'scheduleTrigger.created' | 'scheduleTrigger.updated' | 'scheduleTrigger.deleted' | 'scheduleTrigger.triggered' | 'serviceAccount.created' | 'serviceAccount.updated' | 'serviceAccount.deleted' | 'serviceAccount.bulk_deleted' | 'serviceAccount.bulk_updated' | 'serviceAccount.token_exchanged' | 'serviceAccountFederatedCredential.created' | 'serviceAccountFederatedCredential.updated' | 'serviceAccountFederatedCredential.deleted' | 'skill.created' | 'skill.updated' | 'skill.deleted' | 'skill.bulk_deleted' | 'skill.restored' | 'skill.bulk_restored' | 'skill.purged' | 'skill.bulk_purged' | 'skill.imported' | 'skillShareLink.created' | 'skillShareLink.rotated' | 'skillShareLink.revoked' | 'team.created' | 'team.updated' | 'team.deleted' | 'team.bulk_deleted' | 'guardrailsPolicy.updated' | 'openappaYell.updated' | 'openappaBatteryInstall.created' | 'openappaBatteryInstall.updated' | 'openappaBatteryInstall.deleted' | 'openappaBatteryPackage.updated' | 'openappaBatteryPackage.deleted' | 'openappaCredentialBinding.updated' | 'user.password_reset' | 'userToken.rotated' | 'userLimitUsage.reset' | 'virtualApiKey.created' | 'virtualApiKey.updated' | 'virtualApiKey.deleted' | 'virtualApiKey.bulk_deleted' | 'auth.impersonation_started' | 'auth.impersonation_stopped' | 'auth.signed_in' | 'auth.signed_out' | 'auth.signed_up' | 'auth.sso_callback' | 'auth.sessions_revoked' | 'unknown.created' | 'unknown.updated' | 'unknown.deleted' | string;
         outcome: 'success' | 'failure' | 'denied';
         resourceType: string | null;
         resourceId: string | null;
@@ -35646,6 +35620,7 @@ export type GetAutoRoutingStateResponses = {
                 name: string;
             }>;
         }>;
+        defaultDecisionModel: string;
     };
 };
 
@@ -35746,6 +35721,7 @@ export type UpdateAutoRoutingStateResponses = {
                 name: string;
             }>;
         }>;
+        defaultDecisionModel: string;
     };
 };
 
@@ -35869,7 +35845,16 @@ export type GetAutoRoutersResponses = {
             apiKeyId: string | null;
             model: string;
         };
-        usesPastSessions: boolean;
+        learnFromPastSessions: boolean;
+        readsPastSessions: boolean;
+        expectedTrafficFactor: number;
+        traffic: {
+            volumeSource: 'live' | 'history';
+            pastBaseline: {
+                sessionsPerDay: number;
+                tokensPerDay: number;
+            } | null;
+        };
         virtualApiKeyIds: Array<string>;
         usage: {
             agentCount: number;
@@ -35886,6 +35871,7 @@ export type GetAutoRoutersResponses = {
                 scorerVersionId: string;
                 sessions: number;
                 required: number;
+                pastSessions: number;
             };
             lastFitError: string | null;
             scorer: 'ready' | 'no_jev_key';
@@ -35922,6 +35908,8 @@ export type CreateAutoRouterData = {
             apiKeyId: string | null;
             model: string;
         };
+        learnFromPastSessions?: boolean;
+        expectedTrafficFactor?: number;
     };
     path?: never;
     query?: never;
@@ -36039,7 +36027,16 @@ export type CreateAutoRouterResponses = {
             apiKeyId: string | null;
             model: string;
         };
-        usesPastSessions: boolean;
+        learnFromPastSessions: boolean;
+        readsPastSessions: boolean;
+        expectedTrafficFactor: number;
+        traffic: {
+            volumeSource: 'live' | 'history';
+            pastBaseline: {
+                sessionsPerDay: number;
+                tokensPerDay: number;
+            } | null;
+        };
         virtualApiKeyIds: Array<string>;
         usage: {
             agentCount: number;
@@ -36056,6 +36053,7 @@ export type CreateAutoRouterResponses = {
                 scorerVersionId: string;
                 sessions: number;
                 required: number;
+                pastSessions: number;
             };
             lastFitError: string | null;
             scorer: 'ready' | 'no_jev_key';
@@ -36379,7 +36377,16 @@ export type GetAutoRouterResponses = {
             apiKeyId: string | null;
             model: string;
         };
-        usesPastSessions: boolean;
+        learnFromPastSessions: boolean;
+        readsPastSessions: boolean;
+        expectedTrafficFactor: number;
+        traffic: {
+            volumeSource: 'live' | 'history';
+            pastBaseline: {
+                sessionsPerDay: number;
+                tokensPerDay: number;
+            } | null;
+        };
         virtualApiKeyIds: Array<string>;
         usage: {
             agentCount: number;
@@ -36396,6 +36403,7 @@ export type GetAutoRouterResponses = {
                 scorerVersionId: string;
                 sessions: number;
                 required: number;
+                pastSessions: number;
             };
             lastFitError: string | null;
             scorer: 'ready' | 'no_jev_key';
@@ -36432,6 +36440,8 @@ export type UpdateAutoRouterData = {
             apiKeyId: string | null;
             model: string;
         };
+        learnFromPastSessions?: boolean;
+        expectedTrafficFactor?: number;
     };
     path: {
         id: string;
@@ -36551,7 +36561,16 @@ export type UpdateAutoRouterResponses = {
             apiKeyId: string | null;
             model: string;
         };
-        usesPastSessions: boolean;
+        learnFromPastSessions: boolean;
+        readsPastSessions: boolean;
+        expectedTrafficFactor: number;
+        traffic: {
+            volumeSource: 'live' | 'history';
+            pastBaseline: {
+                sessionsPerDay: number;
+                tokensPerDay: number;
+            } | null;
+        };
         virtualApiKeyIds: Array<string>;
         usage: {
             agentCount: number;
@@ -36568,6 +36587,7 @@ export type UpdateAutoRouterResponses = {
                 scorerVersionId: string;
                 sessions: number;
                 required: number;
+                pastSessions: number;
             };
             lastFitError: string | null;
             scorer: 'ready' | 'no_jev_key';
@@ -37044,7 +37064,16 @@ export type ReplanAutoRoutingResponses = {
             apiKeyId: string | null;
             model: string;
         };
-        usesPastSessions: boolean;
+        learnFromPastSessions: boolean;
+        readsPastSessions: boolean;
+        expectedTrafficFactor: number;
+        traffic: {
+            volumeSource: 'live' | 'history';
+            pastBaseline: {
+                sessionsPerDay: number;
+                tokensPerDay: number;
+            } | null;
+        };
         virtualApiKeyIds: Array<string>;
         usage: {
             agentCount: number;
@@ -37061,6 +37090,7 @@ export type ReplanAutoRoutingResponses = {
                 scorerVersionId: string;
                 sessions: number;
                 required: number;
+                pastSessions: number;
             };
             lastFitError: string | null;
             scorer: 'ready' | 'no_jev_key';
@@ -37207,10 +37237,28 @@ export type PreviewAutoRoutingResponse = PreviewAutoRoutingResponses[keyof Previ
 export type SimulateAutoRoutingData = {
     body: {
         budgetUsdPerDay: number;
+        /**
+         * Scales the fitted usage window's unscaled volume; the router's expected traffic factor is not applied on top
+         */
         volumeMultiplier: number;
     } | {
         budgetPreset: 'cost_efficient' | 'balanced' | 'intelligence';
+        /**
+         * Scales the fitted usage window's unscaled volume; the router's expected traffic factor is not applied on top
+         */
         volumeMultiplier: number;
+    } | {
+        budgetUsdPerDay: number;
+        /**
+         * An expected traffic factor to simulate in place of the router's, applied as a fit applies it: only while past sessions size the plan
+         */
+        expectedTrafficFactor: number;
+    } | {
+        budgetPreset: 'cost_efficient' | 'balanced' | 'intelligence';
+        /**
+         * An expected traffic factor to simulate in place of the router's, applied as a fit applies it: only while past sessions size the plan
+         */
+        expectedTrafficFactor: number;
     };
     path: {
         id: string;
@@ -37325,6 +37373,7 @@ export type SimulateAutoRoutingResponses = {
         status: 'cold_start';
         sessions: number;
         required: number;
+        pastSessions: number;
     };
 };
 
@@ -37469,152 +37518,19 @@ export type GetAutoRoutingDiagnosticsResponses = {
         minBudgetUsdPerDay: number;
     } | {
         status: 'cold_start';
+    } | {
+        status: 'basis_unavailable';
     };
 };
 
 export type GetAutoRoutingDiagnosticsResponse = GetAutoRoutingDiagnosticsResponses[keyof GetAutoRoutingDiagnosticsResponses];
 
-export type CancelAutoRoutingBackfillData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/auto-routing/backfill';
-};
-
-export type CancelAutoRoutingBackfillErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type CancelAutoRoutingBackfillError = CancelAutoRoutingBackfillErrors[keyof CancelAutoRoutingBackfillErrors];
-
-export type CancelAutoRoutingBackfillResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        backfill: {
-            id: string;
-            status: 'running' | 'scanned' | 'done' | 'failed' | 'cancelled' | 'superseded';
-            phase: 'scan' | 'score';
-            windowStart: string;
-            cutoff: string;
-            eligibleSessions: number;
-            eligibleTokens: number;
-            breakdown: Array<{
-                apiShape: 'chat_completions' | 'responses' | 'messages';
-                client: string;
-                sessions: number;
-            }>;
-            scorerCurrent: boolean | null;
-            maxSessions: number | null;
-            maxCostUsd: number | null;
-            spentCostUsd: number;
-            progress: {
-                sample: number;
-                scored: number;
-                noText: number;
-                failed: number;
-            } | null;
-            error: string | null;
-            completedAt: string | null;
-            awaitingFit: boolean;
-            fitBlockedReason: string | null;
-        } | null;
-        scoreOffer: {
-            backfillId: string;
-            scorerVersionId: string;
-            windowStart: string;
-            cutoff: string;
-            sessions: number;
-            remaining: number;
-            estimatedCostUsd: number;
-            suggestedMaxCostUsd: number;
-            rescore: boolean;
-        } | null;
-        history: Array<{
-            id: string;
-            status: 'running' | 'scanned' | 'done' | 'failed' | 'cancelled' | 'superseded';
-            phase: 'scan' | 'score';
-            createdAt: string;
-            completedAt: string | null;
-            startedByName: string | null;
-            foundSessions: number;
-            scoredSessions: number | null;
-            spentCostUsd: number;
-            maxCostUsd: number | null;
-            error: string | null;
-        }>;
-    };
-};
-
-export type CancelAutoRoutingBackfillResponse = CancelAutoRoutingBackfillResponses[keyof CancelAutoRoutingBackfillResponses];
-
 export type GetAutoRoutingBackfillData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        routerId?: string;
+    };
     url: '/api/auto-routing/backfill';
 };
 
@@ -37726,10 +37642,13 @@ export type GetAutoRoutingBackfillResponses = {
             cutoff: string;
             sessions: number;
             remaining: number;
+            usableSessions: number;
             estimatedCostUsd: number;
             suggestedMaxCostUsd: number;
             rescore: boolean;
         } | null;
+        pastSessionsNeeded: number;
+        payer: 'ready' | 'no_jev_key' | null;
         history: Array<{
             id: string;
             status: 'running' | 'scanned' | 'done' | 'failed' | 'cancelled' | 'superseded';
@@ -37749,7 +37668,9 @@ export type GetAutoRoutingBackfillResponses = {
 export type GetAutoRoutingBackfillResponse = GetAutoRoutingBackfillResponses[keyof GetAutoRoutingBackfillResponses];
 
 export type ScanAutoRoutingBackfillData = {
-    body?: never;
+    body: {
+        latestBackfillId: string | null;
+    };
     path?: never;
     query?: never;
     url: '/api/auto-routing/backfill/scan';
@@ -37863,10 +37784,13 @@ export type ScanAutoRoutingBackfillResponses = {
             cutoff: string;
             sessions: number;
             remaining: number;
+            usableSessions: number;
             estimatedCostUsd: number;
             suggestedMaxCostUsd: number;
             rescore: boolean;
         } | null;
+        pastSessionsNeeded: number;
+        payer: 'ready' | 'no_jev_key' | null;
         history: Array<{
             id: string;
             status: 'running' | 'scanned' | 'done' | 'failed' | 'cancelled' | 'superseded';
@@ -38008,10 +37932,13 @@ export type ScoreAutoRoutingBackfillResponses = {
             cutoff: string;
             sessions: number;
             remaining: number;
+            usableSessions: number;
             estimatedCostUsd: number;
             suggestedMaxCostUsd: number;
             rescore: boolean;
         } | null;
+        pastSessionsNeeded: number;
+        payer: 'ready' | 'no_jev_key' | null;
         history: Array<{
             id: string;
             status: 'running' | 'scanned' | 'done' | 'failed' | 'cancelled' | 'superseded';
@@ -38029,6 +37956,150 @@ export type ScoreAutoRoutingBackfillResponses = {
 };
 
 export type ScoreAutoRoutingBackfillResponse = ScoreAutoRoutingBackfillResponses[keyof ScoreAutoRoutingBackfillResponses];
+
+export type CancelAutoRoutingBackfillData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query: {
+        phase: 'scan' | 'score';
+    };
+    url: '/api/auto-routing/backfill/{id}';
+};
+
+export type CancelAutoRoutingBackfillErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type CancelAutoRoutingBackfillError = CancelAutoRoutingBackfillErrors[keyof CancelAutoRoutingBackfillErrors];
+
+export type CancelAutoRoutingBackfillResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        backfill: {
+            id: string;
+            status: 'running' | 'scanned' | 'done' | 'failed' | 'cancelled' | 'superseded';
+            phase: 'scan' | 'score';
+            windowStart: string;
+            cutoff: string;
+            eligibleSessions: number;
+            eligibleTokens: number;
+            breakdown: Array<{
+                apiShape: 'chat_completions' | 'responses' | 'messages';
+                client: string;
+                sessions: number;
+            }>;
+            scorerCurrent: boolean | null;
+            maxSessions: number | null;
+            maxCostUsd: number | null;
+            spentCostUsd: number;
+            progress: {
+                sample: number;
+                scored: number;
+                noText: number;
+                failed: number;
+            } | null;
+            error: string | null;
+            completedAt: string | null;
+            awaitingFit: boolean;
+            fitBlockedReason: string | null;
+        } | null;
+        scoreOffer: {
+            backfillId: string;
+            scorerVersionId: string;
+            windowStart: string;
+            cutoff: string;
+            sessions: number;
+            remaining: number;
+            usableSessions: number;
+            estimatedCostUsd: number;
+            suggestedMaxCostUsd: number;
+            rescore: boolean;
+        } | null;
+        pastSessionsNeeded: number;
+        payer: 'ready' | 'no_jev_key' | null;
+        history: Array<{
+            id: string;
+            status: 'running' | 'scanned' | 'done' | 'failed' | 'cancelled' | 'superseded';
+            phase: 'scan' | 'score';
+            createdAt: string;
+            completedAt: string | null;
+            startedByName: string | null;
+            foundSessions: number;
+            scoredSessions: number | null;
+            spentCostUsd: number;
+            maxCostUsd: number | null;
+            error: string | null;
+        }>;
+    };
+};
+
+export type CancelAutoRoutingBackfillResponse = CancelAutoRoutingBackfillResponses[keyof CancelAutoRoutingBackfillResponses];
 
 export type AzureListFilesData = {
     body?: never;
@@ -45999,8 +46070,12 @@ export type GetBootstrapResponses = {
                     hidden?: boolean;
                     displayName?: string | null;
                     plans?: {
+                        apiKey?: {
+                            hidden?: boolean;
+                        };
                         personal?: {
                             hidden?: boolean;
+                            displayName?: string | null;
                         };
                         enterprise?: {
                             hidden?: boolean;
@@ -46361,6 +46436,7 @@ export type GetNewChatBootstrapResponses = {
             isAgentKey?: boolean;
             subscriptionKind?: 'chatgpt' | 'github-copilot' | 'microsoft-365-copilot' | 'x-premium';
             isGithubAppKey?: boolean;
+            plan?: 'apiKey' | 'personal' | 'enterprise';
             githubOrganization?: string | null;
             githubOrganizationName?: string | null;
             labels?: Array<{
@@ -46403,6 +46479,7 @@ export type GetNewChatBootstrapResponses = {
             isAgentKey?: boolean;
             subscriptionKind?: 'chatgpt' | 'github-copilot' | 'microsoft-365-copilot' | 'x-premium';
             isGithubAppKey?: boolean;
+            plan?: 'apiKey' | 'personal' | 'enterprise';
             githubOrganization?: string | null;
             githubOrganizationName?: string | null;
             labels?: Array<{
@@ -46544,8 +46621,6 @@ export type GetNewChatBootstrapResponses = {
                     weights?: {
                         [key: string]: number;
                     };
-                    retries: number;
-                    fallbackEnabled: boolean;
                 } | null;
                 builtInAgentConfig: {
                     name: 'openappa-configuration-agent';
@@ -46979,6 +47054,7 @@ export type GetConversationBootstrapResponses = {
                 isAgentKey?: boolean;
                 subscriptionKind?: 'chatgpt' | 'github-copilot' | 'microsoft-365-copilot' | 'x-premium';
                 isGithubAppKey?: boolean;
+                plan?: 'apiKey' | 'personal' | 'enterprise';
                 githubOrganization?: string | null;
                 githubOrganizationName?: string | null;
                 labels?: Array<{
@@ -47021,6 +47097,7 @@ export type GetConversationBootstrapResponses = {
                 isAgentKey?: boolean;
                 subscriptionKind?: 'chatgpt' | 'github-copilot' | 'microsoft-365-copilot' | 'x-premium';
                 isGithubAppKey?: boolean;
+                plan?: 'apiKey' | 'personal' | 'enterprise';
                 githubOrganization?: string | null;
                 githubOrganizationName?: string | null;
                 labels?: Array<{
@@ -47162,8 +47239,6 @@ export type GetConversationBootstrapResponses = {
                         weights?: {
                             [key: string]: number;
                         };
-                        retries: number;
-                        fallbackEnabled: boolean;
                     } | null;
                     builtInAgentConfig: {
                         name: 'openappa-configuration-agent';
@@ -68543,13 +68618,16 @@ export type GetGuardrailsDeploymentResponses = {
      * Default Response
      */
     200: {
+        mode: 'off' | 'observe' | 'enforce';
+        personApproval: 'ask' | 'auto_unattended' | 'auto_everywhere';
+        enforcedMarks: Array<string>;
         enabled: boolean;
         unsupportedClientAction: 'bypass' | 'block';
         breakTheGlassEnabled: boolean;
         humanApprovalMode: 'block' | 'unattended' | 'everywhere';
         unapprovableBlockMode: 'refuse' | 'allow';
         environmentOverrides: Array<{
-            setting: 'humanApprovalMode' | 'unapprovableBlockMode';
+            setting: 'humanApprovalMode' | 'personApproval' | 'unapprovableBlockMode';
             variable: string;
         }>;
         annotatorModelId: string | null;
@@ -68563,6 +68641,9 @@ export type GetGuardrailsDeploymentResponse = GetGuardrailsDeploymentResponses[k
 
 export type UpdateGuardrailsDeploymentData = {
     body: {
+        mode?: 'off' | 'observe' | 'enforce';
+        personApproval?: 'ask' | 'auto_unattended' | 'auto_everywhere';
+        enforcedMarks?: Array<string>;
         enabled?: boolean;
         unsupportedClientAction?: 'bypass' | 'block';
         breakTheGlassEnabled?: boolean;
@@ -68649,19 +68730,23 @@ export type UpdateGuardrailsDeploymentResponses = {
      * Default Response
      */
     200: {
+        mode: 'off' | 'observe' | 'enforce';
+        personApproval: 'ask' | 'auto_unattended' | 'auto_everywhere';
+        enforcedMarks: Array<string>;
         enabled: boolean;
         unsupportedClientAction: 'bypass' | 'block';
         breakTheGlassEnabled: boolean;
         humanApprovalMode: 'block' | 'unattended' | 'everywhere';
         unapprovableBlockMode: 'refuse' | 'allow';
         environmentOverrides: Array<{
-            setting: 'humanApprovalMode' | 'unapprovableBlockMode';
+            setting: 'humanApprovalMode' | 'personApproval' | 'unapprovableBlockMode';
             variable: string;
         }>;
         annotatorModelId: string | null;
         annotatorLlmApiKeyId: string | null;
         featureEnabled: boolean;
         active: boolean;
+        warnings: Array<string>;
     };
 };
 
@@ -110739,6 +110824,7 @@ export type GetLlmProviderApiKeysResponses = {
         isAgentKey?: boolean;
         subscriptionKind?: 'chatgpt' | 'github-copilot' | 'microsoft-365-copilot' | 'x-premium';
         isGithubAppKey?: boolean;
+        plan?: 'apiKey' | 'personal' | 'enterprise';
         githubOrganization?: string | null;
         githubOrganizationName?: string | null;
         labels?: Array<{
@@ -110912,6 +110998,7 @@ export type CreateLlmProviderApiKeyResponses = {
         isAgentKey?: boolean;
         subscriptionKind?: 'chatgpt' | 'github-copilot' | 'microsoft-365-copilot' | 'x-premium';
         isGithubAppKey?: boolean;
+        plan?: 'apiKey' | 'personal' | 'enterprise';
         githubOrganization?: string | null;
         githubOrganizationName?: string | null;
         labels?: Array<{
@@ -111040,6 +111127,7 @@ export type GetAvailableLlmProviderApiKeysResponses = {
         isAgentKey?: boolean;
         subscriptionKind?: 'chatgpt' | 'github-copilot' | 'microsoft-365-copilot' | 'x-premium';
         isGithubAppKey?: boolean;
+        plan?: 'apiKey' | 'personal' | 'enterprise';
         githubOrganization?: string | null;
         githubOrganizationName?: string | null;
         labels?: Array<{
@@ -111255,6 +111343,7 @@ export type GetLlmProviderApiKeyResponses = {
         isAgentKey?: boolean;
         subscriptionKind?: 'chatgpt' | 'github-copilot' | 'microsoft-365-copilot' | 'x-premium';
         isGithubAppKey?: boolean;
+        plan?: 'apiKey' | 'personal' | 'enterprise';
         githubOrganization?: string | null;
         githubOrganizationName?: string | null;
         labels?: Array<{
@@ -111403,6 +111492,7 @@ export type UpdateLlmProviderApiKeyResponses = {
         isAgentKey?: boolean;
         subscriptionKind?: 'chatgpt' | 'github-copilot' | 'microsoft-365-copilot' | 'x-premium';
         isGithubAppKey?: boolean;
+        plan?: 'apiKey' | 'personal' | 'enterprise';
         githubOrganization?: string | null;
         githubOrganizationName?: string | null;
         labels?: Array<{
@@ -111532,6 +111622,7 @@ export type ReconnectLlmProviderApiKeyResponses = {
         isAgentKey?: boolean;
         subscriptionKind?: 'chatgpt' | 'github-copilot' | 'microsoft-365-copilot' | 'x-premium';
         isGithubAppKey?: boolean;
+        plan?: 'apiKey' | 'personal' | 'enterprise';
         githubOrganization?: string | null;
         githubOrganizationName?: string | null;
         labels?: Array<{
@@ -132527,7 +132618,12 @@ export type UpdateRoleResponse = UpdateRoleResponses[keyof UpdateRoleResponses];
 export type GetOrganizationData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * `omit` returns the logos and the favicon as null. They can be megabytes; the appearance settings carry them.
+         */
+        images?: 'include' | 'omit';
+    };
     url: '/api/organization';
 };
 
@@ -132707,8 +132803,12 @@ export type GetOrganizationResponses = {
                 hidden?: boolean;
                 displayName?: string | null;
                 plans?: {
+                    apiKey?: {
+                        hidden?: boolean;
+                    };
                     personal?: {
                         hidden?: boolean;
+                        displayName?: string | null;
                     };
                     enterprise?: {
                         hidden?: boolean;
@@ -133192,8 +133292,12 @@ export type UpdateAppearanceSettingsResponses = {
                 hidden?: boolean;
                 displayName?: string | null;
                 plans?: {
+                    apiKey?: {
+                        hidden?: boolean;
+                    };
                     personal?: {
                         hidden?: boolean;
+                        displayName?: string | null;
                     };
                     enterprise?: {
                         hidden?: boolean;
@@ -133441,8 +133545,12 @@ export type UpdateSecuritySettingsResponses = {
                 hidden?: boolean;
                 displayName?: string | null;
                 plans?: {
+                    apiKey?: {
+                        hidden?: boolean;
+                    };
                     personal?: {
                         hidden?: boolean;
+                        displayName?: string | null;
                     };
                     enterprise?: {
                         hidden?: boolean;
@@ -133686,8 +133794,12 @@ export type UpdateMcpSettingsResponses = {
                 hidden?: boolean;
                 displayName?: string | null;
                 plans?: {
+                    apiKey?: {
+                        hidden?: boolean;
+                    };
                     personal?: {
                         hidden?: boolean;
+                        displayName?: string | null;
                     };
                     enterprise?: {
                         hidden?: boolean;
@@ -133930,8 +134042,12 @@ export type UpdateSkillsSettingsResponses = {
                 hidden?: boolean;
                 displayName?: string | null;
                 plans?: {
+                    apiKey?: {
+                        hidden?: boolean;
+                    };
                     personal?: {
                         hidden?: boolean;
+                        displayName?: string | null;
                     };
                     enterprise?: {
                         hidden?: boolean;
@@ -134598,8 +134714,12 @@ export type UpdateAgentSettingsResponses = {
                 hidden?: boolean;
                 displayName?: string | null;
                 plans?: {
+                    apiKey?: {
+                        hidden?: boolean;
+                    };
                     personal?: {
                         hidden?: boolean;
+                        displayName?: string | null;
                     };
                     enterprise?: {
                         hidden?: boolean;
@@ -134866,8 +134986,12 @@ export type UpdateConnectionSettingsResponses = {
                 hidden?: boolean;
                 displayName?: string | null;
                 plans?: {
+                    apiKey?: {
+                        hidden?: boolean;
+                    };
                     personal?: {
                         hidden?: boolean;
+                        displayName?: string | null;
                     };
                     enterprise?: {
                         hidden?: boolean;
@@ -134968,8 +135092,12 @@ export type UpdateIntegrationSettingsData = {
                 hidden?: boolean;
                 displayName?: string | null;
                 plans?: {
+                    apiKey?: {
+                        hidden?: boolean;
+                    };
                     personal?: {
                         hidden?: boolean;
+                        displayName?: string | null;
                     };
                     enterprise?: {
                         hidden?: boolean;
@@ -135170,8 +135298,12 @@ export type UpdateIntegrationSettingsResponses = {
                 hidden?: boolean;
                 displayName?: string | null;
                 plans?: {
+                    apiKey?: {
+                        hidden?: boolean;
+                    };
                     personal?: {
                         hidden?: boolean;
+                        displayName?: string | null;
                     };
                     enterprise?: {
                         hidden?: boolean;
@@ -135424,8 +135556,12 @@ export type UpdateDefaultEnvironmentResponses = {
                 hidden?: boolean;
                 displayName?: string | null;
                 plans?: {
+                    apiKey?: {
+                        hidden?: boolean;
+                    };
                     personal?: {
                         hidden?: boolean;
+                        displayName?: string | null;
                     };
                     enterprise?: {
                         hidden?: boolean;
@@ -135674,8 +135810,12 @@ export type UpdateAuthSettingsResponses = {
                 hidden?: boolean;
                 displayName?: string | null;
                 plans?: {
+                    apiKey?: {
+                        hidden?: boolean;
+                    };
                     personal?: {
                         hidden?: boolean;
+                        displayName?: string | null;
                     };
                     enterprise?: {
                         hidden?: boolean;
@@ -135925,8 +136065,12 @@ export type UpdateKnowledgeSettingsResponses = {
                 hidden?: boolean;
                 displayName?: string | null;
                 plans?: {
+                    apiKey?: {
+                        hidden?: boolean;
+                    };
                     personal?: {
                         hidden?: boolean;
+                        displayName?: string | null;
                     };
                     enterprise?: {
                         hidden?: boolean;
@@ -136166,8 +136310,12 @@ export type DropEmbeddingConfigResponses = {
                 hidden?: boolean;
                 displayName?: string | null;
                 plans?: {
+                    apiKey?: {
+                        hidden?: boolean;
+                    };
                     personal?: {
                         hidden?: boolean;
+                        displayName?: string | null;
                     };
                     enterprise?: {
                         hidden?: boolean;
@@ -136769,8 +136917,12 @@ export type CompleteOnboardingResponses = {
                 hidden?: boolean;
                 displayName?: string | null;
                 plans?: {
+                    apiKey?: {
+                        hidden?: boolean;
+                    };
                     personal?: {
                         hidden?: boolean;
+                        displayName?: string | null;
                     };
                     enterprise?: {
                         hidden?: boolean;
@@ -138120,6 +138272,10 @@ export type GetPluginsData = {
          * Keep only objects authored by one of these user IDs (comma-separated). Narrows the rows the caller can already read. Omit for no filtering.
          */
         owner?: Array<string>;
+        /**
+         * `deleted` lists deleted plugins instead of the live ones. Only for a caller who can update every plugin.
+         */
+        status?: 'active' | 'deleted';
     };
     url: '/api/plugins';
 };
@@ -138229,7 +138385,6 @@ export type GetPluginsResponses = {
         approvedContentHash: string | null;
         approvedAt: string | null;
         approvedBy: string | null;
-        enabled: boolean;
         createdByServiceAccountId: string | null;
         createdAt: string;
         updatedAt: string;
@@ -138420,7 +138575,6 @@ export type CreatePluginResponses = {
         approvedContentHash: string | null;
         approvedAt: string | null;
         approvedBy: string | null;
-        enabled: boolean;
         createdByServiceAccountId: string | null;
         createdAt: string;
         updatedAt: string;
@@ -138745,7 +138899,6 @@ export type ImportGithubPluginMarketplaceResponses = {
             approvedContentHash: string | null;
             approvedAt: string | null;
             approvedBy: string | null;
-            enabled: boolean;
             createdByServiceAccountId: string | null;
             createdAt: string;
             updatedAt: string;
@@ -139058,7 +139211,6 @@ export type ImportGithubPluginResponses = {
         approvedContentHash: string | null;
         approvedAt: string | null;
         approvedBy: string | null;
-        enabled: boolean;
         createdByServiceAccountId: string | null;
         createdAt: string;
         updatedAt: string;
@@ -139335,7 +139487,6 @@ export type ApplyGithubPluginUpdateResponses = {
         approvedContentHash: string | null;
         approvedAt: string | null;
         approvedBy: string | null;
-        enabled: boolean;
         createdByServiceAccountId: string | null;
         createdAt: string;
         updatedAt: string;
@@ -139495,7 +139646,6 @@ export type UpdatePluginGithubSyncResponses = {
         approvedContentHash: string | null;
         approvedAt: string | null;
         approvedBy: string | null;
-        enabled: boolean;
         createdByServiceAccountId: string | null;
         createdAt: string;
         updatedAt: string;
@@ -139829,7 +139979,6 @@ export type GetPluginResponses = {
         approvedContentHash: string | null;
         approvedAt: string | null;
         approvedBy: string | null;
-        enabled: boolean;
         createdByServiceAccountId: string | null;
         createdAt: string;
         updatedAt: string;
@@ -139877,8 +140026,11 @@ export type UpdatePluginData = {
          * Emoji or base64 image data URL shown with the name.
          */
         icon?: string | null;
-        enabled?: boolean;
         supportedPlatforms?: Array<'posix' | 'windows'>;
+        /**
+         * The client the plugin is for. Manual plugins only: a Git plugin's client is the one its repository was imported for. The files are left as they are, so they have to suit the new client's layout.
+         */
+        clientType?: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
         labels?: Array<{
             key: string;
             value: string;
@@ -139901,6 +140053,10 @@ export type UpdatePluginData = {
             encoding?: 'utf8' | 'base64';
             mode?: '100644' | '100755';
         }>;
+        /**
+         * The plugin's `contentHash` when `files` was composed. When sent, the files are replaced only while the plugin still has that hash; otherwise the save is refused with 409. Omit to replace the files whatever they are now.
+         */
+        baseContentHash?: string;
     };
     path: {
         id: string;
@@ -140018,7 +140174,6 @@ export type UpdatePluginResponses = {
         approvedContentHash: string | null;
         approvedAt: string | null;
         approvedBy: string | null;
-        enabled: boolean;
         createdByServiceAccountId: string | null;
         createdAt: string;
         updatedAt: string;
@@ -140057,6 +140212,460 @@ export type UpdatePluginResponses = {
 };
 
 export type UpdatePluginResponse = UpdatePluginResponses[keyof UpdatePluginResponses];
+
+export type GetPluginVersionsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/plugins/{id}/versions';
+};
+
+export type GetPluginVersionsErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetPluginVersionsError = GetPluginVersionsErrors[keyof GetPluginVersionsErrors];
+
+export type GetPluginVersionsResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        data: Array<{
+            id: string;
+            pluginId: string;
+            version: number;
+            contentHash: string;
+            sourceCommit: string | null;
+            createdAt: string;
+        }>;
+        pagination: {
+            currentPage: number;
+            limit: number;
+            total: number;
+            totalPages: number;
+            hasNext: boolean;
+            hasPrev: boolean;
+        };
+    };
+};
+
+export type GetPluginVersionsResponse = GetPluginVersionsResponses[keyof GetPluginVersionsResponses];
+
+export type GetPluginVersionData = {
+    body?: never;
+    path: {
+        id: string;
+        version: number;
+    };
+    query?: never;
+    url: '/api/plugins/{id}/versions/{version}';
+};
+
+export type GetPluginVersionErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetPluginVersionError = GetPluginVersionErrors[keyof GetPluginVersionErrors];
+
+export type GetPluginVersionResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        pluginId: string;
+        version: number;
+        contentHash: string;
+        sourceCommit: string | null;
+        createdAt: string;
+        files: Array<{
+            id: string;
+            versionId: string;
+            path: string;
+            content: string;
+            encoding: 'utf8' | 'base64';
+            mode: '100644' | '100755';
+            digest: string;
+        }>;
+    };
+};
+
+export type GetPluginVersionResponse = GetPluginVersionResponses[keyof GetPluginVersionResponses];
+
+export type RestorePluginData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/plugins/{id}/restore';
+};
+
+export type RestorePluginErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type RestorePluginError = RestorePluginErrors[keyof RestorePluginErrors];
+
+export type RestorePluginResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        organizationId: string;
+        authorId: string | null;
+        scope: 'personal' | 'team' | 'org';
+        clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
+        supportedPlatforms: Array<'posix' | 'windows'>;
+        pluginSlug: string;
+        displayName: string;
+        description: string;
+        icon: string | null;
+        contentHash: string;
+        sourceKind: 'manual' | 'github';
+        sourceRepo: string | null;
+        sourceRef: string | null;
+        sourceSha: string | null;
+        sourceSubdir: string | null;
+        sourceExclude: Array<string>;
+        sourceMarketplaceRepo: string | null;
+        sourceMarketplacePath: string | null;
+        sourceMarketplacePluginName: string | null;
+        githubSyncInterval: '15m' | '1h' | '1d' | null;
+        githubSyncRef: string | null;
+        githubAppConfigId: string | null;
+        githubPatId: string | null;
+        sourceProvider: 'github' | 'gitlab' | null;
+        sourceOrigin: string | null;
+        gitlabTokenId: string | null;
+        lastSyncedAt: string | null;
+        lastSyncError: string | null;
+        pendingSourceSha: string | null;
+        pendingContentHash: string | null;
+        pendingDetectedAt: string | null;
+        sourceId: string | null;
+        approvedContentHash: string | null;
+        approvedAt: string | null;
+        approvedBy: string | null;
+        createdByServiceAccountId: string | null;
+        createdAt: string;
+        updatedAt: string;
+        deletedAt: string | null;
+        teams: Array<{
+            id: string;
+            name: string;
+        }>;
+        users: Array<{
+            id: string;
+            name: string;
+            email: string;
+        }>;
+        labels: Array<{
+            key: string;
+            value: string;
+            keyId?: string;
+            valueId?: string;
+        }>;
+        createdBy: {
+            id: string;
+            type?: 'user' | 'service_account';
+            name: string | null;
+            email: string | null;
+        } | null;
+        files: Array<{
+            id: string;
+            pluginId: string;
+            path: string;
+            content: string;
+            encoding: 'utf8' | 'base64';
+            mode: '100644' | '100755';
+            digest: string;
+        }>;
+    };
+};
+
+export type RestorePluginResponse = RestorePluginResponses[keyof RestorePluginResponses];
+
+export type PermanentlyDeletePluginData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/plugins/{id}/permanent';
+};
+
+export type PermanentlyDeletePluginErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type PermanentlyDeletePluginError = PermanentlyDeletePluginErrors[keyof PermanentlyDeletePluginErrors];
+
+export type PermanentlyDeletePluginResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        success: boolean;
+    };
+};
+
+export type PermanentlyDeletePluginResponse = PermanentlyDeletePluginResponses[keyof PermanentlyDeletePluginResponses];
 
 export type GetPluginSkillsData = {
     body?: never;
@@ -140144,7 +140753,6 @@ export type GetPluginSkillsResponses = {
         pluginSlug: string;
         sourceRepo: string | null;
         sourceMarketplaceRepo: string | null;
-        pluginEnabled: boolean;
         scope: 'personal' | 'team' | 'org';
         clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
         supportedPlatforms: Array<'posix' | 'windows'>;
@@ -140355,7 +140963,6 @@ export type GetPluginSkillResponses = {
         pluginSlug: string;
         sourceRepo: string | null;
         sourceMarketplaceRepo: string | null;
-        pluginEnabled: boolean;
         scope: 'personal' | 'team' | 'org';
         clientType: 'claude-code' | 'claude-desktop' | 'copilot-cli' | 'codex' | 'cursor';
         supportedPlatforms: Array<'posix' | 'windows'>;
@@ -143977,7 +144584,10 @@ export type CreateScheduleTriggerData = {
     body: {
         name: string;
         agentId?: string;
-        projectId: string;
+        /**
+         * Project that holds the schedule. Omit to create a private project named after the schedule; agentId is then required.
+         */
+        projectId?: string;
         enabled?: boolean;
         cronExpression: string;
         timezone: string;
@@ -147813,6 +148423,12 @@ export type CreateSkillErrors = {
             message: string;
             type: 'api_validation_error';
             internal_code?: string;
+            details?: {
+                /**
+                 * The line of SKILL.md to fix, counted from 1. Sent with `internal_code` `skill_manifest_invalid`.
+                 */
+                line: number;
+            };
         };
     };
     /**
@@ -148258,6 +148874,12 @@ export type UpdateSkillErrors = {
             message: string;
             type: 'api_validation_error';
             internal_code?: string;
+            details?: {
+                /**
+                 * The line of SKILL.md to fix, counted from 1. Sent with `internal_code` `skill_manifest_invalid`.
+                 */
+                line: number;
+            };
         };
     };
     /**
@@ -148984,6 +149606,105 @@ export type BulkDeleteSkillsResponses = {
 
 export type BulkDeleteSkillsResponse = BulkDeleteSkillsResponses[keyof BulkDeleteSkillsResponses];
 
+export type BulkRestoreSkillsData = {
+    body: {
+        /**
+         * Skills to act on. Duplicates are collapsed.
+         */
+        skillIds: Array<string>;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/skills/bulk-restore';
+};
+
+export type BulkRestoreSkillsErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type BulkRestoreSkillsError = BulkRestoreSkillsErrors[keyof BulkRestoreSkillsErrors];
+
+export type BulkRestoreSkillsResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        succeeded: Array<{
+            id: string;
+            name: string;
+        }>;
+        failed: Array<{
+            id: string;
+            name: string | null;
+            error: string;
+        }>;
+    };
+};
+
+export type BulkRestoreSkillsResponse = BulkRestoreSkillsResponses[keyof BulkRestoreSkillsResponses];
+
 export type RestoreSkillData = {
     body?: never;
     path: {
@@ -149229,6 +149950,105 @@ export type PermanentlyDeleteSkillResponses = {
 };
 
 export type PermanentlyDeleteSkillResponse = PermanentlyDeleteSkillResponses[keyof PermanentlyDeleteSkillResponses];
+
+export type BulkPermanentlyDeleteSkillsData = {
+    body: {
+        /**
+         * Skills to act on. Duplicates are collapsed.
+         */
+        skillIds: Array<string>;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/skills/bulk-permanent-delete';
+};
+
+export type BulkPermanentlyDeleteSkillsErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type BulkPermanentlyDeleteSkillsError = BulkPermanentlyDeleteSkillsErrors[keyof BulkPermanentlyDeleteSkillsErrors];
+
+export type BulkPermanentlyDeleteSkillsResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        succeeded: Array<{
+            id: string;
+            name: string;
+        }>;
+        failed: Array<{
+            id: string;
+            name: string | null;
+            error: string;
+        }>;
+    };
+};
+
+export type BulkPermanentlyDeleteSkillsResponse = BulkPermanentlyDeleteSkillsResponses[keyof BulkPermanentlyDeleteSkillsResponses];
 
 export type ResetSkillData = {
     body?: never;

@@ -32,9 +32,7 @@ import { spiffeIssuer } from "../spiffe-issuer";
 // Declared before the class: its singleton is created at module load.
 const ACTOR_TOKEN_EXPIRY_MARGIN_SECONDS = 300;
 
-class Rfc8693TokenExchangeStrategy
-  implements EnterpriseCredentialExchangeStrategy
-{
+class Rfc8693TokenExchangeStrategy implements EnterpriseCredentialExchangeStrategy {
   private actorTokenCache = new LRUCacheManager<string>({ maxSize: 1_000 });
 
   async exchangeCredential(

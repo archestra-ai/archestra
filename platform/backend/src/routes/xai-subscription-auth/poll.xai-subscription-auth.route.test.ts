@@ -77,9 +77,8 @@ describe("POST /api/xai-subscription-auth/device/poll", () => {
       (request as typeof request & { user: User }).user = user;
     });
 
-    const { default: xaiSubscriptionAuthRoutes } = await import(
-      "./xai-subscription-auth.routes"
-    );
+    const { default: xaiSubscriptionAuthRoutes } =
+      await import("./xai-subscription-auth.routes");
     await app.register(xaiSubscriptionAuthRoutes);
   });
 

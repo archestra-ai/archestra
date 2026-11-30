@@ -1,10 +1,10 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { usePathname, useRouter } from "@/lib/navigation";
 import { SectionNav } from "./section-nav";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 const push = vi.fn();
 
 const items = [

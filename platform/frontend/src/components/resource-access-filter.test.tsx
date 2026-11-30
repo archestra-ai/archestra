@@ -4,7 +4,6 @@ import { render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useSearchParams } from "next/navigation";
 import type { ComponentProps } from "react";
 import {
   afterAll,
@@ -18,13 +17,14 @@ import {
 } from "vitest";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import {
   ResourceAccessFilter,
   useResourceAccessParam,
 } from "./resource-access-filter";
 import { useScopeFilterParams } from "./resource-scope-filter";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/hooks/use-app-name");
 vi.mock("@/lib/agent.query", () => ({

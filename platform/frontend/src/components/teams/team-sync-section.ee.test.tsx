@@ -39,11 +39,11 @@ describe("TeamSyncSection", () => {
     serveLinks([]);
     vi.mocked(archestraApiSdk.addTeamExternalGroup).mockResolvedValue({
       data: {},
-      // biome-ignore lint/suspicious/noExplicitAny: partial sdk result stub
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
     } as any);
     vi.mocked(archestraApiSdk.removeTeamExternalGroup).mockResolvedValue({
       data: { success: true },
-      // biome-ignore lint/suspicious/noExplicitAny: partial sdk result stub
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
     } as any);
   });
 
@@ -224,7 +224,7 @@ describe("TeamSyncSection", () => {
 function serveLinks(links: GroupLink[]) {
   vi.mocked(archestraApiSdk.getTeamExternalGroups).mockResolvedValue({
     data: links,
-    // biome-ignore lint/suspicious/noExplicitAny: partial sdk result stub
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
   } as any);
 }
 

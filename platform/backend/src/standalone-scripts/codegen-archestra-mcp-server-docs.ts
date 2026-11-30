@@ -167,7 +167,7 @@ const toolAvailabilityNotes: Partial<Record<ArchestraToolShortName, string>> = {
 
 // === Script entry point ===
 
-async function main() {
+export async function generateArchestraMcpServerDocs() {
   logger.info("Generating Archestra MCP Server documentation...");
 
   const docsFilePath = path.join(
@@ -529,8 +529,18 @@ function truncateDescription(description: string): string {
   return cleaned;
 }
 
-function escapeTableCell(text: string): string {
-  return text.replace(/\|/g, "\\|");
+/**
+ * Makes text safe for a Markdown table cell: escapes `|`, and turns `<` and `>` outside inline
+ * code into entities, so a placeholder such as `role:<roleId>` is not parsed as an HTML tag.
+ */
+export function escapeTableCell(text: string): string {
+  return text
+    .replace(/\|/g, "\\|")
+    .split(/(`[^`]*`)/)
+    .map((part, index) =>
+      index % 2 ? part : part.replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+    )
+    .join("");
 }
 
 export function formatToolPermission(
@@ -893,7 +903,7 @@ function linkPermissionMentions(markdown: string): string {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((error) => {
+  generateArchestraMcpServerDocs().catch((error) => {
     logger.error({ error }, "Error generating documentation");
     process.exit(1);
   });

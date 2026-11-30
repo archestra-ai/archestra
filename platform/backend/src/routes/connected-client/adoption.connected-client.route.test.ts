@@ -105,34 +105,34 @@ describe("GET /api/connected-clients/adoption", () => {
     [ADMIN_ROLE_NAME, 200],
     // clientConnection:read shows an editor their own events, not everyone's.
     [EDITOR_ROLE_NAME, 403],
-  ] as const)("needs clientConnection:admin: %s gets %i", async ([
-    role,
-    statusCode,
-  ], { makeUser, makeMember }) => {
-    const caller = await makeUser();
-    await makeMember(caller.id, organizationId, { role });
-    const { default: routes } = await import("./connected-client.routes");
-    const gated = await authenticatedRouteApp({
-      organizationId,
-      routes: [routes],
-    });
-    try {
-      for (const url of [
-        "/api/connected-clients/adoption",
-        "/api/connected-clients/adoption/usage",
-        "/api/connected-clients/adoption/members",
-      ]) {
-        const response = await gated.inject({
-          method: "GET",
-          url,
-          headers: { [USER_HEADER]: caller.id },
-        });
-        expect(response.statusCode).toBe(statusCode);
+  ] as const)(
+    "needs clientConnection:admin: %s gets %i",
+    async ([role, statusCode], { makeUser, makeMember }) => {
+      const caller = await makeUser();
+      await makeMember(caller.id, organizationId, { role });
+      const { default: routes } = await import("./connected-client.routes");
+      const gated = await authenticatedRouteApp({
+        organizationId,
+        routes: [routes],
+      });
+      try {
+        for (const url of [
+          "/api/connected-clients/adoption",
+          "/api/connected-clients/adoption/usage",
+          "/api/connected-clients/adoption/members",
+        ]) {
+          const response = await gated.inject({
+            method: "GET",
+            url,
+            headers: { [USER_HEADER]: caller.id },
+          });
+          expect(response.statusCode).toBe(statusCode);
+        }
+      } finally {
+        await gated.close();
       }
-    } finally {
-      await gated.close();
-    }
-  });
+    },
+  );
 
   test("a member with no setup and no traffic is not connected", async ({
     makeUser,

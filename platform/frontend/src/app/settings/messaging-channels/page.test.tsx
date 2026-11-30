@@ -1,9 +1,9 @@
 import { render } from "@testing-library/react";
-import { useRouter } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useRouter } from "@/lib/navigation";
 import MessagingChannelSettingsPage from "./page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 const useTriggerStatuses = vi.fn();
 vi.mock("./_parts/use-trigger-statuses", () => ({

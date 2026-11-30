@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type UseFormReturn, useForm } from "react-hook-form";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -164,21 +164,24 @@ describe("LlmProviderApiKeyForm", () => {
     "github-copilot",
     "microsoft-365-copilot",
     "xai",
-  ] as const)("hides advanced settings and labels in the %s subscription dialog", (provider) => {
-    renderForm({
-      defaults: { provider, authMethod: "subscription" },
-      credentialMode: "subscription",
-      progressive: true,
-      withLabels: true,
-    });
+  ] as const)(
+    "hides advanced settings and labels in the %s subscription dialog",
+    (provider) => {
+      renderForm({
+        defaults: { provider, authMethod: "subscription" },
+        credentialMode: "subscription",
+        progressive: true,
+        withLabels: true,
+      });
 
-    expect(
-      screen.queryByRole("button", { name: "Advanced" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("Labels", { exact: true }),
-    ).not.toBeInTheDocument();
-  });
+      expect(
+        screen.queryByRole("button", { name: "Advanced" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Labels", { exact: true }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("shows only sign-in content for a focused subscription flow", () => {
     renderForm({
@@ -478,6 +481,51 @@ describe("LlmProviderApiKeyForm", () => {
     });
   });
 
+  it("offers the ChatGPT tab only while ChatGPT is on, under the organization's name", async () => {
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          openai: { plans: { personal: { displayName: "Company ChatGPT" } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+    renderForm();
+
+    expect(
+      await screen.findByRole("tab", { name: "Company ChatGPT" }),
+    ).toBeInTheDocument();
+    cleanup();
+
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          openai: { plans: { personal: { hidden: true } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+    renderForm();
+
+    await waitFor(() => expect(form.getValues("name")).toBe("OpenAI"));
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(form.getValues("authMethod")).toBe("api-key");
+  });
+
+  it("opens on the ChatGPT sign-in when OpenAI API keys are off", async () => {
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        modelProviderOverrides: {
+          openai: { plans: { apiKey: { hidden: true } } },
+        },
+      },
+    } as unknown as ReturnType<typeof useOrganization>);
+    renderForm();
+
+    await waitFor(() =>
+      expect(form.getValues("authMethod")).toBe("subscription"),
+    );
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+  });
+
   it("retitles the auto-filled name to match the OpenAI credential type", async () => {
     // Selecting the ChatGPT Subscription tab must rename the auto-filled key
     // from "OpenAI", so it is not saved under the wrong, confusing name.
@@ -640,23 +688,21 @@ describe("LlmProviderApiKeyForm", () => {
       });
       return Boolean(
         baseUrl.compareDocumentPosition(advanced) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
+        Node.DOCUMENT_POSITION_FOLLOWING,
       );
     }
 
-    it.each([
-      "vllm",
-      "ollama",
-      "ollama-native",
-      "archestra",
-    ] as const)("shows the endpoint above Advanced for %s", async (provider) => {
-      renderForm({ defaults: { provider }, progressive: true });
+    it.each(["vllm", "ollama", "ollama-native", "archestra"] as const)(
+      "shows the endpoint above Advanced for %s",
+      async (provider) => {
+        renderForm({ defaults: { provider }, progressive: true });
 
-      await waitFor(() => {
-        expect(screen.getByText("Base URL")).toBeInTheDocument();
-      });
-      expect(baseUrlPrecedesAdvancedSettings()).toBe(true);
-    });
+        await waitFor(() => {
+          expect(screen.getByText("Base URL")).toBeInTheDocument();
+        });
+        expect(baseUrlPrecedesAdvancedSettings()).toBe(true);
+      },
+    );
 
     it("keeps the endpoint inside Advanced for a cloud provider", async () => {
       const user = userEvent.setup();

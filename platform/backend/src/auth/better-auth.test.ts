@@ -76,9 +76,8 @@ vi.mock("@/config", async (importOriginal) => {
 
 // Import after mock setup (dynamic import needed because of the mock)
 const { default: config } = await import("@/config");
-const { auth, handleAfterHook, handleBeforeHook } = await import(
-  "./better-auth"
-);
+const { auth, handleAfterHook, handleBeforeHook } =
+  await import("./better-auth");
 
 /**
  * Creates a mock JWT idToken with the given claims.
@@ -4071,11 +4070,11 @@ describe("auth event audit logging", () => {
     // Typed loosely on purpose — the fixture types are not exported and we
     // only need their runtime contracts here.
     async function captureIp(
-      // biome-ignore lint/suspicious/noExplicitAny: test helper uses fixture functions inferred at call site
+      // oxlint-disable-next-line typescript/no-explicit-any -- test helper uses fixture functions inferred at call site
       makeUser: any,
-      // biome-ignore lint/suspicious/noExplicitAny: test helper uses fixture functions inferred at call site
+      // oxlint-disable-next-line typescript/no-explicit-any -- test helper uses fixture functions inferred at call site
       makeOrganization: any,
-      // biome-ignore lint/suspicious/noExplicitAny: test helper uses fixture functions inferred at call site
+      // oxlint-disable-next-line typescript/no-explicit-any -- test helper uses fixture functions inferred at call site
       makeMember: any,
       headers: Record<string, string>,
     ): Promise<string | null | undefined> {
@@ -5221,9 +5220,8 @@ describe("SSO account linking onto existing password users", () => {
     const admin = await makeUser();
     await makeMember(admin.id, org.id, { role: "admin" });
     // What SCIM provisioning creates: a user and member, no account row.
-    const { createPendingSignupMember } = await import(
-      "@/services/pending-signup-member"
-    );
+    const { createPendingSignupMember } =
+      await import("@/services/pending-signup-member");
     const { userId } = await createPendingSignupMember({
       organizationId: org.id,
       email: "provisioned-before-sign-in@example.com",

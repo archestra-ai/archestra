@@ -139,7 +139,7 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       // Construct base URL from request
       const protocol = request.headers["x-forwarded-proto"] || "http";
-      const host = request.headers.host || "localhost:9000";
+      const host = request.headers.host || "localhost:3000";
       const baseUrl = `${protocol}://${host}`;
 
       // Build skills array with a single skill representing the agent

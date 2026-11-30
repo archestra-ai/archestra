@@ -16,11 +16,11 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ConnectionClientMultiSelect } from "@/app/connection/client-multi-select";
 import { CONNECT_CLIENTS, type ConnectClient } from "@/app/connection/clients";
+import { ConnectionPlatformMultiSelect } from "@/app/connection/platform-select";
 import {
   CONNECT_PLATFORM_OPTIONS,
   type ConnectPlatformOption,
 } from "@/app/connection/platform.utils";
-import { ConnectionPlatformMultiSelect } from "@/app/connection/platform-select";
 import { RepositoryBar } from "@/components/git/git-setup-chrome";
 import {
   gitAuthFields,
@@ -37,6 +37,10 @@ import {
   ImportSelectionList,
   ImportSettings,
 } from "@/components/git/import-selection";
+import {
+  type RepositoryReadFailure,
+  RepositoryReadNotice,
+} from "@/components/git/repository-read-notice";
 import type { InitialPermissionGrant } from "@/components/initial-resource-permissions";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { SearchInput } from "@/components/search-input";
@@ -52,7 +56,11 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { FieldDescription } from "@/components/ui/field-description";
-import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import {
+  InlineNotice,
+  InlineNoticeBody,
+  InlineNoticeText,
+} from "@/components/ui/inline-notice";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -121,7 +129,16 @@ export function ImportMarketplaceDialog({
   const [previewEntry, setPreviewEntry] = useState<MarketplaceEntry | null>(
     null,
   );
-  const [discoverError, setDiscoverError] = useState<string | null>(null);
+  // A scan ends without plugins in two different ways. `failed`: the
+  // repository could not be read. `nothing-to-import`: it was read, and what
+  // it holds cannot be imported (no plugins, or a manifest that is not valid),
+  // so its access is not the thing to change. The API says which, and its
+  // sentence is shown as it is.
+  const [discoverError, setDiscoverError] = useState<
+    | { kind: "failed"; failure: RepositoryReadFailure }
+    | { kind: "nothing-to-import"; reason: string }
+    | null
+  >(null);
   const [initialGrants, setInitialGrants] = useState<InitialPermissionGrant[]>(
     [],
   );
@@ -198,7 +215,8 @@ export function ImportMarketplaceDialog({
     fields: NonNullable<typeof repositoryFields>,
   ) => {
     setDiscoverError(null);
-    const { data, errorMessage } = await discover.mutateAsync(fields);
+    const { data, errorMessage, errorCode } =
+      await discover.mutateAsync(fields);
     if (data && !data.reason) {
       setMarketplace(data);
       setPlatforms([...CONNECT_PLATFORM_OPTIONS]);
@@ -224,12 +242,17 @@ export function ImportMarketplaceDialog({
         ),
       );
     } else {
-      const message = errorMessage ?? data?.reason ?? null;
-      if (message) setDiscoverError(message);
+      if (errorMessage) {
+        setDiscoverError({
+          kind: "failed",
+          failure: { code: errorCode, message: errorMessage },
+        });
+      } else if (data?.reason) {
+        setDiscoverError({ kind: "nothing-to-import", reason: data.reason });
+      }
     }
   };
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only fire on open
   useEffect(() => {
     if (!open || !initialRepoUrl) return;
     // The marketplace list holds public github.com repositories: skip straight
@@ -245,6 +268,7 @@ export function ImportMarketplaceDialog({
       repoUrl: initial.ok ? initial.repoUrl : initialRepoUrl,
       ...gitAuthFields({ provider: "github", access: { kind: "public" } }),
     });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only fire on open
   }, [open]);
 
   const handleImport = async () => {
@@ -700,14 +724,16 @@ export function ImportMarketplaceDialog({
             <ImportSettings>
               {selectionLimitReached &&
                 totalImportable > PLUGIN_MARKETPLACE_IMPORT_LIMIT && (
-                  <InlineNotice>
-                    <AlertTriangle />
-                    <span className="font-medium">
-                      {PLUGIN_MARKETPLACE_IMPORT_LIMIT}-plugin import limit
-                    </span>
-                    <InlineNoticeText>
-                      Import this batch, then reopen for the next.
-                    </InlineNoticeText>
+                  <InlineNotice className="items-start">
+                    <AlertTriangle className="mt-0.5" />
+                    <InlineNoticeBody>
+                      <span className="font-medium">
+                        {PLUGIN_MARKETPLACE_IMPORT_LIMIT}-plugin import limit
+                      </span>
+                      <InlineNoticeText>
+                        Import this batch, then reopen for the next.
+                      </InlineNoticeText>
+                    </InlineNoticeBody>
                   </InlineNotice>
                 )}
 
@@ -758,16 +784,19 @@ export function ImportMarketplaceDialog({
         <div className="space-y-5">
           <GitSourceStepBody source={source} lastLabel="Plugins" />
           {discoverError && source.step === "repo" ? (
-            <InlineNotice variant="error">
-              <AlertTriangle />
-              <span className="font-medium">Couldn’t read that repository</span>
-              <InlineNoticeText>
-                <span>{discoverError}</span>
-                {source.access?.kind === "public" ? (
-                  <span> Private? Change the access above.</span>
-                ) : null}
-              </InlineNoticeText>
-            </InlineNotice>
+            discoverError.kind === "nothing-to-import" ? (
+              <InlineNotice>
+                <AlertTriangle />
+                <span className="font-medium">
+                  {asSentence(discoverError.reason)}
+                </span>
+              </InlineNotice>
+            ) : (
+              <RepositoryReadNotice
+                failure={discoverError.failure}
+                isPublicAccess={source.access?.kind === "public"}
+              />
+            )
           ) : null}
         </div>
       )}
@@ -997,4 +1026,10 @@ function toSelectionSet(selection: RowSelectionState): Set<string> {
       .filter(([, selected]) => selected)
       .map(([id]) => id),
   );
+}
+
+/** The API's reason with a full stop, as the dialog's other notices end. */
+function asSentence(reason: string): string {
+  const trimmed = reason.trim();
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }

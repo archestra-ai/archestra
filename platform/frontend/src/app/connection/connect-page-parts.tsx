@@ -191,7 +191,7 @@ export function OneOf({
     <Tag className={cn("grid grid-cols-[minmax(0,1fr)]", className)}>
       {children.map((child, index) => (
         <Tag
-          // biome-ignore lint/suspicious/noArrayIndexKey: fixed set of versions
+          // oxlint-disable-next-line react/no-array-index-key -- fixed set of versions
           key={index}
           aria-hidden={index !== shown}
           inert={index !== shown}

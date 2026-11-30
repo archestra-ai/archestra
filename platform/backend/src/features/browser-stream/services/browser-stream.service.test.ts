@@ -1,8 +1,8 @@
 import vm from "node:vm";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { BrowserStreamService } from "./browser-stream.service";
-import { Ok } from "./browser-stream.state.types";
 import { browserStateManager } from "./browser-stream.state-manager";
+import { Ok } from "./browser-stream.state.types";
 
 /**
  * Helper to mock the private executeTool method on BrowserStreamService.

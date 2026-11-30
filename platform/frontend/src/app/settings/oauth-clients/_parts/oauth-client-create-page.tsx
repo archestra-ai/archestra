@@ -1,7 +1,6 @@
 "use client";
 
 import { ArrowLeft, ArrowRight } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import {
@@ -9,6 +8,10 @@ import {
   useSetSettingsPageHeader,
 } from "@/app/settings/layout";
 import type { ProfileLabelsRef } from "@/components/agent-labels";
+import {
+  type CreatedCredentials,
+  OAuthClientCreatedDialog,
+} from "@/components/oauth-client-created-dialog";
 import { OAuthClientBasicsFields } from "@/components/oauth-client/basics-fields";
 import {
   newOauthClientFormValues,
@@ -19,10 +22,6 @@ import {
   resolveOauthClientFormBody,
   useOauthClientScopeChange,
 } from "@/components/oauth-client/configuration-fields";
-import {
-  type CreatedCredentials,
-  OAuthClientCreatedDialog,
-} from "@/components/oauth-client-created-dialog";
 import { PageBackLink } from "@/components/page-back-link";
 import {
   SettingsSection,
@@ -34,6 +33,7 @@ import { WizardFooter } from "@/components/wizard-footer";
 import { WizardStepper } from "@/components/wizard-stepper";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
+import { useRouter } from "@/lib/navigation";
 import { useCreateOauthClient } from "@/lib/oauth-clients.query";
 
 type StepId = "details" | "access";

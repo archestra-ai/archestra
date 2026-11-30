@@ -382,33 +382,32 @@ describe("normalizeIdentityProviderFormValues", () => {
     expect(normalized.oidcConfig?.mapping?.email).toBe("preferred_username");
   });
 
-  it.each([
-    "email",
-    "preferred_username",
-    "upn",
-  ])("preserves an explicit Entra OBO email claim: %s", (emailClaim) => {
-    const normalized = normalizeIdentityProviderFormValues(
-      makeOidcFormValues({
-        providerId: "EntraID",
-        issuer: "https://login.microsoftonline.com/test-tenant/v2.0",
-        oidcConfig: {
+  it.each(["email", "preferred_username", "upn"])(
+    "preserves an explicit Entra OBO email claim: %s",
+    (emailClaim) => {
+      const normalized = normalizeIdentityProviderFormValues(
+        makeOidcFormValues({
+          providerId: "EntraID",
           issuer: "https://login.microsoftonline.com/test-tenant/v2.0",
-          pkce: true,
-          clientId: "archestra-oidc",
-          clientSecret: "archestra-oidc-secret",
-          userInfoEndpoint: "https://graph.microsoft.com/oidc/userinfo",
-          discoveryEndpoint:
-            "https://login.microsoftonline.com/test-tenant/v2.0/.well-known/openid-configuration",
-          mapping: { id: "sub", email: emailClaim, name: "name" },
-          enterpriseManagedCredentials: {
-            exchangeStrategy: "entra_obo",
+          oidcConfig: {
+            issuer: "https://login.microsoftonline.com/test-tenant/v2.0",
+            pkce: true,
             clientId: "archestra-oidc",
+            clientSecret: "archestra-oidc-secret",
+            userInfoEndpoint: "https://graph.microsoft.com/oidc/userinfo",
+            discoveryEndpoint:
+              "https://login.microsoftonline.com/test-tenant/v2.0/.well-known/openid-configuration",
+            mapping: { id: "sub", email: emailClaim, name: "name" },
+            enterpriseManagedCredentials: {
+              exchangeStrategy: "entra_obo",
+              clientId: "archestra-oidc",
+            },
           },
-        },
-      }),
-    );
+        }),
+      );
 
-    expect(normalized.oidcConfig?.userInfoEndpoint).toBeUndefined();
-    expect(normalized.oidcConfig?.mapping?.email).toBe(emailClaim);
-  });
+      expect(normalized.oidcConfig?.userInfoEndpoint).toBeUndefined();
+      expect(normalized.oidcConfig?.mapping?.email).toBe(emailClaim);
+    },
+  );
 });

@@ -267,10 +267,10 @@ export function GithubRepositorySettings({ form, prefix }: Props) {
             const path = `${entryPath}.${index}.repository`;
             const invalid = Boolean(
               form.getFieldState(path, form.formState).error ||
-                form.getFieldState(
-                  `${entryPath}.${index}.settings.fileTypes`,
-                  form.formState,
-                ).error,
+              form.getFieldState(
+                `${entryPath}.${index}.settings.fileTypes`,
+                form.formState,
+              ).error,
             );
             return (
               <fieldset key={field.id} aria-label={`Repository ${name}`}>

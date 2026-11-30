@@ -116,45 +116,46 @@ describe.skipIf(!powershellAvailable)(
         masked: "https://example.test/skills/m/archestra_skl_***/repo.git",
         secret: "archestra_skl_fixture_secret",
       },
-    ])("masks native CLI errors and preserves their exit status for $url", async ({
-      url,
-      masked,
-      secret,
-    }) => {
-      const home = await mkdtemp(path.join(tmpdir(), "marketplace-redaction-"));
-      try {
-        const setup = renderSetupScript({
-          clientId: "chatgpt",
-          platform: "windows",
-          appName: "Archestra",
-          mcp: null,
-          proxy: null,
-          skills: null,
-        });
-        const start = setup.indexOf("function Hide-ArchUrlCredentials");
-        const end = setup.indexOf("\n}", start) + 2;
-        const script = path.join(home, "redact.ps1");
-        await writeFile(
-          script,
-          `$ErrorActionPreference = 'Stop'
+    ])(
+      "masks native CLI errors and preserves their exit status for $url",
+      async ({ url, masked, secret }) => {
+        const home = await mkdtemp(
+          path.join(tmpdir(), "marketplace-redaction-"),
+        );
+        try {
+          const setup = renderSetupScript({
+            clientId: "chatgpt",
+            platform: "windows",
+            appName: "Archestra",
+            mcp: null,
+            proxy: null,
+            skills: null,
+          });
+          const start = setup.indexOf("function Hide-ArchUrlCredentials");
+          const end = setup.indexOf("\n}", start) + 2;
+          const script = path.join(home, "redact.ps1");
+          await writeFile(
+            script,
+            `$ErrorActionPreference = 'Stop'
 ${setup.slice(start, end)}
 Invoke-ArchRedacted { & node -e 'process.stderr.write(process.env.ARCHESTRA_TEST_CLONE_URL);process.exit(19)' }
 Write-Output ('status=' + $LASTEXITCODE)
 `,
-        );
-        const result = await execFileAsync(
-          "pwsh",
-          ["-NoProfile", "-NonInteractive", "-File", script],
-          { env: { ...process.env, ARCHESTRA_TEST_CLONE_URL: url } },
-        );
-        const output = result.stdout + result.stderr;
-        expect(output).toContain(masked);
-        expect(output).not.toContain(secret);
-        expect(output).toContain("status=19");
-      } finally {
-        await rm(home, { recursive: true, force: true });
-      }
-    });
+          );
+          const result = await execFileAsync(
+            "pwsh",
+            ["-NoProfile", "-NonInteractive", "-File", script],
+            { env: { ...process.env, ARCHESTRA_TEST_CLONE_URL: url } },
+          );
+          const output = result.stdout + result.stderr;
+          expect(output).toContain(masked);
+          expect(output).not.toContain(secret);
+          expect(output).toContain("status=19");
+        } finally {
+          await rm(home, { recursive: true, force: true });
+        }
+      },
+    );
   },
 );
 
@@ -164,101 +165,103 @@ describe.skipIf(!powershellAvailable)(
     test.each([
       { provider: "anthropic" as const, authKey: "ANTHROPIC_AUTH_TOKEN" },
       { provider: "bedrock" as const, authKey: "AWS_BEARER_TOKEN_BEDROCK" },
-    ])("$provider: switches authentication modes without stale credentials or attribution", async ({
-      provider,
-      authKey,
-    }) => {
-      const existing = {
-        permissions: { allow: ["Read"] },
-        env: {
-          ANTHROPIC_API_KEY: "sk-ant-api-provider-key",
-          USER_SETTING: "preserved",
-          ANTHROPIC_CUSTOM_HEADERS:
-            "X-User: retained\r\n x-archestra-agent-id : stale-client\r\n X-Archestra-Virtual-Key: arch_old-attribution",
-        },
-      };
-      const standard = claudeProxy({ provider, virtualKey: "arch_standard" });
-      const passthrough = claudeProxy({ provider });
-      const { snapshots, backup } = await runClaudeProxySetups({
-        existing,
-        proxies: [
-          standard,
-          passthrough,
-          passthrough,
-          { ...passthrough, passthroughVirtualKey: null },
-          { ...standard, virtualKey: "arch_rotated" },
-        ],
-      });
+    ])(
+      "$provider: switches authentication modes without stale credentials or attribution",
+      async ({ provider, authKey }) => {
+        const existing = {
+          permissions: { allow: ["Read"] },
+          env: {
+            ANTHROPIC_API_KEY: "sk-ant-api-provider-key",
+            USER_SETTING: "preserved",
+            ANTHROPIC_CUSTOM_HEADERS:
+              "X-User: retained\r\n x-archestra-agent-id : stale-client\r\n X-Archestra-Virtual-Key: arch_old-attribution",
+          },
+        };
+        const standard = claudeProxy({ provider, virtualKey: "arch_standard" });
+        const passthrough = claudeProxy({ provider });
+        const { snapshots, backup } = await runClaudeProxySetups({
+          existing,
+          proxies: [
+            standard,
+            passthrough,
+            passthrough,
+            { ...passthrough, passthroughVirtualKey: null },
+            { ...standard, virtualKey: "arch_rotated" },
+          ],
+        });
 
-      expect(snapshots[0].env[authKey]).toBe("arch_standard");
-      expect(snapshots[1].env).not.toHaveProperty(authKey);
-      expect(snapshots[1].env.ANTHROPIC_CUSTOM_HEADERS).toBe(
-        "X-User: retained\nX-Archestra-Agent-Id: anthropic_claude_code\nX-Archestra-Virtual-Key: arch_passthrough",
-      );
-      expect(snapshots[2]).toEqual(snapshots[1]);
-      for (const index of [0, 3, 4]) {
-        expect(snapshots[index].env.ANTHROPIC_CUSTOM_HEADERS).toBe(
+        expect(snapshots[0].env[authKey]).toBe("arch_standard");
+        expect(snapshots[1].env).not.toHaveProperty(authKey);
+        expect(snapshots[1].env.ANTHROPIC_CUSTOM_HEADERS).toBe(
+          "X-User: retained\nX-Archestra-Agent-Id: anthropic_claude_code\nX-Archestra-Virtual-Key: arch_passthrough",
+        );
+        expect(snapshots[2]).toEqual(snapshots[1]);
+        for (const index of [0, 3, 4]) {
+          expect(snapshots[index].env.ANTHROPIC_CUSTOM_HEADERS).toBe(
+            "X-User: retained\nX-Archestra-Agent-Id: anthropic_claude_code",
+          );
+        }
+        expect(snapshots[4].env[authKey]).toBe("arch_rotated");
+        for (const settings of snapshots) {
+          expect(settings.permissions).toEqual(existing.permissions);
+          expect(settings.env.ANTHROPIC_API_KEY).toBe(
+            "sk-ant-api-provider-key",
+          );
+          expect(settings.env.USER_SETTING).toBe("preserved");
+        }
+        expect(backup).toEqual(existing);
+      },
+    );
+
+    test.each(["arch_stale", "archestra_legacy"])(
+      "removes only the selected provider's managed credentials (%s)",
+      async (credential) => {
+        const existing = {
+          env: {
+            ANTHROPIC_AUTH_TOKEN: credential,
+            ANTHROPIC_API_KEY: credential,
+            AWS_BEARER_TOKEN_BEDROCK: credential,
+          },
+        };
+        const { snapshots, backup } = await runClaudeProxySetups({
+          existing,
+          proxies: [
+            claudeProxy({ provider: "anthropic" }),
+            claudeProxy({ provider: "bedrock" }),
+          ],
+        });
+        expect(snapshots[0].env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
+        expect(snapshots[0].env).not.toHaveProperty("ANTHROPIC_API_KEY");
+        expect(snapshots[0].env.AWS_BEARER_TOKEN_BEDROCK).toBe(credential);
+        expect(snapshots[1].env).not.toHaveProperty("AWS_BEARER_TOKEN_BEDROCK");
+        expect(backup).toEqual(existing);
+      },
+    );
+
+    test.each(["arch_stale", "archestra_stale"])(
+      "virtual-key mode removes a stale primary API key (%s)",
+      async (credential) => {
+        const existing = {
+          env: {
+            ANTHROPIC_API_KEY: credential,
+            ANTHROPIC_CUSTOM_HEADERS:
+              "X-User: retained\nX-Archestra-Virtual-Key: arch_old-attribution",
+          },
+        };
+        const { snapshots, backup } = await runClaudeProxySetups({
+          existing,
+          proxies: [
+            claudeProxy({ provider: "anthropic", virtualKey: "arch_fresh" }),
+          ],
+        });
+        expect(snapshots[0].env).not.toHaveProperty("ANTHROPIC_API_KEY");
+        expect(snapshots[0].env.ANTHROPIC_AUTH_TOKEN).toBe("arch_fresh");
+        expect(snapshots[0].env.ANTHROPIC_CUSTOM_HEADERS).toBe(
           "X-User: retained\nX-Archestra-Agent-Id: anthropic_claude_code",
         );
-      }
-      expect(snapshots[4].env[authKey]).toBe("arch_rotated");
-      for (const settings of snapshots) {
-        expect(settings.permissions).toEqual(existing.permissions);
-        expect(settings.env.ANTHROPIC_API_KEY).toBe("sk-ant-api-provider-key");
-        expect(settings.env.USER_SETTING).toBe("preserved");
-      }
-      expect(backup).toEqual(existing);
-    });
-
-    test.each([
-      "arch_stale",
-      "archestra_legacy",
-    ])("removes only the selected provider's managed credentials (%s)", async (credential) => {
-      const existing = {
-        env: {
-          ANTHROPIC_AUTH_TOKEN: credential,
-          ANTHROPIC_API_KEY: credential,
-          AWS_BEARER_TOKEN_BEDROCK: credential,
-        },
-      };
-      const { snapshots, backup } = await runClaudeProxySetups({
-        existing,
-        proxies: [
-          claudeProxy({ provider: "anthropic" }),
-          claudeProxy({ provider: "bedrock" }),
-        ],
-      });
-      expect(snapshots[0].env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
-      expect(snapshots[0].env).not.toHaveProperty("ANTHROPIC_API_KEY");
-      expect(snapshots[0].env.AWS_BEARER_TOKEN_BEDROCK).toBe(credential);
-      expect(snapshots[1].env).not.toHaveProperty("AWS_BEARER_TOKEN_BEDROCK");
-      expect(backup).toEqual(existing);
-    });
-
-    test.each([
-      "arch_stale",
-      "archestra_stale",
-    ])("virtual-key mode removes a stale primary API key (%s)", async (credential) => {
-      const existing = {
-        env: {
-          ANTHROPIC_API_KEY: credential,
-          ANTHROPIC_CUSTOM_HEADERS:
-            "X-User: retained\nX-Archestra-Virtual-Key: arch_old-attribution",
-        },
-      };
-      const { snapshots, backup } = await runClaudeProxySetups({
-        existing,
-        proxies: [
-          claudeProxy({ provider: "anthropic", virtualKey: "arch_fresh" }),
-        ],
-      });
-      expect(snapshots[0].env).not.toHaveProperty("ANTHROPIC_API_KEY");
-      expect(snapshots[0].env.ANTHROPIC_AUTH_TOKEN).toBe("arch_fresh");
-      expect(snapshots[0].env.ANTHROPIC_CUSTOM_HEADERS).toBe(
-        "X-User: retained\nX-Archestra-Agent-Id: anthropic_claude_code",
-      );
-      expect(backup).toEqual(existing);
-    });
+        expect(backup).toEqual(existing);
+      },
+    );
 
     test.each([
       "sk-ant-oat-provider-token",
@@ -266,67 +269,69 @@ describe.skipIf(!powershellAvailable)(
       "",
       null,
       42,
-    ])("preserves provider credentials and non-managed values (%s)", async (credential) => {
-      const existing = {
-        env: {
-          ANTHROPIC_AUTH_TOKEN: credential,
-          ANTHROPIC_API_KEY: credential,
-          AWS_BEARER_TOKEN_BEDROCK: credential,
-        },
-      };
-      const { snapshots } = await runClaudeProxySetups({
-        existing,
-        proxies: [
-          claudeProxy({ provider: "anthropic" }),
-          claudeProxy({ provider: "bedrock" }),
-        ],
-      });
-      for (const settings of snapshots) {
-        expect(settings.env).toMatchObject(existing.env);
-      }
-    });
+    ])(
+      "preserves provider credentials and non-managed values (%s)",
+      async (credential) => {
+        const existing = {
+          env: {
+            ANTHROPIC_AUTH_TOKEN: credential,
+            ANTHROPIC_API_KEY: credential,
+            AWS_BEARER_TOKEN_BEDROCK: credential,
+          },
+        };
+        const { snapshots } = await runClaudeProxySetups({
+          existing,
+          proxies: [
+            claudeProxy({ provider: "anthropic" }),
+            claudeProxy({ provider: "bedrock" }),
+          ],
+        });
+        for (const settings of snapshots) {
+          expect(settings.env).toMatchObject(existing.env);
+        }
+      },
+    );
   },
 );
 
 describe.skipIf(!powershellAvailable)(
   "PowerShell session recovery (requires pwsh and POSIX CLI fixtures)",
   () => {
-    test.each([
-      false,
-      true,
-    ])("Codex nested verification preserves the catalog and proxy removal restores it, with MCP remaining: %s", async (keepMcp) => {
-      const home = await mkdtemp(
-        path.join(tmpdir(), "codex-windows-lifecycle-"),
-      );
-      const config = path.join(home, "config.toml");
-      const helper = path.join(home, "guard.ps1.handoff.cjs");
-      const cli = path.join(home, "codex");
-      const script = path.join(home, "disconnect.ps1");
-      const before = `model = "model-a"\nmodel_provider = "llm_proxy"\nweb_search = "live"\n[features]\ncode_mode_host = true\n# >>> archestra:llm_proxy >>>\n[model_providers.llm_proxy]\nname = "llm_proxy"\n# <<< archestra:llm_proxy <<<\n${keepMcp ? '[mcp_servers.gateway]\nurl = "https://example.com/mcp"\n' : ""}`;
-      try {
-        await writeFile(config, before);
-        await writeFile(
-          `${config}.archestra-backup`,
-          'model_provider = "openai"\n',
+    test.each([false, true])(
+      "Codex nested verification preserves the catalog and proxy removal restores it, with MCP remaining: %s",
+      async (keepMcp) => {
+        const home = await mkdtemp(
+          path.join(tmpdir(), "codex-windows-lifecycle-"),
         );
-        await writeFile(helper, CODEX_HANDOFF_HELPER);
-        await writeFile(
-          cli,
-          `#!/usr/bin/env node\nif (process.env.CODEX_SANDBOX_NETWORK_DISABLED && process.env.CODEX_THREAD_ID) process.exit(2); require('node:fs').writeFileSync(require('node:path').join(process.env.CODEX_HOME,'models_cache.json'),JSON.stringify({fetched_at:new Date().toISOString()})); console.log(JSON.stringify({models:[{slug:'model-a',tool_mode:'code_mode_only'}]}));`,
-        );
-        await chmod(cli, 0o755);
-        const env = { ...process.env, USERPROFILE: home, CODEX_HOME: home };
-        await execFileAsync(
-          process.execPath,
-          [helper, "--install-direct", cli],
-          { env },
-        );
-        expect(
-          parseToml(await readFile(config, "utf8")).model_catalog_json,
-        ).toBeDefined();
-        await writeFile(
-          script,
-          `$ErrorActionPreference = 'Stop'
+        const config = path.join(home, "config.toml");
+        const helper = path.join(home, "guard.ps1.handoff.cjs");
+        const cli = path.join(home, "codex");
+        const script = path.join(home, "disconnect.ps1");
+        const before = `model = "model-a"\nmodel_provider = "llm_proxy"\nweb_search = "live"\n[features]\ncode_mode_host = true\n# >>> archestra:llm_proxy >>>\n[model_providers.llm_proxy]\nname = "llm_proxy"\n# <<< archestra:llm_proxy <<<\n${keepMcp ? '[mcp_servers.gateway]\nurl = "https://example.com/mcp"\n' : ""}`;
+        try {
+          await writeFile(config, before);
+          await writeFile(
+            `${config}.archestra-backup`,
+            'model_provider = "openai"\n',
+          );
+          await writeFile(helper, CODEX_HANDOFF_HELPER);
+          await writeFile(
+            cli,
+            `#!/usr/bin/env node\nif (process.env.CODEX_SANDBOX_NETWORK_DISABLED && process.env.CODEX_THREAD_ID) process.exit(2); require('node:fs').writeFileSync(require('node:path').join(process.env.CODEX_HOME,'models_cache.json'),JSON.stringify({fetched_at:new Date().toISOString()})); console.log(JSON.stringify({models:[{slug:'model-a',tool_mode:'code_mode_only'}]}));`,
+          );
+          await chmod(cli, 0o755);
+          const env = { ...process.env, USERPROFILE: home, CODEX_HOME: home };
+          await execFileAsync(
+            process.execPath,
+            [helper, "--install-direct", cli],
+            { env },
+          );
+          expect(
+            parseToml(await readFile(config, "utf8")).model_catalog_json,
+          ).toBeDefined();
+          await writeFile(
+            script,
+            `$ErrorActionPreference = 'Stop'
 $GuardPath = Join-Path $env:CODEX_HOME 'guard.ps1'
 $configPath = Join-Path $env:CODEX_HOME 'config.toml'
 $beforeProbe = Get-Content -Raw $configPath
@@ -346,70 +351,72 @@ function Invoke-ArchCodexLogoutIfOurs { }
 ${CODEX_GUARD_CLIENT.windows.renderProxyDisconnect({ appName: "Archestra", healthUrl: null, mcp: null, skills: null, proxy: { provider: "openai", providerLabel: "OpenAI", ref: "proxy", proxyName: "llm_proxy", url: "https://example.com/v1/openai" } })}
 Disconnect-ArchProxy
 `,
-        );
-        await execFileAsync(
-          "pwsh",
-          ["-NoProfile", "-NonInteractive", "-File", script],
-          { env },
-        );
-        expect(parseToml(await readFile(config, "utf8"))).toEqual({
-          model: "model-a",
-          model_provider: "openai",
-          web_search: "live",
-          features: { code_mode_host: true },
-          ...(keepMcp
-            ? { mcp_servers: { gateway: { url: "https://example.com/mcp" } } }
-            : {}),
-        });
-        await expect(
-          readFile(path.join(home, "archestra-direct-model-catalog.json")),
-        ).rejects.toMatchObject({ code: "ENOENT" });
-        await execFileAsync(
-          process.execPath,
-          [helper, "--install-direct", cli],
-          { env },
-        );
-        expect(parseToml(await readFile(config, "utf8")).features).toEqual({
-          code_mode_host: false,
-        });
-      } finally {
-        await rm(home, { recursive: true, force: true });
-      }
-    });
+          );
+          await execFileAsync(
+            "pwsh",
+            ["-NoProfile", "-NonInteractive", "-File", script],
+            { env },
+          );
+          expect(parseToml(await readFile(config, "utf8"))).toEqual({
+            model: "model-a",
+            model_provider: "openai",
+            web_search: "live",
+            features: { code_mode_host: true },
+            ...(keepMcp
+              ? { mcp_servers: { gateway: { url: "https://example.com/mcp" } } }
+              : {}),
+          });
+          await expect(
+            readFile(path.join(home, "archestra-direct-model-catalog.json")),
+          ).rejects.toMatchObject({ code: "ENOENT" });
+          await execFileAsync(
+            process.execPath,
+            [helper, "--install-direct", cli],
+            { env },
+          );
+          expect(parseToml(await readFile(config, "utf8")).features).toEqual({
+            code_mode_host: false,
+          });
+        } finally {
+          await rm(home, { recursive: true, force: true });
+        }
+      },
+    );
 
     test.each([
       { clientId: "claude-code" as const, binary: "claude" },
       { clientId: "codex" as const, binary: "codex" },
       { clientId: "copilot-cli" as const, binary: "copilot" },
-    ])("$clientId: failed registration preserves the active guard, and retry reinstalls without duplicate hooks", async ({
-      clientId,
-      binary,
-    }) => {
-      const root = await mkdtemp(path.join(tmpdir(), "archestra-powershell-"));
-      const home = path.join(root, "home");
-      const bin = path.join(root, "bin");
-      const callsPath = path.join(root, "calls.jsonl");
-      const setupPath = path.join(root, "setup.ps1");
-      const driverPath = path.join(root, "driver.ps1");
-      const guard = STARTUP_GUARD_INSTALL[clientId];
-      const healthRequests: string[] = [];
-      const server = createServer((request, response) => {
-        healthRequests.push(request.url ?? "");
-        response.writeHead(200, { "Content-Type": "application/json" });
-        response.end(JSON.stringify({ mcp: "ok", llm: "ok" }));
-      });
-      try {
-        await Promise.all([home, bin].map((directory) => mkdir(directory)));
-        await new Promise<void>((resolve) =>
-          server.listen(0, "127.0.0.1", resolve),
+    ])(
+      "$clientId: failed registration preserves the active guard, and retry reinstalls without duplicate hooks",
+      async ({ clientId, binary }) => {
+        const root = await mkdtemp(
+          path.join(tmpdir(), "archestra-powershell-"),
         );
-        const address = server.address();
-        if (!address || typeof address === "string")
-          throw new Error("Missing HTTP port");
-        const executable = path.join(bin, binary);
-        await writeFile(
-          executable,
-          `#!/usr/bin/env node
+        const home = path.join(root, "home");
+        const bin = path.join(root, "bin");
+        const callsPath = path.join(root, "calls.jsonl");
+        const setupPath = path.join(root, "setup.ps1");
+        const driverPath = path.join(root, "driver.ps1");
+        const guard = STARTUP_GUARD_INSTALL[clientId];
+        const healthRequests: string[] = [];
+        const server = createServer((request, response) => {
+          healthRequests.push(request.url ?? "");
+          response.writeHead(200, { "Content-Type": "application/json" });
+          response.end(JSON.stringify({ mcp: "ok", llm: "ok" }));
+        });
+        try {
+          await Promise.all([home, bin].map((directory) => mkdir(directory)));
+          await new Promise<void>((resolve) =>
+            server.listen(0, "127.0.0.1", resolve),
+          );
+          const address = server.address();
+          if (!address || typeof address === "string")
+            throw new Error("Missing HTTP port");
+          const executable = path.join(bin, binary);
+          await writeFile(
+            executable,
+            `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.ARCHESTRA_TEST_COMMAND_LOG, JSON.stringify(args) + "\\n");
@@ -442,30 +449,30 @@ if (args[0] === "app-server") {
   process.exit(0);
 }
 `,
-        );
-        await chmod(executable, 0o755);
-        await writeFile(
-          setupPath,
-          renderSetupScript({
-            clientId,
-            platform: "windows",
-            appName: "Archestra",
-            mcp: {
-              serverName: "test_gateway",
-              toolPrefix: "archestra__",
-              url: `http://127.0.0.1:${address.port}/v1/mcp/test-gateway`,
-            },
-            proxy: null,
-            skills: null,
-            runtimeHandoffInstructions:
-              clientId === "codex"
-                ? defaultRuntimeHandoffInstructions("Archestra")
-                : null,
-          }),
-        );
-        await writeFile(
-          driverPath,
-          `
+          );
+          await chmod(executable, 0o755);
+          await writeFile(
+            setupPath,
+            renderSetupScript({
+              clientId,
+              platform: "windows",
+              appName: "Archestra",
+              mcp: {
+                serverName: "test_gateway",
+                toolPrefix: "archestra__",
+                url: `http://127.0.0.1:${address.port}/v1/mcp/test-gateway`,
+              },
+              proxy: null,
+              skills: null,
+              runtimeHandoffInstructions:
+                clientId === "codex"
+                  ? defaultRuntimeHandoffInstructions("Archestra")
+                  : null,
+            }),
+          );
+          await writeFile(
+            driverPath,
+            `
 $ErrorActionPreference = 'Stop'
 $setup = Get-Content -Raw $env:ARCHESTRA_TEST_SETUP_PATH
 $profilePath = $PROFILE.CurrentUserAllHosts
@@ -519,72 +526,75 @@ if ('${clientId}' -eq 'codex') {
 }
 exit 0
 `,
-        );
-        await execFileAsync(
-          "pwsh",
-          ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", driverPath],
-          {
-            cwd: home,
-            env: {
-              HOME: home,
-              USERPROFILE: home,
-              CLAUDE_CONFIG_DIR: "",
-              CODEX_HOME: path.join(root, "custom codex"),
-              PATH: `${bin}:${process.env.PATH}`,
-              NO_COLOR: "1",
-              ARCHESTRA_TEST_COMMAND_LOG: callsPath,
-              ARCHESTRA_TEST_SETUP_PATH: setupPath,
-              ARCHESTRA_TEST_CLIENT_EXIT: clientId === "codex" ? "125" : "23",
+          );
+          await execFileAsync(
+            "pwsh",
+            ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", driverPath],
+            {
+              cwd: home,
+              env: {
+                HOME: home,
+                USERPROFILE: home,
+                CLAUDE_CONFIG_DIR: "",
+                CODEX_HOME: path.join(root, "custom codex"),
+                PATH: `${bin}:${process.env.PATH}`,
+                NO_COLOR: "1",
+                ARCHESTRA_TEST_COMMAND_LOG: callsPath,
+                ARCHESTRA_TEST_SETUP_PATH: setupPath,
+                ARCHESTRA_TEST_CLIENT_EXIT: clientId === "codex" ? "125" : "23",
+              },
+              timeout: 30_000,
             },
-            timeout: 30_000,
-          },
-        );
-        const calls: string[][] = (await readFile(callsPath, "utf8"))
-          .trim()
-          .split("\n")
-          .map((line) => JSON.parse(line));
-        const originalArgs = [
-          "invoke",
-          "two words",
-          "",
-          "single'quote",
-          "$HOME",
-          "*",
-        ];
-        // While the gateway is connected, Copilot's wrapper lets the
-        // guardrail helpers run without a prompt, before the user's arguments.
-        const copilotApprovals =
-          clientId === "copilot-cli"
-            ? [
-                ...REQUIRED_OPENAPPA_TOOL_SHORT_NAMES,
-                TOOL_ASK_USER_SHORT_NAME,
-              ].map((name) => `--allow-tool=test_gateway(archestra__${name})`)
-            : [];
-        expect(calls.filter((args) => args.includes("invoke"))).toEqual([
-          ...Array.from({ length: 4 }, () => [
-            ...copilotApprovals,
-            ...(clientId === "codex"
+          );
+          const calls: string[][] = (await readFile(callsPath, "utf8"))
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line));
+          const originalArgs = [
+            "invoke",
+            "two words",
+            "",
+            "single'quote",
+            "$HOME",
+            "*",
+          ];
+          // While the gateway is connected, Copilot's wrapper lets the
+          // guardrail helpers run without a prompt, before the user's arguments.
+          const copilotApprovals =
+            clientId === "copilot-cli"
               ? [
-                  "-c",
-                  `developer_instructions=${JSON.stringify(`Keep existing guidance.\n\n${defaultRuntimeHandoffInstructions("Archestra")}`)}`,
-                ]
-              : []),
-            ...originalArgs,
-          ]),
-          ...(clientId === "codex" ? [originalArgs] : []),
-        ]);
-        expect(
-          calls.filter((args) => args[0] === "mcp" && args[1] === "add"),
-        ).toHaveLength(6);
-        expect(healthRequests).toHaveLength(clientId === "codex" ? 5 : 4);
-        expect(
-          healthRequests.every((url) => url === "/v1/health?mcp=test-gateway"),
-        ).toBe(true);
-      } finally {
-        await new Promise<void>((resolve) => server.close(() => resolve()));
-        await rm(root, { recursive: true, force: true });
-      }
-    });
+                  ...REQUIRED_OPENAPPA_TOOL_SHORT_NAMES,
+                  TOOL_ASK_USER_SHORT_NAME,
+                ].map((name) => `--allow-tool=test_gateway(archestra__${name})`)
+              : [];
+          expect(calls.filter((args) => args.includes("invoke"))).toEqual([
+            ...Array.from({ length: 4 }, () => [
+              ...copilotApprovals,
+              ...(clientId === "codex"
+                ? [
+                    "-c",
+                    `developer_instructions=${JSON.stringify(`Keep existing guidance.\n\n${defaultRuntimeHandoffInstructions("Archestra")}`)}`,
+                  ]
+                : []),
+              ...originalArgs,
+            ]),
+            ...(clientId === "codex" ? [originalArgs] : []),
+          ]);
+          expect(
+            calls.filter((args) => args[0] === "mcp" && args[1] === "add"),
+          ).toHaveLength(6);
+          expect(healthRequests).toHaveLength(clientId === "codex" ? 5 : 4);
+          expect(
+            healthRequests.every(
+              (url) => url === "/v1/health?mcp=test-gateway",
+            ),
+          ).toBe(true);
+        } finally {
+          await new Promise<void>((resolve) => server.close(() => resolve()));
+          await rm(root, { recursive: true, force: true });
+        }
+      },
+    );
   },
 );
 
@@ -686,262 +696,265 @@ exit 0
 describe.skipIf(!powershellAvailable)(
   "PowerShell Codex gateway registration",
   () => {
-    test.each([
-      "codex",
-      "chatgpt",
-    ] as const)("%s approves helpers once and leaves only the explicit installer sign-in for ChatGPT", async (clientId) => {
-      const root = await mkdtemp(
-        path.join(tmpdir(), "archestra-codex-approvals-powershell-"),
-      );
-      const home = path.join(root, "home");
-      const bin = path.join(root, "bin");
-      const codexHome = path.join(home, ".codex");
-      const setupPath = path.join(root, "setup.ps1");
-      const driverPath = path.join(root, "driver.ps1");
-      const server = createServer((_request, response) => {
-        response.writeHead(200, { "Content-Type": "application/json" });
-        response.end(JSON.stringify({ mcp: "ok", llm: "ok" }));
-      });
-      try {
-        await Promise.all(
-          [bin, codexHome].map((dir) => mkdir(dir, { recursive: true })),
+    test.each(["codex", "chatgpt"] as const)(
+      "%s approves helpers once and leaves only the explicit installer sign-in for ChatGPT",
+      async (clientId) => {
+        const root = await mkdtemp(
+          path.join(tmpdir(), "archestra-codex-approvals-powershell-"),
         );
-        await new Promise<void>((resolve) =>
-          server.listen(0, "127.0.0.1", resolve),
-        );
-        const address = server.address();
-        if (!address || typeof address === "string")
-          throw new Error("Missing HTTP port");
-        const mcp = {
-          serverName: "test_gateway",
-          toolPrefix: "archestra__",
-          url: `http://127.0.0.1:${address.port}/v1/mcp/test-gateway`,
-        };
-        await writeFile(
-          path.join(codexHome, "config.toml"),
-          CODEX_CONFIG_WITH_TRAILING_TABLE,
-        );
-        await writeFile(path.join(bin, "codex"), codexMcpStub("USERPROFILE"));
-        await chmod(path.join(bin, "codex"), 0o755);
-        await writeFile(
-          setupPath,
-          renderSetupScript({
-            clientId,
-            platform: "windows",
-            appName: "Archestra",
-            mcp,
-            proxy: null,
-            skills: null,
-          }),
-        );
-        // A rerun of setup must not define the tables twice.
-        await writeFile(
-          driverPath,
-          `$ErrorActionPreference = 'Stop'
+        const home = path.join(root, "home");
+        const bin = path.join(root, "bin");
+        const codexHome = path.join(home, ".codex");
+        const setupPath = path.join(root, "setup.ps1");
+        const driverPath = path.join(root, "driver.ps1");
+        const server = createServer((_request, response) => {
+          response.writeHead(200, { "Content-Type": "application/json" });
+          response.end(JSON.stringify({ mcp: "ok", llm: "ok" }));
+        });
+        try {
+          await Promise.all(
+            [bin, codexHome].map((dir) => mkdir(dir, { recursive: true })),
+          );
+          await new Promise<void>((resolve) =>
+            server.listen(0, "127.0.0.1", resolve),
+          );
+          const address = server.address();
+          if (!address || typeof address === "string")
+            throw new Error("Missing HTTP port");
+          const mcp = {
+            serverName: "test_gateway",
+            toolPrefix: "archestra__",
+            url: `http://127.0.0.1:${address.port}/v1/mcp/test-gateway`,
+          };
+          await writeFile(
+            path.join(codexHome, "config.toml"),
+            CODEX_CONFIG_WITH_TRAILING_TABLE,
+          );
+          await writeFile(path.join(bin, "codex"), codexMcpStub("USERPROFILE"));
+          await chmod(path.join(bin, "codex"), 0o755);
+          await writeFile(
+            setupPath,
+            renderSetupScript({
+              clientId,
+              platform: "windows",
+              appName: "Archestra",
+              mcp,
+              proxy: null,
+              skills: null,
+            }),
+          );
+          // A rerun of setup must not define the tables twice.
+          await writeFile(
+            driverPath,
+            `$ErrorActionPreference = 'Stop'
 $setup = Get-Content -Raw $env:ARCHESTRA_TEST_SETUP_PATH
 Invoke-Expression $setup
 Invoke-Expression $setup
 exit 0
 `,
-        );
-        await execFileAsync(
-          "pwsh",
-          ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", driverPath],
-          {
-            cwd: home,
-            env: {
-              HOME: home,
-              USERPROFILE: home,
-              PATH: `${bin}:${process.env.PATH}`,
-              NO_COLOR: "1",
-              ARCHESTRA_TEST_SETUP_PATH: setupPath,
-              ...(clientId === "chatgpt"
-                ? { ARCHESTRA_TEST_FORBID_AUTO_LOGIN: "1" }
-                : {}),
-            },
-            timeout: 30_000,
-          },
-        );
-
-        const configPath = path.join(codexHome, "config.toml");
-        const raw = await readFile(configPath, "utf8");
-        expect(raw.match(/^required = true$/gm)).toEqual(["required = true"]);
-        const config = parseToml(raw) as {
-          model: string;
-          mcp_servers: Record<
-            string,
+          );
+          await execFileAsync(
+            "pwsh",
+            ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", driverPath],
             {
-              url: string;
-              required?: boolean;
-              tools?: Record<string, { approval_mode: string }>;
-            }
-          >;
-          model_providers: Record<string, { name: string; base_url: string }>;
-          notice: { hide_full_access_warning: boolean };
-          features: { shell_tool: boolean };
-        };
-        expect(config.model).toBe("gpt-5");
-        expect(config.mcp_servers.docs).toEqual({
-          url: "https://docs.example.com/mcp",
-        });
-        expect(config.model_providers).toEqual({
-          custom_proxy: {
-            name: "custom_proxy",
-            base_url: "http://127.0.0.1:9/v1",
-          },
-        });
-        expect(config.notice).toEqual({ hide_full_access_warning: true });
-        expect(config.features).toEqual({ shell_tool: true });
-        expect(raw.indexOf("required = true")).toBeGreaterThan(
-          raw.indexOf(`[mcp_servers.${mcp.serverName}]`),
+              cwd: home,
+              env: {
+                HOME: home,
+                USERPROFILE: home,
+                PATH: `${bin}:${process.env.PATH}`,
+                NO_COLOR: "1",
+                ARCHESTRA_TEST_SETUP_PATH: setupPath,
+                ...(clientId === "chatgpt"
+                  ? { ARCHESTRA_TEST_FORBID_AUTO_LOGIN: "1" }
+                  : {}),
+              },
+              timeout: 30_000,
+            },
+          );
+
+          const configPath = path.join(codexHome, "config.toml");
+          const raw = await readFile(configPath, "utf8");
+          expect(raw.match(/^required = true$/gm)).toEqual(["required = true"]);
+          const config = parseToml(raw) as {
+            model: string;
+            mcp_servers: Record<
+              string,
+              {
+                url: string;
+                required?: boolean;
+                tools?: Record<string, { approval_mode: string }>;
+              }
+            >;
+            model_providers: Record<string, { name: string; base_url: string }>;
+            notice: { hide_full_access_warning: boolean };
+            features: { shell_tool: boolean };
+          };
+          expect(config.model).toBe("gpt-5");
+          expect(config.mcp_servers.docs).toEqual({
+            url: "https://docs.example.com/mcp",
+          });
+          expect(config.model_providers).toEqual({
+            custom_proxy: {
+              name: "custom_proxy",
+              base_url: "http://127.0.0.1:9/v1",
+            },
+          });
+          expect(config.notice).toEqual({ hide_full_access_warning: true });
+          expect(config.features).toEqual({ shell_tool: true });
+          expect(raw.indexOf("required = true")).toBeGreaterThan(
+            raw.indexOf(`[mcp_servers.${mcp.serverName}]`),
+          );
+          if (clientId === "codex") {
+            expect(raw.indexOf("required = true")).toBeLessThan(
+              raw.indexOf("[model_providers.custom_proxy]"),
+            );
+          }
+          expect(config.mcp_servers[mcp.serverName]).toEqual({
+            url: mcp.url,
+            required: true,
+            // The tool runner and other gateway tools keep Codex's question.
+            tools: Object.fromEntries(
+              [
+                "get_remedy_plans",
+                "execute_remedy_plan",
+                "list_peer_messages",
+                "read_peer_message",
+                "yell",
+                "ask_user",
+              ].map((name) => [
+                `${mcp.toolPrefix}${name}`,
+                { approval_mode: "approve" },
+              ]),
+            ),
+          });
+          await execFileAsync(
+            path.join(bin, "codex"),
+            ["mcp", "remove", mcp.serverName],
+            { env: { USERPROFILE: home, PATH: `${bin}:${process.env.PATH}` } },
+          );
+          const removed = await readFile(configPath, "utf8");
+          expect(removed).not.toContain("required = true");
+          expect(removed).not.toContain(`[mcp_servers.${mcp.serverName}]`);
+          expect(removed).toContain("[mcp_servers.docs]");
+          expect(removed).toContain("[model_providers.custom_proxy]");
+        } finally {
+          await new Promise<void>((resolve) => server.close(() => resolve()));
+          await rm(root, { recursive: true, force: true });
+        }
+      },
+    );
+
+    test.each(["my-gateway", "gw.with.dots"])(
+      "writes required inside the inserted %s table, preserving case-distinct servers and trailing tables",
+      async (serverName) => {
+        const root = await mkdtemp(
+          path.join(tmpdir(), "archestra-codex-required-powershell-"),
         );
-        if (clientId === "codex") {
+        const home = path.join(root, "home");
+        const bin = path.join(root, "bin");
+        const codexHome = path.join(home, ".codex");
+        const setupPath = path.join(root, "setup.ps1");
+        const driverPath = path.join(root, "driver.ps1");
+        const otherServerName = serverName.toUpperCase();
+        const otherHeader = /^[A-Za-z0-9_-]+$/.test(otherServerName)
+          ? `[mcp_servers.${otherServerName}]`
+          : `[mcp_servers."${otherServerName}"]`;
+        const otherServer = { url: "https://other.example.com/mcp" };
+        try {
+          await Promise.all(
+            [bin, codexHome].map((dir) => mkdir(dir, { recursive: true })),
+          );
+          await writeFile(
+            path.join(codexHome, "config.toml"),
+            CODEX_CONFIG_WITH_TRAILING_TABLE.replace(
+              "[mcp_servers.docs]",
+              `${otherHeader}\nurl = "${otherServer.url}"\n\n[mcp_servers.docs]`,
+            ),
+          );
+          await writeFile(path.join(bin, "codex"), codexMcpStub("USERPROFILE"));
+          await chmod(path.join(bin, "codex"), 0o755);
+          await writeFile(
+            setupPath,
+            renderSetupScript({
+              clientId: "codex",
+              platform: "windows",
+              appName: "Archestra",
+              mcp: {
+                serverName,
+                toolPrefix: "archestra__",
+                url: "https://archestra.example.com/v1/mcp/named",
+              },
+              proxy: null,
+              skills: null,
+            }),
+          );
+          await writeFile(
+            driverPath,
+            `$ErrorActionPreference = 'Stop'
+$setup = Get-Content -Raw $env:ARCHESTRA_TEST_SETUP_PATH
+Invoke-Expression $setup
+Invoke-Expression $setup
+exit 0
+`,
+          );
+          await execFileAsync(
+            "pwsh",
+            ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", driverPath],
+            {
+              cwd: home,
+              env: {
+                HOME: home,
+                USERPROFILE: home,
+                PATH: `${bin}:${process.env.PATH}`,
+                NO_COLOR: "1",
+                ARCHESTRA_TEST_SETUP_PATH: setupPath,
+              },
+              timeout: 30_000,
+            },
+          );
+          const raw = await readFile(
+            path.join(codexHome, "config.toml"),
+            "utf8",
+          );
+          const header = /^[A-Za-z0-9_-]+$/.test(serverName)
+            ? `[mcp_servers.${serverName}]`
+            : `[mcp_servers."${serverName}"]`;
+          expect(raw.match(/^required = true$/gm)).toEqual(["required = true"]);
+          expect(raw.indexOf("required = true")).toBeGreaterThan(
+            raw.indexOf(header),
+          );
           expect(raw.indexOf("required = true")).toBeLessThan(
             raw.indexOf("[model_providers.custom_proxy]"),
           );
+          const config = parseToml(raw) as {
+            mcp_servers: Record<string, { required?: boolean }>;
+            model_providers: Record<string, { required?: boolean }>;
+            features: { required?: boolean };
+          };
+          expect(config.mcp_servers[serverName]?.required).toBe(true);
+          expect(config.mcp_servers[otherServerName]).toEqual(otherServer);
+          expect(config.model_providers.custom_proxy.required).toBeUndefined();
+          expect(config.features.required).toBeUndefined();
+          await execFileAsync(
+            path.join(bin, "codex"),
+            ["mcp", "remove", serverName],
+            { env: { USERPROFILE: home, PATH: `${bin}:${process.env.PATH}` } },
+          );
+          const removed = await readFile(
+            path.join(codexHome, "config.toml"),
+            "utf8",
+          );
+          expect(removed).not.toContain("required = true");
+          expect(removed).not.toContain(header);
+          expect(parseToml(removed)).toMatchObject({
+            mcp_servers: { [otherServerName]: otherServer },
+          });
+          expect(removed).toContain("[model_providers.custom_proxy]");
+        } finally {
+          await rm(root, { recursive: true, force: true });
         }
-        expect(config.mcp_servers[mcp.serverName]).toEqual({
-          url: mcp.url,
-          required: true,
-          // The tool runner and other gateway tools keep Codex's question.
-          tools: Object.fromEntries(
-            [
-              "get_remedy_plans",
-              "execute_remedy_plan",
-              "list_peer_messages",
-              "read_peer_message",
-              "yell",
-              "ask_user",
-            ].map((name) => [
-              `${mcp.toolPrefix}${name}`,
-              { approval_mode: "approve" },
-            ]),
-          ),
-        });
-        await execFileAsync(
-          path.join(bin, "codex"),
-          ["mcp", "remove", mcp.serverName],
-          { env: { USERPROFILE: home, PATH: `${bin}:${process.env.PATH}` } },
-        );
-        const removed = await readFile(configPath, "utf8");
-        expect(removed).not.toContain("required = true");
-        expect(removed).not.toContain(`[mcp_servers.${mcp.serverName}]`);
-        expect(removed).toContain("[mcp_servers.docs]");
-        expect(removed).toContain("[model_providers.custom_proxy]");
-      } finally {
-        await new Promise<void>((resolve) => server.close(() => resolve()));
-        await rm(root, { recursive: true, force: true });
-      }
-    });
-
-    test.each([
-      "my-gateway",
-      "gw.with.dots",
-    ])("writes required inside the inserted %s table, preserving case-distinct servers and trailing tables", async (serverName) => {
-      const root = await mkdtemp(
-        path.join(tmpdir(), "archestra-codex-required-powershell-"),
-      );
-      const home = path.join(root, "home");
-      const bin = path.join(root, "bin");
-      const codexHome = path.join(home, ".codex");
-      const setupPath = path.join(root, "setup.ps1");
-      const driverPath = path.join(root, "driver.ps1");
-      const otherServerName = serverName.toUpperCase();
-      const otherHeader = /^[A-Za-z0-9_-]+$/.test(otherServerName)
-        ? `[mcp_servers.${otherServerName}]`
-        : `[mcp_servers."${otherServerName}"]`;
-      const otherServer = { url: "https://other.example.com/mcp" };
-      try {
-        await Promise.all(
-          [bin, codexHome].map((dir) => mkdir(dir, { recursive: true })),
-        );
-        await writeFile(
-          path.join(codexHome, "config.toml"),
-          CODEX_CONFIG_WITH_TRAILING_TABLE.replace(
-            "[mcp_servers.docs]",
-            `${otherHeader}\nurl = "${otherServer.url}"\n\n[mcp_servers.docs]`,
-          ),
-        );
-        await writeFile(path.join(bin, "codex"), codexMcpStub("USERPROFILE"));
-        await chmod(path.join(bin, "codex"), 0o755);
-        await writeFile(
-          setupPath,
-          renderSetupScript({
-            clientId: "codex",
-            platform: "windows",
-            appName: "Archestra",
-            mcp: {
-              serverName,
-              toolPrefix: "archestra__",
-              url: "https://archestra.example.com/v1/mcp/named",
-            },
-            proxy: null,
-            skills: null,
-          }),
-        );
-        await writeFile(
-          driverPath,
-          `$ErrorActionPreference = 'Stop'
-$setup = Get-Content -Raw $env:ARCHESTRA_TEST_SETUP_PATH
-Invoke-Expression $setup
-Invoke-Expression $setup
-exit 0
-`,
-        );
-        await execFileAsync(
-          "pwsh",
-          ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", driverPath],
-          {
-            cwd: home,
-            env: {
-              HOME: home,
-              USERPROFILE: home,
-              PATH: `${bin}:${process.env.PATH}`,
-              NO_COLOR: "1",
-              ARCHESTRA_TEST_SETUP_PATH: setupPath,
-            },
-            timeout: 30_000,
-          },
-        );
-        const raw = await readFile(path.join(codexHome, "config.toml"), "utf8");
-        const header = /^[A-Za-z0-9_-]+$/.test(serverName)
-          ? `[mcp_servers.${serverName}]`
-          : `[mcp_servers."${serverName}"]`;
-        expect(raw.match(/^required = true$/gm)).toEqual(["required = true"]);
-        expect(raw.indexOf("required = true")).toBeGreaterThan(
-          raw.indexOf(header),
-        );
-        expect(raw.indexOf("required = true")).toBeLessThan(
-          raw.indexOf("[model_providers.custom_proxy]"),
-        );
-        const config = parseToml(raw) as {
-          mcp_servers: Record<string, { required?: boolean }>;
-          model_providers: Record<string, { required?: boolean }>;
-          features: { required?: boolean };
-        };
-        expect(config.mcp_servers[serverName]?.required).toBe(true);
-        expect(config.mcp_servers[otherServerName]).toEqual(otherServer);
-        expect(config.model_providers.custom_proxy.required).toBeUndefined();
-        expect(config.features.required).toBeUndefined();
-        await execFileAsync(
-          path.join(bin, "codex"),
-          ["mcp", "remove", serverName],
-          { env: { USERPROFILE: home, PATH: `${bin}:${process.env.PATH}` } },
-        );
-        const removed = await readFile(
-          path.join(codexHome, "config.toml"),
-          "utf8",
-        );
-        expect(removed).not.toContain("required = true");
-        expect(removed).not.toContain(header);
-        expect(parseToml(removed)).toMatchObject({
-          mcp_servers: { [otherServerName]: otherServer },
-        });
-        expect(removed).toContain("[model_providers.custom_proxy]");
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    });
+      },
+    );
 
     test("aborts when Codex did not write the expected gateway entry", async () => {
       const root = await mkdtemp(
@@ -1148,41 +1161,41 @@ $out | ConvertTo-Json -Compress
 describe.skipIf(!powershellAvailable)(
   "PowerShell managed runtime stdin encoding",
   () => {
-    test.each([
-      0, 23,
-    ])("preserves Unicode and restores session state after Node exits %s", async (exitCode) => {
-      const root = await mkdtemp(
-        path.join(tmpdir(), "archestra-runtime-encoding-"),
-      );
-      const artifact = path.join(root, "artifact.txt");
-      const content = "routing → café";
-      const rendered = renderSetupScript({
-        clientId: "opencode",
-        platform: "windows",
-        appName: "Archestra",
-        mcp: {
-          serverName: "gateway",
-          toolPrefix: "archestra__",
-          url: "https://example.com/v1/mcp/gateway",
-        },
-        proxy: null,
-        skills: null,
-        managedRuntimeSource: {
-          url: "https://example.com/api/managed-runtime",
-          token: "test-runtime-token",
-          installation: "test-installation",
-        },
-      });
-      const boundary = rendered.match(
-        /\$archRuntimeInstall = @'\r?\n[\s\S]*?\r?\n'@([\s\S]*?if \(\$LASTEXITCODE -ne 0\) \{ throw 'Could not install managed launcher updates' \})/,
-      );
-      expect(boundary).not.toBeNull();
-      const probe = `require("node:fs").writeFileSync(process.env.ARCHESTRA_TEST_ARTIFACT, ${JSON.stringify(content)}); process.exit(${exitCode});`;
-      const driver = path.join(root, "driver.ps1");
-      try {
-        await writeFile(
-          driver,
-          `$ErrorActionPreference = 'Stop'
+    test.each([0, 23])(
+      "preserves Unicode and restores session state after Node exits %s",
+      async (exitCode) => {
+        const root = await mkdtemp(
+          path.join(tmpdir(), "archestra-runtime-encoding-"),
+        );
+        const artifact = path.join(root, "artifact.txt");
+        const content = "routing → café";
+        const rendered = renderSetupScript({
+          clientId: "opencode",
+          platform: "windows",
+          appName: "Archestra",
+          mcp: {
+            serverName: "gateway",
+            toolPrefix: "archestra__",
+            url: "https://example.com/v1/mcp/gateway",
+          },
+          proxy: null,
+          skills: null,
+          managedRuntimeSource: {
+            url: "https://example.com/api/managed-runtime",
+            token: "test-runtime-token",
+            installation: "test-installation",
+          },
+        });
+        const boundary = rendered.match(
+          /\$archRuntimeInstall = @'\r?\n[\s\S]*?\r?\n'@([\s\S]*?if \(\$LASTEXITCODE -ne 0\) \{ throw 'Could not install managed launcher updates' \})/,
+        );
+        expect(boundary).not.toBeNull();
+        const probe = `require("node:fs").writeFileSync(process.env.ARCHESTRA_TEST_ARTIFACT, ${JSON.stringify(content)}); process.exit(${exitCode});`;
+        const driver = path.join(root, "driver.ps1");
+        try {
+          await writeFile(
+            driver,
+            `$ErrorActionPreference = 'Stop'
 $originalEncoding = [System.Text.Encoding]::ASCII
 $OutputEncoding = $originalEncoding
 $env:ARCHESTRA_OC_RUNTIME_API_MAJOR = 'before-test'
@@ -1200,32 +1213,33 @@ ${boundary?.[1]}
   failure = $failure
 } | ConvertTo-Json -Compress
 `,
-        );
-        const { stdout } = await execFileAsync(
-          "pwsh",
-          ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", driver],
-          {
-            env: {
-              ...process.env,
-              PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH ?? ""}`,
-              ARCHESTRA_TEST_ARTIFACT: artifact,
+          );
+          const { stdout } = await execFileAsync(
+            "pwsh",
+            ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", driver],
+            {
+              env: {
+                ...process.env,
+                PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH ?? ""}`,
+                ARCHESTRA_TEST_ARTIFACT: artifact,
+              },
+              timeout: 30_000,
             },
-            timeout: 30_000,
-          },
-        );
-        expect(await readFile(artifact, "utf8")).toBe(content);
-        expect(JSON.parse(stdout.trim())).toEqual({
-          encodingRestored: true,
-          runtimeMajor: "before-test",
-          failure:
-            exitCode === 0
-              ? null
-              : "Could not install managed launcher updates",
-        });
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    });
+          );
+          expect(await readFile(artifact, "utf8")).toBe(content);
+          expect(JSON.parse(stdout.trim())).toEqual({
+            encodingRestored: true,
+            runtimeMajor: "before-test",
+            failure:
+              exitCode === 0
+                ? null
+                : "Could not install managed launcher updates",
+          });
+        } finally {
+          await rm(root, { recursive: true, force: true });
+        }
+      },
+    );
   },
 );
 
@@ -1715,22 +1729,22 @@ describe.skipIf(!powershellAvailable)("PowerShell Codex preflight", () => {
       ],
       expectedStatus: 0,
     },
-  ])("a stale model list stops setup with the cause once and no error record ($invocation)", async ({
-    args,
-    expectedStatus,
-  }) => {
-    const { status, output, config } = await runSetup(args);
-    expect(status).toBe(expectedStatus);
-    if (expectedStatus === 0) expect(output).toContain("session still open");
-    expect(output).toContain(
-      "Codex setup preflight failed: Codex could not download its model list. Check that this computer can reach chatgpt.com (proxy, VPN or firewall), then start a new installer run.\nNo client configuration was changed.",
-    );
-    expect(output.match(/start a new installer run/g)).toHaveLength(1);
-    expect(output).not.toMatch(
-      /FullyQualifiedErrorId|CategoryInfo|Setup is incomplete/,
-    );
-    expect(config).toBe(CODEX_CONFIG_WITH_TRAILING_TABLE);
-  });
+  ])(
+    "a stale model list stops setup with the cause once and no error record ($invocation)",
+    async ({ args, expectedStatus }) => {
+      const { status, output, config } = await runSetup(args);
+      expect(status).toBe(expectedStatus);
+      if (expectedStatus === 0) expect(output).toContain("session still open");
+      expect(output).toContain(
+        "Codex setup preflight failed: Codex could not download its model list. Check that this computer can reach chatgpt.com (proxy, VPN or firewall), then start a new installer run.\nNo client configuration was changed.",
+      );
+      expect(output.match(/start a new installer run/g)).toHaveLength(1);
+      expect(output).not.toMatch(
+        /FullyQualifiedErrorId|CategoryInfo|Setup is incomplete/,
+      );
+      expect(config).toBe(CODEX_CONFIG_WITH_TRAILING_TABLE);
+    },
+  );
 
   test("a preflight failure without a named cause still ends with the generic next step", async () => {
     const { status, output, config } = await runSetup(

@@ -65,9 +65,9 @@ import config, {
   validateShutdownPodGrace,
 } from "@/config";
 import { verifyEncryptedChatConfig } from "@/content-encryption/encrypted-chat-escrow";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed, self-guards on the license flag
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed, self-guards on the license flag
 import { verifyContentEncryptionKey } from "@/content-encryption/guard.ee";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed, self-guards on the license flag
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed, self-guards on the license flag
 import { assertRetentionConfigLicensed } from "@/data-retention/license-gate.ee";
 import { initializeDatabase, isDatabaseHealthy } from "@/database";
 import {
@@ -81,7 +81,7 @@ import { enterpriseTier } from "@/enterprise-tier";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-// biome-ignore lint/style/noRestrictedImports: runtime-gated image prefetch
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated image prefetch
 import { agentImagePrefetcher } from "@/k8s/agent-runtime/image-prefetch.ee";
 // SPDX-SnippetEnd
 import { agentRuntimeClassDetector } from "@/k8s/agent-runtime/runtime-class";
@@ -102,7 +102,7 @@ import { ngrokTunnelManager } from "@/ngrok-tunnel-manager";
 import { initializeObservabilityMetrics } from "@/observability";
 import { activeUsersMetricCollector } from "@/observability/metrics/active-users";
 import { reportAbnormalPreviousTermination } from "@/observability/previous-termination-report";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed, self-guards on the license flag
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed, self-guards on the license flag
 import { rumExporter } from "@/observability/rum/exporter.ee";
 import { createCachedOpenApiRouteHandler } from "@/openapi/cached-openapi-route";
 import { enrichOpenApiWithRbac } from "@/openapi/enrich-openapi-with-rbac";
@@ -127,7 +127,7 @@ import { instanceAnalyticsService } from "@/services/instance-analytics";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 // SPDX-SnippetEnd
 import { mcpGatewayTaskReaper } from "@/services/mcp-gateway-task-reaper";
@@ -179,11 +179,14 @@ import { msTeamsWebhookRoutes } from "./routes/chatops";
 import { publicConfigRoutes } from "./routes/config";
 import { createOAuthAwareCorsDelegate } from "./routes/oauth-cors";
 import { HEALTH_PATH } from "./routes/route-paths";
+import { registerApiCompression } from "./server/api-compression";
+import { deprecatedPortListeners } from "./server/deprecated-port";
 import {
   beginLlmProxyDrain,
   drainLlmProxyRequests,
 } from "./server/llm-proxy-drain";
 import { registerRequestLogging } from "./server/request-logging";
+import { registerSpa } from "./server/spa";
 import {
   drainBackgroundWork,
   trackBackgroundWork,
@@ -230,7 +233,7 @@ import { assertPortsBound } from "@/models/ports";
 // Enterprise routes are always loaded. Access is gated at request time by the
 // EnterpriseTierService, which auto-enables enterprise features for teams below
 // the small-team threshold even when no enterprise license env var is set.
-// biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
 import * as eeRoutes from "./routes/index.ee";
 
 // The composition module, imported first, bound the ports of the layers
@@ -854,7 +857,9 @@ const startWebServer = async () => {
 
   if (config.maintenanceMode) {
     await registerMaintenanceModeRoutes(fastify);
+    const deprecatedPorts = deprecatedPortListeners(fastify);
     await fastify.listen({ port, host });
+    await deprecatedPorts.listen();
     fastify.log.info(`${name} started in maintenance mode on port ${port}`);
     registerWebServerShutdown(fastify);
     return;
@@ -881,11 +886,15 @@ const startWebServer = async () => {
   await initAuditRegistry();
   await initAuditDecisions();
   registerAuditLogHook(fastify);
+  // After the hooks that read a response body as text.
+  registerApiCompression(fastify);
 
   try {
     // Large upgrades may outlast Kubernetes' startup probe budget. Serve only
     // liveness until the real API is ready; /ready and every API return 503.
+    const startupDeprecatedPorts = deprecatedPortListeners(startupHealth);
     await startupHealth.listen({ port, host });
+    await startupDeprecatedPorts.listen();
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -1227,9 +1236,15 @@ const startWebServer = async () => {
     // Register all API routes (eeRoutes already loaded at module level)
     await registerApiRoutes(fastify);
 
+    // The frontend: static files, a document per page, and the not-found
+    // page. After the API routes, so a page can never take an API route's URL.
+    if (config.frontend.enabled) await registerSpa(fastify);
+
+    const deprecatedPorts = deprecatedPortListeners(fastify);
     await fastify.ready();
     await startupHealth.close();
     await fastify.listen({ port, host });
+    const deprecatedPortServers = await deprecatedPorts.listen();
     fastify.log.info(`${name} started on port ${port}`);
     // Lets operators confirm an override without waiting for a reply to hit
     // the limit.
@@ -1247,7 +1262,7 @@ const startWebServer = async () => {
     await startPublicEndpointsServer();
 
     // Start WebSocket server using the same HTTP server
-    websocketService.start(fastify.server);
+    websocketService.start(fastify.server, ...deprecatedPortServers);
     fastify.log.debug("WebSocket service started");
 
     registerWebServerShutdown(fastify, {
@@ -1613,7 +1628,9 @@ const startWorker = async () => {
       enableDefaultMetrics: true,
     });
 
+    const workerDeprecatedPorts = deprecatedPortListeners(healthServer);
     await healthServer.listen({ port: port, host });
+    await workerDeprecatedPorts.listen();
     logger.info(
       `Worker server started on port ${port} with ${labelKeys.length} agent label keys`,
     );

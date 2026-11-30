@@ -269,28 +269,28 @@ describe("GET /api/connected-clients/log", () => {
     [ADMIN_ROLE_NAME, 200],
     [EDITOR_ROLE_NAME, 200],
     [MEMBER_ROLE_NAME, 403],
-  ] as const)("needs clientConnection:read: %s gets %i", async ([
-    role,
-    statusCode,
-  ], { makeUser, makeMember }) => {
-    const caller = await makeUser();
-    await makeMember(caller.id, organizationId, { role });
-    const { default: routes } = await import("./connected-client.routes");
-    const gated = await authenticatedRouteApp({
-      organizationId,
-      routes: [routes],
-    });
-    try {
-      const response = await gated.inject({
-        method: "GET",
-        url: "/api/connected-clients/log?limit=10",
-        headers: { [USER_HEADER]: caller.id },
+  ] as const)(
+    "needs clientConnection:read: %s gets %i",
+    async ([role, statusCode], { makeUser, makeMember }) => {
+      const caller = await makeUser();
+      await makeMember(caller.id, organizationId, { role });
+      const { default: routes } = await import("./connected-client.routes");
+      const gated = await authenticatedRouteApp({
+        organizationId,
+        routes: [routes],
       });
-      expect(response.statusCode).toBe(statusCode);
-    } finally {
-      await gated.close();
-    }
-  });
+      try {
+        const response = await gated.inject({
+          method: "GET",
+          url: "/api/connected-clients/log?limit=10",
+          headers: { [USER_HEADER]: caller.id },
+        });
+        expect(response.statusCode).toBe(statusCode);
+      } finally {
+        await gated.close();
+      }
+    },
+  );
 
   async function disconnect(
     userId: string,

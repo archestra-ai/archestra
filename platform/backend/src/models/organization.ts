@@ -9,7 +9,7 @@ import {
   type SupportedProvider,
   TimeInMs,
 } from "@archestra/shared";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, isNull, sql } from "drizzle-orm";
 import { CacheKey, cacheManager, LRUCacheManager } from "@/cache-manager";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import logger from "@/logging";
@@ -570,6 +570,36 @@ class OrganizationModel {
       "OrganizationModel.getById: completed",
     );
     return organization || null;
+  }
+
+  /**
+   * The organization with its images (logos, favicon) left out as null. They
+   * are stored as text and can be megabytes; a caller that reads settings
+   * should not pull them out of the database or send them on.
+   */
+  static async getByIdWithoutImages(id: string): Promise<Organization | null> {
+    const {
+      logo: _logo,
+      logoDark: _logoDark,
+      favicon: _favicon,
+      iconLogo: _iconLogo,
+      iconLogoDark: _iconLogoDark,
+      ...settings
+    } = getTableColumns(schema.organizationsTable);
+    const [organization] = await db
+      .select(settings)
+      .from(schema.organizationsTable)
+      .where(eq(schema.organizationsTable.id, id))
+      .limit(1);
+    if (!organization) return null;
+    return {
+      ...organization,
+      logo: null,
+      logoDark: null,
+      favicon: null,
+      iconLogo: null,
+      iconLogoDark: null,
+    };
   }
 
   /**

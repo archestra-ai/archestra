@@ -158,126 +158,131 @@ describe("entraOboStrategy", () => {
     fetchMock.mockRestore();
   });
 
-  test.each([
-    400, 401,
-  ])("reports provider credential rejection (%i) as a configuration error", async (status) => {
-    const identityProvider = makeIdentityProvider({
-      oidcConfig: {
-        clientId: "synthetic-client",
-        clientSecret: "synthetic-secret",
-        tokenEndpoint: "https://identity.example.com/token",
-        enterpriseManagedCredentials: { exchangeStrategy: "entra_obo" },
-      },
-    });
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          error: "invalid_grant",
-          error_description: "The supplied assertion has the wrong audience",
+  test.each([400, 401])(
+    "reports provider credential rejection (%i) as a configuration error",
+    async (status) => {
+      const identityProvider = makeIdentityProvider({
+        oidcConfig: {
+          clientId: "synthetic-client",
+          clientSecret: "synthetic-secret",
+          tokenEndpoint: "https://identity.example.com/token",
+          enterpriseManagedCredentials: { exchangeStrategy: "entra_obo" },
+        },
+      });
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            error: "invalid_grant",
+            error_description: "The supplied assertion has the wrong audience",
+          }),
+          { status, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      await expect(
+        entraOboStrategy.exchangeCredential({
+          identityProvider,
+          assertion: "synthetic-wrong-audience-token",
+          enterpriseManagedConfig: {
+            requestedCredentialType: "bearer_token",
+            scopes: ["api://synthetic-resource/.default"],
+            tokenInjectionMode: "authorization_bearer",
+          },
         }),
-        { status, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-    await expect(
-      entraOboStrategy.exchangeCredential({
-        identityProvider,
-        assertion: "synthetic-wrong-audience-token",
-        enterpriseManagedConfig: {
-          requestedCredentialType: "bearer_token",
-          scopes: ["api://synthetic-resource/.default"],
-          tokenInjectionMode: "authorization_bearer",
-        },
-      }),
-    ).rejects.toMatchObject({
-      statusCode: 400,
-      message: "The supplied assertion has the wrong audience",
-    });
-  });
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        message: "The supplied assertion has the wrong audience",
+      });
+    },
+  );
 
-  test.each([
-    429, 500, 503,
-  ])("keeps provider availability failures (%i) as server errors", async (status) => {
-    const identityProvider = makeIdentityProvider({
-      oidcConfig: {
-        clientId: "synthetic-client",
-        clientSecret: "synthetic-secret",
-        tokenEndpoint: "https://identity.example.com/token",
-        enterpriseManagedCredentials: { exchangeStrategy: "entra_obo" },
-      },
-    });
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ error: "temporarily_unavailable" }), {
-        status,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-    const result = await entraOboStrategy
-      .exchangeCredential({
-        identityProvider,
-        assertion: "synthetic-session-token",
-        enterpriseManagedConfig: {
-          requestedCredentialType: "bearer_token",
-          scopes: ["api://synthetic-resource/.default"],
-          tokenInjectionMode: "authorization_bearer",
+  test.each([429, 500, 503])(
+    "keeps provider availability failures (%i) as server errors",
+    async (status) => {
+      const identityProvider = makeIdentityProvider({
+        oidcConfig: {
+          clientId: "synthetic-client",
+          clientSecret: "synthetic-secret",
+          tokenEndpoint: "https://identity.example.com/token",
+          enterpriseManagedCredentials: { exchangeStrategy: "entra_obo" },
         },
-      })
-      .catch((error: unknown) => error);
-    expect(result).toBeInstanceOf(Error);
-    expect(result).not.toHaveProperty("statusCode");
-  });
+      });
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response(JSON.stringify({ error: "temporarily_unavailable" }), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      const result = await entraOboStrategy
+        .exchangeCredential({
+          identityProvider,
+          assertion: "synthetic-session-token",
+          enterpriseManagedConfig: {
+            requestedCredentialType: "bearer_token",
+            scopes: ["api://synthetic-resource/.default"],
+            tokenInjectionMode: "authorization_bearer",
+          },
+        })
+        .catch((error: unknown) => error);
+      expect(result).toBeInstanceOf(Error);
+      expect(result).not.toHaveProperty("statusCode");
+    },
+  );
 
   test.each([
     { resourceIdentifier: "api://downstream-app-id" },
     { audience: "api://downstream-app-id" },
     { resourceIdentifier: " ", audience: " api://downstream-app-id/ " },
     { scopes: [" \t "], resourceIdentifier: "api://downstream-app-id" },
-  ])("derives a .default scope from the configured target: %j", async (target) => {
-    const identityProvider = makeIdentityProvider({
-      issuer: "https://login.microsoftonline.com/test-tenant/v2.0",
-      oidcConfig: {
-        clientId: "web-client-id",
-        tokenEndpoint:
-          "https://login.microsoftonline.com/test-tenant/oauth2/v2.0/token",
-        enterpriseManagedCredentials: {
-          exchangeStrategy: "entra_obo",
-          clientId: "middle-tier-client-id",
-          clientSecret: "middle-tier-client-secret",
+  ])(
+    "derives a .default scope from the configured target: %j",
+    async (target) => {
+      const identityProvider = makeIdentityProvider({
+        issuer: "https://login.microsoftonline.com/test-tenant/v2.0",
+        oidcConfig: {
+          clientId: "web-client-id",
           tokenEndpoint:
             "https://login.microsoftonline.com/test-tenant/oauth2/v2.0/token",
-          tokenEndpointAuthentication: "client_secret_post",
-          subjectTokenType: OAUTH_TOKEN_TYPE.AccessToken,
+          enterpriseManagedCredentials: {
+            exchangeStrategy: "entra_obo",
+            clientId: "middle-tier-client-id",
+            clientSecret: "middle-tier-client-secret",
+            tokenEndpoint:
+              "https://login.microsoftonline.com/test-tenant/oauth2/v2.0/token",
+            tokenEndpointAuthentication: "client_secret_post",
+            subjectTokenType: OAUTH_TOKEN_TYPE.AccessToken,
+          },
         },
-      },
-    });
+      });
 
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          access_token: "resource-access-token",
-          expires_in: 300,
-          token_type: "Bearer",
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            access_token: "resource-access-token",
+            expires_in: 300,
+            token_type: "Bearer",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
 
-    await entraOboStrategy.exchangeCredential({
-      identityProvider,
-      assertion: "user-access-token",
-      enterpriseManagedConfig: {
-        requestedCredentialType: "bearer_token",
-        ...target,
-        tokenInjectionMode: "authorization_bearer",
-      },
-    });
+      await entraOboStrategy.exchangeCredential({
+        identityProvider,
+        assertion: "user-access-token",
+        enterpriseManagedConfig: {
+          requestedCredentialType: "bearer_token",
+          ...target,
+          tokenInjectionMode: "authorization_bearer",
+        },
+      });
 
-    const [, requestInit] = fetchMock.mock.calls[0] ?? [];
-    expect(String(requestInit?.body)).toContain(
-      "scope=api%3A%2F%2Fdownstream-app-id%2F.default",
-    );
+      const [, requestInit] = fetchMock.mock.calls[0] ?? [];
+      expect(String(requestInit?.body)).toContain(
+        "scope=api%3A%2F%2Fdownstream-app-id%2F.default",
+      );
 
-    fetchMock.mockRestore();
-  });
+      fetchMock.mockRestore();
+    },
+  );
 
   test("builds an ES256 client assertion for private_key_jwt with EC keys", async () => {
     const { privateKey } = generateKeyPairSync("ec", {

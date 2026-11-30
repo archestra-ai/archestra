@@ -18,8 +18,6 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import Image from "next/image";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
@@ -34,6 +32,7 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import Image from "@/components/image";
 import { LabelTags } from "@/components/label-tags";
 import {
   deserializeExtraHeaders,
@@ -106,9 +105,10 @@ import {
   useLlmProviderApiKeys,
   useUpdateLlmProviderApiKey,
 } from "@/lib/llm-provider-api-keys.query";
+import { useRouter } from "@/lib/navigation";
 import { useOauthClients } from "@/lib/oauth-clients.query";
-import { useOrganization } from "@/lib/organization.query";
 import { githubOrganizationLabel } from "@/lib/organization-subscription";
+import { useOrganization } from "@/lib/organization.query";
 import { useAllVirtualApiKeys } from "@/lib/virtual-api-keys.query";
 import { ClaudeCodeSubscriptionCard } from "./_parts/claude-code-subscription-card";
 import { CopilotOrganizationConnectDialog } from "./_parts/copilot-organization-connect-dialog";
@@ -149,7 +149,8 @@ export default function ApiKeysPage() {
   const router = useRouter();
   const docsUrl = getFrontendDocsUrl("llm-proxy/providers");
   const tabs = useModelProvidersTabs();
-  const { searchParams, updateQueryParams } = useDataTableQueryParams();
+  const { searchParams, updateQueryParams, setFilters } =
+    useDataTableQueryParams();
   const search = searchParams.get("search") || "";
   const providerFilter = searchParams.get("provider") || "all";
   // Label filtering is server-side, so the value rides the list query.
@@ -171,7 +172,7 @@ export default function ApiKeysPage() {
     search || providerFilter !== "all" || labelsFilter || hasActiveScopeFilters,
   );
   const clearFilters = () =>
-    updateQueryParams({
+    setFilters({
       search: null,
       provider: null,
       labels: null,
@@ -212,14 +213,15 @@ export default function ApiKeysPage() {
   const azureOpenAiEntraIdEnabled = useFeature("azureOpenAiEntraIdEnabled");
   const anthropicKeylessAuthEnabled = useFeature("anthropicKeylessAuthEnabled");
   const agentRuntimeEnabled = useFeature("agentRuntime") === true;
-  const canAddAnthropic = providerCatalog.canAddKey("anthropic");
+  const canConnectClaudeCode =
+    providerCatalog.canAddPersonalSubscription("anthropic");
   const myClaudeCodeAccount = useMyClaudeCodeAccount(
     agentRuntimeEnabled,
     false,
   );
   const showClaudeCodeCard =
     agentRuntimeEnabled &&
-    (canAddAnthropic ||
+    (canConnectClaudeCode ||
       myClaudeCodeAccount.data?.state === "connected" ||
       myClaudeCodeAccount.data?.state === "expired");
 
@@ -231,7 +233,7 @@ export default function ApiKeysPage() {
   const linkedCreate = useMemo(
     (): Partial<LlmProviderApiKeyFormValues> | undefined =>
       isSupportedProvider(createProvider) &&
-      providerCatalog.canAddKey(createProvider)
+      providerCatalog.canAddApiKey(createProvider)
         ? {
             provider: createProvider,
             initialGrants: createShared
@@ -457,15 +459,18 @@ export default function ApiKeysPage() {
   const apiKeys = queriedApiKeys;
 
   /**
-   * Subscription offers shown as cards above the table. A provider the admins
-   * turned off is not offered at all, and neither is GitHub Copilot when only
-   * its personal subscriptions are off. A key that already connects it keeps
-   * its table row instead, so an admin can still see and delete it.
+   * Subscription offers shown as cards above the table, under the names the
+   * organization gave them. A personal subscription the admins turned off,
+   * alone or with its provider, is not offered at all. A key that already
+   * connects it keeps its table row instead, so an admin can still see and
+   * delete it.
    */
   const subscriptionOffers = useMemo(
     () =>
-      buildSubscriptionOffers(allApiKeys).filter(({ provider }) =>
-        providerCatalog.canAddKey(provider),
+      buildSubscriptionOffers(allApiKeys, {
+        label: providerCatalog.personalSubscriptionLabel,
+      }).filter(({ provider }) =>
+        providerCatalog.canAddPersonalSubscription(provider),
       ),
     [allApiKeys, providerCatalog],
   );
@@ -521,9 +526,11 @@ export default function ApiKeysPage() {
     return (
       buildSubscriptionOffers(
         allApiKeys.filter((key) => key.userId === currentUserId),
+        { label: providerCatalog.personalSubscriptionLabel },
       ).find(
         ({ kind, provider }) =>
-          kind === reconnectKind && providerCatalog.canAddKey(provider),
+          kind === reconnectKind &&
+          providerCatalog.canAddPersonalSubscription(provider),
       ) ?? null
     );
   }, [
@@ -700,11 +707,9 @@ export default function ApiKeysPage() {
                 className="rounded dark:invert"
               />
               <span className="truncate">{label}</span>
-              {(providerCatalog.isHidden(provider) ||
-                (provider === "github-copilot" &&
-                  providerCatalog.isCopilotPlanHidden(
-                    row.original.isGithubAppKey ? "enterprise" : "personal",
-                  ))) && <InlineTag className="shrink-0">Turned off</InlineTag>}
+              {providerCatalog.isKeyHidden(row.original) && (
+                <InlineTag className="shrink-0">Turned off</InlineTag>
+              )}
             </div>
           );
         },
@@ -829,7 +834,10 @@ export default function ApiKeysPage() {
           offers={subscriptionOffers}
           leadingCards={
             showClaudeCodeCard ? (
-              <ClaudeCodeSubscriptionCard canAddAnthropic={canAddAnthropic} />
+              <ClaudeCodeSubscriptionCard
+                canConnect={canConnectClaudeCode}
+                name={providerCatalog.personalSubscriptionLabel("anthropic")}
+              />
             ) : undefined
           }
           currentUserId={currentUserId}
@@ -923,7 +931,7 @@ export default function ApiKeysPage() {
                   <Select
                     value={providerFilter}
                     onValueChange={(value) =>
-                      updateQueryParams({
+                      setFilters({
                         provider: value === "all" ? null : value,
                       })
                     }
@@ -977,6 +985,7 @@ export default function ApiKeysPage() {
                   </PermissionButton>
                 </BulkActions>
                 <DataTable
+                  urlPagination
                   columns={columns}
                   data={rows}
                   getRowId={(row) => row.id}

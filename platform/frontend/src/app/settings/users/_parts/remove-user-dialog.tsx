@@ -20,13 +20,13 @@ import { Button } from "@/components/ui/button";
 import { DialogBody, DialogStickyFooter } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { useSession } from "@/lib/auth/auth.query";
+import { useMemberOptionsReferences } from "@/lib/member-options.query";
 import {
   type Member,
   type MemberOwnedResources,
   useMemberOwnedResources,
   useRemoveMember,
 } from "@/lib/member.query";
-import { useMemberOptionsReferences } from "@/lib/member-options.query";
 import { useOrganization } from "@/lib/organization.query";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -240,12 +240,16 @@ export function RemoveUserDialog({
           type="button"
           variant="destructive"
           disabled={!canConfirm}
-          onClick={async () => {
-            await removeMember.mutateAsync({
-              memberId: member.id,
-              newOwnerId: hasShared ? newOwnerId : undefined,
-            });
-            onOpenChange(false);
+          onClick={() => {
+            // `mutate`, not `mutateAsync`: the hook already toasts failures,
+            // and the dialog stays open so the removal can be retried.
+            removeMember.mutate(
+              {
+                memberId: member.id,
+                newOwnerId: hasShared ? newOwnerId : undefined,
+              },
+              { onSuccess: () => onOpenChange(false) },
+            );
           }}
         >
           {removeMember.isPending ? "Removing..." : "Remove user"}

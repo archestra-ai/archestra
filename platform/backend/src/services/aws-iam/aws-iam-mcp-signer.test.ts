@@ -21,7 +21,6 @@ let stsRequests: URLSearchParams[];
 let stsRefuses: boolean;
 let serverRequests: Headers[];
 
-// biome-ignore lint/correctness/useHookAtTopLevel: registers test lifecycle hooks, not a React hook
 useMswServer(
   http.post("https://sts.us-east-1.amazonaws.com/", async ({ request }) => {
     stsRequests.push(new URLSearchParams(await request.text()));

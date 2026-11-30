@@ -1,9 +1,6 @@
 export * from "./billing-mode";
 export * from "./client";
-export type {
-  CostSavingsInput,
-  CostSavingsResult,
-} from "./interaction.utils";
+export type { CostSavingsInput, CostSavingsResult } from "./interaction.utils";
 export { calculateCostSavings, DynamicInteraction } from "./interaction.utils";
 export * from "./interaction-source";
 export type { Interaction, InteractionUtils } from "./llmProviders/common";

@@ -862,63 +862,66 @@ describe("model router proxy routes", () => {
   test.for([
     ["kimi", "kimi-k3.1-pro"],
     ["kimi-code", "k3.1-pro"],
-  ] as const)("refuses %s on the Responses endpoint, which cannot replay its reasoning", async ([
-    provider,
-    modelId,
-  ], {
-    makeAgent,
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const app = createFastifyApp();
-    await app.register(modelRouterProxyRoutes);
-    await upsertModel({ provider, modelId });
-    const organization = await makeOrganization();
-    const { value } = await createModelRouterVirtualKey({
-      organizationId: organization.id,
-      provider,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    const agent = await makeAgent({
-      organizationId: organization.id,
-      name: "Model Router Kimi Responses Agent",
-      agentType: "llm_proxy",
-    });
-    const headers = {
-      "content-type": "application/json",
-      authorization: `Bearer ${value}`,
-      "user-agent": "test-client",
-    };
-
-    const refused = await app.inject({
-      method: "POST",
-      url: `/v1/model-router/${agent.id}/responses`,
-      headers,
-      payload: { model: `${provider}:${modelId}`, input: "Hello" },
-    });
-
-    expect(refused.statusCode).toBe(501);
-    expect(refused.json().error.message).toContain(
-      "Chat Completions endpoint only",
-    );
-
-    // The same model still answers on the surface Kimi supports.
-    const served = await app.inject({
-      method: "POST",
-      url: `/v1/model-router/${agent.id}/chat/completions`,
-      headers,
-      payload: {
-        model: `${provider}:${modelId}`,
-        messages: [{ role: "user", content: "Hello" }],
+  ] as const)(
+    "refuses %s on the Responses endpoint, which cannot replay its reasoning",
+    async (
+      [provider, modelId],
+      {
+        makeAgent,
+        makeOrganization,
+        makeUser,
+        makeSecret,
+        makeLlmProviderApiKey,
       },
-    });
+    ) => {
+      const app = createFastifyApp();
+      await app.register(modelRouterProxyRoutes);
+      await upsertModel({ provider, modelId });
+      const organization = await makeOrganization();
+      const { value } = await createModelRouterVirtualKey({
+        organizationId: organization.id,
+        provider,
+        makeUser,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      const agent = await makeAgent({
+        organizationId: organization.id,
+        name: "Model Router Kimi Responses Agent",
+        agentType: "llm_proxy",
+      });
+      const headers = {
+        "content-type": "application/json",
+        authorization: `Bearer ${value}`,
+        "user-agent": "test-client",
+      };
 
-    expect(served.statusCode).toBe(200);
-  });
+      const refused = await app.inject({
+        method: "POST",
+        url: `/v1/model-router/${agent.id}/responses`,
+        headers,
+        payload: { model: `${provider}:${modelId}`, input: "Hello" },
+      });
+
+      expect(refused.statusCode).toBe(501);
+      expect(refused.json().error.message).toContain(
+        "Chat Completions endpoint only",
+      );
+
+      // The same model still answers on the surface Kimi supports.
+      const served = await app.inject({
+        method: "POST",
+        url: `/v1/model-router/${agent.id}/chat/completions`,
+        headers,
+        payload: {
+          model: `${provider}:${modelId}`,
+          messages: [{ role: "user", content: "Hello" }],
+        },
+      });
+
+      expect(served.statusCode).toBe(200);
+    },
+  );
 
   test("collects a delegation marker from the Responses wire before flattening a two-part prompt", async ({
     makeAgent,
@@ -1736,97 +1739,100 @@ describe("model router proxy routes", () => {
     expect(chatResponse.json().error.message).toContain("not available");
   });
 
-  test.for([
-    "oauth",
-    "virtual_key",
-  ] as const)("attributes %s Model Router spend to its account and rejects disabled accounts", async (credentialKind, {
-    makeAgent,
-    makeOrganization,
-    makeSecret,
-    makeLlmProviderApiKey,
-    makeServiceAccount,
-  }) => {
-    const app = createFastifyApp();
-    await app.register(authRoutes);
-    await app.register(modelRouterProxyRoutes);
-    const provider = "openai";
-    const modelId = "gpt-5.4";
-    await upsertModel({ provider, modelId });
-    const org = await makeOrganization();
-    const account = await makeServiceAccount(org.id);
-    const secret = await makeSecret({ secret: { apiKey: "sk-openai" } });
-    const key = await makeLlmProviderApiKey(org.id, secret.id, { provider });
-    await linkAllProviderModelsToApiKey(provider, key.id);
-    const agent = await makeAgent({
-      organizationId: org.id,
-      agentType: "llm_proxy",
-    });
-    const mappings: {
-      provider: SupportedProvider;
-      providerApiKeyId: string;
-    }[] = [{ provider, providerApiKeyId: key.id }];
-    let credential: string;
-    if (credentialKind === "oauth") {
-      const client = await LlmOauthClientModel.create({
+  test.for(["oauth", "virtual_key"] as const)(
+    "attributes %s Model Router spend to its account and rejects disabled accounts",
+    async (
+      credentialKind,
+      {
+        makeAgent,
+        makeOrganization,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeServiceAccount,
+      },
+    ) => {
+      const app = createFastifyApp();
+      await app.register(authRoutes);
+      await app.register(modelRouterProxyRoutes);
+      const provider = "openai";
+      const modelId = "gpt-5.4";
+      await upsertModel({ provider, modelId });
+      const org = await makeOrganization();
+      const account = await makeServiceAccount(org.id);
+      const secret = await makeSecret({ secret: { apiKey: "sk-openai" } });
+      const key = await makeLlmProviderApiKey(org.id, secret.id, { provider });
+      await linkAllProviderModelsToApiKey(provider, key.id);
+      const agent = await makeAgent({
         organizationId: org.id,
-        authorId: crypto.randomUUID(),
-        name: "worker",
-        serviceAccountId: account.id,
-        providerApiKeys: mappings,
+        agentType: "llm_proxy",
       });
-      const minted = await app.inject({
-        method: "POST",
-        url: "/api/auth/oauth2/token",
-        payload: {
-          grant_type: "client_credentials",
-          client_id: client.oauthClient.clientId,
-          client_secret: client.clientSecret,
-          scope: LLM_PROXY_OAUTH_SCOPE,
-        },
-      });
-      expect(minted.statusCode, minted.body).toBe(200);
-      credential = minted.json().access_token;
-    } else {
-      credential = (
-        await VirtualApiKeyModel.create({
+      const mappings: {
+        provider: SupportedProvider;
+        providerApiKeyId: string;
+      }[] = [{ provider, providerApiKeyId: key.id }];
+      let credential: string;
+      if (credentialKind === "oauth") {
+        const client = await LlmOauthClientModel.create({
           organizationId: org.id,
+          authorId: crypto.randomUUID(),
           name: "worker",
-          authorId: serviceAccountUserId(account.id),
-          ...accessGrants("personal"),
+          serviceAccountId: account.id,
           providerApiKeys: mappings,
-        })
-      ).value;
-    }
-    const call = () =>
-      app.inject({
-        method: "POST",
-        url: `/v1/model-router/${agent.id}/chat/completions`,
-        headers: { authorization: `Bearer ${credential}` },
-        payload: {
-          model: `${provider}:${modelId}`,
-          messages: [{ role: "user", content: "Hello" }],
-        },
+        });
+        const minted = await app.inject({
+          method: "POST",
+          url: "/api/auth/oauth2/token",
+          payload: {
+            grant_type: "client_credentials",
+            client_id: client.oauthClient.clientId,
+            client_secret: client.clientSecret,
+            scope: LLM_PROXY_OAUTH_SCOPE,
+          },
+        });
+        expect(minted.statusCode, minted.body).toBe(200);
+        credential = minted.json().access_token;
+      } else {
+        credential = (
+          await VirtualApiKeyModel.create({
+            organizationId: org.id,
+            name: "worker",
+            authorId: serviceAccountUserId(account.id),
+            ...accessGrants("personal"),
+            providerApiKeys: mappings,
+          })
+        ).value;
+      }
+      const call = () =>
+        app.inject({
+          method: "POST",
+          url: `/v1/model-router/${agent.id}/chat/completions`,
+          headers: { authorization: `Bearer ${credential}` },
+          payload: {
+            model: `${provider}:${modelId}`,
+            messages: [{ role: "user", content: "Hello" }],
+          },
+        });
+      const accepted = await call();
+      expect(accepted.statusCode, accepted.body).toBe(200);
+      const rows = await InteractionModel.findAllPaginated({
+        limit: 10,
+        offset: 0,
       });
-    const accepted = await call();
-    expect(accepted.statusCode, accepted.body).toBe(200);
-    const rows = await InteractionModel.findAllPaginated({
-      limit: 10,
-      offset: 0,
-    });
-    expect(rows.data).toEqual([
-      expect.objectContaining({ serviceAccountId: account.id, userId: null }),
-    ]);
-    await ServiceAccountModel.update(account.id, org.id, { disabled: true });
-    const rejected = await call();
-    expect(rejected.statusCode, rejected.body).toBe(401);
-    const listed = await app.inject({
-      method: "GET",
-      url: "/v1/model-router/models",
-      headers: { authorization: `Bearer ${credential}` },
-    });
-    expect(listed.statusCode, listed.body).toBe(401);
-    await app.close();
-  });
+      expect(rows.data).toEqual([
+        expect.objectContaining({ serviceAccountId: account.id, userId: null }),
+      ]);
+      await ServiceAccountModel.update(account.id, org.id, { disabled: true });
+      const rejected = await call();
+      expect(rejected.statusCode, rejected.body).toBe(401);
+      const listed = await app.inject({
+        method: "GET",
+        url: "/v1/model-router/models",
+        headers: { authorization: `Bearer ${credential}` },
+      });
+      expect(listed.statusCode, listed.body).toBe(401);
+      await app.close();
+    },
+  );
 
   test("routes requests authenticated with an LLM OAuth client access token issued from client credentials", async ({
     makeAgent,
@@ -2585,136 +2591,142 @@ describe("model router proxy routes", () => {
       tools: ["archestra__search_tools", "archestra__run_tool"],
       clientCallName: "archestra__run_tool",
     },
-  ])("streams $label over Responses with a call_id that keeps Gemini's thought signature", async ({
-    tools,
-    clientCallName,
-  }, { makeAgent, makeOrganization, makeSecret, makeLlmProviderApiKey }) => {
-    const app = createFastifyApp();
-    await app.register(modelRouterProxyRoutes);
-    await upsertModel({ provider: "gemini", modelId: "gemini-3.7-flash" });
-    const organization = await makeOrganization();
-    const { value } = await createModelRouterVirtualKey({
-      organizationId: organization.id,
-      provider: "gemini",
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    const agent = await makeAgent({
-      organizationId: organization.id,
-      name: "Model Router Gemini Responses Agent",
-      agentType: "llm_proxy",
-    });
-
-    type GeminiStreamRequest = {
-      contents: Array<{ role: string; parts: Array<Record<string, unknown>> }>;
-    };
-    const providerRequests: GeminiStreamRequest[] = [];
-    vi.mocked(geminiAdapterFactory.createClient).mockImplementation(
-      () =>
-        ({
-          models: {
-            generateContentStream: async (request: GeminiStreamRequest) => {
-              providerRequests.push(request);
-              const parts =
-                providerRequests.length === 1
-                  ? [
-                      {
-                        functionCall: {
-                          id: "call_read",
-                          name: "inventory__read",
-                          args: { itemId: "item-1" },
-                        },
-                        thoughtSignature: "opaque-thought-signature",
-                      },
-                    ]
-                  : [{ text: "Done" }];
-              return (async function* () {
-                yield {
-                  candidates: [
-                    {
-                      content: { role: "model", parts },
-                      finishReason: "STOP",
-                      index: 0,
-                    },
-                  ],
-                  usageMetadata: {
-                    promptTokenCount: 12,
-                    candidatesTokenCount: 10,
-                    totalTokenCount: 22,
-                  },
-                  modelVersion: "gemini-3.7-flash",
-                };
-              })();
-            },
-          },
-        }) as never,
-    );
-
-    const sendTurn = (input: unknown[]) =>
-      app.inject({
-        method: "POST",
-        url: `/v1/model-router/${agent.id}/responses`,
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${value}`,
-          "user-agent": "test-client",
-        },
-        payload: {
-          model: "gemini:gemini-3.7-flash",
-          stream: true,
-          input,
-          tools: tools.map((name) => ({
-            type: "function",
-            name,
-            parameters: { type: "object", properties: {} },
-          })),
-        },
+  ])(
+    "streams $label over Responses with a call_id that keeps Gemini's thought signature",
+    async (
+      { tools, clientCallName },
+      { makeAgent, makeOrganization, makeSecret, makeLlmProviderApiKey },
+    ) => {
+      const app = createFastifyApp();
+      await app.register(modelRouterProxyRoutes);
+      await upsertModel({ provider: "gemini", modelId: "gemini-3.7-flash" });
+      const organization = await makeOrganization();
+      const { value } = await createModelRouterVirtualKey({
+        organizationId: organization.id,
+        provider: "gemini",
+        makeSecret,
+        makeLlmProviderApiKey,
       });
-    const prompt = { role: "user", content: "Read item 1" };
+      const agent = await makeAgent({
+        organizationId: organization.id,
+        name: "Model Router Gemini Responses Agent",
+        agentType: "llm_proxy",
+      });
 
-    const firstResponse = await sendTurn([prompt]);
+      type GeminiStreamRequest = {
+        contents: Array<{
+          role: string;
+          parts: Array<Record<string, unknown>>;
+        }>;
+      };
+      const providerRequests: GeminiStreamRequest[] = [];
+      vi.mocked(geminiAdapterFactory.createClient).mockImplementation(
+        () =>
+          ({
+            models: {
+              generateContentStream: async (request: GeminiStreamRequest) => {
+                providerRequests.push(request);
+                const parts =
+                  providerRequests.length === 1
+                    ? [
+                        {
+                          functionCall: {
+                            id: "call_read",
+                            name: "inventory__read",
+                            args: { itemId: "item-1" },
+                          },
+                          thoughtSignature: "opaque-thought-signature",
+                        },
+                      ]
+                    : [{ text: "Done" }];
+                return (async function* () {
+                  yield {
+                    candidates: [
+                      {
+                        content: { role: "model", parts },
+                        finishReason: "STOP",
+                        index: 0,
+                      },
+                    ],
+                    usageMetadata: {
+                      promptTokenCount: 12,
+                      candidatesTokenCount: 10,
+                      totalTokenCount: 22,
+                    },
+                    modelVersion: "gemini-3.7-flash",
+                  };
+                })();
+              },
+            },
+          }) as never,
+      );
 
-    expect(firstResponse.statusCode, firstResponse.body).toBe(200);
-    // The client reads calls from the item frames and from the completed
-    // envelope; both must name the call_id it will echo back.
-    const clientCalls = firstResponse.body
-      .split("\n")
-      .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
-      .map((line) => JSON.parse(line.slice("data: ".length)))
-      .flatMap((event) => [event.item, ...(event.response?.output ?? [])])
-      .filter((item) => item?.type === "function_call");
-    expect(clientCalls.length).toBeGreaterThan(0);
-    const [clientCall] = clientCalls;
-    expect(clientCall.name).toBe(clientCallName);
-    expect(new Set(clientCalls.map((call) => call.call_id))).toEqual(
-      new Set([clientCall.call_id]),
-    );
+      const sendTurn = (input: unknown[]) =>
+        app.inject({
+          method: "POST",
+          url: `/v1/model-router/${agent.id}/responses`,
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${value}`,
+            "user-agent": "test-client",
+          },
+          payload: {
+            model: "gemini:gemini-3.7-flash",
+            stream: true,
+            input,
+            tools: tools.map((name) => ({
+              type: "function",
+              name,
+              parameters: { type: "object", properties: {} },
+            })),
+          },
+        });
+      const prompt = { role: "user", content: "Read item 1" };
 
-    const secondResponse = await sendTurn([
-      prompt,
-      {
-        type: "function_call",
-        call_id: clientCall.call_id,
-        name: clientCall.name,
-        arguments: clientCall.arguments,
-      },
-      {
-        type: "function_call_output",
-        call_id: clientCall.call_id,
-        output: "available",
-      },
-    ]);
+      const firstResponse = await sendTurn([prompt]);
 
-    expect(secondResponse.statusCode, secondResponse.body).toBe(200);
-    expect(secondResponse.body).toContain("Done");
-    const replayedCall = providerRequests[1]?.contents
-      .find((content) => content.role === "model")
-      ?.parts.find((part) => part.functionCall);
-    expect(replayedCall).toMatchObject({
-      functionCall: { id: "call_read", name: clientCallName },
-      thoughtSignature: "opaque-thought-signature",
-    });
-  });
+      expect(firstResponse.statusCode, firstResponse.body).toBe(200);
+      // The client reads calls from the item frames and from the completed
+      // envelope; both must name the call_id it will echo back.
+      const clientCalls = firstResponse.body
+        .split("\n")
+        .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
+        .map((line) => JSON.parse(line.slice("data: ".length)))
+        .flatMap((event) => [event.item, ...(event.response?.output ?? [])])
+        .filter((item) => item?.type === "function_call");
+      expect(clientCalls.length).toBeGreaterThan(0);
+      const [clientCall] = clientCalls;
+      expect(clientCall.name).toBe(clientCallName);
+      expect(new Set(clientCalls.map((call) => call.call_id))).toEqual(
+        new Set([clientCall.call_id]),
+      );
+
+      const secondResponse = await sendTurn([
+        prompt,
+        {
+          type: "function_call",
+          call_id: clientCall.call_id,
+          name: clientCall.name,
+          arguments: clientCall.arguments,
+        },
+        {
+          type: "function_call_output",
+          call_id: clientCall.call_id,
+          output: "available",
+        },
+      ]);
+
+      expect(secondResponse.statusCode, secondResponse.body).toBe(200);
+      expect(secondResponse.body).toContain("Done");
+      const replayedCall = providerRequests[1]?.contents
+        .find((content) => content.role === "model")
+        ?.parts.find((part) => part.functionCall);
+      expect(replayedCall).toMatchObject({
+        functionCall: { id: "call_read", name: clientCallName },
+        thoughtSignature: "opaque-thought-signature",
+      });
+    },
+  );
 
   test("routes provider-qualified model ids to their provider", async ({
     makeAgent,

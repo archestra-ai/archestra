@@ -191,17 +191,20 @@ describe("agent identity bindings", () => {
         },
       },
     ],
-  ] as const)("refuses a provider with %s", async ([, oidcConfig], {
-    makeIdentityProvider,
-  }) => {
-    const provider = await makeIdentityProvider(organizationId, { oidcConfig });
+  ] as const)(
+    "refuses a provider with %s",
+    async ([, oidcConfig], { makeIdentityProvider }) => {
+      const provider = await makeIdentityProvider(organizationId, {
+        oidcConfig,
+      });
 
-    const response = await replace(admin, agentId, [
-      { identityProviderId: provider.id, externalId: "wlp-agent-1" },
-    ]);
+      const response = await replace(admin, agentId, [
+        { identityProviderId: provider.id, externalId: "wlp-agent-1" },
+      ]);
 
-    expect(response.statusCode).toBe(400);
-  });
+      expect(response.statusCode).toBe(400);
+    },
+  );
 
   test("keeps a binding left at a provider that switched to SPIFFE IDs while another changes", async ({
     makeIdentityProvider,

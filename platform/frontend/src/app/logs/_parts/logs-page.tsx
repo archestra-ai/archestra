@@ -1,7 +1,6 @@
 "use client";
 
 import { Search, X } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Fragment,
   type ReactNode,
@@ -29,6 +28,7 @@ import {
   useLogEvents,
   useLogStats,
 } from "@/lib/logs/log-events.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import { DayHeader, LogRow, SkeletonRows, sameDay } from "./log-row";
 import { PROBLEM_STATUSES, TypeFilters } from "./type-filters";
@@ -471,9 +471,9 @@ function PageFetcher({
   onLoaded: (data: LogEventsPage) => void;
 }) {
   const { data, isPlaceholderData } = useLogEvents(query);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: report each page once
   useEffect(() => {
     if (data && !isPlaceholderData) onLoaded(data);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- report each page once
   }, [data, isPlaceholderData]);
   return null;
 }

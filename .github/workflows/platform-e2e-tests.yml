@@ -138,7 +138,7 @@ jobs:
   platform-e2e-build:
     needs: [platform-e2e-inputs]
     name: Build ${{ matrix.name }} Image
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (github.event_name == 'merge_group' && 'archestra-gce-16core' || 'archestra-gce-16core-spot') || matrix.runner }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     if: ${{ needs.platform-e2e-inputs.outputs.run == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'run-e2e')) }}
     permissions:
       contents: read # Required to checkout the repository and build images for E2E jobs.
@@ -177,18 +177,41 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
+      # main keeps the `buildcache` tag. A release line reads and writes its
+      # own (`buildcache-release-1.4`): its Dockerfile and base images differ
+      # from main's, and main's builds replace a shared tag, so on a shared
+      # tag a release line's build found no layer to reuse. Nothing else
+      # exports a release line's intermediate layers (the staging builds that
+      # fill `buildcache-amd64` are main's), so its E2E build exports them.
+      - name: Resolve platform build cache
+        id: platform-cache
+        if: ${{ matrix.use-build-action }}
+        env:
+          BASE_REF: ${{ github.event.merge_group.base_ref || github.base_ref || github.ref_name }}
+          IMAGE_REPO: ${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}
+        run: |
+          set -euo pipefail
+          if [[ "${BASE_REF#refs/heads/}" =~ ^release/([0-9]+\.[0-9]+)$ ]]; then
+            echo "ref=${IMAGE_REPO}:buildcache-release-${BASH_REMATCH[1]}" >> "${GITHUB_OUTPUT}"
+            echo "mode=max" >> "${GITHUB_OUTPUT}"
+          else
+            echo "ref=${IMAGE_REPO}:buildcache" >> "${GITHUB_OUTPUT}"
+            echo "mode=min" >> "${GITHUB_OUTPUT}"
+          fi
+
       # NOTE: the Platform image build is fully self-contained inside Docker, so it does
       # not need a host-side `pnpm install` / node toolchain. (The MCP Server Base leg
       # sets use-build-action: false and never ran this step.)
 
       # Untrusted PRs (Dependabot's, private mirrors) have no OIDC token: they
       # log in with the DOCKERHUB_DHI_TOKEN secret (a Dependabot secret too).
-      # There is no build without the hardened base.
+      # There is no build without the hardened base. Both legs build from
+      # dhi.io (the MCP Server Base too, whenever its input-hash reuse misses),
+      # and the action does nothing for a Dockerfile that does not.
       - name: Log in to Docker Hardened Images
-        if: ${{ matrix.use-build-action }}
         uses: $/.github/actions/dhi-login
         with:
-          dockerfile: ${{ matrix.context }}/Dockerfile
+          dockerfile: ${{ matrix.dockerfile || format('{0}/Dockerfile', matrix.context) }}
           dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
           token: ${{ env.UNTRUSTED_PR == 'true' && secrets.DOCKERHUB_DHI_TOKEN || '' }}
 
@@ -205,7 +228,7 @@ jobs:
           provenance: "false"
           # Read-only caches: untrusted PRs have no registry credentials to export back.
           cache-from: |
-            type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache
+            type=registry,ref=${{ steps.platform-cache.outputs.ref }}
             type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
 
       - name: Log in to GHCR
@@ -240,7 +263,7 @@ jobs:
           # `-e2e` suffix, NOT the bare `:${sha}` tag: the staging deploy
           # (on-commits-to-main -> deploy-dev-platform-images) publishes its
           # image — built with `--build-arg VERSION=${sha}`, which bakes
-          # ARCHESTRA_VERSION and the Next.js deploymentId — under the bare
+          # ARCHESTRA_VERSION — under the bare
           # commit-SHA tag, and the cluster pulls that tag by name. The e2e
           # build omits the VERSION arg (deliberately, so the input-hash reuse
           # above stays deterministic), so writing it to the bare tag would
@@ -307,14 +330,16 @@ jobs:
           # and manual dev builds. Each workflow keeps its own writer
           # to avoid last-writer-wins cache-manifest clobbering.
           cache-from: |
-            type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache
+            type=registry,ref=${{ steps.platform-cache.outputs.ref }}
             type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
           # Exact input-hash tags handle whole-image reuse; publisher mode=max caches
           # supply intermediate layers, so E2E only needs to export final layers.
+          # A release line exports its intermediate layers too (see "Resolve
+          # platform build cache").
           # Only this first build on the fresh builder exports it: exporting
           # from reused BuildKit state (the second build) dropped the BuildKit
           # connection (rpc EOF) after the images were already pushed.
-          cache-to: type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache,mode=min
+          cache-to: type=registry,ref=${{ steps.platform-cache.outputs.ref }},mode=${{ steps.platform-cache.outputs.mode }}
 
       # Full image for the docker run jobs: `unified` and `unified-slim` share
       # the runtime stage, so on the slim build's live builder only the
@@ -342,7 +367,7 @@ jobs:
           setup-builder: "false"
           # The registry refs only backstop a same-run builder loss.
           cache-from: |
-            type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache
+            type=registry,ref=${{ steps.platform-cache.outputs.ref }}
             type=registry,ref=${{ env.PLATFORM_IMAGE_REGISTRY }}/${{ env.PLATFORM_IMAGE_NAME }}:buildcache-amd64
 
       # Preserve the exact image pair even when later browser tests fail. The
@@ -444,7 +469,7 @@ jobs:
     name: Capture Docs Screenshots (validation)
     needs: [platform-e2e-build]
     if: github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'run-e2e')
-    runs-on: ubuntu-24.04-8core
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (github.event_name == 'merge_group' && 'archestra-gce-8core' || 'archestra-gce-8core-spot') || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 25
     permissions:
       contents: read
@@ -507,7 +532,7 @@ jobs:
     needs: [platform-e2e-build]
     if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event_name == 'merge_group' || github.event.label.name == 'run-e2e' }}
     # Setup dominates this environment; keep the existing 8-vCPU runner.
-    runs-on: ubuntu-24.04-8core
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (github.event_name == 'merge_group' && 'archestra-gce-8core' || 'archestra-gce-8core-spot') || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 60
     permissions:
       contents: read # Required to checkout the repository and read test assets.
@@ -681,7 +706,7 @@ jobs:
     name: Platform E2E Tests (Hibernation ${{ matrix.name }})
     needs: [platform-e2e-build]
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-e2e' }}
-    runs-on: ubuntu-24.04-16core
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (github.event_name == 'merge_group' && 'archestra-gce-16core' || 'archestra-gce-16core-spot') || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -812,7 +837,7 @@ jobs:
     # full lite stack and then runs Playwright next to it: the pre-migration
     # single lite job ran 6.9 min on 8 vcpu where the 4-vcpu legs ran 8-9
     # min each.
-    runs-on: ubuntu-24.04-8core
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (github.event_name == 'merge_group' && 'archestra-gce-8core' || 'archestra-gce-8core-spot') || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     # Leave room for cold image pulls and platform startup.
     timeout-minutes: 45
     strategy:
@@ -1038,7 +1063,7 @@ jobs:
     # The test steps are short; image loads and platform startup dominate
     # this job. Match the other E2E legs' 8-vCPU runner so image extraction
     # and first-run initialization are not CPU-bound.
-    runs-on: ubuntu-24.04-8core
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (github.event_name == 'merge_group' && 'archestra-gce-8core' || 'archestra-gce-8core-spot') || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     # Covers cold image pulls and both environments.
     timeout-minutes: 50
     permissions:
@@ -1295,7 +1320,7 @@ jobs:
         with:
           cluster-name: archestra-mcp
 
-      # The API and the Next.js server both bind IPv4 only, but `localhost`
+      # The server binds IPv4 only, but `localhost`
       # resolves to ::1 first — getaddrinfo applies RFC 6724 precedence
       # whatever the order in /etc/hosts, and musl has no /etc/gai.conf to
       # retune it (the bundled Postgres is dual-stack; nothing else is). Any URL
@@ -1322,8 +1347,8 @@ jobs:
           # the others, rather than aborting the step on the first.
           rc=0
 
-          # 1. The runtime knob the SSR paths and the generated API client read.
-          echo "1/3 The image's internal API URL is an address, not a name..."
+          # 1. The address the image's own processes call the API on.
+          echo "1/2 The image's internal API URL is an address, not a name..."
           docker exec archestra-quickstart node -e '
             const base = process.env.ARCHESTRA_INTERNAL_API_BASE_URL;
             if (!base) { console.error("FAILED: ARCHESTRA_INTERNAL_API_BASE_URL is unset in the image"); process.exit(1); }
@@ -1335,48 +1360,25 @@ jobs:
             }
           ' || rc=1
 
-          # 2. The frontend proxies /api, /v1 and /ws to the backend through
-          #    Next.js rewrites. With output: "standalone" those destinations are
-          #    resolved during `next build` and frozen into routes-manifest.json,
-          #    so no runtime environment can retarget them — the shipped manifest
-          #    IS the dial list, and it is what carried `http://localhost:9000`
-          #    into the proxy errors users reported.
-          echo "2/3 No baked proxy destination names localhost..."
-          docker exec archestra-quickstart node -e '
-            const m = require("/app/frontend/.next/routes-manifest.json").rewrites;
-            // Some destinations carry :params in the host (the Sentry tunnel),
-            // which is not a parseable URL and can never be a loopback dial.
-            const parsed = [...(m.beforeFiles ?? []), ...(m.afterFiles ?? []), ...(m.fallback ?? [])]
-              .map((r) => { try { return new URL(r.destination); } catch { return null; } })
-              .filter((u) => u && /^https?:$/.test(u.protocol));
-            const named = parsed.filter((u) => u.hostname === "localhost");
-            console.log(`  ${parsed.length} absolute destinations, ${named.length} naming localhost`);
-            if (named.length) {
-              console.error(`FAILED: these resolve to ::1 first, where nothing listens: ${JSON.stringify(named.map((u) => u.href))}`);
-              process.exit(1);
-            }
-          ' || rc=1
-
-          # 3. The same destinations, actually dialled — with the resolver pinned
-          #    to verbatim order and Happy Eyeballs off, so Node connects to the
+          # 2. That address, actually dialled — with the resolver pinned to
+          #    verbatim order and Happy Eyeballs off, so Node connects to the
           #    FIRST address only. That is what a non-Node client in the container
           #    does, and it is what turns an ambiguous name from "slow" into
           #    "refused". Both flags are passed on argv, which beats NODE_OPTIONS,
           #    and NODE_OPTIONS itself is overridden here with something an
           #    operator plausibly sets: the fix must not live anywhere a user's
-          #    `docker run -e NODE_OPTIONS=...` could replace it.
-          echo "3/3 Every proxy destination answers on its first-resolved address..."
+          #    `docker run -e NODE_OPTIONS=...` could replace it. The API's
+          #    former port is dialled the same way: clients inside the
+          #    container that still name it must reach the server too.
+          echo "2/2 The internal API URL and the deprecated port answer on their first-resolved address..."
           docker exec \
             -e NODE_OPTIONS=--max-old-space-size=4096 \
             archestra-quickstart \
             node --dns-result-order=verbatim --no-network-family-autoselection -e '
-              const isLoopback = (h) => h === "localhost" || h === "[::1]" || h.startsWith("127.");
-              const m = require("/app/frontend/.next/routes-manifest.json").rewrites;
-              const origins = [...new Set([...(m.beforeFiles ?? []), ...(m.afterFiles ?? []), ...(m.fallback ?? [])]
-                .map((r) => { try { return new URL(r.destination); } catch { return null; } })
-                .filter((u) => u && /^https?:$/.test(u.protocol) && isLoopback(u.hostname))
-                .map((u) => u.origin))];
-              if (!origins.length) { console.error("FAILED: no loopback proxy destination found to test"); process.exit(1); }
+              const internal = new URL(process.env.ARCHESTRA_INTERNAL_API_BASE_URL);
+              const deprecatedPort = process.env.ARCHESTRA_DEPRECATED_API_PORT;
+              const origins = [internal.origin];
+              if (deprecatedPort) origins.push(`${internal.protocol}//${internal.hostname}:${deprecatedPort}`);
               Promise.all(origins.map((origin) =>
                 fetch(new URL("/health", origin))
                   .then((r) => r.json())
@@ -1509,16 +1511,25 @@ jobs:
   platform-rust-napi-musl-smoke:
     name: Platform Rust NAPI musl Smoke
     if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
-    runs-on: ubuntu-24.04-16core
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (github.event_name == 'merge_group' && 'archestra-gce-16core' || 'archestra-gce-16core-spot') || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 30
     permissions:
       contents: read
+      id-token: write # Docker Hub OIDC login to pull the Platform's hardened base image.
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 1
+
+      # The Platform Dockerfile builds from dhi.io, which refuses anonymous
+      # pulls. Scheduled and manual runs only, so the OIDC login always applies.
+      - name: Log in to Docker Hardened Images
+        uses: $/.github/actions/dhi-login
+        with:
+          dockerfile: ./platform/Dockerfile
+          dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
 
       - name: Build and smoke musl NAPI addons
         uses: $/.github/actions/build-docker-image
@@ -1706,12 +1717,35 @@ jobs:
     timeout-minutes: 3
     permissions:
       actions: read # List the failed jobs of this run.
-      id-token: write # Read the #alerts webhook from Secret Manager.
+      id-token: write # Read the #alerts webhook or bot token from Secret Manager.
+    outputs:
+      channel: ${{ steps.alert.outputs.channel }}
+      ts: ${{ steps.alert.outputs.ts }}
     steps:
       - name: Post to #alerts
+        id: alert
         uses: $/.github/actions/post-failure-alert
         with:
           summary: "The nightly Platform E2E run on main failed. These suites run only nightly, so nothing else catches these failures."
+          slack-channel: ${{ vars.CI_ALERTS_SLACK_CHANNEL_ID }}
           service-account: ${{ vars.CI_ALERTS_SECRETS_SERVICE_ACCOUNT }}
           workload-identity-provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
           github-token: ${{ github.token }}
+
+  # Hands the alert to the CI Fixer agent, which replies in the alert's thread
+  # with its pull request. Only when the alert went out as a bot post: a
+  # webhook post has no thread to reply in.
+  fix:
+    name: Start the CI Fixer agent
+    needs: notify
+    if: ${{ always() && needs.notify.result == 'success' && needs.notify.outputs.ts != '' }}
+    permissions:
+      contents: read # Check out the scripts.
+      actions: read # List the failed jobs of this run.
+      id-token: write # Sign in to Google Cloud (staging tunnel), Archestra and Secret Manager.
+    uses: $/.github/workflows/start-alert-fix-agent.yml
+    with:
+      kind: nightly-e2e
+      source_run_id: ${{ github.run_id }}
+      slack_channel: ${{ needs.notify.outputs.channel }}
+      slack_thread_ts: ${{ needs.notify.outputs.ts }}

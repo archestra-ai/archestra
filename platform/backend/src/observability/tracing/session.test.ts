@@ -14,7 +14,11 @@ import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { startActiveChatSpan, updateActiveChatSpanAgent } from "./chat";
 import { startActiveLlmSpan } from "./llm";
 import { startActiveMcpSpan } from "./mcp";
-import { traceOpenappaDispatch } from "./openappa";
+import {
+  type PolicyReadSource,
+  traceOpenappaDispatch,
+  traceOpenappaPolicyRead,
+} from "./openappa";
 import { SessionIdGenerator, sessionTraceId } from "./session";
 import { SessionOperationLogProcessor } from "./session-logs";
 
@@ -172,6 +176,118 @@ test("failed hooks preserve the error while exported spans and logs omit policy 
   expect(JSON.stringify(logExporter.getFinishedLogRecords())).not.toContain(
     "private-policy-payload",
   );
+});
+
+test("policy reads retain their request parent, entry point and retry without exporting their result", async () => {
+  const sources: PolicyReadSource[] = [
+    "status",
+    "dispatch",
+    "batch",
+    "tool_results",
+    "deferred_return",
+    "peer",
+  ];
+  const result = { content: "synthetic-private-policy" };
+  await trace.getTracer("test").startActiveSpan("request", async (parent) => {
+    for (const source of sources) {
+      expect(
+        await traceOpenappaPolicyRead({
+          source,
+          attempt: source === "dispatch" ? 1 : 0,
+          read: async () => {
+            await Promise.resolve();
+            const query = trace.getTracer("test").startSpan("query");
+            query.end();
+            return result;
+          },
+        }),
+      ).toBe(result);
+    }
+    parent.end();
+  });
+  const spans = exporter.getFinishedSpans();
+  const parent = spans.find((span) => span.name === "request");
+  const reads = spans.filter((span) => span.name === "guardrails policy read");
+  expect(reads).toHaveLength(sources.length);
+  expect(reads.map((span) => span.attributes)).toEqual(
+    sources.map((source) => ({
+      "route.category": "guardrails",
+      "archestra.guardrails.policy_read.source": source,
+      "archestra.guardrails.policy_read.attempt": source === "dispatch" ? 1 : 0,
+    })),
+  );
+  for (const read of reads) {
+    expect(read.parentSpanContext?.spanId).toBe(parent?.spanContext().spanId);
+    expect(read.status.code).toBe(1);
+    expect(
+      spans.filter(
+        (span) => span.parentSpanContext?.spanId === read.spanContext().spanId,
+      ),
+    ).toHaveLength(1);
+  }
+  expect(
+    JSON.stringify(
+      reads.map(({ attributes, status, events }) => ({
+        attributes,
+        status,
+        events,
+      })),
+    ),
+  ).not.toContain(result.content);
+});
+
+test("a stalled policy read stays open after its query finishes until the read settles", async () => {
+  let release: (() => void) | undefined;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reading = traceOpenappaPolicyRead({
+    source: "tool_results",
+    attempt: 0,
+    read: async () => {
+      const query = trace.getTracer("test").startSpan("fast query");
+      query.end();
+      await pending;
+      return "ready";
+    },
+  });
+  expect(exporter.getFinishedSpans().map((span) => span.name)).toEqual([
+    "fast query",
+  ]);
+  release?.();
+  await expect(reading).resolves.toBe("ready");
+  const spans = exporter.getFinishedSpans();
+  expect(spans.map((span) => span.name)).toEqual([
+    "fast query",
+    "guardrails policy read",
+  ]);
+  expect(spans[0].parentSpanContext?.spanId).toBe(
+    spans[1].spanContext().spanId,
+  );
+});
+
+test("a failed policy read preserves the error and exports no policy or error payload", async () => {
+  const error = new Error("synthetic-private-error");
+  await expect(
+    traceOpenappaPolicyRead({
+      source: "peer",
+      attempt: 0,
+      read: async () => {
+        throw error;
+      },
+    }),
+  ).rejects.toBe(error);
+  const [span] = exporter.getFinishedSpans();
+  expect(span.status.code).toBe(2);
+  expect(span.attributes["error.type"]).toBe("guardrails_policy_read_error");
+  expect(span.events).toEqual([]);
+  expect(
+    JSON.stringify({
+      attributes: span.attributes,
+      status: span.status,
+      events: span.events,
+    }),
+  ).not.toContain(error.message);
 });
 
 test("updateActiveChatSpanAgent renames the active chat span, rewrites teams and labels, and records subagent failover provenance", async () => {

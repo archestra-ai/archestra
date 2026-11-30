@@ -1091,7 +1091,7 @@ describe("DropboxConnector", () => {
         (item) => item.kind === "container",
       );
       expect(containerYields).toHaveLength(2);
-      const nestedIndex = yields.findIndex((item) => item === nested);
+      const nestedIndex = nested ? yields.indexOf(nested) : -1;
       const docIndexes = yields
         .map((item, index) => ({ item, index }))
         .filter(({ item }) => item.kind === "document")

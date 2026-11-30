@@ -51,9 +51,10 @@ type GroqStreamChunk = Groq.Types.ChatCompletionChunk;
 // ADAPTER CLASSES (delegate to OpenAI adapters, override provider)
 // =============================================================================
 
-class GroqRequestAdapter
-  implements LLMRequestAdapter<GroqRequest, GroqMessages>
-{
+class GroqRequestAdapter implements LLMRequestAdapter<
+  GroqRequest,
+  GroqMessages
+> {
   readonly provider = "groq" as const;
   private delegate: OpenAIRequestAdapter;
 
@@ -144,9 +145,10 @@ class GroqResponseAdapter implements LLMResponseAdapter<GroqResponse> {
   }
 }
 
-class GroqStreamAdapter
-  implements LLMStreamAdapter<GroqStreamChunk, GroqResponse>
-{
+class GroqStreamAdapter implements LLMStreamAdapter<
+  GroqStreamChunk,
+  GroqResponse
+> {
   readonly provider = "groq" as const;
   private delegate: OpenAIStreamAdapter;
 

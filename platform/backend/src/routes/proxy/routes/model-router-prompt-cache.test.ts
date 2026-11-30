@@ -14,7 +14,6 @@ import modelRouterRoutes from "./model-router";
 
 // Complements the all-provider tool matrix: real router routes and SDKs,
 // HTTP boundary only, with both serialized usage and persisted billing checked.
-// biome-ignore lint/correctness/useHookAtTopLevel: lifecycle helper
 const server = useMswServer();
 const providers = [
   "anthropic",

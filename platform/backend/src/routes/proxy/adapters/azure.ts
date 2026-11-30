@@ -523,7 +523,9 @@ export function getAzureClientForRequest(
  * Some Foundry models only separate thinking into `reasoning_content` when
  * effort is present. Only Chat Completions backing models with a known default
  * opt in. Deployment aliases are arbitrary, and unknown models delegate to
- * Azure rather than guessing a value they may reject.
+ * Azure rather than guessing a value they may reject. Do not give older V3/V4
+ * builds or new snapshots the legacy `medium` merely because they are DeepSeek;
+ * without a confirmed value, the provider controls the effort and output shape.
  */
 const AZURE_CHAT_REASONING_DEFAULTS = new Map<string, ReasoningEffort>([
   ["deepseek-r1", "medium"],

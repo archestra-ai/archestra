@@ -10,6 +10,7 @@ import {
   LlmProviderApiKeyModel,
   LlmProviderApiKeyModelLinkModel,
   ModelModel,
+  ModelPoolModel,
   VirtualApiKeyModel,
 } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -458,11 +459,59 @@ describe("Azure SDK ingress over HTTP", () => {
       maxRetries: 0,
     }).chat.completions.create(body);
 
+    // A single caller uses different Azure members with the same alias. The
+    // pool's selected credential must determine which model that alias serves.
+    const cases = [
+      { name: "flash-pool", key: selectedKey, modelId: body.model },
+      { name: "r1-pool", key: otherKey, modelId: body.model },
+      { name: "unknown-pool", key: otherKey, modelId: "unknown-azure-model" },
+    ];
+    const pools = await Promise.all(
+      cases.map(({ name, key, modelId }) =>
+        ModelPoolModel.create({
+          organizationId,
+          input: {
+            name,
+            members: [
+              {
+                providerApiKeyId: key.id,
+                modelId,
+                priority: 1,
+                weight: 1,
+                enabled: true,
+              },
+            ],
+          },
+        }),
+      ),
+    );
+    await ModelPoolModel.setPoolsForVirtualApiKey({
+      organizationId,
+      virtualApiKeyId: virtualKeyId,
+      poolIds: pools.map((pool) => pool.id),
+    });
+    for (const { name } of cases) {
+      const result = await client.chat.completions
+        .create({ ...body, model: name })
+        .withResponse();
+      expect(result.response.headers.get("x-archestra-pool")).toBe(name);
+    }
     expect(
       requests.map(
         ({ body }) => (body as Record<string, unknown>).reasoning_effort,
       ),
-    ).toEqual(["low", "low", "none", "medium", undefined, undefined, "medium"]);
+    ).toEqual([
+      "low",
+      "low",
+      "none",
+      "medium",
+      undefined,
+      undefined,
+      "medium",
+      "low",
+      "medium",
+      undefined,
+    ]);
   });
 
   test("wire-encoded deployment names are decoded once before accounting", async () => {

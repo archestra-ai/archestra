@@ -2,7 +2,7 @@
 
 import { RESOURCE_NAME_RULES } from "@archestra/shared";
 import { FileX } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import {
   useSetSettingsAction,
@@ -131,7 +131,7 @@ export function OAuthClientEditPage({
   const scopeChange = useOauthClientScopeChange(form);
   const runSave = useSubmitLock(scopeChange.isPending || update.isPending);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setPageHeader({
       // A client saved without a name is titled by what it is.
       title: heldClient?.name.trim() ? (
@@ -152,7 +152,7 @@ export function OAuthClientEditPage({
   }, [setPageHeader, heldClient, returnHref, fromList]);
 
   // The list page's Create button would otherwise stay in the header.
-  useEffect(() => {
+  useLayoutEffect(() => {
     setActionButton(null);
   }, [setActionButton]);
 

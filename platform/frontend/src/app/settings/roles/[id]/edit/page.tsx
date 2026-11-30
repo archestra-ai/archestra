@@ -10,6 +10,7 @@ const RoleEditPage = dynamic(() =>
     default: m.RoleEditPage,
   })),
 );
+void RoleEditPage.preload?.().catch(() => {});
 
 export default function EditRolePage() {
   const { id } = useParams<{ id: string }>();

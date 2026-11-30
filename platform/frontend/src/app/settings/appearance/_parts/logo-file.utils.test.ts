@@ -96,7 +96,7 @@ describe("readLogoFile", () => {
     big.set(PNG_SIGNATURE);
     await expect(
       readLogoFile(file([big], "big.png", "image/png"), { allowSvg: true }),
-    ).resolves.toEqual({ problem: "File size must be less than 2 MB." });
+    ).resolves.toEqual({ problem: "2.0 MB is too large. Max 2 MB." });
   });
 
   it("encodes a file larger than one chunk without losing bytes", async () => {

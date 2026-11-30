@@ -11,7 +11,7 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
@@ -135,7 +135,7 @@ export function OAuthClientDetailPage({
     : "overview";
   const hasFederationTab = tabs.length > 1;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setPageHeader({
       title: displayedClient ? (
         <span className="block min-w-0 truncate">{displayedClient.name}</span>
@@ -166,7 +166,7 @@ export function OAuthClientDetailPage({
     return () => setPageHeader(null);
   }, [setPageHeader, displayedClient, activeTab, pathname, hasFederationTab]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!displayedClient) {
       setActionButton(null);
       return;

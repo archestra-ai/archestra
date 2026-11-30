@@ -9,6 +9,7 @@ const RoleCreatePage = dynamic(() =>
     default: m.RoleCreatePage,
   })),
 );
+void RoleCreatePage.preload?.().catch(() => {});
 
 export default function NewRolePage() {
   return (

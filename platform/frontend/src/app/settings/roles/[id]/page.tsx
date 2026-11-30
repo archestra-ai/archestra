@@ -10,6 +10,7 @@ const RoleDetailPage = dynamic(() =>
     default: m.RoleDetailPage,
   })),
 );
+void RoleDetailPage.preload?.().catch(() => {});
 
 export default function RolePage() {
   const { id } = useParams<{ id: string }>();

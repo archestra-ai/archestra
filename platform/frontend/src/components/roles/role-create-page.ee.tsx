@@ -10,6 +10,7 @@ import {
   type FormEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -93,7 +94,7 @@ export function RoleCreatePage() {
     else setFrom(BLANK_START);
   }, [seeded, roles, from, form]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setPageHeader({
       title: "New role",
       documentTitle: "New role",
@@ -118,7 +119,7 @@ export function RoleCreatePage() {
     [form],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setActionButton(
       <WizardStepper
         variant="progress"

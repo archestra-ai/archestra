@@ -2,7 +2,15 @@
 
 import { DocsPage, getDocsUrl, SecretsManagerType } from "@archestra/shared";
 import type { ReactNode } from "react";
-import { createContext, useContext, useMemo, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
@@ -202,9 +210,23 @@ export type SettingsPageHeader = {
   tabs?: React.ComponentProps<typeof PageLayout>["tabs"];
 };
 
+type ScopedSettingsSlot<T> = {
+  owner: symbol;
+  pathname: string;
+  value: T;
+} | null;
+
 type SettingsLayoutContextType = {
-  setActionButton: (node: React.ReactNode) => void;
-  setPageHeader: (header: SettingsPageHeader | null) => void;
+  setActionButton: (
+    owner: symbol,
+    pathname: string,
+    node: React.ReactNode,
+  ) => void;
+  setPageHeader: (
+    owner: symbol,
+    pathname: string,
+    header: SettingsPageHeader | null,
+  ) => void;
 };
 
 const SettingsLayoutContext = createContext<SettingsLayoutContextType>({
@@ -213,7 +235,37 @@ const SettingsLayoutContext = createContext<SettingsLayoutContextType>({
 });
 
 export function useSetSettingsAction() {
-  return useContext(SettingsLayoutContext).setActionButton;
+  const { setActionButton } = useContext(SettingsLayoutContext);
+  const pathname = usePathname();
+  const ownerRef = useRef<symbol | null>(null);
+  if (ownerRef.current === null) {
+    ownerRef.current = Symbol("settings-action");
+  }
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+  const currentRef = useRef<{ active: boolean; value: React.ReactNode }>({
+    active: false,
+    value: null,
+  });
+
+  useLayoutEffect(() => {
+    if (ownerRef.current && currentRef.current.active) {
+      setActionButton(ownerRef.current, pathname, currentRef.current.value);
+    }
+  }, [pathname, setActionButton]);
+
+  return useCallback(
+    (node: React.ReactNode) => {
+      currentRef.current = {
+        active: node !== null && node !== undefined,
+        value: node,
+      };
+      if (ownerRef.current) {
+        setActionButton(ownerRef.current, pathnameRef.current, node);
+      }
+    },
+    [setActionButton],
+  );
 }
 
 /**
@@ -226,7 +278,31 @@ export function useSetSettingsAction() {
  * used, so the header does not outlive the page that set it.
  */
 export function useSetSettingsPageHeader() {
-  return useContext(SettingsLayoutContext).setPageHeader;
+  const { setPageHeader } = useContext(SettingsLayoutContext);
+  const pathname = usePathname();
+  const ownerRef = useRef<symbol | null>(null);
+  if (ownerRef.current === null) {
+    ownerRef.current = Symbol("settings-page-header");
+  }
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+  const currentRef = useRef<SettingsPageHeader | null>(null);
+
+  useLayoutEffect(() => {
+    if (ownerRef.current && currentRef.current !== null) {
+      setPageHeader(ownerRef.current, pathname, currentRef.current);
+    }
+  }, [pathname, setPageHeader]);
+
+  return useCallback(
+    (header: SettingsPageHeader | null) => {
+      currentRef.current = header;
+      if (ownerRef.current) {
+        setPageHeader(ownerRef.current, pathnameRef.current, header);
+      }
+    },
+    [setPageHeader],
+  );
 }
 
 /**
@@ -249,8 +325,43 @@ export default function SettingsLayout({
 function SettingsPageFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const tabs = useSettingsTabs();
-  const [actionButton, setActionButton] = useState<React.ReactNode>(null);
-  const [pageHeader, setPageHeader] = useState<SettingsPageHeader | null>(null);
+  const [actionSlot, setActionSlot] =
+    useState<ScopedSettingsSlot<React.ReactNode>>(null);
+  const [headerSlot, setHeaderSlot] =
+    useState<ScopedSettingsSlot<SettingsPageHeader>>(null);
+
+  const setActionButton = useCallback(
+    (owner: symbol, slotPathname: string, node: React.ReactNode) => {
+      setActionSlot((prev) => {
+        if (node === null || node === undefined) {
+          return prev?.owner === owner ? null : prev;
+        }
+        return { owner, pathname: slotPathname, value: node };
+      });
+    },
+    [],
+  );
+
+  const setPageHeader = useCallback(
+    (
+      owner: symbol,
+      slotPathname: string,
+      header: SettingsPageHeader | null,
+    ) => {
+      setHeaderSlot((prev) => {
+        if (header === null) {
+          return prev?.owner === owner ? null : prev;
+        }
+        return { owner, pathname: slotPathname, value: header };
+      });
+    },
+    [],
+  );
+
+  const actionButton =
+    actionSlot?.pathname === pathname ? actionSlot.value : null;
+  const pageHeader =
+    headerSlot?.pathname === pathname ? headerSlot.value : null;
 
   // Route-derived default. A record page overrides it via `setPageHeader` once
   // it knows its subject; until then the prefix match keeps a detail page
@@ -265,7 +376,10 @@ function SettingsPageFrame({ children }: { children: React.ReactNode }) {
       description: "Configure your platform, teams, and integrations.",
     };
 
-  const contextValue = useMemo(() => ({ setActionButton, setPageHeader }), []);
+  const contextValue = useMemo(
+    () => ({ setActionButton, setPageHeader }),
+    [setActionButton, setPageHeader],
+  );
 
   // A record's own page (a role, say) is read and edited like any other
   // detail page: the content centred at the wizard width, with the back link

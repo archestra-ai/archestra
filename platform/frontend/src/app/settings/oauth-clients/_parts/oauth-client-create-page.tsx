@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowLeft, ArrowRight } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import {
   useSetSettingsAction,
@@ -100,7 +100,7 @@ export function OAuthClientCreatePage() {
   );
   const guard = usePageUnsavedChangesGuard(form.formState.isDirty);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setPageHeader({
       title: "New OAuth client",
       documentTitle: "New OAuth client",
@@ -128,7 +128,7 @@ export function OAuthClientCreatePage() {
     [form, focusProblem],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setActionButton(
       <WizardStepper
         variant="progress"

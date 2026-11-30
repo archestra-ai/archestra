@@ -73,6 +73,9 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [isLeavingAfterDelete, setIsLeavingAfterDelete] = useState(false);
   const heldRoleRef = useRef<typeof role>(null);
+  if (heldRoleRef.current && heldRoleRef.current.id !== roleId) {
+    heldRoleRef.current = null;
+  }
   if (role) heldRoleRef.current = role;
   const displayedRole = isLeavingAfterDelete
     ? (role ?? heldRoleRef.current)
@@ -101,7 +104,7 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
       ),
     });
     return () => setPageHeader(null);
-  }, [setPageHeader, displayedRole]);
+  }, [setPageHeader, displayedRole, roleId]);
 
   useLayoutEffect(() => {
     if (!displayedRole) {

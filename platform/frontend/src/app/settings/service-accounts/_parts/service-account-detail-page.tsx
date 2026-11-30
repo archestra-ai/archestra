@@ -9,7 +9,7 @@ import {
   PowerOff,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
@@ -148,7 +148,7 @@ export function ServiceAccountDetailPage({
     [setDisabledMutate],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setPageHeader({
       title: displayedAccount ? (
         <span className="block min-w-0 truncate">{displayedAccount.name}</span>
@@ -179,7 +179,7 @@ export function ServiceAccountDetailPage({
     return () => setPageHeader(null);
   }, [setPageHeader, displayedAccount, activeTab, pathname, missing]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!displayedAccount) {
       setActionButton(null);
       return;

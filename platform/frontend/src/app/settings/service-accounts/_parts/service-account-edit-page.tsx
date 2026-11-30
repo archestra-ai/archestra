@@ -5,7 +5,7 @@ import {
   RESOURCE_NAME_RULES,
 } from "@archestra/shared";
 import { FileX } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import {
   useSetSettingsAction,
@@ -107,7 +107,7 @@ export function ServiceAccountEditPage({
   const draftGap =
     nameProblem ?? (!currentRole ? "Select at least one role." : null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setPageHeader({
       title: heldAccount ? (
         <span className="block min-w-0 truncate">Edit {heldAccount.name}</span>
@@ -128,7 +128,7 @@ export function ServiceAccountEditPage({
   }, [setPageHeader, heldAccount, detailHref]);
 
   // The list page's Create button would otherwise stay in the header.
-  useEffect(() => {
+  useLayoutEffect(() => {
     setActionButton(null);
   }, [setActionButton]);
 

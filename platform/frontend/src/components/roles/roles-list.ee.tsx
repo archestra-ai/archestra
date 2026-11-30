@@ -9,7 +9,13 @@ import {
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
 import { Download, Layers, Pencil, Plus, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useSetSettingsAction } from "@/app/settings/layout";
 import {
   openRowOnPlainClick,
@@ -79,7 +85,7 @@ export function RolesList({ headerAction }: { headerAction?: ReactNode }) {
     [router],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setActionButton(createButton);
     // Warm the dynamic detail/edit chunks while the list is open so clicking a
     // role row transitions in one paint instead of stalling on chunk fetch.

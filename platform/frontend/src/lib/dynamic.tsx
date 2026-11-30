@@ -5,6 +5,11 @@ export interface DynamicOptions {
   loading?: () => ReactNode;
 }
 
+export type DynamicComponentType<Props extends object> =
+  ComponentType<Props> & {
+    preload?: () => Promise<void>;
+  };
+
 /**
  * A component whose code loads when it first renders, in its own chunk. The
  * loader resolves to a module with a default export, or to the component.
@@ -14,19 +19,41 @@ export default function dynamic<Props extends object>(
     { default: ComponentType<Props> } | ComponentType<Props>
   >,
   options: DynamicOptions = {},
-): ComponentType<Props> {
-  const Lazy = lazy(async () => {
-    const loaded = await loader();
-    return typeof loaded === "function" || !("default" in loaded)
-      ? { default: loaded as ComponentType<Props> }
-      : loaded;
-  });
+): DynamicComponentType<Props> {
+  let Resolved: ComponentType<Props> | null = null;
+  let pending: Promise<{ default: ComponentType<Props> }> | null = null;
+
+  function load() {
+    pending ??= loader()
+      .then((loaded) => {
+        const Component =
+          typeof loaded === "function" || !("default" in loaded)
+            ? (loaded as ComponentType<Props>)
+            : loaded.default;
+        Resolved = Component;
+        return { default: Component };
+      })
+      .catch((error) => {
+        pending = null;
+        throw error;
+      });
+    return pending;
+  }
+
+  const Lazy = lazy(load);
   const fallback = options.loading;
-  return function DynamicComponent(props: Props) {
+  const DynamicComponent: DynamicComponentType<Props> = function DynamicWrapper(
+    props: Props,
+  ) {
+    if (Resolved) {
+      return <Resolved {...props} />;
+    }
     return (
       <Suspense fallback={fallback ? fallback() : null}>
         <Lazy {...props} />
       </Suspense>
     );
   };
+  DynamicComponent.preload = () => load().then(() => {});
+  return DynamicComponent;
 }

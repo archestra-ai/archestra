@@ -6,7 +6,7 @@ import {
   RESOURCE_NAME_RULES,
 } from "@archestra/shared";
 import { FileX } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import {
   useSetSettingsAction,
@@ -103,7 +103,7 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
   const draftGap =
     nameProblem ?? (selected === 0 ? "Select at least one permission." : null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setPageHeader({
       title: heldRole ? (
         <span className="block min-w-0 truncate">
@@ -126,7 +126,7 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
   }, [setPageHeader, heldRole, returnHref, fromList]);
 
   // The list page's Create button would otherwise stay in the header.
-  useEffect(() => {
+  useLayoutEffect(() => {
     setActionButton(null);
   }, [setActionButton]);
 

@@ -650,10 +650,10 @@ export function RolePicker(props: RolePickerProps) {
 // ============================================================================
 
 /**
- * Maximum height budget (~24.75rem desktop) used when deciding whether a dialog
+ * Maximum height budget (~25.75rem desktop) used when deciding whether a dialog
  * field has room below it before reaching the dialog footer.
  */
-const WIDE_MENU = { maxListRem: 21.5, chromeRem: 3.25 };
+const WIDE_MENU = { maxListRem: 22.5, chromeRem: 3.25 };
 const COMPACT_MENU = { maxListRem: 21, chromeRem: 4 };
 const COLLISION_PADDING = 16;
 
@@ -777,9 +777,27 @@ function RoleRow({
   onToggleExpanded: () => void;
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
+  const descRef = useRef<HTMLSpanElement>(null);
+  const [isDescriptionClamped, setIsDescriptionClamped] = useState(false);
+
   useEffect(() => {
     if (expanded) rowRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [expanded]);
+
+  useLayoutEffect(() => {
+    if (expanded || !showDescription || !option.description) return;
+    const el = descRef.current;
+    if (!el) return;
+    const measure = () => {
+      setIsDescriptionClamped(el.scrollHeight > el.clientHeight + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [expanded, showDescription, option.description]);
+
   const checked = picker.isSelected(option.value);
   const locked = picker.isLocked(option);
   const lastRequired = picker.isLastRequired(option.value);
@@ -791,6 +809,7 @@ function RoleRow({
     picker.selected.length > 0;
   const groupLabel =
     option.kind === "granular" ? option.groupName : roleKindLabels[option.kind];
+  const actionsAlwaysVisible = expanded || isDescriptionClamped;
 
   return (
     <div
@@ -802,7 +821,7 @@ function RoleRow({
     >
       <div
         className={cn(
-          "flex items-start",
+          "relative flex items-start",
           compact ? "min-h-10" : showDescription ? "min-h-11" : "min-h-8",
         )}
       >
@@ -814,8 +833,7 @@ function RoleRow({
           data-role={option.value}
           onClick={onSelect}
           className={cn(
-            "flex min-w-0 flex-1 select-none items-start gap-2.5 self-stretch rounded-md py-1.5 pr-2.5 pl-2.5 text-left text-sm outline-none group-hover/row:pr-1 group-focus-within/row:pr-1 [@media(hover:none)]:pr-1",
-            expanded && "pr-1",
+            "flex min-w-0 flex-1 select-none items-start gap-2.5 self-stretch rounded-md py-1.5 pr-2.5 pl-2.5 text-left text-sm outline-none",
             blocked ? "cursor-not-allowed" : "cursor-pointer",
           )}
         >
@@ -840,10 +858,29 @@ function RoleRow({
             )}
           </span>
           <span className="min-w-0 flex-1">
-            <span className="flex items-center justify-between gap-2">
+            <span
+              className={cn(
+                "flex items-center justify-between gap-2",
+                actionsAlwaysVisible
+                  ? canSelectOnly
+                    ? compact
+                      ? "pr-[4.75rem]"
+                      : "pr-16"
+                    : compact
+                      ? "pr-9"
+                      : "pr-7"
+                  : canSelectOnly
+                    ? compact
+                      ? "group-hover/row:pr-[4.75rem] group-focus-within/row:pr-[4.75rem] [@media(hover:none)]:pr-[4.75rem]"
+                      : "group-hover/row:pr-16 group-focus-within/row:pr-16 [@media(hover:none)]:pr-16"
+                    : compact
+                      ? "group-hover/row:pr-9 group-focus-within/row:pr-9 [@media(hover:none)]:pr-9"
+                      : "group-hover/row:pr-7 group-focus-within/row:pr-7 [@media(hover:none)]:pr-7",
+              )}
+            >
               <span
                 className={cn(
-                  "min-w-0 truncate",
+                  expanded ? "min-w-0 break-words" : "min-w-0 truncate",
                   checked && "font-medium text-foreground",
                   locked && "text-muted-foreground",
                 )}
@@ -861,7 +898,15 @@ function RoleRow({
               ) : null}
             </span>
             {showDescription && option.description ? (
-              <span className="mt-0.5 block truncate text-xs leading-4 text-muted-foreground">
+              <span
+                ref={descRef}
+                className={cn(
+                  "mt-0.5 text-xs leading-4 text-muted-foreground",
+                  expanded
+                    ? "block break-words whitespace-normal"
+                    : "line-clamp-2 break-words",
+                )}
+              >
                 {option.description}
               </span>
             ) : null}
@@ -869,10 +914,10 @@ function RoleRow({
         </UnstyledButton>
         <div
           className={cn(
-            "mt-1 flex shrink-0 items-center gap-1",
-            expanded
-              ? "mr-1.5 opacity-100"
-              : "mr-1.5 opacity-100 group-hover/row:mr-1.5 group-hover/row:w-auto group-hover/row:overflow-visible group-hover/row:opacity-100 group-focus-within/row:mr-1.5 group-focus-within/row:w-auto group-focus-within/row:overflow-visible group-focus-within/row:opacity-100 [@media(hover:hover)]:mr-0 [@media(hover:hover)]:w-0 [@media(hover:hover)]:overflow-hidden [@media(hover:hover)]:opacity-0",
+            "absolute top-1 right-1.5 flex items-center gap-1",
+            actionsAlwaysVisible
+              ? "opacity-100"
+              : "opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0",
           )}
         >
           {canSelectOnly ? (
@@ -906,24 +951,42 @@ function RoleRow({
           </UnstyledButton>
         </div>
       </div>
+      {isDescriptionClamped && !expanded ? (
+        <div className="pb-1.5 pl-9">
+          <UnstyledButton
+            aria-expanded={false}
+            onClick={onToggleExpanded}
+            className="rounded-sm text-[11px] leading-4 font-medium text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:ring-1 focus-visible:ring-ring/60"
+          >
+            <span>Show more</span>
+          </UnstyledButton>
+        </div>
+      ) : null}
       {expanded ? (
         <div className="mt-0.5 mr-2.5 mb-2 ml-[1.125rem] border-l-2 border-border/70 py-0.5 pl-3 text-xs">
-          <RoleDetails option={option} picker={picker} compact={compact} />
+          <RoleDetails
+            option={option}
+            picker={picker}
+            compact={compact}
+            showDescription={!showDescription}
+          />
         </div>
       ) : null}
     </div>
   );
 }
 
-/** Unfolded role details: full description, refusal/redundancy note, and permissions. */
+/** Unfolded role details: full description (when hidden on row), refusal/redundancy note, and permissions. */
 function RoleDetails({
   option,
   picker,
   compact,
+  showDescription,
 }: {
   option: RoleOption;
   picker: RolePickerState;
   compact: boolean;
+  showDescription: boolean;
 }) {
   const [showAll, setShowAll] = useState(false);
   const locked = picker.isLocked(option);
@@ -936,7 +999,7 @@ function RoleDetails({
   const more = total - MAX_LISTED_PERMISSIONS;
   return (
     <div className="space-y-1.5 leading-4 break-words">
-      {option.description ? (
+      {showDescription && option.description ? (
         <p className="text-muted-foreground leading-relaxed">
           {option.description}
         </p>

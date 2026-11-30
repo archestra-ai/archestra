@@ -285,6 +285,60 @@ describe("RolePicker", () => {
     ).toBeVisible();
   });
 
+  it("surfaces Show more when a long description is clamped and reveals the full description once without duplicating it", async () => {
+    const longDescription =
+      "Grants read and write access to release pipelines, staging deployments, canary rollouts, and incident runbooks across every shared workspace.";
+    vi.mocked(useRoles).mockReturnValue({
+      data: [
+        {
+          id: "member",
+          role: "member",
+          name: "Member",
+          predefined: true,
+          permission: { agent: ["read"] },
+        },
+        {
+          id: "release-lead",
+          role: "release-lead",
+          name: "Release Lead",
+          description: longDescription,
+          predefined: false,
+          permission: { agent: ["read"] },
+        },
+      ],
+      isPending: false,
+    } as unknown as ReturnType<typeof useRoles>);
+
+    const scrollHeightSpy = vi
+      .spyOn(HTMLElement.prototype, "scrollHeight", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.textContent === longDescription ? 64 : 0;
+      });
+    const clientHeightSpy = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.textContent === longDescription ? 32 : 0;
+      });
+
+    try {
+      const user = userEvent.setup();
+      render(<Harness />);
+
+      await openArea(user, "Custom roles");
+      const showMore = screen.getByRole("button", { name: "Show more" });
+      expect(showMore).toBeVisible();
+
+      await user.click(showMore);
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      const descriptions = screen.getAllByText(longDescription);
+      expect(descriptions).toHaveLength(1);
+      expect(descriptions[0]).not.toHaveClass("line-clamp-2");
+    } finally {
+      scrollHeightSpy.mockRestore();
+      clientHeightSpy.mockRestore();
+    }
+  });
+
   it("finds a granular role by searching across areas", async () => {
     const user = userEvent.setup();
     render(<Harness />);

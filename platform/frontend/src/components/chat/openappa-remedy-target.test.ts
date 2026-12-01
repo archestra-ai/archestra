@@ -480,6 +480,117 @@ describe("remedy targets", () => {
     ).toBe("msg-retry");
   });
 
+  it("extends a remedied chain when its retry is blocked again via notice or post-call refusal so final success follows the second block and remedy", () => {
+    const noticeCalls: RemedyToolCall[] = [
+      blockedCall("blocked-1", "fs__read_file", { path: "/a" }, "offer-1"),
+      allowedCall("clock", "workspace__clock"),
+      remedyCall("remedy-1", "offer-1"),
+      blockedCall("reblocked-2", "fs__read_file", { path: "/a" }, "offer-2"),
+      remedyCall("remedy-2", "offer-2"),
+      allowedCall("retry-success", "fs__read_file", { path: "/a" }),
+    ];
+    const noticeResult = collectRemedyTargetsFromCalls(
+      noticeCalls,
+      getToolShortName,
+    );
+
+    expect(noticeResult.blockedAttempts).toHaveLength(1);
+    expect(noticeResult.blockedAttempts[0]).toMatchObject({
+      blockedToolCallId: "blocked-1",
+      remedyToolCallIds: ["remedy-1", "remedy-2"],
+      releasedToolCallId: "retry-success",
+      memberToolCallIds: [
+        "blocked-1",
+        "remedy-1",
+        "reblocked-2",
+        "remedy-2",
+        "retry-success",
+      ],
+    });
+    expect(
+      linearizeGuardedCalls(
+        noticeCalls,
+        (call) => call.part.toolCallId,
+        noticeResult,
+      ).map((call) => call.part.toolCallId),
+    ).toEqual([
+      "blocked-1",
+      "remedy-1",
+      "reblocked-2",
+      "remedy-2",
+      "retry-success",
+      "clock",
+    ]);
+
+    const postCallRefusalCalls: RemedyToolCall[] = [
+      {
+        toolName: "archestra__read_peer_message",
+        part: toolPart(
+          "peer-blocked-1",
+          "archestra__read_peer_message",
+          { message_id: "m1" },
+          {
+            isError: true,
+            structuredContent: {
+              peer_read_denied: true,
+              decision: "deny_call",
+              offers: [{ offer_id: "peer-offer-1" }],
+            },
+          },
+        ),
+      },
+      allowedCall("clock", "workspace__clock"),
+      remedyCall("peer-remedy-1", "peer-offer-1"),
+      {
+        toolName: "archestra__read_peer_message",
+        part: toolPart(
+          "peer-reblocked-2",
+          "archestra__read_peer_message",
+          { message_id: "m1" },
+          {
+            isError: true,
+            structuredContent: {
+              peer_read_denied: true,
+              decision: "deny_call",
+              offers: [{ offer_id: "peer-offer-2" }],
+            },
+          },
+        ),
+      },
+      remedyCall("peer-remedy-2", "peer-offer-2"),
+      allowedCall("peer-retry-success", "archestra__read_peer_message", {
+        message_id: "m1",
+      }),
+    ];
+    const postCallResult = collectRemedyTargetsFromCalls(
+      postCallRefusalCalls,
+      getToolShortName,
+    );
+
+    expect(postCallResult.blockedAttempts).toHaveLength(1);
+    expect(postCallResult.blockedAttempts[0].memberToolCallIds).toEqual([
+      "peer-blocked-1",
+      "peer-remedy-1",
+      "peer-reblocked-2",
+      "peer-remedy-2",
+      "peer-retry-success",
+    ]);
+    expect(
+      linearizeGuardedCalls(
+        postCallRefusalCalls,
+        (call) => call.part.toolCallId,
+        postCallResult,
+      ).map((call) => call.part.toolCallId),
+    ).toEqual([
+      "peer-blocked-1",
+      "peer-remedy-1",
+      "peer-reblocked-2",
+      "peer-remedy-2",
+      "peer-retry-success",
+      "clock",
+    ]);
+  });
+
   it("reads an unquoted offer id from a refusal error without tool output", () => {
     const result = collectRemedyTargetsFromCalls(
       [

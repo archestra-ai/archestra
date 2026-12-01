@@ -147,6 +147,10 @@ export function collectRemedyTargetsFromCalls(
       const target = offerId ? blockedByOfferId.get(offerId) : undefined;
       if (target) {
         target.remedyToolCallIds.push(toolCallId);
+        target.stepToolCallIds.push(toolCallId);
+        if (offerId && target.currentStageOfferIds.has(offerId)) {
+          target.hasRemedyForLatestBlock = true;
+        }
         remedyLinks.push({ remedyToolCallId: toolCallId, target });
       }
       continue;
@@ -197,11 +201,12 @@ export function collectRemedyTargetsFromCalls(
         const matchingAttempt = blockedAttempts.find(
           (pending) =>
             pending.releasedToolCallId === null &&
-            pending.remedyToolCallIds.length > 0 &&
+            pending.hasRemedyForLatestBlock &&
             pending.canonicalSignature === signature,
         );
         if (matchingAttempt) {
           matchingAttempt.releasedToolCallId = toolCallId;
+          matchingAttempt.stepToolCallIds.push(toolCallId);
           continue;
         }
       }
@@ -217,16 +222,38 @@ export function collectRemedyTargetsFromCalls(
       shortName: attemptedShortName,
       input: attemptedCall.input,
     });
+    const signature = canonicalCallSignature(
+      attemptedCall.toolName,
+      input,
+      getToolShortName,
+    );
+    const reblockedAttempt = blockedAttempts.find(
+      (pending) =>
+        pending.releasedToolCallId === null &&
+        pending.remedyToolCallIds.length > 0 &&
+        pending.canonicalSignature === signature,
+    );
+    if (reblockedAttempt) {
+      reblockedAttempt.stepToolCallIds.push(toolCallId);
+      reblockedAttempt.hasRemedyForLatestBlock = false;
+      reblockedAttempt.currentStageOfferIds = new Set(offerIds);
+      for (const offerId of offerIds) {
+        if (!blockedByOfferId.has(offerId)) {
+          blockedByOfferId.set(offerId, reblockedAttempt);
+        }
+      }
+      continue;
+    }
+
     const pending: PendingBlockedAttempt = {
       blockedToolCallId: toolCallId,
       toolName: attemptedCall.toolName,
       input,
-      canonicalSignature: canonicalCallSignature(
-        attemptedCall.toolName,
-        input,
-        getToolShortName,
-      ),
+      canonicalSignature: signature,
       remedyToolCallIds: [],
+      stepToolCallIds: [toolCallId],
+      currentStageOfferIds: new Set(offerIds),
+      hasRemedyForLatestBlock: false,
       releasedToolCallId: null,
     };
     blockedAttempts.push(pending);
@@ -243,11 +270,7 @@ export function collectRemedyTargetsFromCalls(
   const byMemberToolCallId = new Map<string, BlockedAttemptTarget>();
 
   for (const attempt of blockedAttempts) {
-    const memberToolCallIds = uniqueStrings([
-      attempt.blockedToolCallId,
-      ...attempt.remedyToolCallIds,
-      ...(attempt.releasedToolCallId ? [attempt.releasedToolCallId] : []),
-    ]);
+    const memberToolCallIds = uniqueStrings(attempt.stepToolCallIds);
     const target: BlockedAttemptTarget = {
       blockedToolCallId: attempt.blockedToolCallId,
       toolName: attempt.toolName,
@@ -354,6 +377,9 @@ type PendingBlockedAttempt = {
   input: unknown;
   canonicalSignature: string;
   remedyToolCallIds: string[];
+  stepToolCallIds: string[];
+  currentStageOfferIds: ReadonlySet<string>;
+  hasRemedyForLatestBlock: boolean;
   releasedToolCallId: string | null;
 };
 

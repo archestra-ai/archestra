@@ -2719,6 +2719,21 @@ describe("APPA GitHub sync", () => {
         .granted,
     ).toBe(false);
     expect(minted).toHaveLength(4);
+    server.use(
+      http.post(
+        `https://api.github.com/app/installations/${installationId}/access_tokens`,
+        () =>
+          HttpResponse.json(
+            { message: "Temporarily unavailable" },
+            { status: 500 },
+          ),
+      ),
+    );
+    const unavailable = await app.inject({
+      method: "GET",
+      url: "/api/openappa/github-sync/app-grants",
+    });
+    expect(unavailable.statusCode).toBe(502);
   });
 
   test("the App's permissions read answers null without a GitHub App source, and takes the permission to read organization settings", async () => {

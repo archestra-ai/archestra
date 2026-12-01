@@ -219,6 +219,84 @@ describe("TeamSyncSection", () => {
       screen.queryByRole("button", { name: /Unlink group/ }),
     ).not.toBeInTheDocument();
   });
+
+  it("stages and unlinks groups in memory before the team is created without calling the API", async () => {
+    const user = await setupUserEvent();
+    let staged: Array<{
+      stagedId: string;
+      identityProviderId?: string | null;
+      groupIdentifier: string;
+      role?: "admin" | "member";
+    }> = [];
+    const { rerender } = render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <TooltipProvider>
+          <TeamSyncSection
+            open
+            team={null}
+            teamName="Platform"
+            stagedGroups={staged}
+            onStagedGroupsChange={(next) => {
+              staged = next;
+            }}
+          />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      screen.getByText(/Add people to Platform from their identity provider/),
+    ).toBeInTheDocument();
+
+    await user.click(
+      await screen.findByRole("button", { name: /Link a group/ }),
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Group identifier" }),
+      "platform-leads{Enter}",
+    );
+
+    expect(archestraApiSdk.addTeamExternalGroup).not.toHaveBeenCalled();
+    expect(staged).toHaveLength(1);
+    expect(staged[0]).toMatchObject({
+      identityProviderId: "idp-okta",
+      groupIdentifier: "platform-leads",
+      role: "member",
+    });
+
+    rerender(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <TooltipProvider>
+          <TeamSyncSection
+            open
+            team={null}
+            teamName="Platform"
+            stagedGroups={staged}
+            onStagedGroupsChange={(next) => {
+              staged = next;
+            }}
+          />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("platform-leads")).toBeInTheDocument();
+    expect(screen.getByText("New")).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Unlink group platform-leads" }),
+    );
+    expect(archestraApiSdk.removeTeamExternalGroup).not.toHaveBeenCalled();
+    expect(staged).toHaveLength(0);
+  });
 });
 
 function serveLinks(links: GroupLink[]) {

@@ -18,6 +18,7 @@ import {
 } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -29,6 +30,7 @@ import {
 } from "lucide-react";
 import {
   type ComponentType,
+  type Ref,
   useEffect,
   useMemo,
   useRef,
@@ -60,7 +62,7 @@ import {
   UserSearchableMultiSelect,
   type UserSelectOption,
 } from "@/components/user-searchable-multi-select";
-import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
 import { useSubmitLock } from "@/lib/hooks/use-submit-lock";
@@ -98,10 +100,22 @@ type StagedMemberChange =
   | { type: "remove"; role?: TeamMemberRole }
   | { type: "role"; role: TeamMemberRole };
 type StagedMemberChanges = Map<string, StagedMemberChange>;
+type StagedTeamSyncGroup = NonNullable<
+  archestraApiTypes.AddTeamExternalGroupData["body"]
+> & {
+  stagedId: string;
+};
+type TeamSyncDraftHandle = {
+  flushDraft: () => StagedTeamSyncGroup | null;
+};
 type TeamSyncSectionComponent = ComponentType<{
   open: boolean;
-  team: Team;
+  team: Team | null;
+  teamName?: string;
   readOnly?: boolean;
+  stagedGroups?: StagedTeamSyncGroup[];
+  onStagedGroupsChange?: (groups: StagedTeamSyncGroup[]) => void;
+  draftRef?: Ref<TeamSyncDraftHandle>;
 }>;
 
 type TeamManagementDialogProps =
@@ -127,6 +141,7 @@ interface TeamWizardStep {
   id: TeamDialogSection;
   label: string;
   disabled: boolean;
+  invalid?: boolean;
   status?: string;
 }
 
@@ -154,7 +169,11 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
   const [memberChanges, setMemberChanges] = useState<StagedMemberChanges>(
     new Map(),
   );
+  const [stagedSyncGroups, setStagedSyncGroups] = useState<
+    StagedTeamSyncGroup[]
+  >([]);
   const labelsRef = useRef<ProfileLabelsRef>(null);
+  const syncDraftRef = useRef<TeamSyncDraftHandle>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const stepContentRef = useRef<HTMLDivElement>(null);
@@ -179,20 +198,22 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
         id: "team",
         label: "Team",
         disabled: Boolean(readOnly),
+        invalid: Boolean(nameError),
+        status: nameError ? "1 field to fix" : undefined,
       },
       {
         id: "members",
         label: "Members",
-        disabled: !team || Boolean(readOnly),
+        disabled: Boolean(readOnly),
       },
       {
         id: "team-sync",
         label: "Team Sync",
-        disabled: !team || !syncAvailable,
+        disabled: !syncAvailable,
         status: !syncAvailable ? "Enterprise license required" : undefined,
       },
     ],
-    [readOnly, syncAvailable, team],
+    [nameError, readOnly, syncAvailable],
   );
   const activeStepIndex = wizardSteps.findIndex(
     (step) => step.id === activeSection,
@@ -222,6 +243,9 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
       const flushed = labelsRef.current?.saveUnsavedLabel();
       if (flushed) setLabels(flushed);
     }
+    if (activeSection === "team-sync" && next !== "team-sync" && !team) {
+      syncDraftRef.current?.flushDraft();
+    }
     setActiveSection(next);
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
   };
@@ -230,6 +254,7 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
     if (!open) return;
     setActiveSection(readOnly ? "team-sync" : "team");
     setMemberChanges(new Map());
+    setStagedSyncGroups([]);
     setAssignmentBlocked(null);
     setNameError(null);
     if (mode === "create") {
@@ -252,13 +277,13 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
   useEffect(() => {
     const canShowActiveSection =
       (activeSection === "team" && !readOnly) ||
-      (activeSection === "members" && !!team && !readOnly) ||
+      (activeSection === "members" && !readOnly) ||
       (activeSection === "team-sync" && syncAvailable);
 
     if (!canShowActiveSection) {
       setActiveSection(readOnly ? "team-sync" : "team");
     }
-  }, [activeSection, readOnly, team, syncAvailable]);
+  }, [activeSection, readOnly, syncAvailable]);
 
   const previousSectionRef = useRef(activeSection);
   useEffect(() => {
@@ -292,13 +317,23 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
       teamDetailsSnapshot({ name, description, roles, parentId, labels }),
     );
 
-  // What closing the dialog now would lose: edited details or staged member
-  // changes. The shell asks before Esc, an outside click, the X or Cancel
-  // drops them.
-  const isDirty = !readOnly && (memberChanges.size > 0 || detailsDirty);
+  // What closing the dialog now would lose: edited details, staged member
+  // changes, or staged Team Sync links. The shell asks before Esc, an outside
+  // click, the X or Cancel drops them.
+  const isDirty =
+    !readOnly &&
+    (memberChanges.size > 0 || stagedSyncGroups.length > 0 || detailsDirty);
 
   const saveTeam = useMutation({
     mutationFn: async () => {
+      const flushedSyncDraft = !team
+        ? (syncDraftRef.current?.flushDraft() ?? null)
+        : null;
+      const syncGroupsToSave = flushedSyncDraft
+        ? [...stagedSyncGroups, flushedSyncDraft]
+        : stagedSyncGroups;
+
+      const justCreated = mode === "create" && !team;
       let savedTeam = team;
       // Team details are only editable with org-level team management; a
       // team admin can still open the dialog to manage members, so skip the
@@ -332,24 +367,39 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
         savedTeam = data as Team;
       }
 
-      // Apply staged member changes (members can only be staged once the
-      // team exists). Failed changes stay staged so Save can be retried.
+      // Apply staged member changes — additions first so a newly added admin
+      // lands before an existing admin is demoted or removed. Failed changes
+      // stay staged so Save can be retried.
       const failedChanges: StagedMemberChanges = new Map();
       const memberErrors: string[] = [];
       let memberBlocked: RoleAssignmentBlockedError | null = null;
       if (savedTeam) {
-        for (const [userId, change] of memberChanges) {
+        const orderedChanges = [...memberChanges.entries()].sort(
+          ([, a], [, b]) =>
+            memberChangeOrder(a.type) - memberChangeOrder(b.type),
+        );
+        for (const [userId, change] of orderedChanges) {
           try {
             if (change.type === "add") {
-              const { error } = await archestraApiSdk.addTeamMember({
-                path: { id: savedTeam.id },
-                body: { userId, role: change.role },
-              });
-              if (error)
-                throw (
-                  parseRoleAssignmentBlocked(error) ??
-                  new Error(error.error.message)
-                );
+              if (justCreated && savedTeam.createdBy === userId) {
+                if (change.role !== ADMIN_ROLE_NAME) {
+                  const { error } = await archestraApiSdk.updateTeamMember({
+                    path: { id: savedTeam.id, userId },
+                    body: { role: change.role },
+                  });
+                  if (error) throw new Error(error.error.message);
+                }
+              } else {
+                const { error } = await archestraApiSdk.addTeamMember({
+                  path: { id: savedTeam.id },
+                  body: { userId, role: change.role },
+                });
+                if (error)
+                  throw (
+                    parseRoleAssignmentBlocked(error) ??
+                    new Error(error.error.message)
+                  );
+              }
             } else if (change.type === "remove") {
               const { error } = await archestraApiSdk.removeTeamMember({
                 path: { id: savedTeam.id, userId },
@@ -374,21 +424,51 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
         }
       }
 
+      // Apply staged Team Sync group links on newly created teams.
+      const failedSyncGroups: StagedTeamSyncGroup[] = [];
+      const syncErrors: string[] = [];
+      if (savedTeam && syncGroupsToSave.length > 0) {
+        for (const group of syncGroupsToSave) {
+          try {
+            const { error } = await archestraApiSdk.addTeamExternalGroup({
+              path: { id: savedTeam.id },
+              body: {
+                identityProviderId: group.identityProviderId,
+                groupIdentifier: group.groupIdentifier,
+                role: group.role,
+              },
+            });
+            if (error) throw new Error(error.error.message);
+          } catch (err) {
+            failedSyncGroups.push(group);
+            syncErrors.push(err instanceof Error ? err.message : `${err}`);
+          }
+        }
+      }
+
       return {
         savedTeam,
+        justCreated: justCreated && Boolean(savedTeam),
         failedChanges,
         memberErrors,
         memberBlocked,
         hadMemberChanges: memberChanges.size > 0,
+        failedSyncGroups,
+        syncErrors,
+        hadSyncChanges: syncGroupsToSave.length > 0,
       };
     },
     onMutate: () => setAssignmentBlocked(null),
     onSuccess: ({
       savedTeam,
+      justCreated,
       failedChanges,
       memberErrors,
       memberBlocked,
       hadMemberChanges,
+      failedSyncGroups,
+      syncErrors,
+      hadSyncChanges,
     }) => {
       queryClient.invalidateQueries({ queryKey: ["auth"] });
       queryClient.invalidateQueries({ queryKey: ["teams"] });
@@ -399,16 +479,29 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
         queryClient.invalidateQueries({ queryKey: ["mcp-servers"] });
         queryClient.invalidateQueries({ queryKey: ["tools"] });
       }
+      if (hadSyncChanges && savedTeam) {
+        queryClient.invalidateQueries({
+          queryKey: ["teamExternalGroups", savedTeam.id],
+        });
+      }
       setMemberChanges(failedChanges);
-      const justCreated = mode === "create" && !team && !!savedTeam;
-      if (justCreated && savedTeam) {
+      setStagedSyncGroups(failedSyncGroups);
+
+      const hasPostSaveFailure =
+        Boolean(memberBlocked) ||
+        memberErrors.length > 0 ||
+        syncErrors.length > 0;
+
+      if (justCreated && savedTeam && hasPostSaveFailure) {
         setCreatedTeam(savedTeam);
         setName(savedTeam.name);
         setDescription(savedTeam.description ?? "");
         setRoles((savedTeam.roles ?? []).join(","));
         setParentId(savedTeam.parentId ?? null);
         if (savedTeam.labels) setLabels(savedTeam.labels);
-        setActiveSection("members");
+        setActiveSection(
+          memberBlocked || memberErrors.length > 0 ? "members" : "team-sync",
+        );
       }
       if (memberBlocked) {
         setAssignmentBlocked(memberBlocked);
@@ -423,11 +516,15 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
         // Keep the dialog open so the remaining staged changes can be retried.
         return;
       }
-      if (justCreated) {
-        toast.success("Team created");
+      if (syncErrors.length > 0) {
+        toast.error(
+          `Failed to link ${syncErrors.length} group${
+            syncErrors.length === 1 ? "" : "s"
+          }: ${syncErrors[0]}`,
+        );
         return;
       }
-      toast.success("Team updated");
+      toast.success(justCreated ? "Team created" : "Team updated");
       onOpenChange(false);
     },
     onError: (error: Error) => {
@@ -487,13 +584,14 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
     submitOnce(() => saveTeam.mutateAsync().catch(() => undefined));
   };
 
+  const isCreating = mode === "create" && !team;
   // A section with nothing of its own to save has one way out, not two.
   const sectionHasSave =
     !readOnly &&
-    ((activeSection === "team" && canEditDetails) ||
+    (isCreating ||
+      (activeSection === "team" && canEditDetails) ||
       memberChanges.size > 0 ||
       detailsDirty);
-  const isCreatingFirstStep = mode === "create" && !team;
 
   return (
     <StandardFormDialog
@@ -511,7 +609,7 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
           <TeamWizardStepper
             steps={wizardSteps}
             activeStep={activeSection}
-            allUnlocked={Boolean(team) && !readOnly}
+            allUnlocked={!readOnly}
             onSelect={goToSection}
           />
         </div>
@@ -547,10 +645,10 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
               <Button key="submit" type="submit" disabled={saveTeam.isPending}>
                 <span>
                   {saveTeam.isPending
-                    ? isCreatingFirstStep
+                    ? isCreating
                       ? "Creating..."
                       : "Saving..."
-                    : isCreatingFirstStep
+                    : isCreating
                       ? "Create team"
                       : "Save changes"}
                 </span>
@@ -615,7 +713,7 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
             />
           </div>
         )}
-        {team && !readOnly && (
+        {!readOnly && (
           <div
             hidden={activeSection !== "members"}
             inert={activeSection !== "members"}
@@ -641,7 +739,7 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
               role: formatRoleName(roles),
               team:
                 activeSection === "members"
-                  ? team?.name
+                  ? (team?.name ?? (name.trim() || undefined))
                   : organizationTeams.find(
                       (candidate) => candidate.id === parentId,
                     )?.name,
@@ -649,12 +747,20 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
           />
         )}
 
-        {team && (syncAvailable || readOnly) && (
+        {(syncAvailable || (Boolean(team) && readOnly)) && (
           <div
             hidden={activeSection !== "team-sync"}
             inert={activeSection !== "team-sync"}
           >
-            <TeamSyncSection open={open} team={team} readOnly={readOnly} />
+            <TeamSyncSection
+              open={open}
+              team={team}
+              teamName={name}
+              readOnly={readOnly}
+              stagedGroups={stagedSyncGroups}
+              onStagedGroupsChange={setStagedSyncGroups}
+              draftRef={syncDraftRef}
+            />
           </div>
         )}
       </div>
@@ -685,7 +791,8 @@ function TeamWizardStepper({
       >
         {steps.map((step, index) => {
           const isActive = index === activeIndex;
-          const isComplete = !step.disabled && index < activeIndex;
+          const isComplete =
+            !step.disabled && !step.invalid && index < activeIndex;
           const isReachable = !step.disabled && (allUnlocked || isComplete);
 
           return (
@@ -702,13 +809,17 @@ function TeamWizardStepper({
                   aria-hidden="true"
                   className={cn(
                     "block h-1 w-full rounded-full transition-colors duration-300",
-                    isActive
-                      ? "bg-primary"
-                      : isComplete
-                        ? "bg-primary/65"
-                        : isReachable
-                          ? "bg-primary/25 group-hover:bg-primary/45"
-                          : "bg-border",
+                    step.invalid
+                      ? isActive
+                        ? "bg-destructive"
+                        : "bg-destructive/75 group-hover:bg-destructive"
+                      : isActive
+                        ? "bg-primary"
+                        : isComplete
+                          ? "bg-primary/65"
+                          : isReachable
+                            ? "bg-primary/25 group-hover:bg-primary/45"
+                            : "bg-border",
                   )}
                 />
                 <span
@@ -726,7 +837,9 @@ function TeamWizardStepper({
                     aria-hidden="true"
                     className="inline-flex size-3.5 shrink-0 items-center justify-center"
                   >
-                    {isComplete ? (
+                    {step.invalid ? (
+                      <AlertCircle className="size-3 text-destructive" />
+                    ) : isComplete ? (
                       <Check className="size-3 text-primary" />
                     ) : (
                       <span className="tabular-nums">{index + 1}</span>
@@ -736,7 +849,12 @@ function TeamWizardStepper({
                   {step.status && (
                     <span
                       aria-hidden="true"
-                      className="ml-auto shrink-0 truncate text-[11px] font-normal text-muted-foreground"
+                      className={cn(
+                        "ml-auto shrink-0 truncate text-[11px] font-normal tabular-nums",
+                        step.invalid
+                          ? "text-destructive"
+                          : "text-muted-foreground",
+                      )}
                     >
                       {step.status}
                     </span>
@@ -942,11 +1060,26 @@ function MembersSection({
   onGoToTeamSync,
 }: {
   open: boolean;
-  team: Team;
+  team: Team | null;
   changes: StagedMemberChanges;
   onChangesChange: (changes: StagedMemberChanges) => void;
   onGoToTeamSync?: () => void;
 }) {
+  const sessionUser = useSession()?.data?.user ?? null;
+  const initialCreatorMembers = useMemo(
+    () =>
+      !team && sessionUser
+        ? [
+            {
+              userId: sessionUser.id,
+              name: sessionUser.name ?? null,
+              email: sessionUser.email ?? null,
+              role: ADMIN_ROLE_NAME,
+            },
+          ]
+        : [],
+    [sessionUser, team],
+  );
   const {
     users: userOptions,
     onSearchQueryChange: setCandidateSearch,
@@ -966,11 +1099,12 @@ function MembersSection({
   } = useQuery({
     queryKey: [
       "teamMembers",
-      team.id,
+      team?.id,
       "page",
       { search: debouncedMemberSearch, pageIndex },
     ],
     queryFn: async () => {
+      if (!team) return null;
       const { data, error } = await archestraApiSdk.getTeamMembersPage({
         path: { id: team.id },
         query: {
@@ -984,16 +1118,20 @@ function MembersSection({
       // while a newer search is still loading.
       return data ? { ...data, search: debouncedMemberSearch } : null;
     },
-    enabled: open,
+    enabled: open && Boolean(team),
     placeholderData: keepPreviousData,
   });
-  const pageMembers = memberPage?.data ?? [];
-  const pageTotal = memberPage?.pagination.total ?? 0;
+  const isMemberPageLoading = Boolean(team) && isMemberPagePending;
+  const pageMembers = team ? (memberPage?.data ?? []) : initialCreatorMembers;
+  const pageTotal = team
+    ? (memberPage?.pagination.total ?? 0)
+    : initialCreatorMembers.length;
 
   // Team-wide totals for the summary line, independent of the search.
   const { data: savedTotals } = useQuery({
-    queryKey: ["teamMembers", team.id, "totals"],
+    queryKey: ["teamMembers", team?.id, "totals"],
     queryFn: async () => {
+      if (!team) return { members: 0, admins: 0 };
       const [all, admins] = await Promise.all([
         archestraApiSdk.getTeamMembersPage({
           path: { id: team.id },
@@ -1011,7 +1149,7 @@ function MembersSection({
         admins: admins.data?.pagination.total ?? 0,
       };
     },
-    enabled: open,
+    enabled: open && Boolean(team),
   });
 
   // Which of the users offered for adding are already members, wherever they
@@ -1020,9 +1158,10 @@ function MembersSection({
     () => userOptions.map((option) => option.userId).sort(),
     [userOptions],
   );
-  const { data: membersAmongOptions = [] } = useQuery({
-    queryKey: ["teamMembers", team.id, "among", optionUserIds],
+  const { data: queriedMembersAmongOptions = [] } = useQuery({
+    queryKey: ["teamMembers", team?.id, "among", optionUserIds],
     queryFn: async () => {
+      if (!team) return [];
       const { data, error } = await archestraApiSdk.getTeamMembersPage({
         path: { id: team.id },
         query: { userIds: optionUserIds, limit: optionUserIds.length },
@@ -1030,9 +1169,18 @@ function MembersSection({
       throwOnApiError(error, { toastOnError: false });
       return data?.data ?? [];
     },
-    enabled: open && optionUserIds.length > 0,
+    enabled: open && Boolean(team) && optionUserIds.length > 0,
     placeholderData: keepPreviousData,
   });
+  const membersAmongOptions = useMemo(
+    () =>
+      team
+        ? queriedMembersAmongOptions
+        : initialCreatorMembers.filter((member) =>
+            optionUserIds.includes(member.userId),
+          ),
+    [initialCreatorMembers, optionUserIds, queriedMembersAmongOptions, team],
+  );
 
   // Users picked in the add strip may scroll out of the current search
   // results before they are added; keep their names for the staged rows.
@@ -1141,14 +1289,24 @@ function MembersSection({
   ]);
 
   // Saved totals with the staged changes applied.
-  const fallbackMembers = team.members?.length ?? 0;
-  const fallbackAdmins =
-    team.members?.filter((member) => member.role === ADMIN_ROLE_NAME).length ??
-    0;
-  let memberCount = savedTotals?.members ?? fallbackMembers;
-  let adminCount = savedTotals?.admins ?? fallbackAdmins;
+  const fallbackMembers = team
+    ? (team.members?.length ?? 0)
+    : initialCreatorMembers.length;
+  const fallbackAdmins = team
+    ? (team.members?.filter((member) => member.role === ADMIN_ROLE_NAME)
+        .length ?? 0)
+    : initialCreatorMembers.length;
+  let memberCount = team
+    ? (savedTotals?.members ?? fallbackMembers)
+    : fallbackMembers;
+  let adminCount = team
+    ? (savedTotals?.admins ?? fallbackAdmins)
+    : fallbackAdmins;
   const countsPending =
-    savedTotals === undefined && isMemberPagePending && fallbackMembers === 0;
+    Boolean(team) &&
+    savedTotals === undefined &&
+    isMemberPageLoading &&
+    fallbackMembers === 0;
   for (const change of changes.values()) {
     if (change.type === "add") {
       memberCount += 1;
@@ -1163,7 +1321,9 @@ function MembersSection({
   // The server refuses to leave a team without an admin, so the last one can
   // be neither removed nor made a member: say so on the row instead of
   // failing on Save. Until the totals load nothing is held back.
-  const lastAdminLocked = savedTotals !== undefined && adminCount <= 1;
+  const lastAdminLocked =
+    (team ? savedTotals !== undefined : Boolean(sessionUser)) &&
+    adminCount <= 1;
   const memberRows = unlockedMemberRows.map((row) => ({
     ...row,
     lastAdmin: lastAdminLocked && row.role === ADMIN_ROLE_NAME,
@@ -1350,7 +1510,7 @@ function MembersSection({
           data={memberRows}
           getRowId={(row) => row.userId}
           manualPagination
-          isLoading={isMemberPagePending}
+          isLoading={isMemberPageLoading}
           getRowClassName={(row) => (row.staged ? "bg-muted/30" : undefined)}
           fixedWidthColumnIds={["role", "actions"]}
           flexibleColumnIds={["name"]}
@@ -1540,6 +1700,12 @@ function useTeamSyncSection(syncAvailable: boolean): TeamSyncSectionComponent {
   return syncAvailable ? Section : TeamSyncSectionUnavailable;
 }
 // SPDX-SnippetEnd
+
+function memberChangeOrder(type: StagedMemberChange["type"]) {
+  if (type === "add") return 0;
+  if (type === "role") return 1;
+  return 2;
+}
 
 /** A team name the server refused because another team has it. */
 class TeamNameError extends Error {}

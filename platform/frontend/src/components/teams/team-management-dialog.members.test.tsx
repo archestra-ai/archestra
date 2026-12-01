@@ -11,16 +11,19 @@ import {
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAllPermissions, useHasPermissions } from "@/lib/auth/auth.query";
-import { useFeature } from "@/lib/config/config.query";
+import { useEnterpriseFeature, useFeature } from "@/lib/config/config.query";
 import { useMemberSearch } from "@/lib/member.query";
 import { useRoles } from "@/lib/role.query";
 import { TeamManagementDialog } from "./team-management-dialog";
 
 type Team = archestraApiTypes.GetTeamsResponses["200"]["data"][number];
 
-const { useTeamsMock } = vi.hoisted(() => ({
-  useTeamsMock: vi.fn(),
-}));
+const { useTeamsMock, useTeamSyncIdentityProviderOptionsMock } = vi.hoisted(
+  () => ({
+    useTeamsMock: vi.fn(),
+    useTeamSyncIdentityProviderOptionsMock: vi.fn(),
+  }),
+);
 
 vi.mock("sonner");
 vi.mock("@/lib/auth/auth.query");
@@ -33,9 +36,14 @@ vi.mock("@/lib/config/config", () => ({
 vi.mock("@/lib/teams/team.query", () => ({
   useTeams: useTeamsMock,
 }));
+vi.mock("@/lib/auth/identity-provider.query.ee", () => ({
+  useTeamSyncIdentityProviderOptions: useTeamSyncIdentityProviderOptionsMock,
+}));
 vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@archestra/shared/api-sdk")>()),
   addTeamMember: vi.fn(),
+  addTeamExternalGroup: vi.fn(),
+  getTeamExternalGroups: vi.fn(),
   getTeamMembers: vi.fn(),
   getTeamMembersPage: vi.fn(),
   removeTeamMember: vi.fn(),
@@ -105,6 +113,8 @@ beforeEach(() => {
     isPending: false,
   } as unknown as ReturnType<typeof useRoles>);
   vi.mocked(useFeature).mockReturnValue(false as ReturnType<typeof useFeature>);
+  vi.mocked(useEnterpriseFeature).mockReturnValue(false);
+  useTeamSyncIdentityProviderOptionsMock.mockReturnValue({ data: [] });
   vi.mocked(useHasPermissions).mockReturnValue({ data: true } as ReturnType<
     typeof useHasPermissions
   >);
@@ -134,6 +144,14 @@ beforeEach(() => {
   } as any);
   vi.mocked(archestraApiSdk.addTeamMember).mockResolvedValue({
     data: {},
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
+  } as any);
+  vi.mocked(archestraApiSdk.addTeamExternalGroup).mockResolvedValue({
+    data: {},
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
+  } as any);
+  vi.mocked(archestraApiSdk.getTeamExternalGroups).mockResolvedValue({
+    data: [],
     // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
   } as any);
   vi.mocked(archestraApiSdk.removeTeamMember).mockResolvedValue({
@@ -808,11 +826,31 @@ describe("TeamManagementDialog guards and footer", () => {
     expect(archestraApiSdk.createTeam).toHaveBeenCalledTimes(1);
   });
 
-  it("locks later wizard steps during create until the team is created, then advances to Members", async () => {
+  it("unlocks all 3 wizard steps during Create team, stages members and Team Sync links, and saves everything on Create team", async () => {
+    vi.mocked(useEnterpriseFeature).mockReturnValue(true);
+    useTeamSyncIdentityProviderOptionsMock.mockReturnValue({
+      data: [{ id: "idp-okta", providerId: "Okta", groupsExpression: null }],
+    });
+    vi.mocked(useMemberSearch).mockReturnValue({
+      users: [
+        {
+          userId: "u-ada",
+          name: "Ada Lovelace",
+          email: "ada@example.com",
+          role: "member",
+        },
+      ],
+      isSearching: false,
+      onSearchQueryChange: vi.fn(),
+      emptyMessage: "",
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial hook result stub
+    } as any);
     vi.mocked(archestraApiSdk.createTeam).mockResolvedValue({
       data: { ...team, id: "team-new", name: "Design" },
       // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
     } as any);
+
+    const onOpenChange = vi.fn();
     const user = await setupUserEvent();
     render(
       <QueryClientProvider
@@ -820,32 +858,83 @@ describe("TeamManagementDialog guards and footer", () => {
           new QueryClient({ defaultOptions: { queries: { retry: false } } })
         }
       >
-        <TeamManagementDialog mode="create" open onOpenChange={vi.fn()} />
+        <TeamManagementDialog mode="create" open onOpenChange={onOpenChange} />
       </QueryClientProvider>,
     );
 
-    expect(screen.getByRole("textbox", { name: "Team name" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute(
-      "aria-current",
-      "step",
-    );
-    expect(screen.getByRole("button", { name: "Members" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Team Sync" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Create team" })).toBeVisible();
+    const progress = screen.getByRole("navigation", { name: "Progress" });
+    expect(
+      within(progress).getByRole("button", { name: "Team" }),
+    ).toHaveAttribute("aria-current", "step");
+    expect(
+      within(progress).getByRole("button", { name: "Members" }),
+    ).toBeEnabled();
+    expect(
+      within(progress).getByRole("button", { name: "Team Sync" }),
+    ).toBeEnabled();
 
-    await user.type(
-      screen.getByRole("textbox", { name: "Team name" }),
-      "Design",
+    // Navigating to Step 2 and clicking Create team without a name returns to Step 1 and focuses Team name.
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(
+      within(progress).getByRole("button", { name: "Members" }),
+    ).toHaveAttribute("aria-current", "step");
+    await user.click(screen.getByRole("button", { name: "Create team" }));
+    const nameField = screen.getByRole("textbox", { name: "Team name" });
+    expect(nameField).toBeInvalid();
+    expect(
+      within(progress).getByRole("button", { name: "Team" }),
+    ).toHaveAccessibleDescription("1 field to fix");
+
+    // Fill name on Step 1, stage a member on Step 2, stage an Okta group on Step 3, then Create team.
+    await user.type(nameField, "Design");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Add members" }));
+    await user.click(screen.getByText("Choose people to add"));
+    await user.click(
+      await screen.findByRole("option", { name: /Ada Lovelace/ }),
     );
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByText("Ada Lovelace")).toBeVisible();
+    expect(archestraApiSdk.createTeam).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(
+      within(progress).getByRole("button", { name: "Team Sync" }),
+    ).toHaveAttribute("aria-current", "step");
+    await user.click(
+      await screen.findByRole("button", { name: /Link a group/ }),
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Group identifier" }),
+      "design-leads{Enter}",
+    );
+    expect(screen.getByText("design-leads")).toBeVisible();
+    expect(archestraApiSdk.addTeamExternalGroup).not.toHaveBeenCalled();
+
     await user.click(screen.getByRole("button", { name: "Create team" }));
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Members" })).toHaveAttribute(
-        "aria-current",
-        "step",
+      expect(archestraApiSdk.createTeam).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({ name: "Design" }),
+        }),
       ),
     );
-    expect(screen.getByRole("button", { name: "Back" })).toBeVisible();
+    expect(archestraApiSdk.addTeamMember).toHaveBeenCalledWith({
+      path: { id: "team-new" },
+      body: { userId: "u-ada", role: "member" },
+    });
+    expect(archestraApiSdk.addTeamExternalGroup).toHaveBeenCalledWith({
+      path: { id: "team-new" },
+      body: {
+        identityProviderId: "idp-okta",
+        groupIdentifier: "design-leads",
+        role: "member",
+      },
+    });
+    expect(toast.success).toHaveBeenCalledWith("Team created");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it("saves detail edits made on Step 1 alongside member changes when submitted from Step 2", async () => {

@@ -225,12 +225,12 @@ RUN --network=none \
 
 FROM agent-base AS agent-claude-code
 USER root
-RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.326 \
+RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.330 \
  && CLAUDE_PACKAGE_DIR=$(pnpm list --global --json @anthropic-ai/claude-code | jq -r '.[0].dependencies["@anthropic-ai/claude-code"].path') \
  && node "$CLAUDE_PACKAGE_DIR/install.cjs" \
  && claude --version \
  && mkdir -p /home/node/.claude \
- && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.326","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
+ && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.330","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
  && printf '%s\n' '{"skipDangerousModePermissionPrompt":true}' > /home/node/.claude/settings.json \
  && chmod 0600 /home/node/.claude.json /home/node/.claude/settings.json \
  && chown -R 1000:1000 /home/node
@@ -253,7 +253,7 @@ RUN --network=none \
 
 FROM agent-base AS agent-codex
 USER root
-RUN pnpm add --global @openai/codex@0.171.0 \
+RUN pnpm add --global @openai/codex@0.172.0 \
  && codex --version \
  && chown -R 1000:1000 /home/node
 USER 1000:1000
@@ -413,14 +413,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=a48046c1f40190d31ae0dfd0fc90d2bea2174d06962f732c6b333584c5b1134c ;; \
-      arm64) grok_arch=arm64; checksum=85a35cecea774d2d1c4d09553eee02f9c16e3cfdf0ad31e65ee29b1e9d438861 ;; \
+      amd64) grok_arch=x64; checksum=503284cea97aa1826ab4cd3adb1d183dc0099dcc9950528152f1e1624ec9bf39 ;; \
+      arm64) grok_arch=arm64; checksum=e155b24769b7b97d147da0cdc50fffa9de0d8697e8aae7bff7e2d8b9bc4afbe1 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.92" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.92.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.93" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.93.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \
@@ -448,8 +448,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /tmp/kimi \
  && cd /tmp/kimi \
- && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.7.2)" kimi-code.tgz \
- && echo "12aef9d76b2c407eb7d9383b0b52c82b5d02ca44e8a85da5a41764163275223495f3a7cc8c41e9c31b8aa28e9f8e1e57a426f0b4ac228c1d214d36f20d12ccf7  kimi-code.tgz" | sha512sum -c - \
+ && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.7.3)" kimi-code.tgz \
+ && echo "0de9ab0fb7e4c4043941543d4c73ec8adbbbf0dfd555a06b35a6d60ecb657aac69657f1eb9cae5f7fffdda5cd53097dac40cfcdc80ccd51fc8f6368f090b07d6  kimi-code.tgz" | sha512sum -c - \
  && npm install --global --prefix /opt/kimi --ignore-scripts --no-audit --no-fund ./kimi-code.tgz \
  && ln -s /opt/kimi/bin/kimi /usr/local/bin/kimi \
  && cd / && rm -rf /tmp/kimi /root/.npm \

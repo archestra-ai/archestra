@@ -393,10 +393,6 @@ export function useOrganization(
 }
 
 /**
- * Check if organization onboarding is complete
- * Only polls when enabled
- */
-/**
  * For the pages that edit the organization (Settings): read it again each
  * time one of them opens, and report whether that read has answered.
  */
@@ -428,6 +424,10 @@ export function useOrganizationReadOnOpen(page: string): boolean {
   return openedPage === page && isCurrent;
 }
 
+/**
+ * Check if organization onboarding is complete
+ * Only polls when enabled
+ */
 export function useOrganizationOnboardingStatus(enabled: boolean) {
   return useQuery({
     queryKey: organizationKeys.onboardingStatus(),

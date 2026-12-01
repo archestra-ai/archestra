@@ -13,14 +13,22 @@ const toasterSide = () =>
 describe("Toaster", () => {
   beforeEach(() => {
     // sonner asks for the system colour scheme.
-    vi.stubGlobal("matchMedia", () =>
-      Object.assign(new EventTarget(), { matches: false }),
+    vi.stubGlobal("matchMedia", (query: string) =>
+      Object.assign(new EventTarget(), {
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+      }),
     );
   });
   afterEach(() => {
     act(() => {
       toast.dismiss();
     });
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   // Wide dialogs and sheets keep their buttons bottom-right, where toasts

@@ -62,13 +62,21 @@ describe("DialogContent", () => {
       act(() => {
         toast.dismiss();
       });
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
     });
 
     async function renderDialogAndToast() {
       // sonner asks for the system colour scheme, and captures the pointer
       // on a toast that is pressed; jsdom has neither.
-      vi.stubGlobal("matchMedia", () =>
-        Object.assign(new EventTarget(), { matches: false }),
+      vi.stubGlobal("matchMedia", (query: string) =>
+        Object.assign(new EventTarget(), {
+          matches: false,
+          media: query,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+        }),
       );
       Object.defineProperty(Element.prototype, "setPointerCapture", {
         value: () => {},

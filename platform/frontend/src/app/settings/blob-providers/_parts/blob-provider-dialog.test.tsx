@@ -10,12 +10,24 @@ const API = "http://localhost:9000";
 const server = setupServer();
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterAll(() => server.close());
-afterEach(() => server.resetHandlers());
+afterEach(() => {
+  server.resetHandlers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 beforeEach(() => {
   archestraApiClient.setConfig({ baseUrl: API });
   Element.prototype.scrollIntoView = vi.fn();
   // The Advanced section asks whether motion is reduced when it opens.
-  window.matchMedia = vi.fn().mockReturnValue({ matches: false });
+  vi.stubGlobal("matchMedia", (query: string) =>
+    Object.assign(new EventTarget(), {
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+    }),
+  );
 });
 
 function renderDialog() {

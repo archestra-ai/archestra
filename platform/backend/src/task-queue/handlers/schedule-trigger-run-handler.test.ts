@@ -42,6 +42,7 @@ import {
 import ActiveChatRunModel from "@/models/chat-active-run";
 import { activeChatRunService } from "@/services/active-chat-run";
 import { softDeletedUsers } from "@/services/soft-deleted-users";
+import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import { beforeEach, describe, expect, test } from "@/test";
 import { handleScheduleTriggerRunExecution } from "./schedule-trigger-run-handler";
 
@@ -352,6 +353,60 @@ describe("handleScheduleTriggerRunExecution", () => {
     const updated = await ScheduleTriggerRunModel.findById(run.id);
     expect(updated?.status).toBe("failed");
     expect(updated?.error).toBe("LLM provider down");
+  });
+
+  test("re-queues instead of failing when the worker shuts down mid-run", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+    makeScheduleTrigger,
+    makeScheduleTriggerRun,
+  }) => {
+    const org = await makeOrganization();
+    const actor = await makeUser();
+    await makeMember(actor.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    const trigger = await makeScheduleTrigger({
+      organizationId: org.id,
+      agentId: agent.id,
+      actorUserId: actor.id,
+    });
+    const run = await makeScheduleTriggerRun(trigger.id);
+    const shutdown = new AbortController();
+    // The executor stops when the worker's shutdown signal reaches it.
+    mockExecuteA2AMessage.mockImplementation(
+      ({ abortSignal }) =>
+        new Promise((_resolve, reject) => {
+          abortSignal?.addEventListener("abort", () =>
+            reject(new Error("aborted")),
+          );
+          shutdown.abort();
+        }),
+    );
+
+    await expect(
+      handleScheduleTriggerRunExecution(
+        { runId: run.id, triggerId: trigger.id },
+        { taskId: "task-1", shutdownSignal: shutdown.signal },
+      ),
+    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+
+    // Still running, with no error: the re-delivered task executes it again.
+    const interrupted = await ScheduleTriggerRunModel.findById(run.id);
+    expect(interrupted?.status).toBe("running");
+    expect(interrupted?.error).toBeNull();
+    expect(mockRecordRunConversationError).not.toHaveBeenCalled();
+
+    mockExecuteA2AMessage.mockReset().mockResolvedValue(A2A_RESULT);
+    await handleScheduleTriggerRunExecution({
+      runId: run.id,
+      triggerId: trigger.id,
+    });
+
+    expect((await ScheduleTriggerRunModel.findById(run.id))?.status).toBe(
+      "success",
+    );
   });
 
   test("skips execution when run is not in running state", async ({

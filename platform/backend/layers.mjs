@@ -297,6 +297,7 @@ const layerTable = [
       "src/task-queue/index.ts",
       "src/task-queue/task-queue.ts",
       "src/task-queue/periodic-tasks.ts",
+      "src/task-queue/task-interrupted-error.ts",
       // Active-use tracking belongs with the MCP runtime that owns hibernation.
       "src/services/mcp-active-use.ee.ts",
     ],

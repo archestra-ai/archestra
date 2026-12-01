@@ -155,6 +155,8 @@ import { isPolicyChangeTool } from "./openappa-policy-change.utils";
 import {
   collectRemedyTargets,
   collectRemedyTargetsFromCalls,
+  getGuardedChainGroupLabel,
+  linearizeByGuardedChain,
   RemedyBlockedCallSection,
   RemedyTargetSubtitle,
   RemedyTargetsProvider,
@@ -2594,9 +2596,51 @@ function SubagentToolCalls({
       ),
     [children, getToolShortName],
   );
+  const segments = useMemo(
+    () =>
+      linearizeByGuardedChain(
+        children ?? [],
+        (child) => child.toolCallId,
+        scopedRemedyTargets,
+      ),
+    [children, scopedRemedyTargets],
+  );
   if (!children?.length || depth >= MAX_SUBAGENT_NESTING_DEPTH) {
     return null;
   }
+  const renderSubagentChild = (child: SubagentChildEntry) => (
+    /* Display-only: a subagent's calls are completed, autonomous child
+     activity. agentId and the approval/auth/install callbacks are
+     intentionally omitted so an agent-scoped action can't fire against
+     the parent agent (the child ran the tool, not the parent). A child
+     that is itself a delegation nests its own children between its
+     Request and Result, recursing the same layout. */
+    <MessageTool
+      key={child.toolCallId}
+      part={synthesizeSubagentToolPart(child)}
+      toolResultPart={null}
+      toolName={child.toolName}
+      turnActive={turnActive}
+      canExpandToolCalls={canExpandToolCalls}
+      connectedCatalogIds={connectedCatalogIds}
+      getToolShortName={getToolShortName}
+      toolIconMap={toolIconMap}
+      nestedToolCalls={
+        subagentToolCalls.has(child.toolCallId) ? (
+          <SubagentToolCalls
+            parentToolCallId={child.toolCallId}
+            subagentToolCalls={subagentToolCalls}
+            depth={depth + 1}
+            turnActive={turnActive}
+            canExpandToolCalls={canExpandToolCalls}
+            connectedCatalogIds={connectedCatalogIds}
+            getToolShortName={getToolShortName}
+            toolIconMap={toolIconMap}
+          />
+        ) : null
+      }
+    />
+  );
   return (
     <RemedyTargetsProvider value={scopedRemedyTargets}>
       <div className="pt-2 space-y-1.5">
@@ -2604,39 +2648,23 @@ function SubagentToolCalls({
           <SectionLabel accent="bg-violet-400">Tools</SectionLabel>
         </div>
         <div className="px-3 space-y-1">
-          {children.map((child) => (
-            /* Display-only: a subagent's calls are completed, autonomous child
-             activity. agentId and the approval/auth/install callbacks are
-             intentionally omitted so an agent-scoped action can't fire against
-             the parent agent (the child ran the tool, not the parent). A child
-             that is itself a delegation nests its own children between its
-             Request and Result, recursing the same layout. */
-            <MessageTool
-              key={child.toolCallId}
-              part={synthesizeSubagentToolPart(child)}
-              toolResultPart={null}
-              toolName={child.toolName}
-              turnActive={turnActive}
-              canExpandToolCalls={canExpandToolCalls}
-              connectedCatalogIds={connectedCatalogIds}
-              getToolShortName={getToolShortName}
-              toolIconMap={toolIconMap}
-              nestedToolCalls={
-                subagentToolCalls.has(child.toolCallId) ? (
-                  <SubagentToolCalls
-                    parentToolCallId={child.toolCallId}
-                    subagentToolCalls={subagentToolCalls}
-                    depth={depth + 1}
-                    turnActive={turnActive}
-                    canExpandToolCalls={canExpandToolCalls}
-                    connectedCatalogIds={connectedCatalogIds}
-                    getToolShortName={getToolShortName}
-                    toolIconMap={toolIconMap}
-                  />
-                ) : null
-              }
-            />
-          ))}
+          {segments.map((segment) => {
+            if (segment.kind === "standalone") {
+              return renderSubagentChild(segment.item);
+            }
+            if (segment.items.length <= 1) {
+              return segment.items.map((child) => renderSubagentChild(child));
+            }
+            return (
+              <fieldset
+                key={`subagent-chain-${segment.chain.chainId}`}
+                aria-label={getGuardedChainGroupLabel(segment.chain)}
+                className="m-0 min-w-0 space-y-1 border-0 border-l-2 border-orange-500/35 py-0 pr-0 pl-2.5"
+              >
+                {segment.items.map((child) => renderSubagentChild(child))}
+              </fieldset>
+            );
+          })}
         </div>
       </div>
     </RemedyTargetsProvider>

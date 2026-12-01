@@ -37,17 +37,20 @@ import { withoutProxyTransportArguments } from "./proxy-transport-arguments";
 import type { ToolIconMap } from "./tool-icon-map";
 
 export type BlockedAttemptTarget = {
+  chainId: string;
   blockedToolCallId: string;
   toolName: string;
   displayTitle: string;
   circleLabel: string;
   input: unknown;
   argSummary: string | null;
-  attemptNumber: number;
-  totalBlockedAttempts: number;
-  sameToolAttemptNumber: number;
+  conciseArgSummary: string | null;
   sameToolBlockedCount: number;
+  duplicateArgOccurrence: number;
+  duplicateArgCount: number;
   remedyToolCallIds: readonly string[];
+  releasedToolCallId: string | null;
+  memberToolCallIds: readonly string[];
 };
 
 export type RemedyToolCall = {
@@ -60,8 +63,21 @@ export type RemedyToolCall = {
 export type RemedyTargetCollection = {
   byRemedyToolCallId: ReadonlyMap<string, BlockedAttemptTarget>;
   byBlockedToolCallId: ReadonlyMap<string, BlockedAttemptTarget>;
+  byReleasedToolCallId: ReadonlyMap<string, BlockedAttemptTarget>;
+  byMemberToolCallId: ReadonlyMap<string, BlockedAttemptTarget>;
   blockedAttempts: readonly BlockedAttemptTarget[];
 };
+
+export type LinearizedToolSegment<T> =
+  | {
+      kind: "chain";
+      chain: BlockedAttemptTarget;
+      items: readonly T[];
+    }
+  | {
+      kind: "standalone";
+      item: T;
+    };
 
 type RemedyOpenRequest = {
   toolCallId: string;
@@ -80,8 +96,11 @@ type RemedyTargetsContextValue = {
 const EMPTY_COLLECTION: RemedyTargetCollection = {
   byRemedyToolCallId: new Map(),
   byBlockedToolCallId: new Map(),
+  byReleasedToolCallId: new Map(),
+  byMemberToolCallId: new Map(),
   blockedAttempts: [],
 };
+
 const RemedyTargetsContext = createContext<RemedyTargetsContextValue | null>(
   null,
 );
@@ -226,15 +245,26 @@ export function collectRemedyTargetsFromCalls(
       getToolShortName,
     });
     const resolved = resolveCall(call, getToolShortName);
-    const isRemedy =
-      (getToolShortName(resolved.toolName) ?? resolved.toolName) ===
-      TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME;
+    const resolvedShortName =
+      getToolShortName(resolved.toolName) ?? resolved.toolName;
+    const isRemedy = resolvedShortName === TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME;
 
     if (isRemedy) {
       const offer = remedyOffer(resolved.input);
       const target = offer && blockedByOfferId.get(offer.offerId);
       if (target) {
         target.remedyToolCallIds.push(toolCallId);
+        const remedyErrored = Boolean(
+          call.errorText ??
+          getToolErrorText({
+            part: call.part,
+            toolResultPart: call.toolResultPart ?? null,
+          }) ??
+          (call.part.state === "output-error" ? "error" : undefined),
+        );
+        if (!remedyErrored) {
+          target.hasNonErrorRemedy = true;
+        }
         remedyLinks.push({ remedyToolCallId: toolCallId, target });
       }
       continue;
@@ -261,16 +291,38 @@ export function collectRemedyTargetsFromCalls(
           part: call.part,
           toolResultPart: call.toolResultPart ?? null,
         });
-      if (
-        errorText ||
+      const isRefusal =
+        Boolean(errorText) ||
         hasAppaRefusal(output) ||
-        structuredOfferIds(output).length > 0
-      ) {
+        structuredOfferIds(output).length > 0;
+      if (isRefusal) {
         offerIds = uniqueStrings([
           ...extractOfferIds(output),
           ...extractOfferIds(errorText),
         ]);
         attemptedCall = resolved;
+      } else {
+        // Not a refusal and not a Guardrails notice/control call: check if it is
+        // the released retry of an earlier blocked attempt whose remedy ran.
+        const candidateInput = withoutProxyTransportArguments({
+          toolName: resolved.toolName,
+          shortName: getToolShortName(resolved.toolName),
+          input: resolved.input,
+        });
+        const signature = canonicalCallSignature(
+          resolved.toolName,
+          candidateInput,
+        );
+        const matchingAttempt = blockedAttempts.find(
+          (pending) =>
+            pending.releasedToolCallId === null &&
+            pending.hasNonErrorRemedy &&
+            pending.canonicalSignature === signature,
+        );
+        if (matchingAttempt) {
+          matchingAttempt.releasedToolCallId = toolCallId;
+          continue;
+        }
       }
     }
 
@@ -284,7 +336,10 @@ export function collectRemedyTargetsFromCalls(
       blockedToolCallId: toolCallId,
       toolName: attemptedCall.toolName,
       input,
+      canonicalSignature: canonicalCallSignature(attemptedCall.toolName, input),
       remedyToolCallIds: [],
+      hasNonErrorRemedy: false,
+      releasedToolCallId: null,
     };
     blockedAttempts.push(pending);
     for (const offerId of offerIds) {
@@ -297,34 +352,88 @@ export function collectRemedyTargetsFromCalls(
   if (blockedAttempts.length === 0) return EMPTY_COLLECTION;
 
   const sameToolCounts = new Map<string, number>();
+  const rawSummaries = new Map<PendingBlockedAttempt, string | null>();
   for (const attempt of blockedAttempts) {
     const label = circleLabel(attempt.toolName);
     sameToolCounts.set(label, (sameToolCounts.get(label) ?? 0) + 1);
+    rawSummaries.set(attempt, summarizeInput(attempt.input));
   }
-  const sameToolOrdinals = new Map<string, number>();
+
+  // Shorten long path summaries to basenames only when basenames remain unique
+  // across blocked calls of the same tool.
+  const candidateConcise = new Map<PendingBlockedAttempt, string | null>();
+  const conciseCountsByTool = new Map<string, number>();
+  for (const attempt of blockedAttempts) {
+    const label = circleLabel(attempt.toolName);
+    const raw = rawSummaries.get(attempt) ?? null;
+    const concise = raw ? shortenPathSummary(raw) : null;
+    candidateConcise.set(attempt, concise);
+    if (concise) {
+      const key = `${label}\0${concise}`;
+      conciseCountsByTool.set(key, (conciseCountsByTool.get(key) ?? 0) + 1);
+    }
+  }
+
+  const exactDuplicateCounts = new Map<string, number>();
+  const resolvedConcise = new Map<PendingBlockedAttempt, string | null>();
+  for (const attempt of blockedAttempts) {
+    const label = circleLabel(attempt.toolName);
+    const raw = rawSummaries.get(attempt) ?? null;
+    const short = candidateConcise.get(attempt) ?? null;
+    const rawCountKey = `${label}\0${raw ?? ""}`;
+    exactDuplicateCounts.set(
+      rawCountKey,
+      (exactDuplicateCounts.get(rawCountKey) ?? 0) + 1,
+    );
+    const shortIsAmbiguous =
+      short !== null &&
+      short !== raw &&
+      (conciseCountsByTool.get(`${label}\0${short}`) ?? 0) > 1;
+    resolvedConcise.set(attempt, shortIsAmbiguous ? raw : short);
+  }
+
+  const duplicateOccurrences = new Map<string, number>();
   const finalized = new Map<PendingBlockedAttempt, BlockedAttemptTarget>();
   const byBlockedToolCallId = new Map<string, BlockedAttemptTarget>();
+  const byReleasedToolCallId = new Map<string, BlockedAttemptTarget>();
+  const byMemberToolCallId = new Map<string, BlockedAttemptTarget>();
 
-  blockedAttempts.forEach((attempt, index) => {
+  for (const attempt of blockedAttempts) {
     const label = circleLabel(attempt.toolName);
-    const sameToolAttemptNumber = (sameToolOrdinals.get(label) ?? 0) + 1;
-    sameToolOrdinals.set(label, sameToolAttemptNumber);
+    const argSummary = rawSummaries.get(attempt) ?? null;
+    const dupKey = `${label}\0${argSummary ?? ""}`;
+    const duplicateArgOccurrence = (duplicateOccurrences.get(dupKey) ?? 0) + 1;
+    duplicateOccurrences.set(dupKey, duplicateArgOccurrence);
+    const memberToolCallIds = uniqueStrings([
+      attempt.blockedToolCallId,
+      ...attempt.remedyToolCallIds,
+      ...(attempt.releasedToolCallId ? [attempt.releasedToolCallId] : []),
+    ]);
     const target: BlockedAttemptTarget = {
+      chainId: attempt.blockedToolCallId,
       blockedToolCallId: attempt.blockedToolCallId,
       toolName: attempt.toolName,
       displayTitle: getToolCardTitle(attempt.toolName) ?? attempt.toolName,
       circleLabel: label,
       input: attempt.input,
-      argSummary: summarizeInput(attempt.input),
-      attemptNumber: index + 1,
-      totalBlockedAttempts: blockedAttempts.length,
-      sameToolAttemptNumber,
+      argSummary,
+      conciseArgSummary: resolvedConcise.get(attempt) ?? null,
       sameToolBlockedCount: sameToolCounts.get(label) ?? 1,
+      duplicateArgOccurrence,
+      duplicateArgCount: exactDuplicateCounts.get(dupKey) ?? 1,
       remedyToolCallIds: attempt.remedyToolCallIds,
+      releasedToolCallId: attempt.releasedToolCallId,
+      memberToolCallIds,
     };
     finalized.set(attempt, target);
     byBlockedToolCallId.set(target.blockedToolCallId, target);
-  });
+    if (target.releasedToolCallId) {
+      byReleasedToolCallId.set(target.releasedToolCallId, target);
+    }
+    for (const memberId of memberToolCallIds) {
+      byMemberToolCallId.set(memberId, target);
+    }
+  }
 
   const byRemedyToolCallId = new Map<string, BlockedAttemptTarget>();
   for (const link of remedyLinks) {
@@ -335,40 +444,122 @@ export function collectRemedyTargetsFromCalls(
   return {
     byRemedyToolCallId,
     byBlockedToolCallId,
+    byReleasedToolCallId,
+    byMemberToolCallId,
     blockedAttempts: blockedAttempts.map(
       (attempt) => finalized.get(attempt) as BlockedAttemptTarget,
     ),
   };
 }
 
+/**
+ * Linearises a slice of tool calls (a single CompactToolGroup row or a
+ * SubagentToolCalls list) so each guarded call's blocked attempt, remedy
+ * execution(s), and released retry sit together in causal order at the anchor
+ * position of that chain's first call in the slice, while unrelated parallel
+ * calls keep their natural positions around them.
+ */
+export function linearizeByGuardedChain<T>(
+  items: readonly T[],
+  getToolCallId: (item: T) => string | undefined,
+  targets: RemedyTargetCollection,
+): LinearizedToolSegment<T>[] {
+  if (items.length <= 1 || targets.blockedAttempts.length === 0) {
+    return items.map((item) => {
+      const id = getToolCallId(item);
+      const chain = id ? targets.byMemberToolCallId.get(id) : undefined;
+      return chain
+        ? { kind: "chain", chain, items: [item] }
+        : { kind: "standalone", item };
+    });
+  }
+
+  const itemsByChainId = new Map<string, T[]>();
+  for (const item of items) {
+    const id = getToolCallId(item);
+    const chain = id ? targets.byMemberToolCallId.get(id) : undefined;
+    if (!chain) continue;
+    const bucket = itemsByChainId.get(chain.chainId);
+    if (bucket) {
+      bucket.push(item);
+    } else {
+      itemsByChainId.set(chain.chainId, [item]);
+    }
+  }
+
+  if (itemsByChainId.size === 0) {
+    return items.map((item) => ({ kind: "standalone", item }));
+  }
+
+  // Sort each chain's bucket into canonical causal order:
+  // blocked attempt -> remedy call(s) -> released retry.
+  for (const [chainId, bucket] of itemsByChainId) {
+    if (bucket.length <= 1) continue;
+    const chain = targets.byBlockedToolCallId.get(chainId);
+    if (!chain) continue;
+    const rankById = new Map(
+      chain.memberToolCallIds.map((memberId, idx) => [memberId, idx]),
+    );
+    bucket.sort((left, right) => {
+      const leftRank =
+        rankById.get(getToolCallId(left) ?? "") ?? Number.MAX_SAFE_INTEGER;
+      const rightRank =
+        rankById.get(getToolCallId(right) ?? "") ?? Number.MAX_SAFE_INTEGER;
+      return leftRank - rightRank;
+    });
+  }
+
+  const emittedChains = new Set<string>();
+  const segments: LinearizedToolSegment<T>[] = [];
+  for (const item of items) {
+    const id = getToolCallId(item);
+    const chain = id ? targets.byMemberToolCallId.get(id) : undefined;
+    if (!chain) {
+      segments.push({ kind: "standalone", item });
+      continue;
+    }
+    if (emittedChains.has(chain.chainId)) continue;
+    emittedChains.add(chain.chainId);
+    segments.push({
+      kind: "chain",
+      chain,
+      items: itemsByChainId.get(chain.chainId) ?? [item],
+    });
+  }
+
+  return segments;
+}
+
 export function getRemedyCircleAccessibleLabel(
   target: BlockedAttemptTarget,
-  allTargets: readonly BlockedAttemptTarget[],
 ): string {
   if (target.sameToolBlockedCount === 1) {
     return `execute remedy plan for ${target.circleLabel}`;
   }
-  const attempt = needsAttemptNumber(target, allTargets)
-    ? ` #${target.attemptNumber}`
-    : "";
-  const summary = target.argSummary
-    ? ` (${ariaSummary(target.argSummary)})`
-    : "";
-  return `execute remedy plan for ${target.circleLabel}${attempt}${summary}`;
+  return `execute remedy plan for ${target.circleLabel}${accessibleTargetQualifier(target)}`;
 }
 
 export function getBlockedCircleAccessibleLabel(
   target: BlockedAttemptTarget,
-  allTargets: readonly BlockedAttemptTarget[],
 ): string | null {
   if (target.sameToolBlockedCount === 1) return null;
-  const attempt = needsAttemptNumber(target, allTargets)
-    ? ` #${target.attemptNumber}`
+  return `${target.circleLabel}${accessibleTargetQualifier(target)}`;
+}
+
+export function getReleasedCircleAccessibleLabel(
+  target: BlockedAttemptTarget,
+): string | null {
+  if (target.sameToolBlockedCount === 1) return null;
+  return `${target.circleLabel}${accessibleTargetQualifier(target)}`;
+}
+
+export function getGuardedChainGroupLabel(
+  target: BlockedAttemptTarget,
+): string {
+  const detail = target.conciseArgSummary
+    ? ` (${ariaSummary(target.conciseArgSummary)})`
     : "";
-  const summary = target.argSummary
-    ? ` (${ariaSummary(target.argSummary)})`
-    : "";
-  return `${target.circleLabel}${attempt}${summary}`;
+  return `Guarded call: ${target.circleLabel}${detail}`;
 }
 
 export function RemedyTargetSubtitle({
@@ -378,14 +569,15 @@ export function RemedyTargetSubtitle({
 }) {
   return (
     <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded bg-orange-500/10 px-1.5 py-0.5 text-[11px] text-orange-700 dark:bg-orange-400/15 dark:text-orange-300">
-      <span className="shrink-0">
-        {target.totalBlockedAttempts >= 2
-          ? `For blocked #${target.attemptNumber}`
-          : "For blocked"}
-      </span>
+      <span className="shrink-0">For</span>
       <span className="min-w-0 truncate font-mono font-medium">
         {target.displayTitle}
       </span>
+      {target.conciseArgSummary ? (
+        <span className="min-w-0 truncate font-mono opacity-80">
+          {`· ${target.conciseArgSummary}`}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -434,11 +626,6 @@ export function RemedyBlockedCallSection({
         <span className="min-w-0 font-mono text-xs font-medium text-foreground [overflow-wrap:anywhere]">
           {target.displayTitle}
         </span>
-        {target.totalBlockedAttempts >= 2 ? (
-          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-            {`Blocked attempt ${target.attemptNumber} of ${target.totalBlockedAttempts}`}
-          </span>
-        ) : null}
       </div>
       {hasToolRequest(target.input) ? (
         <ToolInputBody input={target.input} />
@@ -472,8 +659,52 @@ type PendingBlockedAttempt = {
   blockedToolCallId: string;
   toolName: string;
   input: unknown;
+  canonicalSignature: string;
   remedyToolCallIds: string[];
+  hasNonErrorRemedy: boolean;
+  releasedToolCallId: string | null;
 };
+
+function accessibleTargetQualifier(target: BlockedAttemptTarget): string {
+  const summary = target.conciseArgSummary
+    ? ariaSummary(target.conciseArgSummary)
+    : null;
+  const repeatWord =
+    target.duplicateArgCount > 1
+      ? (ORDINAL_WORDS[target.duplicateArgOccurrence - 1] ??
+        `repeat ${target.duplicateArgOccurrence}`)
+      : null;
+  if (summary && repeatWord) return ` (${summary}, ${repeatWord} call)`;
+  if (summary) return ` (${summary})`;
+  if (repeatWord) return ` (${repeatWord} call)`;
+  return "";
+}
+
+function canonicalCallSignature(toolName: string, input: unknown): string {
+  const normalizedInput =
+    input === undefined || (isRecord(input) && Object.keys(input).length === 0)
+      ? {}
+      : input;
+  return `${toolName}\0${stableStringify(normalizedInput)}`;
+}
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map(stableStringify).join(",")}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, entryValue]) => entryValue !== undefined)
+    .sort(([left], [right]) => left.localeCompare(right));
+  return `{${entries
+    .map(
+      ([key, entryValue]) =>
+        `${JSON.stringify(key)}:${stableStringify(entryValue)}`,
+    )
+    .join(",")}}`;
+}
 
 function resolveCall(
   call: RemedyToolCall,
@@ -513,6 +744,14 @@ function summarizeInput(input: unknown): string | null {
   return keys.length > 0 ? `keys: ${keys.slice(0, 4).join(", ")}` : null;
 }
 
+function shortenPathSummary(summary: string): string {
+  if (summary.length <= 28 || !summary.includes("/") || summary.includes(" ")) {
+    return summary;
+  }
+  const parts = summary.split("/").filter(Boolean);
+  return parts.length >= 2 ? parts[parts.length - 1] : summary;
+}
+
 function primitiveText(value: unknown): string | null {
   if (
     typeof value !== "string" &&
@@ -527,19 +766,6 @@ function primitiveText(value: unknown): string | null {
 
 function ariaSummary(summary: string): string {
   return summary.length > 48 ? `${summary.slice(0, 47).trimEnd()}…` : summary;
-}
-
-function needsAttemptNumber(
-  target: BlockedAttemptTarget,
-  allTargets: readonly BlockedAttemptTarget[],
-): boolean {
-  if (!target.argSummary) return true;
-  return allTargets.some(
-    (candidate) =>
-      candidate.blockedToolCallId !== target.blockedToolCallId &&
-      candidate.circleLabel === target.circleLabel &&
-      candidate.argSummary === target.argSummary,
-  );
 }
 
 function circleLabel(toolName: string): string {
@@ -645,11 +871,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const ORDINAL_WORDS = [
+  "first",
+  "second",
+  "third",
+  "fourth",
+  "fifth",
+  "sixth",
+] as const;
+
 const ARGUMENT_SUMMARY_KEYS = [
   "path",
   "file_path",
   "filepath",
   "file",
+  "filename",
   "url",
   "uri",
   "command",

@@ -12,8 +12,21 @@ import {
   TOOL_REQUEST_BATTERY_CREDENTIALS_SHORT_NAME,
 } from "@archestra/shared";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
-import { BotIcon, CheckCircleIcon, ClockIcon, WebhookIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  BotIcon,
+  CheckCircleIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  WebhookIcon,
+} from "lucide-react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   SectionLabel,
   Tool,
@@ -82,7 +95,10 @@ import {
   type BlockedAttemptTarget,
   collectRemedyTargetsFromCalls,
   getBlockedCircleAccessibleLabel,
+  getGuardedChainGroupLabel,
+  getReleasedCircleAccessibleLabel,
   getRemedyCircleAccessibleLabel,
+  linearizeByGuardedChain,
   RemedyBlockedCallSection,
   RemedyTargetSubtitle,
   scrollRemedyToolCallIntoView,
@@ -172,6 +188,7 @@ function CompactCircle({
   remedyTarget,
   isExecuteRemedyPlan = false,
   isRemedyLinked = false,
+  showIsolatedLinkRing = false,
   onRemedyActiveChange,
 }: {
   toolName: string;
@@ -190,6 +207,7 @@ function CompactCircle({
   remedyTarget?: BlockedAttemptTarget;
   isExecuteRemedyPlan?: boolean;
   isRemedyLinked?: boolean;
+  showIsolatedLinkRing?: boolean;
   onRemedyActiveChange?: (toolCallId: string, active: boolean) => void;
 }) {
   // A call that detached into a background task reads as running, but is worth
@@ -273,10 +291,12 @@ function CompactCircle({
                 "hover:bg-accent hover:border-accent-foreground/20",
               !isExpandable && "cursor-default",
               isExpanded
-                ? "bg-accent border-accent-foreground/20 ring-2 ring-primary/20"
+                ? "bg-accent border-accent-foreground/25 ring-2 ring-primary/25"
                 : "bg-background",
               isRemedyLinked &&
-                "border-orange-500/60 bg-orange-500/10 ring-2 ring-orange-500/45 dark:border-orange-400/60 dark:bg-orange-400/15 dark:ring-orange-400/45",
+                (showIsolatedLinkRing
+                  ? "border-orange-500/60 bg-orange-500/10 ring-2 ring-orange-500/45 dark:border-orange-400/60 dark:bg-orange-400/15 dark:ring-orange-400/45"
+                  : "border-orange-500/35 dark:border-orange-400/35"),
             )}
           >
             {isGuardrailsTool ? (
@@ -286,14 +306,6 @@ function CompactCircle({
             ) : (
               <BotIcon className="size-3.5 text-muted-foreground" />
             )}
-            {remedyTarget && remedyTarget.totalBlockedAttempts >= 2 ? (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute -top-1 -left-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-background bg-orange-500/15 px-0.5 font-mono text-[9px] font-semibold leading-none text-orange-700 dark:bg-orange-400/20 dark:text-orange-300"
-              >
-                {remedyTarget.attemptNumber}
-              </span>
-            ) : null}
             <span
               className={cn(
                 "absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full border-2 border-background",
@@ -336,16 +348,16 @@ function CompactCircle({
           ) : null}
           {isExecuteRemedyPlan && remedyTarget ? (
             <div className="mt-0.5 flex max-w-72 items-center gap-1 text-[11px] text-muted-foreground">
-              <span>
-                {remedyTarget.totalBlockedAttempts >= 2
-                  ? `For blocked #${remedyTarget.attemptNumber}`
-                  : "For blocked"}
-              </span>
+              <span>For</span>
               <span className="min-w-0 truncate font-mono text-foreground/90">
-                {remedyTarget.argSummary
-                  ? `${remedyTarget.circleLabel} (${remedyTarget.argSummary})`
+                {remedyTarget.conciseArgSummary
+                  ? `${remedyTarget.circleLabel} · ${remedyTarget.conciseArgSummary}`
                   : remedyTarget.circleLabel}
               </span>
+            </div>
+          ) : remedyTarget?.conciseArgSummary ? (
+            <div className="mt-0.5 max-w-72 truncate font-mono text-[11px] text-muted-foreground">
+              <span>{remedyTarget.conciseArgSummary}</span>
             </div>
           ) : null}
         </TooltipContent>
@@ -750,8 +762,6 @@ export function CompactToolGroup({
     setExpandedKey((prev) => (prev === key ? null : key));
   };
 
-  const openEntries = tools.filter((entry) => isEntryExpanded(entry.key));
-
   const authCards = renderAuthCard
     ? tools.flatMap((entry) => {
         if (entry.kind === "hook") return [];
@@ -779,6 +789,38 @@ export function CompactToolGroup({
     }
   }
 
+  const isSkillActivationPill = (entry: CompactEntry): boolean => {
+    if (entry.kind !== "tool") return false;
+    const state = getCompactToolState({
+      part: entry.part,
+      toolResultPart: entry.toolResultPart,
+      turnActive,
+    });
+    if (
+      getToolShortName(entry.toolName) !== TOOL_LOAD_SKILL_SHORT_NAME ||
+      state === "approval-requested"
+    ) {
+      return false;
+    }
+    const input = (entry.part.input ?? {}) as { path?: unknown };
+    return !(typeof input.path === "string" && input.path.length > 0);
+  };
+
+  const segments = linearizeByGuardedChain(
+    tools,
+    (entry) => {
+      if (entry.kind === "hook") return undefined;
+      if (entry.kind === "app" && appRenders.has(entry.key)) return undefined;
+      if (isSkillActivationPill(entry)) return undefined;
+      return entry.part.toolCallId;
+    },
+    remedyTargets,
+  );
+  const visualTools = segments.flatMap((segment) =>
+    segment.kind === "chain" ? segment.items : [segment.item],
+  );
+  const openEntries = visualTools.filter((entry) => isEntryExpanded(entry.key));
+
   const circleIconProps = (displayToolName: string) => {
     const iconInfo = toolIconMap?.get(displayToolName);
     return {
@@ -789,195 +831,241 @@ export function CompactToolGroup({
     };
   };
 
+  const chainRowCounts = new Map<string, number>();
+  for (const segment of segments) {
+    if (segment.kind === "chain") {
+      chainRowCounts.set(segment.chain.chainId, segment.items.length);
+    }
+  }
+
   const remedyCircleProps = (entry: CompactToolEntry | CompactAppEntry) => {
     const toolCallId = entry.part.toolCallId;
     if (!toolCallId) return {};
+    const chain = remedyTargets.byMemberToolCallId.get(toolCallId);
+    if (!chain) return {};
     const isExecuteRemedyPlan =
       remedyTargets.byRemedyToolCallId.has(toolCallId);
-    const remedyTarget = isExecuteRemedyPlan
-      ? remedyTargets.byRemedyToolCallId.get(toolCallId)
-      : remedyTargets.byBlockedToolCallId.get(toolCallId);
-    if (!remedyTarget) return {};
-    const linkedToolCallIds = isExecuteRemedyPlan
-      ? [remedyTarget.blockedToolCallId]
-      : remedyTarget.remedyToolCallIds;
+    const isBlockedAttempt = remedyTargets.byBlockedToolCallId.has(toolCallId);
+    const otherMemberIds = chain.memberToolCallIds.filter(
+      (memberId) => memberId !== toolCallId,
+    );
     const accessibleLabel = isExecuteRemedyPlan
-      ? getRemedyCircleAccessibleLabel(
-          remedyTarget,
-          remedyTargets.blockedAttempts,
-        )
-      : getBlockedCircleAccessibleLabel(
-          remedyTarget,
-          remedyTargets.blockedAttempts,
-        );
+      ? getRemedyCircleAccessibleLabel(chain)
+      : isBlockedAttempt
+        ? getBlockedCircleAccessibleLabel(chain)
+        : getReleasedCircleAccessibleLabel(chain);
+    const rowCount = chainRowCounts.get(chain.chainId) ?? 1;
     return {
-      remedyTarget,
+      remedyTarget: chain,
       isExecuteRemedyPlan,
       accessibleLabel: accessibleLabel ?? undefined,
       isRemedyLinked: [...activeToolCallIds].some((activeId) =>
-        linkedToolCallIds.includes(activeId),
+        otherMemberIds.includes(activeId),
       ),
+      showIsolatedLinkRing: rowCount <= 1,
       onRemedyActiveChange: handleRemedyActiveChange,
     };
+  };
+
+  const renderToolEntry = (entry: CompactEntry) => {
+    const entryExpanded = isEntryExpanded(entry.key);
+    const entryExpandable =
+      canExpandToolCalls || approvalPendingKeys.has(entry.key);
+
+    if (entry.kind === "hook") {
+      return (
+        <HookCircle
+          key={entry.key}
+          data={entry.data}
+          isExpanded={entryExpanded}
+          isExpandable={canExpandToolCalls}
+          onClick={() => handleToggle(entry.key)}
+        />
+      );
+    }
+    const state = getCompactToolState({
+      part: entry.part,
+      toolResultPart: entry.toolResultPart,
+      turnActive,
+    });
+    if (entry.kind === "app") {
+      const render = appRenders.get(entry.key);
+      if (!render) {
+        // No render to mount (still streaming, or no agent context):
+        // a regular circle that expands the tool details.
+        const displayToolName = resolveRunToolTargetName(
+          entry.part,
+          entry.toolName,
+          { getToolShortName },
+        );
+        const iconProps = circleIconProps(displayToolName);
+        return (
+          <CompactCircle
+            key={entry.key}
+            toolName={displayToolName}
+            toolCallId={entry.part.toolCallId}
+            state={state}
+            isExpanded={entryExpanded}
+            isExpandable={entryExpandable}
+            onClick={() => handleToggle(entry.key)}
+            {...iconProps}
+            {...remedyCircleProps(entry)}
+          />
+        );
+      }
+      // The pill resolves its own icon from the app it names — this row
+      // deliberately passes none, because the app pill identifies the
+      // APP, not the serving MCP catalog.
+      return (
+        <McpAppEntryPill
+          key={entry.key}
+          appId={render.appId}
+          appName={render.appName}
+          toolName={render.mcpAppToolName}
+          toolCallId={entry.part.toolCallId}
+          state={state}
+          // Opening an app collapses an expanded tool-call card so only
+          // one thing unfolds under the row at a time.
+          onClick={() => setExpandedKey(null)}
+        />
+      );
+    }
+    if (
+      getToolShortName(entry.toolName) === TOOL_LOAD_SKILL_SHORT_NAME &&
+      state !== "approval-requested"
+    ) {
+      const input = (entry.part.input ?? {}) as {
+        name?: unknown;
+        path?: unknown;
+      };
+      // A `load_skill` call with a `path` reads a bundled file from an
+      // already-loaded skill — a sub-action, not a new skill trigger.
+      // Only activation calls (no path) get the "Skill:" pill; file reads
+      // fall through to the normal tool circle below (#6184).
+      const skillPath =
+        typeof input.path === "string" && input.path.length > 0
+          ? input.path
+          : null;
+      if (!skillPath) {
+        const skillName =
+          typeof input.name === "string" && input.name.length > 0
+            ? input.name
+            : null;
+        return (
+          <ToolCallSkillPill
+            key={entry.key}
+            toolName={entry.toolName}
+            skillName={skillName}
+            state={state}
+          />
+        );
+      }
+    }
+    // A run_tool dispatch belongs visually to its *target* tool: unwrap
+    // so the circle shows the underlying MCP server's icon (and tooltip
+    // name) instead of the generic Archestra built-in icon. Approval
+    // prompts also fall back to the raw short name so branded prefixes
+    // unwrap before identity data resolves.
+    // A denial notice stands for the call the model tried, which the
+    // policy blocked: one circle, under that tool's name and icon. It
+    // reads as blocked once the notice call has delivered the ruling.
+    const blockedAttempt = getBlockedAttempt({
+      part: entry.part,
+      toolName: entry.toolName,
+      getToolShortName,
+    });
+    const isBlocked = blockedAttempt !== null && state === "completed";
+    const displayToolName = blockedAttempt
+      ? blockedAttempt.toolName
+      : state === "approval-requested"
+        ? getApprovalToolDisplay({
+            toolName: entry.toolName,
+            input: entry.part.input,
+            isApprovalRequested: true,
+            getToolShortName,
+          }).toolName
+        : resolveRunToolTargetName(entry.part, entry.toolName, {
+            getToolShortName,
+          });
+    const iconInfo = toolIconMap?.get(displayToolName);
+    const fallbackCatalogId =
+      iconInfo?.catalogId ??
+      (isToolName(displayToolName) ? ARCHESTRA_MCP_CATALOG_ID : undefined);
+    return (
+      <CompactCircle
+        key={entry.key}
+        toolName={displayToolName}
+        toolCallId={entry.part.toolCallId}
+        state={isBlocked ? "denied" : state}
+        stateLabel={
+          isBlocked
+            ? BLOCKED_ATTEMPT_LABEL
+            : getHumanRulingDisplay({
+                part: entry.part,
+                toolResultPart: entry.toolResultPart,
+              })?.label
+        }
+        isExpanded={entryExpanded}
+        isExpandable={entryExpandable}
+        onClick={() => handleToggle(entry.key)}
+        icon={iconInfo?.icon}
+        catalogId={fallbackCatalogId}
+        isGuardrailsTool={
+          (getToolShortName(displayToolName) ?? displayToolName) ===
+            TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME ||
+          isRequiredOpenAppaToolShortName(
+            getToolShortName(displayToolName) ?? "",
+          )
+        }
+        {...remedyCircleProps(entry)}
+      />
+    );
   };
 
   return (
     <div className="mb-4">
       <div className="flex flex-wrap gap-1.5 items-center">
-        {tools.map((entry) => {
-          const entryExpanded = isEntryExpanded(entry.key);
-          const entryExpandable =
-            canExpandToolCalls || approvalPendingKeys.has(entry.key);
-
-          if (entry.kind === "hook") {
-            return (
-              <HookCircle
-                key={entry.key}
-                data={entry.data}
-                isExpanded={entryExpanded}
-                isExpandable={canExpandToolCalls}
-                onClick={() => handleToggle(entry.key)}
-              />
-            );
+        {segments.map((segment) => {
+          if (segment.kind === "standalone") {
+            return renderToolEntry(segment.item);
           }
-          const state = getCompactToolState({
-            part: entry.part,
-            toolResultPart: entry.toolResultPart,
-            turnActive,
-          });
-          if (entry.kind === "app") {
-            const render = appRenders.get(entry.key);
-            if (!render) {
-              // No render to mount (still streaming, or no agent context):
-              // a regular circle that expands the tool details.
-              const displayToolName = resolveRunToolTargetName(
-                entry.part,
-                entry.toolName,
-                { getToolShortName },
-              );
-              const iconProps = circleIconProps(displayToolName);
-              return (
-                <CompactCircle
-                  key={entry.key}
-                  toolName={displayToolName}
-                  toolCallId={entry.part.toolCallId}
-                  state={state}
-                  isExpanded={entryExpanded}
-                  isExpandable={entryExpandable}
-                  onClick={() => handleToggle(entry.key)}
-                  {...iconProps}
-                  {...remedyCircleProps(entry)}
-                />
-              );
-            }
-            // The pill resolves its own icon from the app it names — this row
-            // deliberately passes none, because the app pill identifies the
-            // APP, not the serving MCP catalog.
-            return (
-              <McpAppEntryPill
-                key={entry.key}
-                appId={render.appId}
-                appName={render.appName}
-                toolName={render.mcpAppToolName}
-                toolCallId={entry.part.toolCallId}
-                state={state}
-                // Opening an app collapses an expanded tool-call card so only
-                // one thing unfolds under the row at a time.
-                onClick={() => setExpandedKey(null)}
-              />
-            );
+          const { chain, items } = segment;
+          if (items.length <= 1 && chain.memberToolCallIds.length <= 1) {
+            return items.map((entry) => renderToolEntry(entry));
           }
-          if (
-            getToolShortName(entry.toolName) === TOOL_LOAD_SKILL_SHORT_NAME &&
-            state !== "approval-requested"
-          ) {
-            const input = (entry.part.input ?? {}) as {
-              name?: unknown;
-              path?: unknown;
-            };
-            // A `load_skill` call with a `path` reads a bundled file from an
-            // already-loaded skill — a sub-action, not a new skill trigger.
-            // Only activation calls (no path) get the "Skill:" pill; file reads
-            // fall through to the normal tool circle below (#6184).
-            const skillPath =
-              typeof input.path === "string" && input.path.length > 0
-                ? input.path
-                : null;
-            if (!skillPath) {
-              const skillName =
-                typeof input.name === "string" && input.name.length > 0
-                  ? input.name
-                  : null;
-              return (
-                <ToolCallSkillPill
-                  key={entry.key}
-                  toolName={entry.toolName}
-                  skillName={skillName}
-                  state={state}
-                />
-              );
-            }
-          }
-          // A run_tool dispatch belongs visually to its *target* tool: unwrap
-          // so the circle shows the underlying MCP server's icon (and tooltip
-          // name) instead of the generic Archestra built-in icon. Approval
-          // prompts also fall back to the raw short name so branded prefixes
-          // unwrap before identity data resolves.
-          // A denial notice stands for the call the model tried, which the
-          // policy blocked: one circle, under that tool's name and icon. It
-          // reads as blocked once the notice call has delivered the ruling.
-          const blockedAttempt = getBlockedAttempt({
-            part: entry.part,
-            toolName: entry.toolName,
-            getToolShortName,
-          });
-          const isBlocked = blockedAttempt !== null && state === "completed";
-          const displayToolName = blockedAttempt
-            ? blockedAttempt.toolName
-            : state === "approval-requested"
-              ? getApprovalToolDisplay({
-                  toolName: entry.toolName,
-                  input: entry.part.input,
-                  isApprovalRequested: true,
-                  getToolShortName,
-                }).toolName
-              : resolveRunToolTargetName(entry.part, entry.toolName, {
-                  getToolShortName,
-                });
-          const iconInfo = toolIconMap?.get(displayToolName);
-          const fallbackCatalogId =
-            iconInfo?.catalogId ??
-            (isToolName(displayToolName)
-              ? ARCHESTRA_MCP_CATALOG_ID
-              : undefined);
+          const isChainActive = chain.memberToolCallIds.some((id) =>
+            activeToolCallIds.has(id),
+          );
           return (
-            <CompactCircle
-              key={entry.key}
-              toolName={displayToolName}
-              toolCallId={entry.part.toolCallId}
-              state={isBlocked ? "denied" : state}
-              stateLabel={
-                isBlocked
-                  ? BLOCKED_ATTEMPT_LABEL
-                  : getHumanRulingDisplay({
-                      part: entry.part,
-                      toolResultPart: entry.toolResultPart,
-                    })?.label
-              }
-              isExpanded={entryExpanded}
-              isExpandable={entryExpandable}
-              onClick={() => handleToggle(entry.key)}
-              icon={iconInfo?.icon}
-              catalogId={fallbackCatalogId}
-              isGuardrailsTool={
-                (getToolShortName(displayToolName) ?? displayToolName) ===
-                  TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME ||
-                isRequiredOpenAppaToolShortName(
-                  getToolShortName(displayToolName) ?? "",
-                )
-              }
-              {...remedyCircleProps(entry)}
-            />
+            <fieldset
+              key={`chain-${chain.chainId}`}
+              aria-label={getGuardedChainGroupLabel(chain)}
+              data-testid="guarded-call-chain"
+              data-chain-active={isChainActive ? "true" : undefined}
+              className={cn(
+                "m-0 inline-flex min-w-0 items-center rounded-full border p-0.5 transition-colors motion-reduce:transition-none",
+                isChainActive
+                  ? "border-orange-500/50 bg-orange-500/[0.08] dark:border-orange-400/50 dark:bg-orange-400/[0.10]"
+                  : "border-border/80 bg-muted/35",
+              )}
+            >
+              {items.map((entry, idx) => (
+                <Fragment key={entry.key}>
+                  {idx > 0 ? (
+                    <ChevronRightIcon
+                      aria-hidden="true"
+                      className={cn(
+                        "mx-0.5 size-3 shrink-0 transition-colors motion-reduce:transition-none",
+                        isChainActive
+                          ? "text-orange-600/80 dark:text-orange-300/80"
+                          : "text-muted-foreground/55",
+                      )}
+                    />
+                  ) : null}
+                  {renderToolEntry(entry)}
+                </Fragment>
+              ))}
+            </fieldset>
           );
         })}
       </div>

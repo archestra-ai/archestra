@@ -1761,12 +1761,12 @@ describe("ChatMessages", () => {
         .map((button) => button.getAttribute("aria-label")),
     ).toEqual([
       "show board (blocked)",
-      "list skills (blocked)",
-      "clock",
-      "execute remedy plan for list skills",
       "execute remedy plan for show board",
-      "list skills",
       "show board",
+      "list skills (blocked)",
+      "execute remedy plan for list skills",
+      "list skills",
+      "clock",
     ]);
 
     fireEvent.click(screen.getByRole("button", { name: "show board" }));

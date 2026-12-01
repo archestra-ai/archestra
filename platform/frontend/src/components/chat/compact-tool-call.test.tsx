@@ -1209,16 +1209,38 @@ describe("CompactToolGroup", () => {
         name: "execute remedy plan for read file (/b.txt)",
       });
       const listDir = screen.getByRole("button", { name: "list dir" });
-      const badge = (element: HTMLElement) =>
-        element.querySelector('span[aria-hidden="true"]')?.textContent;
-      expect(badge(blockedA)).toBe("1");
-      expect(badge(remedyA)).toBe("1");
-      expect(badge(blockedB)).toBe("2");
-      expect(badge(remedyB)).toBe("2");
-      expect(badge(listDir)).toBeUndefined();
+
+      // Out-of-order remedies linearise directly into each blocked call's
+      // group capsule without numeric ordinals, keeping unrelated calls in place.
+      expect(
+        screen
+          .getAllByRole("button")
+          .map((button) => button.getAttribute("aria-label")),
+      ).toEqual([
+        "read file (/a.txt) (blocked)",
+        "execute remedy plan for read file (/a.txt)",
+        "list dir",
+        "read file (/b.txt) (blocked)",
+        "execute remedy plan for read file (/b.txt)",
+      ]);
+      const chainGroups = screen.getAllByTestId("guarded-call-chain");
+      expect(chainGroups).toHaveLength(2);
+      expect(chainGroups[0]).toHaveAttribute(
+        "aria-label",
+        "Guarded call: read file (/a.txt)",
+      );
+      expect(chainGroups[1]).toHaveAttribute(
+        "aria-label",
+        "Guarded call: read file (/b.txt)",
+      );
+      for (const button of [blockedA, remedyA, listDir, blockedB, remedyB]) {
+        expect(button.textContent).toBe("");
+      }
 
       fireEvent.mouseEnter(remedyB);
       expect(blockedB).toHaveAttribute("data-remedy-linked", "true");
+      expect(chainGroups[1]).toHaveAttribute("data-chain-active", "true");
+      expect(chainGroups[0]).not.toHaveAttribute("data-chain-active");
       expect(blockedA).not.toHaveAttribute("data-remedy-linked");
       expect(remedyA).not.toHaveAttribute("data-remedy-linked");
       expect(listDir).not.toHaveAttribute("data-remedy-linked");
@@ -1244,7 +1266,6 @@ describe("CompactToolGroup", () => {
       expect(blockedSection).toHaveTextContent("Blocked call");
       expect(blockedSection).toHaveTextContent("fs__read_file");
       expect(blockedSection).toHaveTextContent('"path": "/b.txt"');
-      expect(blockedSection).toHaveTextContent("Blocked attempt 2 of 2");
       expect(
         screen
           .getByText("Request")

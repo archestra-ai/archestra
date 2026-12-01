@@ -133,7 +133,7 @@ EOF
 
 step "bridge from kind to the backends (Agent Runtime)"
 # Each stack's backend listens on 127.0.0.1 in the VM: 9000 for the first,
-# 19001 to 19004 for the others (archestra-dev.yaml). Agent Runtime pods in
+# 19001 to 19009 for the others (archestra-dev.yaml). Agent Runtime pods in
 # kind call it back (LLM proxy, MCP gateway), so this forwards the kind
 # network's gateway, on each of those ports, to it. On Docker Desktop,
 # host.docker.internal plays this part. dev-vm.sh create starts it once the kind network exists;
@@ -152,7 +152,7 @@ if [ "${1:-}" = gateway ]; then
   echo "$gw"
   exit 0
 fi
-for port in 9000 19001 19002 19003 19004; do
+for port in 9000 $(seq 19001 19009); do
   socat TCP-LISTEN:"$port",bind="$gw",reuseaddr,fork TCP:127.0.0.1:"$port" &
 done
 # If one stops, exit, so systemd restarts them all.
@@ -162,7 +162,7 @@ EOF
 chmod 0755 /usr/local/sbin/archestra-kind-backend-bridge
 cat > /etc/systemd/system/archestra-kind-backend-bridge.service <<'EOF'
 [Unit]
-Description=Forward the kind network's gateway to the dev backends on 127.0.0.1 (9000, 19001-19004)
+Description=Forward the kind network's gateway to the dev backends on 127.0.0.1 (9000, 19001-19009)
 After=docker.service
 Requires=docker.service
 

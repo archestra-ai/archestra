@@ -397,6 +397,7 @@
     "src/task-queue/index.ts",
     "src/task-queue/task-queue.ts",
     "src/task-queue/periodic-tasks.ts",
+    "src/task-queue/task-interrupted-error.ts",
 
     "src/knowledge-base/**",
     // Provider clients and billing helpers are checked in tsconfig.llm-clients.json.

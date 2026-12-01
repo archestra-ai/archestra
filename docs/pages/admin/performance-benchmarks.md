@@ -7,8 +7,9 @@ order: 10
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json.
-Release benchmark CI updates only the marked MCP table. The LLM comparison is
-pinned to its published evidence; do not replace it with release measurements.
+The weekly Docs Refresh workflow rewrites the two marked blocks from its own
+measurements (.github/scripts/update-proxy-benchmark-docs.mjs). Edit their
+wording there, not here.
 -->
 
 <span id="local-baseline"></span>
@@ -18,18 +19,22 @@ pinned to its published evidence; do not replace it with release measurements.
 
 ## LLM Proxy Results
 
-Archestra handled 518–526 requests per second versus LiteLLM’s 155 on the same machine.
+<!-- llm-proxy-comparison-results:start -->
+Archestra added a median of 1.94 ms to a streamed response’s first token versus LiteLLM’s 354.23 ms on the same machine.
 
-| Proxy | Requests per Second | Median Added Latency | P95 Added Latency | P99 Added Latency |
-| --- | ---: | ---: | ---: | ---: |
-| Archestra | 517.6–526.4 | 91.51 ms | 141.79 ms | 209.56 ms |
-| LiteLLM | 155.0 | 286.40 ms | 356.81 ms | 993.27 ms |
+| Proxy | Median Added Time to First Token | P99 Added Time to First Token | Median Added Latency | P95 Added Latency | P99 Added Latency |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Archestra | 1.94 ms | 30.84 ms | 5.50 ms | 65.48 ms | 85.92 ms |
+| LiteLLM | 354.23 ms | 1217.67 ms | 428.89 ms | 1225.52 ms | 1273.14 ms |
 
 - Each proxy: four logical CPUs of an AMD EPYC 9B45, 8 GiB RAM, one worker; 50 concurrent requests with authentication and usage accounting.
-- Per proxy: 10,000 non-streaming requests over two repeats after warmup, zero errors. RPS shows the repeat range, not maximum capacity.
-- Added latency is client response time minus that request’s mock-provider duration. Archestra awaits log writes; LiteLLM writes asynchronously with default content storage.
+- Per proxy: 2,000 streaming requests over two repeats after warmup, zero errors.
+- Added time is what the client measured minus that request’s mock-provider time: to the first content chunk, and to the end of the stream.
 
-[Full methodology and evidence](https://github.com/archestra-ai/archestra/blob/main/platform/benchmarks/cross-proxy/evidence/2026-11-29/sensitivity/SENSITIVITY.md): pinned versions, hardware, configuration, streaming results and raw measurements.
+Measured 2026-11-29 on Archestra `main` at [`79b56eb`](https://github.com/archestra-ai/archestra/commit/79b56ebd4c5c3331d590825d8132f8effd5ae36b) against LiteLLM 1.106.4.
+<!-- llm-proxy-comparison-results:end -->
+
+[Methodology and evidence](https://github.com/archestra-ai/archestra/tree/main/platform/benchmarks/cross-proxy)
 
 ## MCP Gateway Results
 
@@ -54,8 +59,8 @@ Added latency uses the gateway’s internal timer minus the mock MCP server’s 
 
 Both tests use local mock servers, with no real inference or provider spend.
 
-- LLM comparison: Archestra versus LiteLLM 1.106.4, using LiteLLM’s default content omission. Follow the [pinned harness](https://github.com/archestra-ai/archestra/tree/79b56ebd4c5c3331d590825d8132f8effd5ae36b/platform/benchmarks/cross-proxy) in clean-database sensitivity mode; select its `archestra` and `litellm-default` results.
-- MCP gateway: the table updates with each Archestra release. The [benchmark workflow](https://github.com/archestra-ai/archestra/actions/workflows/llm-proxy-benchmark.yml) retains measurements; the [benchmark README](https://github.com/archestra-ai/archestra/tree/main/platform/benchmarks) covers local setup.
+- LLM comparison: Archestra versus a pinned LiteLLM release, using LiteLLM’s default content omission. Follow the [harness](https://github.com/archestra-ai/archestra/tree/main/platform/benchmarks/cross-proxy) at the measured commit in clean-database sensitivity mode; select its `archestra` and `litellm-default` results.
+- Both tables update weekly. The [benchmark README](https://github.com/archestra-ai/archestra/tree/main/platform/benchmarks) covers local setup.
 
 Run the MCP benchmark from `platform/` with Node.js, pnpm, Rust and Docker installed:
 

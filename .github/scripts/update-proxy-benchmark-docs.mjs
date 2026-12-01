@@ -1,13 +1,7 @@
 import { renderSummary } from "../../platform/benchmarks/report.mjs";
-import {
-  benchmarkMarker,
-  isPlatformReleasePr,
-  readBenchmarkPayload,
-} from "./proxy-benchmark-baseline.mjs";
 
 export const benchmarkDocsPath =
   "docs/pages/admin/performance-benchmarks.md";
-export const benchmarkDocsCommit = "docs: update proxy benchmark results";
 const blocks = {
   chat: {
     start: "<!-- proxy-benchmark-results:start -->",
@@ -21,110 +15,8 @@ const blocks = {
   },
 };
 const workloads = ["chat", "tools", "stream", "mcp"];
-const sha = /^[a-f0-9]{40}$/;
-const releaseTitle =
-  /^chore\([^)]+\): release platform (\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$/;
 
-/** Required docs validation holds release PRs out of the queue until codegen lands. */
-export async function verifyBenchmarkDocs({ github, context }) {
-  const source = context.payload.pull_request;
-  if (
-    source?.user?.login !== "archestra-releaser[bot]" ||
-    !isPlatformReleasePr(source, `${context.repo.owner}/${context.repo.repo}`)
-  )
-    return { ready: true, reason: "Not a platform release PR" };
-
-  const pending = (reason) => ({ ready: false, reason });
-  const comments = await github.paginate(github.rest.issues.listComments, {
-    ...context.repo,
-    issue_number: source.number,
-    per_page: 100,
-  });
-  const saved = comments.find(
-    (comment) =>
-      comment.user?.login === "github-actions[bot]" &&
-      comment.body?.startsWith(benchmarkMarker),
-  );
-  let payload;
-  try {
-    payload = readBenchmarkPayload(saved?.body);
-  } catch {
-    return pending("Benchmark record is invalid");
-  }
-  const summary = payload?.summary;
-  if (
-    !sha.test(payload?.gitCommit ?? "") ||
-    summary?.gitCommit !== payload.gitCommit ||
-    !sha.test(summary?.platformTree ?? "")
-  )
-    return pending("Waiting for a successful benchmark for this release");
-
-  if (payload.gitCommit !== source.head.sha) {
-    const { data: changes } = await github.rest.repos.compareCommits({
-      ...context.repo,
-      base: payload.gitCommit,
-      head: source.head.sha,
-    });
-    // Tables and screenshots may follow the measured commit. No execution
-    // inputs may change, and a truncated comparison cannot establish that.
-    if (
-      changes.status !== "ahead" ||
-      !changes.files?.length ||
-      changes.files.length >= 300 ||
-      changes.files.some(
-        (file) =>
-          !file.filename.startsWith("docs/") ||
-          (file.previous_filename &&
-            !file.previous_filename.startsWith("docs/")),
-      )
-    )
-      return pending(
-        "Benchmark predates changes to the release's measured code",
-      );
-  }
-  const { data: measured } = await github.rest.repos.getCommit({
-    ...context.repo,
-    ref: payload.gitCommit,
-  });
-  const { data: tree } = await github.rest.git.getTree({
-    ...context.repo,
-    tree_sha: measured.commit.tree.sha,
-  });
-  if (
-    tree.tree.find(
-      (entry) => entry.path === "platform" && entry.type === "tree",
-    )?.sha !== summary.platformTree
-  )
-    return pending(
-      "Benchmark source tree does not match its measured revision",
-    );
-
-  const { data: file } = await github.rest.repos.getContent({
-    ...context.repo,
-    path: benchmarkDocsPath,
-    ref: source.head.sha,
-  });
-  if (file.type !== "file" || file.encoding !== "base64" || file.size > 256000)
-    throw new Error("Benchmark docs are not a bounded Markdown file");
-  const markdown = Buffer.from(file.content, "base64").toString("utf8");
-  try {
-    if (
-      updateBenchmarkTable(markdown, summary, {
-        version: releaseVersion(source),
-      }) !== markdown
-    )
-      return pending("Waiting for the generated benchmark tables");
-  } catch {
-    return pending("Benchmark record or generated tables are invalid");
-  }
-  return { ready: true, reason: `Tables match benchmark ${payload.gitCommit}` };
-}
-
-/** The platform version a release-please PR title announces, if it names one. */
-export function releaseVersion(pr) {
-  return releaseTitle.exec(pr?.title ?? "")?.[1];
-}
-
+/** The docs page with its marked result tables rewritten from `summary`. */
 export function updateBenchmarkTable(markdown, summary, { version } = {}) {
   renderSummary(summary);
   if (
@@ -173,8 +65,8 @@ export function updateBenchmarkTable(markdown, summary, { version } = {}) {
       : `${summary.backendCpus} logical CPUs, ${Math.round(summary.backendMemoryGiB)} GiB RAM`;
   let updated = markdown;
   for (const [scenario, { start, end, requests }] of Object.entries(blocks)) {
-    // Existing release branches can still carry the former internal LLM table.
-    // The pinned public comparison has no such marker and must never be replaced.
+    // A page may still carry the former internal LLM table. The pinned
+    // public comparison has no such marker and must never be replaced.
     if (scenario === "chat" && !updated.includes(start) && !updated.includes(end))
       continue;
     if (
@@ -205,107 +97,142 @@ export function updateBenchmarkTable(markdown, summary, { version } = {}) {
   return updated;
 }
 
-/** Commit the generated tables, using only trusted base-branch code and API data. */
-export async function commitBenchmarkDocs({
-  github,
-  context,
-  summary,
-  benchmarkResult,
-}) {
-  const source = context.payload.pull_request;
-  if (
-    !isPlatformReleasePr(
-      source,
-      `${context.repo.owner}/${context.repo.repo}`,
-    ) ||
-    source.user?.login !== "archestra-releaser[bot]" ||
-    benchmarkResult !== "success" ||
-    !summary?.complete ||
-    summary.diagnostic ||
-    (summary.webWorkers ?? 1) !== 1 ||
-    summary.gitCommit !== source.head.sha ||
-    !sha.test(summary.platformTree)
-  )
-    return "ineligible";
-  const args = { ...context.repo, pull_number: source.number };
-  const isCurrent = async () => {
-    const { data } = await github.rest.pulls.get(args);
-    return (
-      data.state === "open" &&
-      data.head.sha === source.head.sha &&
-      data.head.ref === source.head.ref &&
-      data.head.repo.full_name === source.head.repo.full_name
-    );
-  };
-  if (!(await isCurrent())) return "superseded";
-  const { data: file } = await github.rest.repos.getContent({
-    ...context.repo,
-    path: benchmarkDocsPath,
-    ref: source.head.sha,
-  });
-  if (file.type !== "file" || file.encoding !== "base64" || file.size > 256000)
-    throw new Error("Benchmark docs are not a bounded Markdown file");
-  const markdown = Buffer.from(file.content, "base64").toString("utf8");
-  const updated = updateBenchmarkTable(markdown, summary, {
-    version: releaseVersion(source),
-  });
-  if (updated === markdown) return "unchanged";
+const comparison = {
+  start: "<!-- llm-proxy-comparison-results:start -->",
+  end: "<!-- llm-proxy-comparison-results:end -->",
+};
+const counted = { 1: "one", 2: "two", 3: "three", 4: "four" };
+const runUrl = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/;
 
-  const { data: parent } = await github.rest.repos.getCommit({
-    ...context.repo,
-    ref: source.head.sha,
-  });
-  const { data: tree } = await github.rest.git.getTree({
-    ...context.repo,
-    tree_sha: parent.commit.tree.sha,
-  });
+const ms = (value) => `${value.toFixed(2)} ms`;
+
+/**
+ * The docs page with the marked LLM proxy comparison rewritten from the
+ * streaming results of one clean-database run of benchmarks/cross-proxy: `metrics` is its summary.json,
+ * `profile` its profile.json. Text between the markers is replaced whole.
+ */
+export function updateComparisonTable(markdown, metrics, profile, meta) {
+  const row = (target) =>
+    Array.isArray(metrics)
+      ? metrics.find((entry) => entry?.target === target && entry.streaming)
+      : undefined;
+  const rows = { Archestra: row("archestra"), LiteLLM: row("litellm-default") };
+  const repeats = profile?.repeats;
   if (
-    tree.tree.find(
-      (entry) => entry.path === "platform" && entry.type === "tree",
-    )?.sha !== summary.platformTree
+    profile?.mode !== "sensitivity" ||
+    !Number.isInteger(repeats) ||
+    repeats <= 0 ||
+    !Number.isInteger(profile.streamRequests) ||
+    profile.streamRequests <= 0 ||
+    metrics.length !== 4 ||
+    Object.values(rows).some(
+      (entry) =>
+        !entry ||
+        entry.errors !== 0 ||
+        entry.samples !== profile.streamRequests * repeats ||
+        entry.repeats?.length !== repeats ||
+        entry.repeats.some((repeat) => repeat.errors !== 0) ||
+        ["p50", "p95", "p99"].some(
+          (key) =>
+            !Number.isFinite(entry.clientAddedMs?.[key]) ||
+            !Number.isFinite(entry.firstContentAddedMs?.[key]),
+        ),
+    ) ||
+    metrics.some((entry) => entry?.errors !== 0)
   )
-    throw new Error("Benchmark source tree differs from the release PR");
-  const { data: nextTree } = await github.rest.git.createTree({
-    ...context.repo,
-    base_tree: parent.commit.tree.sha,
-    tree: [
+    throw new Error("Only a complete, error-free comparison can update docs");
+  if (
+    !runUrl.test(meta?.runUrl ?? "") ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(meta.date ?? "") ||
+    !/^\d+\.\d+\.\d+$/.test(meta.litellmVersion ?? "") ||
+    !/^[\w .()@/-]{1,80}$/.test(meta.cpu ?? "") ||
+    !/^[\w./-]{1,60}$/.test(meta.ref ?? "") ||
+    !/^[a-f0-9]{40}$/.test(meta.commit ?? "")
+  )
+    throw new Error("Invalid comparison provenance");
+  if (
+    typeof markdown !== "string" ||
+    Buffer.byteLength(markdown) > 256000 ||
+    markdown.split(comparison.start).length !== 2 ||
+    markdown.split(comparison.end).length !== 2 ||
+    markdown.indexOf(comparison.start) > markdown.indexOf(comparison.end)
+  )
+    throw new Error("Benchmark docs must contain exactly one comparison block");
+  const repository = meta.runUrl.split("/actions/")[0];
+  const block = [
+    `Archestra added a median of ${ms(rows.Archestra.firstContentAddedMs.p50)} to a streamed response’s first token versus LiteLLM’s ${ms(rows.LiteLLM.firstContentAddedMs.p50)} on the same machine.`,
+    "",
+    "| Proxy | Median Added Time to First Token | P99 Added Time to First Token | Median Added Latency | P95 Added Latency | P99 Added Latency |",
+    "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ...Object.entries(rows).map(
+      ([name, entry]) =>
+        `| ${name} | ${ms(entry.firstContentAddedMs.p50)} | ${ms(entry.firstContentAddedMs.p99)} | ${["p50", "p95", "p99"].map((key) => ms(entry.clientAddedMs[key])).join(" | ")} |`,
+    ),
+    "",
+    `- Each proxy: four logical CPUs of an ${meta.cpu}, 8 GiB RAM, one worker; 50 concurrent requests with authentication and usage accounting.`,
+    `- Per proxy: ${(profile.streamRequests * repeats).toLocaleString("en-US")} streaming requests over ${counted[repeats] ?? repeats} repeat${repeats === 1 ? "" : "s"} after warmup, zero errors.`,
+    "- Added time is what the client measured minus that request’s mock-provider time: to the first content chunk, and to the end of the stream.",
+    "",
+    `Measured ${meta.date} on Archestra \`${meta.ref}\` at [\`${meta.commit.slice(0, 7)}\`](${repository}/commit/${meta.commit}) against LiteLLM ${meta.litellmVersion}.`,
+  ].join("\n");
+  return (
+    markdown.slice(
+      0,
+      markdown.indexOf(comparison.start) + comparison.start.length,
+    ) +
+    `\n${block}\n` +
+    markdown.slice(markdown.indexOf(comparison.end))
+  );
+}
+
+/** What a results directory of benchmarks/cross-proxy says about its own run. */
+export function comparisonProvenance({ versions, lscpu }) {
+  return {
+    litellmVersion: /^LiteLLM v(\d+\.\d+\.\d+) /m.exec(versions ?? "")?.[1],
+    cpu: /^Model name:\s*(.+?)\s*$/m
+      .exec(lscpu ?? "")?.[1]
+      ?.replace(/\s+\d+-Core Processor$/, ""),
+  };
+}
+
+// node update-proxy-benchmark-docs.mjs DOCS_PAGE --ci REPORT_JSON --comparison RESULTS_DIR
+// with the run described by REF, COMMIT, RUN_URL and DATE in the environment.
+// Rewrites DOCS_PAGE in place; either source may be left out.
+if (
+  process.argv[1] &&
+  import.meta.url === (await import("node:url")).pathToFileURL(process.argv[1]).href
+) {
+  const { readFileSync, writeFileSync } = await import("node:fs");
+  const [page, ...rest] = process.argv.slice(2);
+  const option = (name) =>
+    rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined;
+  const { REF, COMMIT, RUN_URL, DATE } = process.env;
+  let markdown = readFileSync(page, "utf8");
+  const ci = option("--ci");
+  if (ci)
+    markdown = updateBenchmarkTable(
+      markdown,
+      JSON.parse(readFileSync(ci, "utf8")),
+      { version: `${REF} at ${COMMIT.slice(0, 7)}` },
+    );
+  const results = option("--comparison");
+  if (results) {
+    const read = (file) => readFileSync(`${results}/${file}`, "utf8");
+    markdown = updateComparisonTable(
+      markdown,
+      JSON.parse(read("summary.json")),
+      JSON.parse(read("profile.json")),
       {
-        path: benchmarkDocsPath,
-        mode: "100644",
-        type: "blob",
-        content: updated,
+        ...comparisonProvenance({
+          versions: read("versions.txt"),
+          lscpu: read("lscpu.txt"),
+        }),
+        ref: REF,
+        commit: COMMIT,
+        runUrl: RUN_URL,
+        date: DATE,
       },
-    ],
-  });
-  const { data: commit } = await github.rest.git.createCommit({
-    ...context.repo,
-    message: benchmarkDocsCommit,
-    tree: nextTree.sha,
-    parents: [source.head.sha],
-  });
-  if (!(await isCurrent())) return "superseded";
-  try {
-    // A sibling screenshot or release commit makes this a non-fast-forward.
-    // Never force-push over a newer source revision or generated change.
-    await github.rest.git.updateRef({
-      ...context.repo,
-      ref: `heads/${source.head.ref}`,
-      sha: commit.sha,
-      force: false,
-    });
-  } catch (error) {
-    if ((error.status === 409 || error.status === 422) && !(await isCurrent()))
-      return "superseded";
-    // Queue admission can race this optional publication. Keep GitHub's locked
-    // head and the measured artifacts; never dequeue or retry the branch write.
-    if (
-      error.status === 422 &&
-      /A pull request for this branch has been added to a merge queue\. Branches that\s+are queued for merging cannot be updated\./.test(
-        error.message,
-      )
-    )
-      return "queued; retaining validated benchmark artifacts and the queued head";
-    throw error;
+    );
   }
-  return "updated";
+  writeFileSync(page, markdown);
 }

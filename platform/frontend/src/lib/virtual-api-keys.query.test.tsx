@@ -123,9 +123,12 @@ it.each(["creation", "billing-team update"] as const)(
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
+    // With an organization: a session without one is re-checked at once, and
+    // with no session endpoint here that check clears it, which disables the
+    // capabilities query before the mutation can refresh it.
     client.setQueryData(authQueryKeys.session(), {
       user: { id: "lead" },
-      session: { id: "session" },
+      session: { id: "session", activeOrganizationId: "org" },
     });
     client.setQueryData(authQueryKeys.userPermissions(), {});
     client.setQueryData(authQueryKeys.scopedCapabilities(), []);

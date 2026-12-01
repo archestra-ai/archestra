@@ -27,8 +27,11 @@ on:
 
 permissions: {}
 
-env:
-  REFRESH: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * 1' }}
+# One refresh at a time and one message update at a time; neither waits for
+# the other.
+concurrency:
+  group: docs-refresh-${{ github.event.schedule == '*/15 * * * *' && 'sync' || 'refresh' }}
+  cancel-in-progress: false
 
 jobs:
   targets:
@@ -147,14 +150,13 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: '24.22.1'
-          cache: pnpm
-          cache-dependency-path: platform/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile --prefer-offline --ignore-scripts
+      # No dependency or build cache: this job runs a branch's code in a run
+      # of main, and a cache it wrote would be restored by main's other jobs.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       - uses: $/.github/actions/setup-rust-build
         with:
           workspaces: platform/archestra-rs
-          shared-key: backend-unit-tests
-          save-if: 'false'
+          cache: 'false'
       - name: Measure the MCP gateway and the proxy
         run: bash benchmarks/ci.sh --backend-limits --requests=300 --stream-requests=300 --repeats=2 --web-workers=1
       - name: Compare with LiteLLM on clean databases
@@ -375,9 +377,6 @@ jobs:
       github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' &&
       github.event.schedule == '*/15 * * * *' &&
       vars.DOCS_REFRESH_GCP_SERVICE_ACCOUNT != '' && vars.DOCS_REFRESH_SLACK_CHANNEL_ID != ''
-    concurrency:
-      group: docs-refresh-sync
-      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

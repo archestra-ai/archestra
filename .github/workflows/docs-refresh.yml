@@ -170,6 +170,7 @@ jobs:
           path: tools
           sparse-checkout: |
             .github/scripts
+            platform/benchmarks
       - uses: actions/download-artifact@v8.0.2
         id: screenshots
         continue-on-error: true

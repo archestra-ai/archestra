@@ -14,7 +14,10 @@ import {
   requireAgentModifyPermission,
   userHasPermission,
 } from "@/auth";
-import { actorFromUserId } from "@/auth/service-account-user-id";
+import {
+  actorFromUserId,
+  isServiceAccountUserId,
+} from "@/auth/service-account-user-id";
 import logger from "@/logging";
 import {
   A2ATaskModel,
@@ -943,7 +946,11 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
           sessionId: crypto.randomUUID(),
           source: "chat",
           projectId: request.body.projectId,
-          runtimeMode: "interactive",
+          // Nobody attaches to a service account's run to end its session, so
+          // an interactive one would stay working until its hard deadline.
+          runtimeMode: isServiceAccountUserId(request.user.id)
+            ? "one_shot"
+            : "interactive",
         },
       });
       request.auditResourceId = { value: task.id };

@@ -215,49 +215,9 @@ jobs:
   # A skipped job satisfies its required PR check under its existing name;
   # the same job runs for real on merge_group. Do not add same-named success
   # placeholders: they could mask a failing merge-group job.
-  # Release-please is the exception below: validate its generated head before
-  # queue entry. Release PR Generation owns publication of all generated files.
-  #
-  # Every release-please push to a platform release PR is followed by the
-  # release generation commit, which supersedes it, so skip the raw push and
-  # validate only the generated head. Any other head, or a failed lookup, runs.
-  release-pr-generated-head:
-    name: Release PR Generated Head
-    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'archestra-releaser[bot]' && startsWith(github.event.pull_request.head.ref, 'release-please--')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read # Read the head commit's message.
-    outputs:
-      validate: ${{ steps.head.outputs.validate }}
-    steps:
-      - name: Check whether the head is the release generation commit
-        id: head
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          # generationCommit in .github/scripts/release-pr-generation.mjs.
-          GENERATION_COMMIT: "docs: generate release artifacts"
-        run: |
-          if [[ "$HEAD_REF" != release-please--branches--*--components--platform ]]; then
-            echo "Not a platform release PR; nothing regenerates it."
-            echo "validate=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          subject="$(gh api "repos/${REPOSITORY}/commits/${HEAD_SHA}" --jq '.commit.message | split("\n")[0]')"
-          if [ "$subject" = "$GENERATION_COMMIT" ]; then
-            echo "validate=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Raw release-please push; the release generation commit supersedes it."
-            echo "validate=false" >> "$GITHUB_OUTPUT"
-          fi
-
   platform-lint-and-unit-tests:
     name: Platform Lint and Unit Tests
-    needs: [release-pr-generated-head]
-    if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'archestra-releaser[bot]' && startsWith(github.event.pull_request.head.ref, 'release-please--') && needs.release-pr-generated-head.outputs.validate != 'false')) }}
+    if: ${{ github.event_name == 'merge_group' }}
     # Turbo fans out six check tasks; @frontend:check:ci also runs
     # tsc/vitest/knip/oxlint concurrently, so retain 16 CPUs.
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (github.event_name == 'merge_group' && 'archestra-gce-16core' || 'archestra-gce-16core-spot') || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
@@ -269,40 +229,17 @@ jobs:
     # and runs the rest from cold.
     timeout-minutes: 20
     permissions:
-      contents: read # Release generation has a separate, single writer.
+      contents: read
     defaults:
       run:
         working-directory: ./platform
     env:
       TURBO_CACHE_DIR: ${{ github.workspace }}/platform/.turbo/cache
     steps:
-      - name: Check if this is a release-please PR
-        id: check-release-please
-        working-directory: .
-        run: |
-          if [ "$EVENT_NAME" = "pull_request" ] && [[ "$HEAD_REF" == release-please--* ]]; then
-            echo "is-release-please=true" >> "$GITHUB_OUTPUT"
-            echo "Release-please PR detected; generated files will be auto-committed if needed."
-          else
-            echo "is-release-please=false" >> "$GITHUB_OUTPUT"
-          fi
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          HEAD_REF: ${{ github.head_ref }}
-
       - name: Checkout project
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 1
-
-      # Validate the same source as the generation coordinator, never a moving branch.
-      - name: Pin release PR source
-        if: ${{ steps.check-release-please.outputs.is-release-please == 'true' }}
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 1
 
       - name: Setup environment
@@ -410,13 +347,11 @@ jobs:
         run: python3 ../.github/scripts/test_backport.py
 
       # Validates the production build (Next, backend, and Rust NAPI) on the
-      # merge queue's combined SHA and on release-please PRs before codegen.
+      # merge queue's combined SHA before codegen.
       - name: Production build
         run: pnpm build
 
       - name: Run validation checks (drizzle-kit, codegen, db migrations)
-        env:
-          IS_RELEASE_PLEASE_PR: ${{ steps.check-release-please.outputs.is-release-please }}
         run: |
           set -e
 
@@ -432,16 +367,9 @@ jobs:
 
           # Check for codegen changes
           if ! git -C "$GITHUB_WORKSPACE" diff --exit-code -- docs/ platform/ || ! git -C "$GITHUB_WORKSPACE" diff --cached --exit-code -- docs/ platform/; then
-            if [ "$IS_RELEASE_PLEASE_PR" = "true" ] && [ "$(git log -1 --format=%s)" != "docs: generate release artifacts" ] && [ "$(git -C "$GITHUB_WORKSPACE" diff --name-only HEAD -- docs/ platform/)" = "docs/openapi.json" ]; then
-              # The coordinator will publish all outputs together. This source run
-              # may observe the expected OpenAPI drift; the generated head must
-              # subsequently pass this entire job with no codegen differences.
-              echo "Waiting for combined release generation to publish OpenAPI."
-            else
-              echo "::error::Codegen produced unexpected changes. Run pnpm codegen && pnpm lint:fix locally."
-              git -C "$GITHUB_WORKSPACE" diff --stat -- docs/ platform/
-              exit 1
-            fi
+            echo "::error::Codegen produced unexpected changes. Run pnpm codegen && pnpm lint:fix locally."
+            git -C "$GITHUB_WORKSPACE" diff --stat -- docs/ platform/
+            exit 1
           fi
 
           # Wait for drizzle-kit check

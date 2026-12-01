@@ -10,7 +10,9 @@ import { productAnalytics } from "./product-analytics";
 /**
  * Mirrors the audit rows that mean "somebody created a main object" into
  * product events. Every audit writer (HTTP routes, Archestra MCP tools, sign-in
- * hooks) ends in one insert, so an object counts however it was created.
+ * hooks) ends in one insert, so an object counts however it was created. The
+ * few creating tools that write no audit row (`create_hook`,
+ * `create_project_from_conversation`) capture their event themselves.
  *
  * Only successful rows are mirrored, and only what the table below names.
  * Properties are read from the row's `after` snapshot by explicit key.
@@ -46,11 +48,6 @@ function text(snapshot: Record<string, unknown>, key: string) {
   return typeof value === "string" ? value : undefined;
 }
 
-function flag(snapshot: Record<string, unknown>, key: string) {
-  const value = snapshot[key];
-  return typeof value === "boolean" ? value : undefined;
-}
-
 function one<TName extends ProductEventName>(
   event: TName,
   properties: ProductEvents[TName],
@@ -77,24 +74,24 @@ function plain(event: PlainCreatedEventName): ToEvents {
  * `after.created`. One event per created object, so counts stay per object.
  */
 function createdEntries(row: AuditLog): Record<string, unknown>[] {
-  const created = after(row).created;
-  if (!Array.isArray(created)) return [];
-  return created
-    .filter(
-      (entry): entry is Record<string, unknown> =>
-        typeof entry === "object" && entry !== null,
-    )
-    .slice(0, MAX_EVENTS_PER_AUDIT_ROW);
+  return listed(after(row), "created");
 }
 
-const MAX_EVENTS_PER_AUDIT_ROW = 200;
+/** The objects a snapshot lists under `key`. */
+function listed(
+  snapshot: Record<string, unknown>,
+  key: string,
+): Record<string, unknown>[] {
+  const entries = snapshot[key];
+  if (!Array.isArray(entries)) return [];
+  return entries.filter(
+    (entry): entry is Record<string, unknown> =>
+      typeof entry === "object" && entry !== null,
+  );
+}
 
 const AUDIT_PRODUCT_EVENTS: Partial<Record<AuditEventName, ToEvents>> = {
-  "project.created": (row) =>
-    one("project_created", {
-      actor_type: row.actorType,
-      visibility: text(after(row), "visibility"),
-    }),
+  "project.created": plain("project_created"),
   "app.created": plain("app_created"),
   // Remote A2A agents are audited as agents; they are a different object.
   "agent.created": (row) => {
@@ -143,6 +140,22 @@ const AUDIT_PRODUCT_EVENTS: Partial<Record<AuditEventName, ToEvents>> = {
       serverId: text(row.before ?? {}, "id") ?? row.resourceId ?? undefined,
       serverName: text(row.before ?? {}, "name"),
     }),
+  // A bulk uninstall lists the servers before and after: the ones gone from
+  // `after` are the ones it removed.
+  "mcpServer.bulk_deleted": (row) => {
+    const remaining = new Set(
+      listed(after(row), "mcpServers").map((server) => text(server, "id")),
+    );
+    return listed(row.before ?? {}, "mcpServers")
+      .filter((server) => !remaining.has(text(server, "id")))
+      .flatMap((server) =>
+        one("mcp_server_uninstalled", {
+          actor_type: row.actorType,
+          serverId: text(server, "id"),
+          serverName: text(server, "name"),
+        }),
+      );
+  },
   "internalMcpCatalog.created": (row) =>
     one("mcp_catalog_item_created", {
       actor_type: row.actorType,
@@ -186,12 +199,6 @@ const AUDIT_PRODUCT_EVENTS: Partial<Record<AuditEventName, ToEvents>> = {
     one("schedule_trigger_created", {
       actor_type: row.actorType,
       in_project: Boolean(text(after(row), "projectId")),
-    }),
-  "chatOpsBinding.created": (row) =>
-    one("chatops_binding_created", {
-      actor_type: row.actorType,
-      provider: text(after(row), "provider"),
-      is_dm: flag(after(row), "isDm"),
     }),
   "costExport.created": (row) =>
     one("cost_export_created", {

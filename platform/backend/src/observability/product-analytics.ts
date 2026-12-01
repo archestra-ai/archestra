@@ -16,9 +16,11 @@ import { telemetryPreference } from "./telemetry-preference";
  * schedules), not only in the browser.
  *
  * `capture` never waits and never throws: events are buffered and sent in
- * batches of up to 50, at the latest ten seconds after the first one.
- * Sending is best-effort; a batch PostHog does not accept is logged
- * and dropped, never retried, so telemetry cannot slow or fail a request.
+ * batches of up to 50, at the latest ten seconds after the first one, one
+ * request at a time. Sending is best-effort; a batch PostHog does not accept
+ * is logged and dropped, never retried, and while PostHog is slow the buffer
+ * holds at most 10,000 events and drops the rest, so telemetry cannot slow or
+ * fail a request or grow without bound.
  *
  * Properties are identifiers and fixed vocabularies only. Never pass names,
  * prompts, message text or other content.
@@ -29,6 +31,8 @@ import { telemetryPreference } from "./telemetry-preference";
 class ProductAnalytics {
   private buffer: BufferedEvent[] = [];
   private flushTimer: NodeJS.Timeout | null = null;
+  private flushing: Promise<void> | null = null;
+  private droppedCount = 0;
   private instanceId: string | null = null;
   private readInstanceId: (() => Promise<string>) | null = null;
 
@@ -58,6 +62,10 @@ class ProductAnalytics {
     // The deployment switch is checked here so a deployment with analytics
     // off never buffers. The admin's choice is read when the batch is sent.
     if (!isConfigured()) return;
+    if (this.buffer.length >= MAX_BUFFERED_EVENTS) {
+      this.droppedCount += 1;
+      return;
+    }
 
     this.buffer.push({
       ...captured,
@@ -66,7 +74,8 @@ class ProductAnalytics {
     });
 
     if (this.buffer.length >= FLUSH_AT_EVENTS) {
-      trackBackgroundWork(this.flush());
+      // A send already running takes these with it when it returns.
+      if (!this.flushing) trackBackgroundWork(this.flush());
       return;
     }
     if (!this.flushTimer) {
@@ -77,14 +86,49 @@ class ProductAnalytics {
     }
   }
 
-  /** Send everything buffered so far. Also called on shutdown. */
-  async flush(): Promise<void> {
+  /**
+   * Send everything buffered, including what arrives while it is sending.
+   * Also called on shutdown. One send runs at a time: a call during a send
+   * waits for that one.
+   */
+  flush(): Promise<void> {
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
     }
-    const events = this.buffer.splice(0);
-    if (events.length === 0 || !isConfigured()) return;
+    this.flushing ??= this.sendBuffered().finally(() => {
+      this.flushing = null;
+    });
+    return this.flushing;
+  }
+
+  /** Forget buffered events and the cached instance id (between tests). */
+  clear(): void {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    this.buffer = [];
+    this.flushing = null;
+    this.droppedCount = 0;
+    this.instanceId = null;
+  }
+
+  private async sendBuffered(): Promise<void> {
+    while (this.buffer.length > 0) {
+      await this.send(this.buffer.splice(0, FLUSH_AT_EVENTS));
+    }
+    if (this.droppedCount > 0) {
+      logger.warn(
+        { droppedCount: this.droppedCount },
+        "Dropped product analytics events: PostHog is too slow to keep up",
+      );
+      this.droppedCount = 0;
+    }
+  }
+
+  private async send(events: BufferedEvent[]): Promise<void> {
+    if (!isConfigured()) return;
 
     try {
       // The admin turned telemetry off in the first-run setup dialog.
@@ -116,16 +160,6 @@ class ProductAnalytics {
     }
   }
 
-  /** Forget buffered events and the cached instance id (between tests). */
-  clear(): void {
-    if (this.flushTimer) {
-      clearTimeout(this.flushTimer);
-      this.flushTimer = null;
-    }
-    this.buffer = [];
-    this.instanceId = null;
-  }
-
   private async getInstanceId(): Promise<string> {
     if (this.instanceId) return this.instanceId;
     if (!this.readInstanceId) {
@@ -153,3 +187,4 @@ function isConfigured(): boolean {
 
 const FLUSH_INTERVAL_MS = 10_000;
 const FLUSH_AT_EVENTS = 50;
+const MAX_BUFFERED_EVENTS = 10_000;

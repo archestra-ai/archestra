@@ -1060,7 +1060,6 @@ class A2AV2Router {
     // always worked this way.
     const parsed = schema.parse(params) as A2ARouteRequest;
     if (method === "SendMessage") {
-      captureMessageReceived({ actor, streaming: false });
       await this.resolveFileParts(parsed as A2AProtocolSendMessageRequest);
       await this.preflightDetachedAgentRuntime({
         agent,
@@ -1071,6 +1070,7 @@ class A2AV2Router {
             ?.returnImmediately,
         ),
       });
+      captureMessageReceived({ actor, streaming: false });
     }
 
     return await func({ actor, agentId: agent.id, request: parsed });

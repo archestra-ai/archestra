@@ -22,6 +22,11 @@ export function recordProductEvents(): {
   events: () => Promise<SentProductEvent[]>;
   /** Makes every later request fail the way an unreachable PostHog does. */
   failRequests: (error: Error) => void;
+  /**
+   * Leaves every later request unanswered, like a PostHog that hangs, until
+   * the returned function is called.
+   */
+  holdRequests: () => () => void;
   requestCount: () => number;
 } {
   let fetchMock = vi.fn<typeof fetch>();
@@ -52,6 +57,17 @@ export function recordProductEvents(): {
     },
     failRequests: (error) => {
       fetchMock.mockRejectedValue(error);
+    },
+    holdRequests: () => {
+      let answer = () => {};
+      const held = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      fetchMock.mockImplementation(async () => {
+        await held;
+        return { ok: true, status: 200, statusText: "OK" } as Response;
+      });
+      return () => answer();
     },
     requestCount: () => fetchMock.mock.calls.length,
   };

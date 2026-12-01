@@ -13,7 +13,7 @@ import type { AuditActorType } from "./audit-log";
  */
 export type ProductEvents = {
   // === An object was created (mirrored from the audit log) ===
-  project_created: Created<{ visibility?: string }>;
+  project_created: Created;
   app_created: Created;
   agent_created: Created<{
     agent_type?: string;
@@ -43,7 +43,6 @@ export type ProductEvents = {
   skill_created: Created<{ skillId?: string; imported: boolean }>;
   plugin_created: Created<{ client_type?: string; scope?: string }>;
   schedule_trigger_created: Created<{ in_project: boolean }>;
-  chatops_binding_created: Created<{ provider?: string; is_dm?: boolean }>;
   cost_export_created: Created<{ schedule?: string; format?: string }>;
   blob_provider_created: Created<{ type?: string }>;
   model_pool_created: Created<{ routing_strategy?: string }>;

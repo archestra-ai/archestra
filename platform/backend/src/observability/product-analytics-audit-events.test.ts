@@ -27,7 +27,7 @@ describe("audit rows mirrored as product events", () => {
         organizationId: organization.id,
         actorId: user.id,
         action: "project.created",
-        after: { id: "project-1", name: "Secret plan", visibility: "team" },
+        after: { id: "project-1", name: "Secret plan" },
       }),
     );
 
@@ -35,10 +35,7 @@ describe("audit rows mirrored as product events", () => {
       expect.objectContaining({
         event: "project_created",
         distinct_id: user.id,
-        properties: expect.objectContaining({
-          actor_type: "user",
-          visibility: "team",
-        }),
+        properties: expect.objectContaining({ actor_type: "user" }),
       }),
     ]);
   });
@@ -267,6 +264,28 @@ describe("audit rows mirrored as product events", () => {
     expect(events[0].properties.imported).toBe(true);
   });
 
+  test("a bulk uninstall counts the servers it removed", async ({
+    makeOrganization,
+  }) => {
+    const organization = await makeOrganization();
+    const kept = { id: "server-1", name: "github", serverType: "remote" };
+    const removed = { id: "server-2", name: "jira", serverType: "remote" };
+
+    await AuditLogModel.create(
+      auditRow({
+        organizationId: organization.id,
+        action: "mcpServer.bulk_deleted",
+        before: { mcpServers: [kept, removed] },
+        after: { mcpServers: [kept] },
+      }),
+    );
+
+    const events = await posthog.events();
+    expect(
+      events.map(({ event, properties }) => [event, properties.serverId]),
+    ).toEqual([["mcp_server_uninstalled", "server-2"]]);
+  });
+
   test("an API key acts as its owner; a service account as the installation", async ({
     makeOrganization,
     makeUser,
@@ -340,7 +359,6 @@ describe("audit rows mirrored as product events", () => {
       "skill.created": "skill_created",
       "plugin.created": "plugin_created",
       "scheduleTrigger.created": "schedule_trigger_created",
-      "chatOpsBinding.created": "chatops_binding_created",
       "costExport.created": "cost_export_created",
       "blobProvider.created": "blob_provider_created",
       "modelPool.created": "model_pool_created",

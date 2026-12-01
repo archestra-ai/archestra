@@ -7,6 +7,7 @@ import {
 import { A2AProtocolTaskState } from "@/agents/a2a/a2a-protocol";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { hasAnyAgentTypeAdminPermission } from "@/auth";
+import { personUserId } from "@/auth/service-account-user-id";
 import { actorFromUserId } from "@/auth/service-account-user-id";
 import logger from "@/logging";
 import {
@@ -73,7 +74,7 @@ export async function handleScheduleTriggerRunExecution(
   }
 
   productAnalytics.capture("schedule_trigger_run_started", {
-    userId: run.initiatedByUserId,
+    userId: personUserId(run.initiatedByUserId),
     properties: {
       run_kind: run.runKind,
       in_project: Boolean(trigger.projectId),

@@ -1601,7 +1601,10 @@ async function handleDeployMcpServer(
       `Status: ${catalogItem.serverType === "local" ? "pending (deploying to K8s)" : "ready"}`,
     ];
 
-    return successResult(lines.join("\n"));
+    return structuredSuccessResult(
+      { id: mcpServer.id, created: true },
+      lines.join("\n"),
+    );
   } catch (error) {
     if (error instanceof ApiError) return errorResult(error.message);
     return catchError(error, "deploying MCP server");

@@ -65,7 +65,7 @@ Load these project skills when the task matches their domain:
 - `archestra-dev-observability` - use for tracing, metrics, OpenTelemetry, Tempo, Grafana, Prometheus, LLM/MCP spans, or observability label changes.
 - `archestra-dev-rust-napi` - use for Rust core code, NAPI bindings, generated TypeScript bindings, Rust telemetry, and Rust checks.
 - `archestra-dev-override-sweep` - use for sweeping pnpm `overrides` and `minimumReleaseAge` exclusions in `pnpm-workspace.yaml` — unwinding matured CVE pins and removing overrides the dependency graph has made redundant.
-- `archestra-dev-resource-cleanup` - use for reclaiming unused local worktrees, branches, development processes, and OrbStack resources while preserving the active Tilt setup.
+- `archestra-dev-resource-cleanup` - use when your work is finished (PR merged) to tear down the worktree, dev stack and local branch you created for it, and for reclaiming unused local worktrees, branches, development processes, and OrbStack resources while preserving the active Tilt setup.
 - `archestra-docs-writer` - use for writing or editing docs pages under `../docs/pages`: new feature docs, page rewrites, tone/copy fixes, and screenshots.
 - `archestra-upgrade-guide` - use for writing the upgrade guide a new stable line ships (`docs/pages/admin/upgrade-vA-B-to-vX-Y.md`), for adding an upgrade note to the next line's draft guide on `main` when a change alters what operators must do, or when a release PR fails for a missing one.
 

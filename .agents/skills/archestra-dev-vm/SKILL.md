@@ -56,6 +56,10 @@ Tilt picks up the rest.
 `dev-vm-sync.py prune`. It stops the worktree's Tilt and removes its sync, VM
 copy and namespace (with its database).
 
+Do this yourself, without being asked, for a worktree you created once its
+work is finished (its PR merged); `archestra-dev-resource-cleanup` has the
+checks to make first.
+
 ## Commands
 
 Run them on the Mac, inside the checkout. `dev-vm-sync.py` is

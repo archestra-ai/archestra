@@ -1,0 +1,382 @@
+name: Docs Refresh
+
+# Once a week, re-captures the docs screenshots and re-runs the LLM proxy
+# benchmark (the MCP gateway measurement and the LiteLLM comparison), then
+# opens one pull request per branch with the new images and numbers.
+#
+# Branches: main, and every supported release line in
+# .github/backport-targets.json that has this workflow, since the website
+# publishes each line's docs. Each branch runs its own copy of this file and
+# measures its own source: the scheduled run on main refreshes main and
+# starts one run per release line. No run checks out another branch's code.
+# Main's pull request auto-merges; a release line's waits for review, as
+# every change to a release line does.
+#
+# One Slack message per run says what its branch got, and main's `sync` job
+# keeps it current as the pull requests queue, merge or fail
+# (.github/scripts/docs_refresh.py). Polling instead of a pull request
+# trigger, for the reasons in issue-fixer-pr-state.yml.
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC: the refresh.
+    - cron: "*/15 * * * *" # The Slack message of the last refresh.
+  workflow_dispatch: # Refreshes the branch it is run on.
+
+permissions: {}
+
+# One refresh at a time and one message update at a time; neither waits for
+# the other.
+concurrency:
+  group: docs-refresh-${{ github.ref_name }}-${{ github.event.schedule == '*/15 * * * *' && 'sync' || 'refresh' }}
+  cancel-in-progress: false
+
+jobs:
+  release-lines:
+    name: Start release lines
+    if: github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && github.event.schedule == '0 6 * * 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write # Start this workflow on each release line.
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/backport-targets.json
+      - name: Run this workflow on each release line that has it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          jq -er '.branches[]' .github/backport-targets.json | while read -r branch; do
+            if [[ ! "$branch" =~ ^release/[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Unexpected branch: $branch"
+              exit 1
+            fi
+            if gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/docs-refresh.yml?ref=$branch" --silent 2>/dev/null; then
+              gh workflow run docs-refresh.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
+              echo "Started on $branch."
+            else
+              echo "::notice::$branch has no Docs Refresh workflow; skipped."
+            fi
+          done
+
+  screenshots:
+    name: Capture screenshots
+    if: >-
+      github.repository == 'archestra-ai/archestra' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) &&
+      (github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * 1')
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-8core' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/capture-docs-screenshots
+      - name: Collect the images that changed
+        run: |
+          set -euo pipefail
+          git add -A -- docs/assets/automated_screenshots
+          git diff --cached --name-only -z --diff-filter=AM -- docs/assets/automated_screenshots > "$RUNNER_TEMP/changed"
+          tar --null --files-from="$RUNNER_TEMP/changed" -cf "$RUNNER_TEMP/screenshots.tar"
+          echo "$(tr -cd '\0' < "$RUNNER_TEMP/changed" | wc -c) screenshot(s) changed."
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: docs-refresh-screenshots
+          path: ${{ runner.temp }}/screenshots.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  benchmark:
+    name: Measure LLM proxy
+    if: >-
+      github.repository == 'archestra-ai/archestra' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) &&
+      (github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * 1')
+    # Standard GCE VMs, never Spot: a preemption would cut a run short, and
+    # every run gets the same CPU, unlike GitHub's pool.
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-16core' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: platform
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record the measured commit
+        id: source
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 11.9.0
+          run_install: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '24.22.1'
+      # No dependency or build cache: this job runs a branch's code in a run
+      # of main, and a cache it wrote would be restored by main's other jobs.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: $/.github/actions/setup-rust-build
+        with:
+          workspaces: platform/archestra-rs
+          cache: 'false'
+      - name: Measure the MCP gateway and the proxy
+        run: bash benchmarks/ci.sh --backend-limits --requests=300 --stream-requests=300 --repeats=2 --web-workers=1
+      - name: Compare with LiteLLM on clean databases
+        run: |
+          timeout 30m bash benchmarks/cross-proxy/run.sh --sensitivity
+          python3 benchmarks/cross-proxy/verify.py benchmarks/results/cross-proxy-sensitivity
+      - name: Publish summary
+        if: always()
+        run: |
+          for summary in benchmarks/results/cross-proxy-sensitivity/summary.md benchmarks/results/ci/summary.md; do
+            if [ -f "$summary" ]; then cat "$summary" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+      # The docs link to this run for the raw measurements.
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: docs-refresh-benchmark
+          path: platform/benchmarks/results/
+          retention-days: 90
+
+  publish:
+    name: Open pull request
+    needs: [screenshots, benchmark]
+    if: ${{ !cancelled() && (needs.screenshots.result == 'success' || needs.screenshots.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      BRANCH: ${{ github.ref_name }}
+      HEAD: automation/docs-refresh/${{ github.ref_name }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      # The updater runs from a checkout the artifacts are never written to.
+      - name: Checkout the updater
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          path: tools
+          sparse-checkout: |
+            .github/scripts
+      - uses: actions/download-artifact@v8.0.2
+        id: screenshots
+        continue-on-error: true
+        with:
+          name: docs-refresh-screenshots
+          path: artifacts/screenshots
+      - uses: actions/download-artifact@v8.0.2
+        id: benchmark
+        continue-on-error: true
+        with:
+          name: docs-refresh-benchmark
+          path: artifacts/benchmark
+      # The App token makes the push and the pull request trigger ordinary CI.
+      - name: Generate releaser token
+        id: token
+        uses: archestra-ai/.github/actions/github-app-token@v1.32.0
+        with:
+          app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
+          private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Checkout the branch
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: true # zizmor: ignore[artipacked] the job pushes the refresh branch.
+          path: target
+          token: ${{ steps.token.outputs.token }}
+      - name: Configure Git identity
+        uses: $/.github/actions/configure-git-identity
+        with:
+          working-directory: target
+      - name: Apply the screenshots
+        id: images
+        if: steps.screenshots.outcome == 'success'
+        run: |
+          set -euo pipefail
+          python3 tools/.github/scripts/docs_refresh_apply.py artifacts/screenshots/screenshots.tar target
+          echo "count=$(git -C target status --porcelain -- docs/assets/automated_screenshots | wc -l | tr -d ' ')" >> "$GITHUB_OUTPUT"
+      - name: Rewrite the benchmark tables
+        id: tables
+        if: steps.benchmark.outcome == 'success'
+        env:
+          REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          results=artifacts/benchmark
+          if [ ! -f "$results/ci/report.json" ] || [ ! -f "$results/cross-proxy-sensitivity/summary.json" ]; then
+            echo "::warning::The benchmark did not finish; the tables are left as they are."
+            exit 0
+          fi
+          COMMIT="$(git -C target rev-parse HEAD)" DATE="$(date -u +%F)" \
+            node tools/.github/scripts/update-proxy-benchmark-docs.mjs \
+              target/docs/pages/admin/performance-benchmarks.md \
+              --ci "$results/ci/report.json" --comparison "$results/cross-proxy-sensitivity"
+          echo "updated=true" >> "$GITHUB_OUTPUT"
+      - name: Open or update the pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          IMAGES: ${{ steps.images.outputs.count || '0' }}
+          TABLES: ${{ steps.tables.outputs.updated || 'false' }}
+        run: |
+          set -euo pipefail
+          cd target
+          git add -- docs/assets/automated_screenshots docs/pages/admin/performance-benchmarks.md
+          if git diff --cached --quiet; then
+            echo "Nothing changed on $BRANCH."
+            echo "outcome=unchanged" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git switch -C "$HEAD"
+          git -c core.hooksPath=/dev/null commit -m "docs: refresh screenshots and LLM proxy benchmark numbers"
+          git push --force origin "$HEAD"
+
+          title="docs: refresh screenshots and LLM proxy benchmark numbers"
+          if [[ "$BRANCH" != "main" ]]; then title+=" ($BRANCH)"; fi
+          body="$(python3 ../tools/.github/scripts/docs_refresh_apply.py --describe docs/pages/admin/performance-benchmarks.md "$IMAGES" "$TABLES" "$RUN_URL")"
+          owner="${GH_REPO%%/*}"
+          pr="$(gh api "repos/$GH_REPO/pulls?state=open&head=$owner:$HEAD&base=$BRANCH&per_page=1" --jq '.[0].number // empty')"
+          if [[ -z "$pr" ]]; then
+            url="$(gh pr create --base "$BRANCH" --head "$HEAD" --title "$title" --body "$body")"
+            pr="${url##*/}"
+          else
+            gh pr edit "$pr" --title "$title" --body "$body"
+          fi
+          if [[ "$BRANCH" == "main" ]]; then
+            if [[ "$(gh pr view "$pr" --json autoMergeRequest --jq '.autoMergeRequest != null')" == "false" ]]; then
+              gh pr merge "$pr" --auto
+            fi
+          fi
+          echo "outcome=opened" >> "$GITHUB_OUTPUT"
+          echo "number=$pr" >> "$GITHUB_OUTPUT"
+      - name: Record what this branch got
+        if: always()
+        env:
+          OUTCOME: ${{ steps.pr.outputs.outcome || 'failed' }}
+          NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          jq -n --arg base "$BRANCH" --arg outcome "$OUTCOME" --arg number "$NUMBER" \
+            '{base: $base, outcome: $outcome} + (if $number == "" then {} else {pr: ($number | tonumber)} end)' > outcome.json
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: docs-refresh-outcome
+          path: outcome.json
+          if-no-files-found: error
+          retention-days: 7
+
+  announce:
+    name: Post the run to Slack
+    needs: [screenshots, benchmark, publish]
+    # Until both repository variables are set, the job skips quietly.
+    if: >-
+      ${{ !cancelled() && needs.publish.result != 'skipped' &&
+      vars.DOCS_REFRESH_GCP_SERVICE_ACCOUNT != '' && vars.DOCS_REFRESH_SLACK_CHANNEL_ID != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # Check out the script.
+      actions: read # List this run's failed jobs.
+      pull-requests: write # Read the pull requests; remember the message in their descriptions.
+      id-token: write # Sign in to Google Cloud to read the bot token.
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: docs-refresh-outcome
+          path: outcomes
+      - name: Add the run's failed jobs
+        id: targets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOBS_URL: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs
+        run: |
+          set -euo pipefail
+          failed="$(gh api --paginate "$JOBS_URL?per_page=100" --jq '[.jobs[] | select(.conclusion == "failure") | {name, url: .html_url}]' | jq -s add)"
+          targets="$(jq -cs --argjson failed "$failed" 'map(. + {failures: $failed})' outcomes/outcome.json)"
+          echo "$targets"
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+      - name: Authenticate to read the bot token
+        uses: archestra-ai/.github/actions/google-auth@v1.32.0
+        with:
+          service_account: ${{ vars.DOCS_REFRESH_GCP_SERVICE_ACCOUNT }}
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+      - name: Read the bot token
+        id: bot
+        uses: google-github-actions/get-secretmanager-secrets@v3.0.0
+        with:
+          secrets: |-
+            bot_token:friendly-path-465518-r6/fresh-prints-slack-bot-token
+      - name: Post the message
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGETS: ${{ steps.targets.outputs.targets }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SLACK_BOT_TOKEN: ${{ steps.bot.outputs.bot_token }}
+          SLACK_CHANNEL: ${{ vars.DOCS_REFRESH_SLACK_CHANNEL_ID }}
+        run: python3 .github/scripts/docs_refresh.py announce
+
+  sync:
+    name: Keep the Slack message current
+    if: >-
+      github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' &&
+      github.event.schedule == '*/15 * * * *' &&
+      vars.DOCS_REFRESH_GCP_SERVICE_ACCOUNT != '' && vars.DOCS_REFRESH_SLACK_CHANNEL_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # Check out the script.
+      pull-requests: write # Read the pull requests; remember what was reported in their descriptions.
+      id-token: write # Sign in to Google Cloud to read the bot token.
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Find the refresh pull requests that changed
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pulls="$(python3 .github/scripts/docs_refresh.py candidates)"
+          echo "$pulls"
+          echo "pulls=$pulls" >> "$GITHUB_OUTPUT"
+      - name: Authenticate to read the bot token
+        if: steps.select.outputs.pulls != '[]'
+        uses: archestra-ai/.github/actions/google-auth@v1.32.0
+        with:
+          service_account: ${{ vars.DOCS_REFRESH_GCP_SERVICE_ACCOUNT }}
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+      - name: Read the bot token
+        id: bot
+        if: steps.select.outputs.pulls != '[]'
+        uses: google-github-actions/get-secretmanager-secrets@v3.0.0
+        with:
+          secrets: |-
+            bot_token:friendly-path-465518-r6/fresh-prints-slack-bot-token
+      - name: Update the message
+        if: steps.select.outputs.pulls != '[]'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUESTS: ${{ steps.select.outputs.pulls }}
+          SLACK_BOT_TOKEN: ${{ steps.bot.outputs.bot_token }}
+          SLACK_CHANNEL: ${{ vars.DOCS_REFRESH_SLACK_CHANNEL_ID }}
+        run: python3 .github/scripts/docs_refresh.py sync

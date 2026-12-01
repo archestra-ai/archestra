@@ -977,10 +977,11 @@ jobs:
 
   # Backend unit tests, sharded across parallel runners. Vitest's --shard
   # slices the file list deterministically (SHA1 of each path), so the
-  # two jobs partition the suite exactly once. This trades about four minutes
-  # of test-gate latency for much lower runner usage than the eight-job layout.
+  # four jobs partition the suite exactly once. These shards are the slowest
+  # job of a merge-queue run, so four keep that run short at half the runner
+  # usage of the eight-job layout.
   backend-unit-tests:
-    name: Backend Unit Tests (shard ${{ matrix.shard }}/2)
+    name: Backend Unit Tests (shard ${{ matrix.shard }}/4)
     needs: [changed-inputs, backend-test-dependencies]
     if: github.event_name == 'merge_group' && needs.changed-inputs.outputs.backend == 'true'
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && (github.event_name == 'merge_group' && 'archestra-gce-16core' || 'archestra-gce-16core-spot') || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
@@ -997,7 +998,7 @@ jobs:
       # failure picture in one pass.
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - name: Checkout project
         uses: actions/checkout@v7.0.1
@@ -1060,12 +1061,12 @@ jobs:
           restore-keys: |
             backend-node-compile-${{ runner.os }}-${{ runner.arch }}-node24-shard-${{ matrix.shard }}-
 
-      - name: Run backend unit tests (shard ${{ matrix.shard }} of 2)
+      - name: Run backend unit tests (shard ${{ matrix.shard }} of 4)
         working-directory: ./platform/backend
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           SHARD: ${{ matrix.shard }}
-        run: pnpm exec vitest run --shard="${SHARD}/2"
+        run: pnpm exec vitest run --shard="${SHARD}/4"
 
   # Stable-named gate over the shard matrix so branch protection / merge queue
   # can require a single check ("Backend Unit Tests") regardless of shard count.

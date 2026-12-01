@@ -239,7 +239,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           GH_REPO: ${{ github.repository }}
-          IMAGES: ${{ steps.images.outputs.count || '0' }}
+          IMAGES: ${{ steps.images.outputs.count || (steps.screenshots.outcome == 'success' && '0' || 'failed') }}
           TABLES: ${{ steps.tables.outputs.updated || 'false' }}
         run: |
           set -euo pipefail
@@ -263,6 +263,10 @@ jobs:
             url="$(gh pr create --base "$BRANCH" --head "$HEAD" --title "$title" --body "$body")"
             pr="${url##*/}"
           else
+            # Keep the hidden comment that ties the pull request to its Slack
+            # message, so this run rewrites that message.
+            marker="$(gh pr view "$pr" --json body --jq .body | grep -o '<!-- docs-refresh: {.*} -->' | tail -n 1 || true)"
+            if [[ -n "$marker" ]]; then body+=$'\n\n'"$marker"; fi
             gh pr edit "$pr" --title "$title" --body "$body"
           fi
           if [[ "$BRANCH" == "main" ]]; then

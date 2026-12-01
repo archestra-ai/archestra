@@ -140,6 +140,22 @@ class AnnounceTest(unittest.TestCase):
             self.assertEqual(marker["static"], ["• `release/1.6`: nothing changed"])
             self.assertTrue(world.pulls[number]["body"].startswith("Summary.\n\n"))
 
+    def test_a_rerun_for_the_same_pull_request_rewrites_its_message(self):
+        world = World(pull(7))
+        targets = [{"base": "main", "outcome": "opened", "pr": 7}]
+        world.run(docs_refresh.announce, targets, RUN, "token", CHANNEL, REPOSITORY)
+        marker = docs_refresh.read_marker(world.pulls[7]["body"])
+        world.pulls[7]["body"] = docs_refresh.write_marker(world.pulls[7]["body"], {**marker, "alerted": ["failing:" + "a" * 40]})
+        world.calls.clear()
+        rerun = "https://github.com/archestra-ai/archestra/actions/runs/456"
+        self.assertEqual(world.run(docs_refresh.announce, targets, rerun, "token", CHANNEL, REPOSITORY), TS)
+        [(method, fields)] = world.calls
+        self.assertEqual((method, fields["ts"]), ("chat.update", TS))
+        self.assertIn(f"<{rerun}|workflow run>", fields["text"])
+        marker = docs_refresh.read_marker(world.pulls[7]["body"])
+        self.assertEqual((marker["ts"], marker["run"], marker["alerted"]), (TS, rerun, ["failing:" + "a" * 40]))
+        self.assertEqual(world.pulls[7]["body"].count("<!-- docs-refresh:"), 1)
+
     def test_a_failed_branch_is_named_in_the_message_and_in_its_thread(self):
         world = World()
         failures = [{"name": "Capture screenshots (main)", "url": RUN + "/job/9"}]

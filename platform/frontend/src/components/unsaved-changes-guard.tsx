@@ -4,12 +4,14 @@ import {
   type ComponentProps,
   createContext,
   type ReactNode,
+  type RefObject,
   useCallback,
   useContext,
   useEffect,
   useRef,
   useState,
 } from "react";
+import { useInRouterContext } from "react-router";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -21,7 +23,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-import { useRouter } from "@/lib/navigation";
+import { type AppRouter, useRouter } from "@/lib/navigation";
 
 import { navigationGuard } from "@/lib/navigation-guard";
 import { isSameWindowOrigin } from "@/lib/utils/origin";
@@ -92,9 +94,16 @@ export function DialogCancelButton({
  * {@link useDialogDirtyState}, so no dialog has to opt in to be guarded.
  */
 export function useUnsavedChangesGuard({
+  open,
   isDirty,
   onOpenChange,
 }: {
+  /**
+   * When passed by an open dialog shell, in-app link clicks inside the dialog
+   * are also routed through this guard so navigating away cannot silently drop
+   * unsaved dialog input.
+   */
+  open?: boolean;
   /**
    * A function is asked at the moment something tries to close the dialog,
    * for dirtiness that is read from the form instead of kept in state.
@@ -103,9 +112,44 @@ export function useUnsavedChangesGuard({
   onOpenChange: (open: boolean) => void;
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const pendingNavigateRef = useRef<string | null>(null);
+  const routerRef = useRef<AppRouter | null>(null);
+  const isDirtyRef = useRef(isDirty);
+  const onOpenChangeRef = useRef(onOpenChange);
+  useEffect(() => {
+    isDirtyRef.current = isDirty;
+    onOpenChangeRef.current = onOpenChange;
+  });
+
+  useEffect(() => {
+    if (open === false) {
+      pendingNavigateRef.current = null;
+      setConfirmOpen(false);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    return attachDialogLinkGuard({
+      isDirty: () =>
+        typeof isDirtyRef.current === "function"
+          ? isDirtyRef.current()
+          : isDirtyRef.current,
+      onRequestNavigate: (href) => {
+        pendingNavigateRef.current = href;
+        setConfirmOpen(true);
+      },
+      closeImmediately: () => {
+        pendingNavigateRef.current = null;
+        setConfirmOpen(false);
+        onOpenChangeRef.current(false);
+      },
+    });
+  }, [open]);
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
+      pendingNavigateRef.current = null;
       const dirty =
         !nextOpen && (typeof isDirty === "function" ? isDirty() : isDirty);
       switch (resolveCloseAttempt({ nextOpen, isDirty: dirty })) {
@@ -128,10 +172,20 @@ export function useUnsavedChangesGuard({
     [handleOpenChange],
   );
 
-  const keepEditing = useCallback(() => setConfirmOpen(false), []);
+  const keepEditing = useCallback(() => {
+    pendingNavigateRef.current = null;
+    setConfirmOpen(false);
+  }, []);
 
   const discardChanges = useCallback(() => {
+    const href = pendingNavigateRef.current;
+    pendingNavigateRef.current = null;
     setConfirmOpen(false);
+    if (href) {
+      closeAllOpenDialogGuards();
+      routerRef.current?.push(href);
+      return;
+    }
     onOpenChange(false);
   }, [onOpenChange]);
 
@@ -141,6 +195,7 @@ export function useUnsavedChangesGuard({
     confirmOpen,
     keepEditing,
     discardChanges,
+    routerRef,
   };
 }
 
@@ -343,52 +398,166 @@ export function UnsavedChangesDialog({
   open,
   onKeepEditing,
   onDiscard,
+  routerRef,
 }: {
   open: boolean;
   onKeepEditing: () => void;
   onDiscard: () => void;
+  routerRef?: RefObject<AppRouter | null>;
 }) {
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(nextOpen) => {
-        // Dismissing the confirmation itself (Esc/outside-click) is the safe
-        // choice: keep the form open, do not discard.
-        if (!nextOpen) {
-          onKeepEditing();
-        }
-      }}
-    >
-      {/* The heading is the whole question, so there is no description under
-          it (Radix is told so) and no icon beside it. With only a heading and
-          two buttons, the box is narrow, has no rule between the two, and the
-          buttons share its width. */}
-      <DialogContent
-        aria-describedby={undefined}
-        className="flex max-w-sm flex-col overflow-hidden"
+    <>
+      {routerRef ? <OptionalRouterBridge routerRef={routerRef} /> : null}
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          // Dismissing the confirmation itself (Esc/outside-click) is the safe
+          // choice: keep the form open, do not discard.
+          if (!nextOpen) {
+            onKeepEditing();
+          }
+        }}
       >
-        <DialogHeader className="border-b-0 pb-0">
-          <DialogTitle>Discard unsaved changes?</DialogTitle>
-        </DialogHeader>
-        <DialogForm
-          className="flex min-h-0 flex-1 flex-col"
-          onSubmit={(e) => e.preventDefault()}
+        {/* The heading is the whole question, so there is no description under
+            it (Radix is told so) and no icon beside it. With only a heading and
+            two buttons, the box is narrow, has no rule between the two, and the
+            buttons share its width. */}
+        <DialogContent
+          aria-describedby={undefined}
+          className="flex max-w-sm flex-col overflow-hidden"
         >
-          <DialogStickyFooter className="mt-0 border-t-0 shadow-none sm:[&>button]:flex-1">
-            <Button type="button" variant="outline" onClick={onKeepEditing}>
-              Keep editing
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="text-destructive hover:text-destructive hover:bg-destructive/10"
-              onClick={onDiscard}
-            >
-              Discard
-            </Button>
-          </DialogStickyFooter>
-        </DialogForm>
-      </DialogContent>
-    </Dialog>
+          <DialogHeader className="border-b-0 pb-0">
+            <DialogTitle>Discard unsaved changes?</DialogTitle>
+          </DialogHeader>
+          <DialogForm
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={(e) => e.preventDefault()}
+          >
+            <DialogStickyFooter className="mt-0 border-t-0 shadow-none sm:[&>button]:flex-1">
+              <Button type="button" variant="outline" onClick={onKeepEditing}>
+                Keep editing
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                onClick={onDiscard}
+              >
+                Discard
+              </Button>
+            </DialogStickyFooter>
+          </DialogForm>
+        </DialogContent>
+      </Dialog>
+    </>
   );
+}
+
+// === Internal helpers
+
+interface DialogLinkGuardEntry {
+  isDirty: () => boolean;
+  onRequestNavigate: (href: string) => void;
+  closeImmediately: () => void;
+}
+
+const dialogLinkGuardStack: DialogLinkGuardEntry[] = [];
+let detachDialogLinkListener: (() => void) | null = null;
+
+function closeAllOpenDialogGuards() {
+  for (const entry of [...dialogLinkGuardStack].reverse()) {
+    entry.closeImmediately();
+  }
+}
+
+function attachDialogLinkGuard(entry: DialogLinkGuardEntry): () => void {
+  dialogLinkGuardStack.push(entry);
+  if (!detachDialogLinkListener) {
+    const handleClick = (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      const target = event.target;
+      const anchor =
+        target instanceof Element
+          ? target.closest<HTMLAnchorElement>("a[href]")
+          : null;
+      if (
+        !anchor ||
+        anchor.target === "_blank" ||
+        anchor.hasAttribute("download")
+      ) {
+        return;
+      }
+      let url: URL;
+      try {
+        url = new URL(anchor.href, window.location.href);
+      } catch {
+        return;
+      }
+      if (!isSameWindowOrigin(anchor)) return;
+      if (
+        url.pathname === window.location.pathname &&
+        url.search === window.location.search
+      ) {
+        return;
+      }
+
+      for (let index = dialogLinkGuardStack.length - 1; index >= 0; index--) {
+        const candidate = dialogLinkGuardStack[index];
+        if (candidate?.isDirty()) {
+          event.preventDefault();
+          event.stopPropagation();
+          candidate.onRequestNavigate(
+            `${url.pathname}${url.search}${url.hash}`,
+          );
+          return;
+        }
+      }
+    };
+    document.addEventListener("click", handleClick, true);
+    detachDialogLinkListener = () => {
+      document.removeEventListener("click", handleClick, true);
+    };
+  }
+  return () => {
+    const index = dialogLinkGuardStack.indexOf(entry);
+    if (index !== -1) dialogLinkGuardStack.splice(index, 1);
+    if (dialogLinkGuardStack.length === 0) {
+      detachDialogLinkListener?.();
+      detachDialogLinkListener = null;
+    }
+  };
+}
+
+function OptionalRouterBridge({
+  routerRef,
+}: {
+  routerRef: RefObject<AppRouter | null>;
+}) {
+  return useInRouterContext() ? (
+    <ActiveRouterBridge routerRef={routerRef} />
+  ) : null;
+}
+
+function ActiveRouterBridge({
+  routerRef,
+}: {
+  routerRef: RefObject<AppRouter | null>;
+}) {
+  const router = useRouter();
+  useEffect(() => {
+    routerRef.current = router;
+    return () => {
+      routerRef.current = null;
+    };
+  }, [router, routerRef]);
+  return null;
 }

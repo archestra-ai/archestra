@@ -105,6 +105,7 @@ export function TabbedDialogShell<TSection extends string>({
   const [footerSlot, setFooterSlot] = useState<HTMLDivElement | null>(null);
   const dirtyState = useDialogDirtyState({ open, isDirty });
   const guard = useUnsavedChangesGuard({
+    open,
     isDirty: dirtyState.isDirty,
     onOpenChange,
   });
@@ -333,6 +334,7 @@ export function TabbedDialogShell<TSection extends string>({
         open={guard.confirmOpen}
         onKeepEditing={guard.keepEditing}
         onDiscard={guard.discardChanges}
+        routerRef={guard.routerRef}
       />
     </>
   );

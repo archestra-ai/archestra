@@ -11,10 +11,13 @@ export function useWizardStepFocus(
   useLayoutEffect(() => {
     if (previous.current === step) return;
     previous.current = step;
-    const heading = container.current?.querySelector<HTMLElement>("h2, h3");
+    const heading = container.current?.querySelector<HTMLElement>(
+      ":scope > div:not([hidden]) h2, :scope > div:not([hidden]) h3, h2, h3",
+    );
     if (heading) {
       heading.tabIndex = -1;
-      heading.focus();
+      heading.classList.add("outline-none");
+      heading.focus({ preventScroll: true });
     }
   }, [step, container]);
 }

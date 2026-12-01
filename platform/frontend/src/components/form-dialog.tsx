@@ -130,6 +130,7 @@ export function FormDialog({
   const dirtyState = useDialogDirtyState({ open, isDirty });
   const readDirty = dirtyState.isDirty;
   const guard = useUnsavedChangesGuard({
+    open,
     isDirty: () => viewDirty || readDirty(),
     onOpenChange,
   });
@@ -265,6 +266,7 @@ export function FormDialog({
         open={guard.confirmOpen}
         onKeepEditing={guard.keepEditing}
         onDiscard={guard.discardChanges}
+        routerRef={guard.routerRef}
       />
     </>
   );

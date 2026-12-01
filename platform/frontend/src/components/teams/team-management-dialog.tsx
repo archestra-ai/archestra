@@ -300,6 +300,7 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
     );
     if (heading) {
       heading.tabIndex = -1;
+      heading.classList.add("outline-none");
       heading.focus({ preventScroll: true });
     }
   }, [activeSection, nameError, open]);

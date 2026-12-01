@@ -67,6 +67,7 @@ export function SetupDialog({
 }: SetupDialogProps) {
   const dirtyState = useDialogDirtyState({ open, isDirty });
   const guard = useUnsavedChangesGuard({
+    open,
     isDirty: dirtyState.isDirty,
     onOpenChange,
   });
@@ -195,6 +196,7 @@ export function SetupDialog({
         open={guard.confirmOpen}
         onKeepEditing={guard.keepEditing}
         onDiscard={guard.discardChanges}
+        routerRef={guard.routerRef}
       />
     </>
   );

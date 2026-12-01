@@ -1,8 +1,6 @@
 "use client";
 
-import { CLIENT_FILTER_OPTIONS, type ClientFilter } from "@archestra/shared";
-import { FilterSelect, filterControlClass } from "@/components/filter-bar";
-import { ClientFilterOption } from "@/components/log-filter-option";
+import { filterControlClass } from "@/components/filter-bar";
 import { RemoteUserSelect } from "@/components/remote-user-select";
 import { DEFAULT_FILTER_ALL } from "@/consts";
 
@@ -29,48 +27,6 @@ export function UserFilterSelect({
       searchMode="name"
       source={source}
       pinnedOption={{ value: DEFAULT_FILTER_ALL, label: "All users" }}
-    />
-  );
-}
-
-/**
- * The shared "Filter by Client" dropdown (Claude, Codex, …) used by the LLM
- * logs and Guardrails pages. `clients` restricts the options to the given
- * families; omitted, every known family is offered.
- */
-export function ClientFilterSelect({
-  value,
-  onValueChange,
-  clients,
-}: {
-  value: string;
-  onValueChange: (value: string) => void;
-  clients?: ClientFilter[];
-}) {
-  const options = clients
-    ? CLIENT_FILTER_OPTIONS.filter((option) => clients.includes(option.value))
-    : CLIENT_FILTER_OPTIONS;
-
-  return (
-    <FilterSelect
-      value={value}
-      onValueChange={onValueChange}
-      placeholder="Filter by Client"
-      items={[
-        { value: DEFAULT_FILTER_ALL, label: "All Clients" },
-        ...options.map(
-          ({ value: optionValue, label, provider, icon, mark }) => ({
-            value: optionValue,
-            label,
-            content: (
-              <ClientFilterOption client={{ label, provider, icon, mark }} />
-            ),
-            selectedContent: (
-              <ClientFilterOption client={{ label, provider, icon, mark }} />
-            ),
-          }),
-        ),
-      ]}
     />
   );
 }

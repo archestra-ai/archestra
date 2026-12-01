@@ -173,6 +173,11 @@ export default defineConfig({
     // Mocks keep their recorded calls between tests unless a test clears
     // them, as before Vitest 5 made clearing the default.
     clearMocks: false,
+    // web-vitals remembers the first time the page was hidden for as long as
+    // its module lives. Loaded by Node, it outlived the per-file module reset,
+    // so a file that hid the shared window stopped FCP reports in every later
+    // file of that worker. Inlined, it is reset with the app's modules.
+    server: { deps: { inline: ["web-vitals"] } },
     projects: [
       {
         extends: true,

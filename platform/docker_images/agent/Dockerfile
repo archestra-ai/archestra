@@ -22,7 +22,7 @@ RUN apt-get update -qq \
 # Rebuild the existing CLI release with the fixed module until upstream ships it.
 # Docker's hardened Go image has no curl or gzip: BuildKit fetches and checks the
 # source, and apt adds gzip to unpack it.
-FROM dhi.io/golang:1.27.4-debian13-dev@sha256:121afb8b390b1d6babba8cd0a93eaf2ffa3735f835d388b9d79c2be38b41ee4f AS gh-build
+FROM dhi.io/golang:1.27.4-debian13-dev@sha256:9a8a57d2e4e8b8539d502f819a8fd9d2827b2fe9da344b0d9a10ecff708165cf AS gh-build
 WORKDIR /src
 ADD --checksum=sha256:0eda9a553f1e191d7d63214dd1373f184a8f922b221387af510e63252c1d5419 \
     https://codeload.github.com/cli/cli/tar.gz/4f2cfe92e3499f8581bf39db77e0a1431fa7b55c \
@@ -313,9 +313,15 @@ RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image
  && mkdir -p /opt/hermes-python \
  && tar -xzf /tmp/hermes-python.tgz -C /opt/hermes-python --strip-components=1 \
  && rm /tmp/hermes-python.tgz \
- # Hermes builds and runs its TUI on the Node and pnpm its lock pins, which
- # are newer than the image's own; both stay private to Hermes.
- && set -- $(python3 -c 'import json, sys; a = json.load(open("/opt/hermes/pm/lock.json"))["packages"]["node"]["artifacts"][sys.argv[1]]; print(a["url"], a["sha256"])' "${python_target}") \
+ # Hermes builds and runs its TUI on the Node major and pnpm its lock pins,
+ # which are newer than the image's own; both stay private to Hermes. Node is
+ # pinned here to a newer 26.x patch release than the lock's 26.12.1, the same
+ # way as Python above. Digests from its SHASUMS256.txt.
+ && case "${TARGETARCH}" in \
+      amd64) set -- x64 5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864 ;; \
+      arm64) set -- arm64 89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd ;; \
+    esac \
+ && set -- "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-$1.tar.xz" "$2" \
  && curl -fsSL "$1" -o /tmp/hermes-node.tar.xz \
  && echo "$2  /tmp/hermes-node.tar.xz" | sha256sum -c - \
  && mkdir -p /opt/hermes-node \
@@ -448,8 +454,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /tmp/kimi \
  && cd /tmp/kimi \
- && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.7.1)" kimi-code.tgz \
- && echo "0492b83030550fa31af30f132b829349c3bbd688f66a97f1a3f359d30dea46aa24a185d2056635dee5973071e9760f2f34ca22852b308c651253817143aebc4e  kimi-code.tgz" | sha512sum -c - \
+ && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.7.2)" kimi-code.tgz \
+ && echo "12aef9d76b2c407eb7d9383b0b52c82b5d02ca44e8a85da5a41764163275223495f3a7cc8c41e9c31b8aa28e9f8e1e57a426f0b4ac228c1d214d36f20d12ccf7  kimi-code.tgz" | sha512sum -c - \
  && npm install --global --prefix /opt/kimi --ignore-scripts --no-audit --no-fund ./kimi-code.tgz \
  && ln -s /opt/kimi/bin/kimi /usr/local/bin/kimi \
  && cd / && rm -rf /tmp/kimi /root/.npm \

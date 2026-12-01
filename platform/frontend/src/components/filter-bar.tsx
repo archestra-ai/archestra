@@ -17,10 +17,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import {
-  ContextualActionsPortal,
-  useBulkActionsScope,
-} from "@/components/ui/bulk-actions-context";
+import { useBulkActionsScope } from "@/components/ui/bulk-actions-context";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -150,9 +147,6 @@ export function useCompactFilters(): boolean {
  * as the filters. Presenting them swaps the bar in place instead of reserving
  * an empty slot or moving the collection once rows are ticked.
  * @param contextualActionsClassName - Classes for the selection action rail.
- * @param contextualActionsTargetId - A stable target for selection controls
- * owned by the collection below. Use this when lifting selection into the page
- * would make each checkbox rerender expensive queries and filters.
  * @param leading - Pulls the first control strip below a page header into the
  * surrounding vertical rhythm. Nested bars leave this disabled.
  *
@@ -168,7 +162,6 @@ export function FilterBar({
   className,
   contextualActions,
   contextualActionsClassName,
-  contextualActionsTargetId,
   onClearFilters,
   moreFilters,
   actions,
@@ -181,7 +174,6 @@ export function FilterBar({
   className?: string;
   contextualActions?: ReactNode;
   contextualActionsClassName?: string;
-  contextualActionsTargetId?: string;
   onClearFilters?: () => void;
   moreFilters?: OverflowFilter[];
   actions?: ReactNode;
@@ -194,8 +186,7 @@ export function FilterBar({
   const hasActiveFilters =
     !!onClearFilters || !!moreFilters?.some((filter) => filter.active);
   const bulkActionsScope = useBulkActionsScope();
-  const actionsTargetId =
-    contextualActionsTargetId ?? bulkActionsScope?.targetId;
+  const actionsTargetId = bulkActionsScope?.targetId;
   const barId = useId();
   const compactExtras = useContext(CompactFilterExtrasContext);
   const canClaimExtras = compact && hasFilters && !!compactExtras;
@@ -463,26 +454,6 @@ export function FilterBar({
         />
       ) : null}
     </div>
-  );
-}
-
-/**
- * Projects collection-owned controls into a FilterBar without lifting their
- * fast-changing state into the page that computes the collection.
- */
-export function FilterBarContextualActions({
-  targetId,
-  active,
-  children,
-}: {
-  targetId: string;
-  active: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <ContextualActionsPortal targetId={targetId} active={active}>
-      {children}
-    </ContextualActionsPortal>
   );
 }
 

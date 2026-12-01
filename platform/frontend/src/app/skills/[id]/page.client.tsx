@@ -41,8 +41,8 @@ import {
 } from "@/lib/design/resource-lexicon";
 import { useAppIconLogo } from "@/lib/hooks/use-app-name";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { parseManifestFields } from "@/lib/skills/manifest-compose";
 import type { SkillManifestProblem } from "@/lib/skills/manifest-problem";
+import { parseManifestFields } from "@/lib/skills/manifest-read";
 import { repositoryLabel } from "@/lib/skills/skill-source";
 import { useSkill, useUpdateSkill } from "@/lib/skills/skill.query";
 import { useSkillAccess } from "@/lib/skills/use-skill-access";

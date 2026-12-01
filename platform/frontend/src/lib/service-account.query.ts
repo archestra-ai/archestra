@@ -9,7 +9,7 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { runBulkAction, toBulkOutcome } from "@/lib/bulk-action";
 import { getApiErrorType } from "@/lib/utils/api";
 import { parseRoleAssignmentBlocked } from "./role-assignment-blocked";
-import { handleApiError, throwOnApiError, toApiError } from "./utils";
+import { handleApiError, throwOnApiError, toApiError } from "./utils/api";
 
 /** Thrown when create/update is refused because another service account holds the name. */
 export class ServiceAccountNameTakenError extends Error {

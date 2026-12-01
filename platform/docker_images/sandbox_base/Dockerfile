@@ -14,7 +14,9 @@ FROM dhi.io/node:24.22.3-debian13@sha256:73eb652b17236626a4707e4377871645e7891ea
 
 FROM ghcr.io/astral-sh/uv:0.13.8-python3.14-trixie-slim@sha256:81a1340fea1e72ad4a8e9a016128b0c61041cf182ea49fd788023e52842bc147 AS uv-bin
 
-FROM dhi.io/python:3.14.10-9-debian13-dev@sha256:7bf1aa8dfe7e482756010c0eb3c343b51fb0d88492c73019d08ee314ed316f0e
+# Held at this digest: the tag's later build (sha256:7bf1aa8d…) ships apt
+# 3.0.4+deb13u0+dhi0, which the release scan fails on (CVE-2026-109518).
+FROM dhi.io/python:3.14.10-9-debian13-dev@sha256:325d239e42b972d31d0dc0ac878591c2d86262222e43fbb6de90e7f12c6fca44
 COPY --from=uv-bin /usr/local/bin/uv /usr/local/bin/uv
 COPY --from=uv-bin /usr/local/bin/uvx /usr/local/bin/uvx
 RUN ln -s /usr/bin/python3 /usr/local/bin/python3

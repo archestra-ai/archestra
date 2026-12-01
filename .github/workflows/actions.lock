@@ -99,7 +99,7 @@ workflows:
         - 'daun/playwright-report-summary@v4.1.0'
         - 'docker/login-action@dbcb813823bdd20940b903addbd779551569679f'
         - 'docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069'
-        - 'helm/kind-action@92086f6be054225fa813e0a4b13787fc9088faab'
+        - 'helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376'
         - 'pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320'
     '.github/workflows/pr-title-linter.yml':
         - 'archestra-ai/.github@v1.24.0'
@@ -311,9 +311,9 @@ dependencies:
         repo_id: 682297649
         uses:
             - 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6'
-    'helm/kind-action@92086f6be054225fa813e0a4b13787fc9088faab':
-        ref: 'v1.13.0'
-        commit: 'sha1-92086f6be054225fa813e0a4b13787fc9088faab'
+    'helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376':
+        ref: 'v1.15.2'
+        commit: 'sha1-ea822c7bf1874f08e5a491df991c228edffc3376'
         owner_id: 15859888
         repo_id: 224289715
     'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6':

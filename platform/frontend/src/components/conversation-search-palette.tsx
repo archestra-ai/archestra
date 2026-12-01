@@ -15,7 +15,7 @@ import {
   Sparkles,
   UsersRound,
 } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   chatsNavItems,
@@ -71,6 +71,7 @@ import { getDateBucketLabel } from "@/lib/chat/group-conversations-by-date";
 import { buildPinnedSidebarItems } from "@/lib/chat/pinned-sidebar-items";
 import { useFeature } from "@/lib/config/config.query";
 import { useEnvironments } from "@/lib/environment.query";
+import { useGuardedRouter } from "@/lib/guarded-router";
 import { usePlatform } from "@/lib/hooks/use-platform";
 import { useKnowledgeBases } from "@/lib/knowledge/knowledge-base.query";
 import { useMcpRegistryPage } from "@/lib/mcp/mcp-registry.query";
@@ -192,7 +193,7 @@ export function ConversationSearchPalette({
   open,
   onOpenChange,
 }: ConversationSearchPaletteProps) {
-  const router = useRouter();
+  const router = useGuardedRouter();
   const pathname = usePathname();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedValue, setSelectedValue] = useState("");

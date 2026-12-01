@@ -243,6 +243,10 @@ import { useHasPermissions, usePermissionMap } from "@/lib/auth/auth.query";
 import { hasPagePermissions } from "@/lib/auth/auth.utils";
 import { useFeature } from "@/lib/config/config.query";
 import { ConversationSearchPalette } from "./conversation-search-palette";
+import {
+  SettingsSaveBar,
+  SettingsSectionStack,
+} from "./settings/settings-block";
 
 describe("ConversationSearchPalette", () => {
   const defaultProps = {
@@ -1285,5 +1289,37 @@ describe("ConversationSearchPalette", () => {
     expect(
       screen.queryByRole("button", { name: "Client Credentials" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("asks before discarding a dirty SettingsSaveBar when selecting a palette destination", () => {
+    window.history.replaceState({}, "", "/settings/auth");
+    render(
+      <>
+        <SettingsSectionStack>
+          <SettingsSaveBar
+            hasChanges
+            isSaving={false}
+            permissions={{ organizationSettings: ["update"] }}
+            onSave={vi.fn()}
+            onCancel={vi.fn()}
+          />
+        </SettingsSectionStack>
+        <ConversationSearchPalette {...defaultProps} />
+      </>,
+    );
+
+    fireEvent.click(screen.getByTestId("cmd-item-new-chat"));
+
+    expect(mockRouterPush).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("heading", { name: "Discard unsaved changes?" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(mockRouterPush).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("cmd-item-new-chat"));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(mockRouterPush).toHaveBeenCalledWith("/chat");
   });
 });

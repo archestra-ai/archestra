@@ -244,6 +244,7 @@ function AppearanceForm({
         hasChanges={canEdit && isDirty}
         isSaving={saving}
         permissions={{ organizationSettings: ["update"] }}
+        editsSurviveWithin="/settings/appearance"
         onSave={save}
         onCancel={() => {
           form.reset(appearanceDefaults(organization, notification));

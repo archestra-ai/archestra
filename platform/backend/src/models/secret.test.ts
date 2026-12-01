@@ -26,6 +26,10 @@ describe("SecretModel", () => {
       // A name that fits is stored as it is.
       const short = await SecretModel.create({ name: "short", secret: {} });
       expect(short.name).toBe("short");
+
+      // Updates apply the same code-point truncation bound.
+      const updated = await SecretModel.update(short.id, { name });
+      expect(updated?.name).toBe(`blob-provider-${"n".repeat(241)}😀`);
     });
   });
 

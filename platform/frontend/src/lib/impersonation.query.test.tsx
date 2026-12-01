@@ -339,13 +339,17 @@ describe("impersonation cache boundaries", () => {
       await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
       expect(returnButton).toBeDisabled();
 
-      // No pagehide fired (user stayed on the page): timer releases the latch
-      // and refreshes session-scoped queries without relying on a late
-      // beforeunload listener.
+      // No pagehide fired yet: timer releases the button latch without
+      // prematurely refetching auth queries on a possibly outgoing page.
       await act(async () => {
         vi.advanceTimersByTime(2_000);
       });
       expect(returnButton).toBeEnabled();
+      expect(invalidateSpy).not.toHaveBeenCalled();
+
+      // Returning focus/interaction confirms the document stayed active,
+      // refreshing auth queries and arming deferred reload on guard idle.
+      fireEvent.focus(window);
       expect(invalidateSpy).toHaveBeenCalledWith({
         queryKey: authQueryKeys.all,
       });
@@ -357,6 +361,46 @@ describe("impersonation cache boundaries", () => {
       expect(authClient.$fetch).toHaveBeenCalledTimes(1);
     } finally {
       window.removeEventListener("beforeunload", cancelNextUnload);
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not refetch auth queries on the outgoing document when a slow navigation commits after the recovery timer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const assign = mockNavigation();
+    vi.mocked(authClient.$fetch).mockResolvedValue({
+      data: {},
+      error: null,
+    } as never);
+
+    const queryClient = makeClient();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+
+    try {
+      const { result } = renderHook(() => useStopImpersonating(), { wrapper });
+      await act(async () => {
+        await result.current.mutateAsync();
+      });
+      expect(assign).toHaveBeenCalledWith("/");
+      expect(result.current.isPending).toBe(true);
+
+      // Slow `/` response: 2s timer elapses before `pagehide`.
+      await act(async () => {
+        vi.advanceTimersByTime(2_500);
+      });
+      expect(result.current.isPending).toBe(false);
+      expect(invalidateSpy).not.toHaveBeenCalled();
+
+      // Navigation commits (`pagehide` fires) and removes the one-shot stayed
+      // listeners so subsequent events cannot refetch on the departing page.
+      window.dispatchEvent(new Event("pagehide"));
+      fireEvent.focus(window);
+      fireEvent.pointerDown(document.body);
+      expect(invalidateSpy).not.toHaveBeenCalled();
+    } finally {
       vi.useRealTimers();
     }
   });

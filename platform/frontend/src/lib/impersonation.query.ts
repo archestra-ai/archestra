@@ -77,9 +77,10 @@ const SESSION_RELOAD_RECOVERY_MS = 2_000;
  *   impersonation expiry);
  * - keeps `isReloading` true until `pagehide` fires;
  * - starts a timer before `location.assign("/")` (cancelled from `pagehide`) so
- *   that if the document remains active after a canceled unload, `isReloading`
- *   releases, session-scoped queries refresh, and the reload completes once any
- *   active page guard goes idle (or when the user retries).
+ *   that if `pagehide` has not fired after `SESSION_RELOAD_RECOVERY_MS`,
+ *   `isReloading` releases and a one-shot focus/interaction listener completes
+ *   session-query invalidation and deferred reload only if the document remains
+ *   active (leaving a slow in-flight navigation untouched until `pagehide`).
  */
 function useSessionBoundaryReload(queryClient: QueryClient) {
   const [isReloading, setIsReloading] = useState(false);
@@ -104,25 +105,40 @@ function useSessionBoundaryReload(queryClient: QueryClient) {
       setIsReloading(true);
 
       const releaseBeforeUnload = navigationGuard.suppressBeforeUnload();
+      let beforeUnloadReleased = false;
       let pageHidden = false;
       let recovered = false;
       let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const releaseBeforeUnloadOnce = () => {
+        if (!beforeUnloadReleased) {
+          beforeUnloadReleased = true;
+          releaseBeforeUnload();
+        }
+      };
+
+      const detachStayedListeners = () => {
+        window.removeEventListener("pointerdown", completeStayedRecovery, true);
+        window.removeEventListener("keydown", completeStayedRecovery, true);
+        window.removeEventListener("focus", completeStayedRecovery);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      };
 
       const detach = () => {
         if (recoveryTimer !== null) {
           clearTimeout(recoveryTimer);
           recoveryTimer = null;
         }
+        detachStayedListeners();
         window.removeEventListener("pagehide", onPageHide);
-        releaseBeforeUnload();
+        releaseBeforeUnloadOnce();
       };
 
-      const recoverIfDocumentStayed = () => {
+      const completeStayedRecovery = () => {
         if (recovered || pageHidden) return;
         recovered = true;
         detach();
         cleanupAttemptRef.current = null;
-        setIsReloading(false);
         void queryClient.invalidateQueries({ queryKey: authQueryKeys.all });
         if (navigationGuard.hasActiveGuard()) {
           cleanupIdleRef.current = navigationGuard.onIdle(() => {
@@ -133,6 +149,23 @@ function useSessionBoundaryReload(queryClient: QueryClient) {
         }
       };
 
+      const onVisibilityChange = () => {
+        if (document.visibilityState === "visible") {
+          completeStayedRecovery();
+        }
+      };
+
+      const onRecoveryTimeout = () => {
+        recoveryTimer = null;
+        if (recovered || pageHidden) return;
+        releaseBeforeUnloadOnce();
+        setIsReloading(false);
+        window.addEventListener("pointerdown", completeStayedRecovery, true);
+        window.addEventListener("keydown", completeStayedRecovery, true);
+        window.addEventListener("focus", completeStayedRecovery);
+        document.addEventListener("visibilitychange", onVisibilityChange);
+      };
+
       const onPageHide = () => {
         pageHidden = true;
         switchedKeyRef.current = null;
@@ -141,10 +174,7 @@ function useSessionBoundaryReload(queryClient: QueryClient) {
       };
 
       window.addEventListener("pagehide", onPageHide);
-      recoveryTimer = setTimeout(
-        recoverIfDocumentStayed,
-        SESSION_RELOAD_RECOVERY_MS,
-      );
+      recoveryTimer = setTimeout(onRecoveryTimeout, SESSION_RELOAD_RECOVERY_MS);
       cleanupAttemptRef.current = detach;
       window.location.assign("/");
     },

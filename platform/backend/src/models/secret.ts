@@ -121,9 +121,11 @@ class SecretModel {
     input: UpdateSecret,
     tx?: Transaction,
   ): Promise<SelectSecret | null> {
-    const values = input.secret
-      ? { ...input, secret: encryptSecretValue(input.secret) }
-      : input;
+    const values = {
+      ...input,
+      ...(input.name === undefined ? {} : { name: fitSecretName(input.name) }),
+      ...(input.secret ? { secret: encryptSecretValue(input.secret) } : {}),
+    };
 
     const [updatedSecret] = await (tx ?? db)
       .update(schema.secretsTable)

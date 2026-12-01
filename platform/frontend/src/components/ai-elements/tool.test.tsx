@@ -36,6 +36,29 @@ describe("ToolHeader", () => {
       "github__list_pull_request_review_comments",
     );
   });
+
+  it("renders custom titleContent and full-width subtitle inside the header", () => {
+    render(
+      <Tool open>
+        <ToolHeader
+          type="tool-archestra__execute_remedy_plan"
+          titleContent={
+            <span>
+              archestra__execute_remedy_plan for blocked filesystem__read_file
+            </span>
+          }
+          subtitle={<span>path: "/etc/config.toml"</span>}
+          state="output-available"
+        />
+      </Tool>,
+    );
+
+    const trigger = screen.getByRole("button");
+    expect(within(trigger).getByText(/for blocked/)).toBeInTheDocument();
+    expect(
+      within(trigger).getByText('path: "/etc/config.toml"'),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("Tool copy actions", () => {

@@ -154,8 +154,8 @@ import { isPolicyChangeTool } from "./openappa-policy-change.utils";
 import {
   collectRemedyTargets,
   collectRemedyTargetsFromCalls,
+  getRemedyHeaderSlots,
   linearizeGuardedCalls,
-  RemedyBlockedCallSection,
   RemedyTargetsProvider,
   useRemedyTarget,
 } from "./openappa-remedy-target";
@@ -2234,8 +2234,7 @@ const MessageTool = memo(
     ) : null;
 
     const isExpandable =
-      (hasContent || Boolean(remedyTarget)) &&
-      (canExpandToolCalls || isApprovalRequested);
+      hasContent && (canExpandToolCalls || isApprovalRequested);
 
     // A denial notice shows as the call it blocked, with its ruling.
     const blockedAttempt = getBlockedAttempt({
@@ -2259,6 +2258,11 @@ const MessageTool = memo(
       );
     }
 
+    const remedyHeader = getRemedyHeaderSlots(
+      getToolCardTitle(mcpAppToolName) ?? mcpAppToolName,
+      remedyTarget,
+    );
+
     return (
       <Tool
         className={isExpandable ? "cursor-pointer" : ""}
@@ -2269,6 +2273,8 @@ const MessageTool = memo(
         <ToolHeader
           type={`tool-${displayToolName}`}
           title={getToolCardTitle(displayToolName)}
+          titleContent={remedyHeader.titleContent}
+          subtitle={remedyHeader.subtitle}
           state={getHeaderState({
             state: part.state || "input-available",
             toolResultPart,
@@ -2290,12 +2296,6 @@ const MessageTool = memo(
           }
         />
         <ToolContent forceMount={uiResourceUri ? true : undefined}>
-          {remedyTarget ? (
-            <RemedyBlockedCallSection
-              target={remedyTarget}
-              toolIconMap={toolIconMap}
-            />
-          ) : null}
           {hasInput ? <ToolInput input={displayInput} /> : null}
           {previewedChange ? (
             <PreviewedChangeReview

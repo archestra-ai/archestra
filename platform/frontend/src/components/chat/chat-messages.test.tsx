@@ -98,22 +98,25 @@ vi.mock("@/components/ai-elements/tool", () => ({
   ),
   ToolHeader: ({
     type,
+    titleContent,
+    subtitle,
     state,
     statusLabel,
   }: {
     type: string;
+    titleContent?: React.ReactNode;
+    subtitle?: React.ReactNode;
     state?: string;
     statusLabel?: string;
   }) => (
     <>
       <div>{type}</div>
+      {titleContent ? <div>{titleContent}</div> : null}
+      {subtitle ? <div>{subtitle}</div> : null}
       <div data-testid="tool-state">{statusLabel ?? state}</div>
     </>
   ),
   ToolInput: ({ input }: { input: unknown }) => (
-    <pre>{JSON.stringify(input)}</pre>
-  ),
-  ToolInputBody: ({ input }: { input: unknown }) => (
     <pre>{JSON.stringify(input)}</pre>
   ),
   // Like the real one: a failed call's error text and its result, in one section.
@@ -1761,10 +1764,12 @@ describe("ChatMessages", () => {
       name: "execute remedy plan",
     });
     fireEvent.click(remedyButtons[0]);
-    const blockedCallSection = screen.getByTestId("remedy-blocked-call");
-    expect(blockedCallSection).toHaveTextContent("Blocked call");
-    expect(blockedCallSection).toHaveTextContent("workspace__show_board");
-    expect(blockedCallSection).toHaveTextContent('{"board":"roadmap"}');
+    expect(screen.getByTestId("remedy-blocked-call")).toHaveTextContent(
+      "sparky__execute_remedy_plan for blocked workspace__show_board",
+    );
+    expect(screen.getByTestId("remedy-blocked-call-args")).toHaveTextContent(
+      'board: "roadmap"',
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "show board" }));
 
@@ -1777,7 +1782,7 @@ describe("ChatMessages", () => {
     expect(text).not.toContain("tool-sparky__get_remedy_plans");
   });
 
-  it("shows the Blocked call block on a post-narration execute_remedy_plan card correlated across rows", () => {
+  it("shows the blocked call and arguments in the execute_remedy_plan card header correlated across rows", () => {
     const guarded = guardedCallParts({
       prefix: "c",
       tool: "workspace__show_board",
@@ -1807,10 +1812,12 @@ describe("ChatMessages", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "execute remedy plan" }),
     );
-    const blockedCallSection = screen.getByTestId("remedy-blocked-call");
-    expect(blockedCallSection).toHaveTextContent("Blocked call");
-    expect(blockedCallSection).toHaveTextContent("workspace__show_board");
-    expect(blockedCallSection).toHaveTextContent('{"board":"release-freeze"}');
+    expect(screen.getByTestId("remedy-blocked-call")).toHaveTextContent(
+      "sparky__execute_remedy_plan for blocked workspace__show_board",
+    );
+    expect(screen.getByTestId("remedy-blocked-call-args")).toHaveTextContent(
+      'board: "release-freeze"',
+    );
   });
 
   it("renders approval controls for a direct tool call that requires approval", () => {

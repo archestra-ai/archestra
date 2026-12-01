@@ -1851,7 +1851,7 @@ describe("CompactToolGroup", () => {
     expect(screen.getByText("Queued")).toBeVisible();
   });
 
-  it("orders parallel blocked calls, out-of-order remedies, and retries together and shows the Blocked call block on remedy cards", () => {
+  it("orders parallel blocked calls, out-of-order remedies, and retries together and shows the blocked call in the remedy card header", () => {
     mockGetToolShortName.mockImplementation((name: string) =>
       name.startsWith("archestra__") ? name.slice("archestra__".length) : null,
     );
@@ -1970,16 +1970,21 @@ describe("CompactToolGroup", () => {
       name: "execute remedy plan",
     });
     fireEvent.click(remedyButtons[0]);
-    const firstBlockedSection = screen.getByTestId("remedy-blocked-call");
-    expect(firstBlockedSection).toHaveTextContent("Blocked call");
-    expect(firstBlockedSection).toHaveTextContent("fs__read_file");
-    expect(firstBlockedSection).toHaveTextContent("inc-482-timeline.md");
+    expect(screen.getByTestId("remedy-blocked-call")).toHaveTextContent(
+      "archestra__execute_remedy_plan for blocked fs__read_file",
+    );
+    expect(screen.getByTestId("remedy-blocked-call-args")).toHaveTextContent(
+      'path: "/etc/archestra/incidents/inc-482-timeline.md"',
+    );
+    expect(screen.queryByText("Blocked call")).not.toBeInTheDocument();
 
     fireEvent.click(remedyButtons[1]);
-    const secondBlockedSection = screen.getByTestId("remedy-blocked-call");
-    expect(secondBlockedSection).toHaveTextContent("Blocked call");
-    expect(secondBlockedSection).toHaveTextContent("fs__read_file");
-    expect(secondBlockedSection).toHaveTextContent("eu-west-failover.md");
+    expect(screen.getByTestId("remedy-blocked-call")).toHaveTextContent(
+      "archestra__execute_remedy_plan for blocked fs__read_file",
+    );
+    expect(screen.getByTestId("remedy-blocked-call-args")).toHaveTextContent(
+      'path: "/etc/archestra/runbooks/eu-west-failover.md"',
+    );
   });
 });
 

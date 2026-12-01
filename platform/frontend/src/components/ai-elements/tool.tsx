@@ -57,6 +57,10 @@ export const Tool = ({
 
 export type ToolHeaderProps = {
   title?: string;
+  /** Custom primary title content rendered in place of the plain tool name. */
+  titleContent?: ReactNode;
+  /** Secondary full-width line rendered inside the header below the title row. */
+  subtitle?: ReactNode;
   type: ToolUIPart["type"];
   state: ToolHeaderState;
   className?: string;
@@ -119,6 +123,8 @@ const getStatusBadge = (status: ToolHeaderState, label?: string) => {
 export const ToolHeader = ({
   className,
   title,
+  titleContent,
+  subtitle,
   type,
   state,
   icon,
@@ -143,12 +149,14 @@ export const ToolHeader = ({
         word when the name has no break point. */}
       <div className="flex min-w-[min(100%,14rem)] max-w-full flex-1 items-center gap-2">
         {icon}
-        <span
-          className="min-w-0 text-left font-mono text-xs font-medium text-foreground [overflow-wrap:anywhere]"
-          title={name}
-        >
-          {name}
-        </span>
+        {titleContent ?? (
+          <span
+            className="min-w-0 text-left font-mono text-xs font-medium text-foreground [overflow-wrap:anywhere]"
+            title={name}
+          >
+            {name}
+          </span>
+        )}
       </div>
       <div className="ml-auto flex items-center gap-3">
         {identityBadge}
@@ -167,6 +175,9 @@ export const ToolHeader = ({
           <ChevronDownIcon className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
         )}
       </div>
+      {subtitle ? (
+        <span className="basis-full text-left">{subtitle}</span>
+      ) : null}
     </CollapsibleTrigger>
   );
 };

@@ -2,22 +2,17 @@
 
 import type { UIMessage } from "@ai-sdk/react";
 import {
-  ARCHESTRA_MCP_CATALOG_ID,
   type ArchestraToolShortName,
   TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME,
   TOOL_GET_REMEDY_PLANS_SHORT_NAME,
   TOOL_RUN_TOOL_SHORT_NAME,
 } from "@archestra/shared";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
-import { BotIcon } from "lucide-react";
 import { createContext, type ReactNode, useContext } from "react";
-import { SectionLabel, ToolInputBody } from "@/components/ai-elements/tool";
-import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import {
   getToolErrorText,
   hasToolRequest,
 } from "@/lib/chat/chat-tools-display.utils";
-import { useArchestraMcpIdentity } from "@/lib/mcp/archestra-mcp-server";
 import {
   getToolCardTitle,
   resolveRunToolTargetName,
@@ -25,7 +20,6 @@ import {
 import { getBlockedAttempt } from "./openappa-blocked-attempt";
 import { runToolArguments } from "./openappa-policy-change.utils";
 import { withoutProxyTransportArguments } from "./proxy-transport-arguments";
-import type { ToolIconMap } from "./tool-icon-map";
 
 export type BlockedAttemptTarget = {
   blockedToolCallId: string;
@@ -356,41 +350,145 @@ export function linearizeGuardedCalls<T>(
   return ordered;
 }
 
-export function RemedyBlockedCallSection({
-  target,
-  toolIconMap,
-}: {
-  target: BlockedAttemptTarget;
-  toolIconMap?: ToolIconMap;
-}) {
-  const { isToolName } = useArchestraMcpIdentity();
-  const iconInfo = toolIconMap?.get(target.toolName);
-  const icon = iconInfo?.icon;
-  const catalogId =
-    iconInfo?.catalogId ??
-    (isToolName(target.toolName) ? ARCHESTRA_MCP_CATALOG_ID : undefined);
+const PRIMARY_ARG_KEYS = [
+  "path",
+  "file_path",
+  "filepath",
+  "filename",
+  "file",
+  "url",
+  "uri",
+  "target",
+  "name",
+  "id",
+  "owner",
+  "repo",
+  "pull_number",
+  "issue_number",
+  "channel",
+  "board",
+  "query",
+  "command",
+  "cmd",
+  "message_id",
+  "skill",
+] as const;
 
-  return (
-    <div
-      className="space-y-2 border-b border-border/60 bg-muted/20 p-3"
-      data-testid="remedy-blocked-call"
-    >
-      <SectionLabel accent="bg-orange-400">Blocked call</SectionLabel>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        {icon || catalogId ? (
-          <McpCatalogIcon icon={icon} catalogId={catalogId} size={14} />
-        ) : (
-          <BotIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        )}
-        <span className="min-w-0 font-mono text-xs font-medium text-foreground [overflow-wrap:anywhere]">
+const PRIMARY_KEY_RANK = new Map<string, number>(
+  PRIMARY_ARG_KEYS.map((key, index) => [key, index]),
+);
+
+/**
+ * Formats a blocked call's request parameters into a compact single-line
+ * summary for the remedy card header, omitting empty strict-schema placeholder
+ * strings when other meaningful fields are present.
+ */
+export function formatBlockedCallHeaderArgs(
+  input: unknown,
+): { summary: string; fullTitle: string } | null {
+  if (!hasToolRequest(input)) return null;
+
+  const fullTitle = JSON.stringify(input);
+  if (!isRecord(input)) {
+    return {
+      summary: truncateInline(fullTitle, 140),
+      fullTitle,
+    };
+  }
+
+  const defined = Object.entries(input).filter(
+    ([, value]) => value !== undefined,
+  );
+  if (defined.length === 0) return null;
+
+  const nonEmpty = defined.filter(
+    ([, value]) => value !== "" && value !== null,
+  );
+  const active = nonEmpty.length > 0 ? nonEmpty : defined;
+
+  const ordered = active
+    .map((entry, index) => ({ entry, index }))
+    .sort((left, right) => {
+      const leftRank =
+        PRIMARY_KEY_RANK.get(left.entry[0]) ?? Number.MAX_SAFE_INTEGER;
+      const rightRank =
+        PRIMARY_KEY_RANK.get(right.entry[0]) ?? Number.MAX_SAFE_INTEGER;
+      return leftRank !== rightRank
+        ? leftRank - rightRank
+        : left.index - right.index;
+    })
+    .map(({ entry }) => entry);
+
+  const MAX_FIELDS = 4;
+  const parts = ordered
+    .slice(0, MAX_FIELDS)
+    .map(([key, value]) => `${key}: ${formatInlineArgValue(value)}`);
+  if (ordered.length > MAX_FIELDS) {
+    parts.push(`+${ordered.length - MAX_FIELDS} more`);
+  }
+
+  return {
+    summary: parts.join(", "),
+    fullTitle,
+  };
+}
+
+export function getRemedyHeaderSlots(
+  remedyToolTitle: string,
+  target: BlockedAttemptTarget | null | undefined,
+): { titleContent?: ReactNode; subtitle?: ReactNode } {
+  if (!target) return {};
+
+  const formattedArgs = formatBlockedCallHeaderArgs(target.input);
+  const fullLabel = `${remedyToolTitle} for blocked ${target.displayTitle}`;
+
+  return {
+    titleContent: (
+      <span
+        className="min-w-0 text-left text-xs [overflow-wrap:anywhere]"
+        data-testid="remedy-blocked-call"
+        title={fullLabel}
+      >
+        <span className="font-mono font-medium text-foreground">
+          {remedyToolTitle}
+        </span>{" "}
+        <span className="font-sans font-normal text-muted-foreground">
+          for blocked
+        </span>{" "}
+        <span className="font-mono font-medium text-foreground">
           {target.displayTitle}
         </span>
-      </div>
-      {hasToolRequest(target.input) ? (
-        <ToolInputBody input={target.input} />
-      ) : null}
-    </div>
-  );
+      </span>
+    ),
+    subtitle: formattedArgs ? (
+      <span
+        className="block font-mono text-[11px] leading-snug text-muted-foreground [overflow-wrap:anywhere]"
+        data-testid="remedy-blocked-call-args"
+        title={formattedArgs.fullTitle}
+      >
+        {formattedArgs.summary}
+      </span>
+    ) : undefined,
+  };
+}
+
+function formatInlineArgValue(value: unknown): string {
+  if (typeof value === "string") {
+    const collapsed = value.replace(/\s*\r?\n\s*/g, " ⏎ ");
+    return JSON.stringify(truncateInline(collapsed, 96));
+  }
+  if (
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    value === null
+  ) {
+    return String(value);
+  }
+  return truncateInline(JSON.stringify(value), 96);
+}
+
+function truncateInline(text: string, maxLength: number): string {
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
 }
 
 type PendingBlockedAttempt = {

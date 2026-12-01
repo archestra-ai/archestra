@@ -79,8 +79,8 @@ import { isPolicyChangeTool } from "./openappa-policy-change.utils";
 import {
   type BlockedAttemptTarget,
   collectRemedyTargetsFromCalls,
+  getRemedyHeaderSlots,
   linearizeGuardedCalls,
-  RemedyBlockedCallSection,
   useRemedyTargetsContext,
 } from "./openappa-remedy-target";
 import {
@@ -903,7 +903,6 @@ export function CompactToolGroup({
                       )
                     : undefined
                 }
-                toolIconMap={toolIconMap}
               />
             );
           })}
@@ -968,7 +967,6 @@ function ExpandedToolCard({
   turnActive,
   onToolApprovalResponse,
   remedyTarget,
-  toolIconMap,
 }: {
   tool: CompactToolEntry | CompactAppEntry;
   /** The call's turn is still running. */
@@ -979,7 +977,6 @@ function ExpandedToolCard({
     reason?: string;
   }) => void;
   remedyTarget?: BlockedAttemptTarget;
-  toolIconMap?: ToolIconMap;
 }) {
   const { part, toolResultPart, errorText, toolName, nestedToolCalls } = tool;
   const { data: session } = useSession();
@@ -1063,12 +1060,18 @@ function ExpandedToolCard({
     isQueued && settledHeaderState === "input-available"
       ? ("input-queued" as const)
       : settledHeaderState;
+  const remedyHeader = getRemedyHeaderSlots(
+    getToolCardTitle(resolvedPolicyToolName) ?? resolvedPolicyToolName,
+    remedyTarget,
+  );
 
   return (
     <Tool open className="mb-0">
       <ToolHeader
         type={`tool-${displayToolName}`}
         title={getToolCardTitle(displayToolName)}
+        titleContent={remedyHeader.titleContent}
+        subtitle={remedyHeader.subtitle}
         state={headerState}
         statusLabel={humanRuling?.label}
         isCollapsible={false}
@@ -1086,12 +1089,6 @@ function ExpandedToolCard({
         }
       />
       <ToolContent>
-        {remedyTarget ? (
-          <RemedyBlockedCallSection
-            target={remedyTarget}
-            toolIconMap={toolIconMap}
-          />
-        ) : null}
         {task ? (
           <McpTaskStatusRow
             task={task}

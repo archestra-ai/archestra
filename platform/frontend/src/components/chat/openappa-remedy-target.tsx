@@ -4,24 +4,15 @@ import type { UIMessage } from "@ai-sdk/react";
 import {
   ARCHESTRA_MCP_CATALOG_ID,
   type ArchestraToolShortName,
-  parseFullToolName,
   TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME,
   TOOL_GET_REMEDY_PLANS_SHORT_NAME,
   TOOL_RUN_TOOL_SHORT_NAME,
 } from "@archestra/shared";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import { BotIcon } from "lucide-react";
-import {
-  createContext,
-  type ReactNode,
-  useCallback,
-  useContext,
-  useMemo,
-  useState,
-} from "react";
+import { createContext, type ReactNode, useContext } from "react";
 import { SectionLabel, ToolInputBody } from "@/components/ai-elements/tool";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
-import { Button } from "@/components/ui/button";
 import {
   getToolErrorText,
   hasToolRequest,
@@ -37,17 +28,10 @@ import { withoutProxyTransportArguments } from "./proxy-transport-arguments";
 import type { ToolIconMap } from "./tool-icon-map";
 
 export type BlockedAttemptTarget = {
-  chainId: string;
   blockedToolCallId: string;
   toolName: string;
   displayTitle: string;
-  circleLabel: string;
   input: unknown;
-  argSummary: string | null;
-  conciseArgSummary: string | null;
-  sameToolBlockedCount: number;
-  duplicateArgOccurrence: number;
-  duplicateArgCount: number;
   remedyToolCallIds: readonly string[];
   releasedToolCallId: string | null;
   memberToolCallIds: readonly string[];
@@ -62,48 +46,17 @@ export type RemedyToolCall = {
 
 export type RemedyTargetCollection = {
   byRemedyToolCallId: ReadonlyMap<string, BlockedAttemptTarget>;
-  byBlockedToolCallId: ReadonlyMap<string, BlockedAttemptTarget>;
-  byReleasedToolCallId: ReadonlyMap<string, BlockedAttemptTarget>;
   byMemberToolCallId: ReadonlyMap<string, BlockedAttemptTarget>;
   blockedAttempts: readonly BlockedAttemptTarget[];
 };
 
-export type LinearizedToolSegment<T> =
-  | {
-      kind: "chain";
-      chain: BlockedAttemptTarget;
-      items: readonly T[];
-    }
-  | {
-      kind: "standalone";
-      item: T;
-    };
-
-type RemedyOpenRequest = {
-  toolCallId: string;
-  sourceToolCallId?: string;
-  nonce: number;
-};
-
-type RemedyTargetsContextValue = {
-  targets: RemedyTargetCollection;
-  activeToolCallIds: ReadonlySet<string>;
-  setToolCallActive: (toolCallId: string, active: boolean) => void;
-  openRequest: RemedyOpenRequest | null;
-  openToolCall: (toolCallId: string, sourceToolCallId?: string) => void;
-};
-
 const EMPTY_COLLECTION: RemedyTargetCollection = {
   byRemedyToolCallId: new Map(),
-  byBlockedToolCallId: new Map(),
-  byReleasedToolCallId: new Map(),
   byMemberToolCallId: new Map(),
   blockedAttempts: [],
 };
 
-const RemedyTargetsContext = createContext<RemedyTargetsContextValue | null>(
-  null,
-);
+const RemedyTargetsContext = createContext<RemedyTargetCollection | null>(null);
 
 export function RemedyTargetsProvider({
   value,
@@ -112,50 +65,8 @@ export function RemedyTargetsProvider({
   value: RemedyTargetCollection;
   children: ReactNode;
 }) {
-  const [activeToolCallIds, setActiveToolCallIds] = useState<
-    ReadonlySet<string>
-  >(() => new Set());
-  const [openRequest, setOpenRequest] = useState<RemedyOpenRequest | null>(
-    null,
-  );
-  const setToolCallActive = useCallback(
-    (toolCallId: string, active: boolean) => {
-      setActiveToolCallIds((current) => {
-        if (current.has(toolCallId) === active) return current;
-        const next = new Set(current);
-        if (active) {
-          next.add(toolCallId);
-        } else {
-          next.delete(toolCallId);
-        }
-        return next;
-      });
-    },
-    [],
-  );
-  const openToolCall = useCallback(
-    (toolCallId: string, sourceToolCallId?: string) => {
-      setOpenRequest((current) => ({
-        toolCallId,
-        sourceToolCallId,
-        nonce: (current?.nonce ?? 0) + 1,
-      }));
-    },
-    [],
-  );
-  const contextValue = useMemo<RemedyTargetsContextValue>(
-    () => ({
-      targets: value,
-      activeToolCallIds,
-      setToolCallActive,
-      openRequest,
-      openToolCall,
-    }),
-    [value, activeToolCallIds, setToolCallActive, openRequest, openToolCall],
-  );
-
   return (
-    <RemedyTargetsContext.Provider value={contextValue}>
+    <RemedyTargetsContext.Provider value={value}>
       {children}
     </RemedyTargetsContext.Provider>
   );
@@ -168,10 +79,8 @@ export function useRemedyTargetsContext() {
 export function useRemedyTarget(
   toolCallId: string | undefined,
 ): BlockedAttemptTarget | null {
-  const context = useRemedyTargetsContext();
-  return (
-    (toolCallId && context?.targets.byRemedyToolCallId.get(toolCallId)) || null
-  );
+  const targets = useRemedyTargetsContext();
+  return (toolCallId && targets?.byRemedyToolCallId.get(toolCallId)) || null;
 }
 
 export function collectRemedyTargets(
@@ -250,21 +159,10 @@ export function collectRemedyTargetsFromCalls(
     const isRemedy = resolvedShortName === TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME;
 
     if (isRemedy) {
-      const offer = remedyOffer(resolved.input);
-      const target = offer && blockedByOfferId.get(offer.offerId);
+      const offerId = remedyOfferId(resolved.input);
+      const target = offerId ? blockedByOfferId.get(offerId) : undefined;
       if (target) {
         target.remedyToolCallIds.push(toolCallId);
-        const remedyErrored = Boolean(
-          call.errorText ??
-          getToolErrorText({
-            part: call.part,
-            toolResultPart: call.toolResultPart ?? null,
-          }) ??
-          (call.part.state === "output-error" ? "error" : undefined),
-        );
-        if (!remedyErrored) {
-          target.hasNonErrorRemedy = true;
-        }
         remedyLinks.push({ remedyToolCallId: toolCallId, target });
       }
       continue;
@@ -302,8 +200,6 @@ export function collectRemedyTargetsFromCalls(
         ]);
         attemptedCall = resolved;
       } else {
-        // Not a refusal and not a Guardrails notice/control call: check if it is
-        // the released retry of an earlier blocked attempt whose remedy ran.
         const candidateInput = withoutProxyTransportArguments({
           toolName: resolved.toolName,
           shortName: getToolShortName(resolved.toolName),
@@ -316,7 +212,7 @@ export function collectRemedyTargetsFromCalls(
         const matchingAttempt = blockedAttempts.find(
           (pending) =>
             pending.releasedToolCallId === null &&
-            pending.hasNonErrorRemedy &&
+            pending.remedyToolCallIds.length > 0 &&
             pending.canonicalSignature === signature,
         );
         if (matchingAttempt) {
@@ -338,7 +234,6 @@ export function collectRemedyTargetsFromCalls(
       input,
       canonicalSignature: canonicalCallSignature(attemptedCall.toolName, input),
       remedyToolCallIds: [],
-      hasNonErrorRemedy: false,
       releasedToolCallId: null,
     };
     blockedAttempts.push(pending);
@@ -351,85 +246,25 @@ export function collectRemedyTargetsFromCalls(
 
   if (blockedAttempts.length === 0) return EMPTY_COLLECTION;
 
-  const sameToolCounts = new Map<string, number>();
-  const rawSummaries = new Map<PendingBlockedAttempt, string | null>();
-  for (const attempt of blockedAttempts) {
-    const label = circleLabel(attempt.toolName);
-    sameToolCounts.set(label, (sameToolCounts.get(label) ?? 0) + 1);
-    rawSummaries.set(attempt, summarizeInput(attempt.input));
-  }
-
-  // Shorten long path summaries to basenames only when basenames remain unique
-  // across blocked calls of the same tool.
-  const candidateConcise = new Map<PendingBlockedAttempt, string | null>();
-  const conciseCountsByTool = new Map<string, number>();
-  for (const attempt of blockedAttempts) {
-    const label = circleLabel(attempt.toolName);
-    const raw = rawSummaries.get(attempt) ?? null;
-    const concise = raw ? shortenPathSummary(raw) : null;
-    candidateConcise.set(attempt, concise);
-    if (concise) {
-      const key = `${label}\0${concise}`;
-      conciseCountsByTool.set(key, (conciseCountsByTool.get(key) ?? 0) + 1);
-    }
-  }
-
-  const exactDuplicateCounts = new Map<string, number>();
-  const resolvedConcise = new Map<PendingBlockedAttempt, string | null>();
-  for (const attempt of blockedAttempts) {
-    const label = circleLabel(attempt.toolName);
-    const raw = rawSummaries.get(attempt) ?? null;
-    const short = candidateConcise.get(attempt) ?? null;
-    const rawCountKey = `${label}\0${raw ?? ""}`;
-    exactDuplicateCounts.set(
-      rawCountKey,
-      (exactDuplicateCounts.get(rawCountKey) ?? 0) + 1,
-    );
-    const shortIsAmbiguous =
-      short !== null &&
-      short !== raw &&
-      (conciseCountsByTool.get(`${label}\0${short}`) ?? 0) > 1;
-    resolvedConcise.set(attempt, shortIsAmbiguous ? raw : short);
-  }
-
-  const duplicateOccurrences = new Map<string, number>();
   const finalized = new Map<PendingBlockedAttempt, BlockedAttemptTarget>();
-  const byBlockedToolCallId = new Map<string, BlockedAttemptTarget>();
-  const byReleasedToolCallId = new Map<string, BlockedAttemptTarget>();
   const byMemberToolCallId = new Map<string, BlockedAttemptTarget>();
 
   for (const attempt of blockedAttempts) {
-    const label = circleLabel(attempt.toolName);
-    const argSummary = rawSummaries.get(attempt) ?? null;
-    const dupKey = `${label}\0${argSummary ?? ""}`;
-    const duplicateArgOccurrence = (duplicateOccurrences.get(dupKey) ?? 0) + 1;
-    duplicateOccurrences.set(dupKey, duplicateArgOccurrence);
     const memberToolCallIds = uniqueStrings([
       attempt.blockedToolCallId,
       ...attempt.remedyToolCallIds,
       ...(attempt.releasedToolCallId ? [attempt.releasedToolCallId] : []),
     ]);
     const target: BlockedAttemptTarget = {
-      chainId: attempt.blockedToolCallId,
       blockedToolCallId: attempt.blockedToolCallId,
       toolName: attempt.toolName,
       displayTitle: getToolCardTitle(attempt.toolName) ?? attempt.toolName,
-      circleLabel: label,
       input: attempt.input,
-      argSummary,
-      conciseArgSummary: resolvedConcise.get(attempt) ?? null,
-      sameToolBlockedCount: sameToolCounts.get(label) ?? 1,
-      duplicateArgOccurrence,
-      duplicateArgCount: exactDuplicateCounts.get(dupKey) ?? 1,
       remedyToolCallIds: attempt.remedyToolCallIds,
       releasedToolCallId: attempt.releasedToolCallId,
       memberToolCallIds,
     };
     finalized.set(attempt, target);
-    byBlockedToolCallId.set(target.blockedToolCallId, target);
-    if (target.releasedToolCallId) {
-      byReleasedToolCallId.set(target.releasedToolCallId, target);
-    }
     for (const memberId of memberToolCallIds) {
       byMemberToolCallId.set(memberId, target);
     }
@@ -443,8 +278,6 @@ export function collectRemedyTargetsFromCalls(
 
   return {
     byRemedyToolCallId,
-    byBlockedToolCallId,
-    byReleasedToolCallId,
     byMemberToolCallId,
     blockedAttempts: blockedAttempts.map(
       (attempt) => finalized.get(attempt) as BlockedAttemptTarget,
@@ -453,49 +286,41 @@ export function collectRemedyTargetsFromCalls(
 }
 
 /**
- * Linearises a slice of tool calls (a single CompactToolGroup row or a
- * SubagentToolCalls list) so each guarded call's blocked attempt, remedy
- * execution(s), and released retry sit together in causal order at the anchor
- * position of that chain's first call in the slice, while unrelated parallel
- * calls keep their natural positions around them.
+ * Orders each guarded call's blocked attempt, remedy call(s), and released
+ * retry together at the position of that chain's first call in the slice,
+ * leaving unrelated parallel calls in place.
  */
-export function linearizeByGuardedChain<T>(
+export function linearizeGuardedCalls<T>(
   items: readonly T[],
   getToolCallId: (item: T) => string | undefined,
   targets: RemedyTargetCollection,
-): LinearizedToolSegment<T>[] {
+): T[] {
   if (items.length <= 1 || targets.blockedAttempts.length === 0) {
-    return items.map((item) => {
-      const id = getToolCallId(item);
-      const chain = id ? targets.byMemberToolCallId.get(id) : undefined;
-      return chain
-        ? { kind: "chain", chain, items: [item] }
-        : { kind: "standalone", item };
-    });
+    return [...items];
   }
 
   const itemsByChainId = new Map<string, T[]>();
+  const chainsById = new Map<string, BlockedAttemptTarget>();
   for (const item of items) {
     const id = getToolCallId(item);
     const chain = id ? targets.byMemberToolCallId.get(id) : undefined;
     if (!chain) continue;
-    const bucket = itemsByChainId.get(chain.chainId);
+    chainsById.set(chain.blockedToolCallId, chain);
+    const bucket = itemsByChainId.get(chain.blockedToolCallId);
     if (bucket) {
       bucket.push(item);
     } else {
-      itemsByChainId.set(chain.chainId, [item]);
+      itemsByChainId.set(chain.blockedToolCallId, [item]);
     }
   }
 
   if (itemsByChainId.size === 0) {
-    return items.map((item) => ({ kind: "standalone", item }));
+    return [...items];
   }
 
-  // Sort each chain's bucket into canonical causal order:
-  // blocked attempt -> remedy call(s) -> released retry.
   for (const [chainId, bucket] of itemsByChainId) {
     if (bucket.length <= 1) continue;
-    const chain = targets.byBlockedToolCallId.get(chainId);
+    const chain = chainsById.get(chainId);
     if (!chain) continue;
     const rankById = new Map(
       chain.memberToolCallIds.map((memberId, idx) => [memberId, idx]),
@@ -510,86 +335,33 @@ export function linearizeByGuardedChain<T>(
   }
 
   const emittedChains = new Set<string>();
-  const segments: LinearizedToolSegment<T>[] = [];
+  const ordered: T[] = [];
   for (const item of items) {
     const id = getToolCallId(item);
     const chain = id ? targets.byMemberToolCallId.get(id) : undefined;
     if (!chain) {
-      segments.push({ kind: "standalone", item });
+      ordered.push(item);
       continue;
     }
-    if (emittedChains.has(chain.chainId)) continue;
-    emittedChains.add(chain.chainId);
-    segments.push({
-      kind: "chain",
-      chain,
-      items: itemsByChainId.get(chain.chainId) ?? [item],
-    });
+    if (emittedChains.has(chain.blockedToolCallId)) continue;
+    emittedChains.add(chain.blockedToolCallId);
+    const bucket = itemsByChainId.get(chain.blockedToolCallId);
+    if (bucket) {
+      ordered.push(...bucket);
+    } else {
+      ordered.push(item);
+    }
   }
 
-  return segments;
-}
-
-export function getRemedyCircleAccessibleLabel(
-  target: BlockedAttemptTarget,
-): string {
-  if (target.sameToolBlockedCount === 1) {
-    return `execute remedy plan for ${target.circleLabel}`;
-  }
-  return `execute remedy plan for ${target.circleLabel}${accessibleTargetQualifier(target)}`;
-}
-
-export function getBlockedCircleAccessibleLabel(
-  target: BlockedAttemptTarget,
-): string | null {
-  if (target.sameToolBlockedCount === 1) return null;
-  return `${target.circleLabel}${accessibleTargetQualifier(target)}`;
-}
-
-export function getReleasedCircleAccessibleLabel(
-  target: BlockedAttemptTarget,
-): string | null {
-  if (target.sameToolBlockedCount === 1) return null;
-  return `${target.circleLabel}${accessibleTargetQualifier(target)}`;
-}
-
-export function getGuardedChainGroupLabel(
-  target: BlockedAttemptTarget,
-): string {
-  const detail = target.conciseArgSummary
-    ? ` (${ariaSummary(target.conciseArgSummary)})`
-    : "";
-  return `Guarded call: ${target.circleLabel}${detail}`;
-}
-
-export function RemedyTargetSubtitle({
-  target,
-}: {
-  target: BlockedAttemptTarget;
-}) {
-  return (
-    <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded bg-orange-500/10 px-1.5 py-0.5 text-[11px] text-orange-700 dark:bg-orange-400/15 dark:text-orange-300">
-      <span className="shrink-0">For</span>
-      <span className="min-w-0 truncate font-mono font-medium">
-        {target.displayTitle}
-      </span>
-      {target.conciseArgSummary ? (
-        <span className="min-w-0 truncate font-mono opacity-80">
-          {`· ${target.conciseArgSummary}`}
-        </span>
-      ) : null}
-    </span>
-  );
+  return ordered;
 }
 
 export function RemedyBlockedCallSection({
   target,
   toolIconMap,
-  onShowBlockedCall,
 }: {
   target: BlockedAttemptTarget;
   toolIconMap?: ToolIconMap;
-  onShowBlockedCall?: () => void;
 }) {
   const { isToolName } = useArchestraMcpIdentity();
   const iconInfo = toolIconMap?.get(target.toolName);
@@ -603,20 +375,7 @@ export function RemedyBlockedCallSection({
       className="space-y-2 border-b border-border/60 bg-muted/20 p-3"
       data-testid="remedy-blocked-call"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <SectionLabel accent="bg-orange-400">Blocked call</SectionLabel>
-        {onShowBlockedCall ? (
-          <Button
-            type="button"
-            variant="link"
-            size="xs"
-            className="h-auto px-0"
-            onClick={onShowBlockedCall}
-          >
-            <span>Show blocked call</span>
-          </Button>
-        ) : null}
-      </div>
+      <SectionLabel accent="bg-orange-400">Blocked call</SectionLabel>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         {icon || catalogId ? (
           <McpCatalogIcon icon={icon} catalogId={catalogId} size={14} />
@@ -634,51 +393,14 @@ export function RemedyBlockedCallSection({
   );
 }
 
-export function scrollRemedyToolCallIntoView(toolCallId: string) {
-  const scroll = () => {
-    const element = [
-      ...document.querySelectorAll<HTMLElement>("[data-remedy-tool-call-id]"),
-    ].find((candidate) => candidate.dataset.remedyToolCallId === toolCallId);
-    if (!element || typeof element.scrollIntoView !== "function") return;
-    const prefersReducedMotion =
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    element.scrollIntoView({
-      behavior: prefersReducedMotion ? "auto" : "smooth",
-      block: "nearest",
-    });
-  };
-  if (typeof requestAnimationFrame === "function") {
-    requestAnimationFrame(scroll);
-  } else {
-    scroll();
-  }
-}
-
 type PendingBlockedAttempt = {
   blockedToolCallId: string;
   toolName: string;
   input: unknown;
   canonicalSignature: string;
   remedyToolCallIds: string[];
-  hasNonErrorRemedy: boolean;
   releasedToolCallId: string | null;
 };
-
-function accessibleTargetQualifier(target: BlockedAttemptTarget): string {
-  const summary = target.conciseArgSummary
-    ? ariaSummary(target.conciseArgSummary)
-    : null;
-  const repeatWord =
-    target.duplicateArgCount > 1
-      ? (ORDINAL_WORDS[target.duplicateArgOccurrence - 1] ??
-        `repeat ${target.duplicateArgOccurrence}`)
-      : null;
-  if (summary && repeatWord) return ` (${summary}, ${repeatWord} call)`;
-  if (summary) return ` (${summary})`;
-  if (repeatWord) return ` (${repeatWord} call)`;
-  return "";
-}
 
 function canonicalCallSignature(toolName: string, input: unknown): string {
   const normalizedInput =
@@ -720,59 +442,9 @@ function resolveCall(
   return { toolName, input: runToolArguments(wrapped?.tool_args) };
 }
 
-function remedyOffer(
-  input: unknown,
-): { offerId: string; plan: string | null } | null {
+function remedyOfferId(input: unknown): string | null {
   if (!isRecord(input)) return null;
-  const offerId = nonEmptyString(input.offer_id);
-  if (!offerId) return null;
-  return { offerId, plan: nonEmptyString(input.plan) };
-}
-
-function summarizeInput(input: unknown): string | null {
-  if (!hasToolRequest(input)) return null;
-  if (!isRecord(input)) return primitiveText(input);
-  for (const key of ARGUMENT_SUMMARY_KEYS) {
-    const text = primitiveText(input[key]);
-    if (text) return text;
-  }
-  for (const [key, value] of Object.entries(input)) {
-    const text = primitiveText(value);
-    if (text) return `${key}: ${text}`;
-  }
-  const keys = Object.keys(input);
-  return keys.length > 0 ? `keys: ${keys.slice(0, 4).join(", ")}` : null;
-}
-
-function shortenPathSummary(summary: string): string {
-  if (summary.length <= 28 || !summary.includes("/") || summary.includes(" ")) {
-    return summary;
-  }
-  const parts = summary.split("/").filter(Boolean);
-  return parts.length >= 2 ? parts[parts.length - 1] : summary;
-}
-
-function primitiveText(value: unknown): string | null {
-  if (
-    typeof value !== "string" &&
-    typeof value !== "number" &&
-    typeof value !== "boolean"
-  ) {
-    return null;
-  }
-  const text = String(value).replace(/\s+/g, " ").trim();
-  return text.length > 0 ? text : null;
-}
-
-function ariaSummary(summary: string): string {
-  return summary.length > 48 ? `${summary.slice(0, 47).trimEnd()}…` : summary;
-}
-
-function circleLabel(toolName: string): string {
-  return (
-    getToolCardTitle(toolName) ??
-    parseFullToolName(toolName).toolName.replace(/_/g, " ")
-  );
+  return nonEmptyString(input.offer_id);
 }
 
 function extractOfferIds(value: unknown): string[] {
@@ -871,36 +543,4 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const ORDINAL_WORDS = [
-  "first",
-  "second",
-  "third",
-  "fourth",
-  "fifth",
-  "sixth",
-] as const;
-
-const ARGUMENT_SUMMARY_KEYS = [
-  "path",
-  "file_path",
-  "filepath",
-  "file",
-  "filename",
-  "url",
-  "uri",
-  "command",
-  "cmd",
-  "query",
-  "q",
-  "tool_name",
-  "name",
-  "id",
-  "message_id",
-  "channel",
-  "repo",
-  "repository",
-  "owner",
-  "subject",
-  "title",
-] as const;
 const OFFER_ID_PATTERN = /offer_id\\?"?\s*:\s*\\*"?\s*([A-Za-z0-9_-]+)/g;

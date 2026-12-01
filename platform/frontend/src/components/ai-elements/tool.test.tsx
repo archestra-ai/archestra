@@ -36,33 +36,6 @@ describe("ToolHeader", () => {
       "github__list_pull_request_review_comments",
     );
   });
-
-  it("renders actionButton as a sibling rather than nesting a button inside a button", () => {
-    const { container: collapsibleContainer } = render(
-      <Tool open>
-        <ToolHeader
-          type="tool-filesystem__read_file"
-          state="output-denied"
-          actionButton={<button type="button">Show remedy</button>}
-        />
-      </Tool>,
-    );
-    expect(collapsibleContainer.querySelectorAll("button button")).toHaveLength(
-      0,
-    );
-
-    const { container: staticContainer } = render(
-      <Tool open>
-        <ToolHeader
-          type="tool-filesystem__read_file"
-          state="output-denied"
-          isCollapsible={false}
-          actionButton={<button type="button">Show remedy</button>}
-        />
-      </Tool>,
-    );
-    expect(staticContainer.querySelectorAll("button button")).toHaveLength(0);
-  });
 });
 
 describe("Tool copy actions", () => {

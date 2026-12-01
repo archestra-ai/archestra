@@ -2,15 +2,12 @@ import type { ArchestraToolShortName } from "@archestra/shared";
 import { describe, expect, it } from "vitest";
 import {
   collectRemedyTargetsFromCalls,
-  getBlockedCircleAccessibleLabel,
-  getReleasedCircleAccessibleLabel,
-  getRemedyCircleAccessibleLabel,
-  linearizeByGuardedChain,
+  linearizeGuardedCalls,
   type RemedyToolCall,
 } from "./openappa-remedy-target";
 
 describe("remedy targets", () => {
-  it("correlates blocked calls, out-of-order remedies, and out-of-order released retries into causal chains", () => {
+  it("correlates blocked calls, out-of-order remedies, and out-of-order released retries and orders them together", () => {
     const calls: RemedyToolCall[] = [
       blockedCall("blocked-1", "fs__read_file", { path: "/a.txt" }, "offer-1"),
       allowedCall("allowed-1", "fs__list_dir"),
@@ -29,34 +26,29 @@ describe("remedy targets", () => {
       "blocked-1",
     );
     expect(
-      result.byBlockedToolCallId.get("blocked-1")?.memberToolCallIds,
+      result.byMemberToolCallId.get("blocked-1")?.memberToolCallIds,
     ).toEqual(["blocked-1", "remedy-1", "retry-1"]);
     expect(
-      result.byBlockedToolCallId.get("blocked-2")?.memberToolCallIds,
+      result.byMemberToolCallId.get("blocked-2")?.memberToolCallIds,
     ).toEqual(["blocked-2", "remedy-2", "retry-2"]);
 
-    const segments = linearizeByGuardedChain(
+    const ordered = linearizeGuardedCalls(
       calls,
       (call) => call.part.toolCallId,
       result,
     );
-    expect(
-      segments.map((segment) =>
-        segment.kind === "chain"
-          ? {
-              kind: "chain",
-              ids: segment.items.map((entry) => entry.part.toolCallId),
-            }
-          : { kind: "standalone", id: segment.item.part.toolCallId },
-      ),
-    ).toEqual([
-      { kind: "chain", ids: ["blocked-1", "remedy-1", "retry-1"] },
-      { kind: "standalone", id: "allowed-1" },
-      { kind: "chain", ids: ["blocked-2", "remedy-2", "retry-2"] },
+    expect(ordered.map((call) => call.part.toolCallId)).toEqual([
+      "blocked-1",
+      "remedy-1",
+      "retry-1",
+      "allowed-1",
+      "blocked-2",
+      "remedy-2",
+      "retry-2",
     ]);
   });
 
-  it("distinguishes repeated blocked calls to the same tool by their arguments without numeric ordinals", () => {
+  it("matches repeated blocked calls to the same tool by their canonical arguments", () => {
     const result = collectRemedyTargetsFromCalls(
       [
         blockedCall(
@@ -85,52 +77,19 @@ describe("remedy targets", () => {
     const [first, second] = result.blockedAttempts;
 
     expect(first).toMatchObject({
-      argSummary: "/etc/archestra/incidents/inc-482-timeline.md",
-      conciseArgSummary: "inc-482-timeline.md",
-      sameToolBlockedCount: 2,
+      blockedToolCallId: "blocked-a",
+      toolName: "fs__read_file",
+      displayTitle: "fs__read_file",
+      input: { path: "/etc/archestra/incidents/inc-482-timeline.md" },
       releasedToolCallId: "retry-a",
     });
     expect(second).toMatchObject({
-      argSummary: "/etc/archestra/runbooks/eu-west-failover.md",
-      conciseArgSummary: "eu-west-failover.md",
-      sameToolBlockedCount: 2,
+      blockedToolCallId: "blocked-b",
+      toolName: "fs__read_file",
+      displayTitle: "fs__read_file",
+      input: { path: "/etc/archestra/runbooks/eu-west-failover.md" },
       releasedToolCallId: "retry-b",
     });
-    expect(getRemedyCircleAccessibleLabel(first)).toBe(
-      "execute remedy plan for read file (inc-482-timeline.md)",
-    );
-    expect(getRemedyCircleAccessibleLabel(second)).toBe(
-      "execute remedy plan for read file (eu-west-failover.md)",
-    );
-    expect(getBlockedCircleAccessibleLabel(first)).toBe(
-      "read file (inc-482-timeline.md)",
-    );
-    expect(getBlockedCircleAccessibleLabel(second)).toBe(
-      "read file (eu-west-failover.md)",
-    );
-    expect(getReleasedCircleAccessibleLabel(first)).toBe(
-      "read file (inc-482-timeline.md)",
-    );
-    expect(getReleasedCircleAccessibleLabel(second)).toBe(
-      "read file (eu-west-failover.md)",
-    );
-  });
-
-  it("uses plain words rather than numeric ordinals when repeated calls have identical arguments", () => {
-    const result = collectRemedyTargetsFromCalls(
-      [
-        blockedCall("blocked-1", "fs__read_file", { path: "/same" }, "offer-1"),
-        blockedCall("blocked-2", "fs__read_file", { path: "/same" }, "offer-2"),
-      ],
-      getToolShortName,
-    );
-
-    expect(getRemedyCircleAccessibleLabel(result.blockedAttempts[0])).toBe(
-      "execute remedy plan for read file (/same, first call)",
-    );
-    expect(getRemedyCircleAccessibleLabel(result.blockedAttempts[1])).toBe(
-      "execute remedy plan for read file (/same, second call)",
-    );
   });
 
   it("links every remedy invocation in a multi-step human approval flow", () => {
@@ -153,7 +112,7 @@ describe("remedy targets", () => {
       ],
       getToolShortName,
     );
-    const target = result.byBlockedToolCallId.get("blocked-1");
+    const target = result.byMemberToolCallId.get("blocked-1");
 
     expect(target?.remedyToolCallIds).toEqual([
       "remedy-before-approval",
@@ -199,9 +158,9 @@ describe("remedy targets", () => {
     expect(result.byRemedyToolCallId.get("run-remedy")?.blockedToolCallId).toBe(
       "blocked-1",
     );
-    expect(
-      result.byReleasedToolCallId.get("run-retry")?.blockedToolCallId,
-    ).toBe("blocked-1");
+    expect(result.byMemberToolCallId.get("run-retry")?.blockedToolCallId).toBe(
+      "blocked-1",
+    );
   });
 
   it("does not link a return-floor declaration without an offer id", () => {
@@ -265,7 +224,7 @@ describe("remedy targets", () => {
     expect(result.byRemedyToolCallId.get("remedy-peer")).toMatchObject({
       blockedToolCallId: "peer-1",
       toolName: "archestra__read_peer_message",
-      argSummary: "message-1",
+      input: { message_id: "message-1" },
     });
   });
 

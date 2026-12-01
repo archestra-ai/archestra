@@ -70,7 +70,6 @@ import { McpTaskProvider } from "@/components/chat/mcp-task-context";
 import { RuntimeCredentialSetupTool } from "@/components/chat/runtime-credential-setup-tool";
 import { ExecutedAsBadge } from "@/components/executed-as-badge";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
-import { Button } from "@/components/ui/button";
 import {
   Tooltip,
   TooltipContent,
@@ -155,14 +154,10 @@ import { isPolicyChangeTool } from "./openappa-policy-change.utils";
 import {
   collectRemedyTargets,
   collectRemedyTargetsFromCalls,
-  getGuardedChainGroupLabel,
-  linearizeByGuardedChain,
+  linearizeGuardedCalls,
   RemedyBlockedCallSection,
-  RemedyTargetSubtitle,
   RemedyTargetsProvider,
-  scrollRemedyToolCallIntoView,
   useRemedyTarget,
-  useRemedyTargetsContext,
 } from "./openappa-remedy-target";
 import { PolicyDiffReferenceCollector } from "./policy-diff-deduplication";
 import {
@@ -2031,8 +2026,6 @@ const MessageTool = memo(
       };
     };
   }) {
-    const remedyContext = useRemedyTargetsContext();
-    const remedyTarget = useRemedyTarget(part.toolCallId);
     const rawOutput = toolResultPart ? toolResultPart.output : part.output;
     const mcpOutput = rawOutput as McpToolOutput | undefined;
     const uiMeta = mcpOutput?._meta?.ui as
@@ -2101,7 +2094,6 @@ const MessageTool = memo(
       errorText ||
       isApprovalRequested ||
       hasNestedToolCalls ||
-      remedyTarget ||
       (toolResultPart && Boolean(toolResultPart.output)) ||
       (!toolResultPart && Boolean(part.output)),
     );
@@ -2125,6 +2117,7 @@ const MessageTool = memo(
     // A proposal of a file this conversation previewed: the person approving
     // it reads that preview's diff, not the raw file a second time.
     const previewed = usePreviewedChange(part.toolCallId);
+    const remedyTarget = useRemedyTarget(part.toolCallId);
     const previewedChange =
       previewed &&
       !policyChange &&
@@ -2138,21 +2131,6 @@ const MessageTool = memo(
     const [userDenied, setUserDenied] = useState(false);
     const [userHasInteracted, setUserHasInteracted] = useState(false);
     const prevShouldDefaultOpenRef = useRef(shouldDefaultOpen);
-    const openRequest = remedyContext?.openRequest;
-    const handledOpenRequestRef = useRef(0);
-
-    useEffect(() => {
-      if (!openRequest || handledOpenRequestRef.current === openRequest.nonce) {
-        return;
-      }
-      handledOpenRequestRef.current = openRequest.nonce;
-      if (openRequest.toolCallId !== part.toolCallId || !canExpandToolCalls) {
-        return;
-      }
-      setUserHasInteracted(true);
-      setIsOpen(true);
-      scrollRemedyToolCallIntoView(part.toolCallId);
-    }, [openRequest, part.toolCallId, canExpandToolCalls]);
 
     useEffect(() => {
       const prev = prevShouldDefaultOpenRef.current;
@@ -2256,7 +2234,8 @@ const MessageTool = memo(
     ) : null;
 
     const isExpandable =
-      hasContent && (canExpandToolCalls || isApprovalRequested);
+      (hasContent || Boolean(remedyTarget)) &&
+      (canExpandToolCalls || isApprovalRequested);
 
     // A denial notice shows as the call it blocked, with its ruling.
     const blockedAttempt = getBlockedAttempt({
@@ -2264,18 +2243,6 @@ const MessageTool = memo(
       toolName,
       getToolShortName,
     });
-    const blockedTarget = blockedAttempt
-      ? remedyContext?.targets.byBlockedToolCallId.get(part.toolCallId)
-      : undefined;
-    const navigationSource =
-      openRequest?.toolCallId === part.toolCallId
-        ? openRequest.sourceToolCallId
-        : undefined;
-    const returnRemedyToolCallId =
-      navigationSource &&
-      blockedTarget?.remedyToolCallIds.includes(navigationSource)
-        ? navigationSource
-        : blockedTarget?.remedyToolCallIds[0];
     if (blockedAttempt) {
       return (
         <BlockedAttemptCard
@@ -2288,24 +2255,6 @@ const MessageTool = memo(
           onOpenChange={handleOpenChange}
           isCollapsible={isExpandable}
           className={isExpandable ? "cursor-pointer" : ""}
-          actionButton={
-            isExpandable && returnRemedyToolCallId ? (
-              <Button
-                type="button"
-                variant="link"
-                size="xs"
-                className="h-auto px-0"
-                onClick={() =>
-                  remedyContext?.openToolCall(
-                    returnRemedyToolCallId,
-                    part.toolCallId,
-                  )
-                }
-              >
-                <span>Show remedy</span>
-              </Button>
-            ) : undefined
-          }
         />
       );
     }
@@ -2316,7 +2265,6 @@ const MessageTool = memo(
         open={isOpen}
         onOpenChange={handleOpenChange}
         defaultOpen={shouldDefaultOpen}
-        data-remedy-tool-call-id={part.toolCallId}
       >
         <ToolHeader
           type={`tool-${displayToolName}`}
@@ -2329,11 +2277,6 @@ const MessageTool = memo(
           })}
           isCollapsible={isExpandable}
           actionButton={logsButton}
-          subtitle={
-            remedyTarget ? (
-              <RemedyTargetSubtitle target={remedyTarget} />
-            ) : undefined
-          }
           identityBadge={
             executedAs ? (
               <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
@@ -2351,15 +2294,6 @@ const MessageTool = memo(
             <RemedyBlockedCallSection
               target={remedyTarget}
               toolIconMap={toolIconMap}
-              onShowBlockedCall={
-                canExpandToolCalls && remedyContext
-                  ? () =>
-                      remedyContext.openToolCall(
-                        remedyTarget.blockedToolCallId,
-                        part.toolCallId,
-                      )
-                  : undefined
-              }
             />
           ) : null}
           {hasInput ? <ToolInput input={displayInput} /> : null}
@@ -2591,14 +2525,16 @@ function SubagentToolCalls({
         (children ?? []).map((child) => ({
           toolName: child.toolName,
           part: synthesizeSubagentToolPart(child),
+          toolResultPart: null,
+          errorText: child.errorText,
         })),
         getToolShortName,
       ),
     [children, getToolShortName],
   );
-  const segments = useMemo(
+  const orderedChildren = useMemo(
     () =>
-      linearizeByGuardedChain(
+      linearizeGuardedCalls(
         children ?? [],
         (child) => child.toolCallId,
         scopedRemedyTargets,
@@ -2608,39 +2544,6 @@ function SubagentToolCalls({
   if (!children?.length || depth >= MAX_SUBAGENT_NESTING_DEPTH) {
     return null;
   }
-  const renderSubagentChild = (child: SubagentChildEntry) => (
-    /* Display-only: a subagent's calls are completed, autonomous child
-     activity. agentId and the approval/auth/install callbacks are
-     intentionally omitted so an agent-scoped action can't fire against
-     the parent agent (the child ran the tool, not the parent). A child
-     that is itself a delegation nests its own children between its
-     Request and Result, recursing the same layout. */
-    <MessageTool
-      key={child.toolCallId}
-      part={synthesizeSubagentToolPart(child)}
-      toolResultPart={null}
-      toolName={child.toolName}
-      turnActive={turnActive}
-      canExpandToolCalls={canExpandToolCalls}
-      connectedCatalogIds={connectedCatalogIds}
-      getToolShortName={getToolShortName}
-      toolIconMap={toolIconMap}
-      nestedToolCalls={
-        subagentToolCalls.has(child.toolCallId) ? (
-          <SubagentToolCalls
-            parentToolCallId={child.toolCallId}
-            subagentToolCalls={subagentToolCalls}
-            depth={depth + 1}
-            turnActive={turnActive}
-            canExpandToolCalls={canExpandToolCalls}
-            connectedCatalogIds={connectedCatalogIds}
-            getToolShortName={getToolShortName}
-            toolIconMap={toolIconMap}
-          />
-        ) : null
-      }
-    />
-  );
   return (
     <RemedyTargetsProvider value={scopedRemedyTargets}>
       <div className="pt-2 space-y-1.5">
@@ -2648,23 +2551,39 @@ function SubagentToolCalls({
           <SectionLabel accent="bg-violet-400">Tools</SectionLabel>
         </div>
         <div className="px-3 space-y-1">
-          {segments.map((segment) => {
-            if (segment.kind === "standalone") {
-              return renderSubagentChild(segment.item);
-            }
-            if (segment.items.length <= 1) {
-              return segment.items.map((child) => renderSubagentChild(child));
-            }
-            return (
-              <fieldset
-                key={`subagent-chain-${segment.chain.chainId}`}
-                aria-label={getGuardedChainGroupLabel(segment.chain)}
-                className="m-0 min-w-0 space-y-1 border-0 border-l-2 border-orange-500/35 py-0 pr-0 pl-2.5"
-              >
-                {segment.items.map((child) => renderSubagentChild(child))}
-              </fieldset>
-            );
-          })}
+          {orderedChildren.map((child) => (
+            /* Display-only: a subagent's calls are completed, autonomous child
+             activity. agentId and the approval/auth/install callbacks are
+             intentionally omitted so an agent-scoped action can't fire against
+             the parent agent (the child ran the tool, not the parent). A child
+             that is itself a delegation nests its own children between its
+             Request and Result, recursing the same layout. */
+            <MessageTool
+              key={child.toolCallId}
+              part={synthesizeSubagentToolPart(child)}
+              toolResultPart={null}
+              toolName={child.toolName}
+              turnActive={turnActive}
+              canExpandToolCalls={canExpandToolCalls}
+              connectedCatalogIds={connectedCatalogIds}
+              getToolShortName={getToolShortName}
+              toolIconMap={toolIconMap}
+              nestedToolCalls={
+                subagentToolCalls.has(child.toolCallId) ? (
+                  <SubagentToolCalls
+                    parentToolCallId={child.toolCallId}
+                    subagentToolCalls={subagentToolCalls}
+                    depth={depth + 1}
+                    turnActive={turnActive}
+                    canExpandToolCalls={canExpandToolCalls}
+                    connectedCatalogIds={connectedCatalogIds}
+                    getToolShortName={getToolShortName}
+                    toolIconMap={toolIconMap}
+                  />
+                ) : null
+              }
+            />
+          ))}
         </div>
       </div>
     </RemedyTargetsProvider>

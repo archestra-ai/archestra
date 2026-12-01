@@ -637,22 +637,15 @@ test("rules a run_tool dispatch by its target: notice names it, remedy clears it
  * card holds the ruling the notice call returned.
  */
 async function expectGuardedCallCircles(page: Page): Promise<void> {
-  const remedyName = "execute remedy plan for list skills";
   const circles = page.getByRole("button", {
-    name: /^(list skills \(blocked\)|execute remedy plan for list skills|list skills)$/,
+    name: /^(list skills \(blocked\)|execute remedy plan|list skills)$/,
   });
   await expect(circles).toHaveCount(3);
   expect(
     await circles.evaluateAll((buttons) =>
       buttons.map((button) => button.getAttribute("aria-label")),
     ),
-  ).toEqual(["list skills (blocked)", remedyName, "list skills"]);
-
-  await page.getByRole("button", { name: remedyName, exact: true }).click();
-  const blockedCall = page.getByTestId("remedy-blocked-call");
-  await expect(blockedCall).toBeVisible();
-  await expect(blockedCall).toContainText("Blocked call");
-  await expect(blockedCall).toContainText("archestra__list_skills");
+  ).toEqual(["list skills (blocked)", "execute remedy plan", "list skills"]);
 
   // The blocked attempt's card holds the ruling under a "Blocked" field, next
   // to the card's own "Blocked" state. The ruling's own text is left out of
@@ -669,6 +662,14 @@ async function expectGuardedCallCircles(page: Page): Promise<void> {
     page.locator("pre").filter({ hasText: "cannot run" }).first(),
   ).toBeVisible();
   await expect(page.getByText(/__get_remedy_plans$/)).toHaveCount(0);
+
+  // The remedy card shows which blocked call it executed for.
+  await page
+    .getByRole("button", { name: "execute remedy plan", exact: true })
+    .click();
+  const remedyBlockedCall = page.getByTestId("remedy-blocked-call");
+  await expect(remedyBlockedCall).toContainText("Blocked call");
+  await expect(remedyBlockedCall).toContainText(BLOCKED_TOOL);
 
   // The released call's card holds its own request and result only.
   await page.getByRole("button", { name: "list skills", exact: true }).click();

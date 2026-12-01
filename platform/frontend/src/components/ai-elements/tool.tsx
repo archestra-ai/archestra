@@ -66,8 +66,6 @@ export type ToolHeaderProps = {
   actionButton?: React.ReactNode;
   /** Names the identity the call ran as upstream (e.g. whose connection served it) */
   identityBadge?: React.ReactNode;
-  /** Adds concise context beside the tool name. */
-  subtitle?: React.ReactNode;
   /** Replaces the state's default status text, keeping its dot */
   statusLabel?: string;
 };
@@ -127,56 +125,10 @@ export const ToolHeader = ({
   isCollapsible = true,
   actionButton,
   identityBadge,
-  subtitle,
   statusLabel,
   ...props
 }: ToolHeaderProps) => {
   const name = title ?? type.split("-").slice(1).join("-");
-  const nameBlock = (
-    /* The name is never cut: in a narrow card the status moves to its own
-      line, and a name wider than the card breaks across lines, inside a
-      word when the name has no break point. */
-    <div className="flex min-w-[min(100%,14rem)] max-w-full flex-1 flex-wrap items-center gap-2">
-      {icon}
-      <span
-        className="min-w-0 text-left font-mono text-xs font-medium text-foreground [overflow-wrap:anywhere]"
-        title={name}
-      >
-        {name}
-      </span>
-      {subtitle}
-    </div>
-  );
-
-  if (actionButton) {
-    return (
-      <div
-        className={cn(
-          "flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border/60 bg-muted/40 px-3 py-2",
-          className,
-        )}
-      >
-        <CollapsibleTrigger
-          className={cn(
-            "group flex min-w-[min(100%,14rem)] flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-left",
-            isCollapsible ? "cursor-pointer" : "!cursor-default",
-          )}
-          {...props}
-        >
-          {nameBlock}
-          <span className="ml-auto flex items-center gap-3">
-            {identityBadge}
-            {getStatusBadge(state, statusLabel)}
-            {isCollapsible && (
-              <ChevronDownIcon className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
-            )}
-          </span>
-        </CollapsibleTrigger>
-        <div className="flex items-center">{actionButton}</div>
-      </div>
-    );
-  }
-
   return (
     <CollapsibleTrigger
       className={cn(
@@ -186,10 +138,31 @@ export const ToolHeader = ({
       )}
       {...props}
     >
-      {nameBlock}
+      {/* The name is never cut: in a narrow card the status moves to its own
+        line, and a name wider than the card breaks across lines, inside a
+        word when the name has no break point. */}
+      <div className="flex min-w-[min(100%,14rem)] max-w-full flex-1 items-center gap-2">
+        {icon}
+        <span
+          className="min-w-0 text-left font-mono text-xs font-medium text-foreground [overflow-wrap:anywhere]"
+          title={name}
+        >
+          {name}
+        </span>
+      </div>
       <div className="ml-auto flex items-center gap-3">
         {identityBadge}
         {getStatusBadge(state, statusLabel)}
+        {actionButton && (
+          // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Wrapper needs to stop event propagation
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            {actionButton}
+          </div>
+        )}
         {isCollapsible && (
           <ChevronDownIcon className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
         )}

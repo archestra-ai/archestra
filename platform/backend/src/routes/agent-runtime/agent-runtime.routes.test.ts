@@ -808,7 +808,10 @@ describe("Agent Runtime routes", () => {
         },
         agentId: agent.id,
         message: "Implement the requested change.",
-        systemParams: expect.objectContaining({ projectId: project.id }),
+        systemParams: expect.objectContaining({
+          projectId: project.id,
+          runtimeMode: "interactive",
+        }),
         attachments: [
           {
             name: "requirements.txt",
@@ -848,6 +851,53 @@ describe("Agent Runtime routes", () => {
       "Implement the requested change",
     );
     expect(JSON.stringify(audit)).not.toContain("requirements.txt");
+  });
+
+  test("starts a service account's run in one-shot mode, so it ends with its turn", async ({
+    makeAgent,
+    makeServiceAccount,
+  }) => {
+    // Nobody attaches to a service account's run: an interactive session
+    // would stay working until its hard deadline.
+    const account = await makeServiceAccount(organizationId, {
+      role: "admin",
+    });
+    const unattended = await makeAgent({
+      organizationId,
+      authorId: user.id,
+      agentType: "agent",
+      runtime: {
+        image: "example.com/coding-agent:latest",
+        command: null,
+        inferenceProtocol: "openai_responses",
+        backend: "kubernetes",
+        steerMode: "pipe",
+        privileged: false,
+        resources: null,
+        environment: null,
+        credentials: [],
+        ttlHours: null,
+        idleTimeoutMinutes: null,
+      },
+    });
+    const task = await createTask(unattended.id);
+    vi.mocked(startDetachedAgentTask).mockResolvedValue(task);
+    user = { ...user, id: serviceAccountUserId(account.id) };
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/agents/${unattended.id}/runs`,
+      payload: { message: "Triage the issue." },
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(startDetachedAgentTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: { kind: "serviceAccount", id: account.id, organizationId },
+        agentId: unattended.id,
+        systemParams: expect.objectContaining({ runtimeMode: "one_shot" }),
+      }),
+    );
   });
 
   test("does not start a run inside a project the caller cannot read", async ({

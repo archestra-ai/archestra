@@ -63,10 +63,11 @@ def apply(archive, checkout):
 
 def describe(page, images, tables, run_url):
     """The pull request's description."""
-    if not RUN.fullmatch(run_url) or not re.fullmatch(r"[0-9]{1,4}", images) or tables not in ("true", "false"):
+    if not RUN.fullmatch(run_url) or not re.fullmatch(r"[0-9]{1,4}|failed", images) or tables not in ("true", "false"):
         raise Failure("unexpected arguments")
     lines = ["Weekly refresh of what the docs show, measured and captured from this branch.", ""]
-    lines.append(f"- Screenshots: {images} changed." if images != "0" else "- Screenshots: none changed.")
+    lines.append({"failed": "- Screenshots: not updated; the capture failed.", "0": "- Screenshots: none changed."}
+                 .get(images, f"- Screenshots: {images} changed."))
     if tables == "true":
         lines.append("- LLM proxy benchmark: latest numbers, below.")
         block = BLOCK.search(Path(page).read_text())

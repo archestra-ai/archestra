@@ -6,7 +6,9 @@ benchmark every week, for main and each release line that has the workflow,
 and opens one pull request per branch (`automation/docs-refresh/<branch>`).
 
 `announce` posts the run's message: one line per branch, saying what the run
-produced (a pull request, no change, or the job that failed). It then ends
+produced (a pull request, no change, or the job that failed). A run that
+updates a pull request an earlier run opened rewrites that run's message
+instead of posting another. It then ends
 each pull request's description with an invisible `<!-- docs-refresh: {...} -->`
 comment holding the message's channel and timestamp, the lines of the branches
 that got no pull request, and what was already reported.
@@ -234,13 +236,21 @@ def announce(targets, run_url, token, channel, repository, post=slack, load=fetc
     static = [static_line(t) for t in targets if t["outcome"] != "opened"]
     described = [describe(pull) for pull in opened]
     text = render(run_url, [line for line, _ in described] + static)
-    ts = post("chat.postMessage", token, channel=channel, text=text, unfurl_links="false")["ts"]
+    # A pull request an earlier run opened keeps its message: this run rewrites it.
+    earlier = [m for m in (read_marker(pull.get("body")) for pull in opened) if m and m["channel"] == channel]
+    if earlier:
+        ts = earlier[0]["ts"]
+        post("chat.update", token, channel=channel, ts=ts, text=text)
+    else:
+        ts = post("chat.postMessage", token, channel=channel, text=text, unfurl_links="false")["ts"]
     for target in targets:
         if target["outcome"] == "failed":
             post("chat.postMessage", token, channel=channel, thread_ts=ts, unfurl_links="false",
                  text=static_line(target).removeprefix("• "))
     for pull in opened:
-        marker = {"channel": channel, "ts": ts, "run": run_url, "static": static, "alerted": [],
+        known = read_marker(pull.get("body")) or {}
+        marker = {"channel": channel, "ts": ts, "run": run_url, "static": static,
+                  "alerted": known.get("alerted", []) if known.get("ts") == ts else [],
                   "shown": hashlib.sha256(text.encode()).hexdigest()[:16]}
         save(repository, pull["number"], write_marker(pull["body"], marker))
     return ts

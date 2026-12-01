@@ -1,6 +1,6 @@
 import { archestraApiClient } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
@@ -15,10 +15,13 @@ import {
   vi,
 } from "vitest";
 
+Element.prototype.scrollIntoView = vi.fn();
+
 const API_ORIGIN = "http://localhost:9000";
 
 vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
+vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/organization.query");
 vi.mock("sonner");
 vi.mock("@/app/settings/layout", () => ({
@@ -26,12 +29,17 @@ vi.mock("@/app/settings/layout", () => ({
 }));
 
 import {
+  useAllPermissions,
   useHasPermissions,
   useScopedCapabilities,
   useSession,
 } from "@/lib/auth/auth.query";
-import { useRouter, useSearchParams } from "@/lib/navigation";
-import { useOrganization } from "@/lib/organization.query";
+import { useEnterpriseFeature } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import {
+  useAppearanceSettings,
+  useOrganization,
+} from "@/lib/organization.query";
 import OauthClientsPage from "./page";
 
 const page = (data: unknown[], limit = 20, total = data.length) => ({
@@ -82,6 +90,9 @@ const server = setupServer(
   http.get(`${API_ORIGIN}/api/oauth-clients`, () =>
     HttpResponse.json(page([])),
   ),
+  http.get(`${API_ORIGIN}/api/oauth-clients/:id/federated-credentials`, () =>
+    HttpResponse.json([]),
+  ),
   http.get(`${API_ORIGIN}/api/agents/options`, ({ request }) => {
     expect(new URL(request.url).searchParams.get("ids")).toBe("agent-1");
     return HttpResponse.json({
@@ -102,6 +113,16 @@ const server = setupServer(
   http.get(`${API_ORIGIN}/api/limits`, () => HttpResponse.json([])),
   http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
     HttpResponse.json([]),
+  ),
+  http.get(
+    `${API_ORIGIN}/api/resource-permissions/:resource/:scope/subjects`,
+    () =>
+      HttpResponse.json([
+        {
+          subject: { kind: "team", teamId: "team-1" },
+          name: "Platform",
+        },
+      ]),
   ),
   http.get(
     `${API_ORIGIN}/api/resource-permissions/:resource/:scope`,
@@ -131,11 +152,13 @@ afterAll(() => server.close());
 describe("OauthClientsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(usePathname).mockReturnValue("/settings/oauth-clients");
     vi.mocked(useSearchParams).mockReturnValue(
       new URLSearchParams() as unknown as ReturnType<typeof useSearchParams>,
     );
     vi.mocked(useRouter).mockReturnValue({
       push: vi.fn(),
+      replace: vi.fn(),
     } as unknown as ReturnType<typeof useRouter>);
     vi.mocked(useSession).mockReturnValue({
       data: { user: { id: "user-1" } },
@@ -144,6 +167,9 @@ describe("OauthClientsPage", () => {
       data: true,
       isPending: false,
     } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useAllPermissions).mockReturnValue({
+      data: {},
+    } as unknown as ReturnType<typeof useAllPermissions>);
     vi.mocked(useScopedCapabilities).mockReturnValue({
       data: [
         { resource: "oauthClient", scope: "*", action: "read" },
@@ -153,6 +179,10 @@ describe("OauthClientsPage", () => {
     vi.mocked(useOrganization).mockReturnValue({
       data: null,
     } as unknown as ReturnType<typeof useOrganization>);
+    vi.mocked(useAppearanceSettings).mockReturnValue({
+      data: undefined,
+    } as unknown as ReturnType<typeof useAppearanceSettings>);
+    vi.mocked(useEnterpriseFeature).mockReturnValue(true);
   });
 
   it("loads one paginated endpoint and removes the Types filter", async () => {
@@ -172,7 +202,7 @@ describe("OauthClientsPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("lists each client's APIs, opens its page on a row click, and opens the edit wizard dialog from Edit", async () => {
+  it("lists each client's APIs and opens the wizard dialog directly from a row click or Edit", async () => {
     const iconClient = { ...client, icon: "🧪" };
     server.use(
       http.get(`${API_ORIGIN}/api/oauth-clients`, () =>
@@ -198,6 +228,7 @@ describe("OauthClientsPage", () => {
     const push = vi.fn();
     vi.mocked(useRouter).mockReturnValue({
       push,
+      replace: vi.fn(),
     } as unknown as ReturnType<typeof useRouter>);
     const user = userEvent.setup();
     renderPage();
@@ -208,22 +239,40 @@ describe("OauthClientsPage", () => {
     // The client's own icon replaces the sign-in mark.
     expect(within(row).getByText("🧪")).toBeVisible();
 
+    // Clicking anywhere on the row opens the edit wizard dialog directly.
     await user.click(within(row).getByText("A2A"));
-    expect(push).toHaveBeenLastCalledWith("/settings/oauth-clients/client-1");
-
-    push.mockClear();
-    await user.click(within(row).getByRole("button", { name: /Edit/ }));
     const dialog = await screen.findByRole("dialog", {
       name: "Edit Combined bot",
     });
     expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveValue(
       "Combined bot",
     );
+    expect(within(dialog).getByText("oauth_example")).toBeVisible();
     expect(
       within(dialog).getByRole("button", { name: "Details" }),
     ).toBeVisible();
     expect(
       within(dialog).getByRole("button", { name: "Access" }),
+    ).toBeVisible();
+    expect(
+      within(dialog).getByRole("button", { name: "Federated credentials" }),
+    ).toBeVisible();
+    expect(
+      within(dialog).getByRole("button", { name: "Permissions" }),
+    ).toBeVisible();
+    expect(push).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Edit Combined bot" }),
+      ).not.toBeInTheDocument(),
+    );
+
+    // Clicking Edit in row actions opens the same dialog.
+    await user.click(within(row).getByRole("button", { name: /Edit/ }));
+    expect(
+      await screen.findByRole("dialog", { name: "Edit Combined bot" }),
     ).toBeVisible();
     expect(push).not.toHaveBeenCalled();
   });
@@ -278,6 +327,7 @@ describe("OauthClientsPage", () => {
     ).toBeVisible();
   });
 });
+
 function renderPage() {
   return render(
     <QueryClientProvider

@@ -54,7 +54,6 @@ import {
 } from "@/lib/entity-labels.query";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
-import { useRouter } from "@/lib/navigation";
 import {
   useBulkDeleteOauthClients,
   useDeleteOauthClient,
@@ -77,12 +76,10 @@ export default function OauthClientsPage() {
 // === Internal helpers
 
 /**
- * The organization's OAuth clients, laid out like the service accounts list:
- * filters, then a table whose rows open the client's own page. Creating one
- * is a page of its own, as is editing one.
+ * The organization's OAuth clients: filters, then a table whose rows open the
+ * OAuth client wizard dialog directly.
  */
 function OauthClientsList() {
-  const router = useRouter();
   const setActionButton = useSetSettingsAction();
   const {
     searchParams,
@@ -217,7 +214,7 @@ function OauthClientsList() {
                 ? "For its users"
                 : "As itself"
             }
-            href={`/settings/oauth-clients/${row.original.id}`}
+            onClick={() => setEditingId(row.original.id)}
             underlineOnHover={false}
             extraBadges={
               row.original.disabled ? (
@@ -406,9 +403,7 @@ function OauthClientsList() {
           onPageRowIdsChange={onPageRowIdsChange}
           hideSelectedCount
           onRowClick={(client, event) =>
-            openRowOnPlainClick(event, () =>
-              router.push(`/settings/oauth-clients/${client.id}`),
-            )
+            openRowOnPlainClick(event, () => setEditingId(client.id))
           }
           emptyIcon={KeyRound}
           emptyMessage="No OAuth clients yet"

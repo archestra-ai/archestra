@@ -1,18 +1,12 @@
 "use client";
 
 import { RESOURCE_NAME_RULES } from "@archestra/shared";
-import {
-  AlertCircle,
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  Server,
-  Users,
-} from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRight, Check, Plus } from "lucide-react";
 import {
   type FormEvent,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -23,6 +17,13 @@ import {
   BudgetFields,
   UsersPayNotice,
 } from "@/components/credential-billing/budget-fields";
+import { CreatedByHeader } from "@/components/credential-billing/created-by-header";
+import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { FederatedCredentialsTab } from "@/components/federated-credentials-section";
+// SPDX-SnippetEnd
 import { IdentityFields } from "@/components/identity-fields";
 import {
   type CreatedCredentials,
@@ -44,31 +45,43 @@ import {
   useFocusFirstOauthClientProblem,
   useOauthClientScopeChange,
 } from "@/components/oauth-client/configuration-fields";
+import { OAuthClientIdentityFields } from "@/components/oauth-client/identity-fields";
 import { OAuthServiceAccountField } from "@/components/oauth-client/service-account-field";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { ResourceAccessSection } from "@/components/resource-access-section";
+// SPDX-SnippetEnd
 import { StandardFormDialog } from "@/components/standard-dialog";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Form } from "@/components/ui/form";
+import {
+  InlineNotice,
+  InlineNoticeBody,
+  InlineNoticeText,
+} from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PermissionButton } from "@/components/ui/permission-button";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useEnterpriseFeature } from "@/lib/config/config.query";
 import { useSubmitLock } from "@/lib/hooks/use-submit-lock";
 import { useWizardStepFocus } from "@/lib/hooks/use-wizard-step-focus";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
-import { useRouter } from "@/lib/navigation";
 import {
   OAuthClientNameTakenError,
   useCachedOauthClients,
   useCreateOauthClient,
   useOauthClient,
+  useRotateOauthClientSecret,
   useUpdateOauthClient,
 } from "@/lib/oauth-clients.query";
 import { cn } from "@/lib/utils/tailwind";
 
-type StepId = "details" | "access";
+type StepId = "details" | "access" | "federated-credentials" | "permissions";
 
 interface OAuthWizardStep {
   id: StepId;
@@ -78,10 +91,11 @@ interface OAuthWizardStep {
 }
 
 /**
- * Create or edit an OAuth client in a 2-step wizard dialog (`Details` ->
- * `Access`). Creating a client shows its one-time client secret in
- * `OAuthClientCreatedDialog` afterwards and navigates to the new client's
- * detail page on close; editing updates the client in place.
+ * Create, inspect, or edit an OAuth client in a multi-step wizard dialog:
+ * - Create mode: `1 Details` -> `2 Access`, then shows the one-time secret.
+ * - Edit/manage mode: `1 Details` (including Client ID & secret rotation) ->
+ *   `2 Access` -> `3 Federated credentials` (for `client_credentials` clients)
+ *   -> `Permissions`.
  */
 export function OAuthClientWizardDialog({
   open,
@@ -90,10 +104,9 @@ export function OAuthClientWizardDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** ID of the OAuth client being edited; null creates a new OAuth client. */
+  /** ID of the OAuth client being viewed/edited; null creates a new client. */
   oauthClientId?: string | null;
 }) {
-  const router = useRouter();
   const isEdit = oauthClientId !== null;
   const { data: providerApiKeys = [] } = useLlmProviderApiKeys();
   const existingClients = useCachedOauthClients();
@@ -109,18 +122,40 @@ export function OAuthClientWizardDialog({
   const isGone =
     isEdit && !isLoadingClient && !fetchedClient && !!heldClientRef.current;
 
+  const { data: canUpdate, isPending: isCheckingUpdate } = useHasPermissions(
+    { oauthClient: ["update"] },
+    oauthClientId ?? undefined,
+  );
   const { data: canManageLimits } = useHasPermissions({
     llmLimit: ["update", "delete"],
   });
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  const federationAvailable = useEnterpriseFeature("core");
+  // SPDX-SnippetEnd
 
   const create = useCreateOauthClient({ inlineNameConflict: true });
   const update = useUpdateOauthClient({ inlineNameConflict: true });
+  const rotate = useRotateOauthClientSecret();
 
   const [step, setStep] = useState<StepId>("details");
-  const [created, setCreated] = useState<{
-    id: string;
+  const [revealed, setRevealed] = useState<{
+    title: string;
     credentials: CreatedCredentials;
+    closeWizardAfter: boolean;
   } | null>(null);
+  const [rotateConfirmOpen, setRotateConfirmOpen] = useState(false);
+  const [addCredentialOpen, setAddCredentialOpen] = useState(false);
+  const [permissionsDirty, setPermissionsDirty] = useState(false);
+
+  const permissionSaveRef = useRef<(() => Promise<void>) | null>(null);
+  const registerPermissionSave = useCallback(
+    (save: (() => Promise<void>) | null) => {
+      permissionSaveRef.current = save;
+    },
+    [],
+  );
 
   const labelsRef = useRef<ProfileLabelsRef>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -161,7 +196,10 @@ export function OAuthClientWizardDialog({
     prevTargetKeyRef.current = openTargetKey;
     if (!openTargetKey) return;
     setStep("details");
-    setCreated(null);
+    setRevealed(null);
+    setRotateConfirmOpen(false);
+    setAddCredentialOpen(false);
+    setPermissionsDirty(false);
     if (!isEdit) {
       form.reset(newOauthClientFormValues(), { keepDirtyValues: false });
     }
@@ -174,10 +212,15 @@ export function OAuthClientWizardDialog({
   const gateways = selectedTargets.data ?? [];
   const scopeChange = useOauthClientScopeChange(form);
   const isBusy =
-    scopeChange.isPending || create.isPending || update.isPending || !!created;
+    scopeChange.isPending ||
+    create.isPending ||
+    update.isPending ||
+    Boolean(revealed?.closeWizardAfter);
   const runSubmit = useSubmitLock(isBusy);
 
-  const isDirty = form.formState.isDirty;
+  const isReadOnly = isEdit && !isCheckingUpdate && canUpdate === false;
+  const formDirty = form.formState.isDirty;
+  const effectiveDirty = !isReadOnly && (formDirty || permissionsDirty);
   const errors = form.formState.errors;
   const detailsIssueCount = (errors.name ? 1 : 0) + (errors.scopes ? 1 : 0);
   const accessIssueCount =
@@ -185,32 +228,72 @@ export function OAuthClientWizardDialog({
     (errors.allowedGatewayIds ? 1 : 0) +
     (errors.providerApiKeys ? 1 : 0);
 
-  const wizardSteps: OAuthWizardStep[] = [
-    {
-      id: "details",
-      label: "Details",
-      invalid: detailsIssueCount > 0,
-      status:
-        detailsIssueCount > 0
-          ? `${detailsIssueCount} ${detailsIssueCount === 1 ? "field" : "fields"} to fix`
-          : undefined,
-    },
-    {
-      id: "access",
-      label: "Access",
-      invalid: accessIssueCount > 0,
-      status:
-        accessIssueCount > 0
-          ? `${accessIssueCount} ${accessIssueCount === 1 ? "field" : "fields"} to fix`
-          : undefined,
-    },
-  ];
+  const userMode =
+    (isEdit ? heldClient?.grantType : values.grantType) ===
+    "authorization_code";
+  const hasFederatedStep = isEdit && !userMode;
+
+  const wizardSteps = useMemo<OAuthWizardStep[]>(
+    () => [
+      {
+        id: "details",
+        label: "Details",
+        invalid: detailsIssueCount > 0,
+        status:
+          detailsIssueCount > 0
+            ? `${detailsIssueCount} ${detailsIssueCount === 1 ? "field" : "fields"} to fix`
+            : undefined,
+      },
+      {
+        id: "access",
+        label: "Access",
+        invalid: accessIssueCount > 0,
+        status:
+          accessIssueCount > 0
+            ? `${accessIssueCount} ${accessIssueCount === 1 ? "field" : "fields"} to fix`
+            : undefined,
+      },
+      ...(hasFederatedStep
+        ? [
+            {
+              id: "federated-credentials" as const,
+              label: "Federated credentials",
+            },
+          ]
+        : []),
+      ...(isEdit
+        ? [
+            {
+              id: "permissions" as const,
+              label: "Permissions",
+            },
+          ]
+        : []),
+    ],
+    [accessIssueCount, detailsIssueCount, hasFederatedStep, isEdit],
+  );
+
+  const validActiveStep = wizardSteps.some((entry) => entry.id === step)
+    ? step
+    : "details";
+  const activeStepIndex = wizardSteps.findIndex(
+    (entry) => entry.id === validActiveStep,
+  );
+  const prevStep =
+    activeStepIndex > 0 ? wizardSteps[activeStepIndex - 1] : null;
+  const nextStep =
+    activeStepIndex >= 0 && activeStepIndex < wizardSteps.length - 1
+      ? wizardSteps[activeStepIndex + 1]
+      : null;
 
   const closeWizard = useCallback(
     (nextOpen: boolean) => {
       if (!nextOpen) {
         setStep("details");
-        setCreated(null);
+        setRevealed(null);
+        setRotateConfirmOpen(false);
+        setAddCredentialOpen(false);
+        setPermissionsDirty(false);
         if (isEdit && heldClient) {
           form.reset(oauthClientFormValuesFrom(heldClient), {
             keepDirtyValues: false,
@@ -226,8 +309,9 @@ export function OAuthClientWizardDialog({
 
   const goToStep = useCallback(
     async (target: StepId) => {
-      if (target === step) return;
+      if (target === validActiveStep) return;
       if (
+        !isEdit &&
         target === "access" &&
         !(await form.trigger(["name", "scopes"], { shouldFocus: true }))
       ) {
@@ -237,7 +321,7 @@ export function OAuthClientWizardDialog({
       setStep(target);
       bodyRef.current?.scrollTo({ top: 0 });
     },
-    [focusProblem, form, step],
+    [focusProblem, form, isEdit, validActiveStep],
   );
 
   const submitCreate = form.handleSubmit(
@@ -260,9 +344,10 @@ export function OAuthClientWizardDialog({
         });
       if (!client) return;
       form.reset({ ...values, labels }, { keepDirtyValues: false });
-      setCreated({
-        id: client.id,
+      setRevealed({
+        title: "OAuth client created",
         credentials: { ...client, oauthScope: client.scopes.join(" ") },
+        closeWizardAfter: true,
       });
     },
     (submitErrors) => {
@@ -279,26 +364,37 @@ export function OAuthClientWizardDialog({
     async () => {
       if (!heldClient || isGone) return;
       const labels = labelsRef.current?.saveUnsavedLabel() ?? values.labels;
-      const body = await oauthClientUpdateBody({
-        values: { ...values, labels },
-        dirtyFields: form.formState.dirtyFields,
-      });
-      const saved = await update
-        .mutateAsync({ id: heldClient.id, body })
-        .catch((mutationError: unknown) => {
-          if (mutationError instanceof OAuthClientNameTakenError) {
-            setStep("details");
-            requestAnimationFrame(() =>
-              form.setError(
-                "name",
-                { type: "server", message: mutationError.message },
-                { shouldFocus: true },
-              ),
-            );
-          }
-          return null;
+      const hasFieldEdits =
+        formDirty || (labels ?? []).length !== heldClient.labels.length;
+
+      if (hasFieldEdits && canUpdate !== false) {
+        const body = await oauthClientUpdateBody({
+          values: { ...values, labels },
+          dirtyFields: form.formState.dirtyFields,
         });
-      if (!saved) return;
+        const saved = await update
+          .mutateAsync({ id: heldClient.id, body })
+          .catch((mutationError: unknown) => {
+            if (mutationError instanceof OAuthClientNameTakenError) {
+              setStep("details");
+              requestAnimationFrame(() =>
+                form.setError(
+                  "name",
+                  { type: "server", message: mutationError.message },
+                  { shouldFocus: true },
+                ),
+              );
+            }
+            return null;
+          });
+        if (!saved) return;
+      }
+
+      if (permissionsDirty && permissionSaveRef.current) {
+        await permissionSaveRef.current();
+        setPermissionsDirty(false);
+      }
+
       form.reset({ ...values, labels }, { keepDirtyValues: false });
       onOpenChange(false);
     },
@@ -314,7 +410,7 @@ export function OAuthClientWizardDialog({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!isEdit && step === "details") {
+    if (!isEdit && validActiveStep === "details") {
       void goToStep("access");
       return;
     }
@@ -329,9 +425,6 @@ export function OAuthClientWizardDialog({
     return null;
   }
 
-  const userMode =
-    (isEdit ? heldClient?.grantType : values.grantType) ===
-    "authorization_code";
   const llm = (values.scopes ?? []).includes("llm:proxy");
   const nameError = errors.name?.message;
   const isUnnamed =
@@ -343,32 +436,44 @@ export function OAuthClientWizardDialog({
 
   const dialogTitle = isEdit
     ? heldClient?.name.trim()
-      ? `Edit ${heldClient.name}`
+      ? isReadOnly
+        ? heldClient.name
+        : `Edit ${heldClient.name}`
       : "Edit OAuth client"
     : "Create OAuth client";
 
   const dialogDescription = isEdit
-    ? "Update this application's name, API capabilities, allowed targets, and limits."
+    ? "Manage this application's credentials, API capabilities, allowed targets, and access permissions."
     : "Name the application, pick the APIs it reaches, and choose what its tokens can access.";
+
+  const wizardHiddenForSecret = Boolean(revealed?.closeWizardAfter);
 
   return (
     <>
       <Form {...form}>
         <StandardFormDialog
-          open={open && !created}
+          open={open && !wizardHiddenForSecret}
           onOpenChange={closeWizard}
-          isDirty={!created && isDirty}
+          isDirty={!wizardHiddenForSecret && effectiveDirty}
           title={dialogTitle}
           description={dialogDescription}
+          headerExtra={
+            isEdit && heldClient ? (
+              <CreatedByHeader
+                createdBy={heldClient.createdBy}
+                createdAt={heldClient.createdAt}
+              />
+            ) : undefined
+          }
           size="large"
-          className="h-[min(46rem,88dvh)] max-w-3xl"
+          className="h-[min(48rem,88dvh)] max-w-4xl"
           bodyRef={bodyRef}
           onSubmit={handleSubmit}
           beforeBody={
             <div className="shrink-0 border-b px-4 py-3">
               <OAuthClientWizardStepper
                 steps={wizardSteps}
-                activeStep={step}
+                activeStep={validActiveStep}
                 allUnlocked={isEdit}
                 onSelect={(target) => void goToStep(target)}
               />
@@ -377,20 +482,20 @@ export function OAuthClientWizardDialog({
           footer={
             <>
               <div className="mr-auto flex items-center gap-2">
-                {step === "access" ? (
+                {prevStep ? (
                   <Button
                     key="back"
                     type="button"
                     variant="ghost"
-                    onClick={() => void goToStep("details")}
+                    onClick={() => void goToStep(prevStep.id)}
                   >
                     <ArrowLeft />
                     <span>Back</span>
                   </Button>
                 ) : null}
-                {isEdit && (
+                {isEdit && !isReadOnly && (
                   <span className="text-xs text-muted-foreground">
-                    {isDirty ? (
+                    {effectiveDirty ? (
                       <span>Unsaved changes</span>
                     ) : (
                       <span>No changes yet</span>
@@ -398,161 +503,183 @@ export function OAuthClientWizardDialog({
                   </span>
                 )}
               </div>
-              <DialogCancelButton key="cancel" variant="outline" />
-              {step === "details" ? (
-                isEdit ? (
-                  <>
+              {isReadOnly && !permissionsDirty ? (
+                <>
+                  {nextStep && (
                     <Button
-                      key="next-edit"
+                      key="next-readonly"
                       type="button"
                       variant="outline"
-                      onClick={() => void goToStep("access")}
+                      onClick={() => void goToStep(nextStep.id)}
                     >
                       <span>Next</span>
                       <ArrowRight />
                     </Button>
+                  )}
+                  <DialogCancelButton key="close" variant="default">
+                    <span>Close</span>
+                  </DialogCancelButton>
+                </>
+              ) : (
+                <>
+                  <DialogCancelButton key="cancel" variant="outline" />
+                  {!isEdit && nextStep ? (
+                    <Button key="next-create" type="submit">
+                      <span>Next</span>
+                      <ArrowRight />
+                    </Button>
+                  ) : isEdit ? (
+                    <>
+                      {nextStep && (
+                        <Button
+                          key="next-edit"
+                          type="button"
+                          variant="outline"
+                          onClick={() => void goToStep(nextStep.id)}
+                        >
+                          <span>Next</span>
+                          <ArrowRight />
+                        </Button>
+                      )}
+                      <Button
+                        key="save"
+                        type="submit"
+                        disabled={
+                          !effectiveDirty ||
+                          isGone ||
+                          update.isPending ||
+                          scopeChange.isPending
+                        }
+                      >
+                        <span>
+                          {update.isPending ? "Saving..." : "Save changes"}
+                        </span>
+                      </Button>
+                    </>
+                  ) : (
                     <Button
-                      key="save"
+                      key="create"
                       type="submit"
-                      disabled={
-                        !isDirty ||
-                        isGone ||
-                        update.isPending ||
-                        scopeChange.isPending
-                      }
+                      disabled={scopeChange.isPending || create.isPending}
                     >
                       <span>
-                        {update.isPending ? "Saving..." : "Save changes"}
+                        {create.isPending
+                          ? "Creating..."
+                          : "Create OAuth client"}
                       </span>
                     </Button>
-                  </>
-                ) : (
-                  <Button key="next-create" type="submit">
-                    <span>Next</span>
-                    <ArrowRight />
-                  </Button>
-                )
-              ) : isEdit ? (
-                <Button
-                  key="save"
-                  type="submit"
-                  disabled={
-                    !isDirty ||
-                    isGone ||
-                    update.isPending ||
-                    scopeChange.isPending
-                  }
-                >
-                  <span>{update.isPending ? "Saving..." : "Save changes"}</span>
-                </Button>
-              ) : (
-                <Button
-                  key="create"
-                  type="submit"
-                  disabled={scopeChange.isPending || create.isPending}
-                >
-                  <span>
-                    {create.isPending ? "Creating..." : "Create OAuth client"}
-                  </span>
-                </Button>
+                  )}
+                </>
               )}
             </>
           }
         >
           <div ref={stepContentRef} className="space-y-4">
             {isGone && (
-              <Alert variant="destructive">
-                <AlertDescription>
-                  This OAuth client is no longer available — it was deleted
-                  while you were editing it. Your unsaved changes cannot be
-                  saved; copy anything you need before closing.
-                </AlertDescription>
-              </Alert>
+              <InlineNotice variant="error">
+                <AlertCircle />
+                <InlineNoticeBody>
+                  <span className="font-medium">
+                    This OAuth client is no longer available
+                  </span>
+                  <InlineNoticeText>
+                    It was deleted while you were editing it. Your unsaved
+                    changes cannot be saved; copy anything you need before
+                    closing.
+                  </InlineNoticeText>
+                </InlineNoticeBody>
+              </InlineNotice>
             )}
 
             <div
-              hidden={step !== "details"}
-              inert={step !== "details"}
+              hidden={validActiveStep !== "details"}
+              inert={validActiveStep !== "details"}
               className="space-y-5"
             >
               {isEdit && heldClient ? (
                 <>
-                  <IdentityFields
-                    icon={values.icon ?? null}
-                    onIconChange={(icon) =>
-                      form.setValue("icon", icon, { shouldDirty: true })
-                    }
-                    fallbackType="app"
-                    label={<Label htmlFor="edit-oauth-name">Name</Label>}
+                  <fieldset
+                    disabled={isReadOnly || isGone}
+                    className="min-w-0 space-y-5"
                   >
-                    <Input
-                      id="edit-oauth-name"
-                      autoComplete="off"
-                      data-1p-ignore
-                      maxLength={RESOURCE_NAME_RULES.oauthClient.maxLength}
-                      aria-invalid={nameError ? true : undefined}
-                      aria-describedby={
-                        nameError
-                          ? "edit-oauth-name-error"
-                          : isUnnamed
-                            ? "edit-oauth-name-hint"
-                            : undefined
+                    <IdentityFields
+                      icon={values.icon ?? null}
+                      onIconChange={(icon) =>
+                        form.setValue("icon", icon, { shouldDirty: true })
                       }
-                      {...form.register("name", {
-                        onChange: () => {
-                          if (form.formState.errors.name)
-                            form.clearErrors("name");
-                        },
-                      })}
-                    />
-                    {nameError && (
-                      <p
-                        id="edit-oauth-name-error"
-                        className="text-xs text-destructive"
-                      >
-                        {nameError}
-                      </p>
-                    )}
-                    {!nameError && isUnnamed && (
-                      <p
-                        id="edit-oauth-name-hint"
-                        className="text-xs text-muted-foreground"
-                      >
-                        This client has no name. Enter one to tell it apart in
-                        lists.
-                      </p>
-                    )}
-                  </IdentityFields>
-
-                  <OAuthClientScopePicker
-                    value={values.scopes}
-                    error={errors.scopes?.message}
-                    onChange={scopeChange.change}
-                    disabled={
-                      scopeChange.isPending || form.formState.isSubmitting
-                    }
-                  />
-
-                  <div className="space-y-1.5">
-                    <span className="text-sm font-medium">
-                      How does it sign in?
-                    </span>
-                    <div className="flex items-start gap-2.5 rounded-lg border bg-muted/30 p-3 text-sm">
-                      {userMode ? (
-                        <Users className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                      ) : (
-                        <Server className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                      )}
-                      <div className="space-y-0.5">
-                        <div className="font-medium">
-                          {userMode ? "For its users" : "As itself"}
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          Sign-in mode is fixed when the OAuth client is
-                          created.
+                      fallbackType="app"
+                      label={<Label htmlFor="edit-oauth-name">Name</Label>}
+                    >
+                      <Input
+                        id="edit-oauth-name"
+                        autoComplete="off"
+                        data-1p-ignore
+                        maxLength={RESOURCE_NAME_RULES.oauthClient.maxLength}
+                        aria-invalid={nameError ? true : undefined}
+                        aria-describedby={
+                          nameError
+                            ? "edit-oauth-name-error"
+                            : isUnnamed
+                              ? "edit-oauth-name-hint"
+                              : undefined
+                        }
+                        {...form.register("name", {
+                          onChange: () => {
+                            if (form.formState.errors.name)
+                              form.clearErrors("name");
+                          },
+                        })}
+                      />
+                      {nameError && (
+                        <p
+                          id="edit-oauth-name-error"
+                          className="text-xs text-destructive"
+                        >
+                          {nameError}
                         </p>
-                      </div>
+                      )}
+                      {!nameError && isUnnamed && (
+                        <p
+                          id="edit-oauth-name-hint"
+                          className="text-xs text-muted-foreground"
+                        >
+                          This client has no name. Enter one to tell it apart in
+                          lists.
+                        </p>
+                      )}
+                    </IdentityFields>
+
+                    <OAuthClientScopePicker
+                      value={values.scopes}
+                      error={errors.scopes?.message}
+                      onChange={scopeChange.change}
+                      disabled={
+                        isReadOnly ||
+                        isGone ||
+                        scopeChange.isPending ||
+                        form.formState.isSubmitting
+                      }
+                    />
+                  </fieldset>
+
+                  <div className="space-y-2">
+                    <div className="space-y-0.5">
+                      <h3 className="text-sm font-medium">Credentials</h3>
+                      <p className="text-xs text-muted-foreground">
+                        {userMode
+                          ? "Client ID and secret used when trading a user's sign-in for tokens."
+                          : "Client ID and secret used by this application (or configure workload OIDC under Federated credentials)."}
+                      </p>
                     </div>
+                    <OAuthClientIdentityFields
+                      kindLabel={userMode ? "For its users" : "As itself"}
+                      clientId={heldClient.clientId}
+                      onRotateSecret={
+                        !isReadOnly && !isGone
+                          ? () => setRotateConfirmOpen(true)
+                          : undefined
+                      }
+                    />
                   </div>
                 </>
               ) : (
@@ -564,123 +691,221 @@ export function OAuthClientWizardDialog({
             </div>
 
             <div
-              hidden={step !== "access"}
-              inert={step !== "access"}
+              hidden={validActiveStep !== "access"}
+              inert={validActiveStep !== "access"}
               className="space-y-6"
             >
-              <div className="space-y-4">
-                <div className="space-y-1">
-                  <h2 className="text-sm font-medium">Access</h2>
-                  <p className="text-xs text-muted-foreground">
-                    What the client&apos;s tokens can reach.
-                  </p>
-                </div>
-                <OAuthClientAccessFields
-                  form={form}
-                  gateways={gateways}
-                  remoteGateways
-                  providerApiKeys={providerApiKeys}
-                  showServiceAccount={false}
-                  providerAccessSurface={isEdit ? "edit" : "create"}
-                  storedRedirectUris={heldClient?.redirectUris}
-                />
-              </div>
-
-              <div className="space-y-4 border-t pt-5">
-                <div className="space-y-1">
-                  <h2 className="text-sm font-medium">
-                    {advancedHeader.title}
-                  </h2>
-                  <p className="text-xs text-muted-foreground">
-                    {advancedHeader.description}
-                  </p>
+              <fieldset
+                disabled={isReadOnly || isGone}
+                className="min-w-0 space-y-6"
+              >
+                <div className="space-y-4">
+                  <div className="space-y-1">
+                    <h2 className="text-sm font-medium">Access</h2>
+                    <p className="text-xs text-muted-foreground">
+                      What the client&apos;s tokens can reach.
+                    </p>
+                  </div>
+                  <OAuthClientAccessFields
+                    form={form}
+                    gateways={gateways}
+                    remoteGateways
+                    providerApiKeys={providerApiKeys}
+                    showServiceAccount={false}
+                    providerAccessSurface={isEdit ? "edit" : "create"}
+                    storedRedirectUris={heldClient?.redirectUris}
+                  />
                 </div>
 
-                {isEdit && heldClient ? (
-                  <div className="space-y-5">
-                    {!userMode && (
-                      <OAuthServiceAccountField
-                        clientType={
-                          values.scopes.includes("mcp") ||
-                          values.scopes.includes("a2a")
-                            ? "mcp"
-                            : "llm"
-                        }
-                        value={values.serviceAccountId ?? null}
-                        onChange={(serviceAccountId) =>
-                          form.setValue("serviceAccountId", serviceAccountId, {
-                            shouldDirty: true,
-                          })
-                        }
-                      />
-                    )}
-                    {llm && (
-                      <section aria-label="Budget" className="space-y-4">
-                        <h3 className="text-sm font-medium">Budget</h3>
-                        {userMode && <UsersPayNotice />}
-                        <BudgetFields
-                          layout="plain"
-                          subject="client"
-                          idPrefix="edit-oauth-budget"
-                          showBillingTeam={!userMode}
-                          billingTeamId={values.billingTeamId ?? null}
-                          onBillingTeamIdChange={(value) =>
-                            form.setValue("billingTeamId", value, {
-                              shouldDirty: true,
-                            })
+                <div className="space-y-4 border-t pt-5">
+                  <div className="space-y-1">
+                    <h2 className="text-sm font-medium">
+                      {advancedHeader.title}
+                    </h2>
+                    <p className="text-xs text-muted-foreground">
+                      {advancedHeader.description}
+                    </p>
+                  </div>
+
+                  {isEdit && heldClient ? (
+                    <div className="space-y-5">
+                      {!userMode && (
+                        <OAuthServiceAccountField
+                          clientType={
+                            values.scopes.includes("mcp") ||
+                            values.scopes.includes("a2a")
+                              ? "mcp"
+                              : "llm"
                           }
-                          spendCap={values.spendCap ?? null}
-                          onSpendCapChange={(value) =>
-                            form.setValue("spendCap", value, {
-                              shouldDirty: true,
-                            })
-                          }
-                          capLocked={!!heldClient.spendCap && !canManageLimits}
-                          currentUsage={
-                            heldClient.spendCap?.currentUsage ?? null
-                          }
-                          estimatedUsage={
-                            heldClient.spendCap?.estimatedUsage ?? false
+                          value={values.serviceAccountId ?? null}
+                          onChange={(serviceAccountId) =>
+                            form.setValue(
+                              "serviceAccountId",
+                              serviceAccountId,
+                              {
+                                shouldDirty: true,
+                              },
+                            )
                           }
                         />
-                      </section>
-                    )}
-                    <AdvancedLabelsSection
-                      collapsible
-                      defaultOpen={(values.labels ?? []).length > 0}
-                      attributionSource={
-                        llm && !userMode ? "credential" : undefined
-                      }
-                      ref={labelsRef}
-                      labels={values.labels ?? []}
-                      onLabelsChange={(labels) =>
-                        form.setValue("labels", labels, { shouldDirty: true })
-                      }
+                      )}
+                      {llm && (
+                        <section aria-label="Budget" className="space-y-4">
+                          <h3 className="text-sm font-medium">Budget</h3>
+                          {userMode && <UsersPayNotice />}
+                          <BudgetFields
+                            layout="plain"
+                            subject="client"
+                            idPrefix="edit-oauth-budget"
+                            showBillingTeam={!userMode}
+                            billingTeamId={values.billingTeamId ?? null}
+                            onBillingTeamIdChange={(value) =>
+                              form.setValue("billingTeamId", value, {
+                                shouldDirty: true,
+                              })
+                            }
+                            spendCap={values.spendCap ?? null}
+                            onSpendCapChange={(value) =>
+                              form.setValue("spendCap", value, {
+                                shouldDirty: true,
+                              })
+                            }
+                            capLocked={
+                              !!heldClient.spendCap && !canManageLimits
+                            }
+                            currentUsage={
+                              heldClient.spendCap?.currentUsage ?? null
+                            }
+                            estimatedUsage={
+                              heldClient.spendCap?.estimatedUsage ?? false
+                            }
+                          />
+                        </section>
+                      )}
+                      <AdvancedLabelsSection
+                        collapsible
+                        defaultOpen={(values.labels ?? []).length > 0}
+                        attributionSource={
+                          llm && !userMode ? "credential" : undefined
+                        }
+                        ref={labelsRef}
+                        labels={values.labels ?? []}
+                        onLabelsChange={(labels) =>
+                          form.setValue("labels", labels, { shouldDirty: true })
+                        }
+                      />
+                    </div>
+                  ) : (
+                    <OAuthClientAdvancedFields
+                      form={form}
+                      labelsRef={labelsRef}
                     />
-                  </div>
-                ) : (
-                  <OAuthClientAdvancedFields
-                    form={form}
-                    labelsRef={labelsRef}
-                  />
-                )}
-              </div>
+                  )}
+                </div>
+              </fieldset>
             </div>
+
+            {/* SPDX-SnippetBegin
+                SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+                SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */}
+            {hasFederatedStep && heldClient && (
+              <div
+                hidden={validActiveStep !== "federated-credentials"}
+                inert={validActiveStep !== "federated-credentials"}
+                className="space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="text-sm font-medium">Federated credentials</h2>
+                  {federationAvailable && !isReadOnly && !isGone && (
+                    <PermissionButton
+                      type="button"
+                      size="sm"
+                      permissions={{ oauthClient: ["update"] }}
+                      permissionScope={heldClient.id}
+                      onClick={() => setAddCredentialOpen(true)}
+                    >
+                      <Plus className="size-4" />
+                      <span>Add credential</span>
+                    </PermissionButton>
+                  )}
+                </div>
+                <FederatedCredentialsTab
+                  owner={{
+                    kind: "oauthClient",
+                    id: heldClient.id,
+                    clientId: heldClient.clientId,
+                  }}
+                  canUpdate={!isReadOnly && !isGone}
+                  createOpen={addCredentialOpen}
+                  onCreateOpenChange={setAddCredentialOpen}
+                />
+              </div>
+            )}
+
+            {isEdit && heldClient && (
+              <div
+                hidden={validActiveStep !== "permissions"}
+                inert={validActiveStep !== "permissions"}
+                className="space-y-4"
+              >
+                <div className="space-y-1">
+                  <h2 className="text-sm font-medium">Permissions</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Who can see, edit, or use this OAuth client.
+                  </p>
+                </div>
+                <ResourceAccessSection
+                  resource="oauthClient"
+                  id={heldClient.id}
+                  hideAudience
+                  registerSave={registerPermissionSave}
+                  onDirtyChange={setPermissionsDirty}
+                />
+              </div>
+            )}
+            {/* SPDX-SnippetEnd */}
           </div>
         </StandardFormDialog>
       </Form>
 
+      {isEdit && heldClient && (
+        <DeleteConfirmDialog
+          open={rotateConfirmOpen}
+          onOpenChange={setRotateConfirmOpen}
+          title="Rotate client secret"
+          description={`Rotate the secret for "${heldClient.name}"? The current secret stops working immediately; the new one is shown once.`}
+          confirmLabel="Rotate"
+          isPending={rotate.isPending}
+          onConfirm={async () => {
+            const rotated = await rotate.mutateAsync({ id: heldClient.id });
+            setRotateConfirmOpen(false);
+            if (rotated) {
+              setRevealed({
+                title: "Client secret rotated",
+                credentials: {
+                  ...rotated,
+                  oauthScope: rotated.scopes.join(" "),
+                },
+                closeWizardAfter: false,
+              });
+            }
+          }}
+        />
+      )}
+
       <OAuthClientCreatedDialog
-        open={open && !!created}
+        open={open && !!revealed}
         onOpenChange={(nextOpen) => {
-          if (!nextOpen && created) {
-            const createdId = created.id;
-            closeWizard(false);
-            router.push(`/settings/oauth-clients/${createdId}`);
+          if (!nextOpen && revealed) {
+            const shouldCloseWizard = revealed.closeWizardAfter;
+            setRevealed(null);
+            if (shouldCloseWizard) {
+              closeWizard(false);
+            }
           }
         }}
-        title="OAuth client created"
-        credentials={created?.credentials ?? null}
+        title={revealed?.title ?? "OAuth client created"}
+        credentials={revealed?.credentials ?? null}
       />
     </>
   );
@@ -701,7 +926,16 @@ function OAuthClientWizardStepper({
 
   return (
     <nav aria-label="Progress">
-      <ol className="grid grid-cols-2 gap-3">
+      <ol
+        className={cn(
+          "grid grid-cols-2 gap-3",
+          steps.length === 4
+            ? "sm:grid-cols-4"
+            : steps.length === 3
+              ? "sm:grid-cols-3"
+              : "sm:grid-cols-2",
+        )}
+      >
         {steps.map((step, index) => {
           const isActive = index === activeIndex;
           const isComplete = !step.invalid && index < activeIndex;

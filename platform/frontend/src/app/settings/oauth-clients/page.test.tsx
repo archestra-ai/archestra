@@ -1,6 +1,6 @@
 import { archestraApiClient } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
@@ -202,7 +202,7 @@ describe("OauthClientsPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("lists each client's APIs and opens the wizard dialog directly from a row click or Edit", async () => {
+  it("renders Edit, Rotate secret, and Delete inline without opening the dialog on row click", async () => {
     const iconClient = { ...client, icon: "🧪" };
     server.use(
       http.get(`${API_ORIGIN}/api/oauth-clients`, () =>
@@ -239,8 +239,32 @@ describe("OauthClientsPage", () => {
     // The client's own icon replaces the sign-in mark.
     expect(within(row).getByText("🧪")).toBeVisible();
 
-    // Clicking anywhere on the row opens the edit wizard dialog directly.
+    // All three row actions are shown directly inline without a '...' menu.
+    expect(
+      within(row).getByRole("button", { name: "Edit Combined bot" }),
+    ).toBeVisible();
+    expect(
+      within(row).getByRole("button", { name: "Rotate secret Combined bot" }),
+    ).toBeVisible();
+    expect(
+      within(row).getByRole("button", { name: "Delete Combined bot" }),
+    ).toBeVisible();
+    expect(
+      within(row).queryByRole("button", { name: /More actions/i }),
+    ).not.toBeInTheDocument();
+
+    // Clicking the table row itself does not open the edit dialog or navigate.
     await user.click(within(row).getByText("A2A"));
+    await user.click(within(row).getByText("Combined bot"));
+    expect(
+      screen.queryByRole("dialog", { name: "Edit Combined bot" }),
+    ).not.toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+
+    // Clicking Edit opens the wizard dialog.
+    await user.click(
+      within(row).getByRole("button", { name: "Edit Combined bot" }),
+    );
     const dialog = await screen.findByRole("dialog", {
       name: "Edit Combined bot",
     });
@@ -259,20 +283,6 @@ describe("OauthClientsPage", () => {
     ).toBeVisible();
     expect(
       within(dialog).getByRole("button", { name: "Permissions" }),
-    ).toBeVisible();
-    expect(push).not.toHaveBeenCalled();
-
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("dialog", { name: "Edit Combined bot" }),
-      ).not.toBeInTheDocument(),
-    );
-
-    // Clicking Edit in row actions opens the same dialog.
-    await user.click(within(row).getByRole("button", { name: /Edit/ }));
-    expect(
-      await screen.findByRole("dialog", { name: "Edit Combined bot" }),
     ).toBeVisible();
     expect(push).not.toHaveBeenCalled();
   });

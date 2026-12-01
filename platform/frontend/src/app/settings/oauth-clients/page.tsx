@@ -16,7 +16,6 @@ import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { useSetSettingsAction } from "@/app/settings/layout";
 import { AgentIcon } from "@/components/agent-icon";
 import { AgentNameCell } from "@/components/agent-name-cell";
-import { openRowOnPlainClick } from "@/components/agent-pages/row-click-shield";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { EntityLabelFilter } from "@/components/entity-label-filter";
 import {
@@ -54,6 +53,7 @@ import {
 } from "@/lib/entity-labels.query";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useIsMobile } from "@/lib/hooks/use-mobile";
 import {
   useBulkDeleteOauthClients,
   useDeleteOauthClient,
@@ -76,10 +76,11 @@ export default function OauthClientsPage() {
 // === Internal helpers
 
 /**
- * The organization's OAuth clients: filters, then a table whose rows open the
- * OAuth client wizard dialog directly.
+ * The organization's OAuth clients: filters, then a table with inline row
+ * actions to edit, rotate secrets, or delete clients.
  */
 function OauthClientsList() {
+  const isMobile = useIsMobile();
   const setActionButton = useSetSettingsAction();
   const {
     searchParams,
@@ -214,8 +215,6 @@ function OauthClientsList() {
                 ? "For its users"
                 : "As itself"
             }
-            onClick={() => setEditingId(row.original.id)}
-            underlineOnHover={false}
             extraBadges={
               row.original.disabled ? (
                 <Badge variant="secondary">Disabled</Badge>
@@ -233,9 +232,12 @@ function OauthClientsList() {
       {
         accessorKey: "createdAt",
         header: "Created",
-        size: 104,
+        size: 128,
         cell: ({ row }) => (
-          <span title={new Date(row.original.createdAt).toLocaleString()}>
+          <span
+            className="whitespace-nowrap"
+            title={new Date(row.original.createdAt).toLocaleString()}
+          >
             {formatRelativeTimeFromNow(row.original.createdAt)}
           </span>
         ),
@@ -243,39 +245,44 @@ function OauthClientsList() {
       {
         id: "actions",
         header: "Actions",
-        size: 88,
-        cell: ({ row }) => (
-          <TableRowActions
-            itemName={row.original.name}
-            permissionScope={row.original.id}
-            actions={[
-              {
-                icon: <Pencil className="size-4" />,
-                label: "Edit",
-                permissions: { oauthClient: ["update"] },
-                onClick: () => setEditingId(row.original.id),
-              },
-            ]}
-            dropdownActions={[
-              {
-                icon: <RefreshCw className="size-4" />,
-                label: "Rotate secret",
-                permissions: { oauthClient: ["update"] },
-                onClick: () => setRotating(row.original),
-              },
-              {
-                icon: <Trash2 className="size-4" />,
-                label: "Delete",
-                permissions: { oauthClient: ["delete"] },
-                variant: "destructive",
-                onClick: () => setDeleting(row.original),
-              },
-            ]}
-          />
-        ),
+        size: isMobile ? 88 : 120,
+        cell: ({ row }) => {
+          const secondaryActions = [
+            {
+              icon: <RefreshCw className="size-4" />,
+              label: "Rotate secret",
+              permissions: { oauthClient: ["update"] } as const,
+              onClick: () => setRotating(row.original),
+            },
+            {
+              icon: <Trash2 className="size-4" />,
+              label: "Delete",
+              permissions: { oauthClient: ["delete"] } as const,
+              variant: "destructive" as const,
+              onClick: () => setDeleting(row.original),
+            },
+          ];
+
+          return (
+            <TableRowActions
+              itemName={row.original.name}
+              permissionScope={row.original.id}
+              actions={[
+                {
+                  icon: <Pencil className="size-4" />,
+                  label: "Edit",
+                  permissions: { oauthClient: ["update"] },
+                  onClick: () => setEditingId(row.original.id),
+                },
+                ...(isMobile ? [] : secondaryActions),
+              ]}
+              dropdownActions={isMobile ? secondaryActions : undefined}
+            />
+          );
+        },
       },
     ],
-    [],
+    [isMobile],
   );
 
   if (query.isLoadingError)
@@ -402,9 +409,6 @@ function OauthClientsList() {
           onRowSelectionChange={setRowSelection}
           onPageRowIdsChange={onPageRowIdsChange}
           hideSelectedCount
-          onRowClick={(client, event) =>
-            openRowOnPlainClick(event, () => setEditingId(client.id))
-          }
           emptyIcon={KeyRound}
           emptyMessage="No OAuth clients yet"
           emptyDescription="Register one for an application that authenticates with OAuth."

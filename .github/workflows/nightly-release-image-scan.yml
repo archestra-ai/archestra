@@ -100,6 +100,7 @@ jobs:
         uses: $/.github/actions/scan-docker-image
         with:
           image: local://${{ env.IMAGE_REFERENCE }}
+          vex-image: ${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}
           exit-code: "true"
 
   notify:

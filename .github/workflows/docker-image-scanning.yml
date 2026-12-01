@@ -124,6 +124,7 @@ jobs:
         uses: $/.github/actions/scan-docker-image
         with:
           image: ${{ steps.image.outputs.reference }}
+          vex-image: ${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}
           platform: linux/${{ matrix.arch }}
           exit-code: "true"
       - name: Record successful scan

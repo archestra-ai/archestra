@@ -51,15 +51,16 @@ export function providerKeyBaseUrlKey(
 
 /** Hashed scope components for a provider key within its organization. */
 export function providerKeyNameClaimScope(params: {
+  id?: string;
   provider: string;
+  scope?: string | null;
   userId: string | null | undefined;
   baseUrl: string | null | undefined;
 }): string[] {
-  return [
-    params.provider,
-    params.userId ?? "",
-    providerKeyBaseUrlKey(params.baseUrl),
-  ];
+  const ownerSlot =
+    params.userId ??
+    (params.scope === "personal" ? `ownerless:${params.id ?? ""}` : "");
+  return [params.provider, ownerSlot, providerKeyBaseUrlKey(params.baseUrl)];
 }
 
 /**
@@ -343,9 +344,11 @@ async function readLiveClaimSubject(
     case "providerKey": {
       const [row] = await tx
         .select({
+          id: schema.llmProviderApiKeysTable.id,
           organizationId: schema.llmProviderApiKeysTable.organizationId,
           name: schema.llmProviderApiKeysTable.name,
           provider: schema.llmProviderApiKeysTable.provider,
+          scope: schema.llmProviderApiKeysTable.scope,
           userId: schema.llmProviderApiKeysTable.userId,
           baseUrl: schema.llmProviderApiKeysTable.baseUrl,
         })

@@ -29,9 +29,16 @@ for (const width of [320, 360, 640, 768, 1024, 1280]) {
           const description = header.locator("[data-page-description]");
           if (await description.isVisible()) {
             const title = await heading.boundingBox();
+            const actionRect = await actions.boundingBox();
             const copy = await description.boundingBox();
-            if (!title || !copy) throw new Error("Missing header copy");
-            expect(copy.y).toBeGreaterThanOrEqual(title.y + title.height);
+            if (!title || !actionRect || !copy)
+              throw new Error("Missing header copy");
+            expect(copy.y).toBeGreaterThanOrEqual(
+              Math.max(
+                title.y + title.height,
+                actionRect.y + actionRect.height,
+              ),
+            );
             expect(copy.width).toBeGreaterThan(width - 60);
           }
         }
@@ -102,20 +109,21 @@ for (const width of [320, 360, 640, 768, 1024, 1280]) {
 
 test("wraps a long catalog identifier without cutting the description on phones", async ({
   page,
+  mswControl,
 }) => {
   const name = `example__${"long_repository_name_".repeat(6)}server`;
   const description =
     "This server lists and searches the files in a workspace for the signed-in user.";
-  await page.route(`**/server/${name}`, (route) =>
-    route.fulfill({
-      json: {
-        name,
-        display_name: "Workspace files",
-        description,
-        server: { type: "remote" },
-      },
-    }),
-  );
+  await mswControl.use({
+    method: "get",
+    url: `/api/archestra-catalog/server/${name}`,
+    body: {
+      name,
+      display_name: "Workspace files",
+      description,
+      server: { type: "remote" },
+    },
+  });
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(`/mcp/registry/catalog/${name}`);
   const copy = page.locator("[data-page-description]");
@@ -131,9 +139,9 @@ test("wraps a long catalog identifier without cutting the description on phones"
   }
 });
 
-// Actions sit on the title row at every width, so they stay in one place from
-// page to page however long the description is: centred on the title on wider
-// screens, and starting within its first line where a phone title wraps.
+// Actions sit beside the title whenever both fit without breaking a plain-text
+// title inside a word; on ultra-narrow viewports (320px) where they do not fit
+// together, the actions wrap onto their own row above the description.
 async function expectActionsBesideTitle({
   heading,
   actions,
@@ -149,6 +157,9 @@ async function expectActionsBesideTitle({
       const title = await heading.boundingBox();
       const rect = await actions.boundingBox();
       if (!title || !rect) throw new Error("Missing title or actions");
+      if (width < 360 && rect.y >= title.y + title.height - 1) {
+        return Math.abs(rect.x - title.x) < 2 && rect.x + rect.width <= width;
+      }
       const verticallyAligned =
         width < 1024
           ? rect.y < title.y + title.height

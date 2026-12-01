@@ -244,6 +244,7 @@ export function RuntimeTiersBlock({
         isLoading={isPending}
         hidePaginationWhenSinglePage
         emptyMessage="No tiers yet"
+        columnDropOrder={["memory", "workspace", "cpuLimit", "pools"]}
         fixedWidthColumnIds={[
           "cpuRequest",
           "cpuLimit",

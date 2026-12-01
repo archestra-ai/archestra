@@ -408,6 +408,7 @@ class LlmProviderApiKeyModel {
       id: string;
       name: string;
       baseUrl: string | null;
+      scope: string;
       userId: string | null;
     }>
   > {
@@ -416,6 +417,7 @@ class LlmProviderApiKeyModel {
         id: schema.llmProviderApiKeysTable.id,
         name: schema.llmProviderApiKeysTable.name,
         baseUrl: schema.llmProviderApiKeysTable.baseUrl,
+        scope: schema.llmProviderApiKeysTable.scope,
         userId: schema.llmProviderApiKeysTable.userId,
       })
       .from(schema.llmProviderApiKeysTable)

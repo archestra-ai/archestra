@@ -535,6 +535,7 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
         assertProviderKeyNameIsFree({
           organizationId,
           provider: body.provider,
+          scope,
           ownerId,
           name: body.name,
           baseUrl: body.baseUrl ?? null,
@@ -986,6 +987,7 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           {
             organizationId,
             provider: apiKeyFromDB.provider,
+            scope: current.scope,
             ownerId: current.userId,
             name,
             baseUrl,
@@ -2149,7 +2151,8 @@ async function assertProviderKeyNameIsFree(
   params: {
     organizationId: string;
     provider: SupportedProvider;
-    /** Null for a shared key. */
+    scope?: string | null;
+    /** Null for a shared key or an ownerless personal key. */
     ownerId: string | null;
     name: string;
     baseUrl: string | null;
@@ -2169,11 +2172,15 @@ async function assertProviderKeyNameIsFree(
   ) {
     return { keep: current.name };
   }
+  if (params.ownerId === null && params.scope === "personal") {
+    return "take";
+  }
   const conflict = findResourceNameConflict(
     keys.filter(
       (key) =>
         key.id !== params.editingId &&
         key.userId === params.ownerId &&
+        (params.ownerId !== null || key.scope !== "personal") &&
         sameBaseUrl(key.baseUrl, params.baseUrl),
     ),
     params.name,

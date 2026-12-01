@@ -68,6 +68,7 @@ export default function SecretsSettingsPage() {
       <EmptyState
         icon={KeyRound}
         title="Nothing to manage here"
+        className="rounded-lg border"
         description={
           <>
             This deployment keeps secrets encrypted in its database. This page

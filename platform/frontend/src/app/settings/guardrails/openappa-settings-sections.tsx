@@ -102,7 +102,7 @@ export function OpenAppaEnforcementSetting() {
             onChange={update.mutate}
           />
         ) : (
-          <Skeleton className="h-9 w-48" />
+          <Skeleton className="h-9 w-80" />
         )
       }
     />
@@ -150,7 +150,7 @@ export function OpenAppaPersonApprovalSetting() {
             onChange={update.mutate}
           />
         ) : (
-          <Skeleton className="h-9 w-48" />
+          <Skeleton className="h-9 w-80" />
         )
       }
     />
@@ -433,7 +433,7 @@ export function OpenAppaClientCoverageSetting() {
               <SelectTrigger
                 ref={triggerRef}
                 aria-label="Requests from other clients"
-                className="w-full lg:w-48"
+                className="w-full sm:w-80"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -455,7 +455,7 @@ export function OpenAppaClientCoverageSetting() {
             {confirmation.dialog}
           </>
         ) : (
-          <Skeleton className="h-9 w-48" />
+          <Skeleton className="h-9 w-80" />
         )
       }
     />
@@ -532,7 +532,7 @@ function OptionSelect<T extends string>({
         if (isOption(options, picked)) onChange(picked);
       }}
     >
-      <SelectTrigger aria-label={label} className="w-full lg:w-48">
+      <SelectTrigger aria-label={label} className="w-full sm:w-80">
         <SelectValue />
       </SelectTrigger>
       <SelectContent position="popper" align="end">

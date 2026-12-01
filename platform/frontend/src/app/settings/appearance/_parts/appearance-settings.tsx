@@ -274,7 +274,7 @@ function AppearanceForm({
         </InlineNotice>
       )}
       <AppearancePagesRow />
-      <div ref={sections} className="max-w-3xl divide-y">
+      <div ref={sections} className="divide-y">
         {page.sections.map((id, index) => (
           <section key={id} className={index === 0 ? "pb-6" : "py-6"}>
             <AppearanceEditor

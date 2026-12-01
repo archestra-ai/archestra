@@ -947,4 +947,15 @@ describe("Appearance settings", () => {
     expect(patches).toEqual([]);
     expect(noticeWrites).toEqual([]);
   });
+
+  it("fills the settings content column without an extra max-width cap", async () => {
+    const view = renderSettings();
+    const appNameInput = await screen.findByRole("textbox", {
+      name: "App name",
+    });
+    const sectionsWrapper = appNameInput.closest(".divide-y");
+    expect(sectionsWrapper).not.toBeNull();
+    expect(sectionsWrapper?.className).not.toMatch(/\bmax-w-/);
+    view.unmount();
+  });
 });

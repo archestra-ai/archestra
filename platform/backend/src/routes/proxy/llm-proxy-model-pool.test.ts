@@ -39,6 +39,7 @@ import type { Agent } from "@/types";
 import { openaiAdapterFactory } from "./adapters";
 import { virtualKeyRateLimiter } from "./llm-proxy-auth";
 import anthropicProxyRoutes from "./routes/anthropic";
+import githubCopilotProxyRoutes from "./routes/github-copilot";
 import openAiProxyRoutes from "./routes/openai";
 
 setupTestCacheManager();
@@ -88,6 +89,7 @@ describe("Model pools - LLM Proxy", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     await app.close();
   });
@@ -729,6 +731,229 @@ describe("Model pools - LLM Proxy", () => {
         expect(actual).toBeLessThanOrEqual(expected);
       }
     });
+  }
+
+  for (const route of ["anthropic", "github-copilot"] as const) {
+    for (const stream of [false, true]) {
+      test(`sends a ${route} Messages request to a Claude member on GitHub Copilot untranslated (stream: ${stream})`, async ({
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeMember,
+        makeUser,
+      }) => {
+        await app.register(
+          route === "anthropic"
+            ? anthropicProxyRoutes
+            : githubCopilotProxyRoutes,
+        );
+        const reply = {
+          id: "msg_copilot",
+          type: "message",
+          role: "assistant",
+          model: "claude-sonnet-4.5",
+          content: [
+            { type: "thinking", thinking: "Greet back", signature: "sig_1" },
+            { type: "text", text: "Hi" },
+          ],
+          stop_reason: "end_turn",
+          stop_sequence: null,
+          usage: {
+            input_tokens: 4,
+            output_tokens: 6,
+            cache_read_input_tokens: 30,
+            cache_creation_input_tokens: 0,
+          },
+        };
+        const events = [
+          {
+            type: "message_start",
+            message: {
+              ...reply,
+              content: [],
+              usage: { ...reply.usage, output_tokens: 0 },
+            },
+          },
+          {
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "thinking", thinking: "" },
+          },
+          {
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "thinking_delta", thinking: "Greet back" },
+          },
+          {
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "signature_delta", signature: "sig_1" },
+          },
+          { type: "content_block_stop", index: 0 },
+          {
+            type: "content_block_start",
+            index: 1,
+            content_block: { type: "text", text: "" },
+          },
+          {
+            type: "content_block_delta",
+            index: 1,
+            delta: { type: "text_delta", text: "Hi" },
+          },
+          { type: "content_block_stop", index: 1 },
+          {
+            type: "message_delta",
+            delta: { stop_reason: "end_turn", stop_sequence: null },
+            usage: { output_tokens: 6 },
+          },
+          { type: "message_stop" },
+        ];
+        // Copilot itself is the stub: its token exchange, then its API.
+        const upstream: { url: string; beta: string | null; body: unknown }[] =
+          [];
+        const realFetch = globalThis.fetch;
+        vi.stubGlobal(
+          "fetch",
+          async (input: string | URL | Request, init?: RequestInit) => {
+            const url = String(input instanceof Request ? input.url : input);
+            if (url.includes("copilot_internal"))
+              return Response.json({
+                token: "copilot-bearer",
+                expires_at: Math.floor(Date.now() / 1000) + 1800,
+              });
+            if (!url.startsWith("https://api.githubcopilot.com"))
+              return realFetch(input, init);
+            upstream.push({
+              url,
+              beta: new Headers(init?.headers).get("anthropic-beta"),
+              body: JSON.parse(String(init?.body)),
+            });
+            return stream
+              ? new Response(
+                  events
+                    .map(
+                      (event) =>
+                        `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+                    )
+                    .join(""),
+                  { headers: { "content-type": "text/event-stream" } },
+                )
+              : Response.json(reply);
+          },
+        );
+
+        // A Copilot subscription is its owner's alone, as is the key to it.
+        const user = await makeUser();
+        await makeMember(user.id, proxy.organizationId);
+        const copilot = await makeLlmProviderApiKey(
+          proxy.organizationId,
+          (await makeSecret({ secret: { apiKey: "gho_pool_member" } })).id,
+          { provider: "github-copilot", userId: user.id },
+        );
+        const { value: virtualKey, virtualKey: virtualKeyRow } =
+          await VirtualApiKeyModel.create({
+            organizationId: proxy.organizationId,
+            name: "claude-code",
+            authorId: user.id,
+            providerApiKeys: [
+              { provider: "github-copilot", providerApiKeyId: copilot.id },
+            ],
+          });
+        const pool = await ModelPoolModel.create({
+          organizationId: proxy.organizationId,
+          input: {
+            name: "claude-pool",
+            members: [
+              {
+                providerApiKeyId: copilot.id,
+                modelId: "claude-sonnet-4.5",
+                priority: 1,
+                weight: 1,
+                enabled: true,
+              },
+            ],
+          },
+        });
+        await ModelPoolModel.setPoolsForVirtualApiKey({
+          organizationId: proxy.organizationId,
+          virtualApiKeyId: virtualKeyRow.id,
+          poolIds: [pool.id],
+        });
+        const payload = {
+          model: "claude-pool",
+          max_tokens: 2048,
+          thinking: { type: "enabled", budget_tokens: 1024 },
+          system: [
+            {
+              type: "text",
+              text: "You are terse.",
+              cache_control: { type: "ephemeral" },
+            },
+          ],
+          messages: [
+            { role: "user", content: "hello" },
+            {
+              role: "assistant",
+              content: [
+                { type: "thinking", thinking: "Greet", signature: "sig_0" },
+                { type: "text", text: "Hello" },
+              ],
+            },
+            {
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: "again",
+                  cache_control: { type: "ephemeral" },
+                },
+              ],
+            },
+          ],
+          stream,
+        };
+
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/${route}/${proxy.id}/v1/messages`,
+          remoteAddress: "203.0.113.5",
+          headers: {
+            "content-type": "application/json",
+            "x-api-key": virtualKey,
+            "anthropic-version": "2023-06-01",
+            "anthropic-beta": "interleaved-thinking-2025-05-14",
+          },
+          payload,
+        });
+
+        expect(response.statusCode, response.body).toBe(200);
+        expect(response.headers["x-archestra-pool"]).toBe("claude-pool");
+        expect(response.headers["x-archestra-provider-key"]).toBe(copilot.id);
+        // Copilot's Messages endpoint, never its chat completions one.
+        expect(upstream).toEqual([
+          {
+            url: "https://api.githubcopilot.com/v1/messages",
+            beta: "interleaved-thinking-2025-05-14",
+            body: { ...payload, model: "claude-sonnet-4.5" },
+          },
+        ]);
+        if (stream) {
+          expect(response.body).toContain('"type":"thinking_delta"');
+          expect(response.body).toContain('"signature":"sig_1"');
+          expect(response.body).toContain('"type":"message_stop"');
+        } else {
+          expect(response.json()).toMatchObject({
+            content: reply.content,
+            usage: { cache_read_input_tokens: 30 },
+          });
+        }
+        const [row] = await db.select().from(schema.interactionsTable);
+        expect(row).toMatchObject({
+          providerApiKeyId: copilot.id,
+          modelPoolId: pool.id,
+          attemptOutcome: "answered",
+        });
+      });
+    }
   }
 
   test("logs the last member's failure at cost 0 with its reason", async ({

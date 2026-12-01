@@ -133,6 +133,8 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.base.sha }}
           path: .generation-policy
+          # History for the image search below.
+          fetch-depth: 40
       # CI publishes a platform image for each tree it builds, keyed by a hash
       # of the tree, and a release PR is never built: its version bumps give it
       # a hash of its own, so the capture found no image and built one here,
@@ -140,7 +142,13 @@ jobs:
       # of the base commit is the same application: use it when the PR changes
       # nothing in platform/ beyond what release-please writes. The e2e image
       # carries no release version, so the bumps would not show either way.
-      - name: Find the platform image CI built for the base commit
+      #
+      # Many commits on the base branch have no image either: CI builds one
+      # only for the trees it runs e2e on. The search therefore walks back
+      # from the base commit to the newest one that has an image. Its
+      # screenshots miss what the commits after it changed in the app; the
+      # next release PR generation captures that.
+      - name: Find the newest platform image CI built at or before the base commit
         id: platform-image
         run: |
           set -euo pipefail
@@ -151,14 +159,27 @@ jobs:
             printf '%s\n' "$other"
             exit 0
           fi
-          hash=$(cd .generation-policy && bash .github/scripts/e2e-image-input-hash.sh platform)
-          image="ghcr.io/archestra-ai/ci/platform:input-${hash}"
-          if docker manifest inspect "$image" > /dev/null 2>&1; then
-            echo "image=${image}" >> "$GITHUB_OUTPUT"
-            echo "Using ${image}, built for base ${BASE_SHA}"
-          else
-            echo "::notice::No image is published for base ${BASE_SHA} (${image}); the capture resolves its own image."
-          fi
+          # The hash script reads HEAD, and .generation-policy stays on the
+          # base commit for the trusted scripts later steps run from it.
+          search="${RUNNER_TEMP}/platform-image-search"
+          git -C .generation-policy worktree add --quiet --detach "$search" "$BASE_SHA"
+          behind=0
+          for commit in $(git -C .generation-policy rev-list --first-parent "$BASE_SHA"); do
+            git -C "$search" checkout --quiet --detach "$commit"
+            hash=$(cd "$search" && bash .github/scripts/e2e-image-input-hash.sh platform)
+            image="ghcr.io/archestra-ai/ci/platform:input-${hash}"
+            if docker manifest inspect "$image" > /dev/null 2>&1; then
+              echo "image=${image}" >> "$GITHUB_OUTPUT"
+              if [[ "$behind" -eq 0 ]]; then
+                echo "Using ${image}, built for base ${BASE_SHA}"
+              else
+                echo "::notice::Using ${image}, built for ${commit}, ${behind} commits before base ${BASE_SHA}: the base has no image."
+              fi
+              exit 0
+            fi
+            behind=$((behind + 1))
+          done
+          echo "::notice::No image is published for any of the ${behind} commits searched from base ${BASE_SHA}; the capture resolves its own image."
       - uses: $/.github/actions/capture-docs-screenshots
         with:
           platform-image: ${{ steps.platform-image.outputs.image }}

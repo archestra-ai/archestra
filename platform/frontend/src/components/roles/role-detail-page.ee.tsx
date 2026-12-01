@@ -10,12 +10,11 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
 } from "@/app/settings/layout";
-import Link from "@/components/link";
 import { PageBackLink } from "@/components/page-back-link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { RoleTypeIcon } from "@/components/role-type-icon";
@@ -46,21 +45,26 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useRouter } from "@/lib/navigation";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useRole } from "@/lib/role.query";
 import { PermissionList } from "./permission-list.ee";
 import { RoleDeleteDialog } from "./role-delete-dialog.ee";
 import { downloadRoleAsJson } from "./role-export";
-import { ROLE_PERMISSIONS_INTRO } from "./role-form.ee";
 import { RoleUsage } from "./role-usage.ee";
+import {
+  ROLE_PERMISSIONS_INTRO,
+  RoleWizardDialog,
+} from "./role-wizard-dialog.ee";
 
 /**
- * A role, read-only: its permissions, and who holds it. Editing is a page of
- * its own; a built-in role has none, so its Edit is disabled and the way to
- * change it is a new role started from it.
+ * A role, read-only: its permissions, and who holds it. Custom roles open a
+ * 2-step wizard dialog from Edit; a built-in role cannot be edited, so its
+ * Edit button is disabled and the way to change it is starting a new role from
+ * it.
  */
 export function RoleDetailPage({ roleId }: { roleId: string }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const setPageHeader = useSetSettingsPageHeader();
   const setActionButton = useSetSettingsAction();
   const {
@@ -70,6 +74,8 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
     error,
     refetch,
   } = useRole(roleId, { withUsage: true });
+  const [editOpen, setEditOpen] = useState(false);
+  const [duplicateOpen, setDuplicateOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [isLeavingAfterDelete, setIsLeavingAfterDelete] = useState(false);
   const heldRoleRef = useRef<typeof role>(null);
@@ -83,6 +89,21 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
   const { data: canCreate } = useHasPermissions({ ac: ["create"] });
   const { data: canDelete } = useHasPermissions({ ac: ["delete"] });
   const href = `/settings/roles/${roleId}`;
+  const editFromUrl = searchParams?.get("edit") === "1";
+
+  const handleEditOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      setEditOpen(nextOpen);
+      if (!nextOpen && editFromUrl && searchParams) {
+        const params = new URLSearchParams(searchParams.toString());
+        params.delete("edit");
+        const query = params.toString();
+        const target = query ? `${href}?${query}` : href;
+        (router.replace ?? router.push)(target);
+      }
+    },
+    [editFromUrl, href, router, searchParams],
+  );
 
   useLayoutEffect(() => {
     setPageHeader({
@@ -132,7 +153,7 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
           <PermissionButton
             permissions={{ ac: ["update"] }}
             size="sm"
-            onClick={() => router.push(`${href}/edit`)}
+            onClick={() => setEditOpen(true)}
           >
             <Pencil className="size-4" />
             <span className="max-sm:sr-only">Edit</span>
@@ -147,11 +168,9 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {canCreate && (
-              <DropdownMenuItem asChild>
-                <Link href={`/settings/roles/new?from=${displayedRole.id}`}>
-                  <Copy className="size-4" />
-                  New role from this one
-                </Link>
+              <DropdownMenuItem onClick={() => setDuplicateOpen(true)}>
+                <Copy className="size-4" />
+                New role from this one
               </DropdownMenuItem>
             )}
             <DropdownMenuItem onClick={() => downloadRoleAsJson(displayedRole)}>
@@ -221,6 +240,20 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
           <PermissionList permissions={displayedRole.permission} />
         </SettingsSection>
       </SettingsSectionGroup>
+      {!displayedRole.predefined && (editOpen || editFromUrl) && (
+        <RoleWizardDialog
+          open
+          onOpenChange={handleEditOpenChange}
+          role={displayedRole}
+        />
+      )}
+      {duplicateOpen && (
+        <RoleWizardDialog
+          open
+          onOpenChange={setDuplicateOpen}
+          initialFromRoleId={displayedRole.id}
+        />
+      )}
       {/* The Usage section above lists the holders, so no link to them. */}
       <RoleDeleteDialog
         role={deleteOpen ? displayedRole : null}

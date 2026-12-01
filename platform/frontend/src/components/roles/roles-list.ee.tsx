@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 "use client";
 
 import {
@@ -41,7 +42,7 @@ import { DataTable } from "@/components/ui/data-table";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
-import { useRouter } from "@/lib/navigation";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useAllMatchingRoles,
   useRoles,
@@ -55,6 +56,7 @@ import {
 } from "./role-delete-dialog.ee";
 import { downloadRoleAsJson } from "./role-export";
 import { describeRoleHolders } from "./role-holders.ee";
+import { RoleWizardDialog } from "./role-wizard-dialog.ee";
 
 type Role = archestraApiTypes.GetRoleResponses["200"];
 
@@ -66,30 +68,63 @@ type Role = archestraApiTypes.GetRoleResponses["200"];
  */
 export function RolesList({ headerAction }: { headerAction?: ReactNode }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const setActionButton = useSetSettingsAction();
   const { data: roles, isPending } = useRoles();
   const hasCustomRoles = (roles ?? []).some((role) => !role.predefined);
+  const [createOpen, setCreateOpen] = useState(false);
+
+  const createFromUrl = searchParams?.get("create") === "1";
+  const fromRoleUrl = searchParams?.get("from") ?? null;
+  const editRoleIdFromUrl = searchParams?.get("edit") ?? null;
+  const urlEditRole = useMemo(
+    () =>
+      editRoleIdFromUrl
+        ? ((roles ?? []).find(
+            (entry) => entry.id === editRoleIdFromUrl && !entry.predefined,
+          ) ?? null)
+        : null,
+    [editRoleIdFromUrl, roles],
+  );
+
+  const clearDialogQueryParams = useCallback(
+    (...keys: string[]) => {
+      if (!searchParams) return;
+      const params = new URLSearchParams(searchParams.toString());
+      let changed = false;
+      for (const key of keys) {
+        if (params.has(key)) {
+          params.delete(key);
+          changed = true;
+        }
+      }
+      if (!changed) return;
+      const query = params.toString();
+      const target = query ? `/settings/roles?${query}` : "/settings/roles";
+      (router.replace ?? router.push)(target);
+    },
+    [router, searchParams],
+  );
 
   const createButton = useMemo(
     () => (
       <PermissionButton
         permissions={{ ac: ["create"] }}
         size="sm"
-        onClick={() => router.push("/settings/roles/new")}
+        onClick={() => setCreateOpen(true)}
       >
         <Plus className="h-4 w-4" />
         <span>Create custom role</span>
       </PermissionButton>
     ),
-    [router],
+    [],
   );
 
   useLayoutEffect(() => {
     setActionButton(createButton);
-    // Warm the dynamic detail/edit chunks while the list is open so clicking a
-    // role row transitions in one paint instead of stalling on chunk fetch.
+    // Warm the dynamic detail chunk while the list is open so clicking a role
+    // row transitions in one paint instead of stalling on chunk fetch.
     void import("./role-detail-page.ee");
-    void import("./role-edit-page.ee");
 
     return () => setActionButton(null);
   }, [setActionButton, createButton]);
@@ -106,6 +141,25 @@ export function RolesList({ headerAction }: { headerAction?: ReactNode }) {
         />
       ) : (
         <RolesTable headerAction={headerAction} />
+      )}
+      {(createOpen || createFromUrl) && (
+        <RoleWizardDialog
+          open
+          onOpenChange={(nextOpen) => {
+            setCreateOpen(nextOpen);
+            if (!nextOpen) clearDialogQueryParams("create", "from");
+          }}
+          initialFromRoleId={createFromUrl ? fromRoleUrl : null}
+        />
+      )}
+      {urlEditRole !== null && (
+        <RoleWizardDialog
+          open
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) clearDialogQueryParams("edit");
+          }}
+          role={urlEditRole}
+        />
       )}
       <BuiltInRolesDialog />
     </>
@@ -165,6 +219,7 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
       { enabled: allMatchingSelected },
     );
 
+  const [roleToEdit, setRoleToEdit] = useState<Role | null>(null);
   const [roleToDelete, setRoleToDelete] = useState<Role | null>(null);
 
   // Sort: predefined first, then custom
@@ -283,8 +338,7 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
                 icon: <Pencil className="h-4 w-4" />,
                 label: "Edit role",
                 permissions: { ac: ["update"] },
-                onClick: () =>
-                  router.push(`/settings/roles/${role.id}/edit?from=list`),
+                onClick: () => setRoleToEdit(role),
               },
               exportRole,
               {
@@ -404,6 +458,16 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
           </>
         )}
       </BulkActionsScope>
+
+      {roleToEdit !== null && (
+        <RoleWizardDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setRoleToEdit(null);
+          }}
+          role={roleToEdit}
+        />
+      )}
 
       <RoleDeleteDialog
         role={roleToDelete}

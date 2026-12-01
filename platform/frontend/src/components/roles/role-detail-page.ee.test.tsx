@@ -16,7 +16,11 @@ import {
   vi,
 } from "vitest";
 import type { SettingsPageHeader } from "@/app/settings/layout";
-import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import {
+  useAllPermissions,
+  useHasPermissions,
+  useSession,
+} from "@/lib/auth/auth.query";
 import { authClient } from "@/lib/clients/auth/auth-client";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { RoleDetailPage } from "./role-detail-page.ee";
@@ -80,6 +84,24 @@ beforeEach(() => {
   vi.mocked(useRouter).mockReturnValue({ push: vi.fn() } as never);
   vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams() as never);
   vi.mocked(useHasPermissions).mockReturnValue({ data: true } as never);
+  vi.mocked(useAllPermissions).mockReturnValue({
+    data: predefinedPermissionsMap.admin,
+  } as never);
+  server.use(
+    http.get(`${API_ORIGIN}/api/roles`, () =>
+      HttpResponse.json({
+        data: [adminRole, customRole],
+        pagination: {
+          currentPage: 1,
+          limit: 100,
+          total: 2,
+          totalPages: 1,
+          hasNext: false,
+          hasPrev: false,
+        },
+      }),
+    ),
+  );
   vi.mocked(useSession).mockReturnValue({
     data: { session: { activeOrganizationId: "org-1" } },
     isPending: false,
@@ -108,7 +130,10 @@ function renderPage(roleId: string) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
-  return render(<RoleDetailPage roleId={roleId} />, { wrapper });
+  return {
+    queryClient,
+    ...render(<RoleDetailPage roleId={roleId} />, { wrapper }),
+  };
 }
 
 /** The header the page last handed the settings layout. */
@@ -117,9 +142,11 @@ function lastHeader(): SettingsPageHeader {
 }
 
 /** The page's action buttons, rendered on their own so they can be queried. */
-function renderActions() {
+function renderActions(queryClient: QueryClient) {
   const node = layout.setActionButton.mock.lastCall?.[0];
-  return render(<>{node}</>);
+  return render(
+    <QueryClientProvider client={queryClient}>{node}</QueryClientProvider>,
+  );
 }
 
 describe("RoleDetailPage", () => {
@@ -133,24 +160,36 @@ describe("RoleDetailPage", () => {
     expect(lastHeader().description).toBe("Reads everything, changes nothing.");
   });
 
-  it("a custom role's Edit opens the edit page and its menu offers Delete", async () => {
+  it("a custom role's Edit opens the 2-step edit wizard dialog", async () => {
     const push = vi.fn();
     vi.mocked(useRouter).mockReturnValue({ push } as never);
-    renderPage("role-1");
+    const { queryClient } = renderPage("role-1");
     await screen.findByRole("region", { name: "Agents" });
-    const actions = renderActions();
+    const actions = renderActions(queryClient);
     const edit = within(actions.container).getByRole("button", {
       name: "Edit",
     });
     expect(edit).toBeEnabled();
     edit.click();
-    expect(push).toHaveBeenCalledWith("/settings/roles/role-1/edit");
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit custom role",
+    });
+    expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveValue(
+      "Reviewer",
+    );
+    expect(
+      within(dialog).getByRole("button", { name: "Details" }),
+    ).toBeVisible();
+    expect(
+      within(dialog).getByRole("button", { name: "Permissions" }),
+    ).toBeVisible();
+    expect(push).not.toHaveBeenCalled();
   });
 
   it("a built-in role cannot be edited, only started from", async () => {
-    renderPage("admin");
+    const { queryClient } = renderPage("admin");
     await screen.findByRole("region", { name: "Agents" });
-    const actions = renderActions();
+    const actions = renderActions(queryClient);
     expect(
       within(actions.container).getByRole("button", { name: "Edit" }),
     ).toBeDisabled();

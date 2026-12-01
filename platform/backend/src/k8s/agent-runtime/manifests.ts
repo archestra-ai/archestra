@@ -278,10 +278,10 @@ export function buildAgentRuntimeSandbox(
                 })),
               }
             : {}),
-          // A sandboxing runtime (gVisor) gives the run its own kernel. It
-          // cannot host a privileged container, so a privileged run, which
-          // needs one for nested Docker, keeps the node's default runtime.
-          ...(spec.runtimeClassName && !spec.privileged
+          // A sandboxing runtime (gVisor, Kata) gives the run its own kernel.
+          // resolveAgentRuntimeClassName already left it out for a privileged
+          // run on gVisor, which cannot host a privileged container.
+          ...(spec.runtimeClassName
             ? { runtimeClassName: spec.runtimeClassName }
             : {}),
           // The agent authenticates to the platform with credentials mounted

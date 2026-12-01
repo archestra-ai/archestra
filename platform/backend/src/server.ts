@@ -1347,6 +1347,10 @@ function registerWebServerShutdown(
         fastify.log.info("Public-endpoints listener closed");
       }
 
+      // A run or chat aborted by shutdown leaves its loopback connections
+      // open, and close() waits on them until the forced exit, which skips the
+      // cleanup below. The request drain has finished, so nothing is cut short.
+      fastify.server.closeAllConnections();
       await fastify.close();
       fastify.log.info("Main server closed");
       await drainBackgroundWork();

@@ -830,8 +830,19 @@ COPY docker/dagger-engine.quickstart.yaml /app/dagger-engine.quickstart.yaml
 # keep this version in step with the Agent Runtime prerequisites in
 # docs/pages/platform-deployment.md.
 ARG AGENT_SANDBOX_VERSION=v1.0.1
-RUN wget -O /app/agent-sandbox.quickstart.yaml \
-        "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/${AGENT_SANDBOX_VERSION}/sandbox-with-extensions.yaml" && \
+# GitHub answers a release download with a short-lived signed link, and that
+# link is sometimes refused the moment it is issued. BusyBox wget has no retry
+# option, so retry here; each attempt gets a new link.
+RUN attempt=1; \
+    until wget -q -T 60 -O /app/agent-sandbox.quickstart.yaml \
+        "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/${AGENT_SANDBOX_VERSION}/sandbox-with-extensions.yaml"; do \
+        if [ "$attempt" -ge 3 ]; then \
+            echo "ERROR: could not download the Agent Sandbox manifest" >&2; \
+            exit 1; \
+        fi; \
+        attempt=$((attempt + 1)); \
+        sleep 5; \
+    done && \
     echo "460c1e0272c793c98de82482aed57db1bddb0afcb979c19325dc6cc52289c44c  /app/agent-sandbox.quickstart.yaml" | sha256sum -c -
 # The pre-baked Dagger Engine docker-archive. Quickstart kind-loads it into the
 # embedded node at boot so the engine starts offline instead of pulling ~352MB

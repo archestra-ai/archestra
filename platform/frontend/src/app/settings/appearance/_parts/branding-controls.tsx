@@ -3,6 +3,7 @@
 import { getThemeItemById, MAX_FAVICON_SIZE_BYTES } from "@archestra/shared";
 import { Check, ChevronDown, ChevronUp, Upload, X } from "lucide-react";
 import { useRef, useState } from "react";
+import { SettingsBlock } from "@/components/settings/settings-block";
 import { Button } from "@/components/ui/button";
 import { FieldDescription } from "@/components/ui/field-description";
 import { Input } from "@/components/ui/input";
@@ -42,14 +43,15 @@ export function BrandingAssets({
   onProblem: (field: LogoField, problem: string | null) => void;
 }) {
   return (
-    <div className="space-y-3">
-      <div className="space-y-2">
-        <Label id="appearance-assets-label">Logos</Label>
-        <FieldDescription id="appearance-assets-description">
+    <SettingsBlock
+      title={<span id="appearance-assets-label">Logos</span>}
+      description={
+        <span id="appearance-assets-description">
           Click an asset to upload or replace it. PNG or SVG, up to 2 MB. The
           favicon accepts PNG only, up to {MAX_FAVICON_SIZE_BYTES / 1024} KB.
-        </FieldDescription>
-      </div>
+        </span>
+      }
+    >
       <fieldset
         aria-labelledby="appearance-assets-label"
         aria-describedby="appearance-assets-description"
@@ -68,7 +70,7 @@ export function BrandingAssets({
           />
         ))}
       </fieldset>
-    </div>
+    </SettingsBlock>
   );
 }
 
@@ -91,73 +93,80 @@ export function BrandingPalette({
     : themes.filter((theme) => featuredIds.has(theme.id));
   const selection = themes.find((theme) => theme.id === selected);
   return (
-    <div className="space-y-3">
-      <div className="space-y-2">
-        <Label id="appearance-palette-label">Color theme</Label>
-        <FieldDescription id="appearance-palette-description">
+    <SettingsBlock
+      title={<span id="appearance-palette-label">Color theme</span>}
+      description={
+        <span id="appearance-palette-description">
           Choose a palette for your organization. Each swatch shows its actual
           theme colors.
-        </FieldDescription>
-      </div>
-      <fieldset
-        aria-labelledby="appearance-palette-label"
-        aria-describedby="appearance-palette-description"
-        className="grid grid-cols-2 gap-2 sm:grid-cols-4"
-      >
-        {visible.map((theme) => {
-          const colors = getThemeItemById(theme.id)?.cssVars.light;
-          const active = theme.id === selected;
-          return (
-            <UnstyledButton
-              key={theme.id}
-              aria-label={theme.name}
-              aria-pressed={active}
-              disabled={disabled}
-              onClick={() => onChange(theme.id)}
-              className={cn(
-                "min-w-0 rounded-md border p-2 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
-                active ? "border-primary ring-1 ring-primary" : "border-border",
-              )}
-            >
-              <span
-                aria-hidden="true"
-                className="mb-2 flex h-4 overflow-hidden rounded-sm forced-color-adjust-none"
-              >
-                {SWATCH_COLORS.map((key) => (
-                  <span
-                    key={key}
-                    className="flex-1"
-                    style={{ backgroundColor: colors?.[key] }}
-                  />
-                ))}
-              </span>
-              <span className="flex min-w-0 items-center justify-between gap-1">
-                <span className="truncate text-xs">{theme.name}</span>
-                {active && (
-                  <Check aria-hidden="true" className="size-3 shrink-0" />
-                )}
-              </span>
-            </UnstyledButton>
-          );
-        })}
-      </fieldset>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">{selection?.name}</span>
-        <Button
-          size="xs"
-          variant="ghost"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
+        </span>
+      }
+    >
+      <div className="space-y-3">
+        <fieldset
+          aria-labelledby="appearance-palette-label"
+          aria-describedby="appearance-palette-description"
+          className="grid grid-cols-2 gap-2 sm:grid-cols-4"
         >
-          {expanded ? <ChevronUp /> : <ChevronDown />}
-          <span>
-            {expanded
-              ? "Show fewer palettes"
-              : `Browse all ${themes.length} palettes`}
+          {visible.map((theme) => {
+            const colors = getThemeItemById(theme.id)?.cssVars.light;
+            const active = theme.id === selected;
+            return (
+              <UnstyledButton
+                key={theme.id}
+                aria-label={theme.name}
+                aria-pressed={active}
+                disabled={disabled}
+                onClick={() => onChange(theme.id)}
+                className={cn(
+                  "min-w-0 rounded-md border p-2 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                  active
+                    ? "border-primary ring-1 ring-primary"
+                    : "border-border",
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className="mb-2 flex h-4 overflow-hidden rounded-sm forced-color-adjust-none"
+                >
+                  {SWATCH_COLORS.map((key) => (
+                    <span
+                      key={key}
+                      className="flex-1"
+                      style={{ backgroundColor: colors?.[key] }}
+                    />
+                  ))}
+                </span>
+                <span className="flex min-w-0 items-center justify-between gap-1">
+                  <span className="truncate text-xs">{theme.name}</span>
+                  {active && (
+                    <Check aria-hidden="true" className="size-3 shrink-0" />
+                  )}
+                </span>
+              </UnstyledButton>
+            );
+          })}
+        </fieldset>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-muted-foreground">
+            {selection?.name}
           </span>
-        </Button>
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? <ChevronUp /> : <ChevronDown />}
+            <span>
+              {expanded
+                ? "Show fewer palettes"
+                : `Browse all ${themes.length} palettes`}
+            </span>
+          </Button>
+        </div>
       </div>
-    </div>
+    </SettingsBlock>
   );
 }
 

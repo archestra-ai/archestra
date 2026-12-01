@@ -43,7 +43,7 @@ export function AppearancePagesRow() {
   return (
     <nav
       aria-label="Appearance pages"
-      className="flex flex-wrap gap-1 lg:hidden"
+      className="mb-6 flex flex-wrap gap-1 lg:hidden"
     >
       {APPEARANCE_PAGES.map((page) => {
         const active =

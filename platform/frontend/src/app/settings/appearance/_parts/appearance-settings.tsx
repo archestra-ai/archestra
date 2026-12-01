@@ -263,41 +263,42 @@ function AppearanceForm({
   };
 
   return (
-    <SettingsSectionStack className="min-w-0 space-y-4">
+    <div className="min-w-0">
       <SmallTeamTierBanner />
+      <AppearancePagesRow />
       {!canEdit && (
-        <InlineNotice variant="neutral">
+        <InlineNotice variant="neutral" className="mb-6">
           <Info />
           <InlineNoticeText>
             Your role cannot update organization settings.
           </InlineNoticeText>
         </InlineNotice>
       )}
-      <AppearancePagesRow />
-      <div ref={sections} className="divide-y">
-        {page.sections.map((id, index) => (
-          <section key={id} className={index === 0 ? "pb-6" : "py-6"}>
+      <SettingsSectionStack className="min-w-0">
+        <div ref={sections} className="space-y-8">
+          {page.sections.map((id) => (
             <AppearanceEditor
+              key={id}
               id={id}
               form={form}
               canEdit={canEdit && !saving}
               showErrors={showErrors}
             />
-          </section>
-        ))}
-      </div>
-      <SettingsSaveBar
-        hasChanges={canEdit && isDirty}
-        isSaving={saving}
-        permissions={{ organizationSettings: ["update"] }}
-        // The layout keeps edits while moving between appearance pages.
-        editsSurviveWithin="/settings/appearance"
-        onSave={save}
-        onCancel={() => {
-          form.reset(appearanceDefaults(organization, notification));
-          setShowErrors(false);
-        }}
-      />
-    </SettingsSectionStack>
+          ))}
+        </div>
+        <SettingsSaveBar
+          hasChanges={canEdit && isDirty}
+          isSaving={saving}
+          permissions={{ organizationSettings: ["update"] }}
+          // The layout keeps edits while moving between appearance pages.
+          editsSurviveWithin="/settings/appearance"
+          onSave={save}
+          onCancel={() => {
+            form.reset(appearanceDefaults(organization, notification));
+            setShowErrors(false);
+          }}
+        />
+      </SettingsSectionStack>
+    </div>
   );
 }

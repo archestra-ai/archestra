@@ -948,14 +948,57 @@ describe("Appearance settings", () => {
     expect(noticeWrites).toEqual([]);
   });
 
-  it("fills the settings content column without an extra max-width cap", async () => {
+  it("renders SettingsBlock sections across all three sub-pages without an extra max-width cap", async () => {
     const view = renderSettings();
-    const appNameInput = await screen.findByRole("textbox", {
-      name: "App name",
-    });
-    const sectionsWrapper = appNameInput.closest(".divide-y");
-    expect(sectionsWrapper).not.toBeNull();
-    expect(sectionsWrapper?.className).not.toMatch(/\bmax-w-/);
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "App name" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "OpenGraph description" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Footer text" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Logos" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Color theme" }),
+    ).toBeVisible();
+
+    const appNameInput = screen.getByRole("textbox", { name: "App name" });
+    for (
+      let node: HTMLElement | null = appNameInput;
+      node;
+      node = node.parentElement
+    ) {
+      expect(node.className).not.toMatch(/\bmax-w-/);
+    }
+
+    view.navigate("chat");
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Chat placeholders" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Animate placeholders" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Chat links" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Support message" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Show detailed errors" }),
+    ).toBeVisible();
+
+    view.navigate("other");
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Onboarding" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Site notification" }),
+    ).toBeVisible();
     view.unmount();
   });
 });

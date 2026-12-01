@@ -83,21 +83,21 @@ describe("Vertex AI location resolution", () => {
   });
 
   describe("with a multi-region location", () => {
-    test.each(["eu", "us"])(
-      "serves global-only models from %s without the global endpoint",
-      (location) => {
-        config.llm.gemini.vertexAi.location = location;
-        // The multi-region endpoints serve the global-only generations, so
-        // they stay in the configured multi-region for data residency.
-        expect(isVertexModelReachable("gemini-3.5-flash")).toBe(true);
-        expect(isVertexModelReachable("gemini-embedding-2")).toBe(true);
-        expect(resolveVertexLocation("gemini-3.5-flash")).toBe(location);
+    test.each([
+      "eu",
+      "us",
+    ])("serves global-only models from %s without the global endpoint", (location) => {
+      config.llm.gemini.vertexAi.location = location;
+      // The multi-region endpoints serve the global-only generations, so
+      // they stay in the configured multi-region for data residency.
+      expect(isVertexModelReachable("gemini-3.5-flash")).toBe(true);
+      expect(isVertexModelReachable("gemini-embedding-2")).toBe(true);
+      expect(resolveVertexLocation("gemini-3.5-flash")).toBe(location);
 
-        config.llm.gemini.vertexAi.allowGlobalEndpoint = true;
-        expect(resolveVertexLocation("gemini-3.5-flash")).toBe(location);
-        expect(resolveVertexLocation("gemini-2.5-pro")).toBe(location);
-      },
-    );
+      config.llm.gemini.vertexAi.allowGlobalEndpoint = true;
+      expect(resolveVertexLocation("gemini-3.5-flash")).toBe(location);
+      expect(resolveVertexLocation("gemini-2.5-pro")).toBe(location);
+    });
   });
 
   test("falls back to the configured location when no model is given", () => {

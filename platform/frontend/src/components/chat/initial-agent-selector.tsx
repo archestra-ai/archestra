@@ -932,16 +932,6 @@ export const InitialAgentSelector = memo(function InitialAgentSelector({
         <DialogContent
           className="max-w-3xl h-[700px] p-0 gap-0 overflow-hidden flex flex-col"
           onCloseAutoFocus={(e) => e.preventDefault()}
-          // Toasts (Undo) render outside the dialog; using one must not
-          // count as clicking away from it.
-          onInteractOutside={(event) => {
-            if (
-              event.target instanceof Element &&
-              event.target.closest("[data-sonner-toaster]")
-            ) {
-              event.preventDefault();
-            }
-          }}
           showCloseButton={false}
         >
           <DialogTitle className="sr-only">

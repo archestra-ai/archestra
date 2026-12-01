@@ -39,26 +39,18 @@ export async function createTeam(params: {
   name: string;
   description: string;
 }): Promise<void> {
-  const createTeamButton = params.page.getByRole("button", {
-    name: "Create Team",
-  });
+  const createTeamButton = params.page
+    .getByRole("button", { name: "Create team" })
+    .first();
   await expect(createTeamButton).toBeVisible({ timeout: 15_000 });
   await expect(createTeamButton).toBeEnabled({ timeout: 10_000 });
   await createTeamButton.click();
 
   const dialog = params.page.getByRole("dialog");
   await expect(dialog).toBeVisible({ timeout: 10_000 });
-  await params.page.getByLabel("Team Name").fill(params.name);
+  await params.page.getByLabel("Team name").fill(params.name);
   await params.page.getByLabel("Description").fill(params.description);
-  await dialog.getByRole("button", { name: "Create Team" }).click();
-  // After a successful create the dialog stays open and switches to edit mode
-  // (so members/sync can be configured right away) — wait for the switch,
-  // then close it. Escape rather than Cancel: the "created" toast sits over
-  // the dialog footer on narrow viewports and intercepts the click.
-  await expect(
-    dialog.getByRole("button", { name: "Save Changes" }),
-  ).toBeVisible({ timeout: 10_000 });
-  await params.page.keyboard.press("Escape");
+  await dialog.getByRole("button", { name: "Create team" }).click();
   await expect(dialog).not.toBeVisible({ timeout: 10_000 });
   await getVisibleTeamRow(params.page, params.name);
 }

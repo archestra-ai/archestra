@@ -262,7 +262,7 @@ export function ProvidersCard() {
           onOpenChange={(open) => {
             if (!open) setAdding(undefined);
           }}
-          title="Add API Key"
+          title="Add API key"
           description="The proxy uses this key to call the provider."
           allowedProviders={adding ? [adding] : undefined}
           credentialMode="api-key"

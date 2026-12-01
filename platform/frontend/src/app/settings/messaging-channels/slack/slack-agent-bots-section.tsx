@@ -40,7 +40,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import {
+  InlineNotice,
+  InlineNoticeBody,
+  InlineNoticeText,
+} from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SecretInput } from "@/components/ui/secret-input";
@@ -801,33 +805,38 @@ function ReinstallRow({
   onCheckAgain: () => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-4 rounded-lg bg-amber-50 px-3.5 py-3 dark:bg-amber-950/40">
-      <p className="flex-1 text-sm leading-relaxed text-amber-950 dark:text-amber-100">
-        Slack needs a reinstall to grant{" "}
-        {missingScopes.map((scope, index) => (
-          <span key={scope}>
-            {index > 0 && <span>, </span>}
-            <code className="font-mono text-xs">{scope}</code>
-          </span>
-        ))}
-        . Click <strong>Reinstall to Workspace</strong> on the app's page and
-        approve.
-      </p>
-      <Button size="sm" variant="outline" asChild>
-        <a href={reinstallUrl} target="_blank" rel="noopener noreferrer">
-          <span>Open in Slack</span>
-          <ArrowUpRight />
-        </a>
-      </Button>
-      <Button
-        size="sm"
-        variant="ghost"
-        disabled={checking}
-        onClick={onCheckAgain}
-      >
-        {checking ? <span>Checking...</span> : <span>Check again</span>}
-      </Button>
-    </div>
+    <InlineNotice variant="warning" mobileLayout="stacked">
+      <AlertTriangle />
+      <InlineNoticeBody>
+        <InlineNoticeText>
+          Slack needs a reinstall to grant{" "}
+          {missingScopes.map((scope, index) => (
+            <span key={scope}>
+              {index > 0 && <span>, </span>}
+              <code className="font-mono text-xs">{scope}</code>
+            </span>
+          ))}
+          . Click <strong>Reinstall to Workspace</strong> on the app&apos;s page
+          and approve.
+        </InlineNoticeText>
+      </InlineNoticeBody>
+      <div className="flex shrink-0 items-center gap-2">
+        <Button size="sm" variant="outline" asChild>
+          <a href={reinstallUrl} target="_blank" rel="noopener noreferrer">
+            <span>Open in Slack</span>
+            <ArrowUpRight />
+          </a>
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={checking}
+          onClick={onCheckAgain}
+        >
+          {checking ? <span>Checking...</span> : <span>Check again</span>}
+        </Button>
+      </div>
+    </InlineNotice>
   );
 }
 
@@ -1298,7 +1307,8 @@ function ConnectSlackDialog({
   const mutation = useSaveSlackAppConfigToken();
   const [accessToken, setAccessToken] = useState("");
   const [refreshToken, setRefreshToken] = useState("");
-  const canSave = Boolean(accessToken && refreshToken);
+  // White space is not a token: a field holding only spaces is empty.
+  const canSave = Boolean(accessToken.trim() && refreshToken.trim());
 
   return (
     <FormDialog
@@ -1316,8 +1326,8 @@ function ConnectSlackDialog({
           e.preventDefault();
           if (!canSave) return;
           const saved = await mutation.mutateAsync({
-            accessToken,
-            refreshToken,
+            accessToken: accessToken.trim(),
+            refreshToken: refreshToken.trim(),
           });
           if (saved?.success) onConnected();
         }}
@@ -1612,9 +1622,11 @@ function FinishSetupDialog({
   const mutation = target.router ? routerMutation : agentBotMutation;
   const [botToken, setBotToken] = useState("");
   const [appLevelToken, setAppLevelToken] = useState("");
+  const trimmedBotToken = botToken.trim();
+  const trimmedAppLevelToken = appLevelToken.trim();
   const canSave =
-    (!target.needsBotToken || botToken) &&
-    (!target.needsAppLevelToken || appLevelToken);
+    (!target.needsBotToken || Boolean(trimmedBotToken)) &&
+    (!target.needsAppLevelToken || Boolean(trimmedAppLevelToken));
   const teamStep =
     Number(target.needsBotToken) + Number(target.needsAppLevelToken) + 1;
 
@@ -1638,8 +1650,10 @@ function FinishSetupDialog({
           e.preventDefault();
           if (!canSave) return;
           const saved = await mutation.mutateAsync({
-            ...(botToken && { botToken }),
-            ...(appLevelToken && { appLevelToken }),
+            ...(trimmedBotToken && { botToken: trimmedBotToken }),
+            ...(trimmedAppLevelToken && {
+              appLevelToken: trimmedAppLevelToken,
+            }),
             // The router app is saved switched off until it has its tokens.
             ...(target.router && { enabled: true }),
           });
@@ -1661,7 +1675,6 @@ function FinishSetupDialog({
                   </span>
                   <SecretInput
                     aria-label="Bot User OAuth Token"
-                    masked={false}
                     value={botToken}
                     onChange={(e) => setBotToken(e.target.value)}
                     placeholder="xoxb-…"
@@ -1683,7 +1696,6 @@ function FinishSetupDialog({
                   </span>
                   <SecretInput
                     aria-label="App-Level Token"
-                    masked={false}
                     value={appLevelToken}
                     onChange={(e) => setAppLevelToken(e.target.value)}
                     placeholder="xapp-…"

@@ -6,7 +6,14 @@ import {
   resolveRuntimeHandoffInstructions,
 } from "@archestra/shared";
 import { INSTALLER_CLIENT_IDS } from "@archestra/shared/connection-setup";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ClientIcon } from "@/app/connection/client-icon";
 import { CONNECT_CLIENTS, orderedClients } from "@/app/connection/clients";
 import {
@@ -44,17 +51,22 @@ import {
   AvailableAgentsList,
   type ClientProviderKeys,
 } from "./available-agents-list";
+import { connectPageOffersBaseUrls } from "./connect-page-base-urls";
 
 const DEFAULT_VALUE = "__default__";
 // "Any client" is always visible on the connection page; admins cannot hide it.
 const FILTERABLE_CLIENTS = CONNECT_CLIENTS.filter((c) => c.id !== "generic");
 const ALL_CLIENT_IDS = FILTERABLE_CLIENTS.map((c) => c.id);
+const CLIENT_LABEL_COLLATOR = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+});
 const DEFAULT_CLIENT_ORDER = [
   ...INSTALLER_CLIENT_IDS,
   ...FILTERABLE_CLIENTS.filter(
     (client) => !INSTALLER_CLIENT_IDS.some((id) => id === client.id),
   )
-    .sort((a, b) => a.label.localeCompare(b.label))
+    .toSorted((a, b) => CLIENT_LABEL_COLLATOR.compare(a.label, b.label))
     .map((client) => client.id),
 ];
 const NO_DEFAULT_URL = "__none__";
@@ -131,8 +143,8 @@ export function ConnectionSettingsForm() {
   }, [organization, appName]);
 
   const updateMutation = useUpdateConnectionSettings(
-    "Connection settings updated",
-    "Failed to update connection settings",
+    "Connect page settings updated",
+    "Failed to update Connect page settings",
   );
 
   const serverPageHidden = organization?.connectionPageHidden ?? false;
@@ -140,9 +152,7 @@ export function ConnectionSettingsForm() {
   const serverDefaultClientId = organization?.connectionDefaultClientId ?? null;
   const serverShownClients = (
     organization?.connectionShownClientIds ?? ALL_CLIENT_IDS
-  )
-    .slice()
-    .sort();
+  ).toSorted();
   const serverClientOrder = orderedClients(
     organization?.connectionClientOrder ?? DEFAULT_CLIENT_ORDER,
   )
@@ -216,14 +226,49 @@ export function ConnectionSettingsForm() {
       ? null
       : selected;
 
+  // The default has to be a client the page shows (the generic tile always
+  // is). A default saved while its client was shown and then removed reads as
+  // not selected, and is saved as such.
+  const defaultClientOptions = CONNECT_CLIENTS.filter(
+    (client) => client.id === "generic" || shownClientIds.includes(client.id),
+  );
+  const shownDefaultClientId = defaultClientOptions.some(
+    (client) => client.id === defaultClientId,
+  )
+    ? defaultClientId
+    : null;
+  const handleShownClientIdsChange = (next: string[]) => {
+    setShownClientIds(next);
+    // Removing the default's client clears the default, so adding the client
+    // back does not silently restore it.
+    if (defaultClientId && !next.includes(defaultClientId)) {
+      setDefaultClientId(
+        defaultClientId === "generic" ? defaultClientId : null,
+      );
+    }
+  };
+
+  const instructionsRef = useRef<HTMLTextAreaElement>(null);
+  const instructionsErrorId = useId();
+  const instructionsMissing =
+    runtimeHandoffEnabled && !runtimeHandoffInstructions.trim();
+
   const handleSave = () => {
-    if (runtimeHandoffEnabled && !runtimeHandoffInstructions.trim()) return;
+    if (instructionsMissing) {
+      // The box sits at the foot of a long page, under the floating Save bar.
+      // Bring it and its message into view, so Save is seen to have been
+      // refused and why.
+      const field = instructionsRef.current;
+      field?.scrollIntoView?.({ block: "center" });
+      field?.focus({ preventScroll: true });
+      return;
+    }
     updateMutation.mutate({
       ...(pageHidden !== serverPageHidden
         ? { connectionPageHidden: pageHidden }
         : {}),
       connectionDefaultMcpGatewayId: gatewayId,
-      connectionDefaultClientId: defaultClientId,
+      connectionDefaultClientId: shownDefaultClientId,
       connectionRuntimeHandoffEnabled: runtimeHandoffEnabled,
       connectionRuntimeHandoffInstructions:
         !runtimeHandoffInstructions.trim() ||
@@ -321,36 +366,36 @@ export function ConnectionSettingsForm() {
               </SettingRow>
 
               <SettingRow
-                title="Default client"
-                description="Pre-selected client tile."
+                title="Default agent"
+                description="The agent tile selected when the page opens."
               >
                 <SingleSelectCombobox
-                  className="w-60"
-                  value={defaultClientId ?? "none"}
+                  className="w-72"
+                  value={shownDefaultClientId ?? "none"}
                   onChange={(value) =>
                     setDefaultClientId(value === "none" ? null : value)
                   }
                   options={[
                     { value: "none", label: "Not selected" },
-                    ...CONNECT_CLIENTS.map((c) => ({
+                    ...defaultClientOptions.map((c) => ({
                       value: c.id,
                       label: c.label,
                       icon: <ClientIcon client={c} size={18} />,
                     })),
                   ]}
-                  searchPlaceholder="Search clients…"
+                  searchPlaceholder="Search agents…"
                   disabled={locked}
                 />
               </SettingRow>
 
               <SettingRow
-                title="Default MCP Gateway"
+                title="Default MCP gateway"
                 description="Pre-selected for everyone; users can still switch."
               >
                 <AgentSelector
                   mode="single"
                   flat
-                  className="w-60"
+                  className="w-72"
                   agents={gatewayItems}
                   remote={{
                     filters: {
@@ -364,7 +409,7 @@ export function ConnectionSettingsForm() {
                   }
                   sentinelOption={{
                     value: DEFAULT_VALUE,
-                    label: "Each user personal",
+                    label: "Each user's personal gateway",
                   }}
                   searchPlaceholder="Search gateways…"
                   disabled={locked}
@@ -372,14 +417,14 @@ export function ConnectionSettingsForm() {
               </SettingRow>
 
               <SettingRow
-                title="LLM Proxy on Connect"
-                description="Offer routing through the LLM Proxy. Existing client configs keep working."
+                title="LLM proxy on Connect"
+                description="Offer routing through the LLM proxy. Existing agent configs keep working."
               >
                 <Switch
                   checked={llmProxyEnabled}
                   onCheckedChange={setLlmProxyEnabled}
                   disabled={locked}
-                  aria-label="Offer the LLM Proxy on the Connect page"
+                  aria-label="Offer the LLM proxy on the Connect page"
                 />
               </SettingRow>
 
@@ -414,7 +459,7 @@ export function ConnectionSettingsForm() {
                 <AvailableAgentsList
                   clients={clientsInOrder}
                   shownClientIds={shownClientIds}
-                  onShownClientIdsChange={setShownClientIds}
+                  onShownClientIdsChange={handleShownClientIdsChange}
                   onOrderChange={setClientOrder}
                   clientFutureProviders={clientFutureProviders}
                   onClientFutureProvidersChange={(clientId, value) => {
@@ -440,9 +485,9 @@ export function ConnectionSettingsForm() {
                 />
               </SettingSection>
 
-              {envBaseUrls.length > 1 && (
+              {connectPageOffersBaseUrls() && (
                 <SettingSection
-                  title="Connection base URLs"
+                  title="Base URLs"
                   description={
                     <>
                       Every URL from{" "}
@@ -536,7 +581,12 @@ export function ConnectionSettingsForm() {
               >
                 <div className="space-y-2">
                   <Textarea
+                    ref={instructionsRef}
                     aria-label="Instructions for connected agents"
+                    aria-invalid={instructionsMissing ? true : undefined}
+                    aria-describedby={
+                      instructionsMissing ? instructionsErrorId : undefined
+                    }
                     value={runtimeHandoffInstructions}
                     onChange={(event) =>
                       setRuntimeHandoffInstructions(event.target.value)
@@ -549,19 +599,18 @@ export function ConnectionSettingsForm() {
                   <div className="flex justify-between gap-4 text-xs text-muted-foreground">
                     <span>
                       Supported agents receive updates on next launch; other
-                      clients need setup or manual copying.
+                      agents need setup or manual copying.
                     </span>
                     <span className="shrink-0 tabular-nums">
                       {runtimeHandoffInstructions.length.toLocaleString()} /
                       20,000
                     </span>
                   </div>
-                  {runtimeHandoffEnabled &&
-                    !runtimeHandoffInstructions.trim() && (
-                      <InlineNotice variant="error">
-                        Enter instructions.
-                      </InlineNotice>
-                    )}
+                  {instructionsMissing && (
+                    <InlineNotice variant="error" id={instructionsErrorId}>
+                      Enter instructions, or turn this setting off.
+                    </InlineNotice>
+                  )}
                 </div>
               </SettingsBlock>
             </SettingsSectionStack>

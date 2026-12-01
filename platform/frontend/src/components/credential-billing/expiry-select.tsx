@@ -1,6 +1,5 @@
 "use client";
 
-import { format } from "date-fns/format";
 import { CalendarIcon, ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -50,11 +49,11 @@ export function ExpirySelect({
                 ? "Never"
                 : preset
                   ? `${preset.days} days`
-                  : format(value, "MMM d, yyyy · HH:mm")}
+                  : formatExpiry(value)}
             </span>
             {preset && value && (
               <span className="truncate text-muted-foreground">
-                · {format(value, "MMM d, yyyy")}
+                · {formatExpiry(value)}
               </span>
             )}
           </span>
@@ -93,11 +92,7 @@ export function ExpirySelect({
         </div>
         <DateTimeCalendar
           day={value ?? undefined}
-          time={
-            value
-              ? [value.getHours(), value.getMinutes()]
-              : [new Date().getHours(), 0]
-          }
+          time={value ? [value.getHours(), value.getMinutes()] : nextFullHour()}
           disabledDate={
             disabledDate ??
             ((date) => date < new Date(new Date().toDateString()))
@@ -111,6 +106,33 @@ export function ExpirySelect({
       </PopoverContent>
     </Popover>
   );
+}
+
+/**
+ * The time a first picked day starts with: the next full hour, so picking
+ * today is still ahead. In the last hour of the day that is the day's end.
+ */
+function nextFullHour(): [number, number] {
+  const hour = new Date().getHours();
+  return hour < 23 ? [hour + 1, 0] : [23, 59];
+}
+
+/**
+ * A chosen expiry as text. A screen that names the same expiry outside the
+ * picker (a list row, a summary line) uses this too, so one moment is not
+ * written two ways on one page.
+ */
+export function formatExpiry(value: Date, locale?: string): string {
+  const date = value.toLocaleDateString(locale, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+  const time = value.toLocaleTimeString(locale, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return `${date} · ${time}`;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;

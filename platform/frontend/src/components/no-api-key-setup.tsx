@@ -118,7 +118,7 @@ export function NoApiKeySetup({
               onClick={() => setSetupOption(API_KEY_SETUP_OPTION)}
             >
               <Plus className="h-4 w-4" />
-              <span>Add API Key</span>
+              <span>Add API key</span>
             </Button>
           </>
         ) : (
@@ -150,7 +150,7 @@ export function NoApiKeySetup({
 }
 
 const API_KEY_SETUP_OPTION: SetupOption = {
-  title: "Add API Key",
+  title: "Add API key",
   description: "Add an LLM provider API key to start chatting",
   defaultValues: DEFAULT_FORM_VALUES,
   credentialMode: "api-key",

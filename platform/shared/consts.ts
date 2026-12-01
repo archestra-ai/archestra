@@ -51,6 +51,26 @@ export const DEFAULT_APP_DESCRIPTION =
   "Enterprise MCP-native Secure AI Platform";
 
 /**
+ * What a custom app name may be. The name is not only shown in the UI: it is
+ * substituted into the built-in skills' stored name, description, and body,
+ * which are later served through the skill catalog and read as model context.
+ * A free-form string would therefore let the substitution introduce line
+ * breaks, markdown structure, or imperative text into that context, so the
+ * name is held to a single line of ordinary label characters: it must start
+ * with a letter or digit, and may then contain letters, digits, spaces, and
+ * the punctuation that appears in real product names. Newlines, control
+ * characters, and markdown syntax (`#`, `*`, backticks, brackets, angle
+ * brackets, pipes) are rejected.
+ *
+ * The API enforces the rule and the Appearance form shows it at the field, so
+ * both read it from here.
+ */
+export const APP_NAME_MAX_LENGTH = 100;
+export const APP_NAME_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} .,'’\-&()+:!?_/]*$/u;
+export const APP_NAME_RULE_MESSAGE =
+  "App name must be a single line starting with a letter or digit, and may only contain letters, digits, spaces, and the punctuation . , ' - & ( ) + : ! ? _ /";
+
+/**
  * True for the default brand or one of its own variants (e.g. "Archestra
  * Staging", "Archestra Dev") — never true for a genuinely different
  * white-labeled name. Used to gate Archestra-only visuals, like the mark the

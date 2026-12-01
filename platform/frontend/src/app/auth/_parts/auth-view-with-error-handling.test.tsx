@@ -115,7 +115,7 @@ describe("AuthViewWithErrorHandling", () => {
 
     expect(screen.queryByText("Sign-In Failed")).not.toBeInTheDocument();
     expect(
-      screen.getByText("Enter your email below to login to your account"),
+      screen.getByText("Enter your email below to sign in to your account"),
     ).toBeInTheDocument();
     expect(screen.getByTestId(E2eTestId.SignInSubmitButton)).toBeVisible();
     expect(screen.getByRole("button", { name: "Sign In" })).toBeInTheDocument();

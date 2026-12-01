@@ -22,11 +22,13 @@ function manyRoles() {
       permission: { agent: ["read"] },
     })),
     ...Array.from({ length: 30 }, (_, i) => {
-      const role = `squad_${String(i).padStart(2, "0")}`;
+      const number = String(i).padStart(2, "0");
+      const role = `squad_${number}`;
       return {
         id: `id-${role}`,
         role,
-        name: role,
+        // What an author typed; the identifier is derived from it.
+        name: `Squad ${number}`,
         predefined: false,
         permission: { agent: ["read"] },
       };
@@ -76,6 +78,24 @@ describe("RoleSelect", () => {
     await user.click(screen.getByRole("option", { name: /Squad 17/i }));
 
     expect(onValueChange).toHaveBeenCalledWith("squad_17");
+  });
+
+  it("shows a custom role's name as its author typed it", async () => {
+    const user = userEvent.setup();
+    const roles = manyRoles();
+    roles[4] = { ...roles[4], name: "iOS devs" };
+    mockRoles(roles);
+
+    render(<RoleSelect value="squad_00" onValueChange={vi.fn()} />);
+
+    // Not "Ios Devs": the name is not rebuilt word by word.
+    expect(screen.getByRole("combobox")).toHaveTextContent("iOS devs");
+    await user.click(screen.getByRole("combobox"));
+    expect(screen.getByRole("option", { name: "iOS devs" })).toBeVisible();
+    // A preset still reads by its curated name, not its identifier.
+    expect(
+      screen.getByRole("option", { name: "Platform Admin" }),
+    ).toBeVisible();
   });
 
   it("refuses roles granting permissions the viewer does not hold", async () => {

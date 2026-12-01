@@ -4,7 +4,7 @@ import {
   type archestraApiTypes,
   MESSAGING_CHANNEL_LABELS,
 } from "@archestra/shared";
-import { Search } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { useState } from "react";
 import { AgentSelector } from "@/components/agent-selector";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,7 @@ import {
   useAllChatOpsBindings,
   useUpdateChatOpsBinding,
 } from "@/lib/chatops/chatops.query";
+import { cn } from "@/lib/utils/tailwind";
 import {
   ChannelDetailsDialog,
   channelDisplayName,
@@ -86,6 +87,12 @@ export function ProviderChannels({
     return <p className="text-sm text-muted-foreground">Loading channels…</p>;
   }
 
+  const hasActiveFilters = needle !== "" || agentFilter !== ALL_AGENTS;
+  const clearChannelFilters = () => {
+    setQuery("");
+    setAgentFilter(ALL_AGENTS);
+  };
+
   return (
     <section className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -97,16 +104,31 @@ export function ProviderChannels({
         </h3>
         {all.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+            <search className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search channels…"
                 aria-label="Search channels"
-                className="w-56 pl-8"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                className={cn("w-56 pl-8", query.length > 0 && "pr-8")}
               />
-            </div>
+              {query.length > 0 && (
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label="Clear search"
+                  onClick={() => setQuery("")}
+                  className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  <X />
+                </Button>
+              )}
+            </search>
             <AgentSelector
               mode="single"
               flat
@@ -117,6 +139,17 @@ export function ProviderChannels({
               sentinelOption={{ value: ALL_AGENTS, label: "All agents" }}
               className="w-48"
             />
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={clearChannelFilters}
+              >
+                <X className="size-3.5" />
+                <span>Clear</span>
+              </Button>
+            )}
             {dmCount > 0 && (
               <Button
                 type="button"
@@ -139,9 +172,19 @@ export function ProviderChannels({
           {provider === "ms-teams" ? "team" : "group"} and @mention it.
         </p>
       ) : shown.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          No channels match these filters.
-        </p>
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <p>No channels match these filters.</p>
+          {hasActiveFilters && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={clearChannelFilters}
+            >
+              <span>Clear filters</span>
+            </Button>
+          )}
+        </div>
       ) : (
         <div className="rounded-md border">
           <Table>

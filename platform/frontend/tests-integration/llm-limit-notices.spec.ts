@@ -39,7 +39,7 @@ for (const width of [1440, 390]) {
 
     for (let attempt = 0; attempt < 2; attempt++) {
       await page
-        .getByRole("button", { name: "Add Limit", exact: true })
+        .getByRole("button", { name: "Add limit", exact: true })
         .click();
       const dialog = page.getByRole("dialog", { name: "Create limit" });
       await expect(dialog.getByRole("alert")).toContainText(

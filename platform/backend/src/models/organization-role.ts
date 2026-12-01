@@ -3,6 +3,7 @@ import {
   type Action,
   ADMIN_ROLE_NAME,
   EDITOR_ROLE_NAME,
+  getRoleDisplayName,
   MEMBER_ROLE_NAME,
   OWNER_ROLE_NAME,
   type Permissions,
@@ -21,11 +22,29 @@ import {
   withDerivedPermissions,
 } from "@archestra/shared/access-control";
 import { type FixedRole, getFixedRole } from "@archestra/shared/fixed-roles";
-import { and, eq, getTableColumns, ilike, inArray, sql } from "drizzle-orm";
+import {
+  type AnyColumn,
+  and,
+  count,
+  eq,
+  getTableColumns,
+  ilike,
+  inArray,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { LRUCacheManager } from "@/cache-manager";
 import db, { schema } from "@/database";
 import logger from "@/logging";
-import type { OrganizationRole } from "@/types";
+import type { OrganizationRole, OrganizationRoleUsage } from "@/types";
+import { assertNameUpdateMatched } from "@/utils/name-conflict";
+import {
+  keptNameCondition,
+  type NameClaim,
+  releaseNameClaim,
+  syncNameClaimOnInsert,
+  syncNameClaimOnUpdate,
+} from "./_shared/name-claim";
 import RoleCompositionModel from "./role-composition";
 
 const ROLE_PERMISSIONS_CACHE_TTL_MS = 5 * TimeInMs.Minute;
@@ -275,19 +294,16 @@ class OrganizationRoleModel {
       return { canDelete: false, reason: "Cannot delete predefined roles" };
     }
 
-    // Check if role is currently assigned to any members
-    const membersWithRole = await db
-      .select()
-      .from(schema.membersTable)
-      .where(
-        and(
-          eq(schema.membersTable.organizationId, organizationId),
-          sql`${role.role} = ANY(string_to_array(${schema.membersTable.role}, ','))`,
-        ),
-      )
-      .limit(1);
+    // One count of the holders decides this and what the role lists show, so
+    // a role the list calls unused is a role that can be deleted.
+    const usage = (
+      await OrganizationRoleModel.getUsage({
+        organizationId,
+        roles: [role.role],
+      })
+    ).get(role.role);
 
-    if (membersWithRole.length > 0) {
+    if (usage && usage.users > 0) {
       logger.debug(
         { roleId },
         "OrganizationRoleModel.canDelete: role assigned to members",
@@ -298,20 +314,7 @@ class OrganizationRoleModel {
       };
     }
 
-    // Check if role is used in any pending invitations
-    const invitationsWithRole = await db
-      .select()
-      .from(schema.invitationsTable)
-      .where(
-        and(
-          eq(schema.invitationsTable.organizationId, organizationId),
-          sql`${role.role} = ANY(string_to_array(${schema.invitationsTable.role}, ','))`,
-          eq(schema.invitationsTable.status, "pending"),
-        ),
-      )
-      .limit(1);
-
-    if (invitationsWithRole.length > 0) {
+    if (usage && usage.invitations > 0) {
       logger.debug(
         { roleId },
         "OrganizationRoleModel.canDelete: role used in pending invitations",
@@ -322,27 +325,7 @@ class OrganizationRoleModel {
       };
     }
 
-    const [teamAssignment] = await db
-      .select({ id: schema.teamsTable.id })
-      .from(schema.teamsTable)
-      .where(
-        and(
-          eq(schema.teamsTable.organizationId, organizationId),
-          sql`${role.role} = ANY(${schema.teamsTable.roles})`,
-        ),
-      )
-      .limit(1);
-    const [accountAssignment] = await db
-      .select({ id: schema.serviceAccountsTable.id })
-      .from(schema.serviceAccountsTable)
-      .where(
-        and(
-          eq(schema.serviceAccountsTable.organizationId, organizationId),
-          sql`${role.role} = ANY(string_to_array(${schema.serviceAccountsTable.role}, ','))`,
-        ),
-      )
-      .limit(1);
-    if (teamAssignment || accountAssignment)
+    if (usage && (usage.teams > 0 || usage.serviceAccounts > 0))
       return {
         canDelete: false,
         reason: "Cannot delete role assigned to teams or service accounts",
@@ -350,6 +333,134 @@ class OrganizationRoleModel {
 
     logger.debug({ roleId }, "OrganizationRoleModel.canDelete: can delete");
     return { canDelete: true };
+  }
+
+  /**
+   * Who holds each of the given roles, by kind: members, pending invitations,
+   * teams that pass the role to their members, and service accounts. A role
+   * with any holder cannot be deleted. Four queries however many roles are
+   * asked about; a role nobody holds is in the result with zeros.
+   */
+  static async getUsage(params: {
+    organizationId: string;
+    /** Role identifiers, e.g. `member` or `support_lead`. */
+    roles: string[];
+  }): Promise<Map<string, OrganizationRoleUsage>> {
+    const { organizationId } = params;
+    const roles = [...new Set(params.roles)];
+    const usage = new Map<string, OrganizationRoleUsage>(
+      roles.map((role) => [
+        role,
+        { users: 0, invitations: 0, teams: 0, serviceAccounts: 0 },
+      ]),
+    );
+    if (roles.length === 0) return usage;
+
+    // Members, invitations and service accounts store their roles as one
+    // comma-separated string; teams store an array.
+    const held = sql<string>`held.role`;
+    const countHolders = (source: {
+      table:
+        | typeof schema.membersTable
+        | typeof schema.invitationsTable
+        | typeof schema.serviceAccountsTable
+        | typeof schema.teamsTable;
+      roles: SQL;
+      organizationId: AnyColumn;
+      filter?: SQL;
+    }) =>
+      db
+        .select({ role: held, count: count() })
+        .from(source.table)
+        .innerJoin(sql`unnest(${source.roles}) AS held(role)`, sql`true`)
+        .where(
+          and(
+            eq(source.organizationId, organizationId),
+            inArray(held, roles),
+            source.filter,
+          ),
+        )
+        .groupBy(held);
+
+    const [users, invitations, teams, serviceAccounts] = await Promise.all([
+      countHolders({
+        table: schema.membersTable,
+        roles: sql`string_to_array(${schema.membersTable.role}, ',')`,
+        organizationId: schema.membersTable.organizationId,
+      }),
+      countHolders({
+        table: schema.invitationsTable,
+        roles: sql`string_to_array(${schema.invitationsTable.role}, ',')`,
+        organizationId: schema.invitationsTable.organizationId,
+        filter: eq(schema.invitationsTable.status, "pending"),
+      }),
+      countHolders({
+        table: schema.teamsTable,
+        roles: sql`${schema.teamsTable.roles}`,
+        organizationId: schema.teamsTable.organizationId,
+      }),
+      countHolders({
+        table: schema.serviceAccountsTable,
+        roles: sql`string_to_array(${schema.serviceAccountsTable.role}, ',')`,
+        organizationId: schema.serviceAccountsTable.organizationId,
+      }),
+    ]);
+    const record = (
+      kind: keyof OrganizationRoleUsage,
+      rows: { role: string; count: number }[],
+    ) => {
+      for (const row of rows) {
+        const entry = usage.get(row.role);
+        if (entry) entry[kind] = Number(row.count);
+      }
+    };
+    record("users", users);
+    record("invitations", invitations);
+    record("teams", teams);
+    record("serviceAccounts", serviceAccounts);
+    return usage;
+  }
+
+  /**
+   * The names of the given roles as people read them: a built-in role's
+   * curated name, a custom role's name as its author typed it. A role that no
+   * longer exists is named by its identifier with the separators as spaces.
+   * One query for the custom roles, however many identifiers are asked about.
+   */
+  static async getDisplayNames(params: {
+    /** Role identifiers, e.g. `member` or `support_lead`. */
+    identifiers: string[];
+    organizationId: string;
+  }): Promise<Map<string, string>> {
+    const identifiers = [...new Set(params.identifiers)];
+    const custom = identifiers.filter(
+      (identifier) => !OrganizationRoleModel.isBuiltInRole(identifier),
+    );
+    const rows =
+      custom.length === 0
+        ? []
+        : await db
+            .select({
+              role: schema.organizationRolesTable.role,
+              name: schema.organizationRolesTable.name,
+            })
+            .from(schema.organizationRolesTable)
+            .where(
+              and(
+                eq(
+                  schema.organizationRolesTable.organizationId,
+                  params.organizationId,
+                ),
+                inArray(schema.organizationRolesTable.role, custom),
+              ),
+            );
+    const customNames = new Map(rows.map((row) => [row.role, row.name]));
+    return new Map(
+      identifiers.map((identifier) => [
+        identifier,
+        customNames.get(identifier) ?? getRoleDisplayName(identifier),
+      ]),
+    );
   }
 
   /**
@@ -695,6 +806,8 @@ class OrganizationRoleModel {
     name: string;
     description?: string | null;
     permission: Permissions;
+    /** From the name check; the role then holds its name against a racing save. */
+    nameClaim?: NameClaim;
   }): Promise<OrganizationRole> {
     const permission = OrganizationRoleModel.sanitizePermissions(
       params.permission,
@@ -704,17 +817,27 @@ class OrganizationRoleModel {
       "OrganizationRoleModel.create: inserting",
     );
 
-    const [result] = await db
-      .insert(schema.organizationRolesTable)
-      .values({
-        id: crypto.randomUUID(),
-        organizationId: params.organizationId,
-        role: params.role,
-        name: params.name,
-        description: params.description ?? null,
-        permission: JSON.stringify(permission),
-      })
-      .returning();
+    const result = await db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(schema.organizationRolesTable)
+        .values({
+          id: crypto.randomUUID(),
+          organizationId: params.organizationId,
+          role: params.role,
+          name: params.name,
+          description: params.description ?? null,
+          permission: JSON.stringify(permission),
+        })
+        .returning();
+      await syncNameClaimOnInsert(tx, {
+        kind: "role",
+        resourceId: created.id,
+        organizationId: created.organizationId,
+        name: created.name,
+        claim: params.nameClaim,
+      });
+      return created;
+    });
 
     return { ...result, permission, predefined: false };
   }
@@ -729,6 +852,8 @@ class OrganizationRoleModel {
     name?: string;
     description?: string | null;
     permission?: Permissions;
+    /** From the name check, when `name` is set. */
+    nameClaim?: NameClaim;
   }): Promise<OrganizationRole | null> {
     const updates: Partial<typeof schema.organizationRolesTable.$inferInsert> =
       {};
@@ -750,19 +875,36 @@ class OrganizationRoleModel {
       "OrganizationRoleModel.update: updating",
     );
 
-    const [result] = await db
-      .update(schema.organizationRolesTable)
-      .set(updates)
-      .where(
-        and(
-          eq(schema.organizationRolesTable.id, params.id),
-          eq(
-            schema.organizationRolesTable.organizationId,
-            params.organizationId,
+    const result = await db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(schema.organizationRolesTable)
+        .set(updates)
+        .where(
+          and(
+            keptNameCondition(
+              schema.organizationRolesTable.name,
+              params.nameClaim,
+            ),
+            eq(schema.organizationRolesTable.id, params.id),
+            eq(
+              schema.organizationRolesTable.organizationId,
+              params.organizationId,
+            ),
           ),
-        ),
-      )
-      .returning();
+        )
+        .returning();
+      assertNameUpdateMatched(updated, typeof params.nameClaim === "object");
+      if (updated && params.name !== undefined) {
+        await syncNameClaimOnUpdate(tx, {
+          kind: "role",
+          resourceId: updated.id,
+          organizationId: updated.organizationId,
+          name: updated.name,
+          claim: params.nameClaim,
+        });
+      }
+      return updated;
+    });
 
     if (!result) return null;
 
@@ -792,6 +934,7 @@ class OrganizationRoleModel {
         )
         .returning({ id: schema.organizationRolesTable.id });
       if (deleted.length === 0) return false;
+      await releaseNameClaim(tx, { kind: "role", resourceId: id });
 
       const policies = schema.resourcePermissionPoliciesTable;
       const roleGrant = JSON.stringify([{ subject: { type: "role", id } }]);

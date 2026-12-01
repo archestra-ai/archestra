@@ -161,11 +161,16 @@ export function SetupStepper({
                 clickable && "group-hover:text-foreground",
               )}
             >
-              {complete ? (
-                <Check className="size-3 shrink-0 text-primary" />
-              ) : (
-                <span className="tabular-nums">{index + 1}</span>
-              )}
+              <span
+                aria-hidden="true"
+                className="inline-flex size-3.5 shrink-0 items-center justify-center"
+              >
+                {complete ? (
+                  <Check className="size-3 text-primary" />
+                ) : (
+                  <span className="tabular-nums">{index + 1}</span>
+                )}
+              </span>
               <span className="truncate">{label}</span>
             </span>
           </>

@@ -155,7 +155,7 @@ function makeSessionSummary(
 // role="combobox" takes no accessible name from its contents, so the trigger is
 // addressed by the label it renders.
 async function openProxyFilter(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByText("All Agents"));
+  await user.click(screen.getByText("All agents"));
 }
 
 describe("LlmProxyLogsPage proxy filter", () => {

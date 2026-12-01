@@ -16,6 +16,7 @@ import {
 import {
   DialogDismissProvider,
   UnsavedChangesDialog,
+  useDialogDirtyState,
   useUnsavedChangesGuard,
 } from "@/components/unsaved-changes-guard";
 import { cn } from "@/lib/utils/tailwind";
@@ -46,10 +47,22 @@ export type FormDialogProps = {
   /** Block Esc from closing — the X button stays the only dismissal. */
   preventCloseOnEscape?: boolean;
   /**
+   * For a dialog that shows something exactly once, such as a new API key or
+   * client secret: Esc and a click outside do nothing, so a stray key or click
+   * cannot lose it. The dialog closes only by its ✕ or its footer button, both
+   * of which are a deliberate click on a control that says "close".
+   */
+  requireExplicitClose?: boolean;
+  /**
    * When the form holds unsaved data, closing it (Esc, outside-click, or the
    * X button) shows a "Discard unsaved changes?" confirmation instead of
-   * silently dropping the edits. Leave undefined/false to keep the form
-   * unguarded.
+   * silently dropping the edits.
+   *
+   * Pass it when the caller knows what counts as unsaved (a form library's
+   * dirty flag, a comparison with what was loaded). Left undefined, the
+   * dialog guards typed text on its own (`useTypedText`), so a dialog nobody
+   * wired still does not lose what was typed into it. `false` turns the
+   * guard off.
    */
   isDirty?: boolean;
   className?: string;
@@ -58,6 +71,8 @@ export type FormDialogProps = {
   headerClassName?: string;
   /** Receives focus when the dialog opens instead of the first body control. */
   initialFocusRef?: React.RefObject<HTMLElement | null>;
+  /** The opener when the dialog was launched from a transient menu or listbox. */
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
 };
 
 // Flex column + overflow-hidden come from the base DialogContent.
@@ -79,10 +94,12 @@ export function FormDialog({
   children,
   preventCloseOnInteractOutside,
   preventCloseOnEscape,
-  isDirty = false,
+  requireExplicitClose = false,
+  isDirty,
   className,
   headerClassName,
   initialFocusRef,
+  returnFocusRef,
   onClick,
 }: FormDialogProps) {
   const [view, setView] = useState<{
@@ -110,8 +127,11 @@ export function FormDialog({
       setViewDirty(false);
     }
   }, [open]);
+  const dirtyState = useDialogDirtyState({ open, isDirty });
+  const readDirty = dirtyState.isDirty;
   const guard = useUnsavedChangesGuard({
-    isDirty: isDirty || viewDirty,
+    open,
+    isDirty: () => viewDirty || readDirty(),
     onOpenChange,
   });
   const displayedTitle = view?.title ?? title;
@@ -123,7 +143,7 @@ export function FormDialog({
   // the wrapper span by the string content swaps a whole element on every
   // string<->element or string<->string change instead.
   const titleElement = (
-    <DialogTitle>
+    <DialogTitle className={headerAction ? undefined : "px-6 sm:pl-0"}>
       <span key={typeof displayedTitle === "string" ? displayedTitle : "node"}>
         {displayedTitle}
       </span>
@@ -160,16 +180,30 @@ export function FormDialog({
     <>
       <Dialog open={open} onOpenChange={guard.handleOpenChange}>
         <DialogContent
+          ref={dirtyState.ref}
           className={cn(sizeClasses[size], className)}
           showCloseButton={!headerAction}
+          {...(displayedDescription ? {} : { "aria-describedby": undefined })}
           onClick={onClick}
           onInteractOutside={
-            preventCloseOnInteractOutside
+            preventCloseOnInteractOutside || requireExplicitClose
               ? (e) => e.preventDefault()
               : undefined
           }
           onEscapeKeyDown={
-            preventCloseOnEscape ? (e) => e.preventDefault() : undefined
+            preventCloseOnEscape || requireExplicitClose
+              ? (e) => e.preventDefault()
+              : undefined
+          }
+          onCloseAutoFocus={
+            returnFocusRef &&
+            ((event) => {
+              const opener = returnFocusRef.current;
+              if (opener?.isConnected) {
+                event.preventDefault();
+                opener.focus();
+              }
+            })
           }
           onOpenAutoFocus={
             initialFocusRef
@@ -232,6 +266,7 @@ export function FormDialog({
         open={guard.confirmOpen}
         onKeepEditing={guard.keepEditing}
         onDiscard={guard.discardChanges}
+        routerRef={guard.routerRef}
       />
     </>
   );

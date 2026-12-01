@@ -631,7 +631,7 @@ describe("API key delete", () => {
       ),
     );
     const confirm = within(screen.getByRole("dialog")).getByRole("button", {
-      name: "Delete API Key",
+      name: "Delete API key",
     });
     await passConfirmDelay(confirm);
     await user.click(confirm);

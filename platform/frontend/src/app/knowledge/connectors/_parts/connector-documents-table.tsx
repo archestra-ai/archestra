@@ -343,6 +343,7 @@ export function ConnectorDocumentsTable({
           pageFullySelected:
             documents.length > 0 &&
             documents.every((document) => effectiveRowSelection[document.id]),
+          pageCount: selectedDocuments.length,
           active: allMatchingActive,
           onSelectAll: () => setSelectAllMatchingFor(filterSignature),
           matchDescription: "match this search",

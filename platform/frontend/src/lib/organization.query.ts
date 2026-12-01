@@ -7,13 +7,21 @@ import {
 } from "@archestra/shared";
 import {
   keepPreviousData,
+  notifyManager,
   QueryClientContext,
   useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import type { Invitation } from "better-auth/plugins/organization";
-import { useContext, useMemo } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { toast } from "sonner";
 import { awaitBootstrapSeed, useSession } from "@/lib/auth/auth.query";
 import { usePermissionSources } from "@/lib/auth/permission-sources.query";
@@ -25,6 +33,7 @@ import {
 } from "@/lib/query-persistence";
 import { isDocumentSeedFresh } from "@/lib/shell-deferral";
 import { environmentKeys } from "./environment.query";
+import { invitationKeys } from "./invitation.keys";
 import { parseRoleAssignmentBlocked } from "./role-assignment-blocked";
 import {
   getApiErrorInternalCode,
@@ -309,6 +318,7 @@ export function useCancelInvitation() {
  * Create invitation mutation
  */
 export function useCreateInvitation(organizationId: string | undefined) {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({
       email,
@@ -330,25 +340,56 @@ export function useCreateInvitation(organizationId: string | undefined) {
         organizationId,
       });
 
+      // A refusal fails the mutation: returning from here would run
+      // `onSuccess`, and its toast would announce a link that does not exist.
       if (response.error) {
         // A refused role is explained in the dialog, not a toast.
         const blocked = parseRoleAssignmentBlocked(response.error);
         if (blocked) throw blocked;
-        toast.error(
-          response.error.message || "Failed to generate invitation link",
-        );
-        return null;
+        // So is an email that cannot be invited: the form shows it at the field.
+        const taken = response.error.code
+          ? INVITATION_EMAIL_TAKEN[response.error.code]
+          : undefined;
+        if (taken) throw new InvitationEmailTakenError(taken);
+        const message =
+          response.error.message || "Failed to generate invitation link";
+        toast.error(message);
+        throw new Error(message);
       }
 
       return response.data;
     },
     onSuccess: () => {
+      // The Invitations tab and a role's page list it.
+      queryClient.invalidateQueries({ queryKey: invitationKeys.all });
       toast.success("Invitation link generated", {
         description: "Share this link with the person you want to invite",
       });
     },
   });
 }
+
+/**
+ * The email cannot be invited because the person is already in the
+ * organization or already holds a pending invitation. The invite form shows
+ * the message under the email field.
+ */
+export class InvitationEmailTakenError extends Error {
+  constructor(readonly reason: "member" | "invited") {
+    super(
+      reason === "member"
+        ? "This person is already a member of the organization."
+        : "This person already has a pending invitation. Copy its link from the Invitations tab.",
+    );
+    this.name = "InvitationEmailTakenError";
+  }
+}
+
+/** The better-auth error codes for an email that cannot be invited. */
+const INVITATION_EMAIL_TAKEN: Record<string, "member" | "invited"> = {
+  USER_IS_ALREADY_A_MEMBER_OF_THIS_ORGANIZATION: "member",
+  USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION: "invited",
+};
 
 /**
  * Get organization
@@ -399,6 +440,52 @@ export function useOrganization(
     // so without it a reload repaints the branding a beat after the layout.
     meta: PERSISTED_QUERY_META,
   });
+}
+
+/**
+ * For the pages that edit the organization (Settings): read it again each
+ * time one of them opens, and report whether that read has answered.
+ *
+ * `useOrganization` is the shell's read. It counts as fresh for five minutes
+ * and a refresh restores it from the tab's snapshot, which suits the app name
+ * and the theme. A settings page that trusted it showed what the browser last
+ * saw, for a full page load too, and its Save wrote those values back over
+ * what another admin had changed since.
+ *
+ * Marking the value outdated is what starts the read, for every reader at
+ * once, and keeps it out of the refresh snapshot until the answer is in.
+ *
+ * Returns false from the moment `page` changes until its read answers. A read
+ * that fails does not hold the page back: the values stay on screen, and the
+ * next thing a person does is answered by the server anyway.
+ */
+export function useOrganizationReadOnOpen(page: string): boolean {
+  const client = useQueryClient();
+  const [openedPage, setOpenedPage] = useState<string | null>(null);
+
+  useEffect(() => {
+    void client.invalidateQueries(
+      { queryKey: organizationKeys.details(), exact: true },
+      // A read that started with this page is this page's read.
+      { cancelRefetch: false },
+    );
+    setOpenedPage(page);
+  }, [client, page]);
+
+  const isCurrent = useSyncExternalStore(
+    useCallback(
+      (onChange: () => void) =>
+        client.getQueryCache().subscribe(notifyManager.batchCalls(onChange)),
+      [client],
+    ),
+    () => {
+      const state = client.getQueryState(organizationKeys.details());
+      return !state || !state.isInvalidated || state.status === "error";
+    },
+    () => false,
+  );
+
+  return openedPage === page && isCurrent;
 }
 
 /**
@@ -486,7 +573,8 @@ export function useUpdateAppearanceSettings(
         await archestraApiSdk.updateAppearanceSettings({ body: data });
 
       if (error) {
-        toast.error(onErrorMessage);
+        // The API says which value it refused and why; pass that on.
+        toast.error(onErrorMessage, { description: toApiError(error).message });
         return null;
       }
 
@@ -1086,6 +1174,7 @@ export function useMemberSignupStatus(options?: {
   const userIds = options?.userIds ? [...options.userIds].sort() : undefined;
   return useQuery({
     queryKey: organizationKeys.memberSignupStatus(userIds),
+    placeholderData: keepPreviousData,
     enabled: options?.enabled ?? true,
     queryFn: async () => {
       const { data, error } = await archestraApiSdk.getMemberSignupStatus(
@@ -1138,16 +1227,23 @@ export function useMcpRuntimeTiers(enabled = true) {
 export function useSaveMcpRuntimeTiers() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (
-      body: archestraApiTypes.UpdateMcpRuntimeTiersData["body"],
-    ) => {
+    mutationFn: async ({
+      settings,
+    }: {
+      settings: archestraApiTypes.UpdateMcpRuntimeTiersData["body"];
+      /**
+       * What this save did, for the toast. The API takes the whole tier list
+       * for a create, an edit and a delete alike, so only the caller knows.
+       */
+      successMessage: string;
+    }) => {
       const { data, error } = await archestraApiSdk.updateMcpRuntimeTiers({
-        body,
+        body: settings,
       });
       throwOnApiError(error, { toastOnError: false });
       return data ?? null;
     },
-    onSuccess: () => {
+    onSuccess: (_data, { successMessage }) => {
       queryClient.invalidateQueries({
         queryKey: organizationKeys.mcpRuntimeTiers(),
       });
@@ -1155,7 +1251,7 @@ export function useSaveMcpRuntimeTiers() {
       for (const key of ["mcp-catalog", "mcp-servers", "mcp-registry"]) {
         queryClient.invalidateQueries({ queryKey: [key] });
       }
-      toast.success("MCP runtime tiers saved");
+      toast.success(successMessage);
     },
   });
 }

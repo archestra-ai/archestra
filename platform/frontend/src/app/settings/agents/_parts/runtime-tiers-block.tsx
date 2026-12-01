@@ -25,7 +25,19 @@ import { RuntimeTierDialog } from "./runtime-tier-dialog";
  * The organization's runtime tiers: a table of the tiers in effect and dialogs
  * that create, edit or delete one. Each dialog saves at once.
  */
-export function RuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
+export function RuntimeTiersBlock({
+  canEdit,
+  lockedReason,
+}: {
+  canEdit: boolean;
+  /**
+   * Why the tiers cannot be changed, shown under the title while `canEdit` is
+   * false. The caller knows the reason (the viewer's role, or Agent Runtime
+   * being unavailable); naming the wrong one sends an administrator looking
+   * for a permission they already have.
+   */
+  lockedReason?: string;
+}) {
   const { data: resolved, isPending } = useAgentRuntimeTiers();
   const save = useSaveAgentRuntimeTiers();
   // Keep the selected tier through the exit animation so validation and the
@@ -47,7 +59,7 @@ export function RuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
       accessorKey: "name",
       header: "Tier",
       size: 150,
-      minSize: 120,
+      minSize: 104,
       cell: ({ row }) => (
         <span className="flex items-center gap-2">
           <span className="font-medium">{row.original.name}</span>
@@ -62,7 +74,7 @@ export function RuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
       id: "cpuRequest",
       accessorKey: "cpuRequest",
       header: "CPU",
-      size: 72,
+      size: 64,
       cell: ({ row }) => (
         <span className="tabular-nums">{row.original.cpuRequest}</span>
       ),
@@ -71,7 +83,7 @@ export function RuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
       id: "cpuLimit",
       accessorFn: (row) => row.cpuLimit ?? Number.POSITIVE_INFINITY,
       header: "CPU limit",
-      size: 96,
+      size: 92,
       cell: ({ row }) =>
         row.original.cpuLimit === null ? (
           <span className="text-muted-foreground">No limit</span>
@@ -83,7 +95,7 @@ export function RuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
       id: "memory",
       accessorKey: "memoryRequestMiB",
       header: "Memory",
-      size: 110,
+      size: 104,
       cell: ({ row }) => (
         <span className="tabular-nums">
           {formatMemory(row.original.memoryRequestMiB)}
@@ -97,7 +109,7 @@ export function RuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
       id: "workspace",
       accessorFn: (row) => row.workspaceGiB ?? defaultWorkspaceGiB ?? 0,
       header: "Disk",
-      size: 110,
+      size: 96,
       cell: ({ row }) =>
         row.original.workspaceGiB === null ? (
           <span className="tabular-nums">
@@ -112,7 +124,7 @@ export function RuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
       id: "pools",
       accessorKey: "pooled",
       header: PoolsHeader,
-      size: 92,
+      size: 88,
       cell: ({ row }) =>
         row.original.pooled ? (
           "Pooled"
@@ -125,7 +137,7 @@ export function RuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
           {
             id: "actions",
             header: "Actions",
-            size: 96,
+            size: 88,
             enableSorting: false,
             enableHiding: false,
             cell: ({ row }) => {
@@ -220,10 +232,8 @@ export function RuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
         ) : undefined
       }
       notice={
-        canEdit ? undefined : (
-          <span className="text-muted-foreground">
-            Changing the tiers needs permission to update organization settings.
-          </span>
+        canEdit || !lockedReason ? undefined : (
+          <span className="text-muted-foreground">{lockedReason}</span>
         )
       }
     >
@@ -233,8 +243,17 @@ export function RuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
         getRowId={(row) => row.name}
         isLoading={isPending}
         hidePaginationWhenSinglePage
-        emptyMessage="No tiers"
+        emptyMessage="No tiers yet"
         columnDropOrder={["memory", "workspace", "cpuLimit", "pools"]}
+        fixedWidthColumnIds={[
+          "cpuRequest",
+          "cpuLimit",
+          "memory",
+          "workspace",
+          "pools",
+          "actions",
+        ]}
+        flexibleColumnIds={["name"]}
       />
       {resolved && (
         <RuntimeTierDialog

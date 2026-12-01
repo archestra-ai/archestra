@@ -4,9 +4,14 @@ import {
   AUTO_PROVISIONED_INVITATION_STATUS,
   CursorQuerySchema,
   createCursorPaginatedResponseSchema,
+  findModelProviderNameClashes,
   getArchestraMcpServerName,
   isModelSelectionComplete,
+  MAX_LOGO_PIXELS,
   McpRuntimeTierSettingsSchema,
+  type ModelProviderOverrides,
+  modelProviderNameClashMessage,
+  PNG_DATA_URI_PREFIX,
   providerHasEndpointLocalModels,
   providerRequiresPerUserCredential,
   ResolvedMcpRuntimeTiersSchema,
@@ -15,12 +20,15 @@ import {
   type StoredAgentRuntimeTierSettings,
 } from "@archestra/shared";
 import {
+  CONNECT_PAGE_GENERIC_CLIENT_ID,
   INSTALLER_CLIENT_KEY_PROVIDERS,
   INSTALLER_CLIENT_LABELS,
   type InstallerClientId,
+  isConnectPageClientId,
 } from "@archestra/shared/connection-setup";
 import { and, desc, eq, inArray, like, notExists, sql } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import sharp from "sharp";
 import { z } from "zod";
 import { chatOpsManager } from "@/agents/chatops/chatops-manager";
 import { assertModelTrioTiers } from "@/agents/subagent-tiers";
@@ -69,6 +77,11 @@ import {
 import { prepareAgentRuntimeTierChange } from "@/services/agent-runtime/runtime-tier-settings";
 import { organizationAgentRuntimeTiers } from "@/services/agent-runtime/runtime-tiers";
 import { reconcileCatalogDeployments } from "@/services/environments/deployment-reconciliation";
+import {
+  assertEnvironmentNameIsFree,
+  DEFAULT_ENVIRONMENT_LABEL,
+  saveDefaultEnvironmentWithName,
+} from "@/services/environments/environment";
 import { knowledgeSettingsService } from "@/services/knowledge-settings";
 import {
   organizationMcpRuntimeTiers,
@@ -88,6 +101,7 @@ import {
   constructResponseSchema,
   KeywordRankingStatusSchema,
   type NetworkPolicy,
+  type Organization,
   OrganizationDefaultModelSchema,
   type OrganizationRole,
   SelectOrganizationSchema,
@@ -175,6 +189,34 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
         await OrganizationModel.getById(organizationId);
       if (!currentOrganization) {
         throw new ApiError(404, "Organization not found");
+      }
+
+      // The schema checks size and file type. Decode submitted PNGs as well so
+      // a truncated image never replaces a working logo. Keep the original bytes.
+      for (const field of [
+        "logo",
+        "logoDark",
+        "iconLogo",
+        "iconLogoDark",
+        "favicon",
+      ] as const) {
+        const dataUri = body[field];
+        if (!dataUri?.startsWith(PNG_DATA_URI_PREFIX)) continue;
+        try {
+          const bytes = Buffer.from(
+            dataUri.slice(PNG_DATA_URI_PREFIX.length),
+            "base64",
+          );
+          await sharp(bytes, { limitInputPixels: MAX_LOGO_PIXELS })
+            .resize(1, 1)
+            .raw()
+            .toBuffer();
+        } catch {
+          throw new ApiError(
+            400,
+            `The selected ${field === "favicon" ? "favicon" : "logo"} must be a valid PNG image with at most 16 megapixels.`,
+          );
+        }
       }
 
       // SPDX-SnippetBegin
@@ -661,7 +703,15 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
         });
       }
 
-      const organization = await OrganizationModel.patch(organizationId, body);
+      const clientSettings = await validateConnectionClientSettings({
+        organizationId,
+        body,
+      });
+
+      const organization = await OrganizationModel.patch(organizationId, {
+        ...body,
+        ...clientSettings,
+      });
 
       if (!organization) {
         throw new ApiError(404, "Organization not found");
@@ -684,13 +734,33 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, body }, reply) => {
+      // Provider names live in one settings document, so no index can keep
+      // them distinct. They are checked here, and once more against the
+      // stored document while its row is locked: a name counts as "already
+      // stored" only if it still is when this save writes.
+      const { modelProviderOverrides } = body;
+      const validate = modelProviderOverrides
+        ? (stored: Organization | null) =>
+            assertModelProviderNamesAreDistinct({
+              overrides: modelProviderOverrides,
+              stored,
+            })
+        : undefined;
+      validate?.(await OrganizationModel.getById(organizationId));
       const organization =
         body.popularAgentOverrides !== undefined
           ? await AgentRuntimeTemplateModel.updateIntegrationSettings({
               organizationId,
               data: body,
+              validate,
             })
-          : await OrganizationModel.patch(organizationId, body);
+          : validate
+            ? await OrganizationModel.patchAfterLockedCheck({
+                id: organizationId,
+                data: body,
+                validate,
+              })
+            : await OrganizationModel.patch(organizationId, body);
 
       if (!organization) {
         throw new ApiError(404, "Organization not found");
@@ -720,6 +790,14 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, body }, reply) => {
+      // Null resets the name to the built-in label, which is a name too.
+      if (body.name !== undefined) {
+        await assertEnvironmentNameIsFree({
+          organizationId,
+          name: body.name ?? DEFAULT_ENVIRONMENT_LABEL,
+          editing: "default",
+        });
+      }
       const namespaceChanging = "namespace" in body;
       const networkPolicyChanging = "networkPolicy" in body;
 
@@ -809,7 +887,16 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
           body.trustedImageRegistries ?? null;
       }
 
-      const organization = await OrganizationModel.patch(organizationId, data);
+      // A name is checked again under the lock environment saves take, so an
+      // environment created meanwhile under the same name is seen.
+      const organization =
+        body.name !== undefined
+          ? await saveDefaultEnvironmentWithName({
+              organizationId,
+              name: body.name ?? DEFAULT_ENVIRONMENT_LABEL,
+              data,
+            })
+          : await OrganizationModel.patch(organizationId, data);
 
       if (!organization) {
         throw new ApiError(404, "Organization not found");
@@ -1028,10 +1115,16 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
         body.embeddingChatApiKeyId !== undefined
           ? body.embeddingChatApiKeyId
           : (currentOrg?.embeddingChatApiKeyId ?? null);
+      // A stored model is a choice only together with a stored key: the
+      // column holds a model name on organizations that never configured
+      // embedding, and a key sent without a model must not be paired with it.
+      const storedEmbeddingModel = currentOrg?.embeddingChatApiKeyId
+        ? (currentOrg.embeddingModel ?? null)
+        : null;
       const effectiveEmbeddingModel =
         body.embeddingModel !== undefined
           ? body.embeddingModel
-          : (currentOrg?.embeddingModel ?? null);
+          : storedEmbeddingModel;
       const effectiveRerankerKeyId =
         body.rerankerChatApiKeyId !== undefined
           ? body.rerankerChatApiKeyId
@@ -1718,6 +1811,23 @@ export default organizationRoutes;
 
 // === Internal helpers ===
 
+/**
+ * Two providers shown under one name cannot be told apart in a picker. A name
+ * the organization already stores is left alone, so a clash saved before this
+ * rule does not stop an unrelated change to the provider settings.
+ */
+function assertModelProviderNamesAreDistinct(params: {
+  overrides: ModelProviderOverrides;
+  /** The organization as stored when the check runs. */
+  stored: Organization | null;
+}): void {
+  const [clash] = findModelProviderNameClashes(
+    params.overrides,
+    params.stored?.modelProviderOverrides ?? null,
+  );
+  if (clash) throw new ApiError(400, modelProviderNameClashMessage(clash));
+}
+
 /** An inheriting Agent Runtime agent's runtime, as far as a default model goes. */
 const RuntimeDependentSchema = z.object({
   runtimeCommand: z.array(z.string()).nullable(),
@@ -1725,6 +1835,90 @@ const RuntimeDependentSchema = z.object({
   /** Absent when Claude Code picks the authentication automatically. */
   claudeCodeAuthentication: z.enum(["provider", "subscription"]).optional(),
 });
+
+/**
+ * The clients the Connect page shows and its default must be clients the
+ * page has, and the default must be one it shows. Returns the shown list
+ * without repeats and the default as it is stored (an empty ID as none). The
+ * order list is not checked: an ID it holds that the page does not have
+ * changes nothing.
+ *
+ * A value saved before this rule may be sent back as it is: only an ID that
+ * is new to its field, or a default and shown list that changed, is refused.
+ */
+async function validateConnectionClientSettings(params: {
+  organizationId: string;
+  body: Pick<
+    z.infer<typeof UpdateConnectionSettingsSchema>,
+    "connectionDefaultClientId" | "connectionShownClientIds"
+  >;
+}): Promise<{
+  connectionShownClientIds?: string[] | null;
+  connectionDefaultClientId?: string | null;
+}> {
+  const { body } = params;
+  const sent = {
+    defaultClient: body.connectionDefaultClientId !== undefined,
+    shown: body.connectionShownClientIds !== undefined,
+  };
+  if (!sent.defaultClient && !sent.shown) return {};
+
+  const current = await OrganizationModel.getById(params.organizationId);
+  const stored = {
+    defaultClient: current?.connectionDefaultClientId ?? null,
+    shown: current?.connectionShownClientIds ?? null,
+  };
+  const assertKnown = (ids: readonly string[], alreadyStored: string[]) => {
+    const unknown = ids.find(
+      (id) => !isConnectPageClientId(id) && !alreadyStored.includes(id),
+    );
+    if (unknown !== undefined) {
+      throw new ApiError(
+        400,
+        `"${unknown}" is not a client of the Connect page`,
+      );
+    }
+  };
+
+  // An empty ID is no client: it is stored as "none chosen", like null.
+  const nextDefault = sent.defaultClient
+    ? body.connectionDefaultClientId?.trim() || null
+    : stored.defaultClient;
+  const nextShown = sent.shown
+    ? body.connectionShownClientIds
+      ? [...new Set(body.connectionShownClientIds)]
+      : null
+    : stored.shown;
+
+  if (nextDefault) {
+    assertKnown(
+      [nextDefault],
+      stored.defaultClient ? [stored.defaultClient] : [],
+    );
+  }
+  if (sent.shown && nextShown) assertKnown(nextShown, stored.shown ?? []);
+
+  // Null shows every client, and the generic tile is always there.
+  const defaultIsShown =
+    !nextDefault ||
+    !nextShown ||
+    nextDefault === CONNECT_PAGE_GENERIC_CLIENT_ID ||
+    nextShown.includes(nextDefault);
+  const pairChanged =
+    nextDefault !== stored.defaultClient ||
+    JSON.stringify(nextShown) !== JSON.stringify(stored.shown);
+  if (!defaultIsShown && pairChanged) {
+    throw new ApiError(
+      400,
+      "The default client must be one of the clients shown on the Connect page",
+    );
+  }
+
+  return {
+    ...(sent.shown ? { connectionShownClientIds: nextShown } : {}),
+    ...(sent.defaultClient ? { connectionDefaultClientId: nextDefault } : {}),
+  };
+}
 
 /**
  * Every mapped key must belong to the organization, match its provider, and

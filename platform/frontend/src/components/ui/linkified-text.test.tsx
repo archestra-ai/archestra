@@ -83,6 +83,21 @@ describe("LinkifiedText", () => {
     expect(link).toHaveAttribute("href", "https://example.com");
   });
 
+  it("keeps the full stop that ends the sentence out of the link", () => {
+    const { container } = render(
+      <LinkifiedText>
+        Add credits at https://example.com/settings/billing/. Then retry.
+      </LinkifiedText>,
+    );
+    expect(screen.getByRole("link")).toHaveAttribute(
+      "href",
+      "https://example.com/settings/billing/",
+    );
+    expect(container.textContent).toBe(
+      "Add credits at https://example.com/settings/billing/. Then retry.",
+    );
+  });
+
   it("stops URL at closing parenthesis", () => {
     render(<LinkifiedText>(see https://example.com) for info</LinkifiedText>);
     const link = screen.getByRole("link");

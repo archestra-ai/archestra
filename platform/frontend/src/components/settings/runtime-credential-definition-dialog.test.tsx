@@ -113,6 +113,71 @@ it("enables a personal connection after an organization OAuth App is connected",
   ).toBeInTheDocument();
 });
 
+describe("credential name", () => {
+  const renderDialog = () =>
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <RuntimeCredentialDefinitionDialog
+          definition={null}
+          onClose={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+  it("applies the API's rule at the field: required, a letter or number of any script, the API's length limit", async () => {
+    const posted: unknown[] = [];
+    server.use(
+      http.get("http://localhost:9000/api/credentials", () =>
+        HttpResponse.json([]),
+      ),
+      http.get("http://localhost:9000/api/bootstrap", () =>
+        HttpResponse.json(null, { status: 401 }),
+      ),
+      http.get(
+        "http://localhost:9000/api/resource-permissions/credential/creation-subjects",
+        () => HttpResponse.json([]),
+      ),
+      http.post(
+        "http://localhost:9000/api/credentials",
+        async ({ request }) => {
+          posted.push(await request.json());
+          return HttpResponse.json({ id: "new", key: "credential-credential" });
+        },
+      ),
+    );
+    const user = userEvent.setup();
+    renderDialog();
+    const name = screen.getByLabelText("Name");
+    const add = screen.getByRole("button", { name: "Add" });
+
+    await user.click(add);
+    expect(await screen.findByText("Name is required")).toBeVisible();
+
+    await user.type(name, "!!!");
+    await user.click(add);
+    expect(
+      await screen.findByText("Name must include a letter or number"),
+    ).toBeVisible();
+
+    // The field stops at the length the API accepts.
+    expect(name).toHaveAttribute("maxlength", "120");
+    expect(posted).toEqual([]);
+
+    await user.clear(name);
+    await user.type(name, "ключ доступа");
+    await user.click(add);
+
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ name: "ключ доступа" });
+    // The key is the server's to derive, so a name in any script gets one.
+    expect(posted[0]).not.toHaveProperty("key");
+  });
+});
+
 it("creates the guided OpenAPPA GitHub App with its organization identity", async () => {
   server.use(
     http.get("http://localhost:9000/api/credentials", () =>

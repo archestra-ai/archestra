@@ -949,6 +949,7 @@ const layerTable = [
           "src/server/llm-proxy-timing.ts",
           "src/server/request-logging.ts",
           "src/server/source-maps.ts",
+          "src/server/validation-error-message.ts",
           "src/server/spa/compress.ts",
           "src/server/spa/dev-server-proxy.ts",
           "src/server/spa/document-boot.ts",

@@ -1,7 +1,7 @@
 "use client";
 
 import { Info } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import {
   Select,
   SelectContent,
@@ -39,8 +39,9 @@ export function DeploymentSettingRow<T extends string>(props: {
    * no padding of its own, and the variable's note runs under the text.
    */
   compact?: boolean;
-  onChange: (value: T) => void;
+  onChange: (value: T, trigger: HTMLButtonElement | null) => void;
 }) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const noteId = `${props.title.replaceAll(" ", "-").toLowerCase()}-env-note`;
   const note = props.environmentVariable ? (
     <div className="space-y-1 text-xs leading-4 text-muted-foreground">
@@ -117,10 +118,11 @@ export function DeploymentSettingRow<T extends string>(props: {
             disabled={props.disabled || props.environmentVariable !== undefined}
             onValueChange={(value) => {
               const option = props.options.find((each) => each.value === value);
-              if (option) props.onChange(option.value);
+              if (option) props.onChange(option.value, triggerRef.current);
             }}
           >
             <SelectTrigger
+              ref={triggerRef}
               aria-label={props.title}
               aria-describedby={props.environmentVariable ? noteId : undefined}
               size={props.compact ? "sm" : undefined}

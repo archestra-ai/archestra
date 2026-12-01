@@ -9,7 +9,7 @@ import type {
   S3BlobProviderConfig,
   S3BlobProviderCredentials,
 } from "@/types/blob-provider";
-import { BlobProvider, describeBlobProviderError } from "./blob-provider";
+import { BlobProvider, type BlobStoreAddress } from "./blob-provider";
 
 /**
  * An Amazon S3 bucket, or any S3-compatible store (MinIO, Cloudflare R2, Ceph,
@@ -33,7 +33,11 @@ export class S3BlobProvider extends BlobProvider {
       endpoint: params.config.endpoint ?? undefined,
       forcePathStyle: params.config.forcePathStyle,
       // Fail fast on a hung endpoint instead of waiting out the SDK default.
-      requestHandler: { connectionTimeout: 10_000, requestTimeout: 30_000 },
+      requestHandler: {
+        connectionTimeout: 10_000,
+        requestTimeout: 30_000,
+        throwOnRequestTimeout: true,
+      },
       credentials: s3Credentials(params.config, params.credentials),
     });
   }
@@ -69,10 +73,35 @@ export class S3BlobProvider extends BlobProvider {
       case "CredentialsProviderError":
         return "No AWS credentials found in the server's default chain (env vars, IRSA, EKS Pod Identity, instance role). Configure one, or use an access key.";
     }
-    return describeBlobProviderError(error);
+    // S3 and the stores compatible with it name every error in the body
+    // (`Code`). An answer the SDK could not read as one, or one with no
+    // name at all, came from some other server.
+    const status = e.$metadata?.httpStatusCode;
+    if (
+      status &&
+      !e.Code &&
+      (/Deserialization error/.test(e.message ?? "") ||
+        /^(Error|Unknown|UnknownError|NotFound|\d{3})$/.test(e.name))
+    ) {
+      return this.describeForeignAnswer({
+        kind: "an S3-compatible store",
+        status,
+      });
+    }
+    return super.describeError(error);
+  }
+
+  protected address(): BlobStoreAddress {
+    return this.config.endpoint
+      ? { url: this.config.endpoint, setBy: "endpoint" }
+      : {
+          url: `https://s3.${this.config.region}.amazonaws.com`,
+          setBy: "region",
+        };
   }
 
   protected async putObject(params: {
+    signal?: AbortSignal;
     key: string;
     body: Buffer | string;
     contentType: string;
@@ -84,12 +113,17 @@ export class S3BlobProvider extends BlobProvider {
         Body: params.body,
         ContentType: params.contentType,
       }),
+      { abortSignal: params.signal },
     );
   }
 
-  protected async deleteObject(key: string): Promise<void> {
+  protected async deleteObject(
+    key: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
     await this.client.send(
       new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
+      { abortSignal: signal },
     );
   }
 

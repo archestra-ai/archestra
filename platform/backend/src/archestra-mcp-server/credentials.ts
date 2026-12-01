@@ -16,6 +16,7 @@ import {
 import { ephemeralCredentialGrantManager } from "@/services/agent-runtime/ephemeral-credential-grants";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
 import {
+  assertRuntimeCredentialNameIsFree,
   createRuntimeCredentialDefinition,
   deleteRuntimeCredentialDefinition,
   getRuntimeCredentialUsage,
@@ -180,10 +181,15 @@ const registry = defineArchestraTools([
     async handler({ args, context }) {
       const actor = requireActor(context);
       try {
+        const nameClaim = await assertRuntimeCredentialNameIsFree({
+          organizationId: actor.organizationId,
+          name: args.name,
+        });
         const created = await createRuntimeCredentialDefinition({
           organizationId: actor.organizationId,
           userId: actorPrincipalUserId(actor),
           definition: args,
+          nameClaim,
         });
         return structuredSuccessResult({
           key: created.key,
@@ -191,7 +197,7 @@ const registry = defineArchestraTools([
           name: created.name,
         });
       } catch (error) {
-        return catchError(error, "creating the credential");
+        return credentialError(error, "creating the credential");
       }
     },
   }),

@@ -9,6 +9,9 @@ Element.prototype.hasPointerCapture = vi.fn().mockReturnValue(false);
 Element.prototype.setPointerCapture = vi.fn();
 Element.prototype.releasePointerCapture = vi.fn();
 
+// The shared save bar asks before a link leaves unsaved edits; it reads the
+// router.
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/auth/auth.query");
 // SPDX-SnippetBegin
@@ -114,6 +117,20 @@ function blockSelect(title: string) {
 }
 
 describe("McpSettingsPage", () => {
+  it("names every select after its setting", () => {
+    renderPage();
+
+    for (const title of [
+      "Default personal tool mode",
+      "Online MCP catalog",
+      "Idle hibernation",
+    ]) {
+      expect(screen.getByRole("combobox", { name: title })).toBe(
+        blockSelect(title),
+      );
+    }
+  });
+
   it("starts in All mode and saves Custom as a creation default", async () => {
     const user = userEvent.setup();
     renderPage();

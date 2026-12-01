@@ -854,7 +854,7 @@ function OauthClientCreateFlow({
         onOpenChange={(open) => {
           if (!open) setCreatedCredentials(null);
         }}
-        title="OAuth Client Created"
+        title="OAuth client created"
         credentials={createdCredentials}
       />
     </>

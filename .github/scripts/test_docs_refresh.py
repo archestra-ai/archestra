@@ -18,7 +18,7 @@ def pull(number=7, base="main", state="OPEN", body="Summary.", **extra):
     return {
         "number": number, "url": f"https://github.com/{REPOSITORY}/pull/{number}", "state": state, "body": body,
         "baseRefName": base, "headRefOid": "a" * 40, "mergeQueueEntry": None,
-        "timelineItems": {"totalCount": 0, "nodes": []},
+        "timelineItems": {"totalCount": 3, "filteredCount": 0, "nodes": []},
         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": []}}}}]},
         **extra,
     }
@@ -108,7 +108,7 @@ class DescribeTest(unittest.TestCase):
         self.assertEqual(alerts, [])
 
     def test_a_removal_from_the_queue_is_reported_once_per_removal(self):
-        removed = {"totalCount": 2, "nodes": [{"reason": "FAILED_CHECKS"}]}
+        removed = {"totalCount": 9, "filteredCount": 2, "nodes": [{"reason": "FAILED_CHECKS"}]}
         line, alerts = self.line(timelineItems=removed)
         self.assertIn("removed from the merge queue (failed checks) :x:", line)
         self.assertEqual([key for key, _ in alerts], ["removed:2"])

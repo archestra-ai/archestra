@@ -117,7 +117,9 @@ function DialogContent({
           // Fires before Radix moves focus into the dialog, so the active
           // element is still the control that opened it.
           returnFocusRef.current =
-            document.activeElement instanceof HTMLElement
+            document.activeElement instanceof HTMLElement &&
+            document.activeElement !== document.body &&
+            document.activeElement !== document.documentElement
               ? document.activeElement
               : null;
           onOpenAutoFocus?.(event);
@@ -126,6 +128,13 @@ function DialogContent({
           onCloseAutoFocus?.(event);
           if (event.defaultPrevented) return;
           event.preventDefault();
+          if (
+            document.activeElement instanceof HTMLElement &&
+            document.activeElement !== document.body &&
+            document.activeElement !== document.documentElement
+          ) {
+            return;
+          }
           const opener = returnFocusRef.current;
           if (opener?.isConnected) {
             opener.focus();

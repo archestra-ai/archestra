@@ -29,8 +29,10 @@ export function AgentRuntimeUnavailableNotice({
     environment: ["update"],
   });
   const { data: capabilities } = useK8sCapabilities(canInspectCluster === true);
-  const noKubernetes = useFeature("orchestratorK8sRuntime") === false;
   const missingResources = capabilities?.agentSandbox?.missingResources ?? [];
+  const noKubernetes =
+    useFeature("orchestratorK8sRuntime") === false &&
+    missingResources.length === 0;
   const setupDocsUrl = getFrontendDocsUrl(
     `${DocsPage.PlatformAgentRuntime}/setup`,
     "cluster-prerequisites",

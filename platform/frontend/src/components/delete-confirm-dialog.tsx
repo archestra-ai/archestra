@@ -20,6 +20,7 @@ type DeleteConfirmDialogProps = {
   confirmLabel?: string;
   pendingLabel?: string;
   confirmDisabled?: boolean;
+  allowCancelWhilePending?: boolean;
   returnFocusRef?: React.RefObject<HTMLElement | null>;
   /**
    * Defaults to the destructive red this dialog is named for. Reusable by
@@ -49,6 +50,7 @@ export function DeleteConfirmDialog({
   confirmLabel = "Delete",
   pendingLabel = "Deleting...",
   confirmDisabled = false,
+  allowCancelWhilePending = false,
   returnFocusRef,
   confirmVariant = "destructive",
   confirmationPhrase,
@@ -115,11 +117,13 @@ export function DeleteConfirmDialog({
     if (!blocked) onConfirm();
   };
 
+  const cancelLocked = effectivePending && !allowCancelWhilePending;
+
   return (
     <FormDialog
       open={open}
       onOpenChange={(next) => {
-        if (!effectivePending) onOpenChange(next);
+        if (!cancelLocked) onOpenChange(next);
       }}
       title={displayed.title}
       description={displayed.description}
@@ -163,7 +167,7 @@ export function DeleteConfirmDialog({
           <Button
             type="button"
             variant="outline"
-            disabled={effectivePending}
+            disabled={cancelLocked}
             onClick={() => onOpenChange(false)}
           >
             Cancel

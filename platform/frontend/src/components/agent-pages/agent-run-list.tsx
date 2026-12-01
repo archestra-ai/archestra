@@ -464,6 +464,7 @@ export function AgentRunList({
         {confirming && confirmCopy && (
           <DeleteConfirmDialog
             open
+            allowCancelWhilePending
             onOpenChange={(open) => !open && setConfirming(null)}
             title={confirmCopy.title}
             description={confirmCopy.description}

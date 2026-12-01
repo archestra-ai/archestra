@@ -1778,7 +1778,11 @@ test("an included battery links to its source on the Policy page; one not includ
   // The battery's dialog shows none of it.
   expect(within(jev).queryByText(/name = "jev.tool-call"/)).toBeNull();
   // The footer's button, not the corner's X.
-  await user.click(within(source).getByText("Close", { selector: "button" }));
+  await user.click(
+    within(
+      source.querySelector('[data-slot="dialog-footer"]') as HTMLElement,
+    ).getByRole("button", { name: "Close" }),
+  );
   await waitFor(() =>
     expect(screen.queryByRole("dialog", { name: "jev source" })).toBeNull(),
   );

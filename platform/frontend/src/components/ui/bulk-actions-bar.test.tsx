@@ -185,8 +185,7 @@ describe("BulkActionsBar", () => {
       expect(offer()?.textContent).toBe(
         "Select all 203 skills that match this search query.",
       );
-      // The count is already in the bar's label; the offer does not repeat it.
-      expect(screen.queryByText(/on this page selected/)).toBeNull();
+      expect(screen.getByText("10 skills on this page selected.")).toBeTruthy();
     });
 
     it("ends the offer at the count when nothing narrows the table", () => {

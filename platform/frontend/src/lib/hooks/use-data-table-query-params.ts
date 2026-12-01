@@ -118,7 +118,10 @@ export function useDataTableQueryParams(params?: {
       const href = nextQueryString
         ? `${pathname}?${nextQueryString}`
         : pathname;
-      if (options?.history === "replace") {
+      if (
+        options?.history === "replace" &&
+        typeof router.replace === "function"
+      ) {
         router.replace(href, { scroll: false });
       } else {
         router.push(href, { scroll: false });

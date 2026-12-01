@@ -133,7 +133,7 @@ describe("NoApiKeySetup", () => {
       screen.getByRole("button", { name: "Sign in with Company Grok" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Add API Key" }),
+      screen.getByRole("button", { name: "Add API key" }),
     ).toBeInTheDocument();
   });
 

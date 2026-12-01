@@ -165,10 +165,11 @@ describe("UserSearchableMultiSelect", () => {
       />,
     );
 
-    const badges = screen.getAllByRole("button", {
-      name: "Remove selected item",
-    });
-    await user.click(badges[0]);
+    await user.click(
+      screen.getByRole("button", {
+        name: "Remove John Doe",
+      }),
+    );
 
     expect(onValueChange).toHaveBeenCalledWith(["user-2"]);
   });

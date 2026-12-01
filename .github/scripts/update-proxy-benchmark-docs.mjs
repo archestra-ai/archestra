@@ -188,7 +188,7 @@ export function updateComparisonTable(markdown, metrics, profile, meta) {
     `- Per proxy: ${(profile.requests * repeats).toLocaleString("en-US")} non-streaming requests over ${counted[repeats] ?? repeats} repeat${repeats === 1 ? "" : "s"} after warmup, zero errors. RPS shows the repeat range, not maximum capacity.`,
     "- Added latency is client response time minus that request’s mock-provider duration. Archestra awaits log writes; LiteLLM writes asynchronously with default content storage.",
     "",
-    `Measured ${meta.date} on Archestra \`${meta.ref}\` at [\`${meta.commit.slice(0, 7)}\`](${repository}/commit/${meta.commit}) against LiteLLM ${meta.litellmVersion}. The [workflow run](${meta.runUrl}) keeps the raw measurements for 90 days.`,
+    `Measured ${meta.date} on Archestra \`${meta.ref}\` at [\`${meta.commit.slice(0, 7)}\`](${repository}/commit/${meta.commit}) against LiteLLM ${meta.litellmVersion}.`,
   ].join("\n");
   return (
     markdown.slice(

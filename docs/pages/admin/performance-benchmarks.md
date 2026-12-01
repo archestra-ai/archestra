@@ -32,7 +32,7 @@ Archestra handled 518–526 requests per second versus LiteLLM’s 155 on the sa
 - Added latency is client response time minus that request’s mock-provider duration. Archestra awaits log writes; LiteLLM writes asynchronously with default content storage.
 <!-- llm-proxy-comparison-results:end -->
 
-[Methodology and earlier evidence](https://github.com/archestra-ai/archestra/tree/main/platform/benchmarks/cross-proxy): pinned versions, hardware, configuration, streaming results and raw measurements of past runs.
+[Methodology and evidence](https://github.com/archestra-ai/archestra/tree/main/platform/benchmarks/cross-proxy)
 
 ## MCP Gateway Results
 
@@ -58,7 +58,7 @@ Added latency uses the gateway’s internal timer minus the mock MCP server’s 
 Both tests use local mock servers, with no real inference or provider spend.
 
 - LLM comparison: Archestra versus a pinned LiteLLM release, using LiteLLM’s default content omission. Follow the [harness](https://github.com/archestra-ai/archestra/tree/main/platform/benchmarks/cross-proxy) at the measured commit in clean-database sensitivity mode; select its `archestra` and `litellm-default` results.
-- Both tables update weekly from the [Docs Refresh workflow](https://github.com/archestra-ai/archestra/actions/workflows/docs-refresh.yml), which keeps each run’s measurements for 90 days. The [benchmark README](https://github.com/archestra-ai/archestra/tree/main/platform/benchmarks) covers local setup.
+- Both tables update weekly. The [benchmark README](https://github.com/archestra-ai/archestra/tree/main/platform/benchmarks) covers local setup.
 
 Run the MCP benchmark from `platform/` with Node.js, pnpm, Rust and Docker installed:
 

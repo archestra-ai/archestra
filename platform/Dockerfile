@@ -481,11 +481,12 @@ RUN apk --no-cache upgrade && \
     apk add --no-cache --upgrade "curl>=8.20.0-r0" "libcurl>=8.20.0-r0" && \
     # CVE-2026-63076, CVE-2026-63075, CVE-2026-63072, CVE-2026-54874, CVE-2026-18798,
     # CVE-2026-14457, CVE-2026-14456: OpenSSL vulnerabilities (HIGH) fixed in 3.5.8-r0.
+    # CVE-2026-107493, CVE-2026-84786: OpenSSL vulnerabilities (HIGH) fixed in 3.5.10-r0.
     # The pinned base ships 3.5.6-r0 and only the libraries are installed here — the
     # `openssl` CLI package is not — so the floors go on libcrypto3/libssl3. Same stale-layer
     # hazard as the curl pin above: the bare `apk upgrade` cannot lift a Docker-cached layer,
     # so the explicit floors both guarantee the fixed version and bust the cache.
-    apk add --no-cache --upgrade "libcrypto3>=3.5.8-r0" "libssl3>=3.5.8-r0" && \
+    apk add --no-cache --upgrade "libcrypto3>=3.5.10-r0" "libssl3>=3.5.10-r0" && \
     # CVE-2026-4738 (zlib, CRITICAL, fixed in 1.4-r0) and CVE-2026-107891 (musl, HIGH,
     # fixed in 1.2.5-r24): same stale-layer hazard, so floor both explicitly.
     apk add --no-cache --upgrade "zlib>=1.4-r0" "musl>=1.2.5-r24" "musl-utils>=1.2.5-r24" && \

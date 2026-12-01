@@ -302,6 +302,67 @@ describe("blob provider routes", () => {
       expect(stored).toMatchObject({ name: "Archive", secretId: null });
       expect(await SecretModel.count()).toBe(secretsBefore);
     });
+
+    test("a rename with replacement credentials keeps the existing live secret intact and leaves no orphan behind", async () => {
+      await create({ name: "Exports", ...accessKey });
+      const archive = await create({
+        name: "Archive",
+        skipConnectionTest: true,
+        config: {
+          ...s3Config({ authMethod: "access_key" }),
+          bucket: "archive-bucket",
+        },
+        credentials: {
+          accessKeyId: "AKIAORIGINAL",
+          secretAccessKey: "original-secret",
+        },
+      });
+      const before = await BlobProviderModel.findById({
+        id: archive.json().id,
+        organizationId,
+      });
+      const originalSecretId = before?.secretId;
+      expect(originalSecretId).toBeTruthy();
+      const secretsBefore = await SecretModel.count();
+      blindNextNameCheck();
+
+      const lost = await app.inject({
+        method: "PUT",
+        url: `/api/blob-providers/${archive.json().id}`,
+        payload: {
+          name: "Exports",
+          skipConnectionTest: true,
+          config: {
+            ...s3Config({ authMethod: "access_key" }),
+            bucket: "exports-bucket",
+          },
+          credentials: {
+            accessKeyId: "AKIAREPLACEMENT",
+            secretAccessKey: "replacement-secret",
+          },
+        },
+      });
+
+      expect(lost.statusCode, lost.body).toBe(409);
+      const after = await BlobProviderModel.findById({
+        id: archive.json().id,
+        organizationId,
+      });
+      expect(after).toMatchObject({
+        name: "Archive",
+        secretId: originalSecretId,
+        config: expect.objectContaining({ bucket: "archive-bucket" }),
+      });
+      const storedSecret = await secretManager().getSecret(
+        originalSecretId as string,
+        { skipCache: true },
+      );
+      expect(storedSecret?.secret).toEqual({
+        accessKeyId: "AKIAORIGINAL",
+        secretAccessKey: "original-secret",
+      });
+      expect(await SecretModel.count()).toBe(secretsBefore);
+    });
   });
 
   test("a malformed bucket, region or key prefix is refused before any connection test, even with skipConnectionTest", async () => {

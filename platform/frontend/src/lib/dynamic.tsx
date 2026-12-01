@@ -1,4 +1,10 @@
-import { type ComponentType, lazy, type ReactNode, Suspense } from "react";
+import {
+  type ComponentType,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useState,
+} from "react";
 
 export interface DynamicOptions {
   /** Rendered while the component's code loads. Nothing by default. */
@@ -45,7 +51,11 @@ export default function dynamic<Props extends object>(
   const DynamicComponent: DynamicComponentType<Props> = function DynamicWrapper(
     props: Props,
   ) {
-    if (Resolved) {
+    // Latch the render topology per mounted wrapper instance: switching from
+    // `<Suspense><Lazy /></Suspense>` to `<Resolved />` on a later rerender
+    // after `load()` resolves would unmount and remount stateful children.
+    const [useDirect] = useState(() => Resolved !== null);
+    if (useDirect && Resolved) {
       return <Resolved {...props} />;
     }
     return (

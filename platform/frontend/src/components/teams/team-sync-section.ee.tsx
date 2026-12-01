@@ -87,20 +87,21 @@ export function TeamSyncSection({
     enabled: open && Boolean(team),
   });
   const isLoading = !isStaging && isGroupsLoading;
-  const groups = useMemo<GroupLink[]>(
-    () =>
-      isStaging
-        ? (stagedGroups ?? []).map((staged) => ({
-            id: staged.stagedId,
-            teamId: "",
-            identityProviderId: staged.identityProviderId ?? null,
-            groupIdentifier: staged.groupIdentifier,
-            role: staged.role ?? MEMBER_ROLE_NAME,
-            createdAt: "",
-          }))
-        : serverGroups,
-    [isStaging, serverGroups, stagedGroups],
+  const stagedIds = useMemo(
+    () => new Set((stagedGroups ?? []).map((entry) => entry.stagedId)),
+    [stagedGroups],
   );
+  const groups = useMemo<GroupLink[]>(() => {
+    const stagedRows = (stagedGroups ?? []).map((staged) => ({
+      id: staged.stagedId,
+      teamId: team?.id ?? "",
+      identityProviderId: staged.identityProviderId ?? null,
+      groupIdentifier: staged.groupIdentifier,
+      role: staged.role ?? MEMBER_ROLE_NAME,
+      createdAt: "",
+    }));
+    return isStaging ? stagedRows : [...serverGroups, ...stagedRows];
+  }, [isStaging, serverGroups, stagedGroups, team?.id]);
 
   const invalidateGroups = () => {
     if (!team) return;
@@ -183,7 +184,7 @@ export function TeamSyncSection({
   const busy = linkMutation.isPending || unlinkMutation.isPending;
 
   const unlinkGroup = (groupId: string) => {
-    if (isStaging) {
+    if (isStaging || stagedIds.has(groupId)) {
       onStagedGroupsChange?.(
         (stagedGroups ?? []).filter((entry) => entry.stagedId !== groupId),
       );
@@ -194,8 +195,20 @@ export function TeamSyncSection({
 
   // Cells read the latest values through refs so the columns, and the draft
   // input inside them, stay mounted while typing.
-  const latest = useRef({ providers, busy, isStaging, unlink: unlinkGroup });
-  latest.current = { providers, busy, isStaging, unlink: unlinkGroup };
+  const latest = useRef({
+    providers,
+    busy,
+    isStaging,
+    stagedIds,
+    unlink: unlinkGroup,
+  });
+  latest.current = {
+    providers,
+    busy,
+    isStaging,
+    stagedIds,
+    unlink: unlinkGroup,
+  };
   const columns = useMemo<ColumnDef<Row>[]>(
     () => [
       {
@@ -234,7 +247,8 @@ export function TeamSyncSection({
               >
                 {value.group.groupIdentifier}
               </code>
-              {latest.current.isStaging && (
+              {(latest.current.isStaging ||
+                latest.current.stagedIds.has(value.group.id)) && (
                 <Badge
                   variant="outline"
                   className="shrink-0 border-primary/30 px-1.5 py-0 text-[11px] text-primary"

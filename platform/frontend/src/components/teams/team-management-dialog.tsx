@@ -210,10 +210,17 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
         id: "team-sync",
         label: "Team Sync",
         disabled: !syncAvailable,
-        status: !syncAvailable ? "Enterprise license required" : undefined,
+        invalid: Boolean(team) && stagedSyncGroups.length > 0,
+        status: !syncAvailable
+          ? "Enterprise license required"
+          : Boolean(team) && stagedSyncGroups.length > 0
+            ? `${stagedSyncGroups.length} failed`
+            : stagedSyncGroups.length > 0
+              ? `${stagedSyncGroups.length} staged`
+              : undefined,
       },
     ],
-    [nameError, readOnly, syncAvailable],
+    [nameError, readOnly, stagedSyncGroups.length, syncAvailable, team],
   );
   const activeStepIndex = wizardSteps.findIndex(
     (step) => step.id === activeSection,
@@ -592,6 +599,7 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
     (isCreating ||
       (activeSection === "team" && canEditDetails) ||
       memberChanges.size > 0 ||
+      stagedSyncGroups.length > 0 ||
       detailsDirty);
 
   return (

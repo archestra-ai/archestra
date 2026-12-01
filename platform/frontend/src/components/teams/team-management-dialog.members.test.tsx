@@ -937,6 +937,131 @@ describe("TeamManagementDialog guards and footer", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it("keeps failed staged Team Sync drafts visible and retryable after team creation succeeds", async () => {
+    vi.mocked(useEnterpriseFeature).mockReturnValue(true);
+    useTeamSyncIdentityProviderOptionsMock.mockReturnValue({
+      data: [{ id: "idp-okta", providerId: "Okta", groupsExpression: null }],
+    });
+    const linkedOnServer: Array<{
+      id: string;
+      teamId: string;
+      identityProviderId: string | null;
+      groupIdentifier: string;
+      role: "member" | "admin";
+      createdAt: string;
+    }> = [];
+    vi.mocked(archestraApiSdk.getTeamExternalGroups).mockImplementation(
+      async () =>
+        ({
+          data: [...linkedOnServer],
+          // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
+        }) as any,
+    );
+    vi.mocked(archestraApiSdk.createTeam).mockResolvedValue({
+      data: { ...team, id: "team-partial", name: "Security" },
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
+    } as any);
+
+    let failSecondGroup = true;
+    vi.mocked(archestraApiSdk.addTeamExternalGroup).mockImplementation(
+      async ({ body }) => {
+        if (body?.groupIdentifier === "sec-oncall" && failSecondGroup) {
+          return {
+            error: { error: { message: "Temporary IdP timeout" } },
+            // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
+          } as any;
+        }
+        linkedOnServer.push({
+          id: `grp-${body?.groupIdentifier}`,
+          teamId: "team-partial",
+          identityProviderId: body?.identityProviderId ?? null,
+          groupIdentifier: body?.groupIdentifier ?? "",
+          role: (body?.role as "member" | "admin") ?? "member",
+          createdAt: "2026-01-01T00:00:00.000Z",
+        });
+        // oxlint-disable-next-line typescript/no-explicit-any -- partial sdk result stub
+        return { data: {} } as any;
+      },
+    );
+
+    const onOpenChange = vi.fn();
+    const user = await setupUserEvent();
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <TeamManagementDialog mode="create" open onOpenChange={onOpenChange} />
+      </QueryClientProvider>,
+    );
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Team name" }),
+      "Security",
+    );
+    const progress = screen.getByRole("navigation", { name: "Progress" });
+    await user.click(
+      within(progress).getByRole("button", { name: "Team Sync" }),
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: /Link a group/ }),
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Group identifier" }),
+      "sec-admins{Enter}",
+    );
+    await user.click(
+      await screen.findByRole("button", { name: /Link a group/ }),
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Group identifier" }),
+      "sec-oncall{Enter}",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Create team" }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Failed to link 1 group: Temporary IdP timeout",
+      ),
+    );
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    // Both the persisted server group and the failed staged draft remain visible,
+    // and Save changes stays available right on Team Sync for retry.
+    expect(await screen.findByText("sec-admins")).toBeVisible();
+    expect(screen.getByText("sec-oncall")).toBeVisible();
+    expect(
+      within(progress).getByRole("button", { name: "Team Sync" }),
+    ).toHaveAccessibleDescription("1 failed");
+
+    const retryButton = screen.getByRole("button", { name: "Save changes" });
+    expect(retryButton).toBeEnabled();
+
+    failSecondGroup = false;
+    vi.mocked(archestraApiSdk.addTeamExternalGroup).mockClear();
+    await user.click(retryButton);
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Team updated"),
+    );
+    // Retries only the failed staged group without recreating the team or
+    // replaying already-linked groups.
+    expect(archestraApiSdk.createTeam).toHaveBeenCalledTimes(1);
+    expect(archestraApiSdk.addTeamExternalGroup).toHaveBeenCalledTimes(1);
+    expect(archestraApiSdk.addTeamExternalGroup).toHaveBeenCalledWith({
+      path: { id: "team-partial" },
+      body: {
+        identityProviderId: "idp-okta",
+        groupIdentifier: "sec-oncall",
+        role: "member",
+      },
+    });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
   it("saves detail edits made on Step 1 alongside member changes when submitted from Step 2", async () => {
     serveMembers([admin, member]);
     const onOpenChange = vi.fn();

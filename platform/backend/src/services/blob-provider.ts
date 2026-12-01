@@ -135,17 +135,15 @@ class BlobProviderService {
 
     let secretId: string | null = null;
     if (credentials && data.credentials) {
-      if (existing.secretId) {
-        await secretManager().updateSecret(existing.secretId, credentials);
-        secretId = existing.secretId;
-      } else {
-        secretId = (
-          await secretManager().createSecret(
-            credentials,
-            secretName(data.name ?? existing.name),
-          )
-        ).id;
-      }
+      // Copy-on-write: allocate a fresh secret and switch the provider row to
+      // it atomically so a rejected update (for example a 409 name race) leaves
+      // the live provider's existing secret untouched.
+      secretId = (
+        await secretManager().createSecret(
+          credentials,
+          secretName(data.name ?? existing.name),
+        )
+      ).id;
     } else if (credentials) {
       secretId = existing.secretId;
     }
@@ -167,7 +165,12 @@ class BlobProviderService {
       }
       throw error;
     });
-    if (!updated) throw new ApiError(404, "Blob provider not found");
+    if (!updated) {
+      if (secretId && secretId !== existing.secretId) {
+        await removeSecret(secretId);
+      }
+      throw new ApiError(404, "Blob provider not found");
+    }
     if (existing.secretId && existing.secretId !== secretId) {
       await removeSecret(existing.secretId);
     }

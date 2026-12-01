@@ -148,7 +148,7 @@ export function RemoveUserDialog({
         const items = entry.items ?? [];
         // When legacy/partial data carries no item names, match on the kind label.
         if (items.length === 0) {
-          const label = KIND_LABELS[entry.kind].many.toLowerCase();
+          const label = KIND_LABELS[entry.kind].label.toLowerCase();
           return label.includes(normalizedQuery) ? entry : null;
         }
         const matched = items.filter((item) =>
@@ -369,9 +369,7 @@ export function RemoveUserDialog({
                             />
                             <KindIcon kind={kind} />
                             <span className="font-medium text-foreground">
-                              {items.length === 1
-                                ? KIND_LABELS[kind].one
-                                : KIND_LABELS[kind].many}
+                              {KIND_LABELS[kind].label}
                             </span>
                             <span className="text-muted-foreground tabular-nums">
                               ({items.length})
@@ -451,7 +449,11 @@ export function RemoveUserDialog({
                           className="size-4 shrink-0 text-destructive"
                           aria-hidden="true"
                         />
-                        <span>Deleted permanently</span>
+                        <span>
+                          {single
+                            ? "Deleted permanently with this user"
+                            : "Deleted permanently with these users"}
+                        </span>
                       </div>
                       <span className="shrink-0 font-medium text-destructive text-xs tabular-nums">
                         {formatItemCount(personalTotal)}
@@ -495,9 +497,7 @@ export function RemoveUserDialog({
                             />
                             <KindIcon kind={entry.kind} />
                             <span className="font-medium text-foreground">
-                              {entry.count === 1
-                                ? KIND_LABELS[entry.kind].one
-                                : KIND_LABELS[entry.kind].many}
+                              {KIND_LABELS[entry.kind].label}
                             </span>
                             <span className="text-muted-foreground tabular-nums">
                               (
@@ -784,47 +784,40 @@ const KIND_BASE_PATHS: Record<OwnedKind, string> = {
 
 const KIND_LABELS: Record<
   OwnedKind,
-  { one: string; many: string; nav: string; resource: ScopedResource }
+  { label: string; nav: string; resource: ScopedResource }
 > = {
   agent: {
-    one: "Agent",
-    many: "Agents",
+    label: "Agents",
     nav: "Agents",
     resource: "agent",
   },
   mcpGateway: {
-    one: "MCP gateway",
-    many: "MCP gateways",
+    label: "MCP gateways",
     nav: "MCP Gateways",
     resource: "mcpGateway",
   },
   skill: {
-    one: "Skill",
-    many: "Skills",
+    label: "Skills",
     nav: "Skills",
     resource: "skill",
   },
   plugin: {
-    one: "Plugin",
-    many: "Plugins",
+    label: "Plugins",
     nav: "Plugins",
     resource: "plugin",
   },
   catalog: {
-    one: "MCP server",
-    many: "MCP servers",
+    label: "MCP servers",
     nav: "MCP Registry",
     resource: "mcpRegistry",
   },
   app: {
-    one: "App",
-    many: "Apps",
+    label: "Apps",
     nav: "Apps",
     resource: "app",
   },
   remoteAgent: {
-    one: "Remote agent",
-    many: "Remote agents",
+    label: "Remote agents",
     nav: "Agents",
     resource: "externalAgent",
   },

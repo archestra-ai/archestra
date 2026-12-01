@@ -520,8 +520,9 @@ describe("Users settings — members table", () => {
     );
 
     const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveTextContent("Deleted permanently");
+    expect(dialog).toHaveTextContent("Deleted permanently with this user");
     expect(dialog).toHaveTextContent("1 item");
+    expect(dialog).toHaveTextContent("Agents(1)");
     const itemLink = within(dialog).getByRole("link", {
       name: /Inspect My Assistant/,
     });

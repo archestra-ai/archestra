@@ -198,7 +198,12 @@ RUN apk add --no-cache \
    # CVE-2026-112314, CVE-2026-107778: krb5 vulnerabilities (HIGH) fixed in 1.22.3-r0.
    # krb5-libs comes in transitively through bind-libs, bind-tools and libtirpc, so no
    # earlier line upgrades it; it is the only installed krb5-origin package.
-   apk add --no-cache --upgrade "krb5-libs>=1.22.3-r0"
+   apk add --no-cache --upgrade "krb5-libs>=1.22.3-r0" && \
+   # CVE-2026-140044: busybox vulnerability (HIGH) fixed in 1.37.0-r31. The pinned
+   # python:3.12-alpine base ships 1.37.0-r30 and no earlier line upgrades it, so all
+   # three installed busybox-origin packages get explicit floors.
+   apk add --no-cache --upgrade "busybox>=1.37.0-r31" "busybox-binsh>=1.37.0-r31" \
+       "ssl_client>=1.37.0-r31"
 
 # Go toolchain sourced from upstream Alpine-based image (Alpine apk currently ships go-1.25.9-r0)
 COPY --from=go-bin /usr/local/go /usr/local/go

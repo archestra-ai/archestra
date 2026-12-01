@@ -2,6 +2,7 @@
 
 import { KeyRound } from "lucide-react";
 import type { ReactNode } from "react";
+import { describeKey } from "@/app/llm/logs/_parts/describe-key";
 import { AgentIdenticon, PersonAvatar } from "@/app/llm/logs/_parts/hue-avatar";
 import {
   type LogSession,
@@ -21,7 +22,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { describeKey } from "@/components/virtual-key-badge";
 import { useAppName } from "@/lib/hooks/use-app-name";
 
 /** The session's mark for the page's icon tile: the client it came through. */

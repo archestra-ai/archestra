@@ -137,19 +137,3 @@ export function EmbeddingModelBadge() {
     </InlineTag>
   );
 }
-
-export function PriceSourceBadge({ source }: { source: string }) {
-  if (source === "custom") {
-    return (
-      <InlineTag className="text-blue-700 dark:text-blue-400 bg-blue-100 dark:bg-blue-950">
-        custom
-      </InlineTag>
-    );
-  }
-  if (source === "default") {
-    return (
-      <InlineTag className="text-muted-foreground bg-muted">default</InlineTag>
-    );
-  }
-  return null;
-}

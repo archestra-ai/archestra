@@ -7,10 +7,6 @@ import MyUsagePage from "./page";
 vi.mock("@/lib/navigation");
 vi.mock("@/lib/statistics.query");
 
-vi.mock("@/components/my-usage-summary", () => ({
-  MyUsageSummary: () => <div>usage summary</div>,
-}));
-
 vi.mock("@/components/page-layout", () => ({
   PageLayout: ({
     title,

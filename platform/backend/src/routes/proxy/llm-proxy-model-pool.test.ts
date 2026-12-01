@@ -820,7 +820,7 @@ describe("Model pools - LLM Proxy", () => {
                 token: "copilot-bearer",
                 expires_at: Math.floor(Date.now() / 1000) + 1800,
               });
-            if (!url.startsWith("https://api.githubcopilot.com"))
+            if (new URL(url).origin !== "https://api.githubcopilot.com")
               return realFetch(input, init);
             upstream.push({
               url,

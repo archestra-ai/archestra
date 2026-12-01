@@ -108,11 +108,19 @@ jobs:
           username: archestra
           dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
 
+      # The VEX document lives on main only; publication reads it from there
+      # too (vex-ref in release-please.yml).
+      - name: Read our VEX document from main
+        run: |
+          git fetch --no-tags origin main
+          git show FETCH_HEAD:vex/openvex.json > "${RUNNER_TEMP}/openvex.json"
       - name: Scan exact candidate bytes
         id: scan
         uses: $/.github/actions/scan-docker-image
         with:
           image: ${{ steps.image.outputs.reference }}
+          vex-document: ${{ runner.temp }}/openvex.json
+          vex-image: ${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}
           platform: linux/${{ matrix.arch }}
           exit-code: "true"
       - name: Record successful scan

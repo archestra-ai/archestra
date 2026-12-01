@@ -271,11 +271,20 @@ jobs:
       # Scan this architecture's exact promoted bytes (by digest) in its own
       # leg, so both architectures scan in parallel. merge-manifests needs
       # every leg to succeed, so no version tag exists before both scans pass.
+      # The VEX document lives on main only, as for the queue's scan of these
+      # bytes (docker-image-scanning.yml).
+      - name: Read our VEX document from main
+        if: ${{ startsWith(inputs.checkout_ref, 'platform-v') }}
+        shell: bash
+        run: |
+          git fetch --no-tags origin main
+          git show FETCH_HEAD:vex/openvex.json > "${RUNNER_TEMP}/openvex.json"
       - name: Scan release bytes before tagging
         if: ${{ startsWith(inputs.checkout_ref, 'platform-v') }}
         uses: $/.github/actions/scan-docker-image
         with:
           image: registry://${{ inputs.image_registry }}/${{ inputs.image_name }}@${{ steps.promote.outputs.digest }}
+          vex-document: ${{ runner.temp }}/openvex.json
           platform: ${{ matrix.os_and_arch }}
           exit-code: "true"
           findings-file: ${{ runner.temp }}/release-scan-findings

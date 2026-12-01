@@ -430,12 +430,7 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(ResolvedMcpRuntimeTiersSchema),
       },
     },
-    async ({ organizationId, body, user }, reply) => {
-      if (!(await isGlobalAdmin(user.id, organizationId)))
-        throw new ApiError(
-          403,
-          "Only administrators can change MCP runtime tiers",
-        );
+    async ({ organizationId, body }, reply) => {
       const settings = await withDbTransaction(async (tx) => {
         const prepared = await prepareMcpRuntimeTierChange({
           organizationId,
@@ -546,16 +541,9 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // (a pooled flag becomes a spare count), so it travels apart from body.
       let storedTiers: StoredAgentRuntimeTierSettings | null | undefined;
       if (body.agentRuntimeTiers !== undefined) {
-        // Tier sizes reserve cluster capacity, so like the built-in browser
-        // they need a built-in administrator role.
-        if (!(await isGlobalAdmin(user.id, organizationId))) {
-          throw new ApiError(
-            403,
-            "Only administrators can change the Agent Runtime tiers",
-          );
-        }
-        // A reset (null) restores the defaults under the same check: a
-        // custom tier still in use cannot vanish from under its agents.
+        // A reset (null) restores the defaults and is checked like any other
+        // change: a custom tier still in use cannot vanish from under its
+        // agents.
         const prepared = await prepareAgentRuntimeTierChange({
           organizationId,
           input: body.agentRuntimeTiers,

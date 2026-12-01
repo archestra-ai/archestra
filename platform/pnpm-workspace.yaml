@@ -103,6 +103,11 @@ overrides:
   # CVE-2026-116689: preserve cross-realm sensitiveHeaders on redirects.
   # Pin the reviewed security patch while it is inside the 7-day window.
   follow-redirects: 1.16.2
+  # CVE-2026-137199 (CRITICAL) and GHSA-w3gc-668g-rf8f: command injection
+  # through batch files on Windows. Linux images never take that path, but
+  # the release scan fails on the unfixed version. Pin the reviewed security
+  # patch while it is inside the 7-day window.
+  cross-spawn: 7.1.2
   mdast-util-to-hast: 13.2.1
   express: 5.2.0
   express-rate-limit: 8.3.1
@@ -340,6 +345,9 @@ minimumReleaseAgeExclude:
   # CVE-2026-111181: exact urgent fix published 2026-10-22 11:39:38 UTC.
   # Remove after 2026-10-29 11:39:38 UTC when the 7-day window clears.
   - body-parser@2.4.0
+  # CVE-2026-137199: exact urgent fix published 2026-11-29 03:57:00 UTC.
+  # Remove after 2026-12-06 03:57:00 UTC when the 7-day window clears.
+  - cross-spawn@7.1.2
 # OpenTelemetry instrumentation requires these packages hoisted to root.
 # @hookform/resolvers/zod statically imports `zod/v4/core` but does not declare
 # zod as a peer dependency, so hoist zod to the root node_modules.

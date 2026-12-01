@@ -512,10 +512,24 @@ describe("Independent MCP runtime tiers", () => {
         ?.runtimeTier,
     ).toBe("New");
   });
-  test("only administrators manage tiers", async ({ makeUser, makeMember }) => {
+  test("the organizationSettings:update permission alone gates the tiers", async ({
+    makeUser,
+    makeMember,
+  }) => {
     user = await makeUser();
     await makeMember(user.id, organizationId, { role: "member" });
-    expect((await patch([tier("Small")])).statusCode).toBe(403);
+    const allowed = await patch([tier("Small")]);
+    expect(allowed.statusCode, allowed.body).toBe(200);
+
+    vi.mocked(hasPermission).mockResolvedValue({
+      success: false,
+      error: new Error("Forbidden"),
+    });
+    expect((await patch([tier("Large")])).statusCode).toBe(403);
+    expect(
+      (await OrganizationModel.getById(organizationId))?.mcpRuntimeTiers
+        ?.tiers[0].name,
+    ).toBe("Small");
   });
   test("rejects overflow in derived RAM without saving settings", async () => {
     const before = (await OrganizationModel.getById(organizationId))

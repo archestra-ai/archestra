@@ -9,14 +9,16 @@ import { ExternalDocsLink } from "@/components/external-docs-link";
 import { RuntimeTemplateSection } from "@/components/settings/runtime-template-section";
 import { SettingsBlock } from "@/components/settings/settings-block";
 import { TableRowActions } from "@/components/table-row-actions";
+import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
-import { useIsGlobalAdmin } from "@/lib/organization.query";
 import { cn } from "@/lib/utils/tailwind";
 import { RuntimeTiersBlock } from "./runtime-tiers-block";
 
 /** Settings → Agents → Runtimes: the runtimes agents run in, their tiers and backend. */
 export function AgentRuntimeSettings() {
-  const { isGlobalAdmin } = useIsGlobalAdmin();
+  const { data: canEditTiers } = useHasPermissions({
+    organizationSettings: ["update"],
+  });
   const runtimeBackend = useFeature("agentRuntimeBackend");
   const runtimeEnabled = useFeature("agentRuntime");
   return (
@@ -26,10 +28,10 @@ export function AgentRuntimeSettings() {
         <RuntimeTemplateSection disabled={runtimeEnabled !== true} />
         {runtimeBackend && (
           <RuntimeTiersBlock
-            canEdit={isGlobalAdmin && runtimeEnabled === true}
+            canEdit={canEditTiers === true && runtimeEnabled === true}
             lockedReason={
-              !isGlobalAdmin
-                ? "Only administrators can change the tiers."
+              canEditTiers === false
+                ? "Changing the tiers needs permission to update organization settings."
                 : runtimeEnabled === false
                   ? "Tiers can be changed once Agent Runtime is available."
                   : undefined

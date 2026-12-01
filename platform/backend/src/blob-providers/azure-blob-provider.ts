@@ -19,6 +19,7 @@ import { BlobProvider, type BlobStoreAddress } from "./blob-provider";
  * service principal, a storage account key, or a SAS token.
  */
 export class AzureBlobProvider extends BlobProvider {
+  readonly type = "azure_blob";
   private readonly container: ContainerClient;
   private readonly config: AzureBlobProviderConfig;
 

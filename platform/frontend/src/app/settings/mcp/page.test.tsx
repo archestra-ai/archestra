@@ -34,7 +34,6 @@ import {
 } from "@/lib/config/config.query";
 // SPDX-SnippetEnd
 import {
-  useIsGlobalAdmin,
   useMcpRuntimeTiers,
   useOrganization,
   useUpdateMcpSettings,
@@ -82,10 +81,6 @@ function setOrganization(
 beforeEach(() => {
   vi.clearAllMocks();
   setPermission(true);
-  vi.mocked(useIsGlobalAdmin).mockReturnValue({
-    isGlobalAdmin: true,
-    isLoading: false,
-  });
   setOrganization();
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -261,17 +256,12 @@ describe("McpSettingsPage", () => {
 });
 
 it.each([
-  { isGlobalAdmin: false, permission: true, canEdit: false },
-  { isGlobalAdmin: true, permission: false, canEdit: false },
-  { isGlobalAdmin: true, permission: true, canEdit: true },
+  { permission: false, canEdit: false },
+  { permission: true, canEdit: true },
 ])(
-  "gates MCP tier management on global admin and update permission: %j",
-  ({ isGlobalAdmin, permission, canEdit }) => {
+  "gates MCP tier management on the update permission: %j",
+  ({ permission, canEdit }) => {
     setPermission(permission);
-    vi.mocked(useIsGlobalAdmin).mockReturnValue({
-      isGlobalAdmin,
-      isLoading: false,
-    });
     vi.mocked(useMcpRuntimeTiers).mockReturnValue({
       data: {
         tiers: [
@@ -303,10 +293,12 @@ it.each([
         }),
       ).not.toBeInTheDocument();
       expect(
-        screen.getByText("Only administrators can change the tiers."),
+        screen.getByText(
+          "Changing the tiers needs permission to update organization settings.",
+        ),
       ).toBeInTheDocument();
     }
-    // A custom role can still edit ordinary MCP settings, but not runtime tiers.
+    // The same permission gates the ordinary MCP settings.
     expect(blockSelect("Online MCP catalog").hasAttribute("disabled")).toBe(
       !permission,
     );

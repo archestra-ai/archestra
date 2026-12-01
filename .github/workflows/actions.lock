@@ -79,6 +79,10 @@ workflows:
         - 'archestra-ai/.github@v1.32.0'
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
     '.github/workflows/fix-agent-runtime-update.yml': []
+    '.github/workflows/issue-fixer-pr-state.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'archestra-ai/.github@v1.32.0'
+        - 'google-github-actions/get-secretmanager-secrets@v3.0.0'
     '.github/workflows/issue-triage.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@7cf2603035c4049f674ce8b63bbf9a275c3dfde2'

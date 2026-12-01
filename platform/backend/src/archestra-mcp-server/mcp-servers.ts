@@ -1499,7 +1499,9 @@ async function handleDeployMcpServer(
           server.scope === "personal" && server.ownerId === context.userId,
       );
       if (existingPersonal) {
-        return successResult(
+        // `created: false` tells the audit writer nothing was installed.
+        return structuredSuccessResult(
+          { id: existingPersonal.id, created: false },
           [
             "This MCP server is already installed (returning existing deployment).",
             "",
@@ -1599,7 +1601,10 @@ async function handleDeployMcpServer(
       `Status: ${catalogItem.serverType === "local" ? "pending (deploying to K8s)" : "ready"}`,
     ];
 
-    return successResult(lines.join("\n"));
+    return structuredSuccessResult(
+      { id: mcpServer.id, created: true },
+      lines.join("\n"),
+    );
   } catch (error) {
     if (error instanceof ApiError) return errorResult(error.message);
     return catchError(error, "deploying MCP server");

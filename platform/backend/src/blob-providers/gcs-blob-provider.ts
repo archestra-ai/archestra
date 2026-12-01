@@ -10,6 +10,7 @@ import { BlobProvider, type BlobStoreAddress } from "./blob-provider";
  * with Application Default Credentials or a service account key.
  */
 export class GcsBlobProvider extends BlobProvider {
+  readonly type = "gcs";
   private readonly auth: GoogleAuth;
   private readonly bucket: string;
 

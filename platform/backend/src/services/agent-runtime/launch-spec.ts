@@ -151,6 +151,7 @@ export async function buildAgentRunLaunchSpec(params: {
    * which binds no provider key.
    */
   boundLlm: { llmApiKeyId: string; modelId: string | null } | null;
+  llmUsage: AgentRunLlmUsage;
 }> {
   const platformBaseUrl = config.agentRuntime.platformBaseUrl.replace(
     /\/+$/,
@@ -582,6 +583,13 @@ export async function buildAgentRunLaunchSpec(params: {
     boundLlm: bound.providerApiKeyId
       ? { llmApiKeyId: bound.providerApiKeyId, modelId: llm.modelId }
       : null,
+    llmUsage: {
+      provider: llm.selectedProvider,
+      authentication:
+        usesClaudeCodeSubscription || runsOnOwnSubscription(account)
+          ? "subscription"
+          : "provider",
+    },
     spec: {
       poolScope: `${params.organizationId}:${params.runtime.environmentId ?? "default"}`,
       taskId: params.taskId,
@@ -866,3 +874,17 @@ function withNativeClientCredentialAliases(
     ? { ...credentials, GH_TOKEN: credentials.GITHUB_TOKEN }
     : credentials;
 }
+
+/** Whether the run is bound to somebody's own subscription, not a provider key. */
+function runsOnOwnSubscription(account: AgentRuntimeRunAccount): boolean {
+  if (account.source === "choice") {
+    return account.authentication === "subscription";
+  }
+  return account.subscriptionKind !== null;
+}
+
+/** The provider a run calls and how it pays for it, for product analytics. */
+export type AgentRunLlmUsage = {
+  provider: string;
+  authentication: "provider" | "subscription";
+};

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { BlobProviderType } from "@archestra/shared";
 
 /**
  * A configured object storage destination that features write files to.
@@ -10,6 +11,9 @@ import { randomUUID } from "node:crypto";
  * configured prefix.
  */
 export abstract class BlobProvider {
+  /** Which kind of object storage this is. */
+  abstract readonly type: BlobProviderType;
+
   constructor(protected readonly keyPrefix: string) {}
 
   /** Write (or overwrite) one object; returns its full key and a URI for it. */

@@ -13,6 +13,7 @@ import { and, asc, eq, getTableColumns, isNull, sql } from "drizzle-orm";
 import { CacheKey, cacheManager, LRUCacheManager } from "@/cache-manager";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import logger from "@/logging";
+import { productAnalytics } from "@/observability/product-analytics";
 import { telemetryPreference } from "@/observability/telemetry-preference";
 import { registerProcessLocalCache } from "@/process-local-cache-registry";
 import type {
@@ -1087,6 +1088,9 @@ class OrganizationModel {
   }
 }
 telemetryPreference.setReader(() => OrganizationModel.getTelemetryEnabled());
+productAnalytics.setInstanceIdReader(
+  async () => (await OrganizationModel.getAnalyticsState()).analyticsInstanceId,
+);
 
 export default OrganizationModel;
 

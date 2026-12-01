@@ -233,9 +233,9 @@ export const fixedRoleGroups: FixedRoleGroup[] = [
   group("llm-usage", "LLM Costs & Limits", [
     role(
       "llm-costs:reader",
-      "Cost Reader",
-      "View organization-wide LLM cost statistics",
-      { llmCost: ["read"] },
+      "Usage Reader",
+      "View organization-wide usage and cost statistics",
+      { usage: ["read"] },
     ),
     role("llm-limits:reader", "Limit Reader", "View token and spend limits", {
       llmLimit: ["read"],
@@ -264,9 +264,9 @@ export const fixedRoleGroups: FixedRoleGroup[] = [
       "logs:reader",
       "Log Reader",
       "View your own LLM, MCP, and Guardrails logs and client connections",
-      // Guardrails records and client connections left `log` for their own
-      // resources; the bundle keeps them so holders see what they saw before.
-      { log: ["read"], guardrailsLog: ["read"], clientConnection: ["read"] },
+      // Guardrails records left `log` for their own resource; the bundle
+      // keeps them so holders see what they saw before.
+      { log: ["read"], guardrailsLog: ["read"] },
     ),
     role(
       "logs:admin",
@@ -275,7 +275,6 @@ export const fixedRoleGroups: FixedRoleGroup[] = [
       {
         log: ["read", "admin"],
         guardrailsLog: ["read", "admin"],
-        clientConnection: ["read", "admin"],
       },
     ),
     // The identifiers predate the rename from yells to the Guardrails log and
@@ -292,17 +291,20 @@ export const fixedRoleGroups: FixedRoleGroup[] = [
       "View and resolve every Guardrails consult and yell in the organization",
       { guardrailsLog: ["read", "admin"] },
     ),
+    // Client connections are part of `log` and their usage part of `usage`.
+    // The identifiers stay, since members and service accounts hold roles by
+    // identifier; each keeps what it can without opening everyone's logs.
     role(
       "client-connections:reader",
-      "Client Connection Reader",
+      "Client Connections Reader",
       "View the connection events of your own coding clients and agents",
-      { clientConnection: ["read"] },
+      { log: ["read"] },
     ),
     role(
       "client-connections:admin",
-      "Client Connection Admin",
-      "View every member's connection events and Adoption",
-      { clientConnection: ["read", "admin"] },
+      "Client Usage Reader",
+      "View organization-wide usage, and your own logs and connection events",
+      { log: ["read"], usage: ["read"] },
     ),
     role(
       "audit-log:reader",

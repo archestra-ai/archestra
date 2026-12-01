@@ -91,7 +91,7 @@ describe("LogsSectionLayout", () => {
           "LLM Proxy",
           "MCP Gateway",
           "Guardrails",
-          "Agent connections",
+          "Client connections",
           "Audit",
         ].includes(name ?? ""),
       );
@@ -99,7 +99,7 @@ describe("LogsSectionLayout", () => {
       "LLM Proxy",
       "MCP Gateway",
       "Guardrails",
-      "Agent connections",
+      "Client connections",
       "Audit",
     ]);
   });

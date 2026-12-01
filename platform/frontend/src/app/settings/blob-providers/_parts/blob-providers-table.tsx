@@ -366,7 +366,7 @@ function inUseReason(costExports: string[]): string {
 const MANAGE = { organizationSettings: ["update"] } as const;
 const COST_EXPORT_EDIT = {
   costExport: ["create"],
-  llmCost: ["read"],
+  usage: ["read"],
 } as const;
 const PROVIDER_TYPES = Object.keys(
   BLOB_PROVIDER_TYPE_LABELS,

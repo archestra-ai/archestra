@@ -2,7 +2,7 @@
 
 import type { ColumnDef } from "@tanstack/react-table";
 import { Plug, PlugZap, Unplug } from "lucide-react";
-import { useCallback, useMemo } from "react";
+import { useCallback } from "react";
 import { CreatedByCell } from "@/components/created-by-cell";
 import {
   CollectionFilters,
@@ -18,20 +18,19 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { DEFAULT_TABLE_LIMIT } from "@/consts";
+import { UserFilterSelect } from "@/components/user-client-filter-selects";
+import { DEFAULT_FILTER_ALL, DEFAULT_TABLE_LIMIT } from "@/consts";
 import {
   type ConnectionEvent,
   type ConnectionEventAction,
   useConnectionLog,
 } from "@/lib/connected-client.query";
 import { useCursorPagination } from "@/lib/hooks/use-cursor-pagination";
-import { useMemberSearch } from "@/lib/member.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { AgentIcon, agentLabel } from "./agent-icon";
 import type { ConnectionsWindow } from "./connections-window";
 
-const ALL_VALUE = "all";
-const USER_FILTER_LIMIT = 100;
+const ALL_VALUE = DEFAULT_FILTER_ALL;
 
 // The action taken, not the agent's state: a connect is logged when the
 // installer fetches its setup, before the install on the machine finishes.
@@ -41,10 +40,18 @@ const ACTION_LABEL: Record<ConnectionEventAction, string> = {
 };
 
 const ACTION_OPTIONS = [
-  { value: ALL_VALUE, label: "All events" },
-  { value: "connected", label: ACTION_LABEL.connected },
-  { value: "disconnected", label: ACTION_LABEL.disconnected },
-];
+  { value: ALL_VALUE, label: "All events", icon: PlugZap },
+  { value: "connected", label: ACTION_LABEL.connected, icon: Plug },
+  { value: "disconnected", label: ACTION_LABEL.disconnected, icon: Unplug },
+].map(({ icon: Icon, ...option }) => ({
+  ...option,
+  content: (
+    <span className="flex items-center gap-2">
+      <Icon className="size-4 shrink-0" />
+      <span>{option.label}</span>
+    </span>
+  ),
+}));
 
 const PLATFORM_LABEL: Record<
   NonNullable<ConnectionEvent["platform"]>,
@@ -109,24 +116,6 @@ export function ConnectionLogTable({ window }: { window: ConnectionsWindow }) {
     endDate: window.endDate,
   });
 
-  const {
-    users,
-    onSearchQueryChange: onUserSearchChange,
-    emptyMessage: userEmptyMessage,
-  } = useMemberSearch({
-    limit: USER_FILTER_LIMIT,
-    selectedUserIds: userId ? [userId] : [],
-  });
-  const userOptions = useMemo(
-    () =>
-      users.map((user) => ({
-        value: user.userId,
-        label: user.name || user.email || "Unknown",
-        description: user.name ? (user.email ?? undefined) : undefined,
-      })),
-    [users],
-  );
-
   const hasFilters = userId !== undefined || action !== undefined;
 
   const clearFilters = useCallback(() => {
@@ -137,7 +126,7 @@ export function ConnectionLogTable({ window }: { window: ConnectionsWindow }) {
     return (
       <div className="space-y-4">
         <QueryLoadError
-          title="Couldn't load agent connections"
+          title="Couldn't load client connections"
           onRetry={() => refetch()}
         />
       </div>
@@ -150,20 +139,17 @@ export function ConnectionLogTable({ window }: { window: ConnectionsWindow }) {
     <div>
       <CollectionFilters>
         <FilterBar onClearFilters={hasFilters ? clearFilters : undefined}>
-          <FilterSelect
+          <UserFilterSelect
             value={userId ?? ALL_VALUE}
             onValueChange={filterChange("userId")}
-            placeholder="Filter by user"
-            items={userOptions}
-            pinnedItems={[{ value: ALL_VALUE, label: "All users" }]}
-            onSearchQueryChange={onUserSearchChange}
-            emptyMessage={userEmptyMessage}
-            inactiveValue={ALL_VALUE}
+            source="members"
           />
           <FilterSelect
             value={action ?? ALL_VALUE}
             onValueChange={filterChange("action")}
-            placeholder="Filter by action"
+            ariaLabel="Event"
+            placeholder="Filter by event"
+            showSearch={false}
             items={ACTION_OPTIONS}
             inactiveValue={ALL_VALUE}
           />
@@ -182,8 +168,8 @@ export function ConnectionLogTable({ window }: { window: ConnectionsWindow }) {
         isLoading={isFetching}
         hasActiveFilters={hasFilters}
         emptyIcon={PlugZap}
-        emptyMessage={`No agent connections in ${window.picked ? "this date range" : `the ${window.label}`}. They appear here when members connect an agent from the Connect page.`}
-        filteredEmptyMessage="No agent connections match your filters"
+        emptyMessage={`No client connections in ${window.picked ? "this date range" : `the ${window.label}`}. They appear here when members connect a client from the Connect page.`}
+        filteredEmptyMessage="No client connections match your filters"
         onClearFilters={clearFilters}
       />
     </div>

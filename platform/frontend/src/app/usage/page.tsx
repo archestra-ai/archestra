@@ -1,6 +1,6 @@
 "use client";
 
-import CostExplorer from "./cost-explorer";
+import CostExplorer from "./spend/cost-explorer";
 
 export default function StatisticsPage() {
   return <CostExplorer />;

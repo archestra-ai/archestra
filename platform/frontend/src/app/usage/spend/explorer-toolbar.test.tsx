@@ -36,14 +36,14 @@ it("keeps the drill-down visible while mobile controls open in the funnel popove
     screen.getByRole("navigation", { name: "Model drill-down" }),
   ).toHaveTextContent("example/model");
   expect(
-    screen.queryByRole("button", { name: "Show Billed spend" }),
+    screen.queryByRole("combobox", { name: "Show Billed spend" }),
   ).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Chart options" }));
   const dialog = screen.getByRole("dialog", { name: "Chart options" });
   await user.click(
-    within(dialog).getByRole("button", { name: "Show Billed spend" }),
+    within(dialog).getByRole("combobox", { name: "Show Billed spend" }),
   );
-  await user.click(screen.getByRole("menuitem", { name: "Requests" }));
+  await user.click(screen.getByRole("option", { name: "Requests" }));
   expect(screen.getByText("Requests by client")).toBeVisible();
   await user.keyboard("{Escape}");
   expect(

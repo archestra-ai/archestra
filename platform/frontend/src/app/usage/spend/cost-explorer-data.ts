@@ -17,6 +17,13 @@ import {
   useTeamStatistics,
 } from "@/lib/statistics.query";
 import {
+  AGENT_USAGE_DIMS,
+  AGENT_USAGE_METRICS,
+  agentUsageSplits,
+  isAgentUsageQuery,
+  useAgentUsageCube,
+} from "./agent-usage-cube";
+import {
   type AppUsageDimension,
   formatCompact,
   formatCost,
@@ -44,6 +51,7 @@ export const METRIC_IDS = [
   "cacheWrite",
   "cacheSavings",
   "toolCalls",
+  "sessions",
   "appRuns",
   "skillActivations",
 ] as const;
@@ -65,6 +73,9 @@ export const DIM_IDS = [
   "providerKey",
   "pool",
   "label",
+  "source",
+  "client",
+  "agentType",
 ] as const;
 export type DimId = (typeof DIM_IDS)[number];
 export type SplitId = DimId | "none";
@@ -124,6 +135,11 @@ export const METRICS: Record<
     money: false,
     note: "MCP tool calls through the gateway.",
   },
+  sessions: {
+    label: "Sessions",
+    money: false,
+    note: "Agent and external client sessions started. A session counts once, on the day of its first LLM request in the range.",
+  },
   appRuns: {
     label: "App runs",
     money: false,
@@ -152,6 +168,9 @@ export const DIMS: Record<DimId, { label: string; plural: string }> = {
   providerKey: { label: "Provider key", plural: "provider keys" },
   pool: { label: "Model pool", plural: "model pools" },
   label: { label: "Label", plural: "label values" },
+  source: { label: "Source", plural: "sources" },
+  client: { label: "External client", plural: "external clients" },
+  agentType: { label: "Agent type", plural: "agent types" },
 };
 
 const LLM_METRICS: MetricId[] = [
@@ -166,7 +185,7 @@ const LLM_METRICS: MetricId[] = [
 const SUPPORT: Record<DimId, MetricId[]> = {
   time: [...LLM_METRICS, "cacheSavings"],
   team: LLM_METRICS,
-  agent: [...LLM_METRICS, "toolCalls"],
+  agent: [...LLM_METRICS, "toolCalls", "sessions"],
   model: LLM_METRICS,
   provider: LLM_METRICS,
   person: METRIC_IDS.filter((metric) => metric !== "cacheSavings"),
@@ -179,13 +198,26 @@ const SUPPORT: Record<DimId, MetricId[]> = {
   providerKey: LLM_METRICS,
   pool: LLM_METRICS,
   label: LLM_METRICS,
+  source: [...AGENT_USAGE_METRICS],
+  client: [...AGENT_USAGE_METRICS],
+  agentType: [...AGENT_USAGE_METRICS],
 };
 
 export const supports = (group: DimId, metric: MetricId) =>
   SUPPORT[group].includes(metric);
 
 export function splitOptions(metric: MetricId, group: DimId): DimId[] {
+  const own = ownSplitOptions(metric, group);
+  // Source, external client and agent type come from their own endpoint.
+  return [
+    ...own,
+    ...agentUsageSplits(metric, group).filter((dim) => !own.includes(dim)),
+  ];
+}
+
+function ownSplitOptions(metric: MetricId, group: DimId): DimId[] {
   if (group === "time") return [];
+  if ((AGENT_USAGE_DIMS as readonly DimId[]).includes(group)) return [];
   if (metric === "toolCalls" && group !== "app") {
     const all: DimId[] = ["server", "tool", "person", "agent"];
     return all.filter(
@@ -230,6 +262,7 @@ const BREAKDOWN_DIMS: DimId[] = [
 const PREFERRED_GROUP: Partial<Record<MetricId, DimId>> = {
   cacheSavings: "time",
   toolCalls: "server",
+  sessions: "agent",
   appRuns: "app",
   skillActivations: "skill",
 };
@@ -275,6 +308,11 @@ export const SAVED_VIEWS: { id: string; label: string; q: PivotQuery }[] = [
       split: "none",
       chart: "bars",
     },
+  },
+  {
+    id: "sessions-agent",
+    label: "Sessions by agent",
+    q: { metric: "sessions", group: "agent", split: "none", chart: "bars" },
   },
   {
     id: "who",
@@ -412,6 +450,8 @@ export type CubeRow = {
   label: string;
   sub?: string;
   tag?: string;
+  /** What the tag means, shown on hover. */
+  tagHint?: string;
   total: number;
   series: number[];
   hasSeries: boolean;
@@ -455,8 +495,16 @@ export function usePivotCube(
   } = {},
 ): Cube {
   const { teamId, teamScoped = false } = scope;
+  // These slices have their own endpoint and cube; the rest stay idle.
+  const fromAgentUsage = isAgentUsageQuery(q);
+  const agentUsageCube = useAgentUsageCube(
+    q,
+    timeframe,
+    enabled && fromAgentUsage,
+  );
   const src = resolveSource(q);
-  const on = (kind: Source["kind"]) => enabled && src.kind === kind;
+  const on = (kind: Source["kind"]) =>
+    enabled && !fromAgentUsage && src.kind === kind;
 
   // Usage endpoints allow 100 rows per request; the usage hook collects pages.
   const toolArgs = {
@@ -560,7 +608,7 @@ export function usePivotCube(
   }, [proxyBy, proxyQ.data, labelQ.data, q.labelKey, providerCatalog]);
 
   const tf = String(timeframe);
-  return useMemo(() => {
+  const cube = useMemo(() => {
     const metric = q.metric;
     const primary =
       src.kind === "tool"
@@ -1086,6 +1134,7 @@ export function usePivotCube(
     llmQ.isLoading,
     providerCatalog,
   ]);
+  return fromAgentUsage ? agentUsageCube : cube;
 }
 
 // ===== internals =====

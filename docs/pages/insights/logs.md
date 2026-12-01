@@ -15,9 +15,9 @@ To forward **Audit** events to your SIEM, configure [audit log export](/docs/adm
 
 ## What Gets Logged
 
-**Logs** shows every type on one timeline, newest first. Click a type's tile to see only that type and its own filters, and scroll to go further back.
+**Logs** has a tab for each type, newest first. Each tab has its own filters.
 
-| Type | One row per | Open a row for |
+| Tab | One row per | Open a row for |
 | --- | --- | --- |
 | **LLM Proxy** | Session: agent, model, tokens, spend | The whole conversation. **Export JSON** saves it. |
 | **MCP Gateway** | Tool call: tool, gateway, account used, result | The arguments and the full result |
@@ -33,7 +33,17 @@ If a model response stream ends cleanly before its provider reports token counts
 
 A session's **Status** shows **Failed** when a request failed or a Chat turn ended in an error, even if every request row looks healthy. The session page lists those errors under **Failed turns**, as the user saw them, and marks the last request before each one **Turn failed**. **Export JSON** includes them.
 
-To see who has connected agents and how much each is used, see [Adoption](/docs/insights/adoption).
+## Client Connections
+
+When members connect Claude Code, Cursor, Codex, or another client from the [Connect](/docs/integrations/ai-clients) page, every connection change is a row on the **Client connections** tab:
+
+![Logs on the Client connections tab, listing connect and disconnect events by member](/docs/automated_screenshots/insights-logs_client-connections.webp)
+
+- **Connected:** a member ran a setup from the Connect page. The row shows the client, the machine and operating system, and the MCP Gateway and LLM Proxy it was set up for.
+- **Disconnected:** a member or an admin disconnected the client, and who did it.
+- **Signed in:** an agent signed in to the MCP Gateway with OAuth for the first time, under the name it registered.
+
+Click a row to see the full event. To see how much each client is used and by whom, see [Usage](/docs/insights/costs#agent-usage).
 
 ## Keep Prompts Out of the Logs
 
@@ -55,14 +65,11 @@ By default, logs keep the conversation text but not the images, audio, and files
 
 Each type has its own permission. Its `read` action shows your own records, and its `admin` action shows everyone's.
 
-| Type | Your own | Everyone's |
+| Tab | Your own | Everyone's |
 | --- | --- | --- |
-| LLM Proxy, MCP Gateway | [`log:read`](/docs/reference/permissions#log:read) | [`log:admin`](/docs/reference/permissions#log:admin) |
+| LLM Proxy, MCP Gateway, Client connections | [`log:read`](/docs/reference/permissions#log:read) | [`log:admin`](/docs/reference/permissions#log:admin) |
 | Guardrails | [`guardrailsLog:read`](/docs/reference/permissions#guardrailsLog:read) | [`guardrailsLog:admin`](/docs/reference/permissions#guardrailsLog:admin) |
-| Client connections | [`clientConnection:read`](/docs/reference/permissions#clientConnection:read) | [`clientConnection:admin`](/docs/reference/permissions#clientConnection:admin) |
 | Audit | [`auditLog:read`](/docs/reference/permissions#auditLog:read) | [`auditLog:admin`](/docs/reference/permissions#auditLog:admin) |
-
-With [`clientConnection:read`](/docs/reference/permissions#clientConnection:read) alone, **Client connections** lists only your own connect and disconnect events. **Adoption** covers every member, so it needs [`clientConnection:admin`](/docs/reference/permissions#clientConnection:admin).
 
 Sharing an agent or a gateway with someone does not let them read its logs.
 

@@ -89,21 +89,6 @@ export const ConnectionEventSchema = z.object({
 export type ConnectionEvent = z.infer<typeof ConnectionEventSchema>;
 
 /**
- * Where a user, or one of their agents, stands over the last 30 days, whatever
- * date range is picked: `active` when an agent did something (a gateway tool
- * call or an LLM proxy call), `inactive` when it reached the gateway or proxy
- * (opening it counts) but did nothing, `notConnected` when it never reached
- * either. A setup or sign-in with no traffic is not connected. A user stands
- * where their most active connected agent does; disconnected ones don't count.
- */
-export const AgentAdoptionStatusSchema = z.enum([
-  "active",
-  "inactive",
-  "notConnected",
-]);
-export type AgentAdoptionStatus = z.infer<typeof AgentAdoptionStatusSchema>;
-
-/**
  * One agent's calls through one MCP gateway or LLM proxy, over the lookback
  * window: what a member's agents actually did.
  */
@@ -116,85 +101,3 @@ export const AdoptionUseSchema = z.object({
   lastSeenAt: z.date(),
 });
 export type AdoptionUse = z.infer<typeof AdoptionUseSchema>;
-
-/** One of a member's agents: how it got there, and what it did. */
-export const AdoptionAgentSchema = z.object({
-  /** Connect page client id; null for an agent known only by its name. */
-  clientId: z.string().nullable(),
-  name: z.string(),
-  status: AgentAdoptionStatusSchema,
-  /** First setup, or first gateway sign-in; null when only seen in traffic. */
-  setupAt: z.date().nullable(),
-  /** Set up by hand: known from its gateway sign-in. */
-  signedIn: z.boolean(),
-  /** Seen only calling on a pasted token: no setup and no sign-in. */
-  viaToken: z.boolean(),
-  lastGatewayCallAt: z.date().nullable(),
-  lastLlmCallAt: z.date().nullable(),
-});
-export type AdoptionAgent = z.infer<typeof AdoptionAgentSchema>;
-
-/** One organization member's agent connections and traffic. */
-export const AgentAdoptionMemberSchema = z.object({
-  userId: z.string(),
-  name: z.string(),
-  email: z.string(),
-  status: AgentAdoptionStatusSchema,
-  /**
-   * Newest MCP gateway tool call from the member's agents, however old,
-   * within a 180-day lookback; null when none. Starting an agent isn't one.
-   */
-  gatewayLastSeenAt: z.date().nullable(),
-  /** Newest LLM proxy call, within the same lookback. */
-  llmLastSeenAt: z.date().nullable(),
-  /**
-   * Each agent the member set up, signed in with, or was seen calling from,
-   * with its own state and last calls.
-   */
-  agents: z.array(AdoptionAgentSchema),
-  /** Gateway calls in the picked range, per gateway and agent, newest first. */
-  gatewayUses: z.array(AdoptionUseSchema),
-  /** LLM proxy calls in the picked range, per proxy and agent, newest first. */
-  llmUses: z.array(AdoptionUseSchema),
-});
-export type AgentAdoptionMember = z.infer<typeof AgentAdoptionMemberSchema>;
-
-export const AgentAdoptionSchema = z.object({
-  /** The span traffic is read over; calls in it make a member active. */
-  since: z.date(),
-  until: z.date(),
-  /** Every organization member, with an agent or not. */
-  memberCount: z.number(),
-  /**
-   * The members with an agent or any traffic. Every other member is not
-   * connected, with no agents and no calls; the members list pages them all.
-   */
-  members: z.array(AgentAdoptionMemberSchema),
-});
-export type AgentAdoption = z.infer<typeof AgentAdoptionSchema>;
-
-/** What the members list sorts by: state, name, or a last call. */
-export const AdoptionMemberSortBySchema = z.enum([
-  "state",
-  "user",
-  "gateway",
-  "llm",
-]);
-export type AdoptionMemberSortBy = z.infer<typeof AdoptionMemberSortBySchema>;
-
-/** Calls from members' agents per UTC day, oldest first. */
-export const AgentAdoptionUsageSchema = z.object({
-  since: z.date(),
-  until: z.date(),
-  days: z.array(
-    z.object({
-      /** UTC day, YYYY-MM-DD. */
-      date: z.string(),
-      /** MCP gateway tool calls from users' agents. */
-      gatewayCalls: z.number(),
-      /** LLM proxy calls from agents (external API traffic). */
-      llmCalls: z.number(),
-    }),
-  ),
-});
-export type AgentAdoptionUsage = z.infer<typeof AgentAdoptionUsageSchema>;

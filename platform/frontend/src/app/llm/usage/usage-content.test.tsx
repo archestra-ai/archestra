@@ -102,12 +102,12 @@ describe("usage exploration", () => {
       const data = makeUsageData();
       data.breakdown.tokenMix.cacheSavings = net;
       render(<UsageContent {...data} />);
-      await user.click(screen.getByRole("button", { name: /^Show / }));
+      await user.click(screen.getByRole("combobox", { name: /^Show / }));
       await user.click(
-        screen.getByRole("menuitem", { name: "Net cache savings" }),
+        screen.getByRole("option", { name: "Net cache savings" }),
       );
       expect(
-        screen.getByRole("button", { name: "by All usage" }),
+        screen.getByRole("combobox", { name: "by All usage" }),
       ).toBeVisible();
       expect(screen.getAllByText(formatted).length).toBeGreaterThan(0);
       expect(screen.getByText(/including subscription usage/)).toBeVisible();
@@ -133,17 +133,17 @@ describe("usage exploration", () => {
     render(<UsageContent {...makeUsageData()} />);
     await view(user, "Cache reads by model");
     expect(
-      screen.getByRole("button", { name: "Show Cache reads" }),
+      screen.getByRole("combobox", { name: "Show Cache reads" }),
     ).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Export CSV" }));
     expect(downloads[0]?.name).toMatch(
       /^my-usage-cache-reads-by-model-.*\.csv$/,
     );
     expect(await downloads[0]?.blob.text()).toContain("1000");
-    await user.click(screen.getByRole("button", { name: /^Show / }));
-    await user.click(screen.getByRole("menuitem", { name: "Cache writes" }));
+    await user.click(screen.getByRole("combobox", { name: /^Show / }));
+    await user.click(screen.getByRole("option", { name: "Cache writes" }));
     expect(
-      screen.getByRole("button", { name: "Show Cache writes" }),
+      screen.getByRole("combobox", { name: "Show Cache writes" }),
     ).toBeVisible();
     const [data] = JSON.parse(
       screen.getByTestId("chart-data").textContent ?? "[]",
@@ -162,7 +162,7 @@ describe("usage exploration", () => {
       "/llm/usage?group=model&chart=lines&mobileChart=table",
     );
     render(<UsageContent {...makeUsageData()} />);
-    expect(screen.getByRole("button", { name: "by Model" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "by Model" })).toBeVisible();
     expect(
       screen.getByRole("button", { name: "Stacked bars" }),
     ).toHaveAttribute("aria-pressed", "true");
@@ -172,15 +172,17 @@ describe("usage exploration", () => {
     const user = userEvent.setup();
     render(<UsageContent {...makeUsageData()} />);
     expect(
-      screen.queryByRole("button", { name: /^split by / }),
+      screen.queryByRole("combobox", { name: /^split by / }),
     ).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /^Show / }));
-    await user.click(screen.getByRole("menuitem", { name: "Tokens" }));
-    expect(screen.getByRole("button", { name: "split by None" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: /^Show / }));
-    await user.click(screen.getByRole("menuitem", { name: "Billed spend" }));
+    await user.click(screen.getByRole("combobox", { name: /^Show / }));
+    await user.click(screen.getByRole("option", { name: "Tokens" }));
     expect(
-      screen.queryByRole("button", { name: /^split by / }),
+      screen.getByRole("combobox", { name: "split by None" }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("combobox", { name: /^Show / }));
+    await user.click(screen.getByRole("option", { name: "Billed spend" }));
+    expect(
+      screen.queryByRole("combobox", { name: /^split by / }),
     ).not.toBeInTheDocument();
   });
 
@@ -189,10 +191,10 @@ describe("usage exploration", () => {
       const user = userEvent.setup();
       render(<UsageContent {...makeUsageData()} />);
       if (group === "Client") await view(user, "Usage by client");
-      await user.click(screen.getByRole("button", { name: /^Show / }));
-      await user.click(screen.getByRole("menuitem", { name: "Tokens" }));
-      await user.click(screen.getByRole("button", { name: "split by None" }));
-      await user.click(screen.getByRole("menuitem", { name: "Token type" }));
+      await user.click(screen.getByRole("combobox", { name: /^Show / }));
+      await user.click(screen.getByRole("option", { name: "Tokens" }));
+      await user.click(screen.getByRole("combobox", { name: "split by None" }));
+      await user.click(screen.getByRole("option", { name: "Token type" }));
       const [data] = JSON.parse(
         screen.getByTestId("chart-data").textContent ?? "[]",
       ) as Record<string, string | number>[];
@@ -247,7 +249,7 @@ describe("usage exploration", () => {
     ).toBeInTheDocument();
     await view(user, "Spend by model");
     expect(
-      screen.getByRole("button", { name: "by Model" }),
+      screen.getByRole("combobox", { name: "by Model" }),
     ).toBeInTheDocument();
     expect(
       within(screen.getByRole("table")).getByText("example-model"),
@@ -257,10 +259,10 @@ describe("usage exploration", () => {
     const user = userEvent.setup();
     const downloads = captureDownloads();
     render(<UsageContent {...makeUsageData()} />);
-    await user.click(screen.getByRole("button", { name: /^Show / }));
-    await user.click(screen.getByRole("menuitem", { name: "Tokens" }));
-    await user.click(screen.getByRole("button", { name: "split by None" }));
-    await user.click(screen.getByRole("menuitem", { name: "Token type" }));
+    await user.click(screen.getByRole("combobox", { name: /^Show / }));
+    await user.click(screen.getByRole("option", { name: "Tokens" }));
+    await user.click(screen.getByRole("combobox", { name: "split by None" }));
+    await user.click(screen.getByRole("option", { name: "Token type" }));
     await user.click(screen.getByRole("button", { name: /^pivot$/i }));
     await user.click(screen.getByRole("button", { name: "Export CSV" }));
     expect(await downloads[0]?.blob.text()).toBe(
@@ -330,8 +332,8 @@ describe("usage exploration", () => {
         "Example coding client",
       ),
     );
-    await user.click(screen.getByRole("button", { name: /^by / }));
-    await user.click(screen.getByRole("menuitem", { name: "Time" }));
+    await user.click(screen.getByRole("combobox", { name: /^by / }));
+    await user.click(screen.getByRole("option", { name: "Time" }));
     expect(
       screen.getByRole("navigation", { name: "Model drill-down" }),
     ).toHaveTextContent("example-model");
@@ -348,8 +350,8 @@ describe("usage exploration", () => {
 });
 
 async function view(user: ReturnType<typeof userEvent.setup>, name: string) {
-  await user.click(screen.getByRole("button", { name: /^View / }));
-  await user.click(screen.getByRole("menuitem", { name }));
+  await user.click(screen.getByRole("combobox", { name: /^View / }));
+  await user.click(screen.getByRole("option", { name }));
 }
 
 /** Files the page downloads, by name and contents. */

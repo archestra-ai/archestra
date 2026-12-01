@@ -98,28 +98,20 @@ function show() {
   );
 }
 async function view(name: string) {
-  fireEvent.keyDown(screen.getByRole("button", { name: /^View / }), {
-    key: "Enter",
-  });
-  fireEvent.click(await screen.findByRole("menuitem", { name }));
+  fireEvent.click(screen.getByRole("combobox", { name: /^View / }));
+  fireEvent.click(await screen.findByRole("option", { name }));
 }
 async function group(name: string) {
-  fireEvent.keyDown(screen.getByRole("button", { name: /^by / }), {
-    key: "Enter",
-  });
-  fireEvent.click(await screen.findByRole("menuitem", { name }));
+  fireEvent.click(screen.getByRole("combobox", { name: /^by / }));
+  fireEvent.click(await screen.findByRole("option", { name }));
 }
 async function metric(name: string) {
-  fireEvent.keyDown(screen.getByRole("button", { name: /^Show / }), {
-    key: "Enter",
-  });
-  fireEvent.click(await screen.findByRole("menuitem", { name }));
+  fireEvent.click(screen.getByRole("combobox", { name: /^Show / }));
+  fireEvent.click(await screen.findByRole("option", { name }));
 }
 async function split(name: string) {
-  fireEvent.keyDown(screen.getByRole("button", { name: /^split by / }), {
-    key: "Enter",
-  });
-  fireEvent.click(await screen.findByRole("menuitem", { name }));
+  fireEvent.click(screen.getByRole("combobox", { name: /^split by / }));
+  fireEvent.click(await screen.findByRole("option", { name }));
 }
 beforeAll(() => {
   server.listen({ onUnhandledRequest: "error" });
@@ -262,7 +254,7 @@ describe("OrganizationCostsPage", () => {
     const explorer = screen.getByRole("region", { name: "Cost explorer" });
     expect(await within(explorer).findByText("10,000")).toBeVisible();
     expect(
-      within(explorer).getByRole("button", { name: "Show Cache reads" }),
+      within(explorer).getByRole("combobox", { name: "Show Cache reads" }),
     ).toBeVisible();
     expect(
       screen.queryByRole("region", { name: "Prompt caching" }),
@@ -302,7 +294,7 @@ describe("OrganizationCostsPage", () => {
         ),
       );
       expect(
-        within(explorer).getByRole("button", { name: "by Time" }),
+        within(explorer).getByRole("combobox", { name: "by Time" }),
       ).toBeVisible();
       expect(
         within(explorer).getByText(/subscription usage is excluded/),
@@ -325,9 +317,7 @@ describe("OrganizationCostsPage", () => {
   it("shows organization analytics and all supported entity choices", async () => {
     show();
     await screen.findAllByText("$8.25");
-    fireEvent.keyDown(screen.getByRole("button", { name: "by Model" }), {
-      key: "Enter",
-    });
+    fireEvent.click(screen.getByRole("combobox", { name: "by Model" }));
     for (const name of [
       "Team",
       "Agent",
@@ -336,7 +326,7 @@ describe("OrganizationCostsPage", () => {
       "App",
       "Credential",
     ])
-      expect(await screen.findByRole("menuitem", { name })).toBeVisible();
+      expect(await screen.findByRole("option", { name })).toBeVisible();
     expect(screen.queryByTestId("my-usage-summary")).not.toBeInTheDocument();
   });
   it("summarizes metered, subscription, request, token and active-person totals", async () => {
@@ -698,7 +688,7 @@ describe("OrganizationCostsPage", () => {
       ).toBe("day,agentId,userId"),
     );
     expect(
-      screen.getByRole("button", { name: /^split by Person/ }),
+      screen.getByRole("combobox", { name: /^split by Person/ }),
     ).toBeInTheDocument();
     expect(await screen.findAllByText("Ada Lovelace")).not.toHaveLength(0);
     expect(screen.getAllByText("No person recorded")).not.toHaveLength(0);
@@ -913,16 +903,14 @@ describe("OrganizationCostsPage", () => {
       ),
     ).toBe(true);
     // The drill-down cannot split, so presets with a split are not offered.
-    fireEvent.keyDown(screen.getByRole("button", { name: /^View / }), {
-      key: "Enter",
-    });
+    fireEvent.click(screen.getByRole("combobox", { name: /^View / }));
     expect(
-      await screen.findByRole("menuitem", { name: "Tokens by person" }),
+      await screen.findByRole("option", { name: "Tokens by person" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("menuitem", { name: "Tokens by agent and person" }),
+      screen.queryByRole("option", { name: "Tokens by agent and person" }),
     ).not.toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "Clear model filter" }));
     expect(
       await screen.findByRole("button", { name: "Explore example/model+a" }),
@@ -933,7 +921,7 @@ describe("OrganizationCostsPage", () => {
     vi.mocked(useHasPermissions).mockImplementation(
       (permissions) =>
         ({
-          data: !permissions.llmCost,
+          data: !permissions.usage,
           isPending: false,
         }) as ReturnType<typeof useHasPermissions>,
     );
@@ -976,7 +964,7 @@ describe("OrganizationCostsPage", () => {
     vi.mocked(useHasPermissions).mockImplementation(
       (permissions) =>
         ({
-          data: !permissions.llmCost,
+          data: !permissions.usage,
           isPending: false,
         }) as ReturnType<typeof useHasPermissions>,
     );
@@ -1001,19 +989,19 @@ describe("OrganizationCostsPage", () => {
     search = new URLSearchParams("group=person&model=example/model-a");
     show();
     expect(
-      await screen.findByRole("button", { name: "by Model" }),
+      await screen.findByRole("combobox", { name: "by Model" }),
     ).toBeVisible();
     await group("Team");
     expect(
       await within(await screen.findByRole("table")).findByText("Platform"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "by Team" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "by Team" })).toBeVisible();
   });
   it("explores billed spend for a team admin's subscription link", async () => {
     vi.mocked(useHasPermissions).mockImplementation(
       (permissions) =>
         ({
-          data: !permissions.llmCost,
+          data: !permissions.usage,
           isPending: false,
         }) as ReturnType<typeof useHasPermissions>,
     );
@@ -1024,10 +1012,12 @@ describe("OrganizationCostsPage", () => {
     } as ReturnType<typeof useTeamLimitAccess>);
     search = new URLSearchParams("group=model&metric=subscription");
     show();
-    const metricButton = await screen.findByRole("button", { name: /^Show / });
+    const metricButton = await screen.findByRole("combobox", {
+      name: /^Show /,
+    });
     expect(metricButton).toHaveTextContent("Billed spend");
     fireEvent.keyDown(metricButton, { key: "Enter" });
-    const options = (await screen.findAllByRole("menuitem")).map(
+    const options = (await screen.findAllByRole("option")).map(
       (item) => item.textContent,
     );
     expect(options).toContain("Billed spend");
@@ -1037,7 +1027,7 @@ describe("OrganizationCostsPage", () => {
     vi.mocked(useHasPermissions).mockImplementation(
       (permissions) =>
         ({
-          data: !permissions.llmCost,
+          data: !permissions.usage,
           isPending: false,
         }) as ReturnType<typeof useHasPermissions>,
     );
@@ -1071,7 +1061,7 @@ describe("OrganizationCostsPage", () => {
     vi.mocked(useHasPermissions).mockImplementation(
       (permissions) =>
         ({
-          data: !permissions.llmCost,
+          data: !permissions.usage,
           isPending: false,
         }) as ReturnType<typeof useHasPermissions>,
     );
@@ -1141,7 +1131,7 @@ describe("OrganizationCostsPage", () => {
     vi.mocked(useHasPermissions).mockImplementation(
       (permissions) =>
         ({
-          data: !permissions.llmCost,
+          data: !permissions.usage,
           isPending: false,
         }) as ReturnType<typeof useHasPermissions>,
     );
@@ -1156,21 +1146,18 @@ describe("OrganizationCostsPage", () => {
     search = new URLSearchParams("group=person&metric=tokens");
     show();
     expect(
-      await screen.findByRole("button", { name: "by Model" }),
+      await screen.findByRole("combobox", { name: "by Model" }),
     ).toBeVisible();
-    fireEvent.keyDown(screen.getByRole("button", { name: /^by / }), {
-      key: "Enter",
-    });
+    fireEvent.click(screen.getByRole("combobox", { name: /^by / }));
     expect(
-      (await screen.findAllByRole("menuitem")).map((item) => item.textContent),
+      (await screen.findAllByRole("option")).map((item) => item.textContent),
     ).toEqual(["Time", "Team", "Model"]);
-    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-    fireEvent.keyDown(
-      screen.getByRole("button", { name: "Team All my teams" }),
-      { key: "Enter" },
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    fireEvent.click(
+      screen.getByRole("combobox", { name: "Team All my teams" }),
     );
     fireEvent.click(
-      await screen.findByRole("menuitem", { name: "Platform Search" }),
+      await screen.findByRole("option", { name: "Platform Search" }),
     );
     await waitFor(() =>
       expect(

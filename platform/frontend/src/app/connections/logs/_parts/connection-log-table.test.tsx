@@ -26,13 +26,8 @@ vi.mock("@/lib/navigation");
 vi.mock("@/lib/connected-client.query", () => ({
   useConnectionLog: (...args: unknown[]) => mockUseConnectionLog(...args),
 }));
-vi.mock("@/lib/member.query", () => ({
-  useMemberSearch: () => ({
-    users: [],
-    isSearching: false,
-    onSearchQueryChange: vi.fn(),
-    emptyMessage: "No matching users found.",
-  }),
+vi.mock("@/components/user-client-filter-selects", () => ({
+  UserFilterSelect: () => null,
 }));
 
 function event(overrides: Partial<ConnectionEvent>): ConnectionEvent {

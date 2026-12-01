@@ -2,15 +2,7 @@
 // one result: headline, chart, sortable summary or heat-shaded pivot, exports,
 // and the REST call that returns the same data.
 
-import {
-  ArrowRight,
-  ChevronDown,
-  Download,
-  FileJson,
-  FileSpreadsheet,
-  Info,
-  X,
-} from "lucide-react";
+import { ArrowRight, Info, X } from "lucide-react";
 import {
   type SetStateAction,
   useCallback,
@@ -22,12 +14,6 @@ import {
 import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
@@ -36,6 +22,7 @@ import { useAppName } from "@/lib/hooks/use-app-name";
 import { useTeamLimitAccess } from "@/lib/limits-access";
 import { useProxyLabelKeys } from "@/lib/proxy-label-costs.query";
 import { cn } from "@/lib/utils/tailwind";
+import { useAgentUsageRows } from "./agent-usage.query";
 import {
   DIM_IDS,
   DIMS,
@@ -80,6 +67,7 @@ import {
   EXPLORER_URL_KEYS,
   encodeCostExplorer,
 } from "./explorer-url-state";
+import { ExportMenu } from "./export-menu";
 import { useModelUsageCube } from "./model-usage.query";
 import { useExplorerUrlState } from "./use-explorer-url-state";
 import { useResponsiveChart } from "./use-responsive-chart";
@@ -91,7 +79,7 @@ export default function CostExplorer() {
   const { data: canReadSkills } = useHasPermissions({ skill: ["read"] });
   const limitsAccess = useTeamLimitAccess();
   const { data: canReadCosts, isPending: isCostAccessPending } =
-    useHasPermissions({ llmCost: ["read"] });
+    useHasPermissions({ usage: ["read"] });
   // Without organization cost access, a team admin sees only their teams'
   // requests, which the backend scopes for the team and cost endpoints.
   const teamScoped =
@@ -206,6 +194,19 @@ export default function CostExplorer() {
     setView("summary");
   };
 
+  // Sessions, tool calls and active agents come from the agent usage endpoint, which a
+  // team admin without organization-wide access cannot read.
+  const showAgentTiles = !teamScoped;
+  const agentUsageByDay = useAgentUsageRows({
+    timeframe,
+    groupBy: ["day"],
+    enabled: ready && showAgentTiles,
+  });
+  const activeAgents = useAgentUsageRows({
+    timeframe,
+    groupBy: ["agent"],
+    enabled: ready && showAgentTiles,
+  });
   const statistics = useCostStatistics({
     timeframe,
     teamId,
@@ -468,7 +469,12 @@ export default function CostExplorer() {
       aria-busy={isLoading}
       style={isLoading ? { minHeight: settledHeight } : undefined}
     >
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5 [&>*:last-child:nth-child(odd)]:col-span-2 md:[&>*:last-child:nth-child(odd)]:col-span-1">
+      <div
+        className={cn(
+          "grid grid-cols-2 gap-3 md:grid-cols-3 [&>*:last-child:nth-child(odd)]:col-span-2 md:[&>*:last-child:nth-child(odd)]:col-span-1",
+          !showAgentTiles && "xl:grid-cols-5",
+        )}
+      >
         <KpiTile
           label="API spend"
           value={fmtMetric("billed", kpis.billed.value)}
@@ -476,15 +482,17 @@ export default function CostExplorer() {
           series={kpis.billed.series}
           pending={kpis.isCostPending}
         />
-        <KpiTile
-          label="Subscription usage estimate"
-          value={fmtMetric("subscription", kpis.subscription.value)}
-          caption="Usage at API rates, not a bill"
-          pending={kpis.isCostPending}
-          series={kpis.subscription.series}
-          estimate
-          colorClass="text-muted-foreground"
-        />
+        {!showAgentTiles && (
+          <KpiTile
+            label="Subscription usage estimate"
+            value={fmtMetric("subscription", kpis.subscription.value)}
+            caption="Usage at API rates, not a bill"
+            pending={kpis.isCostPending}
+            series={kpis.subscription.series}
+            estimate
+            colorClass="text-muted-foreground"
+          />
+        )}
         <KpiTile
           label="Requests"
           value={formatCompact(kpis.requests.value)}
@@ -501,10 +509,34 @@ export default function CostExplorer() {
           pending={kpis.isUsagePending}
           colorClass="text-chart-3"
         />
+        {showAgentTiles && (
+          <>
+            <KpiTile
+              label="Agent sessions"
+              value={formatCompact(agentUsageByDay.data?.totals.sessions ?? 0)}
+              caption="Started with agents and external clients"
+              series={agentUsageByDay.data?.data.map((day) => day.sessions)}
+              pending={agentUsageByDay.isPending}
+              colorClass="text-chart-5"
+            />
+            <KpiTile
+              label="Tool calls"
+              value={formatCompact(agentUsageByDay.data?.totals.toolCalls ?? 0)}
+              caption="MCP tool calls in selected period"
+              series={agentUsageByDay.data?.data.map((day) => day.toolCalls)}
+              pending={agentUsageByDay.isPending}
+              colorClass="text-chart-4"
+            />
+          </>
+        )}
         <KpiTile
           label="Active people"
           value={String(kpis.people.value)}
-          caption={`Using ${appName} in selected period`}
+          caption={
+            showAgentTiles && activeAgents.data
+              ? `${activeAgents.data.data.length} agents and external clients in use`
+              : `Using ${appName} in selected period`
+          }
           pending={kpis.isPeoplePending}
         />
       </div>
@@ -720,33 +752,13 @@ export default function CostExplorer() {
                 </span>
               )
             )}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  className="ml-auto"
-                  disabled={cube.rows.length === 0}
-                >
-                  <Download />
-                  Export
-                  <ChevronDown />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => exportCsv(exportParams)}>
-                  <FileSpreadsheet /> CSV
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => exportJson(exportParams)}>
-                  <FileJson /> JSON
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => void exportParquet(exportParams)}
-                >
-                  <Download /> Parquet
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <ExportMenu
+              className="ml-auto"
+              disabled={cube.rows.length === 0}
+              onCsv={() => exportCsv(exportParams)}
+              onJson={() => exportJson(exportParams)}
+              onParquet={() => void exportParquet(exportParams)}
+            />
           </div>
           <div className="border-t">
             {cube.error ? null : cube.isLoading ? (
@@ -761,6 +773,7 @@ export default function CostExplorer() {
               </div>
             ) : view === "summary" ? (
               <SummaryTable
+                group={q.group}
                 timeframe={timeframe}
                 cube={cube}
                 metric={q.metric}
@@ -772,6 +785,7 @@ export default function CostExplorer() {
               />
             ) : (
               <PivotTable
+                group={q.group}
                 cube={cube}
                 metric={q.metric}
                 dimLabel={q.group === "time" ? "Scope" : dim.label}

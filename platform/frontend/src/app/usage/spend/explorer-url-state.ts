@@ -4,7 +4,7 @@ import {
   USAGE_METRICS,
   type UsageGroup,
   type UsageMetric,
-} from "../../usage/usage-explorer-data";
+} from "@/app/llm/usage/usage-explorer-data";
 import {
   type ChartKind,
   DIM_IDS,

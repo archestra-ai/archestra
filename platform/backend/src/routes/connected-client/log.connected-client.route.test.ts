@@ -232,7 +232,7 @@ describe("GET /api/connected-clients/log", () => {
     expect((await getLog()).data).toEqual([]);
   });
 
-  test("without clientConnection:admin a caller sees only their own clients' events", async ({
+  test("without log:admin a caller sees only their own clients' events", async ({
     makeUser,
     makeMember,
   }) => {
@@ -270,7 +270,7 @@ describe("GET /api/connected-clients/log", () => {
     [EDITOR_ROLE_NAME, 200],
     [MEMBER_ROLE_NAME, 403],
   ] as const)(
-    "needs clientConnection:read: %s gets %i",
+    "needs log:read: %s gets %i",
     async ([role, statusCode], { makeUser, makeMember }) => {
       const caller = await makeUser();
       await makeMember(caller.id, organizationId, { role });

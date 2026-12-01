@@ -1275,7 +1275,7 @@ describe("handleBeforeHook", () => {
       await expect(assignment).rejects.toMatchObject({
         body: {
           message: expect.stringContaining(
-            "log:admin, guardrailsLog:admin, clientConnection:admin, auditLog:admin",
+            "log:admin, guardrailsLog:admin, auditLog:admin",
           ),
         },
       });

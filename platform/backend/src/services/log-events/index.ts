@@ -33,7 +33,7 @@ import { decodeFeedCursor, type LogFact, mergePages, summarize } from "./feed";
 /**
  * The Logs page's one timeline. Each type is read under its own permission,
  * `read` for the caller's own records and `admin` for everyone's: `log` for
- * LLM Proxy and MCP Gateway, `guardrailsLog`, `clientConnection`, and
+ * LLM Proxy, MCP Gateway and client connections, `guardrailsLog`, and
  * `auditLog`. A type the caller cannot read is left out; a caller who can
  * read none is refused.
  *
@@ -184,7 +184,7 @@ async function readAccess(params: {
 }): Promise<AccessBySource> {
   // Permissions load once per request; each check reads the same grants.
   const level = async (
-    resource: "log" | "guardrailsLog" | "clientConnection" | "auditLog",
+    resource: "log" | "guardrailsLog" | "auditLog",
   ): Promise<Access> => {
     const [read, admin] = await Promise.all([
       userHasPermission(params.userId, params.organizationId, resource, "read"),
@@ -197,17 +197,22 @@ async function readAccess(params: {
     ]);
     return !read ? "none" : admin ? "admin" : "read";
   };
-  const [log, guardrails, connections, audit] = await Promise.all([
+  const [log, guardrails, audit] = await Promise.all([
     level("log"),
     level("guardrailsLog"),
-    level("clientConnection"),
     level("auditLog"),
   ]);
-  const access = { llm: log, mcp: log, guardrails, connections, audit };
+  const access = {
+    llm: log,
+    mcp: log,
+    guardrails,
+    connections: log,
+    audit,
+  };
   if (!readableSources(access).length) {
     throw new ApiError(
       403,
-      "Reading Logs requires log:read, guardrailsLog:read, clientConnection:read, or auditLog:read",
+      "Reading Logs requires log:read, guardrailsLog:read, or auditLog:read",
     );
   }
   return access;

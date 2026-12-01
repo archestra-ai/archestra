@@ -6,7 +6,7 @@ order: 2
 
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-Put Archestra's LLM spend next to the rest of your cloud bill. Finance gets the same numbers as the Costs page, split by team, agent, model, and person, without anyone copying them by hand.
+Put Archestra's LLM spend next to the rest of your cloud bill. Finance gets the same numbers as the **Usage** page, split by team, agent, model, and person, without anyone copying them by hand.
 
 There are three ways, from quickest to most automated:
 
@@ -16,7 +16,7 @@ There are three ways, from quickest to most automated:
 
 ## Download a View
 
-Open **Costs**, set up the [cost explorer](/docs/insights/costs#slice-usage-in-the-cost-explorer) view you want, then click **Export** above its table and pick **CSV**, **JSON**, or **Parquet**. The file holds the table as it is on screen, for the selected date range.
+Open **Usage**, set up the [cost explorer](/docs/insights/costs#slice-usage-in-the-cost-explorer) view you want, then click **Export** above its table and pick **CSV**, **JSON**, or **Parquet**. The file holds the table as it is on screen, for the selected date range.
 
 - A split **Summary** exports every metric: one line per row and split value, with requests, tokens, billed spend, and subscription estimate side by side.
 
@@ -25,13 +25,13 @@ Open **Costs**, set up the [cost explorer](/docs/insights/costs#slice-usage-in-t
 Script the same numbers when a scheduled file does not fit, such as a nightly job that loads them into your own billing system. The footer of the cost explorer shows the exact request behind the current view, so you can copy it.
 
 - [`GET /api/statistics/llm-usage`](/docs/reference/api/operations#tag/statistics/GET/api/statistics/llm-usage) groups requests, tokens, and spend by any mix of day, team, agent, person, credential, provider, and model.
-- Send an [API key](/docs/reference/api#authentication) in the `Authorization` header. The key sees what its owner can see, so organization-wide figures need [`llmCost:read`](/docs/reference/permissions#llmCost:read).
+- Send an [API key](/docs/reference/api#authentication) in the `Authorization` header. The key sees what its owner can see, so organization-wide figures need [`usage:read`](/docs/reference/permissions#usage:read).
 
 ## Schedule Exports to Object Storage
 
 Archestra exports LLM cost and usage data in FOCUS, the open format for billing data. AWS, Azure, and Google Cloud export their bills in it too, so you can track LLM spend together with the rest of your costs. Files go to a [blob provider](/docs/admin/blob-providers): an Amazon S3 or Google Cloud Storage bucket, or an Azure Blob Storage container.
 
-You can configure an export on the **Costs & Limits → FinOps Export** page.
+You can configure an export on the **Cost Management → FinOps Export** page.
 
 ### How It Works
 

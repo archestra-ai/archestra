@@ -78,6 +78,7 @@ export function llmUsageAggregates(f: UsageFacts, perBilledModel: boolean) {
   return perBilledModel
     ? {
         requests: m.requests,
+        failedRequests: agg.failedRequests,
         inputTokens: double(m.inputTokens),
         outputTokens: double(m.outputTokens),
         cacheReadTokens: double(m.cacheReadTokens),
@@ -88,6 +89,7 @@ export function llmUsageAggregates(f: UsageFacts, perBilledModel: boolean) {
       }
     : {
         requests: agg.requests,
+        failedRequests: agg.failedRequests,
         inputTokens: agg.inputTokens,
         outputTokens: agg.outputTokens,
         cacheReadTokens: agg.cacheReadTokens,
@@ -3424,6 +3426,7 @@ function usageAggregates(f: UsageFacts) {
   const notSubscription = sql`${f.billingMode} <> 'subscription'`;
   return {
     requests: sum(f.requests, "INTEGER"),
+    failedRequests: sum(f.failedRequests, "INTEGER"),
     inputTokens: sum(f.inputTokens, "DOUBLE PRECISION"),
     outputTokens: sum(f.outputTokens, "DOUBLE PRECISION"),
     cacheReadTokens: sum(f.cacheReadTokens, "DOUBLE PRECISION"),

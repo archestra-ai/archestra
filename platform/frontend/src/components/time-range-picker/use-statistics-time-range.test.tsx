@@ -10,7 +10,7 @@ const navigation = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/navigation", () => ({
   useRouter: () => ({ push: navigation.push }),
-  usePathname: () => "/llm/costs",
+  usePathname: () => "/usage",
   useSearchParams: () => navigation.params,
 }));
 
@@ -30,7 +30,7 @@ describe("useStatisticsTimeRange", () => {
     act(() => result.current.setRange({ from: "now-6h", to: "now" }));
 
     expect(navigation.push).toHaveBeenCalledWith(
-      "/llm/costs?timeframe=now-6h..now",
+      "/usage?timeframe=now-6h..now",
       { scroll: false },
     );
     expect(window.localStorage.getItem("costs")).toBe("now-6h..now");
@@ -61,7 +61,7 @@ describe("useStatisticsTimeRange", () => {
     act(() => result.current.setRange({ from: "now-7d", to: "now" }));
 
     expect(result.current.timeframe).toBe("7d");
-    expect(navigation.push).toHaveBeenCalledWith("/llm/costs?timeframe=7d", {
+    expect(navigation.push).toHaveBeenCalledWith("/usage?timeframe=7d", {
       scroll: false,
     });
   });

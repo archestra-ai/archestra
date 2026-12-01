@@ -1,15 +1,15 @@
 ---
-title: Costs
-description: Break down organization-wide API spend, subscription usage, tokens, and requests by credential, team, agent, model, person, app, skill, or label
+title: Usage
+description: Break down organization-wide API spend, subscription usage, tokens, requests, and tool calls by model, team, person, agent, source, and external client
 order: 3
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-Open **Costs** under **Insights** in the sidebar to see where your organization's model spend, tokens, and requests go across virtual keys, teams, agents, models, people, apps, skills, and custom labels. Viewing organization-wide costs requires [`llmCost:read`](/docs/reference/permissions#llmCost:read). Team admins without it see [their teams' costs](#view-your-teams-costs).
+Open **Usage** under **Insights** in the sidebar. It shows where your organization's model spend, tokens, and requests go across virtual keys, teams, agents, models, people, apps, skills, and custom labels. Viewing organization-wide costs requires [`usage:read`](/docs/reference/permissions#usage:read). Team admins without it see [their teams' costs](#view-your-teams-costs).
 
-![Costs showing headline totals and the cost explorer](/docs/automated_screenshots/llm-proxy_costs.webp)
+![Usage showing headline totals and the cost explorer](/docs/automated_screenshots/llm-proxy_costs.webp)
 
 <span id="track-spending"></span><span id="statistics"></span>
 
@@ -27,7 +27,7 @@ Pick a time range in the top-right corner (**Today**, **Last 7 days**, **Last 30
 
 In the explorer’s **Show** menu, choose **Cache reads**, **Cache writes**, or **Net cache savings**. The **Cache reads by model** and **Cache savings over time** presets open these views directly.
 
-On **Costs**, cache tokens include all billing modes. Net savings cover metered usage only and are available **by Time** across the organization.
+On **Usage**, cache tokens include all billing modes. Net savings cover metered usage only and are available **by Time** across the organization.
 
 On **My Usage**, cache tokens can be grouped by model, client, or time. Net savings and cache cost are available **by All usage**, valued at API rates including subscription-covered usage; they have no timeline or per-model savings breakdown. These estimates are not subscription bill credits.
 
@@ -57,19 +57,35 @@ Label attribution resolves on each request in this order:
 2. If the credential does not set a given label key, the request inherits that key from its billing **Team**.
 3. Labels are captured when the request starts, so editing a key's or team's labels later does not rewrite past cost reports.
 
-In **Costs**, set **by** to **Label** and pick a label key (defaults to `cost_center`), or choose the **Spend by label** preset view. Requests without the selected label key appear under **Unlabeled**.
+In the explorer, set **by** to **Label** and pick a label key (defaults to `cost_center`), or choose the **Spend by label** preset view. Requests without the selected label key appear under **Unlabeled**.
+
+## Agents, Sources, and External Clients
+
+<span id="agent-usage"></span>
+
+Three **by** options show how agents are used, beyond what they cost:
+
+- **Source:** what started an agent's request: Chat, Slack, MS Teams, a schedule, the API, and so on. For an external client it is **LLM Proxy** or **MCP Gateway**.
+- **External client:** the clients members connect from the [Connect](/docs/integrations/ai-clients) page, such as Claude Code or Cursor. Its requests are the ones it sends through the [LLM Proxy](/docs/llm-proxy), and its tool calls are the ones it makes through an [MCP Gateway](/docs/mcp).
+- **Agent type:** agents built in Archestra, next to external clients.
+
+They work with **Billed spend**, **Subscription estimate**, **Requests**, **Tokens**, and **Tool calls**, and each row also shows its success rate. A request counts as failed when the model returned an error.
+
+Use **split by** to combine them with each other, or with **Agent** or **Person**. When you split **Agent** by one of them, external clients are listed among the agents and marked **External**.
+
+For run outcomes, startup time, and runtime health of [Agent Runtime](/docs/agents/runtime) agents, use the [Agent Runtime metrics](/docs/admin/observability/metrics/agent-runtime).
 
 ## View Your Own Usage
 
 <span id="my-usage"></span>
 
-Anyone signed in to Archestra can open **My Usage** in the sidebar to see their own personal spend, subscription estimate, requests, and tokens without needing [`llmCost:read`](/docs/reference/permissions#llmCost:read). It offers the same date range picker, chart, and explorer controls—grouped by **Agent**, **Model**, **Provider**, **Credential**, **Access method**, **App**, or **Skill**—scoped to calls attributed to your account.
+Anyone signed in to Archestra can open **My Usage** in the sidebar to see their own personal spend, subscription estimate, requests, and tokens without needing [`usage:read`](/docs/reference/permissions#usage:read). It offers the same date range picker, chart, and explorer controls—grouped by **Agent**, **Model**, **Provider**, **Credential**, **Access method**, **App**, or **Skill**—scoped to calls attributed to your account.
 
 ![My Usage showing personal spend, tokens, requests, and usage breakdown](/docs/automated_screenshots/llm-proxy_my-usage.webp)
 
 ## View Your Teams' Costs
 
-A team admin can check what their teams spend against their limits without seeing the rest of the organization. Open **Costs**: without [`llmCost:read`](/docs/reference/permissions#llmCost:read), the page covers only the teams you administer and their child teams.
+A team admin can check what their teams spend against their limits without seeing the rest of the organization. Open **Usage**: without [`usage:read`](/docs/reference/permissions#usage:read), it covers only the teams you administer and their child teams.
 
 - **Team** narrows the page to one of your teams when you administer more than one.
 - **by** groups usage by **Time**, **Team**, or **Model**, without a further breakdown.

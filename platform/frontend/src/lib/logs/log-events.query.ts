@@ -2,8 +2,8 @@
 // Proxy, MCP Gateway, Guardrails, Client connections, Audit), read from
 // `GET /api/logs/events` (in mock mode, `src/mocks/log-events.ts`). Each type
 // follows its own permission, `read` for the caller's records and `admin` for
-// everyone's: `log` (LLM Proxy, MCP Gateway), `guardrailsLog`,
-// `clientConnection`, `auditLog`.
+// everyone's: `log` (LLM Proxy, MCP Gateway, Client connections),
+// `guardrailsLog`, `auditLog`.
 
 import type { SupportedProvider } from "@archestra/shared";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";

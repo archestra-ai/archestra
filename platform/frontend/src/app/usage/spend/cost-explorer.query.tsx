@@ -6,7 +6,7 @@ import {
 } from "@archestra/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
-import { useSetCostsAction } from "@/app/llm/(costs)/layout";
+import { useSetUsageAction } from "@/app/usage/layout";
 import { useStatisticsTimeRange } from "@/components/time-range-picker/statistics-time-range";
 import { TimeRangePicker } from "@/components/time-range-picker/time-range-picker";
 import { statisticsRefresh } from "@/lib/statistics.query";
@@ -34,7 +34,7 @@ type UsageFilters = {
 const querySerializer = { array: { style: "form" as const, explode: false } };
 
 export function useCostsTimeRange() {
-  const setActionButton = useSetCostsAction();
+  const setActionButton = useSetUsageAction();
   const { range, setRange, timeframe, isResolved } = useStatisticsTimeRange({
     storageKey: "cost-statistics-timeframe",
     defaultTimeframe: "1h",

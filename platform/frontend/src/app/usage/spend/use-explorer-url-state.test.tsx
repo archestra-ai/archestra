@@ -10,11 +10,7 @@ import { useExplorerUrlState } from "./use-explorer-url-state";
 
 vi.mock("@/lib/navigation");
 beforeEach(() => {
-  window.history.replaceState(
-    null,
-    "",
-    "/llm/costs?timeframe=30d&keep=yes#chart",
-  );
+  window.history.replaceState(null, "", "/usage?timeframe=30d&keep=yes#chart");
   vi.mocked(useSearchParams).mockImplementation(
     () =>
       new URLSearchParams(window.location.search) as ReturnType<
@@ -47,7 +43,7 @@ it("batches a drill-down into one history entry and restores shared/back states"
   expect(new URL(shared).searchParams.get("keep")).toBe("yes");
   expect(new URL(shared).hash).toBe("#chart");
   act(() => {
-    window.history.replaceState(null, "", "/llm/costs?timeframe=30d");
+    window.history.replaceState(null, "", "/usage?timeframe=30d");
     rerender();
   });
   expect(result.current[0].query.model).toBeUndefined();

@@ -56312,406 +56312,6 @@ export type GetConnectedClientLogResponses = {
 
 export type GetConnectedClientLogResponse = GetConnectedClientLogResponses[keyof GetConnectedClientLogResponses];
 
-export type GetAgentAdoptionData = {
-    body?: never;
-    path?: never;
-    query?: {
-        /**
-         * Traffic on or after this date (ISO 8601); the last 30 days when left out
-         */
-        startDate?: string;
-        /**
-         * Traffic on or before this date (ISO 8601); now when left out
-         */
-        endDate?: string;
-    };
-    url: '/api/connected-clients/adoption';
-};
-
-export type GetAgentAdoptionErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type GetAgentAdoptionError = GetAgentAdoptionErrors[keyof GetAgentAdoptionErrors];
-
-export type GetAgentAdoptionResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        since: string;
-        until: string;
-        memberCount: number;
-        members: Array<{
-            userId: string;
-            name: string;
-            email: string;
-            status: 'active' | 'inactive' | 'notConnected';
-            gatewayLastSeenAt: string | null;
-            llmLastSeenAt: string | null;
-            agents: Array<{
-                clientId: string | null;
-                name: string;
-                status: 'active' | 'inactive' | 'notConnected';
-                setupAt: string | null;
-                signedIn: boolean;
-                viaToken: boolean;
-                lastGatewayCallAt: string | null;
-                lastLlmCallAt: string | null;
-            }>;
-            gatewayUses: Array<{
-                via: {
-                    id: string | null;
-                    name: string;
-                };
-                agent: {
-                    clientId: string | null;
-                    name: string;
-                };
-                calls: number;
-                lastSeenAt: string;
-            }>;
-            llmUses: Array<{
-                via: {
-                    id: string | null;
-                    name: string;
-                };
-                agent: {
-                    clientId: string | null;
-                    name: string;
-                };
-                calls: number;
-                lastSeenAt: string;
-            }>;
-        }>;
-    };
-};
-
-export type GetAgentAdoptionResponse = GetAgentAdoptionResponses[keyof GetAgentAdoptionResponses];
-
-export type GetAgentAdoptionMembersData = {
-    body?: never;
-    path?: never;
-    query?: {
-        /**
-         * Traffic on or after this date (ISO 8601); the last 30 days when left out
-         */
-        startDate?: string;
-        /**
-         * Traffic on or before this date (ISO 8601); now when left out
-         */
-        endDate?: string;
-        limit?: number;
-        offset?: number;
-        /**
-         * Only members in this state
-         */
-        state?: 'active' | 'inactive' | 'notConnected';
-        /**
-         * Matches names, emails and agent names
-         */
-        search?: string;
-        sortBy?: 'state' | 'user' | 'gateway' | 'llm';
-        sortDirection?: 'asc' | 'desc';
-    };
-    url: '/api/connected-clients/adoption/members';
-};
-
-export type GetAgentAdoptionMembersErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type GetAgentAdoptionMembersError = GetAgentAdoptionMembersErrors[keyof GetAgentAdoptionMembersErrors];
-
-export type GetAgentAdoptionMembersResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        data: Array<{
-            userId: string;
-            name: string;
-            email: string;
-            status: 'active' | 'inactive' | 'notConnected';
-            gatewayLastSeenAt: string | null;
-            llmLastSeenAt: string | null;
-            agents: Array<{
-                clientId: string | null;
-                name: string;
-                status: 'active' | 'inactive' | 'notConnected';
-                setupAt: string | null;
-                signedIn: boolean;
-                viaToken: boolean;
-                lastGatewayCallAt: string | null;
-                lastLlmCallAt: string | null;
-            }>;
-            gatewayUses: Array<{
-                via: {
-                    id: string | null;
-                    name: string;
-                };
-                agent: {
-                    clientId: string | null;
-                    name: string;
-                };
-                calls: number;
-                lastSeenAt: string;
-            }>;
-            llmUses: Array<{
-                via: {
-                    id: string | null;
-                    name: string;
-                };
-                agent: {
-                    clientId: string | null;
-                    name: string;
-                };
-                calls: number;
-                lastSeenAt: string;
-            }>;
-        }>;
-        pagination: {
-            currentPage: number;
-            limit: number;
-            total: number;
-            totalPages: number;
-            hasNext: boolean;
-            hasPrev: boolean;
-        };
-    };
-};
-
-export type GetAgentAdoptionMembersResponse = GetAgentAdoptionMembersResponses[keyof GetAgentAdoptionMembersResponses];
-
-export type GetAgentAdoptionUsageData = {
-    body?: never;
-    path?: never;
-    query?: {
-        /**
-         * Traffic on or after this date (ISO 8601); the last 30 days when left out
-         */
-        startDate?: string;
-        /**
-         * Traffic on or before this date (ISO 8601); now when left out
-         */
-        endDate?: string;
-        /**
-         * Only this member's calls; the whole organization when left out
-         */
-        userId?: string;
-    };
-    url: '/api/connected-clients/adoption/usage';
-};
-
-export type GetAgentAdoptionUsageErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type GetAgentAdoptionUsageError = GetAgentAdoptionUsageErrors[keyof GetAgentAdoptionUsageErrors];
-
-export type GetAgentAdoptionUsageResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        since: string;
-        until: string;
-        days: Array<{
-            date: string;
-            gatewayCalls: number;
-            llmCalls: number;
-        }>;
-    };
-};
-
-export type GetAgentAdoptionUsageResponse = GetAgentAdoptionUsageResponses[keyof GetAgentAdoptionUsageResponses];
-
 export type DisconnectConnectedClientData = {
     body?: never;
     path: {
@@ -153521,9 +153121,9 @@ export type GetLlmUsageData = {
         limit?: number;
         offset?: number;
         /**
-         * Comma-separated dimensions to group by: day, teamId, agentId, userId, credentialId, provider, model. Defaults to teamId,provider,model.
+         * Comma-separated dimensions to group by: day, teamId, agentId, userId, credentialId, provider, model, source. Defaults to teamId,provider,model.
          */
-        groupBy?: Array<'day' | 'teamId' | 'agentId' | 'userId' | 'credentialId' | 'provider' | 'model'>;
+        groupBy?: Array<'day' | 'teamId' | 'agentId' | 'userId' | 'credentialId' | 'provider' | 'model' | 'source'>;
         /**
          * Only this team's usage.
          */
@@ -153654,7 +153254,15 @@ export type GetLlmUsageResponses = {
              * Billed model. A request that billed several models counts its tokens and spend under each one, and its request under the model it asked for. Present when grouped by model.
              */
             model?: string;
+            /**
+             * What sent the requests, e.g. chat, api, chatops:slack or schedule-trigger. Null for requests recorded before the source was kept. Present when grouped by source.
+             */
+            source?: string | null;
             requests: number;
+            /**
+             * Requests whose response was an error.
+             */
+            failedRequests: number;
             inputTokens: number;
             outputTokens: number;
             cacheReadTokens: number;
@@ -153682,6 +153290,10 @@ export type GetLlmUsageResponses = {
         };
         totals: {
             requests: number;
+            /**
+             * Requests whose response was an error.
+             */
+            failedRequests: number;
             inputTokens: number;
             outputTokens: number;
             cacheReadTokens: number;
@@ -153703,6 +153315,166 @@ export type GetLlmUsageResponses = {
 };
 
 export type GetLlmUsageResponse = GetLlmUsageResponses[keyof GetLlmUsageResponses];
+
+export type GetAgentUsageData = {
+    body?: never;
+    path?: never;
+    query?: {
+        timeframe?: '5m' | '15m' | '30m' | '1h' | '24h' | '7d' | '30d' | '90d' | '12m' | 'all' | string;
+        /**
+         * Comma-separated dimensions to group by: day, agent, kind, source, userId. Defaults to agent.
+         */
+        groupBy?: Array<'day' | 'agent' | 'kind' | 'source' | 'userId'>;
+    };
+    url: '/api/statistics/agent-usage';
+};
+
+export type GetAgentUsageErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetAgentUsageError = GetAgentUsageErrors[keyof GetAgentUsageErrors];
+
+export type GetAgentUsageResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        data: Array<{
+            /**
+             * UTC calendar day (YYYY-MM-DD). Present when grouped by day.
+             */
+            day?: string;
+            /**
+             * `agent` for an agent built in the app, `client` for a connected client. Present when grouped by kind or agent.
+             */
+            kind?: 'agent' | 'client';
+            /**
+             * Stable key of the agent or client. Present when grouped by agent.
+             */
+            agentKey?: string;
+            agentName?: string;
+            /**
+             * The agent's id; null for a connected client.
+             */
+            agentId?: string | null;
+            /**
+             * The connected client's id when it is a known one; null otherwise.
+             */
+            clientId?: string | null;
+            /**
+             * What started the request or call: chat, a messaging channel, a schedule, the API and so on. For a connected client, the door it came through: `llm_proxy` or `mcp_gateway`.
+             */
+            source?: string | null;
+            userId?: string | null;
+            userName?: string | null;
+            /**
+             * LLM requests.
+             */
+            requests: number;
+            /**
+             * LLM requests the model failed.
+             */
+            failedRequests: number;
+            /**
+             * MCP tool calls.
+             */
+            toolCalls: number;
+            /**
+             * Sessions started: each session counts once, where its first LLM request in the range falls.
+             */
+            sessions: number;
+            totalTokens: number;
+            billedCost: number;
+            subscriptionCost: number;
+        }>;
+        totals: {
+            /**
+             * LLM requests.
+             */
+            requests: number;
+            /**
+             * LLM requests the model failed.
+             */
+            failedRequests: number;
+            /**
+             * MCP tool calls.
+             */
+            toolCalls: number;
+            /**
+             * Sessions started: each session counts once, where its first LLM request in the range falls.
+             */
+            sessions: number;
+            totalTokens: number;
+            billedCost: number;
+            subscriptionCost: number;
+        };
+    };
+};
+
+export type GetAgentUsageResponse = GetAgentUsageResponses[keyof GetAgentUsageResponses];
 
 export type GetAppUsageData = {
     body?: never;

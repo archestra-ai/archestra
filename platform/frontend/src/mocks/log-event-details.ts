@@ -45,9 +45,6 @@ type ConnectionEvent = ConnectionLogPage["data"][number] & {
   feedAction?: NonNullable<LogEvent["connection"]>["action"];
   clientVersion?: string;
 };
-type Adoption = archestraApiTypes.GetAgentAdoptionResponses["200"];
-type AdoptionMember = Adoption["members"][number];
-type AdoptionUsage = archestraApiTypes.GetAgentAdoptionUsageResponses["200"];
 type AgentOption =
   archestraApiTypes.GetAgentOptionsResponses["200"]["data"][number];
 
@@ -284,18 +281,6 @@ export const unifiedLogsDetailHandlers: HttpHandler[] = [
       },
     };
     return HttpResponse.json(body);
-  }),
-  http.get("/api/connected-clients/adoption/usage", ({ request }) => {
-    const p = new URL(request.url).searchParams;
-    return HttpResponse.json(adoptionUsage(p));
-  }),
-  http.get("/api/connected-clients/adoption/members", ({ request }) => {
-    const p = new URL(request.url).searchParams;
-    return HttpResponse.json(adoptionMembers(p));
-  }),
-  http.get("/api/connected-clients/adoption", ({ request }) => {
-    const p = new URL(request.url).searchParams;
-    return HttpResponse.json(adoption(p));
   }),
 ];
 
@@ -1246,169 +1231,6 @@ function connectionRecord(e: LogEvent): ConnectionEvent {
     feedAction: c?.action,
     clientVersion: c?.clientVersion,
   };
-}
-
-function adoption(p: URLSearchParams): Adoption {
-  const { since, until, events } = windowEvents(p);
-  const users = new Map<string, LogActor>();
-  for (const e of getAllLogEvents())
-    if (e.actor.kind === "user" && e.actor.email)
-      users.set(actorId(e.actor), e.actor);
-  const members: AdoptionMember[] = [...users.entries()].map(
-    ([userId, user]) => {
-      const mine = events.filter((e) => actorId(e.actor) === userId);
-      const conns = getAllLogEvents().filter(
-        (e) => e.source === "connections" && actorId(e.actor) === userId,
-      );
-      const agents = new Map<string, AdoptionMember["agents"][number]>();
-      for (const c of conns) {
-        const name = c.connection?.client ?? "Client";
-        if (agents.has(name)) continue;
-        const lastGateway = mine.find(
-          (e) => e.source === "mcp" && e.client === name,
-        );
-        const lastLlm = mine.find(
-          (e) => e.source === "llm" && e.client === name,
-        );
-        agents.set(name, {
-          clientId: clientOf(name).id,
-          name,
-          status: lastGateway || lastLlm ? "active" : "inactive",
-          setupAt: c.timestamp,
-          signedIn: c.connection?.action !== "disconnected",
-          viaToken: false,
-          lastGatewayCallAt: lastGateway?.timestamp ?? null,
-          lastLlmCallAt: lastLlm?.timestamp ?? null,
-        });
-      }
-      const uses = (source: "mcp" | "llm") => {
-        const groups = new Map<
-          string,
-          {
-            via: { id: string | null; name: string };
-            agent: { clientId: string | null; name: string };
-            calls: number;
-            lastSeenAt: string;
-          }
-        >();
-        for (const e of mine) {
-          if (e.source !== source) continue;
-          const key = `${e.agent?.id}|${e.client}`;
-          const g = groups.get(key);
-          if (g) g.calls += 1;
-          else
-            groups.set(key, {
-              via: {
-                id: e.agent?.id ?? null,
-                name: e.agent?.name ?? "Unknown",
-              },
-              agent: {
-                clientId: clientOf(e.client).id,
-                name: e.client ?? "Unknown",
-              },
-              calls: 1,
-              lastSeenAt: e.timestamp,
-            });
-        }
-        return [...groups.values()];
-      };
-      const gatewayUses = uses("mcp");
-      const llmUses = uses("llm");
-      return {
-        userId,
-        name: user.name,
-        email: user.email ?? "",
-        status:
-          gatewayUses.length + llmUses.length > 0
-            ? "active"
-            : agents.size > 0
-              ? "inactive"
-              : "notConnected",
-        gatewayLastSeenAt: gatewayUses[0]?.lastSeenAt ?? null,
-        llmLastSeenAt: llmUses[0]?.lastSeenAt ?? null,
-        agents: [...agents.values()],
-        gatewayUses,
-        llmUses,
-      };
-    },
-  );
-  return { since, until, memberCount: members.length, members };
-}
-
-/** The members list over the mock's adoption: filtered, sorted and paged. */
-function adoptionMembers(p: URLSearchParams) {
-  const state = p.get("state");
-  const search = (p.get("search") ?? "").toLowerCase();
-  const limit = Number(p.get("limit") ?? 25);
-  const offset = Number(p.get("offset") ?? 0);
-  const order = ["notConnected", "inactive", "active"];
-  const sortBy = p.get("sortBy") ?? "state";
-  const dir = p.get("sortDirection") === "desc" ? -1 : 1;
-  const key = (m: AdoptionMember): string | number =>
-    sortBy === "state"
-      ? order.indexOf(m.status)
-      : sortBy === "gateway"
-        ? (m.gatewayLastSeenAt ?? "")
-        : sortBy === "llm"
-          ? (m.llmLastSeenAt ?? "")
-          : m.name || m.email;
-  const rows = adoption(p)
-    .members.filter(
-      (m) =>
-        (!state || m.status === state) &&
-        (!search ||
-          [m.name, m.email, ...m.agents.map((a) => a.name)]
-            .join(" ")
-            .toLowerCase()
-            .includes(search)),
-    )
-    .sort((a, b) => (key(a) < key(b) ? -dir : key(a) > key(b) ? dir : 0));
-  const totalPages = Math.ceil(rows.length / limit);
-  const currentPage = Math.floor(offset / limit) + 1;
-  return {
-    data: rows.slice(offset, offset + limit),
-    pagination: {
-      currentPage,
-      limit,
-      total: rows.length,
-      totalPages,
-      hasNext: currentPage < totalPages,
-      hasPrev: currentPage > 1,
-    },
-  };
-}
-
-function adoptionUsage(p: URLSearchParams): AdoptionUsage {
-  const { since, until, events } = windowEvents(p);
-  const days = new Map<
-    string,
-    { date: string; gatewayCalls: number; llmCalls: number }
-  >();
-  for (let t = Date.parse(since); t <= Date.parse(until); t += 86_400_000) {
-    const date = new Date(t).toISOString().slice(0, 10);
-    days.set(date, { date, gatewayCalls: 0, llmCalls: 0 });
-  }
-  for (const e of events) {
-    const day = days.get(e.timestamp.slice(0, 10));
-    if (!day) continue;
-    if (e.source === "mcp") day.gatewayCalls += 1;
-    if (e.source === "llm") day.llmCalls += 1;
-  }
-  return { since, until, days: [...days.values()] };
-}
-
-function windowEvents(p: URLSearchParams) {
-  const until = p.get("endDate") ?? new Date().toISOString();
-  const since =
-    p.get("startDate") ??
-    new Date(Date.parse(until) - 30 * 86_400_000).toISOString();
-  const from = Date.parse(since);
-  const to = Date.parse(until);
-  const events = getAllLogEvents().filter((e) => {
-    const t = Date.parse(e.timestamp);
-    return t >= from && t <= to;
-  });
-  return { since, until, events };
 }
 
 // ============================================================================

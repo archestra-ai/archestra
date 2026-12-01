@@ -24,6 +24,7 @@ import {
   type YAxisTickContentProps,
 } from "recharts";
 import { toast } from "sonner";
+import { FilterSelect } from "@/components/filter-bar";
 import { Button } from "@/components/ui/button";
 import {
   type ChartConfig,
@@ -31,13 +32,10 @@ import {
   ChartTooltip,
 } from "@/components/ui/chart";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useIsMobile } from "@/lib/hooks/use-mobile";
 import { cn } from "@/lib/utils/tailwind";
@@ -60,6 +58,7 @@ import {
   encodeExplorerTable,
 } from "./explorer-url-state";
 
+import { type RowMark, RowMarkIcon, useRowMarks } from "./row-mark";
 import { useExplorerUrlState } from "./use-explorer-url-state";
 
 export const PALETTE = [
@@ -76,6 +75,7 @@ const OTHER = "color-mix(in oklch, var(--muted-foreground) 40%, transparent)";
 export const colorAt = (rank: number) => PALETTE[rank % PALETTE.length];
 
 // ===== query chip =====
+/** One choice of the explorer's query, named by the label inside its trigger. */
 export function QueryChip<T extends string>({
   label,
   value,
@@ -92,59 +92,44 @@ export function QueryChip<T extends string>({
   className?: string;
 }) {
   const current = options.find((o) => o.id === value);
-  const enabled = options.filter((o) => !o.disabled);
-  const disabled = options.filter((o) => o.disabled);
+  // Choices the metric cannot answer stay listed, after the ones it can.
+  const ordered = [
+    ...options.filter((o) => !o.disabled),
+    ...options.filter((o) => o.disabled),
+  ];
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <UnstyledButton
-          aria-label={`${label} ${current?.label ?? ""}`}
-          className={cn(
-            "group inline-flex h-8 min-w-0 items-center gap-1.5 rounded-md border bg-background px-2.5 text-sm transition-colors hover:bg-accent dark:bg-input/30 dark:hover:bg-input/50",
-            tone === "caution" &&
-              "border-amber-500/50 bg-amber-500/5 dark:bg-amber-500/10",
-            className,
-          )}
-        >
-          <span className="shrink-0 text-muted-foreground text-xs">
-            {label}
+    <FilterSelect
+      value={value}
+      // A query chip always holds a choice; none of them is a set filter.
+      inactiveValue={value}
+      onValueChange={(next) => onChange(next as T)}
+      ariaLabel={`${label} ${current?.label ?? ""}`}
+      placeholder={label}
+      showSearch={options.length > SEARCHABLE_FROM}
+      items={ordered.map((o) => ({
+        value: o.id,
+        label: o.label,
+        disabled: o.disabled,
+        description: o.disabled ? "Not available for this metric" : undefined,
+        selectedContent: (
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            {/* Dimmed by opacity: the filter control repaints muted text. */}
+            <span className="shrink-0 text-xs opacity-60">{label}</span>
+            <span className="truncate font-medium">{o.label}</span>
           </span>
-          <span className="grow truncate text-left font-medium">
-            {current?.label}
-          </span>
-          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
-        </UnstyledButton>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="start"
-        className="min-w-52 max-w-[min(24rem,calc(100vw-2rem))]"
-      >
-        <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
-          {label}
-        </DropdownMenuLabel>
-        {enabled.map((o) => (
-          <DropdownMenuItem key={o.id} onSelect={() => onChange(o.id)}>
-            <span className="flex-1">{o.label}</span>
-            {o.id === value && <Check className="size-4" />}
-          </DropdownMenuItem>
-        ))}
-        {disabled.length > 0 && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
-              Not available for this metric
-            </DropdownMenuLabel>
-            {disabled.map((o) => (
-              <DropdownMenuItem key={o.id} disabled>
-                <span className="flex-1">{o.label}</span>
-              </DropdownMenuItem>
-            ))}
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+        ),
+      }))}
+      className={cn(
+        "w-auto min-w-0 max-w-full",
+        tone === "caution" &&
+          "border-amber-500/50 bg-amber-500/5 dark:bg-amber-500/10",
+        className,
+      )}
+    />
   );
 }
+/** Lists longer than this get a search field. */
+const SEARCHABLE_FROM = 10;
 
 export function ChartKindToggle({
   linesDisabled = false,
@@ -719,8 +704,11 @@ export function SummaryTable({
   showTimeline = true,
   onDrilldown,
   timeframe,
+  group,
 }: {
   cube: Cube;
+  /** The dimension rows stand for, to show its logo or avatar. */
+  group?: string;
   timeframe: StatisticsTimeFrame;
   metric: MetricId;
   dimLabel: string;
@@ -730,6 +718,7 @@ export function SummaryTable({
   showTimeline?: boolean;
   onDrilldown?: (model: string) => void;
 }) {
+  const markOf = useRowMarks(group);
   const [table, setTable] = useExplorerUrlState({
     keys: EXPLORER_TABLE_URL_KEYS,
     decode: decodeExplorerTable,
@@ -814,6 +803,7 @@ export function SummaryTable({
             const peakIdx = r.series.indexOf(peakOf(r));
             const isOpen = open.has(r.key);
             const focused = focus.has(r.key);
+            const mark = markOf(r);
             return (
               <RowGroup key={r.key}>
                 <tr
@@ -854,13 +844,24 @@ export function SummaryTable({
                           )}
                         </UnstyledButton>
                       ) : null}
-                      <span
-                        className={cn(
-                          "size-2.5 shrink-0 rounded-[3px] ring-offset-background",
-                          focused && "ring-2 ring-ring ring-offset-1",
-                        )}
-                        style={{ background: colorAt(i) }}
-                      />
+                      {mark ? (
+                        <span
+                          className={cn(
+                            "flex shrink-0 rounded-full ring-offset-background",
+                            focused && "ring-2 ring-ring ring-offset-1",
+                          )}
+                        >
+                          <RowMarkIcon mark={mark} />
+                        </span>
+                      ) : (
+                        <span
+                          className={cn(
+                            "size-2.5 shrink-0 rounded-[3px] ring-offset-background",
+                            focused && "ring-2 ring-ring ring-offset-1",
+                          )}
+                          style={{ background: colorAt(i) }}
+                        />
+                      )}
                       {onDrilldown ? (
                         <UnstyledButton
                           aria-label={`Explore ${r.label}`}
@@ -888,7 +889,7 @@ export function SummaryTable({
                           {r.sub}
                         </span>
                       )}
-                      {r.tag && <Tag text={r.tag} />}
+                      {r.tag && <Tag text={r.tag} hint={r.tagHint} />}
                     </div>
                   </td>
                   {cube.extraCols.map((c) => (
@@ -1006,14 +1007,18 @@ export function PivotTable({
   bySplit,
   focus,
   onToggle,
+  group,
 }: {
   cube: Cube;
+  /** The dimension rows stand for, to show its logo or avatar. */
+  group?: string;
   metric: MetricId;
   dimLabel: string;
   bySplit: boolean;
   focus: Set<string>;
   onToggle: (key: string) => void;
 }) {
+  const markOf = useRowMarks(group);
   const cols = pivotColumns(cube, bySplit);
   const matrix = cube.rows.map((r) => pivotValues(r, cube, bySplit));
   const max = Math.max(1e-9, ...matrix.flat().map(Math.abs));
@@ -1060,16 +1065,23 @@ export function PivotTable({
                 )}
               >
                 <div className="flex min-w-0 max-w-36 items-center gap-2 sm:max-w-none sm:flex-wrap">
-                  <span
-                    className="size-2 shrink-0 rounded-[2px]"
-                    style={{ background: colorAt(i) }}
-                  />
+                  {markOf(r) ? (
+                    <span className="flex shrink-0">
+                      <RowMarkIcon mark={markOf(r) as RowMark} />
+                    </span>
+                  ) : (
+                    <span
+                      className="size-2 shrink-0 rounded-[2px]"
+                      style={{ background: colorAt(i) }}
+                    />
+                  )}
                   <span
                     title={r.label}
                     className="min-w-0 flex-1 truncate font-medium sm:whitespace-normal sm:break-words"
                   >
                     {r.label}
                   </span>
+                  {r.tag && <Tag text={r.tag} hint={r.tagHint} compact />}
                 </div>
               </td>
               {matrix[i].map((v, j) => (
@@ -1163,41 +1175,72 @@ function downloadBlob(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-/** Download the table on screen as a CSV file named after what it shows. */
-export function exportCsv(params: ExportParams) {
+/** A table to download: its column names, its rows, and the CSV file name. */
+export type TableExport = {
+  header: string[];
+  rows: (string | number)[][];
+  filename: string;
+};
+
+export function exportTableCsv({ header, rows, filename }: TableExport) {
   downloadBlob(
-    new Blob([csvText(params)], { type: "text/csv;charset=utf-8" }),
-    params.filename,
+    new Blob([tableCsvText(header, rows)], { type: "text/csv;charset=utf-8" }),
+    filename,
   );
 }
 
-export function exportJson(params: ExportParams) {
-  const { header, rows } = exportRows(params);
+export function exportTableJson({ header, rows, filename }: TableExport) {
   const names = uniqueColumnNames(header);
   const objects = rows.map((row) =>
     Object.fromEntries(names.map((name, index) => [name, row[index]])),
   );
   downloadBlob(
     new Blob([JSON.stringify(objects, null, 2)], { type: "application/json" }),
-    params.filename.replace(/\.csv$/, ".json"),
+    filename.replace(/\.csv$/, ".json"),
   );
 }
 
-export async function exportParquet(params: ExportParams) {
+export async function exportTableParquet({
+  header,
+  rows,
+  filename,
+}: TableExport) {
   try {
     const { parquetWriteBuffer } = await import("hyparquet-writer");
-    const buffer = parquetWriteBuffer({ columnData: parquetColumns(params) });
+    const buffer = parquetWriteBuffer({
+      columnData: tableParquetColumns(header, rows),
+    });
     downloadBlob(
       new Blob([buffer], { type: "application/vnd.apache.parquet" }),
-      params.filename.replace(/\.csv$/, ".parquet"),
+      filename.replace(/\.csv$/, ".parquet"),
     );
   } catch {
     toast.error("Could not export Parquet file");
   }
 }
 
+/** Download the table on screen as a CSV file named after what it shows. */
+export function exportCsv(params: ExportParams) {
+  exportTableCsv({ ...exportRows(params), filename: params.filename });
+}
+
+export function exportJson(params: ExportParams) {
+  exportTableJson({ ...exportRows(params), filename: params.filename });
+}
+
+export async function exportParquet(params: ExportParams) {
+  await exportTableParquet({
+    ...exportRows(params),
+    filename: params.filename,
+  });
+}
+
 export function parquetColumns(params: Omit<ExportParams, "filename">) {
   const { header, rows } = exportRows(params);
+  return tableParquetColumns(header, rows);
+}
+
+function tableParquetColumns(header: string[], rows: (string | number)[][]) {
   const names = uniqueColumnNames(header);
   return names.map((name, index) => {
     const values = rows.map((row) => row[index]);
@@ -1226,12 +1269,9 @@ function uniqueColumnNames(names: string[]) {
 }
 
 /**
- * The table as CSV. A summary with every metric available (`exportTable`)
- * exports all of them, one line per group and split; otherwise the metric on
- * screen.
+ * The table as CSV. Text that a spreadsheet would run as a formula is quoted.
  */
-function csvText(params: Omit<ExportParams, "filename">) {
-  const { header, rows } = exportRows(params);
+function tableCsvText(header: string[], rows: (string | number)[][]) {
   const esc = (s: string | number) => {
     let t = String(s);
     if (typeof s === "string" && /^[=+@\-\t\r]/.test(t)) t = `'${t}`;
@@ -1392,11 +1432,36 @@ function SortHead({
   return <th className="px-3 py-2 text-right font-medium">{btn}</th>;
 }
 
-function Tag({ text }: { text: string }) {
-  return (
-    <span className="shrink-0 rounded border px-1.5 py-px text-[10px] text-muted-foreground uppercase tracking-wide">
-      {text}
+function Tag({
+  text,
+  hint,
+  compact = false,
+}: {
+  text: string;
+  hint?: string;
+  /** Three letters, for a narrow first column; the hint spells it out. */
+  compact?: boolean;
+}) {
+  const tag = (
+    <span
+      className={cn(
+        "shrink-0 rounded border px-1.5 py-px text-[10px] text-muted-foreground uppercase tracking-wide",
+        compact && "px-1 text-[9px]",
+        hint && "cursor-help",
+      )}
+      title={compact && !hint ? text : undefined}
+    >
+      {compact ? text.slice(0, 3) : text}
     </span>
+  );
+  if (!hint) return tag;
+  return (
+    <Tooltip delayDuration={0}>
+      <TooltipTrigger asChild>{tag}</TooltipTrigger>
+      <TooltipContent className="max-w-64">
+        {compact ? `${text}: ${hint}` : hint}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

@@ -22,7 +22,7 @@ export function useLogsLayoutConfig() {
         ? [{ label: "Guardrails", href: "/consults/logs" }]
         : []),
       ...(permissionMap?.["/connections/logs"]
-        ? [{ label: "Agent connections", href: "/connections/logs" }]
+        ? [{ label: "Client connections", href: "/connections/logs" }]
         : []),
       ...(permissionMap?.["/audit/logs"]
         ? [{ label: "Audit", href: "/audit/logs" }]

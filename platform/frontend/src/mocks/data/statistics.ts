@@ -1115,9 +1115,13 @@ function sumUsage(points: Usage[]): Usage {
   return points.reduce(addUsage, emptyUsage());
 }
 
-function roundUsage(u: Usage): Usage & { totalTokens: number } {
+function roundUsage(
+  u: Usage,
+): Usage & { totalTokens: number; failedRequests: number } {
   return {
     ...u,
+    // The mock data has no failed requests.
+    failedRequests: 0,
     totalTokens: reportedTokens(u),
     billedCost: money(u.billedCost),
     subscriptionCost: money(u.subscriptionCost),

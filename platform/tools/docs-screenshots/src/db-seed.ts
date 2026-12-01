@@ -186,7 +186,7 @@ ON CONFLICT (user_id) DO UPDATE SET name = EXCLUDED.name, platform = EXCLUDED.pl
 }
 
 /**
- * Redeemed Connect-page setups: what Adoption counts as connected and what
+ * Redeemed Connect-page setups: what Usage counts as connected and what
  * the Client connections log lists. Coding clients reach the model through the
  * organization's LLM Proxy, so each setup points at it. Dated from now, since
  * the Logs page reads the last three days. A rerun resets them.

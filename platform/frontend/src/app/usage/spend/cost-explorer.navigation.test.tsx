@@ -72,7 +72,7 @@ vi.mock("./cost-explorer-parts", async (importOriginal) => ({
 }));
 
 beforeEach(() => {
-  window.history.replaceState(null, "", "/llm/costs");
+  window.history.replaceState(null, "", "/usage");
   vi.mocked(useCostsTimeRange).mockReturnValue({
     timeframe: "30d",
     enabled: true,

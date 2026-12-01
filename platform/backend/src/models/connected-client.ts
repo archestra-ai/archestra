@@ -1,8 +1,4 @@
-import {
-  CLAUDE_CLIENT_ID,
-  type CursorQuery,
-  type PaginationQuery,
-} from "@archestra/shared";
+import { CLAUDE_CLIENT_ID, type CursorQuery } from "@archestra/shared";
 import {
   connectAgentLabel,
   INSTALLER_CLIENT_LABELS,
@@ -14,34 +10,21 @@ import db, { schema, type Transaction } from "@/database";
 import {
   type CursorPaginatedResult,
   createCursorPaginatedResult,
-  createPaginatedResult,
   decodeCursor,
-  type PaginatedResult,
 } from "@/database/utils/pagination";
-import LlmUsageRollupModel, {
-  type UsageFacts,
-} from "@/models/llm-usage-rollup";
 import {
   connectClientForOAuthClient,
   connectClientForOAuthClientSql,
 } from "@/services/connected-client-oauth";
 import type {
-  AdoptionAgent,
-  AdoptionMemberSortBy,
   AdoptionUse,
-  AgentAdoption,
-  AgentAdoptionMember,
-  AgentAdoptionStatus,
-  AgentAdoptionUsage,
   ConnectedClientId,
   ConnectedClientRecord,
   ConnectionEvent,
   ConnectionEventAction,
   ConnectionSetupClientId,
   ConnectionSetupPlatform,
-  SortDirection,
 } from "@/types";
-import { escapeLikePattern } from "@/utils/sql-search";
 
 const setups = schema.connectionSetupsTable;
 
@@ -373,326 +356,9 @@ class ConnectedClientModel {
   }
 
   /**
-   * Every organization member with their agents and what those did. Traffic,
-   * not tickets, decides where a member stands, because a ticket is redeemed
-   * before its install runs: see {@link AgentAdoptionStatusSchema}. States
-   * read the last 30 days before now and the last calls read a 180-day
-   * lookback, whatever the window; only `gatewayUses`/`llmUses` follow it.
-   *
-   * Gateway traffic counts calls any outside agent sent over the HTTP gateway,
-   * whatever it signed in with; the built-in chat marks its own calls. LLM
-   * proxy traffic counts external API calls, attributed to the passthrough
-   * key's owner when one was sent, since the user header alone is only a hint.
-   * Both leave out Archestra's built-in agents (runs and agent-to-agent calls),
-   * which would otherwise pass for a member's own agent.
-   */
-  static async getAdoption(params: {
-    organizationId: string;
-    window: AdoptionWindow;
-    now?: Date;
-  }): Promise<AgentAdoption> {
-    const { organizationId } = params;
-    const { since, until } = params.window;
-    const now = params.now ?? new Date();
-    const activeSince = new Date(now.getTime() - ACTIVE_DAYS * DAY_MS);
-    // The lookback for last calls, or further when the window reaches back.
-    const readFrom = new Date(
-      Math.min(
-        since.getTime(),
-        now.getTime() - LAST_CALL_LOOKBACK_DAYS * DAY_MS,
-      ),
-    );
-    const inWindow = (column: SQL) =>
-      sql`${column} BETWEEN ${timestampSql(since)} AND ${timestampSql(until)}`;
-    const toolCalls = schema.mcpToolCallsTable;
-    const agents = schema.agentsTable;
-    type TrafficRow = {
-      via_id: string | null;
-      via_name: string | null;
-      /** Calls in the window, and the newest of them. */
-      calls: number;
-      window_last_at: Date | string | null;
-      last_call_at: Date | string;
-      /** Gateway only: newest tool call, the last call that did something. */
-      last_tool_call_at?: Date | string | null;
-      /** Newest call that did something, in the last 30 days. */
-      last_use_at: Date | string | null;
-    };
-    const [memberCount, gateway, llm, setupRows, signIns] = await Promise.all([
-      db.execute<{ count: number }>(sql`
-        SELECT count(*)::int AS count FROM ${schema.membersTable} m
-        WHERE m.organization_id = ${organizationId}
-      `),
-      db.execute<OAuthAgentRow & TrafficRow>(sql`
-        -- Aggregate narrow traffic rows before looking up names and scope.
-        -- Materialization prevents joins from pulling the full log back into
-        -- the sort, even when the planner overestimates distinct callers.
-        WITH traffic AS MATERIALIZED (
-          SELECT ${toolCalls.userId} AS user_id,
-            ${toolCalls.oauthClientId} AS oauth_client_id,
-            ${toolCalls.agentId} AS via_id,
-            -- Counted like the usage series: a handshake (initialize,
-            -- tools/list) is the agent starting, not a call it made.
-            count(*) FILTER (WHERE ${toolCalls.method} = 'tools/call'
-              AND ${inWindow(sql`${toolCalls.createdAt}`)})::int AS calls,
-            max(${toolCalls.createdAt}) FILTER (WHERE ${toolCalls.method} = 'tools/call'
-              AND ${inWindow(sql`${toolCalls.createdAt}`)}) AS window_last_at,
-            max(${toolCalls.createdAt}) AS last_call_at,
-            -- Starting an agent isn't doing something; only a tool call is.
-            max(${toolCalls.createdAt}) FILTER (WHERE ${toolCalls.method} = 'tools/call') AS last_tool_call_at,
-            max(${toolCalls.createdAt}) FILTER (WHERE ${toolCalls.method} = 'tools/call'
-              AND ${toolCalls.createdAt} >= ${timestampSql(activeSince)}) AS last_use_at
-          FROM ${toolCalls}
-          WHERE ${toolCalls.createdAt} >= ${timestampSql(readFrom)}
-            AND ${agentGatewayTraffic()}
-            AND ${toolCalls.userId} IS NOT NULL
-          GROUP BY 1, 2, 3
-        )
-        -- Agent lookups are correlated subqueries, so each group probes its
-        -- gateway by primary key rather than hashing every agent.
-        SELECT t.*, c.name, c.redirect_uris,
-          (SELECT a.name FROM ${agents} a WHERE a.id = t.via_id) AS via_name
-        FROM traffic t
-        LEFT JOIN ${schema.oauthClientsTable} c ON c.client_id = t.oauth_client_id
-        WHERE (SELECT a.organization_id FROM ${agents} a WHERE a.id = t.via_id) = ${organizationId}
-      `),
-      adoptionLlmTraffic({
-        organizationId,
-        since,
-        until,
-        readFrom,
-        activeSince,
-        now,
-      }),
-      // Redeemed setups not yet disconnected, dated by the first.
-      db.execute<{
-        user_id: string;
-        client_id: ConnectionSetupClientId;
-        setup_at: Date | string;
-      }>(sql`
-        SELECT s.user_id, s.client_id, min(s.consumed_at) AS setup_at
-        FROM ${setups} s
-        WHERE s.organization_id = ${organizationId}
-          AND s.consumed_at IS NOT NULL AND s.revoked_at IS NULL
-        GROUP BY 1, 2
-      `),
-      // Gateway sign-ins: agents set up by hand.
-      db.execute<OAuthAgentRow & { signed_in_at: Date | string }>(sql`
-        SELECT k.user_id, c.client_id AS oauth_client_id, c.name,
-          c.redirect_uris, k.created_at AS signed_in_at
-        FROM ${schema.oauthConsentsTable} k
-        JOIN ${schema.oauthClientsTable} c ON c.client_id = k.client_id
-        WHERE k.user_id IN (
-          SELECT ${schema.membersTable.userId} FROM ${schema.membersTable}
-          WHERE ${schema.membersTable.organizationId} = ${organizationId})
-      `),
-    ]);
-
-    // Only members who set something up or sent something are read: the
-    // others have nothing to show but their name (see listAdoptionMembers).
-    const seen = [
-      ...new Set(
-        [setupRows, signIns, gateway, llm].flatMap((result) =>
-          result.rows.map((row) => row.user_id),
-        ),
-      ),
-    ];
-    const members =
-      seen.length === 0
-        ? { rows: [] }
-        : await db.execute<{ user_id: string; name: string; email: string }>(
-            sql`
-              SELECT u.id AS user_id, u.name, u.email
-              FROM ${schema.membersTable} m
-              JOIN ${schema.usersTable} u ON u.id = m.user_id
-              WHERE m.organization_id = ${organizationId}
-                AND m.user_id = ANY(${sql.param(seen)}::text[])
-            `,
-          );
-
-    const byUser = new Map<string, AgentAdoptionMember>();
-    for (const row of members.rows) {
-      byUser.set(row.user_id, unconnectedMember(row));
-    }
-    // The newest call that did something, per agent.
-    const lastUse = new Map<object, Date>();
-    const noteUse = (key: object, at: Date | string | null) => {
-      if (!at) return;
-      lastUse.set(key, latest(lastUse.get(key) ?? null, toUtcDate(at)));
-    };
-    // Agents that ever reached the gateway or proxy, starting up included.
-    const reached = new Set<object>();
-    for (const row of setupRows.rows) {
-      const member = byUser.get(row.user_id);
-      if (!member) continue;
-      const agent = agentOf(member, {
-        clientId: row.client_id,
-        name: INSTALLER_CLIENT_LABELS[row.client_id] ?? row.client_id,
-      });
-      agent.setupAt = earliest(agent.setupAt, toUtcDate(row.setup_at));
-      agent.viaToken = false;
-    }
-    for (const row of signIns.rows) {
-      const member = byUser.get(row.user_id);
-      if (!member) continue;
-      const agent = agentOf(member, oauthAgentIdentity(row));
-      if (!agent.setupAt) agent.signedIn = true;
-      agent.setupAt = earliest(agent.setupAt, toUtcDate(row.signed_in_at));
-      agent.viaToken = false;
-    }
-    for (const row of gateway.rows) {
-      const member = byUser.get(row.user_id);
-      if (!member) continue;
-      // Outside agents on a pasted token send nothing to name them by, and
-      // older rows (no source) predate recording the OAuth client.
-      const identity = row.oauth_client_id
-        ? oauthAgentIdentity(row)
-        : GENERIC_AGENT;
-      const agent = row.oauth_client_id
-        ? agentOf(member, identity)
-        : agentOf(member, UNKNOWN_AGENT, true);
-      reached.add(agent);
-      // The call columns show the last tool call; starting up isn't one.
-      if (row.last_tool_call_at) {
-        const lastCall = toUtcDate(row.last_tool_call_at);
-        member.gatewayLastSeenAt = latest(member.gatewayLastSeenAt, lastCall);
-        agent.lastGatewayCallAt = latest(agent.lastGatewayCallAt, lastCall);
-      }
-      noteUse(agent, row.last_use_at);
-      if (row.calls > 0 && row.window_last_at) {
-        addUse(member.gatewayUses, {
-          via: { id: row.via_id, name: row.via_name ?? "Deleted gateway" },
-          agent: identity,
-          calls: row.calls,
-          lastSeenAt: toUtcDate(row.window_last_at),
-        });
-      }
-    }
-    for (const row of llm.rows) {
-      const member = byUser.get(row.user_id);
-      if (!member) continue;
-      const identity = llmAgentIdentity(row.agent);
-      const lastCall = toUtcDate(row.last_call_at);
-      member.llmLastSeenAt = latest(member.llmLastSeenAt, lastCall);
-      const agent = agentOf(member, identity, true);
-      reached.add(agent);
-      agent.lastLlmCallAt = latest(agent.lastLlmCallAt, lastCall);
-      noteUse(agent, row.last_use_at);
-      if (row.calls > 0 && row.window_last_at) {
-        addUse(member.llmUses, {
-          via: {
-            id: row.via_id,
-            name:
-              row.via_name ?? (row.via_id ? "Deleted LLM proxy" : "LLM proxy"),
-          },
-          agent: identity,
-          calls: row.calls,
-          lastSeenAt: toUtcDate(row.window_last_at),
-        });
-      }
-    }
-    const statusOf = (agent: AdoptionAgent): AgentAdoptionStatus =>
-      lastUse.has(agent)
-        ? "active"
-        : reached.has(agent)
-          ? "inactive"
-          : "notConnected";
-    for (const member of byUser.values()) {
-      // A disconnected agent leaves the list: its setups are revoked and its
-      // sign-in deleted, though its old calls still count for the member.
-      member.agents = member.agents.filter((a) => a.setupAt || a.viaToken);
-      for (const agent of member.agents) {
-        agent.status = statusOf(agent);
-      }
-      // A user stands where their most active connected agent does: with
-      // none connected, they're not connected, whatever they did before.
-      member.status = member.agents.some((a) => a.status === "active")
-        ? "active"
-        : member.agents.some((a) => a.status === "inactive")
-          ? "inactive"
-          : "notConnected";
-      for (const uses of [member.gatewayUses, member.llmUses]) {
-        uses.sort((a, b) => b.lastSeenAt.getTime() - a.lastSeenAt.getTime());
-      }
-    }
-
-    return {
-      since,
-      until,
-      memberCount: memberCount.rows[0]?.count ?? 0,
-      members: [...byUser.values()].filter(hasAdoption),
-    };
-  }
-
-  /**
-   * One page of every organization member as the Coverage table lists them:
-   * the members `adoption` holds as they are, and every other member not
-   * connected with nothing to show. Filtered by state and by a search of
-   * names, emails and agent names, then sorted; ties go by name.
-   */
-  static async listAdoptionMembers(params: {
-    organizationId: string;
-    adoption: AgentAdoption;
-    state?: AgentAdoptionStatus;
-    search?: string;
-    sortBy: AdoptionMemberSortBy;
-    sortDirection: SortDirection;
-    pagination: PaginationQuery;
-  }): Promise<PaginatedResult<AgentAdoptionMember>> {
-    const { organizationId, adoption, sortDirection } = params;
-    const known = new Map(adoption.members.map((m) => [m.userId, m]));
-    const facts = adoption.members.map((member) => ({
-      user_id: member.userId,
-      state: STATE_RANK[member.status],
-      gateway_at: member.gatewayLastSeenAt?.toISOString() ?? null,
-      llm_at: member.llmLastSeenAt?.toISOString() ?? null,
-      agents: member.agents
-        .flatMap((agent) => [
-          agent.name,
-          connectAgentLabel(agent.clientId ?? "") ?? "",
-        ])
-        .join(" "),
-    }));
-    const name = sql`coalesce(nullif(u.name, ''), u.email)`;
-    const dir = sql.raw(sortDirection === "asc" ? "ASC" : "DESC");
-    // A last call sorts newest first; members with none go last.
-    const lastCall = (column: string) =>
-      sql`k.${sql.raw(column)} ${dir} NULLS ${sql.raw(sortDirection === "asc" ? "FIRST" : "LAST")}`;
-    const order = {
-      state: sql`coalesce(k.state, 0) ${dir}, ${name} ASC`,
-      user: sql`${name} ${dir}`,
-      gateway: sql`${lastCall("gateway_at")}, ${name} ASC`,
-      llm: sql`${lastCall("llm_at")}, ${name} ASC`,
-    }[params.sortBy];
-    const search = params.search?.trim();
-    const pattern = search ? `%${escapeLikePattern(search)}%` : null;
-    const from = sql`
-      FROM ${schema.membersTable} m
-      JOIN ${schema.usersTable} u ON u.id = m.user_id
-      LEFT JOIN jsonb_to_recordset(${JSON.stringify(facts)}::jsonb)
-        AS k(user_id text, state int, gateway_at timestamptz, llm_at timestamptz, agents text)
-        ON k.user_id = u.id
-      WHERE m.organization_id = ${organizationId}
-        ${params.state ? sql`AND coalesce(k.state, 0) = ${STATE_RANK[params.state]}` : sql``}
-        ${pattern ? sql`AND (u.name ILIKE ${pattern} OR u.email ILIKE ${pattern} OR k.agents ILIKE ${pattern})` : sql``}`;
-    const [page, total] = await Promise.all([
-      db.execute<{ user_id: string; name: string; email: string }>(sql`
-        SELECT u.id AS user_id, u.name, u.email ${from}
-        ORDER BY ${order}, u.id
-        LIMIT ${params.pagination.limit} OFFSET ${params.pagination.offset}`),
-      db.execute<{ count: number }>(sql`SELECT count(*)::int AS count ${from}`),
-    ]);
-    return createPaginatedResult(
-      page.rows.map((row) => known.get(row.user_id) ?? unconnectedMember(row)),
-      total.rows[0]?.count ?? 0,
-      params.pagination,
-    );
-  }
-
-  /**
    * When each of one member's agents was last seen in the window: the newest
    * gateway call and the newest LLM proxy call per agent, counting the same
-   * traffic as `getAdoption`'s `gatewayUses` and `llmUses` for that member.
+   * traffic the Usage page counts for that member's clients.
    * The Connect page needs only these times, so this reads the member's own
    * rows of the window by index instead of building the adoption report.
    */
@@ -715,7 +381,7 @@ class ConnectedClientModel {
     // for one group rather than hashing every agent of the organization.
     const orgOfAgent = (id: SQL) =>
       sql`(SELECT a.organization_id FROM ${agents} a WHERE a.id = ${id})`;
-    // Only members have agents, as in getAdoption.
+    // Only members have agents.
     const isMember = sql`EXISTS (SELECT 1 FROM ${schema.membersTable} m
       WHERE m.organization_id = ${organizationId} AND m.user_id = ${userId})`;
 
@@ -738,7 +404,7 @@ class ConnectedClientModel {
       ),
       -- Calls are the member's when a passthrough key they authored was sent,
       -- or when they sent the call with no key or one nobody authors, as
-      -- getAdoption's coalesce(key author, user) attributes them. Two
+      -- coalesce(key author, user) attributes them. Two
       -- disjoint branches, so each can read its own index.
       llm AS MATERIALIZED (
         SELECT x.agent, x.via_id, max(x.created_at) AS last_seen_at
@@ -787,59 +453,6 @@ class ConnectedClientModel {
             : GENERIC_AGENT,
       lastSeenAt: toUtcDate(row.last_seen_at),
     }));
-  }
-
-  /**
-   * Daily MCP gateway and LLM proxy calls from members' agents over the
-   * lookback window, oldest day first, for one member or the whole
-   * organization. Counts the same traffic as `getAdoption`.
-   */
-  static async getAdoptionUsage(params: {
-    organizationId: string;
-    window: AdoptionWindow;
-    userId?: string;
-  }): Promise<AgentAdoptionUsage> {
-    const { organizationId, userId } = params;
-    const { since, until } = params.window;
-    const inWindow = (column: SQL) =>
-      sql`${column} BETWEEN ${timestampSql(since)} AND ${timestampSql(until)}`;
-    const orgAgents = orgAgentIds(organizationId);
-    const orgMembers = sql`SELECT ${schema.membersTable.userId} FROM ${schema.membersTable} WHERE ${schema.membersTable.organizationId} = ${organizationId}${userId ? sql` AND ${schema.membersTable.userId} = ${userId}` : sql``}`;
-    const toolCalls = schema.mcpToolCallsTable;
-
-    const [gateway, llm] = await Promise.all([
-      db.execute<{ day: string; calls: number }>(sql`
-        SELECT to_char(date_trunc('day', ${toolCalls.createdAt}), 'YYYY-MM-DD') AS day,
-          count(*)::int AS calls
-        FROM ${toolCalls}
-        WHERE ${inWindow(sql`${toolCalls.createdAt}`)}
-          AND ${agentGatewayTraffic()}
-          -- Tool calls only: starting an agent isn't using it.
-          AND ${toolCalls.method} = 'tools/call'
-          AND ${toolCalls.agentId} IN (${orgAgents})
-          AND ${toolCalls.userId} IN (${orgMembers})
-        GROUP BY 1
-      `),
-      llmUsageByDay({ organizationId, since, until, orgMembers }),
-    ]);
-
-    const gatewayByDay = new Map(gateway.rows.map((r) => [r.day, r.calls]));
-    const llmByDay = new Map(llm.rows.map((r) => [r.day, r.calls]));
-    // Every UTC day the window touches, quiet ones included.
-    const days = [];
-    for (
-      let day = utcDay(since);
-      day.getTime() <= until.getTime();
-      day = new Date(day.getTime() + DAY_MS)
-    ) {
-      const date = day.toISOString().slice(0, 10);
-      days.push({
-        date,
-        gatewayCalls: gatewayByDay.get(date) ?? 0,
-        llmCalls: llmByDay.get(date) ?? 0,
-      });
-    }
-    return { since, until, days };
   }
 
   /**
@@ -894,19 +507,13 @@ function timestampSql(date: Date): SQL {
   return sql`${date.toISOString()}::timestamp`;
 }
 
-function utcDay(date: Date): Date {
-  return new Date(
-    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
-  );
-}
-
 /**
  * Gateway calls a member's own agent made: anything sent over the HTTP
  * gateway except the built-in chat's loopback client and agent runs. Rows
  * from before the gateway recorded the sender count only when signed in with
  * OAuth, the one way outside agents could be told apart then.
  */
-function agentGatewayTraffic() {
+export function agentGatewayTraffic() {
   const toolCalls = schema.mcpToolCallsTable;
   return sql`${toolCalls.runId} IS NULL
     AND (${toolCalls.source} = 'api'
@@ -925,278 +532,8 @@ function archestraAgentId(agent: SQL): SQL {
     THEN split_part(${agent}, ':', 1)::uuid END`;
 }
 
-/**
- * Count calls into the member's use of one gateway or proxy by one agent,
- * merging rows that name the same pair (an agent can sign in more than once).
- */
-function addUse(uses: AdoptionUse[], use: AdoptionUse) {
-  const key = (u: AdoptionUse) =>
-    `${u.via.id}|${u.agent.clientId ?? `name:${u.agent.name.toLowerCase()}`}`;
-  const known = uses.find((u) => key(u) === key(use));
-  if (!known) {
-    uses.push(use);
-    return;
-  }
-  known.calls += use.calls;
-  known.lastSeenAt = latest(known.lastSeenAt, use.lastSeenAt);
-}
-
-function latest(current: Date | null, next: Date): Date {
-  return current && current > next ? current : next;
-}
-
-function earliest(current: Date | null, next: Date): Date {
-  return current && current < next ? current : next;
-}
-
-/** States read this far back, whatever the window. */
-const ACTIVE_DAYS = 30;
-/** Last calls read this far back, to keep the interactions scan bounded. */
-const LAST_CALL_LOOKBACK_DAYS = 180;
-
-/** The Coverage table's state order: members without an agent first. */
-const STATE_RANK: Record<AgentAdoptionStatus, number> = {
-  notConnected: 0,
-  inactive: 1,
-  active: 2,
-};
-
-/** A member with no agent and no traffic: only their name to show. */
-function unconnectedMember(row: {
-  user_id: string;
-  name: string;
-  email: string;
-}): AgentAdoptionMember {
-  return {
-    userId: row.user_id,
-    name: row.name,
-    email: row.email,
-    status: "notConnected",
-    gatewayLastSeenAt: null,
-    llmLastSeenAt: null,
-    agents: [],
-    gatewayUses: [],
-    llmUses: [],
-  };
-}
-
-/** Whether a member has anything beyond their name to show. */
-function hasAdoption(member: AgentAdoptionMember): boolean {
-  return (
-    member.agents.length > 0 ||
-    member.gatewayUses.length > 0 ||
-    member.llmUses.length > 0 ||
-    member.gatewayLastSeenAt !== null ||
-    member.llmLastSeenAt !== null
-  );
-}
-
-/** A window as the usage rollup reads it. */
-function usageWindow(since: Date, until: Date) {
-  return LlmUsageRollupModel.window(
-    `custom:${since.toISOString()}_${until.toISOString()}`,
-  );
-}
-
-/**
- * External API calls among usage rows: the ones `getAdoption` counts as a
- * member's own agent. Archestra's agent runs and built-in callers (Chat,
- * Slack, compaction and the like) are left out.
- */
-function externalApiCalls(facts: UsageFacts): SQL {
-  return sql`(${facts.source} = 'api' OR ${facts.source} IS NULL) AND NOT ${facts.run}`;
-}
-
-/** {@link adoptionLlmTraffic}'s rows, one per member, agent and LLM proxy. */
-interface LlmTrafficRow extends Record<string, unknown> {
-  user_id: string;
-  agent: string | null;
-  via_id: string | null;
-  via_name: string | null;
-  /** Calls in the window, and the newest of them. */
-  calls: number;
-  window_last_at: Date | string | null;
-  /** Newest call over the lookback. */
-  last_call_at: Date | string;
-  /** Newest call in the last 30 days. */
-  last_use_at: Date | string | null;
-}
-
-/**
- * LLM proxy traffic for `getAdoption`, read from the usage rollup rather than
- * every request of the lookback: calls in the window (and the newest of them)
- * from one read, and the newest calls over the lookback from another, each
- * exact at its bounds. A call is the member's when a passthrough key they
- * authored was sent, else the sender's, since the user header alone is only
- * a hint.
- */
-async function adoptionLlmTraffic(params: {
-  organizationId: string;
-  since: Date;
-  until: Date;
-  readFrom: Date;
-  activeSince: Date;
-  now: Date;
-}) {
-  const { organizationId } = params;
-  const [inRange, lookback] = await Promise.all([
-    usageWindow(params.since, params.until),
-    usageWindow(
-      params.readFrom,
-      params.until > params.now ? params.until : params.now,
-    ),
-  ]);
-  const w = LlmUsageRollupModel.facts(inRange, { runs: true });
-  const l = LlmUsageRollupModel.facts(lookback, { runs: true });
-  const inRangeCalls = db
-    .select({
-      userId: sql<string | null>`${w.userId}`.as("user_id"),
-      keyId: sql<string | null>`${w.passthroughVirtualKeyId}`.as("key_id"),
-      agent: sql<string | null>`${w.externalAgentId}`.as("agent"),
-      viaId: sql<string | null>`${w.profileId}`.as("via_id"),
-      calls: sql<number>`sum(${w.requests})::int`.as("calls"),
-      windowLastAt: sql`max(${w.maxCreatedAt})`.as("window_last_at"),
-      lastCallAt: sql`NULL::timestamp`.as("last_call_at"),
-      lastUseAt: sql`NULL::timestamp`.as("last_use_at"),
-    })
-    .from(w)
-    .where(externalApiCalls(w))
-    .groupBy(
-      w.userId,
-      w.passthroughVirtualKeyId,
-      w.externalAgentId,
-      w.profileId,
-    );
-  const lookbackCalls = db
-    .select({
-      userId: sql<string | null>`${l.userId}`.as("user_id"),
-      keyId: sql<string | null>`${l.passthroughVirtualKeyId}`.as("key_id"),
-      agent: sql<string | null>`${l.externalAgentId}`.as("agent"),
-      viaId: sql<string | null>`${l.profileId}`.as("via_id"),
-      calls: sql<number>`0`.as("calls"),
-      windowLastAt: sql`NULL::timestamp`.as("window_last_at"),
-      lastCallAt: sql`max(${l.maxCreatedAt})`.as("last_call_at"),
-      // Each row's newest call is past the bound exactly when one of its
-      // calls is, so the bound needs no raw rows.
-      lastUseAt:
-        sql`max(${l.maxCreatedAt}) FILTER (WHERE ${l.maxCreatedAt} >= ${timestampSql(params.activeSince)})`.as(
-          "last_use_at",
-        ),
-    })
-    .from(l)
-    .where(externalApiCalls(l))
-    .groupBy(
-      l.userId,
-      l.passthroughVirtualKeyId,
-      l.externalAgentId,
-      l.profileId,
-    );
-  const agents = schema.agentsTable;
-  return db.execute<LlmTrafficRow>(sql`
-    WITH facts AS MATERIALIZED ((${inRangeCalls}) UNION ALL (${lookbackCalls})),
-    traffic AS MATERIALIZED (
-      SELECT coalesce(k.author_id, f.user_id) AS user_id, f.agent, f.via_id,
-        coalesce(sum(f.calls), 0)::int AS calls,
-        max(f.window_last_at) AS window_last_at,
-        -- The window lies inside the lookback; this only guards the type.
-        coalesce(max(f.last_call_at), max(f.window_last_at)) AS last_call_at,
-        max(f.last_use_at) AS last_use_at
-      FROM facts f
-      LEFT JOIN ${schema.virtualApiKeysTable} k ON k.id = f.key_id
-      WHERE coalesce(k.author_id, f.user_id) IS NOT NULL
-      GROUP BY 1, 2, 3
-    )
-    -- Agent lookups are correlated subqueries, so each probes the primary key
-    -- for one group rather than hashing every agent of the organization.
-    SELECT t.*, (SELECT a.name FROM ${agents} a WHERE a.id = t.via_id) AS via_name
-    FROM traffic t
-    WHERE (t.via_id IS NULL
-        OR (SELECT a.organization_id FROM ${agents} a WHERE a.id = t.via_id) = ${organizationId})
-      AND (t.agent IS NULL
-        OR (SELECT a.organization_id FROM ${agents} a WHERE a.id = ${archestraAgentId(sql`t.agent`)}) IS DISTINCT FROM ${organizationId})
-  `);
-}
-
-/**
- * LLM proxy calls from members' agents per UTC day, for `getAdoptionUsage`:
- * the same traffic {@link adoptionLlmTraffic} counts, from the usage rollup.
- */
-async function llmUsageByDay(params: {
-  organizationId: string;
-  since: Date;
-  until: Date;
-  orgMembers: SQL;
-}) {
-  const { organizationId } = params;
-  const f = LlmUsageRollupModel.facts(
-    await usageWindow(params.since, params.until),
-    { runs: true },
-  );
-  const day = sql`date_trunc('day', ${f.hour})`;
-  const calls = db
-    .select({
-      day: sql`${day}`.as("day"),
-      userId: sql<string | null>`${f.userId}`.as("user_id"),
-      keyId: sql<string | null>`${f.passthroughVirtualKeyId}`.as("key_id"),
-      agent: sql<string | null>`${f.externalAgentId}`.as("agent"),
-      viaId: sql<string | null>`${f.profileId}`.as("via_id"),
-      calls: sql<number>`sum(${f.requests})::int`.as("calls"),
-    })
-    .from(f)
-    .where(externalApiCalls(f))
-    .groupBy(
-      day,
-      f.userId,
-      f.passthroughVirtualKeyId,
-      f.externalAgentId,
-      f.profileId,
-    );
-  const agents = schema.agentsTable;
-  return db.execute<{ day: string; calls: number }>(sql`
-    WITH traffic AS MATERIALIZED (${calls})
-    SELECT to_char(t.day, 'YYYY-MM-DD') AS day, sum(t.calls)::int AS calls
-    FROM traffic t
-    LEFT JOIN ${schema.virtualApiKeysTable} k ON k.id = t.key_id
-    WHERE coalesce(k.author_id, t.user_id) IN (${params.orgMembers})
-      AND (t.via_id IS NULL
-        OR (SELECT a.organization_id FROM ${agents} a WHERE a.id = t.via_id) = ${organizationId})
-      AND (t.agent IS NULL
-        OR (SELECT a.organization_id FROM ${agents} a WHERE a.id = ${archestraAgentId(sql`t.agent`)}) IS DISTINCT FROM ${organizationId})
-    GROUP BY 1
-  `);
-}
-
 /** Gateway calls on a pasted token: the agent didn't say what it is. */
-const UNKNOWN_AGENT = { clientId: null, name: "Unknown agent" };
-
-/**
- * The member's entry for an agent, keyed as {@link addUse} keys them so a
- * setup, its sign-in and its traffic land on one entry. One first seen in
- * traffic is marked as calling on a pasted token until a setup or sign-in
- * claims it.
- */
-function agentOf(
-  member: AgentAdoptionMember,
-  identity: { clientId: string | null; name: string },
-  fromTraffic = false,
-): AdoptionAgent {
-  const key = (a: { clientId: string | null; name: string }) =>
-    a.clientId ?? `name:${a.name.toLowerCase()}`;
-  const known = member.agents.find((a) => key(a) === key(identity));
-  if (known) return known;
-  const agent: AdoptionAgent = {
-    clientId: identity.clientId,
-    name: identity.name,
-    status: "notConnected",
-    setupAt: null,
-    signedIn: false,
-    viaToken: fromTraffic,
-    lastGatewayCallAt: null,
-    lastLlmCallAt: null,
-  };
-  member.agents.push(agent);
-  return agent;
-}
+export const UNKNOWN_AGENT = { clientId: null, name: "Unknown agent" };
 
 /**
  * Best effort ends here: an agent that sent nothing we can name is the
@@ -1216,7 +553,7 @@ interface OAuthAgentRow extends Record<string, unknown> {
  * Which agent an OAuth client is: the Connect client it verifiably belongs to,
  * else whatever name it registered under (the UI matches that to an icon).
  */
-function oauthAgentIdentity(row: OAuthAgentRow): {
+export function oauthAgentIdentity(row: OAuthAgentRow): {
   clientId: string | null;
   name: string;
 } {
@@ -1251,7 +588,7 @@ function signedInAgent(
  * `external_agent_id`: a client family the proxy recognises, a Claude client
  * it couldn't tell apart, or the generic client when nothing named it.
  */
-function llmAgentIdentity(agent: string | null): {
+export function llmAgentIdentity(agent: string | null): {
   clientId: string | null;
   name: string;
 } {
@@ -1288,11 +625,6 @@ interface ConnectionEventRow extends Record<string, unknown> {
   redirect_uris: string[] | null;
   /** Connect client of a sign-in-only agent read from its audit entry. */
   signed_in_client_id: ConnectedClientId | null;
-}
-
-/** The ids of an organization's agents, as a subquery. */
-function orgAgentIds(organizationId: string): SQL {
-  return sql`SELECT ${schema.agentsTable.id} FROM ${schema.agentsTable} WHERE ${schema.agentsTable.organizationId} = ${organizationId}`;
 }
 
 function renameIdentity(identity: { clientId: string | null; name: string }) {

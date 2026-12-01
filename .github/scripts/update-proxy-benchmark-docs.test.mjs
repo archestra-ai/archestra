@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { comparisonProfile } from "../../platform/benchmarks/cross-proxy/profile.mjs";
 import {
   benchmarkDocsPath,
+  comparisonProvenance,
   updateBenchmarkTable,
+  updateComparisonTable,
 } from "./update-proxy-benchmark-docs.mjs";
 
 const markdown = `---\ntitle: Performance & Latency\n---
@@ -205,4 +208,120 @@ test("an update rewrites MCP throughput without replacing the pinned two-proxy c
   assert.match(result, /Archestra \| 123.5 \|/);
   assert.equal(updateBenchmarkTable(result, f.summary), result);
   assert.ok(!result.includes("<!-- proxy-benchmark-results:start -->"));
+});
+
+const evidence = new URL(
+  "../../platform/benchmarks/cross-proxy/evidence/2026-11-29/sensitivity/summary.json",
+  import.meta.url,
+);
+const measured = {
+  runUrl: "https://github.com/archestra-ai/archestra/actions/runs/46262094368",
+  date: "2026-11-29",
+  litellmVersion: "1.106.4",
+  cpu: "AMD EPYC 9B45",
+  ref: "main",
+  commit: "79b56ebd4c5c3331d590825d8132f8effd5ae36b",
+};
+async function comparison() {
+  return {
+    page: await readFile(
+      new URL("../../" + benchmarkDocsPath, import.meta.url),
+      "utf8",
+    ),
+    metrics: JSON.parse(await readFile(evidence, "utf8")),
+    profile: comparisonProfile("sensitivity"),
+  };
+}
+
+test("the comparison block reproduces the published 2026-11-29 numbers and leaves the rest of the page alone", async () => {
+  const { page, metrics, profile } = await comparison();
+  const result = updateComparisonTable(page, metrics, profile, measured);
+  const start = "<!-- llm-proxy-comparison-results:start -->";
+  const end = "<!-- llm-proxy-comparison-results:end -->";
+  assert.equal(result.split(start)[0], page.split(start)[0]);
+  assert.equal(result.split(end)[1], page.split(end)[1]);
+  const block = result.split(start)[1].split(end)[0];
+  assert.match(
+    block,
+    /^\nArchestra handled 518–526 requests per second versus LiteLLM’s 155 on the same machine\.\n/,
+  );
+  assert.ok(
+    block.includes(
+      "| Archestra | 517.6–526.4 | 91.51 ms | 141.79 ms | 209.56 ms |\n| LiteLLM | 155.0 | 286.40 ms | 356.81 ms | 993.27 ms |",
+    ),
+  );
+  assert.ok(
+    block.includes(
+      "- Per proxy: 10,000 non-streaming requests over two repeats after warmup, zero errors.",
+    ),
+  );
+  assert.ok(
+    block.includes(
+      "Measured 2026-11-29 on Archestra `main` at [`79b56eb`](https://github.com/archestra-ai/archestra/commit/79b56ebd4c5c3331d590825d8132f8effd5ae36b) against LiteLLM 1.106.4.",
+    ),
+  );
+  assert.equal(updateComparisonTable(result, metrics, profile, measured), result);
+});
+
+test("an errored, partial, primary-mode or wrongly sized comparison cannot replace the block", async () => {
+  const { page, metrics, profile } = await comparison();
+  for (const change of [
+    (m) => (m[0].errors = 1),
+    (m) => (m[3].errors = 2),
+    (m) => (m[2].repeats[1].errors = 1),
+    (m) => (m[0].samples -= 1),
+    (m) => m[0].repeats.pop(),
+    (m) => m.splice(2, 1),
+    (m) => (m[2].clientAddedMs.p99 = null),
+    (m) => (m[0].repeats[0].requestsPerSecond = 0),
+    (m, p) => (p.mode = "primary"),
+    (m, p) => (p.repeats = 4),
+  ]) {
+    const m = structuredClone(metrics);
+    const p = structuredClone(profile);
+    change(m, p);
+    assert.throws(
+      () => updateComparisonTable(page, m, p, measured),
+      /Only a complete/,
+    );
+  }
+});
+
+test("provenance that could inject markup or point elsewhere is refused", async () => {
+  const { page, metrics, profile } = await comparison();
+  for (const change of [
+    { runUrl: "https://example.com/actions/runs/1" },
+    { runUrl: measured.runUrl + ") [x](https://example.com" },
+    { cpu: "AMD](https://example.com)" },
+    { cpu: "" },
+    { litellmVersion: "latest" },
+    { ref: "main` <!-- llm-proxy-comparison-results:end -->" },
+    { commit: "79b56eb" },
+    { date: "today" },
+  ])
+    assert.throws(
+      () =>
+        updateComparisonTable(page, metrics, profile, { ...measured, ...change }),
+      /Invalid comparison provenance/,
+    );
+  assert.throws(
+    () => updateComparisonTable("no markers", metrics, profile, measured),
+    /exactly one comparison block/,
+  );
+});
+
+test("a results directory names its own LiteLLM release and CPU", () => {
+  assert.deepEqual(
+    comparisonProvenance({
+      versions:
+        "LiteLLM v1.106.4 source ea7ca16dbc3904d9e59a9505f379a2ca3091821f\nghcr.io/berriai/litellm-database@sha256:496c\nv24.22.1\n",
+      lscpu:
+        "Architecture:            x86_64\nModel name:              AMD EPYC 9B45 96-Core Processor\nThread(s) per core:      2\n",
+    }),
+    { litellmVersion: "1.106.4", cpu: "AMD EPYC 9B45" },
+  );
+  assert.deepEqual(comparisonProvenance({ versions: "", lscpu: "" }), {
+    litellmVersion: undefined,
+    cpu: undefined,
+  });
 });

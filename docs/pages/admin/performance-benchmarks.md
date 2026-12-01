@@ -7,8 +7,9 @@ order: 10
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json.
-Release benchmark CI updates only the marked MCP table. The LLM comparison is
-pinned to its published evidence; do not replace it with release measurements.
+The weekly Docs Refresh workflow rewrites the two marked blocks from its own
+measurements (.github/scripts/update-proxy-benchmark-docs.mjs). Edit their
+wording there, not here.
 -->
 
 <span id="local-baseline"></span>
@@ -18,6 +19,7 @@ pinned to its published evidence; do not replace it with release measurements.
 
 ## LLM Proxy Results
 
+<!-- llm-proxy-comparison-results:start -->
 Archestra handled 518–526 requests per second versus LiteLLM’s 155 on the same machine.
 
 | Proxy | Requests per Second | Median Added Latency | P95 Added Latency | P99 Added Latency |
@@ -28,8 +30,9 @@ Archestra handled 518–526 requests per second versus LiteLLM’s 155 on the sa
 - Each proxy: four logical CPUs of an AMD EPYC 9B45, 8 GiB RAM, one worker; 50 concurrent requests with authentication and usage accounting.
 - Per proxy: 10,000 non-streaming requests over two repeats after warmup, zero errors. RPS shows the repeat range, not maximum capacity.
 - Added latency is client response time minus that request’s mock-provider duration. Archestra awaits log writes; LiteLLM writes asynchronously with default content storage.
+<!-- llm-proxy-comparison-results:end -->
 
-[Full methodology and evidence](https://github.com/archestra-ai/archestra/blob/main/platform/benchmarks/cross-proxy/evidence/2026-11-29/sensitivity/SENSITIVITY.md): pinned versions, hardware, configuration, streaming results and raw measurements.
+[Methodology and earlier evidence](https://github.com/archestra-ai/archestra/tree/main/platform/benchmarks/cross-proxy): pinned versions, hardware, configuration, streaming results and raw measurements of past runs.
 
 ## MCP Gateway Results
 
@@ -54,8 +57,8 @@ Added latency uses the gateway’s internal timer minus the mock MCP server’s 
 
 Both tests use local mock servers, with no real inference or provider spend.
 
-- LLM comparison: Archestra versus LiteLLM 1.106.4, using LiteLLM’s default content omission. Follow the [pinned harness](https://github.com/archestra-ai/archestra/tree/79b56ebd4c5c3331d590825d8132f8effd5ae36b/platform/benchmarks/cross-proxy) in clean-database sensitivity mode; select its `archestra` and `litellm-default` results.
-- MCP gateway: the table updates with each Archestra release. The [benchmark workflow](https://github.com/archestra-ai/archestra/actions/workflows/llm-proxy-benchmark.yml) retains measurements; the [benchmark README](https://github.com/archestra-ai/archestra/tree/main/platform/benchmarks) covers local setup.
+- LLM comparison: Archestra versus a pinned LiteLLM release, using LiteLLM’s default content omission. Follow the [harness](https://github.com/archestra-ai/archestra/tree/main/platform/benchmarks/cross-proxy) at the measured commit in clean-database sensitivity mode; select its `archestra` and `litellm-default` results.
+- Both tables update weekly from the [Docs Refresh workflow](https://github.com/archestra-ai/archestra/actions/workflows/docs-refresh.yml), which keeps each run’s measurements for 90 days. The [benchmark README](https://github.com/archestra-ai/archestra/tree/main/platform/benchmarks) covers local setup.
 
 Run the MCP benchmark from `platform/` with Node.js, pnpm, Rust and Docker installed:
 

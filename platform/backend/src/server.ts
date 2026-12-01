@@ -1652,6 +1652,10 @@ const startWorker = async () => {
 
       try {
         await Promise.all([drainLlmProxyRequests(healthServer), stoppedWorker]);
+        // A run aborted at the worker deadline leaves its loopback connections
+        // open, and close() waits on them until the forced exit. Everything
+        // admitted has finished by now, so nothing is cut short.
+        healthServer.server.closeAllConnections();
         await healthServer.close();
         await drainBackgroundWork();
         // SPDX-SnippetBegin

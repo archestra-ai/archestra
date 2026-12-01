@@ -953,6 +953,67 @@ describe("Agent Runtime routes", () => {
     expect(JSON.stringify(audit)).not.toContain("requirements.txt");
   });
 
+  test("lists an Agent's failed turns since a time, earlier turns of a session included", async () => {
+    // A session whose first turn failed and whose current turn is running:
+    // the default listing shows the current turn only.
+    const earlier = await createTask(agent.id);
+    const earlierRun = await createRun({
+      taskId: earlier.id,
+      actorUserId: user.id,
+      workloadName: "agent-run-continued",
+    });
+    await settleFailedA2ATask({
+      taskId: earlier.id,
+      contextId: earlier.contextId,
+      statusReason: "The Agent Runtime pod failed.",
+      failure: { code: "pod.evicted", retriable: true },
+    });
+    const current = await createTask(agent.id);
+    const currentRun = await createRun({
+      taskId: current.id,
+      actorUserId: user.id,
+      workloadName: "agent-run-continued",
+    });
+    await createWorkspace({ run: currentRun, state: "active" });
+    const other = await createTask(agent.id);
+    await createRun({ taskId: other.id, actorUserId: user.id });
+    await settleFailedA2ATask({
+      taskId: other.id,
+      contextId: other.contextId,
+      statusReason: "The Agent Runtime turn exited with status 1",
+    });
+    expect(earlierRun.workloadName).toBe(currentRun.workloadName);
+
+    const list = async (query: string) => {
+      const response = await app.inject({
+        method: "GET",
+        url: `/api/agents/${agent.id}/runs${query}`,
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return (response.json() as Array<{ taskId: string }>).map(
+        (run) => run.taskId,
+      );
+    };
+
+    expect((await list("")).sort()).toEqual([current.id, other.id].sort());
+    const since = new Date(Date.now() - 60_000).toISOString();
+    expect(
+      (await list(`?failedSince=${encodeURIComponent(since)}`)).sort(),
+    ).toEqual([earlier.id, other.id].sort());
+    expect(
+      await list(`?failedSince=${encodeURIComponent(since)}&limit=1`),
+    ).toHaveLength(1);
+    const later = new Date(Date.now() + 60_000).toISOString();
+    expect(await list(`?failedSince=${encodeURIComponent(later)}`)).toEqual([]);
+    expect(await list("?limit=1")).toHaveLength(1);
+
+    const invalid = await app.inject({
+      method: "GET",
+      url: `/api/agents/${agent.id}/runs?failedSince=yesterday`,
+    });
+    expect(invalid.statusCode).toBe(400);
+  });
+
   test("starts a service account's run in one-shot mode, so it ends with its turn", async ({
     makeAgent,
     makeServiceAccount,

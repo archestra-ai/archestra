@@ -26284,7 +26284,16 @@ export type GetAgentRunsData = {
     path: {
         id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Only turns that failed at or after this time, most recent failure first. Includes failed earlier turns of a session, which the default listing leaves out.
+         */
+        failedSince?: string;
+        /**
+         * Return at most this many runs. Unbounded when omitted.
+         */
+        limit?: number;
+    };
     url: '/api/agents/{id}/runs';
 };
 

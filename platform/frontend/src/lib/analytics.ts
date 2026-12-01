@@ -84,6 +84,8 @@ const _rumAllowlistParity: RumAllowlistParityViolations = {};
 /**
  * Capture a product event. Queued until PostHog has initialized, and dropped
  * when analytics is disabled for the instance (see PostHogProviderWrapper).
+ * The backend captures more of them, on every path: see
+ * backend/src/types/product-analytics.ts.
  */
 export function trackEvent<TName extends keyof ProductEvents>(
   event: TName,
@@ -99,8 +101,20 @@ export function trackEvent<TName extends keyof ProductEvents>(
     rumClient.trackProductEvent(`archestra.${event}`, properties);
   }
 
+  if (BACKEND_CAPTURED_EVENTS.has(event)) return;
   posthogClient.capture(event, properties);
 }
+
+/**
+ * Events the backend sends to PostHog under the same name, so they count
+ * however the object was created (API, Terraform, MCP tools), not only here.
+ * The browser still feeds them to the RUM export.
+ */
+const BACKEND_CAPTURED_EVENTS: ReadonlySet<keyof ProductEvents> = new Set([
+  "mcp_server_installed",
+  "mcp_server_uninstalled",
+  "skill_created",
+]);
 
 /**
  * Clip an error message for use as an event property: enough to tell failure

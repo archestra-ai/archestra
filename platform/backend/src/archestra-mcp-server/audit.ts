@@ -298,14 +298,10 @@ const connectorFetch = (id: string, orgId: string) =>
 const assignmentCountFetch = (id: string, _orgId: string) =>
   AgentToolModel.countAssignmentsForOrganization(id);
 
-/**
- * agent-resources' create handlers return plain text (no structured id), and
- * agent names are not unique — creates record actor + action with a null
- * resource id rather than guessing.
- */
 const agentCreateSpec: ArchestraToolAuditSpec = {
   resourceType: "agent",
   action: "agent.created",
+  idFromResult: (s) => str(s?.id),
   fetchById: agentFetch,
 };
 const agentEditSpec: ArchestraToolAuditSpec = {
@@ -650,6 +646,8 @@ const TOOL_AUDIT_SPECS: Record<string, ArchestraToolAuditSpec> = {
   deploy_mcp_server: {
     resourceType: "mcpServer",
     action: "mcpServer.created",
+    // A repeat call returns the existing personal install.
+    recordWhen: (result) => result.structuredContent?.created !== false,
     idFromResult: (s) => str(s?.id ?? s?.serverId),
     fetchById: (id, orgId) => McpServerModel.findByIdForAudit(id, orgId),
   },

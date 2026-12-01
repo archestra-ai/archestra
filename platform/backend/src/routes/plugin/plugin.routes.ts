@@ -476,6 +476,8 @@ const pluginRoutes: FastifyPluginAsyncZod = async (fastify) => {
           id: plugin.id,
           displayName: plugin.displayName,
           sourceSha: plugin.sourceSha,
+          clientType: plugin.clientType,
+          scope: plugin.scope,
         })),
         failed,
       };

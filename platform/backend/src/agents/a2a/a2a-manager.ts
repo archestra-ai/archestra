@@ -44,6 +44,7 @@ import type {
   AgentRunCompletionTarget,
   AgentRunLimits,
   AgentRunRecord,
+  AgentRunTrigger,
 } from "@/types";
 import type { A2AAttachment } from "@/types/a2a-attachment";
 import { isTerminalA2ATaskState } from "@/types/a2a-task";
@@ -741,6 +742,7 @@ export class A2AManager {
                 onLaunchFailed: systemParams?.onRuntimeLaunchFailed,
                 onTextDelta: runOpts.onTextDelta,
                 abortSignal: runOpts.abortSignal,
+                trigger: agentRunTrigger(systemParams),
               });
             }
             return executeA2AMessage({
@@ -2115,4 +2117,22 @@ function areApprovalRequestsConsistent(params: {
     }
   }
   return true;
+}
+
+/** What started an Agent Runtime turn, from how its caller described itself. */
+function agentRunTrigger(
+  systemParams: A2ASystemParams | undefined,
+): AgentRunTrigger {
+  // A direct A2A request carries no system parameters.
+  if (!systemParams) return "a2a";
+  const { source, routeCategory, runtimeMode } = systemParams;
+  // Interactive is reserved for a person opening the terminal in Chat.
+  if (source === "chat" || runtimeMode === "interactive") return "chat";
+  if (source === "schedule-trigger") return "schedule";
+  if (source?.startsWith("chatops:") || routeCategory === RouteCategory.CHATOPS)
+    return "chatops";
+  if (source === "email" || routeCategory === RouteCategory.EMAIL)
+    return "email";
+  if (routeCategory === RouteCategory.A2A) return "a2a";
+  return "other";
 }

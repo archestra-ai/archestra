@@ -7,6 +7,7 @@ import {
 import { A2AProtocolTaskState } from "@/agents/a2a/a2a-protocol";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { hasAnyAgentTypeAdminPermission } from "@/auth";
+import { personUserId } from "@/auth/service-account-user-id";
 import { actorFromUserId } from "@/auth/service-account-user-id";
 import logger from "@/logging";
 import {
@@ -20,6 +21,7 @@ import {
   UserModel,
 } from "@/models";
 import { metrics } from "@/observability";
+import { productAnalytics } from "@/observability/product-analytics";
 import { ProviderError } from "@/routes/chat/errors";
 import { activeChatRunService } from "@/services/active-chat-run";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
@@ -70,6 +72,14 @@ export async function handleScheduleTriggerRunExecution(
     metrics.scheduleTrigger.reportScheduleTriggerRun("unknown", "failed");
     return;
   }
+
+  productAnalytics.capture("schedule_trigger_run_started", {
+    userId: personUserId(run.initiatedByUserId),
+    properties: {
+      run_kind: run.runKind,
+      in_project: Boolean(trigger.projectId),
+    },
+  });
 
   const triggerAgent = await AgentModel.findById(trigger.agentId);
   const agentName = triggerAgent?.name ?? "unknown";

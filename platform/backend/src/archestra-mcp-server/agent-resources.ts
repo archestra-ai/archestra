@@ -585,7 +585,7 @@ export async function handleCreateResource<
     ];
     formatAssignmentSummary(lines, subAgentResults, toolAssignmentResults);
 
-    return successResult(lines.join("\n"));
+    return structuredSuccessResult({ id: created.id }, lines.join("\n"));
   } catch (error) {
     if (error instanceof ApiError) return errorResult(error.message);
     return catchError(error, `creating ${toolLabel}`);

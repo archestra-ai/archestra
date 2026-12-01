@@ -66,6 +66,8 @@ export type ToolHeaderProps = {
   actionButton?: React.ReactNode;
   /** Names the identity the call ran as upstream (e.g. whose connection served it) */
   identityBadge?: React.ReactNode;
+  /** Adds concise context beside the tool name. */
+  subtitle?: React.ReactNode;
   /** Replaces the state's default status text, keeping its dot */
   statusLabel?: string;
 };
@@ -125,6 +127,7 @@ export const ToolHeader = ({
   isCollapsible = true,
   actionButton,
   identityBadge,
+  subtitle,
   statusLabel,
   ...props
 }: ToolHeaderProps) => {
@@ -141,7 +144,7 @@ export const ToolHeader = ({
       {/* The name is never cut: in a narrow card the status moves to its own
         line, and a name wider than the card breaks across lines, inside a
         word when the name has no break point. */}
-      <div className="flex min-w-[min(100%,14rem)] max-w-full flex-1 items-center gap-2">
+      <div className="flex min-w-[min(100%,14rem)] max-w-full flex-1 flex-wrap items-center gap-2">
         {icon}
         <span
           className="min-w-0 text-left font-mono text-xs font-medium text-foreground [overflow-wrap:anywhere]"
@@ -149,6 +152,7 @@ export const ToolHeader = ({
         >
           {name}
         </span>
+        {subtitle}
       </div>
       <div className="ml-auto flex items-center gap-3">
         {identityBadge}

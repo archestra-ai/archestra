@@ -6,13 +6,14 @@ import {
   extractMcpExecutedAs,
   isRequiredOpenAppaToolShortName,
   parseFullToolName,
+  TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME,
   TOOL_GET_REMEDY_PLANS_SHORT_NAME,
   TOOL_LOAD_SKILL_SHORT_NAME,
   TOOL_REQUEST_BATTERY_CREDENTIALS_SHORT_NAME,
 } from "@archestra/shared";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import { BotIcon, CheckCircleIcon, ClockIcon, WebhookIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   SectionLabel,
   Tool,
@@ -24,6 +25,7 @@ import {
 import { ExecutedAsBadge } from "@/components/executed-as-badge";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { OpenAppaIcon } from "@/components/openappa-icon";
+import { Button } from "@/components/ui/button";
 import {
   Tooltip,
   TooltipContent,
@@ -76,6 +78,16 @@ import {
   OpenAppaValidationCompletion,
 } from "./openappa-policy-change";
 import { isPolicyChangeTool } from "./openappa-policy-change.utils";
+import {
+  type BlockedAttemptTarget,
+  collectRemedyTargetsFromCalls,
+  getBlockedCircleAccessibleLabel,
+  getRemedyCircleAccessibleLabel,
+  RemedyBlockedCallSection,
+  RemedyTargetSubtitle,
+  scrollRemedyToolCallIntoView,
+  useRemedyTargetsContext,
+} from "./openappa-remedy-target";
 import {
   PreviewedChangeReview,
   proposalApprovalText,
@@ -156,6 +168,11 @@ function CompactCircle({
   icon,
   catalogId,
   isGuardrailsTool = false,
+  accessibleLabel,
+  remedyTarget,
+  isExecuteRemedyPlan = false,
+  isRemedyLinked = false,
+  onRemedyActiveChange,
 }: {
   toolName: string;
   toolCallId?: string;
@@ -169,6 +186,11 @@ function CompactCircle({
   onClick: () => void;
   icon?: string | null;
   catalogId?: string;
+  accessibleLabel?: string;
+  remedyTarget?: BlockedAttemptTarget;
+  isExecuteRemedyPlan?: boolean;
+  isRemedyLinked?: boolean;
+  onRemedyActiveChange?: (toolCallId: string, active: boolean) => void;
 }) {
   // A call that detached into a background task reads as running, but is worth
   // distinguishing: it is no longer bounded by the usual wait, and it can be
@@ -180,7 +202,7 @@ function CompactCircle({
     task?.status === "working" &&
     (state === "running" || state === "cancelled");
   // A cancelled task still reports a tool result, so the underlying state
-  // reads as completed. It wasn't — the user stopped it.
+  // reads as completed. It wasn't - the user stopped it.
   const isCancelled =
     task?.status === "cancelled" || (state === "cancelled" && !isWorkingTask);
   // A server runs a few calls at a time. The rest of a batch waits, and must
@@ -189,6 +211,7 @@ function CompactCircle({
   const isQueued = waitsForItsTurn && state === "running";
   const isBackground = isWorkingTask && !isQueued;
   const elapsed = useElapsedSince(task?.startedAt ?? 0, Boolean(isBackground));
+  const interactionRef = useRef({ hover: false, focus: false });
   const stateSuffix = isCancelled
     ? " (cancelled)"
     : isBackground
@@ -209,7 +232,25 @@ function CompactCircle({
   const label =
     getToolCardTitle(toolName) ??
     parseFullToolName(toolName).toolName.replace(/_/g, " ");
-  const accessibleName = `${label}${stateSuffix}`;
+  const accessibleName = `${accessibleLabel ?? label}${stateSuffix}`;
+
+  useEffect(() => {
+    if (!toolCallId || !remedyTarget || !onRemedyActiveChange) return;
+    onRemedyActiveChange(toolCallId, isExpanded);
+    return () => onRemedyActiveChange(toolCallId, false);
+  }, [toolCallId, remedyTarget, isExpanded, onRemedyActiveChange]);
+
+  const setInteraction = (kind: "hover" | "focus", active: boolean) => {
+    interactionRef.current[kind] = active;
+    if (toolCallId && remedyTarget) {
+      onRemedyActiveChange?.(
+        toolCallId,
+        interactionRef.current.hover ||
+          interactionRef.current.focus ||
+          isExpanded,
+      );
+    }
+  };
 
   return (
     <TooltipProvider delayDuration={200}>
@@ -221,14 +262,21 @@ function CompactCircle({
             disabled={!isExpandable}
             aria-label={accessibleName}
             aria-expanded={isExpandable ? isExpanded : undefined}
+            data-remedy-linked={isRemedyLinked ? "true" : undefined}
+            onMouseEnter={() => setInteraction("hover", true)}
+            onMouseLeave={() => setInteraction("hover", false)}
+            onFocus={() => setInteraction("focus", true)}
+            onBlur={() => setInteraction("focus", false)}
             className={cn(
-              "relative inline-flex items-center justify-center size-8 rounded-full border transition-all",
+              "relative inline-flex items-center justify-center size-8 rounded-full border transition-all motion-reduce:transition-none",
               isExpandable &&
                 "hover:bg-accent hover:border-accent-foreground/20",
               !isExpandable && "cursor-default",
               isExpanded
                 ? "bg-accent border-accent-foreground/20 ring-2 ring-primary/20"
                 : "bg-background",
+              isRemedyLinked &&
+                "border-orange-500/60 bg-orange-500/10 ring-2 ring-orange-500/45 dark:border-orange-400/60 dark:bg-orange-400/15 dark:ring-orange-400/45",
             )}
           >
             {isGuardrailsTool ? (
@@ -238,6 +286,14 @@ function CompactCircle({
             ) : (
               <BotIcon className="size-3.5 text-muted-foreground" />
             )}
+            {remedyTarget && remedyTarget.totalBlockedAttempts >= 2 ? (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-1 -left-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-background bg-orange-500/15 px-0.5 font-mono text-[9px] font-semibold leading-none text-orange-700 dark:bg-orange-400/20 dark:text-orange-300"
+              >
+                {remedyTarget.attemptNumber}
+              </span>
+            ) : null}
             <span
               className={cn(
                 "absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full border-2 border-background",
@@ -277,6 +333,20 @@ function CompactCircle({
             <span>{" (error)"}</span>
           ) : state === "denied" ? (
             <span>{" (denied)"}</span>
+          ) : null}
+          {isExecuteRemedyPlan && remedyTarget ? (
+            <div className="mt-0.5 flex max-w-72 items-center gap-1 text-[11px] text-muted-foreground">
+              <span>
+                {remedyTarget.totalBlockedAttempts >= 2
+                  ? `For blocked #${remedyTarget.attemptNumber}`
+                  : "For blocked"}
+              </span>
+              <span className="min-w-0 truncate font-mono text-foreground/90">
+                {remedyTarget.argSummary
+                  ? `${remedyTarget.circleLabel} (${remedyTarget.argSummary})`
+                  : remedyTarget.circleLabel}
+              </span>
+            </div>
           ) : null}
         </TooltipContent>
       </Tooltip>
@@ -500,6 +570,92 @@ export function CompactToolGroup({
   // see, not a detail of how the agent worked.
   const userToggledRef = useRef(false);
   const autoOpenedRef = useRef(new Set<string>());
+  const remedyContext = useRemedyTargetsContext();
+  const [localActiveToolCallIds, setLocalActiveToolCallIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const [localOpenRequest, setLocalOpenRequest] = useState<{
+    toolCallId: string;
+    sourceToolCallId?: string;
+    nonce: number;
+  } | null>(null);
+  const localRemedyTargets = useMemo(
+    () =>
+      collectRemedyTargetsFromCalls(
+        tools.flatMap((entry) => (entry.kind === "hook" ? [] : [entry])),
+        getToolShortName,
+      ),
+    [tools, getToolShortName],
+  );
+  const remedyTargets = remedyContext?.targets ?? localRemedyTargets;
+  const activeToolCallIds =
+    remedyContext?.activeToolCallIds ?? localActiveToolCallIds;
+  const contextSetToolCallActive = remedyContext?.setToolCallActive;
+  const handleRemedyActiveChange = useCallback(
+    (toolCallId: string, active: boolean) => {
+      if (contextSetToolCallActive) {
+        contextSetToolCallActive(toolCallId, active);
+        return;
+      }
+      setLocalActiveToolCallIds((current) => {
+        if (current.has(toolCallId) === active) return current;
+        const next = new Set(current);
+        if (active) {
+          next.add(toolCallId);
+        } else {
+          next.delete(toolCallId);
+        }
+        return next;
+      });
+    },
+    [contextSetToolCallActive],
+  );
+  const contextOpenToolCall = remedyContext?.openToolCall;
+  const openToolCall = useCallback(
+    (toolCallId: string, sourceToolCallId?: string) => {
+      if (contextOpenToolCall) {
+        contextOpenToolCall(toolCallId, sourceToolCallId);
+        return;
+      }
+      setLocalOpenRequest((current) => ({
+        toolCallId,
+        sourceToolCallId,
+        nonce: (current?.nonce ?? 0) + 1,
+      }));
+    },
+    [contextOpenToolCall],
+  );
+  const openRequest = remedyContext?.openRequest ?? localOpenRequest;
+  const handledOpenRequestRef = useRef(0);
+  const hasRemedyProvider = remedyContext !== null;
+  useEffect(() => {
+    if (!openRequest || handledOpenRequestRef.current === openRequest.nonce) {
+      return;
+    }
+    handledOpenRequestRef.current = openRequest.nonce;
+    const match = tools.find(
+      (entry) =>
+        entry.kind !== "hook" &&
+        entry.part.toolCallId === openRequest.toolCallId,
+    );
+    if (!match) {
+      if (hasRemedyProvider) setExpandedKey(null);
+      return;
+    }
+    if (!canExpandToolCalls) return;
+    userToggledRef.current = true;
+    setDismissedApprovalKeys(new Set());
+    setDismissedPinnedPreviewKeys(new Set());
+    setExpandedKey(match.key);
+    onBeforeToggle?.();
+    scrollRemedyToolCallIntoView(openRequest.toolCallId);
+  }, [
+    openRequest,
+    tools,
+    canExpandToolCalls,
+    hasRemedyProvider,
+    onBeforeToggle,
+  ]);
   const policyChangeKey =
     autoOpenPolicyKey !== undefined
       ? autoOpenPolicyKey &&
@@ -633,6 +789,38 @@ export function CompactToolGroup({
     };
   };
 
+  const remedyCircleProps = (entry: CompactToolEntry | CompactAppEntry) => {
+    const toolCallId = entry.part.toolCallId;
+    if (!toolCallId) return {};
+    const isExecuteRemedyPlan =
+      remedyTargets.byRemedyToolCallId.has(toolCallId);
+    const remedyTarget = isExecuteRemedyPlan
+      ? remedyTargets.byRemedyToolCallId.get(toolCallId)
+      : remedyTargets.byBlockedToolCallId.get(toolCallId);
+    if (!remedyTarget) return {};
+    const linkedToolCallIds = isExecuteRemedyPlan
+      ? [remedyTarget.blockedToolCallId]
+      : remedyTarget.remedyToolCallIds;
+    const accessibleLabel = isExecuteRemedyPlan
+      ? getRemedyCircleAccessibleLabel(
+          remedyTarget,
+          remedyTargets.blockedAttempts,
+        )
+      : getBlockedCircleAccessibleLabel(
+          remedyTarget,
+          remedyTargets.blockedAttempts,
+        );
+    return {
+      remedyTarget,
+      isExecuteRemedyPlan,
+      accessibleLabel: accessibleLabel ?? undefined,
+      isRemedyLinked: [...activeToolCallIds].some((activeId) =>
+        linkedToolCallIds.includes(activeId),
+      ),
+      onRemedyActiveChange: handleRemedyActiveChange,
+    };
+  };
+
   return (
     <div className="mb-4">
       <div className="flex flex-wrap gap-1.5 items-center">
@@ -678,6 +866,7 @@ export function CompactToolGroup({
                   isExpandable={entryExpandable}
                   onClick={() => handleToggle(entry.key)}
                   {...iconProps}
+                  {...remedyCircleProps(entry)}
                 />
               );
             }
@@ -780,9 +969,14 @@ export function CompactToolGroup({
               onClick={() => handleToggle(entry.key)}
               icon={iconInfo?.icon}
               catalogId={fallbackCatalogId}
-              isGuardrailsTool={isRequiredOpenAppaToolShortName(
-                getToolShortName(displayToolName) ?? "",
-              )}
+              isGuardrailsTool={
+                (getToolShortName(displayToolName) ?? displayToolName) ===
+                  TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME ||
+                isRequiredOpenAppaToolShortName(
+                  getToolShortName(displayToolName) ?? "",
+                )
+              }
+              {...remedyCircleProps(entry)}
             />
           );
         })}
@@ -853,6 +1047,22 @@ export function CompactToolGroup({
               toolName: entry.toolName,
               getToolShortName,
             });
+            const toolCallId = entry.part.toolCallId;
+            const blockedTarget = toolCallId
+              ? remedyTargets.byBlockedToolCallId.get(toolCallId)
+              : undefined;
+            const remedyTarget = toolCallId
+              ? remedyTargets.byRemedyToolCallId.get(toolCallId)
+              : undefined;
+            const navigationSource =
+              openRequest?.toolCallId === toolCallId
+                ? openRequest.sourceToolCallId
+                : undefined;
+            const returnRemedyToolCallId =
+              navigationSource &&
+              blockedTarget?.remedyToolCallIds.includes(navigationSource)
+                ? navigationSource
+                : blockedTarget?.remedyToolCallIds[0];
             return blockedAttempt ? (
               <BlockedAttemptCard
                 key={entry.key}
@@ -860,6 +1070,21 @@ export function CompactToolGroup({
                 notice={entry}
                 turnActive={turnActive}
                 className="mb-0"
+                actionButton={
+                  canExpandToolCalls && returnRemedyToolCallId ? (
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="xs"
+                      className="h-auto px-0"
+                      onClick={() =>
+                        openToolCall(returnRemedyToolCallId, toolCallId)
+                      }
+                    >
+                      <span>Show remedy</span>
+                    </Button>
+                  ) : undefined
+                }
               />
             ) : (
               <ExpandedToolCard
@@ -867,6 +1092,14 @@ export function CompactToolGroup({
                 tool={entry}
                 turnActive={turnActive}
                 onToolApprovalResponse={onToolApprovalResponse}
+                remedyTarget={remedyTarget}
+                toolIconMap={toolIconMap}
+                onShowBlockedCall={
+                  canExpandToolCalls && remedyTarget
+                    ? () =>
+                        openToolCall(remedyTarget.blockedToolCallId, toolCallId)
+                    : undefined
+                }
               />
             );
           })}
@@ -930,6 +1163,9 @@ function ExpandedToolCard({
   tool,
   turnActive,
   onToolApprovalResponse,
+  remedyTarget,
+  toolIconMap,
+  onShowBlockedCall,
 }: {
   tool: CompactToolEntry | CompactAppEntry;
   /** The call's turn is still running. */
@@ -939,6 +1175,9 @@ function ExpandedToolCard({
     approved: boolean;
     reason?: string;
   }) => void;
+  remedyTarget?: BlockedAttemptTarget;
+  toolIconMap?: ToolIconMap;
+  onShowBlockedCall?: () => void;
 }) {
   const { part, toolResultPart, errorText, toolName, nestedToolCalls } = tool;
   const { data: session } = useSession();
@@ -1024,7 +1263,7 @@ function ExpandedToolCard({
       : settledHeaderState;
 
   return (
-    <Tool open className="mb-0">
+    <Tool open className="mb-0" data-remedy-tool-call-id={part.toolCallId}>
       <ToolHeader
         type={`tool-${displayToolName}`}
         title={getToolCardTitle(displayToolName)}
@@ -1032,6 +1271,11 @@ function ExpandedToolCard({
         statusLabel={humanRuling?.label}
         isCollapsible={false}
         actionButton={logsButton}
+        subtitle={
+          remedyTarget ? (
+            <RemedyTargetSubtitle target={remedyTarget} />
+          ) : undefined
+        }
         identityBadge={
           executedAs ? (
             <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
@@ -1045,6 +1289,13 @@ function ExpandedToolCard({
         }
       />
       <ToolContent>
+        {remedyTarget ? (
+          <RemedyBlockedCallSection
+            target={remedyTarget}
+            toolIconMap={toolIconMap}
+            onShowBlockedCall={onShowBlockedCall}
+          />
+        ) : null}
         {task ? (
           <McpTaskStatusRow
             task={task}

@@ -35,6 +35,7 @@ export function BlockedAttemptCard({
   onOpenChange,
   isCollapsible = false,
   className,
+  actionButton,
 }: {
   attempt: BlockedAttempt;
   /** The denial notice: the stored call the attempt was read from. */
@@ -50,6 +51,7 @@ export function BlockedAttemptCard({
   onOpenChange?: (open: boolean) => void;
   isCollapsible?: boolean;
   className?: string;
+  actionButton?: React.ReactNode;
 }) {
   const { data: session } = useSession();
   const output = notice.toolResultPart
@@ -68,13 +70,19 @@ export function BlockedAttemptCard({
   const isBlocked = noticeState === "output-available";
 
   return (
-    <Tool open={open} onOpenChange={onOpenChange} className={className}>
+    <Tool
+      open={open}
+      onOpenChange={onOpenChange}
+      className={className}
+      data-remedy-tool-call-id={notice.part.toolCallId}
+    >
       <ToolHeader
         type={`tool-${attempt.toolName}`}
         title={getToolCardTitle(attempt.toolName)}
         state={isBlocked ? "output-denied" : noticeState}
         statusLabel={isBlocked ? BLOCKED_ATTEMPT_LABEL : undefined}
         isCollapsible={isCollapsible}
+        actionButton={actionButton}
         identityBadge={
           executedAs ? (
             <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">

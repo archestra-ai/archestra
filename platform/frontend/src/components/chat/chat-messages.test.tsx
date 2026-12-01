@@ -92,7 +92,13 @@ vi.mock("@/components/ai-elements/response", () => ({
 }));
 
 vi.mock("@/components/ai-elements/tool", () => ({
-  Tool: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  Tool: ({
+    children,
+    "data-remedy-tool-call-id": toolCallId,
+  }: {
+    children: React.ReactNode;
+    "data-remedy-tool-call-id"?: string;
+  }) => <div data-remedy-tool-call-id={toolCallId}>{children}</div>,
   ToolContent: ({ children }: { children: React.ReactNode }) => (
     <div>{children}</div>
   ),
@@ -100,17 +106,26 @@ vi.mock("@/components/ai-elements/tool", () => ({
     type,
     state,
     statusLabel,
+    subtitle,
+    actionButton,
   }: {
     type: string;
     state?: string;
     statusLabel?: string;
+    subtitle?: React.ReactNode;
+    actionButton?: React.ReactNode;
   }) => (
     <>
       <div>{type}</div>
       <div data-testid="tool-state">{statusLabel ?? state}</div>
+      {subtitle}
+      {actionButton}
     </>
   ),
   ToolInput: ({ input }: { input: unknown }) => (
+    <pre>{JSON.stringify(input)}</pre>
+  ),
+  ToolInputBody: ({ input }: { input: unknown }) => (
     <pre>{JSON.stringify(input)}</pre>
   ),
   // Like the real one: a failed call's error text and its result, in one section.
@@ -1748,8 +1763,8 @@ describe("ChatMessages", () => {
       "show board (blocked)",
       "list skills (blocked)",
       "clock",
-      "execute remedy plan",
-      "execute remedy plan",
+      "execute remedy plan for list skills",
+      "execute remedy plan for show board",
       "list skills",
       "show board",
     ]);
@@ -1763,6 +1778,82 @@ describe("ChatMessages", () => {
     expect(text).toContain('"a: board shown"');
     expect(text).not.toContain("Guardrails");
     expect(text).not.toContain("tool-sparky__get_remedy_plans");
+  });
+
+  it("keeps a remedy linked to its blocked call across an ask_user row split", () => {
+    const blocked = guardedCallParts({
+      prefix: "a",
+      tool: "workspace__show_board",
+      args: { board: "roadmap" },
+    });
+    const firstRemedy = {
+      ...blocked.remedy,
+      toolCallId: "first-remedy",
+    };
+    const secondRemedy = {
+      ...blocked.remedy,
+      toolCallId: "second-remedy",
+    };
+    const messages = [
+      {
+        id: "assistant-1",
+        role: "assistant",
+        parts: [
+          blocked.notice,
+          firstRemedy,
+          {
+            type: "tool-sparky__ask_user",
+            toolCallId: "approval-question",
+            state: "output-available",
+            input: {
+              question: "Approve this call?",
+              options: [{ label: "Approve" }],
+              remedy_offers: [],
+            },
+            output: {
+              structuredContent: { action: "accept", selected: ["Approve"] },
+            },
+          },
+          secondRemedy,
+        ],
+      },
+    ] as unknown as UIMessage[];
+
+    render(
+      <ChatMessages
+        conversationId="conv-1"
+        messages={messages}
+        status="ready"
+      />,
+    );
+
+    const remedies = screen.getAllByRole("button", {
+      name: "execute remedy plan for show board",
+    });
+    expect(remedies).toHaveLength(2);
+    fireEvent.click(remedies[1]);
+
+    const blockedSection = screen.getByTestId("remedy-blocked-call");
+    expect(blockedSection).toHaveTextContent("workspace__show_board");
+    expect(blockedSection).toHaveTextContent('{"board":"roadmap"}');
+    expect(
+      blockedSection.closest("[data-remedy-tool-call-id]"),
+    ).toHaveAttribute("data-remedy-tool-call-id", "second-remedy");
+
+    fireEvent.click(screen.getByRole("button", { name: "Show blocked call" }));
+    expect(screen.queryByTestId("remedy-blocked-call")).not.toBeInTheDocument();
+    const blockedCard = screen
+      .getByText("tool-workspace__show_board")
+      .closest("[data-remedy-tool-call-id]");
+    expect(blockedCard).toHaveAttribute("data-remedy-tool-call-id", "a-notice");
+    expect(blockedCard).toHaveTextContent('{"board":"roadmap"}');
+
+    fireEvent.click(screen.getByRole("button", { name: "Show remedy" }));
+    expect(
+      screen
+        .getByTestId("remedy-blocked-call")
+        .closest("[data-remedy-tool-call-id]"),
+    ).toHaveAttribute("data-remedy-tool-call-id", "second-remedy");
   });
 
   it("renders approval controls for a direct tool call that requires approval", () => {

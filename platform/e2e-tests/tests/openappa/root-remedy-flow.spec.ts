@@ -637,15 +637,22 @@ test("rules a run_tool dispatch by its target: notice names it, remedy clears it
  * card holds the ruling the notice call returned.
  */
 async function expectGuardedCallCircles(page: Page): Promise<void> {
+  const remedyName = "execute remedy plan for list skills";
   const circles = page.getByRole("button", {
-    name: /^(list skills \(blocked\)|execute remedy plan|list skills)$/,
+    name: /^(list skills \(blocked\)|execute remedy plan for list skills|list skills)$/,
   });
   await expect(circles).toHaveCount(3);
   expect(
     await circles.evaluateAll((buttons) =>
       buttons.map((button) => button.getAttribute("aria-label")),
     ),
-  ).toEqual(["list skills (blocked)", "execute remedy plan", "list skills"]);
+  ).toEqual(["list skills (blocked)", remedyName, "list skills"]);
+
+  await page.getByRole("button", { name: remedyName, exact: true }).click();
+  const blockedCall = page.getByTestId("remedy-blocked-call");
+  await expect(blockedCall).toBeVisible();
+  await expect(blockedCall).toContainText("Blocked call");
+  await expect(blockedCall).toContainText("archestra__list_skills");
 
   // The blocked attempt's card holds the ruling under a "Blocked" field, next
   // to the card's own "Blocked" state. The ruling's own text is left out of

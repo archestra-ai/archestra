@@ -1114,7 +1114,11 @@ describe("CompactToolGroup", () => {
         screen
           .getAllByRole("button")
           .map((button) => button.getAttribute("aria-label")),
-      ).toEqual(["read file (blocked)", "execute remedy plan", "read file"]);
+      ).toEqual([
+        "read file (blocked)",
+        "execute remedy plan for read file",
+        "read file",
+      ]);
 
       // The Guardrails runtime's own call carries its mark. Both calls to
       // the tool keep the tool's icon, the blocked one included.
@@ -1123,7 +1127,7 @@ describe("CompactToolGroup", () => {
           .getByRole("button", { name })
           .querySelector("svg.lucide-open-appa") !== null;
       expect(marked("read file (blocked)")).toBe(false);
-      expect(marked("execute remedy plan")).toBe(true);
+      expect(marked("execute remedy plan for read file")).toBe(true);
       expect(marked("read file")).toBe(false);
 
       // The released call's card is its own request and result. Another
@@ -1132,6 +1136,174 @@ describe("CompactToolGroup", () => {
       expect(container).toHaveTextContent('"path": "/notes.md"');
       expect(wrapsToTheCard(screen.getByText("Result"))).toBe(false);
       expect(screen.queryByText("Guardrails")).not.toBeInTheDocument();
+    });
+
+    it("pairs each remedy with its exact blocked call in a parallel row", () => {
+      const parallelNotice = (id: string, path: string, offerId: string) => {
+        const noticeRuling = `[appa] Blocked.\n  - archestra__execute_remedy_plan(offer_id: "${offerId}", plan: "Continue")`;
+        return {
+          ...notice,
+          key: `notice-${id}`,
+          part: {
+            ...(notice.part as object),
+            toolCallId: id,
+            input: {
+              tool: "fs__read_file",
+              arguments: { path },
+              ruling: noticeRuling,
+              notice: { call_id: id },
+            },
+            output: noticeRuling,
+          } as never,
+        };
+      };
+      const parallelRemedy = (id: string, offerId: string) => {
+        const entry = remedy({
+          state: "output-available",
+          output: "[appa] Authorized.",
+        });
+        return {
+          ...entry,
+          key: `remedy-${id}`,
+          part: {
+            ...(entry.part as object),
+            toolCallId: id,
+            input: { offer_id: offerId, plan: "Continue" },
+          } as never,
+        };
+      };
+      const allowed = {
+        kind: "tool" as const,
+        key: "allowed-list",
+        toolName: "fs__list_dir",
+        part: {
+          type: "tool-fs__list_dir",
+          state: "output-available",
+          toolCallId: "allowed-list",
+          input: { path: "/" },
+          output: [],
+        } as never,
+        toolResultPart: null,
+        errorText: undefined,
+      };
+      render(
+        row([
+          parallelNotice("blocked-a", "/a.txt", "offer-a"),
+          allowed,
+          parallelNotice("blocked-b", "/b.txt", "offer-b"),
+          parallelRemedy("remedy-b", "offer-b"),
+          parallelRemedy("remedy-a", "offer-a"),
+        ]),
+      );
+
+      const blockedA = screen.getByRole("button", {
+        name: "read file (/a.txt) (blocked)",
+      });
+      const blockedB = screen.getByRole("button", {
+        name: "read file (/b.txt) (blocked)",
+      });
+      const remedyA = screen.getByRole("button", {
+        name: "execute remedy plan for read file (/a.txt)",
+      });
+      const remedyB = screen.getByRole("button", {
+        name: "execute remedy plan for read file (/b.txt)",
+      });
+      const listDir = screen.getByRole("button", { name: "list dir" });
+      const badge = (element: HTMLElement) =>
+        element.querySelector('span[aria-hidden="true"]')?.textContent;
+      expect(badge(blockedA)).toBe("1");
+      expect(badge(remedyA)).toBe("1");
+      expect(badge(blockedB)).toBe("2");
+      expect(badge(remedyB)).toBe("2");
+      expect(badge(listDir)).toBeUndefined();
+
+      fireEvent.mouseEnter(remedyB);
+      expect(blockedB).toHaveAttribute("data-remedy-linked", "true");
+      expect(blockedA).not.toHaveAttribute("data-remedy-linked");
+      expect(remedyA).not.toHaveAttribute("data-remedy-linked");
+      expect(listDir).not.toHaveAttribute("data-remedy-linked");
+      fireEvent.mouseLeave(remedyB);
+      expect(blockedB).not.toHaveAttribute("data-remedy-linked");
+
+      fireEvent.focus(remedyB);
+      expect(blockedB).toHaveAttribute("data-remedy-linked", "true");
+      expect(blockedA).not.toHaveAttribute("data-remedy-linked");
+      fireEvent.blur(remedyB);
+      expect(blockedB).not.toHaveAttribute("data-remedy-linked");
+
+      fireEvent.mouseEnter(blockedB);
+      expect(remedyB).toHaveAttribute("data-remedy-linked", "true");
+      expect(remedyA).not.toHaveAttribute("data-remedy-linked");
+      expect(listDir).not.toHaveAttribute("data-remedy-linked");
+      fireEvent.mouseLeave(blockedB);
+
+      fireEvent.click(remedyB);
+      expect(blockedB).toHaveAttribute("data-remedy-linked", "true");
+      expect(blockedA).not.toHaveAttribute("data-remedy-linked");
+      const blockedSection = screen.getByTestId("remedy-blocked-call");
+      expect(blockedSection).toHaveTextContent("Blocked call");
+      expect(blockedSection).toHaveTextContent("fs__read_file");
+      expect(blockedSection).toHaveTextContent('"path": "/b.txt"');
+      expect(blockedSection).toHaveTextContent("Blocked attempt 2 of 2");
+      expect(
+        screen
+          .getByText("Request")
+          .closest("[data-state]")
+          ?.querySelector("svg.lucide-open-appa"),
+      ).toBeNull();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Show blocked call" }),
+      );
+      expect(
+        screen.queryByTestId("remedy-blocked-call"),
+      ).not.toBeInTheDocument();
+      const showRemedy = screen.getByRole("button", { name: "Show remedy" });
+      const blockedCard = showRemedy.closest("[data-remedy-tool-call-id]");
+      expect(blockedCard).toHaveAttribute(
+        "data-remedy-tool-call-id",
+        "blocked-b",
+      );
+      expect(blockedCard).toHaveTextContent('"path": "/b.txt"');
+
+      fireEvent.click(showRemedy);
+      expect(screen.getByTestId("remedy-blocked-call")).toHaveTextContent(
+        '"path": "/b.txt"',
+      );
+    });
+
+    it("links and marks a remedy dispatched through run_tool", () => {
+      render(
+        row([
+          notice,
+          {
+            kind: "tool",
+            key: "wrapped-remedy",
+            toolName: "archestra__run_tool",
+            part: {
+              type: "tool-archestra__run_tool",
+              state: "output-available",
+              toolCallId: "wrapped-remedy",
+              input: {
+                tool_name: "execute_remedy_plan",
+                tool_args: { offer_id: "0a0a0a0a0a0a0a0a", plan: "Share it" },
+              },
+              output: "[appa] Authorized.",
+            } as never,
+            toolResultPart: null,
+            errorText: undefined,
+          },
+        ]),
+      );
+
+      const circle = screen.getByRole("button", {
+        name: "execute remedy plan for read file",
+      });
+      expect(circle.querySelector("svg.lucide-open-appa")).not.toBeNull();
+      fireEvent.click(circle);
+      expect(screen.getByTestId("remedy-blocked-call")).toHaveTextContent(
+        '"path": "/notes.md"',
+      );
     });
 
     it("opens the plan when a step already on screen starts waiting for approval", () => {
@@ -1165,7 +1337,9 @@ describe("CompactToolGroup", () => {
         ]),
       );
       fireEvent.click(
-        screen.getByRole("button", { name: "execute remedy plan (error)" }),
+        screen.getByRole("button", {
+          name: "execute remedy plan for read file (error)",
+        }),
       );
 
       expect(screen.getByText("[appa] Not authorized.")).toBeVisible();

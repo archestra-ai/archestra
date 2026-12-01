@@ -156,6 +156,15 @@ export function isClaudeOnBedrock(modelId: string): boolean {
 }
 
 /**
+ * Whether a GitHub Copilot model id names a Claude model, which Copilot also
+ * serves in Anthropic's own Messages format (`/v1/messages`). Copilot spells
+ * them as bare ids (`claude-sonnet-4.5`).
+ */
+export function isClaudeOnGithubCopilot(modelId: string): boolean {
+  return /^claude-/i.test(modelId.trim());
+}
+
+/**
  * The wire formats a single provider can serve one model catalog over, spelled
  * as the provider spells them. Only GitHub Copilot publishes this per model
  * today (`supported_endpoints` on its `/models` entries), and it is the only

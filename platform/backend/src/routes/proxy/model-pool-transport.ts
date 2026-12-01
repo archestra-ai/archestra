@@ -10,6 +10,7 @@
  */
 import {
   isClaudeOnBedrock,
+  isClaudeOnGithubCopilot,
   isModelPoolProvider,
   type ModelPoolProvider,
   type SupportedProvider,
@@ -75,6 +76,7 @@ import {
   openaiResponseToGemini,
   openaiToGemini,
 } from "./adapters/gemini-openai-translator";
+import { githubCopilotMessagesAdapterFactory } from "./adapters/github-copilot-messages";
 import {
   anthropicToOpenai,
   createOpenaiToAnthropicStreamTranslator,
@@ -123,7 +125,11 @@ export function inboundPoolWire(
     interactionType === "github-copilot:responses"
   )
     return "openai-responses";
-  if (interactionType === "anthropic:messages") return "anthropic";
+  if (
+    interactionType === "anthropic:messages" ||
+    interactionType === "github-copilot:messages"
+  )
+    return "anthropic";
   if (interactionType === "bedrock:converse") return "bedrock-converse";
   if (interactionType === "gemini:generateContent") return "gemini";
   const [provider, surface] = interactionType.split(":");
@@ -152,6 +158,8 @@ export function memberTransport(params: {
   provider: SupportedProvider;
   modelId: string;
   client: unknown;
+  /** The adapter that built `client`; `memberAdapter`'s choice when absent. */
+  adapter?: MemberAdapter;
   /** The client route's dialect; absent for routes that count it inside. */
   inboundReasoningOutsideCompletion?: boolean;
 }): MemberTransport {
@@ -191,6 +199,7 @@ function memberTransportOnWire(params: {
   provider: SupportedProvider;
   modelId: string;
   client: unknown;
+  adapter?: MemberAdapter;
 }): MemberTransport {
   const { inbound, provider, modelId, client } = params;
   // Bedrock also serves Claude in Anthropic's own format (InvokeModel), as it
@@ -202,12 +211,15 @@ function memberTransportOnWire(params: {
     isClaudeOnBedrock(modelId);
   const adapter = claudeOnBedrock
     ? bedrockInvokeAdapterFactory
-    : memberAdapter(provider, inbound);
-  const target = claudeOnBedrock
-    ? "anthropic"
-    : inbound === "openai-responses" && adapter
-      ? "openai-responses"
-      : providerChatWire(provider);
+    : (params.adapter ?? memberAdapter(provider, inbound, modelId));
+  // So does GitHub Copilot (`/v1/messages`): its Messages adapter keeps
+  // thinking blocks and cache_control.
+  const target =
+    claudeOnBedrock || adapter === githubCopilotMessagesAdapterFactory
+      ? "anthropic"
+      : inbound === "openai-responses" && adapter
+        ? "openai-responses"
+        : providerChatWire(provider);
   if (!adapter || !target) {
     throw new Error(`Provider ${provider} cannot serve a model pool`);
   }
@@ -602,23 +614,41 @@ export function requestedMaxOutputTokens(request: unknown): number | undefined {
     : undefined;
 }
 
-/** The adapter whose client and execute calls a member's provider uses. */
+export type MemberAdapter = LLMProvider<
+  unknown,
+  unknown,
+  unknown,
+  unknown,
+  unknown
+>;
+
+/**
+ * The adapter whose client and execute calls a member's provider uses. With
+ * the member's model id, an Anthropic client reaches a Claude model on GitHub
+ * Copilot through Copilot's own Messages endpoint instead of a translation.
+ */
 export function memberAdapter(
   provider: SupportedProvider,
   inbound?: PoolWire,
-): LLMProvider<unknown, unknown, unknown, unknown, unknown> | null {
+  modelId?: string,
+): MemberAdapter | null {
   if (!isModelPoolProvider(provider)) return null;
   const adapter =
-    inbound === "openai-responses"
-      ? provider === "openai"
-        ? openAiResponsesAdapterFactory
-        : provider === "azure"
-          ? azureResponsesAdapterFactory
-          : provider === "github-copilot"
-            ? githubCopilotResponsesAdapterFactory
-            : null
-      : MEMBER_ADAPTERS[provider];
-  return adapter as LLMProvider<unknown, unknown, unknown, unknown, unknown>;
+    inbound === "anthropic" &&
+    provider === "github-copilot" &&
+    modelId !== undefined &&
+    isClaudeOnGithubCopilot(modelId)
+      ? githubCopilotMessagesAdapterFactory
+      : inbound === "openai-responses"
+        ? provider === "openai"
+          ? openAiResponsesAdapterFactory
+          : provider === "azure"
+            ? azureResponsesAdapterFactory
+            : provider === "github-copilot"
+              ? githubCopilotResponsesAdapterFactory
+              : null
+        : MEMBER_ADAPTERS[provider];
+  return adapter as MemberAdapter;
 }
 
 // === Internal helpers ===

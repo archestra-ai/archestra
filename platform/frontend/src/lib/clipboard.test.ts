@@ -65,4 +65,20 @@ describe("copyToClipboard", () => {
     await expect(copyToClipboard("hello")).rejects.toThrow();
     expect(document.querySelector("textarea")).toBeNull();
   });
+
+  it("restores focus to the previously focused element after the legacy textarea fallback", async () => {
+    setNavigatorClipboard(undefined);
+    document.execCommand = vi.fn(() => true);
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    try {
+      await copyToClipboard("secret-token");
+      expect(document.activeElement).toBe(trigger);
+    } finally {
+      trigger.remove();
+    }
+  });
 });

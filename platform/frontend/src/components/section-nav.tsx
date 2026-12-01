@@ -2,7 +2,7 @@
 
 import { Check, ChevronsUpDown, type LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { Fragment, type ReactNode, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +18,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { useGuardedRouter } from "@/lib/guarded-router";
 import { cn } from "@/lib/utils/tailwind";
 
 export type SectionNavItem = {
@@ -30,6 +31,13 @@ export type SectionNavItem = {
    * say) loads only on that section's pages.
    */
   subnav?: ReactNode;
+  /**
+   * The names of those pages, by path, for the one-button picker that says
+   * which page is open. A page not listed here is named after its URL
+   * segment, which reads well for a word ("runtimes" → "Runtimes") and badly
+   * for a product name ("ms-teams" → "Ms Teams").
+   */
+  pageLabels?: Readonly<Record<string, string>>;
 };
 
 /**
@@ -108,15 +116,16 @@ export function SectionSubnavLink({
     <Link
       href={href}
       aria-current={active ? "page" : undefined}
+      title={label}
       className={cn(
-        "flex items-center gap-2 whitespace-nowrap rounded-md py-1.5 pr-3 pl-9 text-sm transition-colors",
+        "flex min-w-0 items-center gap-2 whitespace-nowrap rounded-md py-1.5 pr-3 pl-9 text-sm transition-colors [&>svg]:shrink-0",
         active
           ? "bg-accent font-medium text-accent-foreground"
           : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
       )}
     >
       {icon}
-      <span className="flex-1">{label}</span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
       {badge}
       {status && (
         <span
@@ -151,14 +160,16 @@ function SectionPicker({
   activeHref: string;
 }) {
   const pathname = usePathname();
-  const router = useRouter();
+  const router = useGuardedRouter();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
 
   const active = items.find((item) => item.href === activeHref);
   const ActiveIcon = active?.Icon;
   const subPage =
-    pathname && pathname !== activeHref ? subPageLabel(pathname) : null;
+    pathname && pathname !== activeHref
+      ? (active?.pageLabels?.[pathname] ?? subPageLabel(pathname))
+      : null;
 
   const onOpenChange = (next: boolean) => {
     setOpen(next);
@@ -225,7 +236,9 @@ function SectionPicker({
                       aria-current={isActive && !subnav ? "page" : undefined}
                       onSelect={() => {
                         onOpenChange(false);
-                        if (href !== pathname) router.push(href);
+                        if (href !== pathname) {
+                          router.push(href);
+                        }
                       }}
                       className={cn("min-h-9 py-2", isActive && "font-medium")}
                     >

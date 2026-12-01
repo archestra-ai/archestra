@@ -71,14 +71,38 @@ describe("SectionNav", () => {
       render(
         <SectionNav
           label="Settings sections"
-          items={items}
+          items={[
+            items[0],
+            {
+              ...items[1],
+              pageLabels: {
+                "/settings/messaging-channels/ms-teams": "MS Teams",
+              },
+            },
+          ]}
           activeHref="/settings/messaging-channels"
         />,
       );
 
       const picker = screen.getByRole("button", { name: /Current section/ });
       expect(picker).toHaveTextContent("Messaging Channels");
-      expect(picker).toHaveTextContent("Ms Teams");
+      // The page's own name, not its URL segment title-cased ("Ms Teams").
+      expect(picker).toHaveTextContent("MS Teams");
+    });
+
+    it("names a page nobody labelled after its URL segment", () => {
+      vi.mocked(usePathname).mockReturnValue("/settings/agents/runtimes");
+      render(
+        <SectionNav
+          label="Settings sections"
+          items={items}
+          activeHref="/settings/agents"
+        />,
+      );
+
+      expect(
+        screen.getByRole("button", { name: /Current section/ }),
+      ).toHaveTextContent("Runtimes");
     });
 
     it("finds a section by typing and opens it", async () => {

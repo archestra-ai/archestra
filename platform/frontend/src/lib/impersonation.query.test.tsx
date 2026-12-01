@@ -1,8 +1,25 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
-import type { ReactNode } from "react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { type ReactNode, useState } from "react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { authQueryKeys } from "@/lib/auth/auth.query";
+import { ImpersonationBanner } from "@/components/impersonation-banner";
+import {
+  SettingsSaveBar,
+  SettingsSectionStack,
+} from "@/components/settings/settings-block";
+import {
+  authQueryKeys,
+  useHasPermissions,
+  useSession,
+} from "@/lib/auth/auth.query";
 import { authClient } from "@/lib/clients/auth/auth-client";
 import {
   clearPersistedQueryCache,
@@ -15,6 +32,7 @@ import {
   useStopImpersonating,
 } from "./impersonation.query";
 
+vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/clients/auth/auth-client");
 vi.mock("sonner");
 
@@ -84,6 +102,10 @@ describe("impersonation cache boundaries", () => {
     vi.clearAllMocks();
     clearPersistedQueryCache();
     window.sessionStorage.clear();
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as ReturnType<typeof useHasPermissions>);
   });
 
   afterEach(() => {
@@ -111,6 +133,11 @@ describe("impersonation cache boundaries", () => {
     });
 
     expect(assign).toHaveBeenCalledWith("/");
+    // Stays pending after settling to `success` until `location.assign`
+    // unloads the page, with no pre-unload toast flashing in the outgoing doc.
+    await waitFor(() => expect(result.current.status).toBe("success"));
+    expect(result.current.isPending).toBe(true);
+    expect(toast.success).not.toHaveBeenCalled();
     expect(authClient.$fetch).toHaveBeenCalledWith("/admin/impersonate-user", {
       method: "POST",
       body: { userId: "member-1" },
@@ -132,6 +159,8 @@ describe("impersonation cache boundaries", () => {
       );
     });
 
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.isPending).toBe(false);
     expectRestoredAuthSnapshot(persistedSession, persistedPermissions);
   });
 
@@ -151,6 +180,9 @@ describe("impersonation cache boundaries", () => {
     });
 
     expect(assign).toHaveBeenCalledWith("/");
+    await waitFor(() => expect(result.current.status).toBe("success"));
+    expect(result.current.isPending).toBe(true);
+    expect(toast.success).not.toHaveBeenCalled();
     // With a JSON body: a body-less POST from a page whose address has a
     // query string is refused (see useStopImpersonating).
     expect(authClient.$fetch).toHaveBeenCalledWith(
@@ -174,6 +206,185 @@ describe("impersonation cache boundaries", () => {
       );
     });
 
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.isPending).toBe(false);
     expectRestoredAuthSnapshot(persistedSession, persistedPermissions);
+  });
+
+  it("confirms dirty Settings edits before returning from impersonation and suppresses the resolved beforeunload guard", async () => {
+    await seedPersistedAuthSnapshot();
+    let beforeUnloadDefaultPrevented = false;
+    const assign = mockNavigation(() => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      beforeUnloadDefaultPrevented = event.defaultPrevented;
+    });
+    vi.mocked(useSession).mockReturnValue({
+      data: {
+        user: {
+          id: "member-1",
+          name: "Member One",
+          email: "member@example.com",
+        },
+        session: {
+          id: "impersonated-session",
+          impersonatedBy: "admin-1",
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        },
+      },
+    } as unknown as ReturnType<typeof useSession>);
+    vi.mocked(authClient.$fetch).mockResolvedValue({
+      data: {},
+      error: null,
+    } as never);
+
+    const queryClient = makeClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ImpersonationBanner />
+        <SettingsSectionStack>
+          <SettingsSaveBar
+            hasChanges
+            isSaving={false}
+            permissions={{ organizationSettings: ["update"] }}
+            onSave={vi.fn()}
+            onCancel={vi.fn()}
+          />
+        </SettingsSectionStack>
+      </QueryClientProvider>,
+    );
+
+    const returnButton = screen.getByRole("button", {
+      name: "Return to admin",
+    });
+    fireEvent.click(returnButton);
+
+    expect(
+      screen.getByRole("heading", { name: "Discard unsaved changes?" }),
+    ).toBeInTheDocument();
+    expect(authClient.$fetch).not.toHaveBeenCalled();
+    expectRestoredAuthSnapshot(persistedSession, persistedPermissions);
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(authClient.$fetch).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+    expect(returnButton).toBeEnabled();
+
+    fireEvent.click(returnButton);
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
+    expect(authClient.$fetch).toHaveBeenCalledTimes(1);
+    expect(beforeUnloadDefaultPrevented).toBe(false);
+    expect(returnButton).toBeDisabled();
+  });
+
+  it("releases the pending latch, refreshes session queries, and finishes the reload when the document stays active after location.assign", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const cancelNextUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", cancelNextUnload, { once: true });
+
+    const assign = mockNavigation();
+    vi.mocked(useSession).mockReturnValue({
+      data: {
+        user: {
+          id: "member-1",
+          name: "Member One",
+          email: "member@example.com",
+        },
+        session: {
+          id: "impersonated-session",
+          impersonatedBy: "admin-1",
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        },
+      },
+    } as unknown as ReturnType<typeof useSession>);
+    vi.mocked(authClient.$fetch).mockResolvedValue({
+      data: {},
+      error: null,
+    } as never);
+
+    const queryClient = makeClient();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    function DirtyHarness() {
+      const [dirty, setDirty] = useState(true);
+      return (
+        <QueryClientProvider client={queryClient}>
+          <ImpersonationBanner />
+          <SettingsSectionStack>
+            <SettingsSaveBar
+              hasChanges={dirty}
+              isSaving={false}
+              permissions={{ organizationSettings: ["update"] }}
+              onSave={vi.fn()}
+              onCancel={() => setDirty(false)}
+            />
+          </SettingsSectionStack>
+        </QueryClientProvider>
+      );
+    }
+
+    try {
+      render(<DirtyHarness />);
+
+      const returnButton = screen.getByRole("button", {
+        name: "Return to admin",
+      });
+      fireEvent.click(returnButton);
+      fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+
+      await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+      expect(returnButton).toBeDisabled();
+
+      // No pagehide fired (user stayed on the page): timer releases the latch
+      // and refreshes session-scoped queries without relying on a late
+      // beforeunload listener.
+      await act(async () => {
+        vi.advanceTimersByTime(2_000);
+      });
+      expect(returnButton).toBeEnabled();
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: authQueryKeys.all,
+      });
+
+      // Clearing the dirty draft finishes the deferred session-boundary reload
+      // without sending a duplicate stop-impersonating request.
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(assign).toHaveBeenCalledTimes(2));
+      expect(authClient.$fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("beforeunload", cancelNextUnload);
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the pending latch once pagehide confirms the document is unloading", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const assign = mockNavigation(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    vi.mocked(authClient.$fetch).mockResolvedValue({
+      data: {},
+      error: null,
+    } as never);
+
+    try {
+      const { result } = renderMutation(() => useStopImpersonating());
+      await act(async () => {
+        await result.current.mutateAsync();
+      });
+      expect(assign).toHaveBeenCalledWith("/");
+      expect(result.current.isPending).toBe(true);
+
+      await act(async () => {
+        vi.advanceTimersByTime(5_000);
+      });
+      expect(result.current.isPending).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

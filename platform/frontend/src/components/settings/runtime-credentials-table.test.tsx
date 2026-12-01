@@ -125,7 +125,7 @@ it("paginates credentials and resets the page when searching across descriptions
   );
   expect(screen.getByText("Credential 11")).toBeVisible();
   const search = screen.getByPlaceholderText(
-    "Search credentials by name, key, and description",
+    "Search by name, key, or description",
   );
   await user.type(search, " REPOSITORY ");
   await waitFor(() => expect(screen.getByText("Credential 0")).toBeVisible());
@@ -178,9 +178,7 @@ it("Personal Settings lists your personal credentials and never other people's",
 
   // The organization's GitHub App stays in Settings.
   await user.type(
-    screen.getByPlaceholderText(
-      "Search credentials by name, key, and description",
-    ),
+    screen.getByPlaceholderText("Search by name, key, or description"),
     "credential-11",
   );
   expect(

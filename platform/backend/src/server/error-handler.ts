@@ -19,6 +19,7 @@ import {
   isFetchConnectivityError,
 } from "@/utils/network-errors";
 import { captureServerException } from "./exception-capture";
+import { describeRequestValidationIssues } from "./validation-error-message";
 
 export function handleServerError(
   this: FastifyInstance,
@@ -97,9 +98,16 @@ export function handleServerError(
 
   // Handle Zod validation errors (from fastify-type-provider-zod)
   if (hasZodFastifySchemaValidationErrors(error)) {
-    const message = error.message || "Validation error";
+    const pathMessage = error.message || "Validation error";
+    // The product shows what `/api/` answers to the person who filled the
+    // form, so those routes get sentences. Proxy and gateway routes mirror
+    // vendor APIs for SDK clients, where the path to the bad value
+    // (`body/tools/0/type`) is the useful part.
+    const message = request.url.startsWith("/api/")
+      ? describeRequestValidationIssues(error.validation)
+      : pathMessage;
     this.log.info(
-      { ...requestContext, error: message, statusCode: 400 },
+      { ...requestContext, error: pathMessage, statusCode: 400 },
       "HTTP 400 validation error occurred",
     );
 

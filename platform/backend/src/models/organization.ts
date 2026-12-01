@@ -298,6 +298,26 @@ class OrganizationModel {
     return updatedOrganization || null;
   }
 
+  /**
+   * Stop naming an agent as an organization's default agent.
+   *
+   * Agents soft-delete, so the column's `ON DELETE SET NULL` never fires and
+   * the setting would keep the id of an agent nobody can pick or run: the
+   * settings page then shows an empty picker over a stored dead id. Mirrors
+   * {@link MemberModel.clearDefaultAgent}: restoring the agent does not bring
+   * the setting back.
+   */
+  static async clearDefaultAgent(agentId: string): Promise<void> {
+    const cleared = await db
+      .update(schema.organizationsTable)
+      .set({ defaultAgentId: null })
+      .where(eq(schema.organizationsTable.defaultAgentId, agentId))
+      .returning({ id: schema.organizationsTable.id });
+    for (const organization of cleared) {
+      await OrganizationModel.invalidateSettingsCaches(organization.id);
+    }
+  }
+
   static async invalidateSettingsCaches(id: string): Promise<void> {
     await cacheManager.delete(getOrganizationSettingsCacheKey(id));
     await cacheManager.delete(getOrganizationAuthEnforcementCacheKey(id));

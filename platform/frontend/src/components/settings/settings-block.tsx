@@ -1,11 +1,26 @@
 "use client";
 
 import type { Permissions } from "@archestra/shared";
-import type { ReactNode } from "react";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import type { ReactNode, RefObject } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { PermissionButton } from "@/components/ui/permission-button";
+import { useToastObstacle } from "@/components/ui/toast-layer";
+import {
+  UnsavedChangesDialog,
+  usePageUnsavedChangesGuard,
+} from "@/components/unsaved-changes-guard";
+import { useSubmitLock } from "@/lib/hooks/use-submit-lock";
 import { cn } from "@/lib/utils/tailwind";
 
 interface SettingsBlockProps {
@@ -88,6 +103,7 @@ export function FloatingActionBar({
   children: ReactNode;
   className?: string;
 }) {
+  useToastObstacle();
   const slot = useContext(SaveBarSlotContext);
   const anchorRef = useRef<HTMLDivElement>(null);
   // The scroll container to portal into, plus the content column's offset and
@@ -146,6 +162,7 @@ export function FloatingActionBar({
 
   const bar = (
     <div
+      data-slot="floating-action-bar"
       className={cn(
         "flex flex-wrap gap-3 bg-background p-4 rounded-lg border border-border shadow-lg",
         className,
@@ -183,36 +200,57 @@ interface SettingsSaveBarProps {
   hasChanges: boolean;
   isSaving: boolean;
   permissions: Permissions;
-  onSave: () => void;
+  /**
+   * Return the save's promise (`await mutation.mutateAsync(...)`), so the bar
+   * knows when this section is done before it saves the next one.
+   */
+  onSave: () => unknown;
   onCancel: () => void;
   disabledSave?: boolean;
+  /**
+   * For a form that lives in a layout shared by several sub-pages: the path
+   * those pages share. Moving between them keeps the edits, so it does not
+   * ask "Discard unsaved changes?"; leaving that path still does.
+   */
+  editsSurviveWithin?: string;
 }
 
-export function SettingsSaveBar({
-  hasChanges,
-  isSaving,
-  permissions,
-  onSave,
-  onCancel,
-  disabledSave,
-}: SettingsSaveBarProps) {
-  if (!hasChanges) return null;
-
-  return (
-    <FloatingActionBar>
-      <PermissionButton
-        permissions={permissions}
-        onClick={onSave}
-        disabled={isSaving || disabledSave}
-      >
-        {isSaving ? "Saving..." : "Save"}
-      </PermissionButton>
-      <Button variant="outline" onClick={onCancel} disabled={isSaving}>
-        Cancel
-      </Button>
-    </FloatingActionBar>
+/**
+ * Declares what a settings section has to save. It draws nothing where it is
+ * declared.
+ *
+ * A page gets exactly one "Save | Cancel" bar, however many sections declare
+ * one: inside a {@link SettingsSectionStack} every `SettingsSaveBar` reports
+ * to the stack, and the stack draws the single bar while any section has
+ * changes. Save saves every edited section, one after another in the order
+ * the sections appeared on the page; Cancel reverts every edited section. (Each section used to draw its own identical card, so
+ * a page with four edited sections showed four unlabelled bars and nothing
+ * said which one saved what.)
+ *
+ * The bar also brings the two protections every settings page needs, so no
+ * page wires them: a second click while a save is running is ignored
+ * (`useSubmitLock`), and leaving the page with unsaved edits asks first
+ * (`usePageUnsavedChangesGuard`).
+ *
+ * Outside a stack the bar stands alone and saves only its own section.
+ */
+export function SettingsSaveBar(props: SettingsSaveBarProps) {
+  const registry = useContext(SaveSectionRegistryContext);
+  return registry ? (
+    <StackSaveSection registry={registry} {...props} />
+  ) : (
+    <StandaloneSaveBar {...props} />
   );
 }
+
+/**
+ * Whether a settings page shows what the server holds now. The settings
+ * layout turns it false while it reads the organization again for the page
+ * that just opened, and Save waits for that read: a page must not write back
+ * values the browser remembered from an earlier visit. True where nothing
+ * provides it, so a bar outside Settings behaves as before.
+ */
+export const SettingsValuesCurrentContext = createContext(true);
 
 interface SettingsSectionStackProps {
   children: ReactNode;
@@ -224,20 +262,41 @@ export function SettingsSectionStack({
   className,
 }: SettingsSectionStackProps) {
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  // Sections are kept in the order React mounted them, and an update keeps a
+  // section's place. That is page order, except for a section that shows up
+  // later than the ones below it (it saves after them; the saves are
+  // independent requests, so the order decides nothing).
+  const [sections, setSections] = useState<ReadonlyMap<string, SaveSection>>(
+    () => new Map(),
+  );
+  const registry = useMemo<SaveSectionRegistry>(
+    () => ({
+      set: (id, section) =>
+        setSections((current) => new Map(current).set(id, section)),
+      remove: (id) =>
+        setSections((current) => {
+          const next = new Map(current);
+          next.delete(id);
+          return next;
+        }),
+    }),
+    [],
+  );
 
   return (
     <div className={cn("space-y-8", className)}>
       <SaveBarSlotContext.Provider value={slot}>
-        {children}
+        <SaveSectionRegistryContext.Provider value={registry}>
+          {children}
+        </SaveSectionRegistryContext.Provider>
+        <PageSaveBar sections={[...sections.values()]} />
       </SaveBarSlotContext.Provider>
-      {/* Every save bar on the page renders here rather than at its own place
-          in the stack. `position: sticky` with a `bottom` offset only lifts a
+      {/* The page's save bar renders here rather than where a section
+          declared it. `position: sticky` with a `bottom` offset only lifts a
           box that would otherwise fall below the viewport, so a bar declared
           between two sections floats only until you scroll level with it and
-          then rides away with the section above — and a second bar declared
-          further down pins to the same offset and covers it. One slot at the
-          end of the stack keeps every bar floating for the whole page and
-          stacks them instead. */}
+          then rides away with the section above. One slot at the end of the
+          stack keeps the bar floating for the whole page. */}
       <div
         ref={setSlot}
         className="sticky bottom-4 z-10 space-y-3 empty:hidden"
@@ -246,8 +305,172 @@ export function SettingsSectionStack({
   );
 }
 
+/** What one `SettingsSaveBar` tells the page's bar about its section. */
+interface SaveSection {
+  hasChanges: boolean;
+  isSaving: boolean;
+  disabledSave: boolean;
+  permissions: Permissions;
+  editsSurviveWithin?: string;
+  /** The section's latest handlers, read when Save or Cancel is clicked. */
+  handlers: RefObject<Pick<SettingsSaveBarProps, "onSave" | "onCancel">>;
+}
+
+interface SaveSectionRegistry {
+  set: (id: string, section: SaveSection) => void;
+  remove: (id: string) => void;
+}
+
+function useSaveSection({
+  hasChanges,
+  isSaving,
+  permissions,
+  onSave,
+  onCancel,
+  disabledSave = false,
+  editsSurviveWithin,
+}: SettingsSaveBarProps): SaveSection {
+  const handlers = useRef({ onSave, onCancel });
+  useLayoutEffect(() => {
+    handlers.current = { onSave, onCancel };
+  });
+  // Callers pass a fresh permissions literal on every render.
+  const permissionsKey = JSON.stringify(permissions);
+  return useMemo(
+    () => ({
+      hasChanges,
+      isSaving,
+      disabledSave,
+      permissions: JSON.parse(permissionsKey) as Permissions,
+      editsSurviveWithin,
+      handlers,
+    }),
+    [hasChanges, isSaving, disabledSave, permissionsKey, editsSurviveWithin],
+  );
+}
+
+function StackSaveSection({
+  registry,
+  ...props
+}: SettingsSaveBarProps & { registry: SaveSectionRegistry }) {
+  const id = useId();
+  const section = useSaveSection(props);
+  useEffect(() => {
+    registry.set(id, section);
+  }, [registry, id, section]);
+  useEffect(() => () => registry.remove(id), [registry, id]);
+  return null;
+}
+
+function StandaloneSaveBar(props: SettingsSaveBarProps) {
+  const section = useSaveSection(props);
+  return <PageSaveBar sections={[section]} />;
+}
+
+/** The one bar for a set of sections; see {@link SettingsSaveBar}. */
+function PageSaveBar({ sections }: { sections: SaveSection[] }) {
+  const edited = sections.filter((section) => section.hasChanges);
+  const hasChanges = edited.length > 0;
+  const isSaving = sections.some((section) => section.isSaving);
+  const valuesCurrent = useContext(SettingsValuesCurrentContext);
+  const submitOnce = useSubmitLock(isSaving);
+  const [saveFailed, setSaveFailed] = useState(false);
+  useEffect(() => {
+    if (!hasChanges) setSaveFailed(false);
+  }, [hasChanges]);
+  const guard = usePageUnsavedChangesGuard(hasChanges, {
+    keepsEdits: (pathname) =>
+      edited.every(
+        ({ editsSurviveWithin: shared }) =>
+          shared !== undefined &&
+          (pathname === shared || pathname.startsWith(`${shared}/`)),
+      ),
+  });
+
+  const save = () =>
+    submitOnce(async () => {
+      // One after another, not all at once: sections on a page often write
+      // the same settings record, and each adopts the server's answer when
+      // its own save returns.
+      setSaveFailed(false);
+      for (const section of edited) {
+        try {
+          await section.handlers.current.onSave();
+        } catch {
+          // The section reports the API error. Keep its edits available to
+          // retry and continue saving the remaining sections.
+          setSaveFailed(true);
+        }
+      }
+    });
+
+  const cancel = () => {
+    for (const section of edited) section.handlers.current.onCancel();
+  };
+
+  return (
+    <>
+      {hasChanges && (
+        <FloatingActionBar>
+          {saveFailed && (
+            <output className="self-center text-sm">
+              Some changes could not be saved. Try again.
+            </output>
+          )}
+          {/* `type="button"`: a page that wraps its settings in a <form> must
+              not be submitted a second time by the bar's own Save. */}
+          <PermissionButton
+            type="button"
+            permissions={mergePermissions(edited)}
+            onClick={save}
+            disabled={
+              isSaving ||
+              !valuesCurrent ||
+              edited.some((section) => section.disabledSave)
+            }
+          >
+            {isSaving ? "Saving..." : "Save"}
+          </PermissionButton>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={cancel}
+            disabled={isSaving}
+          >
+            Cancel
+          </Button>
+        </FloatingActionBar>
+      )}
+      <UnsavedChangesDialog
+        open={guard.confirmOpen}
+        onKeepEditing={guard.keepEditing}
+        onDiscard={guard.discardChanges}
+        routerRef={guard.routerRef}
+      />
+    </>
+  );
+}
+
+/** Everything the edited sections ask for: Save writes all of them. */
+function mergePermissions(sections: SaveSection[]): Permissions {
+  const merged: Record<string, string[]> = {};
+  for (const section of sections) {
+    for (const [resource, actions] of Object.entries(section.permissions)) {
+      merged[resource] = [
+        ...new Set([...(merged[resource] ?? []), ...(actions ?? [])]),
+      ];
+    }
+  }
+  return merged as Permissions;
+}
+
 /**
  * The stack's save-bar slot, or null for a bar rendered outside any stack.
- * Read by {@link SettingsSaveBar}; there is nothing for a page to set.
+ * Read by {@link FloatingActionBar}; there is nothing for a page to set.
  */
 const SaveBarSlotContext = createContext<HTMLDivElement | null>(null);
+
+/** Where a stack's sections report what they have to save; null outside one. */
+const SaveSectionRegistryContext = createContext<SaveSectionRegistry | null>(
+  null,
+);

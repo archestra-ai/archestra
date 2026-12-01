@@ -7,6 +7,7 @@ import {
 } from "@archestra/shared";
 import {
   keepPreviousData,
+  notifyManager,
   QueryClientContext,
   useMutation,
   useQuery,
@@ -14,7 +15,14 @@ import {
 } from "@tanstack/react-query";
 import type { Invitation } from "better-auth/plugins/organization";
 import { useRouter } from "next/navigation";
-import { useContext, useMemo } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { toast } from "sonner";
 import { awaitBootstrapSeed, useSession } from "@/lib/auth/auth.query";
 import { usePermissionSources } from "@/lib/auth/permission-sources.query";
@@ -388,6 +396,38 @@ export function useOrganization(
  * Check if organization onboarding is complete
  * Only polls when enabled
  */
+/**
+ * For the pages that edit the organization (Settings): read it again each
+ * time one of them opens, and report whether that read has answered.
+ */
+export function useOrganizationReadOnOpen(page: string): boolean {
+  const client = useQueryClient();
+  const [openedPage, setOpenedPage] = useState<string | null>(null);
+
+  useEffect(() => {
+    void client.invalidateQueries(
+      { queryKey: organizationKeys.details(), exact: true },
+      { cancelRefetch: false },
+    );
+    setOpenedPage(page);
+  }, [client, page]);
+
+  const isCurrent = useSyncExternalStore(
+    useCallback(
+      (onChange: () => void) =>
+        client.getQueryCache().subscribe(notifyManager.batchCalls(onChange)),
+      [client],
+    ),
+    () => {
+      const state = client.getQueryState(organizationKeys.details());
+      return !state || !state.isInvalidated || state.status === "error";
+    },
+    () => false,
+  );
+
+  return openedPage === page && isCurrent;
+}
+
 export function useOrganizationOnboardingStatus(enabled: boolean) {
   return useQuery({
     queryKey: organizationKeys.onboardingStatus(),
@@ -425,7 +465,7 @@ export function useUpdateAppearanceSettings(
         await archestraApiSdk.updateAppearanceSettings({ body: data });
 
       if (error) {
-        toast.error(onErrorMessage);
+        toast.error(onErrorMessage, { description: toApiError(error).message });
         return null;
       }
 

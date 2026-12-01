@@ -26,6 +26,7 @@ import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { organizationKeys } from "@/lib/organization.query";
 import { makeSession } from "@/mocks/data/auth";
 import { makeOrganization } from "@/mocks/data/organization";
+import AppearanceLayout from "../layout";
 import { AppearanceSettings } from "./appearance-settings";
 
 vi.mock("next/navigation");
@@ -509,5 +510,65 @@ describe("Appearance settings", () => {
     expect(screen.getByRole("heading", { name: "Welcome" })).toBeVisible();
     expect(patches).toEqual([]);
     expect(noticeWrites).toEqual([]);
+  });
+
+  it("navigates across Appearance sub-pages without a discard prompt while guarding exits outside Appearance", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/settings/appearance/branding");
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const tree = () => (
+      <QueryClientProvider client={client}>
+        <AppearanceLayout>
+          <a href="/settings/users">Users</a>
+        </AppearanceLayout>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+
+    const appName = await screen.findByRole("textbox", { name: "App Name" });
+    await user.clear(appName);
+    await user.type(appName, "Draft Brand");
+
+    const chatLink = screen.getByRole("link", { name: "Chat" });
+    const subpageClick = new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+    });
+    chatLink.dispatchEvent(subpageClick);
+    expect(
+      screen.queryByRole("heading", { name: "Discard unsaved changes?" }),
+    ).not.toBeInTheDocument();
+
+    act(() => {
+      window.history.replaceState({}, "", "/settings/appearance/chat");
+      vi.mocked(usePathname).mockReturnValue("/settings/appearance/chat");
+      view.rerender(tree());
+    });
+    expect(
+      screen.queryByRole("heading", { name: "Discard unsaved changes?" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+
+    act(() => {
+      window.history.replaceState({}, "", "/settings/appearance/branding");
+      vi.mocked(usePathname).mockReturnValue("/settings/appearance/branding");
+      view.rerender(tree());
+    });
+    expect(screen.getByRole("textbox", { name: "App Name" })).toHaveValue(
+      "Draft Brand",
+    );
+
+    await user.click(screen.getByRole("link", { name: "Users" }));
+    expect(
+      await screen.findByRole("heading", { name: "Discard unsaved changes?" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(push).not.toHaveBeenCalled();
   });
 });

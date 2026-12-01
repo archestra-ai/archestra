@@ -22,6 +22,7 @@ import {
   getCachedDeploymentAppearance,
   themeClassName,
 } from "@/lib/favicon.server";
+import { NavigationGuardRouterProvider } from "@/lib/guarded-router";
 import { ListReturnUrlTracker } from "@/lib/hooks/use-list-return-url";
 import { PageTitleProvider } from "@/lib/hooks/use-page-title";
 import { parseSidebarOpen, SIDEBAR_COOKIE_NAME } from "@/lib/sidebar-state";
@@ -335,13 +336,15 @@ export default async function RootLayout({
                       <WebsocketInitializer />
                       <RumTracker />
                       <ListReturnUrlTracker />
-                      <AppShell
-                        initialSidebarOpen={parseSidebarOpen(
-                          cookieStore.get(SIDEBAR_COOKIE_NAME)?.value,
-                        )}
-                      >
-                        <WithPagePermissions>{children}</WithPagePermissions>
-                      </AppShell>
+                      <NavigationGuardRouterProvider>
+                        <AppShell
+                          initialSidebarOpen={parseSidebarOpen(
+                            cookieStore.get(SIDEBAR_COOKIE_NAME)?.value,
+                          )}
+                        >
+                          <WithPagePermissions>{children}</WithPagePermissions>
+                        </AppShell>
+                      </NavigationGuardRouterProvider>
                     </WithAuthCheck>
                   </PageTitleProvider>
                 </PostHogProviderWrapper>

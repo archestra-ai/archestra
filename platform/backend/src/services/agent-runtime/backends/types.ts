@@ -50,8 +50,8 @@ export type AgentRunLaunchSpec = {
    */
   nodeSelector: Record<string, string>;
   /**
-   * Sandboxing RuntimeClass (for example gVisor). Backends apply it to
-   * unprivileged runs only; a privileged run keeps the default runtime.
+   * Sandboxing RuntimeClass for this run (for example gVisor or Kata), as
+   * resolveAgentRuntimeClassName decided it. Unset keeps the default runtime.
    */
   runtimeClassName?: string;
   imagePullSecrets: string[];

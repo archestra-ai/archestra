@@ -359,7 +359,7 @@ jobs:
         uses: google-github-actions/get-secretmanager-secrets@v3.0.0
         with:
           secrets: |-
-            bot_token:friendly-path-465518-r6/shutterbug-slack-bot-token
+            bot_token:friendly-path-465518-r6/fresh-prints-slack-bot-token
       - name: Post the message
         env:
           GH_TOKEN: ${{ github.token }}
@@ -410,7 +410,7 @@ jobs:
         uses: google-github-actions/get-secretmanager-secrets@v3.0.0
         with:
           secrets: |-
-            bot_token:friendly-path-465518-r6/shutterbug-slack-bot-token
+            bot_token:friendly-path-465518-r6/fresh-prints-slack-bot-token
       - name: Update the message
         if: steps.select.outputs.pulls != '[]'
         env:

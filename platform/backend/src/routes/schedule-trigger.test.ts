@@ -251,7 +251,7 @@ describe("schedule trigger routes", () => {
       },
     });
     expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain("projectId");
+    expect(response.json().error.message).toBe("Project ID is required");
   });
 
   test("POST create associates the trigger with its project", async ({

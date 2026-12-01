@@ -17,34 +17,25 @@ export const SelectTeamMemberListItemSchema = SelectTeamMemberSchema.extend({
   email: z.string(),
   image: z.string().nullable(),
 });
-/** The name claim is server-side bookkeeping, never part of the API. */
-const NAME_CLAIM_COLUMNS = { nameKey: true, nameKeySource: true } as const;
-
-export const SelectTeamSchema = createSelectSchema(schema.teamsTable)
-  .omit(NAME_CLAIM_COLUMNS)
-  .extend({
-    members: z.array(SelectTeamMemberSchema).optional(),
-    labels: z.array(LabelWithDetailsSchema).optional(),
-    // The requesting user's role in this team. Populated only when the listing is
-    // restricted to the caller's own teams; absent when a team manager lists teams
-    // they may not belong to.
-    myRole: TeamMemberRoleSchema.optional(),
-    descendantTeams: z
-      .array(z.object({ id: z.string(), name: z.string() }))
-      .optional(),
-  });
+export const SelectTeamSchema = createSelectSchema(schema.teamsTable).extend({
+  members: z.array(SelectTeamMemberSchema).optional(),
+  labels: z.array(LabelWithDetailsSchema).optional(),
+  // The requesting user's role in this team. Populated only when the listing is
+  // restricted to the caller's own teams; absent when a team manager lists teams
+  // they may not belong to.
+  myRole: TeamMemberRoleSchema.optional(),
+  descendantTeams: z
+    .array(z.object({ id: z.string(), name: z.string() }))
+    .optional(),
+});
 // Rows of the paginated team list. `memberCount` is always present, so list
 // consumers do not need to load member arrays to show a count.
 export const SelectTeamListItemSchema = SelectTeamSchema.extend({
   memberCount: z.number().int(),
 });
 
-export const InsertTeamSchema = createInsertSchema(schema.teamsTable).omit(
-  NAME_CLAIM_COLUMNS,
-);
-export const UpdateTeamSchema = createUpdateSchema(schema.teamsTable).omit(
-  NAME_CLAIM_COLUMNS,
-);
+export const InsertTeamSchema = createInsertSchema(schema.teamsTable);
+export const UpdateTeamSchema = createUpdateSchema(schema.teamsTable);
 
 /** Trimmed, required, at most 256 characters: create, update and the team tools. */
 export const TeamNameSchema = resourceNameSchema(RESOURCE_NAME_RULES.team);

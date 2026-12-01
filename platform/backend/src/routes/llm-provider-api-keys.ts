@@ -80,11 +80,15 @@ import {
   type SelectSecret,
 } from "@/types";
 import { describeConnectionFailure } from "@/utils/connection-failure";
+import { isUniqueConstraintError } from "@/utils/db";
 import {
   dockerLocalhostConnectionHint,
   isConnectionFailureMessage,
 } from "@/utils/docker-localhost-hint";
-import { saveWithNameCheck, violatesAny } from "@/utils/name-conflict";
+import {
+  isResourceNameClaimViolation,
+  saveWithNameCheck,
+} from "@/utils/name-conflict";
 import { BulkOutcomeSchema, runBulk } from "./bulk-route";
 import { registerEntityLabelRoutes } from "./entity-labels";
 
@@ -724,7 +728,7 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           }),
         );
       } catch (error) {
-        if (isProviderPrimaryViolation(error)) {
+        if (isUniqueConstraintError(error)) {
           await checkName();
           throw new ApiError(
             409,
@@ -1264,7 +1268,7 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
             }),
           );
         } catch (error) {
-          if (isProviderPrimaryViolation(error)) {
+          if (isUniqueConstraintError(error)) {
             await checkName();
             throw new ApiError(
               409,
@@ -2195,11 +2199,7 @@ function providerKeyNameTaken(params: {
 }
 
 /** A save that lost a race for a key name at the database. */
-const isProviderPrimaryViolation = violatesAny(
-  "chat_api_keys_primary_owner_unique",
-  "chat_api_keys_primary_shared_unique",
-);
-const isProviderKeyNameViolation = violatesAny("chat_api_keys_name_key_uidx");
+const isProviderKeyNameViolation = isResourceNameClaimViolation;
 
 /** Base URLs that differ only by a trailing slash reach the same server. */
 function sameBaseUrl(left: string | null, right: string | null): boolean {

@@ -34,14 +34,8 @@ export type LlmProviderCredentialKind = z.infer<
 export const SelectLlmProviderApiKeySchema = createSelectSchema(
   schema.llmProviderApiKeysTable,
 )
-  // Server-side bookkeeping; clients get the derived `subscriptionKind`, and
-  // the name claim is never part of the API.
-  .omit({
-    credentialKind: true,
-    nameKey: true,
-    nameKeySource: true,
-    nameKeyBaseUrlSource: true,
-  })
+  // Server-side bookkeeping; clients get the derived `subscriptionKind`.
+  .omit({ credentialKind: true })
   .extend({
     provider: SupportedProvidersSchema,
     scope: ResourceVisibilityScopeSchema,
@@ -65,9 +59,6 @@ export const InsertLlmProviderApiKeySchema = createInsertSchema(
     createdByServiceAccountId: true,
     requiresReauthentication: true,
     credentialKind: true,
-    nameKey: true,
-    nameKeySource: true,
-    nameKeyBaseUrlSource: true,
   })
   .extend({
     provider: SupportedProvidersSchema,
@@ -85,9 +76,6 @@ export const UpdateLlmProviderApiKeySchema = createUpdateSchema(
     createdByServiceAccountId: true,
     requiresReauthentication: true,
     credentialKind: true,
-    nameKey: true,
-    nameKeySource: true,
-    nameKeyBaseUrlSource: true,
     createdAt: true,
     updatedAt: true,
   })

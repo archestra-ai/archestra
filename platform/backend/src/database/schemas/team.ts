@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   boolean,
@@ -20,13 +19,6 @@ export const team = pgTable(
     id: text("id").primaryKey(),
     name: text("name").notNull(),
     description: text("description"),
-    /**
-     * A digest of the name's comparison key, written by saves that ran the
-     * name check. See models/_shared/name-claim.ts.
-     */
-    nameKey: text("name_key"),
-    /** The exact name `nameKey` was computed from. The claim counts only while this equals `name`. */
-    nameKeySource: text("name_key_source"),
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -51,13 +43,7 @@ export const team = pgTable(
       .$onUpdate(() => /* @__PURE__ */ new Date())
       .notNull(),
   },
-  (table) => [
-    index("team_parent_team_id_idx").on(table.parentId),
-    // Two saves that both ran the name check cannot both hold one name.
-    uniqueIndex("team_name_key_uidx")
-      .on(table.organizationId, table.nameKey)
-      .where(sql`${table.nameKeySource} = ${table.name}`),
-  ],
+  (table) => [index("team_parent_team_id_idx").on(table.parentId)],
 );
 
 export const teamMember = pgTable(

@@ -54,7 +54,10 @@ import {
   ManagedOauthClientWithSecretSchema,
   ModelPoolIdsInputSchema,
 } from "@/types";
-import { saveWithNameCheck, violatesAny } from "@/utils/name-conflict";
+import {
+  isResourceNameClaimViolation,
+  saveWithNameCheck,
+} from "@/utils/name-conflict";
 import { assertValidProviderKeyMappings } from "@/utils/provider-key-mappings";
 import {
   BulkDeleteBodySchema,
@@ -810,7 +813,7 @@ function oauthClientNameTaken(name: string): ApiError {
 }
 
 /** A save that lost a race for an OAuth client name at the database. */
-const isOauthClientNameViolation = violatesAny("oauth_client_name_key_uidx");
+const isOauthClientNameViolation = isResourceNameClaimViolation;
 
 /**
  * A client only stores redirect URIs a sign-in can use: the rule is the one

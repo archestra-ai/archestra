@@ -26,7 +26,11 @@ import type {
   UpdateRuntimeCredentialDefinition,
 } from "@/types";
 import { ApiError } from "@/types";
-import { saveWithNameCheck, violatesAny } from "@/utils/name-conflict";
+import {
+  isResourceNameClaimViolation,
+  saveWithNameCheck,
+  violatesAny,
+} from "@/utils/name-conflict";
 
 export async function listRuntimeCredentialDefinitions(params: {
   organizationId: string;
@@ -557,9 +561,7 @@ function credentialNameTaken(name: string): ApiError {
 }
 
 /** A save that lost a race for a credential name at the database. */
-const isCredentialNameViolation = violatesAny(
-  "credential_definitions_name_key_uidx",
-);
+const isCredentialNameViolation = isResourceNameClaimViolation;
 
 /** A create whose storage key another credential of the organization has. */
 class CredentialKeyTakenError extends ApiError {

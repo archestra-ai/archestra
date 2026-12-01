@@ -1,13 +1,13 @@
 import { and, asc, eq } from "drizzle-orm";
-import db, { schema } from "@/database";
+import db, { schema, withDbTransaction } from "@/database";
 import type { BlobProviderConfig, BlobProviderRow } from "@/types";
 import { assertNameUpdateMatched } from "@/utils/name-conflict";
 import {
   keptNameCondition,
   type NameClaim,
-  nameClaimForInsert,
-  nameClaimForRename,
-  withoutNameClaim,
+  releaseNameClaim,
+  syncNameClaimOnInsert,
+  syncNameClaimOnUpdate,
 } from "./_shared/name-claim";
 
 class BlobProviderModel {
@@ -46,15 +46,23 @@ class BlobProviderModel {
     nameClaim?: NameClaim;
   }): Promise<BlobProviderRow> {
     const { nameClaim, ...columns } = data;
-    const [row] = await db
-      .insert(schema.blobProvidersTable)
-      .values({
-        ...columns,
-        type: data.config.type,
-        ...nameClaimForInsert({ name: data.name, claim: nameClaim }),
-      })
-      .returning();
-    return row;
+    return withDbTransaction(async (tx) => {
+      const [row] = await tx
+        .insert(schema.blobProvidersTable)
+        .values({
+          ...columns,
+          type: data.config.type,
+        })
+        .returning();
+      await syncNameClaimOnInsert(tx, {
+        kind: "blobProvider",
+        resourceId: row.id,
+        organizationId: row.organizationId,
+        name: row.name,
+        claim: nameClaim,
+      });
+      return row;
+    });
   }
 
   static async update(
@@ -68,45 +76,57 @@ class BlobProviderModel {
     },
   ): Promise<BlobProviderRow | null> {
     const { nameClaim, ...columns } = data;
-    const [row] = await db
-      .update(schema.blobProvidersTable)
-      .set({
-        ...columns,
-        ...(columns.config ? { type: columns.config.type } : {}),
-        ...(columns.name === undefined
-          ? {}
-          : nameClaimForRename({
-              columns: schema.blobProvidersTable,
-              name: columns.name,
-              claim: nameClaim,
-            })),
-      })
-      .where(
-        and(
-          keptNameCondition(schema.blobProvidersTable.name, nameClaim),
-          eq(schema.blobProvidersTable.id, params.id),
-          eq(schema.blobProvidersTable.organizationId, params.organizationId),
-        ),
-      )
-      .returning();
-    assertNameUpdateMatched(row, typeof nameClaim === "object");
-    return row ?? null;
+    return withDbTransaction(async (tx) => {
+      const [row] = await tx
+        .update(schema.blobProvidersTable)
+        .set({
+          ...columns,
+          ...(columns.config ? { type: columns.config.type } : {}),
+        })
+        .where(
+          and(
+            keptNameCondition(schema.blobProvidersTable.name, nameClaim),
+            eq(schema.blobProvidersTable.id, params.id),
+            eq(schema.blobProvidersTable.organizationId, params.organizationId),
+          ),
+        )
+        .returning();
+      assertNameUpdateMatched(row, typeof nameClaim === "object");
+      if (row && columns.name !== undefined) {
+        await syncNameClaimOnUpdate(tx, {
+          kind: "blobProvider",
+          resourceId: row.id,
+          organizationId: row.organizationId,
+          name: row.name,
+          claim: nameClaim,
+        });
+      }
+      return row ?? null;
+    });
   }
 
   static async delete(params: {
     id: string;
     organizationId: string;
   }): Promise<boolean> {
-    const rows = await db
-      .delete(schema.blobProvidersTable)
-      .where(
-        and(
-          eq(schema.blobProvidersTable.id, params.id),
-          eq(schema.blobProvidersTable.organizationId, params.organizationId),
-        ),
-      )
-      .returning({ id: schema.blobProvidersTable.id });
-    return rows.length > 0;
+    return withDbTransaction(async (tx) => {
+      const rows = await tx
+        .delete(schema.blobProvidersTable)
+        .where(
+          and(
+            eq(schema.blobProvidersTable.id, params.id),
+            eq(schema.blobProvidersTable.organizationId, params.organizationId),
+          ),
+        )
+        .returning({ id: schema.blobProvidersTable.id });
+      if (rows.length > 0) {
+        await releaseNameClaim(tx, {
+          kind: "blobProvider",
+          resourceId: params.id,
+        });
+      }
+      return rows.length > 0;
+    });
   }
 
   /** Audit snapshot: the settings, never the secret reference. */
@@ -116,7 +136,7 @@ class BlobProviderModel {
   ): Promise<Record<string, unknown> | null> {
     const row = await BlobProviderModel.findById({ id, organizationId });
     if (!row) return null;
-    const { secretId, ...snapshot } = withoutNameClaim(row);
+    const { secretId, ...snapshot } = row;
     return { ...snapshot, hasCredentials: secretId !== null };
   }
 }

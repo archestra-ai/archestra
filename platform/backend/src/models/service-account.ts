@@ -32,12 +32,17 @@ import type {
   ServiceAccountResponse,
   ServiceAccountTokenResponse,
 } from "@/types";
-import { assertNameUpdateMatched, violatesAny } from "@/utils/name-conflict";
+import {
+  assertNameUpdateMatched,
+  RESOURCE_NAME_CLAIMS_UNIQUE_INDEX,
+  violatesAny,
+} from "@/utils/name-conflict";
 import {
   keptNameCondition,
   type NameClaim,
-  nameClaimForInsert,
-  nameClaimForRename,
+  releaseNameClaim,
+  syncNameClaimOnInsert,
+  syncNameClaimOnUpdate,
 } from "./_shared/name-claim";
 import CreatedByModel, { lookupCreator } from "./created-by";
 import { ServiceAccountLabelModel } from "./entity-labels";
@@ -333,16 +338,19 @@ class ServiceAccountModel {
               role: params.role,
               teamId: params.teamId ?? null,
               createdBy: params.createdBy,
-              ...nameClaimForInsert({
-                name: params.name,
-                claim: params.nameClaim,
-              }),
             },
             userIdField: "createdBy",
             transaction: tx,
           }),
         )
         .returning();
+      await syncNameClaimOnInsert(tx, {
+        kind: "serviceAccount",
+        resourceId: created.id,
+        organizationId: created.organizationId,
+        name: created.name,
+        claim: params.nameClaim,
+      });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -397,34 +405,36 @@ class ServiceAccountModel {
     },
   ): Promise<ServiceAccountDetailResponse | null> {
     const { labels, nameClaim, ...columns } = data;
-    const [serviceAccount] = await db
-      .update(schema.serviceAccountsTable)
-      // An update with only labels must still resolve the row, so the SET is
-      // given the row's own id rather than being empty.
-      .set(
-        Object.keys(columns).length > 0
-          ? {
-              ...columns,
-              ...(columns.name === undefined
-                ? {}
-                : nameClaimForRename({
-                    columns: schema.serviceAccountsTable,
-                    name: columns.name,
-                    claim: nameClaim,
-                  })),
-            }
-          : { id: schema.serviceAccountsTable.id },
-      )
-      .where(
-        and(
-          keptNameCondition(schema.serviceAccountsTable.name, nameClaim),
-          eq(schema.serviceAccountsTable.id, id),
-          eq(schema.serviceAccountsTable.organizationId, organizationId),
-        ),
-      )
-      .returning()
-      .catch((error) => rethrowIfNameTaken(error, columns.name));
-    assertNameUpdateMatched(serviceAccount, typeof nameClaim === "object");
+    const serviceAccount = await withDbTransaction(async (tx) => {
+      const [updated] = await tx
+        .update(schema.serviceAccountsTable)
+        // An update with only labels must still resolve the row, so the SET is
+        // given the row's own id rather than being empty.
+        .set(
+          Object.keys(columns).length > 0
+            ? columns
+            : { id: schema.serviceAccountsTable.id },
+        )
+        .where(
+          and(
+            keptNameCondition(schema.serviceAccountsTable.name, nameClaim),
+            eq(schema.serviceAccountsTable.id, id),
+            eq(schema.serviceAccountsTable.organizationId, organizationId),
+          ),
+        )
+        .returning();
+      assertNameUpdateMatched(updated, typeof nameClaim === "object");
+      if (updated && columns.name !== undefined) {
+        await syncNameClaimOnUpdate(tx, {
+          kind: "serviceAccount",
+          resourceId: updated.id,
+          organizationId: updated.organizationId,
+          name: updated.name,
+          claim: nameClaim,
+        });
+      }
+      return updated;
+    }).catch((error) => rethrowIfNameTaken(error, columns.name));
 
     if (!serviceAccount) return null;
 
@@ -449,6 +459,7 @@ class ServiceAccountModel {
         )
         .returning({ id: schema.serviceAccountsTable.id });
       if (deleted.length === 0) return false;
+      await releaseNameClaim(tx, { kind: "serviceAccount", resourceId: id });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -1001,5 +1012,5 @@ function rethrowIfNameTaken(error: unknown, name: string | undefined): never {
 /** An exact repeat of a stored name, or a save that lost a race for a name. */
 const isServiceAccountNameViolation = violatesAny(
   "service_accounts_organization_id_name_unique_idx",
-  "service_accounts_name_key_uidx",
+  RESOURCE_NAME_CLAIMS_UNIQUE_INDEX,
 );

@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import {
   index,
   integer,
@@ -7,7 +6,6 @@ import {
   text,
   timestamp,
   unique,
-  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import type { NetworkPolicy, TrustedImageRegistries } from "@/types";
@@ -28,13 +26,6 @@ const environmentsTable = pgTable(
       .notNull()
       .references(() => organizationsTable.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
-    /**
-     * A digest of the name's comparison key, written by saves that ran the
-     * name check. See models/_shared/name-claim.ts.
-     */
-    nameKey: text("name_key"),
-    /** The exact name `nameKey` was computed from. The claim counts only while this equals `name`. */
-    nameKeySource: text("name_key_source"),
     /** Optional human-readable description, shown in the environment selector. */
     description: text("description"),
     /**
@@ -71,10 +62,6 @@ const environmentsTable = pgTable(
   (table) => [
     unique("environments_org_name_unique").on(table.organizationId, table.name),
     index("environments_org_idx").on(table.organizationId),
-    // Two saves that both ran the name check cannot both hold one name.
-    uniqueIndex("environments_name_key_uidx")
-      .on(table.organizationId, table.nameKey)
-      .where(sql`${table.nameKeySource} = ${table.name}`),
   ],
 );
 

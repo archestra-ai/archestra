@@ -12,7 +12,10 @@ import {
 } from "@/models/_shared/name-claim";
 import type { Team } from "@/types";
 import type { TeamMemberRole } from "@/types/team-role";
-import { saveWithNameCheck, violatesAny } from "@/utils/name-conflict";
+import {
+  isResourceNameClaimViolation,
+  saveWithNameCheck,
+} from "@/utils/name-conflict";
 
 /**
  * Shared team authorization + invariant logic, consumed by both the REST
@@ -317,4 +320,4 @@ export async function cleanupCredentialSourcesAfterMemberRemoval(params: {
 
 // === Internal helpers
 
-const isTeamNameViolation = violatesAny("team_name_key_uidx");
+const isTeamNameViolation = isResourceNameClaimViolation;

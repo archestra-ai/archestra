@@ -1,29 +1,32 @@
 /**
- * A name claim: what a row stores to hold its name against another save made
- * at the same moment.
+ * A name claim: what a save records in `resource_name_claims` to hold its name
+ * against another save made at the same moment.
  *
- * The name check of a resource reads the rows and then writes, so two saves of
- * one name can both pass it. A save that ran the check therefore writes, with
- * the name, a digest of the name's comparison key (`name_key`) and the exact
- * name the digest was computed from (`name_key_source`). A partial unique index
- * per table covers a row only while `name_key_source` equals `name`, so the
- * second of two such saves is refused by the database.
+ * Each resource's name check reads the rows and then writes, so two saves of
+ * one name can both pass it. Saves that ran the check also write a normalized
+ * comparison digest (`name_key`) into `resource_name_claims` inside the same
+ * transaction; `resource_name_claims_name_key_uidx` refuses the second save.
  *
- * The key is computed here and nowhere else: PostgreSQL only compares stored
- * bytes. A writer that does not know the columns (an earlier release, a system
- * flow) writes no claim. When it renames a row, a trigger clears the old
- * claim so a later rename back cannot reactivate it.
+ * Existing resource tables stay untouched. Writers that do not pass a claim
+ * (an earlier release, setup/bootstrap flows) write no claim row, and stale
+ * claims left behind by direct updates or cascading deletes are evicted when
+ * verified against the live resource row.
  */
 
 import { createHash } from "node:crypto";
-import { resourceNameKey } from "@archestra/shared";
-import { eq, type SQL, sql } from "drizzle-orm";
+import { type RESOURCE_NAME_RULES, resourceNameKey } from "@archestra/shared";
+import { and, eq, ne, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
+import { schema, type Transaction } from "@/database";
+
+export type ResourceNameClaimKind =
+  | keyof typeof RESOURCE_NAME_RULES
+  | "providerKey";
 
 /**
- * What a row stores in `name_key` to hold `name`, or null for a blank name,
- * which holds nothing. `hashedScope` is the part of the scope of uniqueness
- * that is not a column of the index.
+ * What `resource_name_claims.name_key` stores to hold `name`, or null for a
+ * blank name, which holds nothing. `hashedScope` is the part of the scope of
+ * uniqueness that is not a column of `resource_name_claims_name_key_uidx`.
  *
  * @public — the tests pin the stored format and compare each stored key with it
  */
@@ -46,10 +49,23 @@ export function providerKeyBaseUrlKey(
   return (baseUrl ?? "").trim().replace(/\/+$/, "");
 }
 
+/** Hashed scope components for a provider key within its organization. */
+export function providerKeyNameClaimScope(params: {
+  provider: string;
+  userId: string | null | undefined;
+  baseUrl: string | null | undefined;
+}): string[] {
+  return [
+    params.provider,
+    params.userId ?? "",
+    providerKeyBaseUrlKey(params.baseUrl),
+  ];
+}
+
 /**
  * Handed from a name check to the write: "take" when the check looked for a
- * conflict, the original spelling when the name still has the key it had, so it was not
- * checked. A write that gets none leaves the claim columns alone.
+ * conflict, the original spelling when the name still has the key it had, so it
+ * was not checked. A write that gets none writes no claim.
  */
 export type NameClaim = "take" | { keep: string };
 
@@ -67,138 +83,280 @@ export function keptNameCondition(
   return typeof claim === "object" ? eq(column, claim.keep) : undefined;
 }
 
-/** The claim columns of an insert. Empty without a claim: they stay NULL. */
-export function nameClaimForInsert(params: {
-  name: string;
-  claim: NameClaim | undefined;
-  hashedScope?: readonly string[];
-}): { nameKey?: string | null; nameKeySource?: string | null } {
-  if (!params.claim) return {};
-  return taken(params.name, params.hashedScope);
+/** Record a claim on insert when the caller ran the name check. */
+export async function syncNameClaimOnInsert(
+  tx: Transaction,
+  params: {
+    kind: ResourceNameClaimKind;
+    resourceId: string;
+    organizationId: string;
+    name: string;
+    claim: NameClaim | undefined;
+    hashedScope?: readonly string[];
+  },
+): Promise<void> {
+  if (!params.claim) return;
+  await takeNameClaim(tx, params);
 }
 
 /**
- * The claim columns of an update that sets `name`. Empty without a claim: if
- * the name then changes, the stored claim stops counting by itself.
+ * Sync a row's claim on an update that touches its name (or Base URL).
  *
- * "keep" never writes a new key, so it can never be refused by the index: a
- * row that holds the claim of this name keeps it under the new spelling, and
- * any other row ends with none (one saved before the rule, or renamed since
- * the check by another writer). The database decides which on the row as it
- * is when it writes.
+ * `"take"` reserves the new key (freeing any previous key held by this row).
+ * `"keep"` (or an unchecked update) preserves an existing matching claim on
+ * this row, clears any stale claim on this row, and never inserts a new claim
+ * for legacy unclaimed rows.
  */
-export function nameClaimForRename(params: {
-  columns: { name: PgColumn; nameKey: PgColumn; nameKeySource: PgColumn };
-  name: string;
-  claim: NameClaim | undefined;
-  hashedScope?: readonly string[];
-}): {
-  nameKey?: string | null | SQL;
-  nameKeySource?: string | null | SQL;
-} {
-  const { columns, name, claim } = params;
-  if (!claim) return {};
-  if (claim === "take") return taken(name, params.hashedScope);
-  const key = nameClaimKey(name, params.hashedScope);
-  const holdsIt = sql`${columns.nameKeySource} = ${columns.name} and ${columns.nameKey} = ${key}::text`;
-  return {
-    nameKey: sql`case when ${holdsIt} then ${columns.nameKey} end`,
-    nameKeySource: sql`case when ${holdsIt} then ${name}::text end`,
-  };
+export async function syncNameClaimOnUpdate(
+  tx: Transaction,
+  params: {
+    kind: ResourceNameClaimKind;
+    resourceId: string;
+    organizationId: string;
+    name: string;
+    claim: NameClaim | undefined;
+    hashedScope?: readonly string[];
+  },
+): Promise<void> {
+  if (params.claim === "take") {
+    await takeNameClaim(tx, params);
+    return;
+  }
+  const expectedKey = nameClaimKey(params.name, params.hashedScope);
+  if (expectedKey === null) {
+    await releaseNameClaim(tx, params);
+    return;
+  }
+  await tx
+    .delete(schema.resourceNameClaimsTable)
+    .where(
+      and(
+        eq(schema.resourceNameClaimsTable.resourceKind, params.kind),
+        eq(schema.resourceNameClaimsTable.resourceId, params.resourceId),
+        ne(schema.resourceNameClaimsTable.nameKey, expectedKey),
+      ),
+    );
 }
 
-/**
- * A provider key's claim on insert. The Base URL is part of the scope, so its
- * normalized form is in the digest and the exact value is stored beside it.
- */
-export function providerKeyNameClaimForInsert(params: {
-  name: string;
-  baseUrl: string | null | undefined;
-  claim: NameClaim | undefined;
-}): ProviderKeyClaimColumns<never> {
-  if (!params.claim) return {};
-  return providerKeyTaken(params.name, params.baseUrl ?? null);
-}
-
-/**
- * A provider key's claim on an update that sets its name or its Base URL.
- * `name` and `baseUrl` are what the row will hold after the update.
- */
-export function providerKeyNameClaimForUpdate(params: {
-  columns: {
-    name: PgColumn;
-    baseUrl: PgColumn;
-    nameKey: PgColumn;
-    nameKeySource: PgColumn;
-    nameKeyBaseUrlSource: PgColumn;
-  };
-  name: string;
-  baseUrl: string | null;
-  claim: NameClaim | undefined;
-}): ProviderKeyClaimColumns<SQL> {
-  const { columns, name, baseUrl, claim } = params;
-  if (!claim) return {};
-  if (claim === "take") return providerKeyTaken(name, baseUrl);
-  const key = nameClaimKey(name, [providerKeyBaseUrlKey(baseUrl)]);
-  const holdsIt = sql`${columns.nameKeySource} = ${columns.name} and ${columns.nameKeyBaseUrlSource} is not distinct from ${columns.baseUrl} and ${columns.nameKey} = ${key}::text`;
-  return {
-    nameKey: sql`case when ${holdsIt} then ${columns.nameKey} end`,
-    nameKeySource: sql`case when ${holdsIt} then ${name}::text end`,
-    nameKeyBaseUrlSource: sql`case when ${holdsIt} then ${baseUrl}::text end`,
-  };
-}
-
-/** The claim columns, which are server-side bookkeeping and never leave the server. */
-const NAME_CLAIM_COLUMNS = [
-  "nameKey",
-  "nameKeySource",
-  "nameKeyBaseUrlSource",
-] as const;
-
-/** A row without its claim columns, for audit snapshots. */
-export function withoutNameClaim<Row extends object>(
-  row: Row,
-): Omit<Row, (typeof NAME_CLAIM_COLUMNS)[number]> {
-  const copy = { ...row } as Record<string, unknown>;
-  for (const column of NAME_CLAIM_COLUMNS) delete copy[column];
-  return copy as Omit<Row, (typeof NAME_CLAIM_COLUMNS)[number]>;
+/** Remove a row's claim when the row is deleted. */
+export async function releaseNameClaim(
+  tx: Transaction,
+  params: {
+    kind: ResourceNameClaimKind;
+    resourceId: string;
+  },
+): Promise<void> {
+  await tx
+    .delete(schema.resourceNameClaimsTable)
+    .where(
+      and(
+        eq(schema.resourceNameClaimsTable.resourceKind, params.kind),
+        eq(schema.resourceNameClaimsTable.resourceId, params.resourceId),
+      ),
+    );
 }
 
 // === Internal helpers
 
-/**
- * Raise when `resourceNameKey`, or a resource's hashed scope, would give a
- * stored name another key. Keys of two versions are never equal, so rows saved
- * under the old rule are covered by the name check alone until they are next
- * renamed, and no migration is needed.
- */
 const NAME_KEY_VERSION = 2;
 
-type ProviderKeyClaimColumns<Expression> = {
-  nameKey?: string | null | Expression;
-  nameKeySource?: string | null | Expression;
-  nameKeyBaseUrlSource?: string | null | Expression;
-};
-
-/** A blank name holds nothing, so both columns are NULL. */
-function taken(
-  name: string,
-  hashedScope: readonly string[] | undefined,
-): { nameKey: string | null; nameKeySource: string | null } {
+async function takeNameClaim(
+  tx: Transaction,
+  params: {
+    kind: ResourceNameClaimKind;
+    resourceId: string;
+    organizationId: string;
+    name: string;
+    hashedScope?: readonly string[];
+  },
+): Promise<void> {
+  const { kind, resourceId, organizationId, name, hashedScope } = params;
   const nameKey = nameClaimKey(name, hashedScope);
-  return { nameKey, nameKeySource: nameKey === null ? null : name };
+  if (nameKey === null) {
+    await releaseNameClaim(tx, { kind, resourceId });
+    return;
+  }
+
+  const [existing] = await tx
+    .select({ resourceId: schema.resourceNameClaimsTable.resourceId })
+    .from(schema.resourceNameClaimsTable)
+    .where(
+      and(
+        eq(schema.resourceNameClaimsTable.organizationId, organizationId),
+        eq(schema.resourceNameClaimsTable.resourceKind, kind),
+        eq(schema.resourceNameClaimsTable.nameKey, nameKey),
+      ),
+    );
+
+  if (
+    existing &&
+    existing.resourceId !== resourceId &&
+    !(await isLiveNameClaimHolder(tx, {
+      kind,
+      resourceId: existing.resourceId,
+      organizationId,
+      nameKey,
+    }))
+  ) {
+    await tx
+      .delete(schema.resourceNameClaimsTable)
+      .where(
+        and(
+          eq(schema.resourceNameClaimsTable.resourceKind, kind),
+          eq(schema.resourceNameClaimsTable.resourceId, existing.resourceId),
+          eq(schema.resourceNameClaimsTable.organizationId, organizationId),
+          eq(schema.resourceNameClaimsTable.nameKey, nameKey),
+        ),
+      );
+  }
+
+  await tx
+    .insert(schema.resourceNameClaimsTable)
+    .values({
+      resourceKind: kind,
+      resourceId,
+      organizationId,
+      nameKey,
+    })
+    .onConflictDoUpdate({
+      target: [
+        schema.resourceNameClaimsTable.resourceKind,
+        schema.resourceNameClaimsTable.resourceId,
+      ],
+      set: {
+        organizationId,
+        nameKey,
+      },
+    });
 }
 
-function providerKeyTaken(
-  name: string,
-  baseUrl: string | null,
-): {
-  nameKey: string | null;
-  nameKeySource: string | null;
-  nameKeyBaseUrlSource: string | null;
-} {
-  const nameKey = nameClaimKey(name, [providerKeyBaseUrlKey(baseUrl)]);
-  return nameKey === null
-    ? { nameKey: null, nameKeySource: null, nameKeyBaseUrlSource: null }
-    : { nameKey, nameKeySource: name, nameKeyBaseUrlSource: baseUrl };
+/**
+ * Verify whether `resourceId` still exists in its resource table and still
+ * holds `(organizationId, nameKey)`. Claims left behind by raw SQL updates,
+ * older releases, or cascading deletes fail this check and are evicted.
+ */
+async function isLiveNameClaimHolder(
+  tx: Transaction,
+  params: {
+    kind: ResourceNameClaimKind;
+    resourceId: string;
+    organizationId: string;
+    nameKey: string;
+  },
+): Promise<boolean> {
+  const live = await readLiveClaimSubject(tx, params.kind, params.resourceId);
+  if (!live || live.organizationId !== params.organizationId) return false;
+  return nameClaimKey(live.name, live.hashedScope) === params.nameKey;
+}
+
+async function readLiveClaimSubject(
+  tx: Transaction,
+  kind: ResourceNameClaimKind,
+  resourceId: string,
+): Promise<{
+  organizationId: string;
+  name: string;
+  hashedScope?: readonly string[];
+} | null> {
+  switch (kind) {
+    case "role": {
+      const [row] = await tx
+        .select({
+          organizationId: schema.organizationRolesTable.organizationId,
+          name: schema.organizationRolesTable.name,
+        })
+        .from(schema.organizationRolesTable)
+        .where(eq(schema.organizationRolesTable.id, resourceId));
+      return row ?? null;
+    }
+    case "team": {
+      const [row] = await tx
+        .select({
+          organizationId: schema.teamsTable.organizationId,
+          name: schema.teamsTable.name,
+        })
+        .from(schema.teamsTable)
+        .where(eq(schema.teamsTable.id, resourceId));
+      return row ?? null;
+    }
+    case "serviceAccount": {
+      const [row] = await tx
+        .select({
+          organizationId: schema.serviceAccountsTable.organizationId,
+          name: schema.serviceAccountsTable.name,
+        })
+        .from(schema.serviceAccountsTable)
+        .where(sql`${schema.serviceAccountsTable.id}::text = ${resourceId}`);
+      return row ?? null;
+    }
+    case "oauthClient": {
+      const [row] = await tx
+        .select({
+          organizationId: sql<
+            string | null
+          >`${schema.oauthClientsTable.metadata}->>'organizationId'`,
+          name: schema.oauthClientsTable.name,
+        })
+        .from(schema.oauthClientsTable)
+        .where(
+          and(
+            eq(schema.oauthClientsTable.id, resourceId),
+            sql`${schema.oauthClientsTable.metadata}->>'type' IN ('managed_oauth_client', 'llm_oauth_client', 'mcp_oauth_client')`,
+          ),
+        );
+      if (!row?.organizationId) return null;
+      return { organizationId: row.organizationId, name: row.name ?? "" };
+    }
+    case "environment": {
+      const [row] = await tx
+        .select({
+          organizationId: schema.environmentsTable.organizationId,
+          name: schema.environmentsTable.name,
+        })
+        .from(schema.environmentsTable)
+        .where(sql`${schema.environmentsTable.id}::text = ${resourceId}`);
+      return row ?? null;
+    }
+    case "credential": {
+      const [row] = await tx
+        .select({
+          organizationId:
+            schema.runtimeCredentialDefinitionsTable.organizationId,
+          name: schema.runtimeCredentialDefinitionsTable.name,
+        })
+        .from(schema.runtimeCredentialDefinitionsTable)
+        .where(
+          sql`${schema.runtimeCredentialDefinitionsTable.id}::text = ${resourceId}`,
+        );
+      return row ?? null;
+    }
+    case "blobProvider": {
+      const [row] = await tx
+        .select({
+          organizationId: schema.blobProvidersTable.organizationId,
+          name: schema.blobProvidersTable.name,
+        })
+        .from(schema.blobProvidersTable)
+        .where(sql`${schema.blobProvidersTable.id}::text = ${resourceId}`);
+      return row ?? null;
+    }
+    case "providerKey": {
+      const [row] = await tx
+        .select({
+          organizationId: schema.llmProviderApiKeysTable.organizationId,
+          name: schema.llmProviderApiKeysTable.name,
+          provider: schema.llmProviderApiKeysTable.provider,
+          userId: schema.llmProviderApiKeysTable.userId,
+          baseUrl: schema.llmProviderApiKeysTable.baseUrl,
+        })
+        .from(schema.llmProviderApiKeysTable)
+        .where(sql`${schema.llmProviderApiKeysTable.id}::text = ${resourceId}`);
+      if (!row) return null;
+      return {
+        organizationId: row.organizationId,
+        name: row.name,
+        hashedScope: providerKeyNameClaimScope(row),
+      };
+    }
+  }
 }

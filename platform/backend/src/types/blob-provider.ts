@@ -245,9 +245,7 @@ const BlobProviderCredentialsInputSchema = z
 export const SelectBlobProviderSchema = createSelectSchema(
   schema.blobProvidersTable,
   { type: BlobProviderTypeSchema, config: BlobProviderConfigSchema },
-)
-  // The name claim is server-side bookkeeping, never part of the API.
-  .omit({ nameKey: true, nameKeySource: true });
+);
 
 /** API shape: never carries the credentials or the secret reference. */
 export const PublicBlobProviderSchema = SelectBlobProviderSchema.omit({

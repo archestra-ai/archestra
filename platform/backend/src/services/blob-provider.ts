@@ -22,7 +22,11 @@ import {
   type PublicBlobProvider,
   type UpdateBlobProviderRequest,
 } from "@/types";
-import { saveWithNameCheck, violatesAny } from "@/utils/name-conflict";
+import {
+  RESOURCE_NAME_CLAIMS_UNIQUE_INDEX,
+  saveWithNameCheck,
+  violatesAny,
+} from "@/utils/name-conflict";
 
 /**
  * Organization blob providers: CRUD with credentials kept in the secrets
@@ -419,5 +423,5 @@ function blobProviderNameTaken(name: string): ApiError {
 /** A save that lost a race for a blob provider name at the database. */
 const isBlobProviderNameViolation = violatesAny(
   "blob_providers_organization_id_name_idx",
-  "blob_providers_name_key_uidx",
+  RESOURCE_NAME_CLAIMS_UNIQUE_INDEX,
 );

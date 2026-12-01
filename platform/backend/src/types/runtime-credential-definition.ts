@@ -27,9 +27,7 @@ const ConnectionKeySchema = z
 export const SelectRuntimeCredentialDefinitionSchema = createSelectSchema(
   schema.runtimeCredentialDefinitionsTable,
   { kind: CredentialKindSchema },
-)
-  // The name claim is server-side bookkeeping, never part of the API.
-  .omit({ nameKey: true, nameKeySource: true });
+);
 
 const InsertRuntimeCredentialDefinitionFields = createInsertSchema(
   schema.runtimeCredentialDefinitionsTable,
@@ -47,8 +45,6 @@ const InsertRuntimeCredentialDefinitionFields = createInsertSchema(
   createdByServiceAccountId: true,
   createdAt: true,
   updatedAt: true,
-  nameKey: true,
-  nameKeySource: true,
 });
 
 /** A credential offers personal values or one organization value, not both. */

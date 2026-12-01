@@ -36,8 +36,9 @@ import { escapeLikePattern } from "@/utils/sql-search";
 import {
   keptNameCondition,
   type NameClaim,
-  nameClaimForInsert,
-  nameClaimForRename,
+  releaseNameClaim,
+  syncNameClaimOnInsert,
+  syncNameClaimOnUpdate,
 } from "./_shared/name-claim";
 import AgentLabelModel from "./agent-label";
 import CreatedByModel from "./created-by";
@@ -160,16 +161,19 @@ class TeamModel {
               createdBy: input.createdBy,
               createdAt: now,
               updatedAt: now,
-              ...nameClaimForInsert({
-                name: input.name,
-                claim: input.nameClaim,
-              }),
             },
             userIdField: "createdBy",
             transaction: tx,
           }),
         )
         .returning();
+      await syncNameClaimOnInsert(tx, {
+        kind: "team",
+        resourceId: createdTeam.id,
+        organizationId: createdTeam.organizationId,
+        name: createdTeam.name,
+        claim: input.nameClaim,
+      });
 
       // `created_by` alone confers nothing: every team-scoped check reads
       // `team_member`, so without this row the creator cannot see their own
@@ -442,13 +446,6 @@ class TeamModel {
         .update(schema.teamsTable)
         .set({
           ...columns,
-          ...(columns.name === undefined
-            ? {}
-            : nameClaimForRename({
-                columns: schema.teamsTable,
-                name: columns.name,
-                claim: nameClaim,
-              })),
           updatedAt: new Date(),
         })
         .where(
@@ -462,6 +459,16 @@ class TeamModel {
 
       if (!team) {
         return null;
+      }
+
+      if (columns.name !== undefined) {
+        await syncNameClaimOnUpdate(tx, {
+          kind: "team",
+          resourceId: team.id,
+          organizationId: team.organizationId,
+          name: team.name,
+          claim: nameClaim,
+        });
       }
 
       // Only touch labels when the caller explicitly provided them, so a PUT
@@ -499,11 +506,16 @@ class TeamModel {
    */
   static async delete(id: string): Promise<boolean> {
     logger.debug({ id }, "TeamModel.delete: deleting team");
-    const rows = await db
-      .delete(schema.teamsTable)
-      .where(eq(schema.teamsTable.id, id))
-      .returning({ id: schema.teamsTable.id });
-    const deleted = rows.length > 0;
+    const deleted = await withDbTransaction(async (tx) => {
+      const rows = await tx
+        .delete(schema.teamsTable)
+        .where(eq(schema.teamsTable.id, id))
+        .returning({ id: schema.teamsTable.id });
+      if (rows.length > 0) {
+        await releaseNameClaim(tx, { kind: "team", resourceId: id });
+      }
+      return rows.length > 0;
+    });
     logger.debug({ id, deleted }, "TeamModel.delete: completed");
     return deleted;
   }

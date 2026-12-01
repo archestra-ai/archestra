@@ -21,9 +21,8 @@ import {
   namedResources,
   storedRow,
 } from "@/test/name-claim-resources";
-import { resourceNameClaimsMigration as migration } from "@/test/resource-name-claims-migration";
 import type { User } from "@/types";
-import { NAME_CLAIM_INDEXES } from "@/utils/name-conflict";
+import { RESOURCE_NAME_CLAIMS_UNIQUE_INDEX } from "@/utils/name-conflict";
 
 // A provider is a process boundary: validating a key would call it.
 vi.mock("@/routes/chat/model-fetchers/registry", () => ({
@@ -41,8 +40,9 @@ spyOnLogger();
 /**
  * Every resource whose name people type is checked for a name another row
  * holds, and then saved. Two saves made at the same moment can both pass the
- * check, so each save also takes a name claim, which a unique index holds.
- * These tests drive the real create and update of each resource.
+ * check, so each save also takes a name claim in `resource_name_claims`, which
+ * `resource_name_claims_name_key_uidx` holds. These tests drive the real create
+ * and update of each resource.
  */
 
 let app: FastifyInstanceWithZod;
@@ -112,9 +112,6 @@ test("every resource with a name rule takes a name claim", () => {
   expect(RESOURCES.map(({ kind }) => kind).sort()).toEqual(
     [...Object.keys(RESOURCE_NAME_RULES), "providerKey"].sort(),
   );
-  expect(RESOURCES.map(({ table }) => `${table}_name_key_uidx`).sort()).toEqual(
-    [...NAME_CLAIM_INDEXES].sort(),
-  );
 });
 
 describe.for(RESOURCES)("$kind names", (resource) => {
@@ -134,11 +131,10 @@ describe.for(RESOURCES)("$kind names", (resource) => {
     const created = await resource.create(name);
 
     expect(created.status, created.message).toBe(200);
-    const row = await storedRow(table, created.body.id);
+    const row = await storedRow(resource, created.body.id);
     expect(row).toEqual({
       name,
       nameKey: claimOf(name),
-      nameKeySource: name,
     });
   });
 
@@ -147,16 +143,15 @@ describe.for(RESOURCES)("$kind names", (resource) => {
     async () => {
       const created = await resource.create("Ops Team", {
         nameKey: "v1:forged",
-        nameKeySource: "Somebody else",
       });
 
       // A request schema that refuses unknown fields is as good an answer.
       if (created.status === 400) return;
       expect(created.status, created.message).toBe(200);
       expect(JSON.stringify(created.body)).not.toContain("nameKey");
-      expect(await storedRow(table, created.body.id)).toMatchObject({
+      expect(await storedRow(resource, created.body.id)).toEqual({
+        name: "Ops Team",
         nameKey: claimOf("Ops Team"),
-        nameKeySource: "Ops Team",
       });
     },
   );
@@ -167,10 +162,9 @@ describe.for(RESOURCES)("$kind names", (resource) => {
     const renamed = await resource.rename(created.body, "Platform");
 
     expect(renamed.status, renamed.message).toBe(200);
-    expect(await storedRow(table, created.body.id)).toEqual({
+    expect(await storedRow(resource, created.body.id)).toEqual({
       name: "Platform",
       nameKey: claimOf("Platform"),
-      nameKeySource: "Platform",
     });
     const reused = await resource.create("ops team");
     expect(reused.status, reused.message).toBe(200);
@@ -182,10 +176,9 @@ describe.for(RESOURCES)("$kind names", (resource) => {
     const respelled = await resource.rename(created.body, "OPS  TEAM");
 
     expect(respelled.status, respelled.message).toBe(200);
-    expect(await storedRow(table, created.body.id)).toEqual({
+    expect(await storedRow(resource, created.body.id)).toEqual({
       name: "OPS  TEAM",
       nameKey: claimOf("Ops Team"),
-      nameKeySource: "OPS  TEAM",
     });
     const taken = await resource.create("ops team");
     expect(taken.status).toBe(lost.status);
@@ -248,7 +241,6 @@ describe.for(RESOURCES)("$kind names", (resource) => {
   test("names saved before the rule keep working until they are renamed", async () => {
     const first = await resource.insertWithoutClaim("Legacy");
     const second = await resource.insertWithoutClaim("legacy");
-    const noClaim = { nameKey: null, nameKeySource: null };
 
     const otherField = await resource.saveOtherField(first);
     expect(otherField.status, otherField.message).toBe(200);
@@ -256,13 +248,13 @@ describe.for(RESOURCES)("$kind names", (resource) => {
     expect(sameName.status, sameName.message).toBe(200);
     const respelled = await resource.rename(second, "LEGACY");
     expect(respelled.status, respelled.message).toBe(200);
-    expect(await storedRow(table, first.id)).toEqual({
+    expect(await storedRow(resource, first.id)).toEqual({
       name: "Legacy",
-      ...noClaim,
+      nameKey: null,
     });
-    expect(await storedRow(table, second.id)).toEqual({
+    expect(await storedRow(resource, second.id)).toEqual({
       name: "LEGACY",
-      ...noClaim,
+      nameKey: null,
     });
 
     // A rename onto a held name is refused, as for any other row,
@@ -272,10 +264,9 @@ describe.for(RESOURCES)("$kind names", (resource) => {
     expect(refused.status).toBe(lost.status);
     expect(refused.message).toBe(lost.message("Fresh", "fresh"));
     // and a rename to a free name is a save like any other: it holds the name.
-    expect(await storedRow(table, first.id)).toEqual({
+    expect(await storedRow(resource, first.id)).toEqual({
       name: "Fresh",
       nameKey: claimOf("Fresh"),
-      nameKeySource: "Fresh",
     });
   });
 
@@ -302,10 +293,9 @@ describe.for(RESOURCES)("$kind names", (resource) => {
 
     const unchecked = await resource.insertWithoutClaim("OPS TEAM");
 
-    expect(await storedRow(table, unchecked.id)).toEqual({
+    expect(await storedRow(resource, unchecked.id)).toEqual({
       name: "OPS TEAM",
       nameKey: null,
-      nameKeySource: null,
     });
   });
 
@@ -314,8 +304,15 @@ describe.for(RESOURCES)("$kind names", (resource) => {
   test.skipIf(resource.kind === "environment")(
     "without the index a save still works, on the name check alone",
     async () => {
-      const index = `${table}_name_key_uidx`;
-      await db.execute(sql.raw(`DROP INDEX "${index}"`));
+      const defResult = await db.execute(
+        sql.raw(
+          `SELECT pg_get_indexdef('"${RESOURCE_NAME_CLAIMS_UNIQUE_INDEX}"'::regclass) AS def`,
+        ),
+      );
+      const indexDef = String(defResult.rows[0].def);
+      await db.execute(
+        sql.raw(`DROP INDEX "${RESOURCE_NAME_CLAIMS_UNIQUE_INDEX}"`),
+      );
       try {
         const created = await resource.create("Ops Team");
         expect(created.status, created.message).toBe(200);
@@ -333,7 +330,8 @@ describe.for(RESOURCES)("$kind names", (resource) => {
         expect([200, lost.status], late.message).toContain(late.status);
       } finally {
         await db.execute(sql.raw(`DELETE FROM "${table}"`));
-        await db.execute(sql.raw(createIndexStatement(index)));
+        await db.execute(sql.raw(`DELETE FROM "resource_name_claims"`));
+        await db.execute(sql.raw(indexDef));
       }
     },
   );
@@ -369,6 +367,29 @@ describe("provider key names", () => {
     const late = await patchKey(first.body.id, { name: "Taken" });
     expect(late.status, late.message).toBe(409);
     expect(await namesStored(key.table)).toEqual(["Start", "Taken"]);
+  });
+
+  test("a casing-only PATCH rename keeps the claim against a racing create", async () => {
+    const first = await key.create("Lab server");
+    expect(first.status, first.message).toBe(200);
+    const respelled = await patchKey(first.body.id, { name: "LAB SERVER" });
+    expect(respelled.status, respelled.message).toBe(200);
+
+    // Even if a racing create already passed the application check before
+    // `first` existed, the preserved claim in `resource_name_claims` blocks it.
+    await expect(
+      LlmProviderApiKeyModel.create(
+        {
+          organizationId,
+          name: "lab server",
+          provider: "openai",
+          baseUrl: PROVIDER_KEY_BASE_URL,
+          scope: "org",
+          userId: null,
+        },
+        { publishToOrganization: true, nameClaim: "take" },
+      ),
+    ).rejects.toThrow();
   });
 
   test("one name may be used again with another Base URL, and not with the same one written differently", async () => {
@@ -512,18 +533,7 @@ test("a name claim violation no route answered is a 409, with a warning that nam
   expect(response.statusCode, response.body).toBe(409);
   expect(response.json().error.message).toBe("That name is already in use");
   expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
-    expect.objectContaining({ constraint: "team_name_key_uidx" }),
+    expect.objectContaining({ constraint: RESOURCE_NAME_CLAIMS_UNIQUE_INDEX }),
     expect.any(String),
   );
 });
-
-// === Internal helpers
-
-/** The statement of the migration that creates `index`, without CONCURRENTLY. */
-function createIndexStatement(index: string): string {
-  const statement = migration
-    .split("--> statement-breakpoint")
-    .find((part) => part.includes(`IF NOT EXISTS "${index}"`));
-  if (!statement) throw new Error(`no statement creates ${index}`);
-  return statement.replace(/\bCONCURRENTLY\s+/, "").trim();
-}

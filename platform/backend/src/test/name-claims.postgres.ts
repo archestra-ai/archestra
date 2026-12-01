@@ -130,6 +130,11 @@ after(async () => {
   // Everything this file wrote belongs to its own organization.
   if (organizationId) {
     await db
+      .delete(schema.resourceNameClaimsTable)
+      .where(
+        sql`${schema.resourceNameClaimsTable.organizationId} = ${organizationId}`,
+      );
+    await db
       .delete(schema.organizationsTable)
       .where(sql`${schema.organizationsTable.id} = ${organizationId}`);
   }

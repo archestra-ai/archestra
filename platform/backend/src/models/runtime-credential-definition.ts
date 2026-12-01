@@ -11,9 +11,9 @@ import { assertNameUpdateMatched } from "@/utils/name-conflict";
 import {
   keptNameCondition,
   type NameClaim,
-  nameClaimForInsert,
-  nameClaimForRename,
-  withoutNameClaim,
+  releaseNameClaim,
+  syncNameClaimOnInsert,
+  syncNameClaimOnUpdate,
 } from "./_shared/name-claim";
 import CreatedByModel from "./created-by";
 import ResourcePermissionPolicyModel from "./resource-permission-policy";
@@ -110,16 +110,19 @@ export default class RuntimeCredentialDefinitionModel {
               ...params.definition,
               organizationId: params.organizationId,
               createdBy: params.createdBy,
-              ...nameClaimForInsert({
-                name: params.definition.name,
-                claim: params.nameClaim,
-              }),
             },
             userIdField: "createdBy",
             transaction: tx,
           }),
         )
         .returning();
+      await syncNameClaimOnInsert(tx, {
+        kind: "credential",
+        resourceId: created.id,
+        organizationId: created.organizationId,
+        name: created.name,
+        claim: params.nameClaim,
+      });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -219,35 +222,39 @@ export default class RuntimeCredentialDefinitionModel {
     nameClaim?: NameClaim;
   }): Promise<RuntimeCredentialDefinition | null> {
     const { name } = params.definition;
-    const [updated] = await db
-      .update(schema.runtimeCredentialDefinitionsTable)
-      .set({
-        ...params.definition,
-        ...(name === undefined
-          ? {}
-          : nameClaimForRename({
-              columns: schema.runtimeCredentialDefinitionsTable,
-              name,
-              claim: params.nameClaim,
-            })),
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          keptNameCondition(
-            schema.runtimeCredentialDefinitionsTable.name,
-            params.nameClaim,
+    return withDbTransaction(async (tx) => {
+      const [updated] = await tx
+        .update(schema.runtimeCredentialDefinitionsTable)
+        .set({
+          ...params.definition,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            keptNameCondition(
+              schema.runtimeCredentialDefinitionsTable.name,
+              params.nameClaim,
+            ),
+            eq(
+              schema.runtimeCredentialDefinitionsTable.organizationId,
+              params.organizationId,
+            ),
+            eq(schema.runtimeCredentialDefinitionsTable.key, params.key),
           ),
-          eq(
-            schema.runtimeCredentialDefinitionsTable.organizationId,
-            params.organizationId,
-          ),
-          eq(schema.runtimeCredentialDefinitionsTable.key, params.key),
-        ),
-      )
-      .returning();
-    assertNameUpdateMatched(updated, typeof params.nameClaim === "object");
-    return updated ?? null;
+        )
+        .returning();
+      assertNameUpdateMatched(updated, typeof params.nameClaim === "object");
+      if (updated && name !== undefined) {
+        await syncNameClaimOnUpdate(tx, {
+          kind: "credential",
+          resourceId: updated.id,
+          organizationId: updated.organizationId,
+          name: updated.name,
+          claim: params.nameClaim,
+        });
+      }
+      return updated ?? null;
+    });
   }
 
   static async delete(params: {
@@ -268,6 +275,10 @@ export default class RuntimeCredentialDefinitionModel {
         )
         .returning();
       if (!deleted) return null;
+      await releaseNameClaim(tx, {
+        kind: "credential",
+        resourceId: deleted.id,
+      });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -405,7 +416,6 @@ function toAuditSnapshot(
   definition: RuntimeCredentialDefinition | null,
 ): Record<string, unknown> | null {
   if (!definition) return null;
-  const { organizationId: _organizationId, ...snapshot } =
-    withoutNameClaim(definition);
+  const { organizationId: _organizationId, ...snapshot } = definition;
   return snapshot;
 }

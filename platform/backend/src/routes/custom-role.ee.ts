@@ -24,7 +24,10 @@ import {
   DeleteObjectResponseSchema,
   SelectOrganizationRoleSchema,
 } from "@/types";
-import { saveWithNameCheck, violatesAny } from "@/utils/name-conflict";
+import {
+  isResourceNameClaimViolation,
+  saveWithNameCheck,
+} from "@/utils/name-conflict";
 import { BulkDeleteBodySchema, BulkOutcomeSchema, runBulk } from "./bulk-route";
 
 const CreateUpdateRoleNameSchema = resourceNameSchema(RESOURCE_NAME_RULES.role);
@@ -445,7 +448,7 @@ function roleNameTaken(): ApiError {
 }
 
 /** A save that lost a race for a role name at the database. */
-const isRoleNameViolation = violatesAny("organization_role_name_key_uidx");
+const isRoleNameViolation = isResourceNameClaimViolation;
 
 /**
  * The immutable identifier members' role assignments store. It stays ASCII

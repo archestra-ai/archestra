@@ -176,11 +176,6 @@ try {
       scope: "personal" as const,
       isPrimary: keepPrimary,
       isSystem: false,
-      // A name claim holds for the owner it was taken under. The copies get
-      // another owner, so they carry none (see models/_shared/name-claim.ts).
-      nameKey: null,
-      nameKeySource: null,
-      nameKeyBaseUrlSource: null,
     };
   });
 

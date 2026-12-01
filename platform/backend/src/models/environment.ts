@@ -12,9 +12,9 @@ import { assertNameUpdateMatched } from "@/utils/name-conflict";
 import {
   keptNameCondition,
   type NameClaim,
-  nameClaimForInsert,
-  nameClaimForRename,
-  withoutNameClaim,
+  releaseNameClaim,
+  syncNameClaimOnInsert,
+  syncNameClaimOnUpdate,
 } from "./_shared/name-claim";
 import { EnvironmentLabelModel } from "./entity-labels";
 import ResourcePermissionPolicyModel from "./resource-permission-policy";
@@ -194,7 +194,7 @@ class EnvironmentModel {
     );
     if (!environment) return null;
     return {
-      ...withoutNameClaim(environment),
+      ...environment,
       labels: await EnvironmentLabelModel.getLabelsFor(id),
     };
   }
@@ -244,9 +244,15 @@ class EnvironmentModel {
           validationRegex: validationRegex ?? null,
           trustedImageRegistries: trustedImageRegistries ?? null,
           sortOrder,
-          ...nameClaimForInsert({ name, claim: params.nameClaim }),
         })
         .returning();
+      await syncNameClaimOnInsert(tx, {
+        kind: "environment",
+        resourceId: row.id,
+        organizationId: row.organizationId,
+        name: row.name,
+        claim: params.nameClaim,
+      });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -292,17 +298,7 @@ class EnvironmentModel {
       trustedImageRegistries,
     } = params;
     const patch: Record<string, unknown> = {};
-    if (name !== undefined) {
-      patch.name = name;
-      Object.assign(
-        patch,
-        nameClaimForRename({
-          columns: schema.environmentsTable,
-          name,
-          claim: params.nameClaim,
-        }),
-      );
-    }
+    if (name !== undefined) patch.name = name;
     if (description !== undefined) patch.description = description;
     if (namespace !== undefined) patch.namespace = namespace;
     if (networkPolicy !== undefined) patch.networkPolicy = networkPolicy;
@@ -315,19 +311,31 @@ class EnvironmentModel {
       return EnvironmentModel.findByIdForOrganization(id, organizationId);
     }
 
-    const [row] = await (params.tx ?? db)
-      .update(schema.environmentsTable)
-      .set(patch)
-      .where(
-        and(
-          keptNameCondition(schema.environmentsTable.name, params.nameClaim),
-          eq(schema.environmentsTable.id, id),
-          eq(schema.environmentsTable.organizationId, organizationId),
-        ),
-      )
-      .returning();
-    assertNameUpdateMatched(row, typeof params.nameClaim === "object");
-    return row ?? null;
+    const write = async (tx: Transaction) => {
+      const [row] = await tx
+        .update(schema.environmentsTable)
+        .set(patch)
+        .where(
+          and(
+            keptNameCondition(schema.environmentsTable.name, params.nameClaim),
+            eq(schema.environmentsTable.id, id),
+            eq(schema.environmentsTable.organizationId, organizationId),
+          ),
+        )
+        .returning();
+      assertNameUpdateMatched(row, typeof params.nameClaim === "object");
+      if (row && name !== undefined) {
+        await syncNameClaimOnUpdate(tx, {
+          kind: "environment",
+          resourceId: row.id,
+          organizationId: row.organizationId,
+          name: row.name,
+          claim: params.nameClaim,
+        });
+      }
+      return row ?? null;
+    };
+    return params.tx ? write(params.tx) : withDbTransaction(write);
   }
 
   static async countAssignedCatalogItems(
@@ -386,6 +394,9 @@ class EnvironmentModel {
           ),
         )
         .returning({ id: schema.environmentsTable.id });
+      if (deleted.length > 0) {
+        await releaseNameClaim(tx, { kind: "environment", resourceId: id });
+      }
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise

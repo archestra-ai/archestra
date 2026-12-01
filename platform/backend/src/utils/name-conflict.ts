@@ -52,27 +52,22 @@ export function violatesAny(...constraints: string[]) {
 }
 
 /**
- * The partial unique index that holds the name claims of each table (see
- * models/_shared/name-claim.ts).
- *
- * @public — a test holds this list against the resources that have a name rule
+ * The unique index on `resource_name_claims` that holds active name claims
+ * across named resources (see models/_shared/name-claim.ts).
  */
-export const NAME_CLAIM_INDEXES = [
-  "organization_role_name_key_uidx",
-  "team_name_key_uidx",
-  "service_accounts_name_key_uidx",
-  "oauth_client_name_key_uidx",
-  "environments_name_key_uidx",
-  "credential_definitions_name_key_uidx",
-  "blob_providers_name_key_uidx",
-  "chat_api_keys_name_key_uidx",
-] as const;
+export const RESOURCE_NAME_CLAIMS_UNIQUE_INDEX =
+  "resource_name_claims_name_key_uidx";
+
+/** Whether an error is a unique violation of the shared name-claims index. */
+export const isResourceNameClaimViolation = violatesAny(
+  RESOURCE_NAME_CLAIMS_UNIQUE_INDEX,
+);
 
 /** The name claim index an error is a unique violation of, if any. */
 export function violatedNameClaimIndex(error: unknown): string | undefined {
-  return NAME_CLAIM_INDEXES.find((index) =>
-    isUniqueConstraintError(error, index),
-  );
+  return isResourceNameClaimViolation(error)
+    ? RESOURCE_NAME_CLAIMS_UNIQUE_INDEX
+    : undefined;
 }
 
 // === Internal helpers

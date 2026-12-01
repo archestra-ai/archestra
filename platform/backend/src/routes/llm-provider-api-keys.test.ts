@@ -2485,11 +2485,12 @@ describe("LLM Provider API Keys — API keys and personal subscriptions the orga
   const createKey = (
     provider: "openai" | "xai" | "anthropic",
     apiKey: string,
+    name = `${provider} key`,
   ) =>
     app.inject({
       method: "POST",
       url: "/api/llm-provider-api-keys",
-      payload: { name: `${provider} key`, provider, apiKey },
+      payload: { name, provider, apiKey },
     });
 
   test("refuses a ChatGPT sign-in once ChatGPT is off, and still takes OpenAI API keys", async () => {
@@ -2648,7 +2649,11 @@ describe("LLM Provider API Keys — API keys and personal subscriptions the orga
     expect(oauthCreated.statusCode, oauthCreated.body).toBe(200);
     const oauthId = oauthCreated.json().id;
 
-    const apiKeyCreated = await createKey("anthropic", "sk-ant-api03-listed");
+    const apiKeyCreated = await createKey(
+      "anthropic",
+      "sk-ant-api03-listed",
+      "anthropic api key",
+    );
     expect(apiKeyCreated.statusCode, apiKeyCreated.body).toBe(200);
     const apiKeyId = apiKeyCreated.json().id;
 

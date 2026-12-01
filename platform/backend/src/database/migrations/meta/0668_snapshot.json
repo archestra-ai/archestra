@@ -1,5 +1,5 @@
 {
-  "id": "36a2c934-1c27-4451-9c0c-2a6c6310c914",
+  "id": "984c2fc5-f8c6-48af-89f5-5e2b2314e1db",
   "prevId": "e42ab81d-1981-4a11-aa56-32fa8b4e3ef2",
   "version": "7",
   "dialect": "postgresql",
@@ -7911,18 +7911,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "name_key": {
-          "name": "name_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "name_key_source": {
-          "name": "name_key_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "type": {
           "name": "type",
           "type": "varchar",
@@ -7974,28 +7962,6 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "blob_providers_name_key_uidx": {
-          "name": "blob_providers_name_key_uidx",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "name_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"blob_providers\".\"name_key_source\" = \"blob_providers\".\"name\"",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -11612,18 +11578,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "name_key": {
-          "name": "name_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "name_key_source": {
-          "name": "name_key_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "description": {
           "name": "description",
           "type": "text",
@@ -11688,28 +11642,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "environments_name_key_uidx": {
-          "name": "environments_name_key_uidx",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "name_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"environments\".\"name_key_source\" = \"environments\".\"name\"",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -18261,24 +18193,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "name_key": {
-          "name": "name_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "name_key_source": {
-          "name": "name_key_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "name_key_base_url_source": {
-          "name": "name_key_base_url_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "provider": {
           "name": "provider",
           "type": "text",
@@ -18481,40 +18395,6 @@
           ],
           "isUnique": true,
           "where": "\"chat_api_keys\".\"is_primary\" = true AND \"chat_api_keys\".\"user_id\" IS NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "chat_api_keys_name_key_uidx": {
-          "name": "chat_api_keys_name_key_uidx",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "provider",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "coalesce(\"user_id\", '')",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "name_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"chat_api_keys\".\"name_key_source\" = \"chat_api_keys\".\"name\" AND \"chat_api_keys\".\"name_key_base_url_source\" IS NOT DISTINCT FROM \"chat_api_keys\".\"base_url\"",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -22912,18 +22792,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "name_key": {
-          "name": "name_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "name_key_source": {
-          "name": "name_key_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "icon": {
           "name": "icon",
           "type": "text",
@@ -23140,24 +23008,7 @@
           "default": "now()"
         }
       },
-      "indexes": {
-        "oauth_client_name_key_uidx": {
-          "name": "oauth_client_name_key_uidx",
-          "columns": [
-            {
-              "expression": "name_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"oauth_client\".\"name_key_source\" = \"oauth_client\".\"name\"",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "oauth_client_user_id_user_id_fk": {
           "name": "oauth_client_user_id_user_id_fk",
@@ -24051,18 +23902,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "name_key": {
-          "name": "name_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "name_key_source": {
-          "name": "name_key_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -24077,30 +23916,7 @@
           "notNull": false
         }
       },
-      "indexes": {
-        "organization_role_name_key_uidx": {
-          "name": "organization_role_name_key_uidx",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "name_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"organization_role\".\"name_key_source\" = \"organization_role\".\"name\"",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "organization_role_organization_id_organization_id_fk": {
           "name": "organization_role_organization_id_organization_id_fk",
@@ -26833,6 +26649,79 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.resource_name_claims": {
+      "name": "resource_name_claims",
+      "schema": "",
+      "columns": {
+        "resource_kind": {
+          "name": "resource_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "resource_id": {
+          "name": "resource_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name_key": {
+          "name": "name_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "resource_name_claims_name_key_uidx": {
+          "name": "resource_name_claims_name_key_uidx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "resource_kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "name_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "resource_name_claims_resource_kind_resource_id_pk": {
+          "name": "resource_name_claims_resource_kind_resource_id_pk",
+          "columns": [
+            "resource_kind",
+            "resource_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.resource_permission_policies": {
       "name": "resource_permission_policies",
       "schema": "",
@@ -28569,18 +28458,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "name_key": {
-          "name": "name_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "name_key_source": {
-          "name": "name_key_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "kind": {
           "name": "kind",
           "type": "text",
@@ -28711,28 +28588,6 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "credential_definitions_name_key_uidx": {
-          "name": "credential_definitions_name_key_uidx",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "name_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"credential_definitions\".\"name_key_source\" = \"credential_definitions\".\"name\"",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -29651,18 +29506,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "name_key": {
-          "name": "name_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "name_key_source": {
-          "name": "name_key_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "description": {
           "name": "description",
           "type": "text",
@@ -29769,28 +29612,6 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "service_accounts_name_key_uidx": {
-          "name": "service_accounts_name_key_uidx",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "name_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"service_accounts\".\"name_key_source\" = \"service_accounts\".\"name\"",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -33609,18 +33430,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "name_key": {
-          "name": "name_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "name_key_source": {
-          "name": "name_key_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "roles": {
           "name": "roles",
           "type": "text[]",
@@ -33677,28 +33486,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "team_name_key_uidx": {
-          "name": "team_name_key_uidx",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "name_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"team\".\"name_key_source\" = \"team\".\"name\"",
           "concurrently": false,
           "method": "btree",
           "with": {}

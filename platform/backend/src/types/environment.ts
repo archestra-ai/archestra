@@ -149,13 +149,10 @@ export const K8sCapabilitiesSchema = z.object({
 
 export const SelectEnvironmentSchema = createSelectSchema(
   schema.environmentsTable,
-)
-  // The name claim is server-side bookkeeping, never part of the API.
-  .omit({ nameKey: true, nameKeySource: true })
-  .extend({
-    networkPolicy: NetworkPolicySchema.nullable(),
-    trustedImageRegistries: TrustedImageRegistriesSchema.nullable(),
-  });
+).extend({
+  networkPolicy: NetworkPolicySchema.nullable(),
+  trustedImageRegistries: TrustedImageRegistriesSchema.nullable(),
+});
 
 export const ReadEnvironmentSchema = SelectEnvironmentSchema.extend({
   labels: z.array(LabelWithDetailsSchema),

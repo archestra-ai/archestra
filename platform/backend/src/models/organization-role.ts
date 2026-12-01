@@ -33,7 +33,6 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
-import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { LRUCacheManager } from "@/cache-manager";
 import db, { schema } from "@/database";
 import logger from "@/logging";
@@ -42,8 +41,9 @@ import { assertNameUpdateMatched } from "@/utils/name-conflict";
 import {
   keptNameCondition,
   type NameClaim,
-  nameClaimForInsert,
-  nameClaimForRename,
+  releaseNameClaim,
+  syncNameClaimOnInsert,
+  syncNameClaimOnUpdate,
 } from "./_shared/name-claim";
 import RoleCompositionModel from "./role-composition";
 
@@ -817,18 +817,27 @@ class OrganizationRoleModel {
       "OrganizationRoleModel.create: inserting",
     );
 
-    const [result] = await db
-      .insert(schema.organizationRolesTable)
-      .values({
-        id: crypto.randomUUID(),
-        organizationId: params.organizationId,
-        role: params.role,
-        name: params.name,
-        description: params.description ?? null,
-        permission: JSON.stringify(permission),
-        ...nameClaimForInsert({ name: params.name, claim: params.nameClaim }),
-      })
-      .returning();
+    const result = await db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(schema.organizationRolesTable)
+        .values({
+          id: crypto.randomUUID(),
+          organizationId: params.organizationId,
+          role: params.role,
+          name: params.name,
+          description: params.description ?? null,
+          permission: JSON.stringify(permission),
+        })
+        .returning();
+      await syncNameClaimOnInsert(tx, {
+        kind: "role",
+        resourceId: created.id,
+        organizationId: created.organizationId,
+        name: created.name,
+        claim: params.nameClaim,
+      });
+      return created;
+    });
 
     return { ...result, permission, predefined: false };
   }
@@ -846,18 +855,9 @@ class OrganizationRoleModel {
     /** From the name check, when `name` is set. */
     nameClaim?: NameClaim;
   }): Promise<OrganizationRole | null> {
-    const updates: PgUpdateSetSource<typeof schema.organizationRolesTable> = {};
-    if (params.name !== undefined) {
-      updates.name = params.name;
-      Object.assign(
-        updates,
-        nameClaimForRename({
-          columns: schema.organizationRolesTable,
-          name: params.name,
-          claim: params.nameClaim,
-        }),
-      );
-    }
+    const updates: Partial<typeof schema.organizationRolesTable.$inferInsert> =
+      {};
+    if (params.name !== undefined) updates.name = params.name;
     if (params.description !== undefined)
       updates.description = params.description;
     if (params.permission !== undefined) {
@@ -875,24 +875,36 @@ class OrganizationRoleModel {
       "OrganizationRoleModel.update: updating",
     );
 
-    const [result] = await db
-      .update(schema.organizationRolesTable)
-      .set(updates)
-      .where(
-        and(
-          keptNameCondition(
-            schema.organizationRolesTable.name,
-            params.nameClaim,
+    const result = await db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(schema.organizationRolesTable)
+        .set(updates)
+        .where(
+          and(
+            keptNameCondition(
+              schema.organizationRolesTable.name,
+              params.nameClaim,
+            ),
+            eq(schema.organizationRolesTable.id, params.id),
+            eq(
+              schema.organizationRolesTable.organizationId,
+              params.organizationId,
+            ),
           ),
-          eq(schema.organizationRolesTable.id, params.id),
-          eq(
-            schema.organizationRolesTable.organizationId,
-            params.organizationId,
-          ),
-        ),
-      )
-      .returning();
-    assertNameUpdateMatched(result, typeof params.nameClaim === "object");
+        )
+        .returning();
+      assertNameUpdateMatched(updated, typeof params.nameClaim === "object");
+      if (updated && params.name !== undefined) {
+        await syncNameClaimOnUpdate(tx, {
+          kind: "role",
+          resourceId: updated.id,
+          organizationId: updated.organizationId,
+          name: updated.name,
+          claim: params.nameClaim,
+        });
+      }
+      return updated;
+    });
 
     if (!result) return null;
 
@@ -922,6 +934,7 @@ class OrganizationRoleModel {
         )
         .returning({ id: schema.organizationRolesTable.id });
       if (deleted.length === 0) return false;
+      await releaseNameClaim(tx, { kind: "role", resourceId: id });
 
       const policies = schema.resourcePermissionPoliciesTable;
       const roleGrant = JSON.stringify([{ subject: { type: "role", id } }]);

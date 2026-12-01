@@ -130,7 +130,7 @@ test("create_runtime_credential that loses a race for the name answers with the 
 
   expect(result.isError).toBe(true);
   expect(JSON.stringify(result.content)).toContain(
-    'A credential named \\"SYNC CHECK\\" already exists',
+    'A credential named \\"Sync check\\" already exists',
   );
   expect(
     (await RuntimeCredentialDefinitionModel.list(organization.id)).map(

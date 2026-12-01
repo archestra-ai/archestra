@@ -36,7 +36,11 @@ import {
   type UpdateEnvironmentResourceDefaults,
 } from "@/types";
 import { trackBackgroundWork } from "@/utils/background-work";
-import { saveWithNameCheck, violatesAny } from "@/utils/name-conflict";
+import {
+  RESOURCE_NAME_CLAIMS_UNIQUE_INDEX,
+  saveWithNameCheck,
+  violatesAny,
+} from "@/utils/name-conflict";
 import { validateValuesAgainstRegex } from "@/utils/validate-values-against-regex";
 import { evaluateRemoteServerUrlAgainstNetworkPolicy } from "./remote-server-network-policy";
 
@@ -685,5 +689,5 @@ function environmentNameTaken(): ApiError {
 /** A save that lost a race for an environment name at the database. */
 const isEnvironmentNameViolation = violatesAny(
   "environments_org_name_unique",
-  "environments_name_key_uidx",
+  RESOURCE_NAME_CLAIMS_UNIQUE_INDEX,
 );

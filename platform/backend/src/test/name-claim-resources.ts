@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import db from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
-import { providerKeyBaseUrlKey } from "@/models/_shared/name-claim";
+import { providerKeyNameClaimScope } from "@/models/_shared/name-claim";
 import BlobProviderModel from "@/models/blob-provider";
 import EnvironmentModel from "@/models/environment";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
@@ -213,7 +213,7 @@ export function namedResources(
         status: 409,
         message: (stored) => `An OAuth client named "${stored}" already exists`,
       },
-      hashedScope: () => [context().organizationId],
+      hashedScope: () => [],
       create: (name, extra) =>
         request("POST", "/api/oauth-clients", {
           name,
@@ -228,7 +228,14 @@ export function namedResources(
       // An OAuth client's update always sends its name.
       saveOtherField: async (row, name) =>
         request("PUT", `/api/oauth-clients/${row.id}`, {
-          name: name ?? (await storedRow("oauth_client", row.id)).name,
+          name:
+            name ??
+            (
+              await storedRow(
+                { kind: "oauthClient", table: "oauth_client" },
+                row.id,
+              )
+            ).name,
           ...OAUTH_CLIENT,
           icon: "🤖",
         }),
@@ -365,7 +372,12 @@ export function namedResources(
         message: (stored) =>
           `A key named "${stored}" already exists for this provider and Base URL. Give this key a different name.`,
       },
-      hashedScope: () => [providerKeyBaseUrlKey(context().providerKey.baseUrl)],
+      hashedScope: () =>
+        providerKeyNameClaimScope({
+          provider: context().providerKey.provider,
+          userId: null,
+          baseUrl: context().providerKey.baseUrl,
+        }),
       create: (name, extra) =>
         request("POST", "/api/llm-provider-api-keys", {
           name,
@@ -399,19 +411,20 @@ export function namedResources(
   ];
 }
 
-/** A row's name and claim columns, as stored. */
+/** A row's name and its active claim in `resource_name_claims`, as stored. */
 export async function storedRow(
-  table: string,
+  resource: Pick<NamedResource, "kind" | "table">,
   id: string,
 ): Promise<{
   name: string;
   nameKey: string | null;
-  nameKeySource: string | null;
 }> {
   const result = await db.execute(
-    sql.raw(
-      `SELECT name, name_key AS "nameKey", name_key_source AS "nameKeySource" FROM "${table}" WHERE id::text = '${id}'`,
-    ),
+    sql`SELECT t.name, c.name_key AS "nameKey"
+        FROM ${sql.raw(`"${resource.table}"`)} t
+        LEFT JOIN "resource_name_claims" c
+          ON c.resource_kind = ${resource.kind} AND c.resource_id = ${id}
+        WHERE t.id::text = ${id}`,
   );
   return result.rows[0] as never;
 }

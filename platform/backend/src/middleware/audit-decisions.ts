@@ -1295,6 +1295,11 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "worker-written search vocabulary derived from tool definitions",
   },
+  resourceNameClaimsTable: {
+    audited: false,
+    reason:
+      "server-side uniqueness bookkeeping written alongside audited named resources",
+  },
 } satisfies Record<keyof typeof schema, AuditDecision>;
 
 /**

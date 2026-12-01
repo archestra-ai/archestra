@@ -57,8 +57,10 @@ import { assertNameUpdateMatched } from "@/utils/name-conflict";
 import { escapeLikePattern } from "@/utils/sql-search";
 import {
   type NameClaim,
-  providerKeyNameClaimForInsert,
-  providerKeyNameClaimForUpdate,
+  providerKeyNameClaimScope,
+  releaseNameClaim,
+  syncNameClaimOnInsert,
+  syncNameClaimOnUpdate,
 } from "./_shared/name-claim";
 import ConversationModel from "./conversation";
 import CreatedByModel from "./created-by";
@@ -210,17 +212,20 @@ class LlmProviderApiKeyModel {
               ...(options && "apiKeyValue" in options
                 ? { credentialKind: credentialKindOf(options.apiKeyValue) }
                 : {}),
-              ...providerKeyNameClaimForInsert({
-                name: data.name,
-                baseUrl: data.baseUrl,
-                claim: options?.nameClaim,
-              }),
             },
             userIdField: "createdBy",
             transaction: tx,
           }),
         )
         .returning();
+      await syncNameClaimOnInsert(tx, {
+        kind: "providerKey",
+        resourceId: apiKey.id,
+        organizationId: apiKey.organizationId,
+        name: apiKey.name,
+        claim: options?.nameClaim,
+        hashedScope: providerKeyNameClaimScope(apiKey),
+      });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -1801,12 +1806,6 @@ class LlmProviderApiKeyModel {
           // the record so the next read classifies the new value, unless the
           // caller records it (recordCredentialKind) after this update.
           ...(data.secretId !== undefined && { credentialKind: null }),
-          ...(options?.nameClaim
-            ? providerKeyNameClaimForUpdate({
-                columns: schema.llmProviderApiKeysTable,
-                ...options.nameClaim,
-              })
-            : {}),
         })
         .where(
           and(
@@ -1818,6 +1817,21 @@ class LlmProviderApiKeyModel {
         .returning();
 
       assertNameUpdateMatched(updated, options?.nameClaim !== undefined);
+      if (
+        updated &&
+        (options?.nameClaim !== undefined ||
+          data.name !== undefined ||
+          data.baseUrl !== undefined)
+      ) {
+        await syncNameClaimOnUpdate(tx, {
+          kind: "providerKey",
+          resourceId: updated.id,
+          organizationId: updated.organizationId,
+          name: updated.name,
+          claim: options?.nameClaim?.claim,
+          hashedScope: providerKeyNameClaimScope(updated),
+        });
+      }
       return updated ?? null;
     });
   }
@@ -1826,12 +1840,17 @@ class LlmProviderApiKeyModel {
    * Delete an LLM provider API key.
    */
   static async delete(id: string): Promise<boolean> {
-    const result = await db
-      .delete(schema.llmProviderApiKeysTable)
-      .where(eq(schema.llmProviderApiKeysTable.id, id))
-      .returning({ id: schema.llmProviderApiKeysTable.id });
+    return db.transaction(async (tx) => {
+      const result = await tx
+        .delete(schema.llmProviderApiKeysTable)
+        .where(eq(schema.llmProviderApiKeysTable.id, id))
+        .returning({ id: schema.llmProviderApiKeysTable.id });
 
-    return result.length > 0;
+      if (result.length > 0) {
+        await releaseNameClaim(tx, { kind: "providerKey", resourceId: id });
+      }
+      return result.length > 0;
+    });
   }
 
   /**

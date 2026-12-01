@@ -33,30 +33,12 @@ export async function dropInvalidConcurrentIndexes(
       ORDER BY c.relname`,
     [names],
   );
-  const dropped = [];
   for (const { name } of rows) {
-    try {
-      await client.query(
-        `DROP INDEX ${concurrently ? "CONCURRENTLY " : ""}IF EXISTS "public"."${name.replaceAll('"', '""')}"`,
-      );
-      dropped.push(name);
-    } catch (error) {
-      // An orphaned build may finish while DROP waits for its lock. Only
-      // accept this catalog race if PostgreSQL now sees a valid index.
-      if (
-        error.code !== "XX000" ||
-        error.message !== "tuple concurrently updated"
-      )
-        throw error;
-      const result = await client.query(
-        `SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
-          WHERE c.relnamespace = 'public'::regnamespace AND c.relname = $1`,
-        [name],
-      );
-      if (!result.rows[0]?.indisvalid) throw error;
-    }
+    await client.query(
+      `DROP INDEX ${concurrently ? "CONCURRENTLY " : ""}IF EXISTS "public"."${name.replaceAll('"', '""')}"`,
+    );
   }
-  return dropped;
+  return rows.map(({ name }) => name);
 }
 
 function concurrentIndexNames(migrationsDir) {
@@ -77,4 +59,4 @@ function concurrentIndexNames(migrationsDir) {
 const LINE_COMMENT = /--[^\n]*/g;
 
 const CONCURRENT_INDEX =
-  /CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+IF\s+NOT\s+EXISTS\s+"([^"]+)"/gi;
+  /CREATE\s+INDEX\s+CONCURRENTLY\s+IF\s+NOT\s+EXISTS\s+"([^"]+)"/gi;

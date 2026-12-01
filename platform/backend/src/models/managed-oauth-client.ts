@@ -30,8 +30,9 @@ import { escapeLikePattern } from "@/utils/sql-search";
 import {
   keptNameCondition,
   type NameClaim,
-  nameClaimForInsert,
-  nameClaimForRename,
+  releaseNameClaim,
+  syncNameClaimOnInsert,
+  syncNameClaimOnUpdate,
 } from "./_shared/name-claim";
 import CreatedByModel, { lookupCreator } from "./created-by";
 import { OauthClientLabelModel } from "./entity-labels";
@@ -283,13 +284,15 @@ class ManagedOauthClientModel {
           metadata,
           createdAt: new Date(),
           updatedAt: new Date(),
-          ...nameClaimForInsert({
-            name: params.name,
-            claim: params.nameClaim,
-            hashedScope: nameClaimScope(params.organizationId),
-          }),
         })
         .returning();
+      await syncNameClaimOnInsert(tx, {
+        kind: "oauthClient",
+        resourceId: row.id,
+        organizationId: params.organizationId,
+        name: params.name,
+        claim: params.nameClaim,
+      });
 
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -503,14 +506,6 @@ class ManagedOauthClientModel {
         .update(schema.oauthClientsTable)
         .set({
           name: params.name,
-          ...(params.name === undefined
-            ? {}
-            : nameClaimForRename({
-                columns: schema.oauthClientsTable,
-                name: params.name,
-                claim: params.nameClaim,
-                hashedScope: nameClaimScope(params.organizationId),
-              })),
           ...(params.icon !== undefined ? { icon: params.icon } : {}),
           ...(params.serviceAccountId !== undefined
             ? { serviceAccountId: params.serviceAccountId }
@@ -540,6 +535,15 @@ class ManagedOauthClientModel {
         )
         .returning();
       assertNameUpdateMatched(row, typeof params.nameClaim === "object");
+      if (row && params.name !== undefined) {
+        await syncNameClaimOnUpdate(tx, {
+          kind: "oauthClient",
+          resourceId: row.id,
+          organizationId: params.organizationId,
+          name: row.name ?? "",
+          claim: params.nameClaim,
+        });
+      }
       return row;
     });
 
@@ -559,6 +563,10 @@ class ManagedOauthClientModel {
         )
         .returning({ id: schema.oauthClientsTable.id });
       if (result.length === 0) return false;
+      await releaseNameClaim(tx, {
+        kind: "oauthClient",
+        resourceId: params.id,
+      });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -950,12 +958,4 @@ function clientScopes(
   )
     scopes.push(A2A_OAUTH_SCOPE);
   return [...new Set(scopes)];
-}
-
-/**
- * A client's organization lives in `metadata`, which is no column of the name
- * index, so it is part of the digest the index compares.
- */
-function nameClaimScope(organizationId: string): string[] {
-  return [organizationId];
 }

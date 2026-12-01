@@ -11,5 +11,22 @@
     "nursery": "off"
   },
   "ignorePatterns": ["*", "!*/", "!*.ts", "!*.tsx", "*.gen.ts", "*.generated.ts", "dist/"],
-  "rules": {}
+  "rules": {
+    "shadcn/no-restyle": ["warn", { "allow": ["layout"] }],
+    "shadcn/no-raw-colors": "warn",
+    "shadcn/no-arbitrary-values": ["warn", { "allow": ["layout"] }],
+    "shadcn/no-inline-styles": "warn",
+    "shadcn/require-static-classes": "warn",
+    "shadcn/no-unknown-classes": "warn"
+  },
+  "overrides": [
+    {
+      "files": ["src/components/ui/**"],
+      "rules": {
+        "shadcn/no-restyle": "off",
+        "shadcn/no-arbitrary-values": "off",
+        "shadcn/require-static-classes": "off"
+      }
+    }
+  ]
 }

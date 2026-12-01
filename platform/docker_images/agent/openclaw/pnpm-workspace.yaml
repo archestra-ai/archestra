@@ -7,10 +7,14 @@ minimumReleaseAgeExclude:
   - tar
   - undici
   - zod
+  # CVE-2026-137199: exact urgent fix published 2026-11-29 03:57:00 UTC.
+  # Remove after 2026-12-06 03:57:00 UTC when the 7-day window clears.
+  - cross-spawn@7.1.2
 overrides:
   "@modelcontextprotocol/sdk@<1.32.0": 1.32.0
   "body-parser@>=2.0.0 <2.4.0": 2.4.0
   "brace-expansion@>=5.0.0 <5.0.12": 5.0.12
+  "cross-spawn@>=7.0.0 <7.1.2": 7.1.2
   "tar@>=7.0.0 <7.5.21": 7.5.21
   "undici@>=6.0.0 <6.29.1": 6.29.1
   "undici@>=8.0.0 <8.12.2": 8.12.2

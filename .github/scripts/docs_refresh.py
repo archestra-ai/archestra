@@ -55,7 +55,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       number url state body baseRefName headRefOid
       mergeQueueEntry { state }
       timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
-        totalCount
+        filteredCount
         nodes { ... on RemovedFromMergeQueueEvent { reason } }
       }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
@@ -128,7 +128,8 @@ def removals(pull):
     items = pull.get("timelineItems") or {}
     nodes = items.get("nodes") or [{}]
     reason = str(nodes[-1].get("reason") or "unknown")
-    return items.get("totalCount") or 0, reason if re.fullmatch(r"[\w ]{1,40}", reason) else "unknown"
+    # filteredCount counts the removals; totalCount counts every timeline item.
+    return items.get("filteredCount") or 0, reason if re.fullmatch(r"[\w ]{1,40}", reason) else "unknown"
 
 
 def describe(pull):

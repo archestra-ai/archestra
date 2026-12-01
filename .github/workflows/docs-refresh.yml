@@ -6,11 +6,13 @@ name: Docs Refresh
 #
 # Branches: main, and every supported release line in
 # .github/backport-targets.json that has this workflow, since the website
-# publishes each line's docs. Each branch is measured from its own source.
+# publishes each line's docs. Each branch runs its own copy of this file and
+# measures its own source: the scheduled run on main refreshes main and
+# starts one run per release line. No run checks out another branch's code.
 # Main's pull request auto-merges; a release line's waits for review, as
 # every change to a release line does.
 #
-# One Slack message per run says what each branch got, and the `sync` job
+# One Slack message per run says what its branch got, and main's `sync` job
 # keeps it current as the pull requests queue, merge or fail
 # (.github/scripts/docs_refresh.py). Polling instead of a pull request
 # trigger, for the reasons in issue-fixer-pr-state.yml.
@@ -18,72 +20,54 @@ on:
   schedule:
     - cron: "0 6 * * 1" # Mondays 06:00 UTC: the refresh.
     - cron: "*/15 * * * *" # The Slack message of the last refresh.
-  workflow_dispatch:
-    inputs:
-      branches:
-        description: Comma-separated branches to refresh (empty = main and every release line that has this workflow)
-        required: false
-        default: ""
+  workflow_dispatch: # Refreshes the branch it is run on.
 
 permissions: {}
 
 # One refresh at a time and one message update at a time; neither waits for
 # the other.
 concurrency:
-  group: docs-refresh-${{ github.event.schedule == '*/15 * * * *' && 'sync' || 'refresh' }}
+  group: docs-refresh-${{ github.ref_name }}-${{ github.event.schedule == '*/15 * * * *' && 'sync' || 'refresh' }}
   cancel-in-progress: false
 
 jobs:
-  targets:
-    name: Select branches
-    if: >-
-      github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * 1')
+  release-lines:
+    name: Start release lines
+    if: github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && github.event.schedule == '0 6 * * 1'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
-    outputs:
-      branches: ${{ steps.select.outputs.branches }}
+      actions: write # Start this workflow on each release line.
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: .github/backport-targets.json
-      - name: Select the branches that have this workflow
-        id: select
+      - name: Run this workflow on each release line that has it
         env:
           GH_TOKEN: ${{ github.token }}
-          REQUESTED: ${{ inputs.branches }}
         run: |
           set -euo pipefail
-          if [[ -n "$REQUESTED" ]]; then
-            mapfile -t candidates < <(tr ',' '\n' <<<"$REQUESTED" | sed 's/^ *//; s/ *$//' | grep .)
-          else
-            mapfile -t candidates < <(echo main; jq -er '.branches[]' .github/backport-targets.json)
-          fi
-          selected=()
-          for branch in "${candidates[@]}"; do
-            if [[ ! "$branch" =~ ^(main|release/[0-9]+\.[0-9]+)$ ]]; then
+          jq -er '.branches[]' .github/backport-targets.json | while read -r branch; do
+            if [[ ! "$branch" =~ ^release/[0-9]+\.[0-9]+$ ]]; then
               echo "::error::Unexpected branch: $branch"
               exit 1
             fi
             if gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/docs-refresh.yml?ref=$branch" --silent 2>/dev/null; then
-              selected+=("$branch")
+              gh workflow run docs-refresh.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
+              echo "Started on $branch."
             else
               echo "::notice::$branch has no Docs Refresh workflow; skipped."
             fi
           done
-          echo "branches=$(jq -cn '$ARGS.positional' --args "${selected[@]}")" >> "$GITHUB_OUTPUT"
 
   screenshots:
-    name: Capture screenshots (${{ matrix.branch }})
-    needs: targets
-    if: needs.targets.outputs.branches != '[]'
-    strategy:
-      fail-fast: false
-      matrix:
-        branch: ${{ fromJSON(needs.targets.outputs.branches) }}
+    name: Capture screenshots
+    if: >-
+      github.repository == 'archestra-ai/archestra' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) &&
+      (github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * 1')
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-8core' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.
     timeout-minutes: 60
     permissions:
@@ -92,34 +76,27 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ matrix.branch }}
       - uses: $/.github/actions/capture-docs-screenshots
       - name: Collect the images that changed
-        id: collect
-        env:
-          BRANCH: ${{ matrix.branch }}
         run: |
           set -euo pipefail
           git add -A -- docs/assets/automated_screenshots
           git diff --cached --name-only -z --diff-filter=AM -- docs/assets/automated_screenshots > "$RUNNER_TEMP/changed"
-          echo "slug=${BRANCH//\//-}" >> "$GITHUB_OUTPUT"
           tar --null --files-from="$RUNNER_TEMP/changed" -cf "$RUNNER_TEMP/screenshots.tar"
           echo "$(tr -cd '\0' < "$RUNNER_TEMP/changed" | wc -c) screenshot(s) changed."
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: docs-refresh-screenshots-${{ steps.collect.outputs.slug }}
+          name: docs-refresh-screenshots
           path: ${{ runner.temp }}/screenshots.tar
           if-no-files-found: error
           retention-days: 7
 
   benchmark:
-    name: Measure LLM proxy (${{ matrix.branch }})
-    needs: targets
-    if: needs.targets.outputs.branches != '[]'
-    strategy:
-      fail-fast: false
-      matrix:
-        branch: ${{ fromJSON(needs.targets.outputs.branches) }}
+    name: Measure LLM proxy
+    if: >-
+      github.repository == 'archestra-ai/archestra' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) &&
+      (github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * 1')
     # Standard GCE VMs, never Spot: a preemption would cut a run short, and
     # every run gets the same CPU, unlike GitHub's pool.
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-16core' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.
@@ -135,14 +112,9 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ matrix.branch }}
       - name: Record the measured commit
         id: source
-        env:
-          BRANCH: ${{ matrix.branch }}
-        run: |
-          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "slug=${BRANCH//\//-}" >> "$GITHUB_OUTPUT"
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@v6.1.1
         with:
           version: 11.9.0
@@ -173,51 +145,42 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: docs-refresh-benchmark-${{ steps.source.outputs.slug }}
+          name: docs-refresh-benchmark
           path: platform/benchmarks/results/
           retention-days: 90
 
   publish:
-    name: Open pull request (${{ matrix.branch }})
-    needs: [targets, screenshots, benchmark]
-    if: ${{ !cancelled() && needs.targets.result == 'success' && needs.targets.outputs.branches != '[]' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        branch: ${{ fromJSON(needs.targets.outputs.branches) }}
+    name: Open pull request
+    needs: [screenshots, benchmark]
+    if: ${{ !cancelled() && (needs.screenshots.result == 'success' || needs.screenshots.result == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
     env:
-      BRANCH: ${{ matrix.branch }}
-      HEAD: automation/docs-refresh/${{ matrix.branch }}
+      BRANCH: ${{ github.ref_name }}
+      HEAD: automation/docs-refresh/${{ github.ref_name }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      # The updater and its inputs' parsers run from main, never from the
-      # measured branch or from an artifact.
-      - name: Checkout the updater from main
+      # The updater runs from a checkout the artifacts are never written to.
+      - name: Checkout the updater
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          ref: main
           path: tools
           sparse-checkout: |
             .github/scripts
-      - name: Name the artifacts
-        id: names
-        run: echo "slug=${BRANCH//\//-}" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v8.0.2
         id: screenshots
         continue-on-error: true
         with:
-          name: docs-refresh-screenshots-${{ steps.names.outputs.slug }}
+          name: docs-refresh-screenshots
           path: artifacts/screenshots
       - uses: actions/download-artifact@v8.0.2
         id: benchmark
         continue-on-error: true
         with:
-          name: docs-refresh-benchmark-${{ steps.names.outputs.slug }}
+          name: docs-refresh-benchmark
           path: artifacts/benchmark
       # The App token makes the push and the pull request trigger ordinary CI.
       - name: Generate releaser token
@@ -232,7 +195,6 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: true # zizmor: ignore[artipacked] the job pushes the refresh branch.
-          ref: ${{ matrix.branch }}
           path: target
           token: ${{ steps.token.outputs.token }}
       - name: Configure Git identity
@@ -250,7 +212,7 @@ jobs:
         id: tables
         if: steps.benchmark.outcome == 'success'
         env:
-          REF: ${{ matrix.branch }}
+          REF: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           results=artifacts/benchmark
@@ -312,17 +274,17 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: docs-refresh-outcome-${{ steps.names.outputs.slug }}
+          name: docs-refresh-outcome
           path: outcome.json
           if-no-files-found: error
           retention-days: 7
 
   announce:
     name: Post the run to Slack
-    needs: [targets, screenshots, benchmark, publish]
+    needs: [screenshots, benchmark, publish]
     # Until both repository variables are set, the job skips quietly.
     if: >-
-      ${{ !cancelled() && needs.targets.result == 'success' && needs.targets.outputs.branches != '[]' &&
+      ${{ !cancelled() && needs.publish.result != 'skipped' &&
       vars.DOCS_REFRESH_GCP_SERVICE_ACCOUNT != '' && vars.DOCS_REFRESH_SLACK_CHANNEL_ID != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -338,9 +300,9 @@ jobs:
           sparse-checkout: .github/scripts
       - uses: actions/download-artifact@v8.0.2
         with:
-          pattern: docs-refresh-outcome-*
+          name: docs-refresh-outcome
           path: outcomes
-      - name: Add each branch's failed jobs
+      - name: Add the run's failed jobs
         id: targets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -348,7 +310,7 @@ jobs:
         run: |
           set -euo pipefail
           failed="$(gh api --paginate "$JOBS_URL?per_page=100" --jq '[.jobs[] | select(.conclusion == "failure") | {name, url: .html_url}]' | jq -s add)"
-          targets="$(jq -cs --argjson failed "$failed" 'map(. as $t | . + {failures: [$failed[] | select(.name | endswith("(" + $t.base + ")"))]})' outcomes/*/outcome.json)"
+          targets="$(jq -cs --argjson failed "$failed" 'map(. + {failures: $failed})' outcomes/outcome.json)"
           echo "$targets"
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
       - name: Authenticate to read the bot token

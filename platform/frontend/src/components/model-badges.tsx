@@ -150,29 +150,3 @@ export function EmbeddingModelBadge() {
     </Badge>
   );
 }
-
-export function PriceSourceBadge({ source }: { source: string }) {
-  if (source === "custom") {
-    return (
-      <Badge
-        variant="ghost"
-        size="xs"
-        className="text-blue-700 dark:text-blue-400 bg-blue-100 dark:bg-blue-950"
-      >
-        custom
-      </Badge>
-    );
-  }
-  if (source === "default") {
-    return (
-      <Badge
-        variant="ghost"
-        size="xs"
-        className="text-muted-foreground bg-muted"
-      >
-        default
-      </Badge>
-    );
-  }
-  return null;
-}

@@ -2,6 +2,7 @@
 title: User Provisioning from Microsoft Entra ID
 description: Let Microsoft Entra ID create and deactivate Archestra users
 order: 3
+enterprise: "user provisioning (SCIM)"
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->

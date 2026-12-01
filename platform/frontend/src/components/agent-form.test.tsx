@@ -1077,10 +1077,6 @@ vi.mock("@/components/create-llm-provider-api-key-dialog", () => ({
     ) : null,
 }));
 
-vi.mock("@/components/share-personal-credentials-dialog", () => ({
-  SharePersonalCredentialsDialog: () => null,
-}));
-
 vi.mock("@/components/environment-selector", () => ({
   EnvironmentSelector: ({
     disabled,

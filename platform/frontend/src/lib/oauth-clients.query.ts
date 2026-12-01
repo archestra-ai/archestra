@@ -121,10 +121,12 @@ export function useOauthClients(params?: OauthClientsParams) {
 }
 
 /** One client, for its own page. `null` when it does not exist (or is hidden). */
-export function useOauthClient(id: string) {
+export function useOauthClient(id: string | null | undefined) {
   return useQuery({
     queryKey: ["oauth-clients", "detail", id],
+    enabled: Boolean(id),
     queryFn: async () => {
+      if (!id) return null;
       const { data, error } = await getOauthClient({ path: { id } });
       // The page renders its own QueryLoadError panel.
       throwOnApiError(error, { toastOnError: false, allowNotFound: true });

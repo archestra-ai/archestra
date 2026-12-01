@@ -61,6 +61,8 @@ const client = {
     },
   ],
   includeFutureProviders: false,
+  modelPoolIds: [],
+  autoRouterIds: [],
   redirectUris: [],
   disabled: false,
   labels: [],
@@ -71,6 +73,7 @@ const client = {
     limitValue: 200,
     cleanupInterval: "calendar_month",
     currentUsage: 34,
+    estimatedUsage: false,
   },
   createdAt: "2026-09-01T00:00:00.000Z",
 };
@@ -169,10 +172,27 @@ describe("OauthClientsPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("lists each client's APIs, opens its page on a row click, and its edit page from Edit", async () => {
+  it("lists each client's APIs, opens its page on a row click, and opens the edit wizard dialog from Edit", async () => {
+    const iconClient = { ...client, icon: "🧪" };
     server.use(
       http.get(`${API_ORIGIN}/api/oauth-clients`, () =>
-        HttpResponse.json(page([{ ...client, icon: "🧪" }])),
+        HttpResponse.json(page([iconClient])),
+      ),
+      http.get(`${API_ORIGIN}/api/oauth-clients/client-1`, () =>
+        HttpResponse.json(iconClient),
+      ),
+      http.get(`${API_ORIGIN}/api/service-accounts`, () =>
+        HttpResponse.json([]),
+      ),
+      http.get(`${API_ORIGIN}/api/model-pools`, () => HttpResponse.json([])),
+      http.get(`${API_ORIGIN}/api/auto-routing/routers/available`, () =>
+        HttpResponse.json([]),
+      ),
+      http.get(`${API_ORIGIN}/api/auto-routing/routers`, () =>
+        HttpResponse.json([]),
+      ),
+      http.get(`${API_ORIGIN}/api/llm-models/key-model-ids`, () =>
+        HttpResponse.json([]),
       ),
     );
     const push = vi.fn();
@@ -191,11 +211,21 @@ describe("OauthClientsPage", () => {
     await user.click(within(row).getByText("A2A"));
     expect(push).toHaveBeenLastCalledWith("/settings/oauth-clients/client-1");
 
+    push.mockClear();
     await user.click(within(row).getByRole("button", { name: /Edit/ }));
-    // From the list, the edit page's back link returns to the list.
-    expect(push).toHaveBeenLastCalledWith(
-      "/settings/oauth-clients/client-1/edit?from=list",
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit Combined bot",
+    });
+    expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveValue(
+      "Combined bot",
     );
+    expect(
+      within(dialog).getByRole("button", { name: "Details" }),
+    ).toBeVisible();
+    expect(
+      within(dialog).getByRole("button", { name: "Access" }),
+    ).toBeVisible();
+    expect(push).not.toHaveBeenCalled();
   });
 
   it("loads a capability filter from the URL and keeps combined clients visible", async () => {

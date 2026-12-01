@@ -1,12 +1,7 @@
 "use client";
 
-import { ErrorBoundary } from "@/app/_parts/error-boundary";
-import { OAuthClientCreatePage } from "../_parts/oauth-client-create-page";
+import { ClientRedirect } from "@/components/client-redirect";
 
 export default function NewOauthClientPage() {
-  return (
-    <ErrorBoundary>
-      <OAuthClientCreatePage />
-    </ErrorBoundary>
-  );
+  return <ClientRedirect to="/settings/oauth-clients?create=1" />;
 }

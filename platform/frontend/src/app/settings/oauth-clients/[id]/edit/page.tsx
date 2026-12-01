@@ -1,14 +1,14 @@
 "use client";
 
-import { ErrorBoundary } from "@/app/_parts/error-boundary";
-import { useParams } from "@/lib/navigation";
-import { OAuthClientEditPage } from "../../_parts/oauth-client-edit-page";
+import { ClientRedirect } from "@/components/client-redirect";
+import { useParams, useSearchParams } from "@/lib/navigation";
 
 export default function EditOauthClientPage() {
   const { id } = useParams<{ id: string }>();
-  return (
-    <ErrorBoundary>
-      <OAuthClientEditPage oauthClientId={id} />
-    </ErrorBoundary>
-  );
+  const searchParams = useSearchParams();
+  const fromList = searchParams.get("from") === "list";
+  const target = fromList
+    ? `/settings/oauth-clients?edit=${encodeURIComponent(id)}`
+    : `/settings/oauth-clients/${encodeURIComponent(id)}?edit=1`;
+  return <ClientRedirect to={target} />;
 }

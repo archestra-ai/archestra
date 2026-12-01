@@ -545,9 +545,12 @@ export function useFocusFirstOauthClientProblem(
   );
   useEffect(() => {
     if (!attempts && !stepAttempts) return;
-    const marked = containerRef.current?.querySelector<HTMLElement>(
-      '[aria-invalid="true"], [data-invalid="true"]',
+    const candidates = Array.from(
+      containerRef.current?.querySelectorAll<HTMLElement>(
+        '[aria-invalid="true"], [data-invalid="true"]',
+      ) ?? [],
     );
+    const marked = candidates.find((el) => !el.closest("[hidden]"));
     if (!marked) return;
     const target = marked.matches(FOCUSABLE_SELECTOR)
       ? marked

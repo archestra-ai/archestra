@@ -62,6 +62,7 @@ import {
   useRotateOauthClientSecret,
 } from "@/lib/oauth-clients.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
+import { OAuthClientWizardDialog } from "./_parts/oauth-client-wizard-dialog";
 
 type Client = archestraApiTypes.GetOauthClientsResponses["200"]["data"][number];
 
@@ -122,10 +123,15 @@ function OauthClientsList() {
   const rotate = useRotateOauthClientSecret();
   const remove = useDeleteOauthClient();
   const bulkDelete = useBulkDeleteOauthClients();
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [rotating, setRotating] = useState<Client | null>(null);
   const [deleting, setDeleting] = useState<Client | null>(null);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [revealed, setRevealed] = useState<CreatedCredentials | null>(null);
+  const createFromUrl = searchParams.get("create") === "1";
+  const editIdFromUrl = searchParams.get("edit");
+  const activeEditId = editingId ?? editIdFromUrl;
   const filtered = Boolean(
     search ||
     labels ||
@@ -168,13 +174,13 @@ function OauthClientsList() {
       <PermissionButton
         permissions={{ oauthClient: ["create"] }}
         size="sm"
-        onClick={() => router.push("/settings/oauth-clients/new")}
+        onClick={() => setCreateOpen(true)}
       >
         <Plus className="size-4" />
         <span>Create OAuth client</span>
       </PermissionButton>
     ),
-    [router],
+    [],
   );
 
   useEffect(() => {
@@ -250,12 +256,7 @@ function OauthClientsList() {
                 icon: <Pencil className="size-4" />,
                 label: "Edit",
                 permissions: { oauthClient: ["update"] },
-                // The edit page's back link returns here, not to the
-                // client's page, when it was opened from the list.
-                onClick: () =>
-                  router.push(
-                    `/settings/oauth-clients/${row.original.id}/edit?from=list`,
-                  ),
+                onClick: () => setEditingId(row.original.id),
               },
             ]}
             dropdownActions={[
@@ -277,7 +278,7 @@ function OauthClientsList() {
         ),
       },
     ],
-    [router],
+    [],
   );
 
   if (query.isLoadingError)
@@ -420,6 +421,31 @@ function OauthClientsList() {
           flexibleColumnIds={["name"]}
         />
       </div>
+      {(createOpen || createFromUrl) && (
+        <OAuthClientWizardDialog
+          open
+          onOpenChange={(nextOpen) => {
+            setCreateOpen(nextOpen);
+            if (!nextOpen && createFromUrl) {
+              updateQueryParams({ create: null });
+            }
+          }}
+        />
+      )}
+      {activeEditId !== null && (
+        <OAuthClientWizardDialog
+          open
+          oauthClientId={activeEditId}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) {
+              setEditingId(null);
+              if (editIdFromUrl) {
+                updateQueryParams({ edit: null });
+              }
+            }
+          }}
+        />
+      )}
       <OAuthClientCreatedDialog
         open={!!revealed}
         onOpenChange={(open) => {

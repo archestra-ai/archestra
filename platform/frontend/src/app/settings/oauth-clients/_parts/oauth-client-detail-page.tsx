@@ -11,7 +11,7 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
@@ -68,6 +68,7 @@ import {
 } from "@/lib/oauth-clients.query";
 import { useServiceAccount } from "@/lib/service-account.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
+import { OAuthClientWizardDialog } from "./oauth-client-wizard-dialog";
 
 const LIST_HREF = "/settings/oauth-clients";
 
@@ -104,9 +105,25 @@ export function OAuthClientDetailPage({
   );
   const rotate = useRotateOauthClientSecret();
   const remove = useDeleteOauthClient();
+  const [editOpen, setEditOpen] = useState(false);
   const [rotateOpen, setRotateOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [isLeavingAfterDelete, setIsLeavingAfterDelete] = useState(false);
+  const editFromUrl = searchParams.get("edit") === "1";
+
+  const handleEditOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      setEditOpen(nextOpen);
+      if (!nextOpen && editFromUrl) {
+        const params = new URLSearchParams(searchParams.toString());
+        params.delete("edit");
+        const query = params.toString();
+        const target = query ? `${pathname}?${query}` : pathname;
+        (router.replace ?? router.push)(target);
+      }
+    },
+    [editFromUrl, pathname, router, searchParams],
+  );
   const heldClientRef = useRef<typeof client>(null);
   if (client) heldClientRef.current = client;
   const displayedClient = isLeavingAfterDelete
@@ -171,7 +188,6 @@ export function OAuthClientDetailPage({
       setActionButton(null);
       return;
     }
-    const editHref = `${LIST_HREF}/${displayedClient.id}/edit`;
     const primary =
       activeTab === "federated-credentials" ? (
         federationAvailable ? (
@@ -190,7 +206,7 @@ export function OAuthClientDetailPage({
           permissions={{ oauthClient: ["update"] }}
           permissionScope={displayedClient.id}
           size="sm"
-          onClick={() => router.push(editHref)}
+          onClick={() => setEditOpen(true)}
         >
           <Pencil className="size-4" />
           <span className="max-sm:sr-only">Edit</span>
@@ -209,7 +225,7 @@ export function OAuthClientDetailPage({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {canUpdate && activeTab !== "overview" && (
-                <DropdownMenuItem onClick={() => router.push(editHref)}>
+                <DropdownMenuItem onClick={() => setEditOpen(true)}>
                   <Pencil className="size-4" />
                   Edit OAuth client
                 </DropdownMenuItem>
@@ -300,6 +316,13 @@ export function OAuthClientDetailPage({
         />
       )}
       {/* SPDX-SnippetEnd */}
+      {(editOpen || editFromUrl) && canUpdate !== false && (
+        <OAuthClientWizardDialog
+          open
+          oauthClientId={displayedClient.id}
+          onOpenChange={handleEditOpenChange}
+        />
+      )}
       <OAuthClientCreatedDialog
         open={!!revealed}
         onOpenChange={(open) => {

@@ -1,6 +1,8 @@
+import type { UIMessage } from "@ai-sdk/react";
 import type { ArchestraToolShortName } from "@archestra/shared";
 import { describe, expect, it } from "vitest";
 import {
+  collectRemedyTargets,
   collectRemedyTargetsFromCalls,
   linearizeGuardedCalls,
   type RemedyToolCall,
@@ -318,6 +320,164 @@ describe("remedy targets", () => {
     expect(
       result.byMemberToolCallId.get("blocked-fs")?.releasedToolCallId,
     ).toBeNull();
+  });
+
+  it("matches no-argument run_tool retries when tool_args is omitted while keeping malformed JSON distinct", () => {
+    const calls: RemedyToolCall[] = [
+      blockedCall("blocked-whoami", "archestra__whoami", {}, "offer-whoami"),
+      allowedCall("unrelated", "fs__list_dir"),
+      remedyCall("remedy-whoami", "offer-whoami"),
+      {
+        toolName: "archestra__run_tool",
+        part: toolPart("retry-malformed", "archestra__run_tool", {
+          tool_name: "whoami",
+          tool_args: "{not-json",
+        }),
+      },
+      {
+        toolName: "archestra__run_tool",
+        part: toolPart("retry-omitted-args", "archestra__run_tool", {
+          tool_name: "whoami",
+        }),
+      },
+    ];
+    const result = collectRemedyTargetsFromCalls(calls, getToolShortName);
+
+    expect(
+      result.byMemberToolCallId.get("blocked-whoami")?.releasedToolCallId,
+    ).toBe("retry-omitted-args");
+    expect(
+      linearizeGuardedCalls(calls, (call) => call.part.toolCallId, result).map(
+        (call) => call.part.toolCallId,
+      ),
+    ).toEqual([
+      "blocked-whoami",
+      "remedy-whoami",
+      "retry-omitted-args",
+      "unrelated",
+      "retry-malformed",
+    ]);
+  });
+
+  it("retains released retries in their chain when execution fails with output-error or isError", () => {
+    const calls: RemedyToolCall[] = [
+      blockedCall("blocked-a", "fs__read_file", { path: "/a" }, "offer-a"),
+      blockedCall("blocked-b", "fs__read_file", { path: "/b" }, "offer-b"),
+      allowedCall("clock", "workspace__clock"),
+      remedyCall("remedy-a", "offer-a"),
+      remedyCall("remedy-b", "offer-b"),
+      {
+        toolName: "fs__read_file",
+        part: {
+          ...toolPart("retry-a-err", "fs__read_file", { path: "/a" }),
+          state: "output-error",
+          output: undefined,
+        } as never,
+        errorText: "ENOENT: file /a does not exist",
+      },
+      {
+        toolName: "fs__read_file",
+        part: toolPart(
+          "retry-b-is-error",
+          "fs__read_file",
+          { path: "/b" },
+          { isError: true, content: "Upstream timeout reading /b" },
+        ),
+      },
+    ];
+    const result = collectRemedyTargetsFromCalls(calls, getToolShortName);
+
+    expect(result.byMemberToolCallId.get("blocked-a")?.releasedToolCallId).toBe(
+      "retry-a-err",
+    );
+    expect(result.byMemberToolCallId.get("blocked-b")?.releasedToolCallId).toBe(
+      "retry-b-is-error",
+    );
+    expect(
+      linearizeGuardedCalls(calls, (call) => call.part.toolCallId, result).map(
+        (call) => call.part.toolCallId,
+      ),
+    ).toEqual([
+      "blocked-a",
+      "remedy-a",
+      "retry-a-err",
+      "blocked-b",
+      "remedy-b",
+      "retry-b-is-error",
+      "clock",
+    ]);
+  });
+
+  it("keeps a retry linked across messages as it transitions from running to a duplicate output-error result part", () => {
+    const ruling =
+      '[appa] Blocked.\n  - archestra__execute_remedy_plan(offer_id: "offer-msg", plan: "Continue")';
+    const baseMessages = (settledRetryPart?: Record<string, unknown>) =>
+      [
+        {
+          id: "assistant-1",
+          role: "assistant",
+          parts: [
+            {
+              type: "tool-archestra__get_remedy_plans",
+              toolCallId: "msg-blocked",
+              state: "output-available",
+              input: {
+                tool: "fs__read_file",
+                arguments: { path: "/missing.txt" },
+                ruling,
+                notice: { call_id: "msg-blocked" },
+              },
+              output: ruling,
+            },
+          ],
+        },
+        {
+          id: "assistant-2",
+          role: "assistant",
+          parts: [
+            {
+              type: "tool-workspace__clock",
+              toolCallId: "msg-clock",
+              state: "output-available",
+              input: {},
+              output: "noon",
+            },
+            {
+              type: "tool-archestra__execute_remedy_plan",
+              toolCallId: "msg-remedy",
+              state: "output-available",
+              input: { offer_id: "offer-msg", plan: "Continue" },
+              output: "[appa] Authorized.",
+            },
+            {
+              type: "tool-fs__read_file",
+              toolCallId: "msg-retry",
+              state: "input-available",
+              input: { path: "/missing.txt" },
+            },
+            ...(settledRetryPart ? [settledRetryPart] : []),
+          ],
+        },
+      ] as unknown as UIMessage[];
+
+    const whileRunning = collectRemedyTargets(baseMessages(), getToolShortName);
+    expect(
+      whileRunning.byMemberToolCallId.get("msg-blocked")?.releasedToolCallId,
+    ).toBe("msg-retry");
+
+    const afterError = collectRemedyTargets(
+      baseMessages({
+        type: "tool-fs__read_file",
+        toolCallId: "msg-retry",
+        state: "output-error",
+        input: { path: "/missing.txt" },
+        errorText: "ENOENT: /missing.txt",
+      }),
+      getToolShortName,
+    );
+    expect(
+      afterError.byMemberToolCallId.get("msg-blocked")?.releasedToolCallId,
+    ).toBe("msg-retry");
   });
 
   it("reads an unquoted offer id from a refusal error without tool output", () => {

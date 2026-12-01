@@ -92,16 +92,11 @@ export function collectRemedyTargets(
       const toolPart = part as ToolUIPart | DynamicToolUIPart;
       const existing = byToolCallId.get(part.toolCallId);
       if (existing) {
-        if (
-          toolPart.state === "output-available" &&
-          existing.part.state !== "output-available"
-        ) {
-          existing.toolResultPart = toolPart;
-          existing.errorText = getToolErrorText({
-            part: existing.part,
-            toolResultPart: toolPart,
-          });
-        }
+        existing.toolResultPart = toolPart;
+        existing.errorText = getToolErrorText({
+          part: existing.part,
+          toolResultPart: toolPart,
+        });
         continue;
       }
       const call: RemedyToolCall = {
@@ -180,16 +175,13 @@ export function collectRemedyTargetsFromCalls(
           toolResultPart: call.toolResultPart ?? null,
         });
       const resultState = (call.toolResultPart ?? call.part).state;
-      const isRefusal =
-        Boolean(errorText) ||
-        resultState === "output-error" ||
-        isFlaggedErrorOutput(output) ||
-        hasExplicitRefusalMetadata(output);
-      if (isRefusal) {
-        offerIds = uniqueStrings([
-          ...extractOfferIds(output),
-          ...extractOfferIds(errorText),
-        ]);
+      const refusalOfferIds = collectPostCallRefusalOfferIds({
+        output,
+        errorText,
+        resultState,
+      });
+      if (refusalOfferIds.length > 0) {
+        offerIds = refusalOfferIds;
         attemptedCall = resolved;
       } else {
         const candidateInput = withoutProxyTransportArguments({
@@ -425,12 +417,50 @@ function resolveCall(
     return { toolName, input: call.part.input };
   }
   const wrapped = call.part.input as { tool_args?: unknown } | undefined;
-  return { toolName, input: runToolArguments(wrapped?.tool_args) };
+  const rawToolArgs = wrapped?.tool_args;
+  return {
+    toolName,
+    input: rawToolArgs === undefined ? {} : runToolArguments(rawToolArgs),
+  };
 }
 
 function remedyOfferId(input: unknown): string | null {
   if (!isRecord(input)) return null;
   return nonEmptyString(input.offer_id);
+}
+
+function collectPostCallRefusalOfferIds({
+  output,
+  errorText,
+  resultState,
+}: {
+  output: unknown;
+  errorText: string | undefined;
+  resultState: string | undefined;
+}): string[] {
+  const hasErrorSignal =
+    Boolean(errorText) ||
+    resultState === "output-error" ||
+    isFlaggedErrorOutput(output);
+
+  if (hasExplicitRefusalMetadata(output)) {
+    return uniqueStrings([
+      ...structuredOfferIds(output),
+      ...extractOfferIds(output),
+      ...extractOfferIds(errorText),
+    ]);
+  }
+
+  if (!hasErrorSignal) {
+    return [];
+  }
+
+  const structured = structuredOfferIds(output);
+  const guardrailsOffers = [
+    ...(hasGuardrailsMarker(output) ? extractOfferIds(output) : []),
+    ...(hasGuardrailsMarker(errorText) ? extractOfferIds(errorText) : []),
+  ];
+  return uniqueStrings([...structured, ...guardrailsOffers]);
 }
 
 function extractOfferIds(value: unknown): string[] {
@@ -445,6 +475,48 @@ function extractOfferIds(value: unknown): string[] {
     ...(own ? [own] : []),
     ...Object.values(value).flatMap(extractOfferIds),
   ]);
+}
+
+function structuredOfferIds(value: unknown): string[] {
+  if (typeof value === "string") {
+    try {
+      return structuredOfferIds(JSON.parse(value));
+    } catch {
+      return [];
+    }
+  }
+  if (Array.isArray(value)) {
+    return uniqueStrings(value.flatMap(structuredOfferIds));
+  }
+  if (!isRecord(value)) return [];
+  const direct = readOffersArray(value.offers);
+  const structured = isRecord(value.structuredContent)
+    ? readOffersArray(value.structuredContent.offers)
+    : [];
+  const contentOffers = Array.isArray(value.content)
+    ? value.content.flatMap((item) =>
+        isRecord(item) && typeof item.text === "string"
+          ? structuredOfferIds(item.text)
+          : [],
+      )
+    : [];
+  return uniqueStrings([...direct, ...structured, ...contentOffers]);
+}
+
+function readOffersArray(offers: unknown): string[] {
+  if (!Array.isArray(offers)) return [];
+  return offers.flatMap((offer) => {
+    if (!isRecord(offer)) return [];
+    const id = nonEmptyString(offer.offer_id);
+    return id ? [id] : [];
+  });
+}
+
+function hasGuardrailsMarker(value: unknown): boolean {
+  if (typeof value === "string") return value.includes("[appa]");
+  if (Array.isArray(value)) return value.some(hasGuardrailsMarker);
+  if (!isRecord(value)) return false;
+  return Object.values(value).some(hasGuardrailsMarker);
 }
 
 function isFlaggedErrorOutput(value: unknown): boolean {

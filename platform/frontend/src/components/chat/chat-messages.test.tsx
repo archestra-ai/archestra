@@ -1603,6 +1603,222 @@ describe("ChatMessages", () => {
         plan: "Share the report with the team",
       });
     }
+    // Neither shows what the proxy stamped on the call.
+    for (const stamped of ["eyJhbGciOiJIUzI1NiJ9", "c2lnbmF0dXJlLWJ5dGVz"]) {
+      expect(document.body).not.toHaveTextContent(stamped);
+    }
+  });
+
+  it("orders a guarded call's denial notice, remedy and retry together across parallel calls", () => {
+    const rulingA =
+      '[appa] Blocked.\n  - sparky__execute_remedy_plan(offer_id: "610000000000000a", plan: "Accept")';
+    const rulingB =
+      '[appa] Blocked.\n  - sparky__execute_remedy_plan(offer_id: "610000000000000b", plan: "Accept")';
+    const messages = [
+      {
+        id: "assistant-1",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-sparky__get_remedy_plans",
+            toolCallId: "notice-a",
+            state: "output-available",
+            input: {
+              tool: "workspace__show_board",
+              arguments: { board: "roadmap" },
+              ruling: rulingA,
+              notice: { v: 1, call_id: "notice-a" },
+            },
+            output: rulingA,
+          },
+          {
+            type: "tool-sparky__get_remedy_plans",
+            toolCallId: "notice-b",
+            state: "output-available",
+            input: {
+              tool: "sparky__list_skills",
+              arguments: {},
+              ruling: rulingB,
+              notice: { v: 1, call_id: "notice-b" },
+            },
+            output: rulingB,
+          },
+          {
+            type: "tool-workspace__clock",
+            toolCallId: "call-clock",
+            state: "output-available",
+            input: {},
+            output: "noon",
+          },
+          {
+            type: "tool-sparky__run_tool",
+            toolCallId: "remedy-b",
+            state: "output-available",
+            input: {
+              tool_name: "sparky__execute_remedy_plan",
+              tool_args: { offer_id: "610000000000000b", plan: "Accept" },
+            },
+            output: "[appa] Authorized.",
+          },
+          {
+            type: "tool-sparky__execute_remedy_plan",
+            toolCallId: "remedy-a",
+            state: "output-available",
+            input: { offer_id: "610000000000000a", plan: "Accept" },
+            output: "[appa] Authorized.",
+          },
+          {
+            type: "tool-sparky__run_tool",
+            toolCallId: "retry-b",
+            state: "output-available",
+            input: {
+              tool_name: "sparky__list_skills",
+              tool_args: {},
+            },
+            output: "b: skills listed",
+          },
+          {
+            type: "tool-workspace__show_board",
+            toolCallId: "retry-a",
+            state: "output-available",
+            input: { board: "roadmap" },
+            output: "a: board shown",
+          },
+        ],
+      },
+    ] as unknown as UIMessage[];
+
+    render(
+      <ChatMessages
+        conversationId="conv-1"
+        messages={messages}
+        status="ready"
+      />,
+    );
+
+    expect(
+      screen
+        .getAllByRole("button", { expanded: false })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual([
+      "get remedy plans",
+      "execute remedy plan",
+      "show board",
+      "get remedy plans",
+      "execute remedy plan",
+      "list skills",
+      "clock",
+    ]);
+
+    const remedyButtons = screen.getAllByRole("button", {
+      name: "execute remedy plan",
+    });
+    fireEvent.click(remedyButtons[0]);
+    const remedyCard = screen.getByText(
+      "tool-sparky__execute_remedy_plan",
+    ).parentElement;
+    expect(remedyCard?.textContent ?? "").toContain(
+      '{"offer_id":"610000000000000a","plan":"Accept"}',
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "show board" }));
+
+    // The released call's card holds its own request and result only.
+    const card = screen.getByText("tool-workspace__show_board").parentElement;
+    const text = card?.textContent ?? "";
+    expect(text).toContain('{"board":"roadmap"}');
+    expect(text).toContain('"a: board shown"');
+    expect(text).not.toContain("Guardrails");
+    expect(text).not.toContain("tool-sparky__get_remedy_plans");
+  });
+
+  it("orders a subagent's blocked attempt, remedy and retry together in its Tools rail", () => {
+    const ruling =
+      '[appa] Blocked.\n  - sparky__execute_remedy_plan(offer_id: "aa11bb22cc33dd44", plan: "Accept")';
+    const messages = [
+      {
+        id: "assistant-1",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-workspace__helper",
+            toolCallId: "call-delegation",
+            state: "output-available",
+            input: { task: "audit" },
+            output: "done",
+          },
+          {
+            type: "data-subagent-tool-call",
+            data: {
+              parentToolCallId: "call-delegation",
+              toolCallId: "sub-blocked",
+              toolName: "sparky__get_remedy_plans",
+              state: "output-available",
+              input: {
+                tool: "workspace__show_board",
+                arguments: { board: "roadmap" },
+                ruling,
+                notice: { v: 1, call_id: "sub-blocked" },
+              },
+              output: ruling,
+            },
+          },
+          {
+            type: "data-subagent-tool-call",
+            data: {
+              parentToolCallId: "call-delegation",
+              toolCallId: "sub-clock",
+              toolName: "workspace__clock",
+              state: "output-available",
+              input: {},
+              output: "noon",
+            },
+          },
+          {
+            type: "data-subagent-tool-call",
+            data: {
+              parentToolCallId: "call-delegation",
+              toolCallId: "sub-remedy",
+              toolName: "sparky__execute_remedy_plan",
+              state: "output-available",
+              input: { offer_id: "aa11bb22cc33dd44", plan: "Accept" },
+              output: "[appa] Authorized.",
+            },
+          },
+          {
+            type: "data-subagent-tool-call",
+            data: {
+              parentToolCallId: "call-delegation",
+              toolCallId: "sub-retry",
+              toolName: "workspace__show_board",
+              state: "output-available",
+              input: { board: "roadmap" },
+              output: "board shown",
+            },
+          },
+        ],
+      },
+    ] as unknown as UIMessage[];
+
+    render(
+      <ChatMessages
+        conversationId="conv-1"
+        messages={messages}
+        status="ready"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "helper" }));
+    const childHeaders = screen
+      .getAllByText(/^tool-/)
+      .map((el) => el.textContent);
+    expect(childHeaders).toEqual([
+      "tool-workspace__helper",
+      "tool-sparky__get_remedy_plans",
+      "tool-sparky__execute_remedy_plan",
+      "tool-workspace__show_board",
+      "tool-workspace__clock",
+    ]);
   });
 
   it("renders approval controls for a direct tool call that requires approval", () => {

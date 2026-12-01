@@ -11,7 +11,7 @@ import {
 } from "@archestra/shared";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import { BotIcon, CheckCircleIcon, ClockIcon, WebhookIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   SectionLabel,
   Tool,
@@ -68,6 +68,11 @@ import {
   OpenAppaValidationCompletion,
 } from "./openappa-policy-change";
 import { isPolicyChangeTool } from "./openappa-policy-change.utils";
+import {
+  collectRemedyTargetsFromCalls,
+  linearizeGuardedCalls,
+  useRemedyTargetsContext,
+} from "./openappa-remedy-target";
 import {
   PreviewedChangeReview,
   proposalApprovalText,
@@ -487,6 +492,16 @@ export function CompactToolGroup({
   // see, not a detail of how the agent worked.
   const userToggledRef = useRef(false);
   const autoOpenedRef = useRef(new Set<string>());
+  const remedyContext = useRemedyTargetsContext();
+  const localRemedyTargets = useMemo(
+    () =>
+      collectRemedyTargetsFromCalls(
+        tools.flatMap((entry) => (entry.kind === "hook" ? [] : [entry])),
+        getToolShortName,
+      ),
+    [tools, getToolShortName],
+  );
+  const remedyTargets = remedyContext ?? localRemedyTargets;
   const policyChangeKey =
     autoOpenPolicyKey !== undefined
       ? autoOpenPolicyKey &&
@@ -581,21 +596,6 @@ export function CompactToolGroup({
     setExpandedKey((prev) => (prev === key ? null : key));
   };
 
-  const openEntries = tools.filter((entry) => isEntryExpanded(entry.key));
-
-  const authCards = renderAuthCard
-    ? tools.flatMap((entry) => {
-        if (entry.kind === "hook") return [];
-        const card = renderAuthCard({
-          toolName: entry.toolName,
-          part: entry.part,
-          toolResultPart: entry.toolResultPart,
-          errorText: entry.errorText,
-        });
-        return card ? [{ key: entry.key, card }] : [];
-      })
-    : [];
-
   // Resolve each app entry's render once: the pill needs the app identity, the
   // content below the row needs the full mount props. A `null` render (e.g. a
   // still-streaming scaffold/edit call) degrades to a plain tool circle.
@@ -615,6 +615,33 @@ export function CompactToolGroup({
     }
   }
 
+  const orderedTools = linearizeGuardedCalls(
+    tools,
+    (entry) => {
+      if (entry.kind === "hook") return undefined;
+      if (entry.kind === "app" && appRenders.has(entry.key)) return undefined;
+      return entry.part.toolCallId;
+    },
+    remedyTargets,
+  );
+
+  const openEntries = orderedTools.filter((entry) =>
+    isEntryExpanded(entry.key),
+  );
+
+  const authCards = renderAuthCard
+    ? orderedTools.flatMap((entry) => {
+        if (entry.kind === "hook") return [];
+        const card = renderAuthCard({
+          toolName: entry.toolName,
+          part: entry.part,
+          toolResultPart: entry.toolResultPart,
+          errorText: entry.errorText,
+        });
+        return card ? [{ key: entry.key, card }] : [];
+      })
+    : [];
+
   const circleIconProps = (displayToolName: string) => {
     const iconInfo = toolIconMap?.get(displayToolName);
     return {
@@ -628,7 +655,7 @@ export function CompactToolGroup({
   return (
     <div className="mb-4">
       <div className="flex flex-wrap gap-1.5 items-center">
-        {tools.map((entry) => {
+        {orderedTools.map((entry) => {
           const entryExpanded = isEntryExpanded(entry.key);
           const entryExpandable =
             canExpandToolCalls || approvalPendingKeys.has(entry.key);

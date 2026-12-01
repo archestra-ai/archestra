@@ -26,11 +26,7 @@ import { chatOpsManager } from "@/agents/chatops/chatops-manager";
 import { assertModelTrioTiers } from "@/agents/subagent-tiers";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { hasPermission } from "@/auth";
-import {
-  getPermissionsForUserContext,
-  holdsBuiltInAdminRole,
-  isGlobalAdmin,
-} from "@/auth/utils";
+import { getPermissionsForUserContext, isGlobalAdmin } from "@/auth/utils";
 import { describeOrganizationDefaultModel } from "@/auto-routing/organization-default";
 import config from "@/config";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
@@ -392,12 +388,7 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(ResolvedMcpRuntimeTiersSchema),
       },
     },
-    async ({ organizationId, body, user }, reply) => {
-      if (!(await holdsBuiltInAdminRole(user.id, organizationId)))
-        throw new ApiError(
-          403,
-          "Only administrators can change MCP runtime tiers",
-        );
+    async ({ organizationId, body }, reply) => {
       const settings = await withDbTransaction(async (tx) => {
         const prepared = await prepareMcpRuntimeTierChange({
           organizationId,
@@ -508,17 +499,9 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // (a pooled flag becomes a spare count), so it travels apart from body.
       let storedTiers: StoredAgentRuntimeTierSettings | null | undefined;
       if (body.agentRuntimeTiers !== undefined) {
-        // Tier sizes reserve cluster capacity, so like the built-in browser
-        // they need a built-in administrator role. A service account that
-        // holds one qualifies: the tiers are managed from Terraform.
-        if (!(await holdsBuiltInAdminRole(user.id, organizationId))) {
-          throw new ApiError(
-            403,
-            "Only administrators can change the Agent Runtime tiers",
-          );
-        }
-        // A reset (null) restores the defaults under the same check: a
-        // custom tier still in use cannot vanish from under its agents.
+        // A reset (null) restores the defaults and is checked like any other
+        // change: a custom tier still in use cannot vanish from under its
+        // agents.
         const prepared = await prepareAgentRuntimeTierChange({
           organizationId,
           input: body.agentRuntimeTiers,

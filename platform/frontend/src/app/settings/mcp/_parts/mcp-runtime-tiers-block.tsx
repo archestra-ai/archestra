@@ -176,7 +176,7 @@ export function McpRuntimeTiersBlock({ canEdit }: { canEdit: boolean }) {
       notice={
         canEdit ? undefined : (
           <span className="text-muted-foreground">
-            Only administrators can change the tiers.
+            Changing the tiers needs permission to update organization settings.
           </span>
         )
       }

@@ -9,7 +9,13 @@ import {
   PowerOff,
   Trash2,
 } from "lucide-react";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
@@ -68,11 +74,12 @@ import {
   disableInsteadHint,
 } from "./disable-confirm-dialogs";
 import { ServiceAccountApiKeys } from "./service-account-api-keys";
+import { ServiceAccountDialog } from "./service-account-dialog";
 
 /**
  * A service account: what it is and who may use it, then one tab per way to
- * sign in as it. Credentials are managed in place, in small dialogs; the
- * account's own fields are edited on a page of their own, the way a role is.
+ * sign in as it. Credentials and the account's own details are edited in
+ * dialogs without leaving the page.
  */
 export function ServiceAccountDetailPage({
   serviceAccountId,
@@ -106,6 +113,7 @@ export function ServiceAccountDetailPage({
   const deleteMutation = useDeleteServiceAccount();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [disableOpen, setDisableOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [isLeavingAfterDelete, setIsLeavingAfterDelete] = useState(false);
   const heldAccountRef = useRef<typeof account>(null);
   if (account) heldAccountRef.current = account;
@@ -179,12 +187,28 @@ export function ServiceAccountDetailPage({
     return () => setPageHeader(null);
   }, [setPageHeader, displayedAccount, activeTab, pathname, missing]);
 
+  const editRequested = searchParams.get("edit") === "1";
+  useEffect(() => {
+    if (!editRequested || canUpdate === undefined) return;
+    if (canUpdate && displayedAccount) setEditOpen(true);
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete("edit");
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname);
+  }, [
+    editRequested,
+    canUpdate,
+    displayedAccount,
+    pathname,
+    router,
+    searchParams,
+  ]);
+
   useLayoutEffect(() => {
     if (!displayedAccount) {
       setActionButton(null);
       return;
     }
-    const href = `/settings/service-accounts/${displayedAccount.id}`;
     // The header's main button is the tab's own main action; on the
     // credential tabs, editing the account moves into the menu.
     const primary =
@@ -215,7 +239,7 @@ export function ServiceAccountDetailPage({
           permissions={{ serviceAccount: ["update"] }}
           permissionScope={displayedAccount.id}
           size="sm"
-          onClick={() => router.push(`${href}/edit`)}
+          onClick={() => setEditOpen(true)}
         >
           <Pencil className="size-4" />
           <span className="max-sm:sr-only">Edit</span>
@@ -235,7 +259,7 @@ export function ServiceAccountDetailPage({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {editInMenu && (
-                <DropdownMenuItem onClick={() => router.push(`${href}/edit`)}>
+                <DropdownMenuItem onClick={() => setEditOpen(true)}>
                   <Pencil className="size-4" />
                   Edit service account
                 </DropdownMenuItem>
@@ -276,7 +300,6 @@ export function ServiceAccountDetailPage({
   }, [
     setActionButton,
     displayedAccount,
-    router,
     canUpdate,
     canDelete,
     setDisabled,
@@ -371,6 +394,11 @@ export function ServiceAccountDetailPage({
         isPending={setDisabledMutation.isPending}
         onCancel={() => setDisableOpen(false)}
         onConfirm={() => setDisabled(displayedAccount, true)}
+      />
+      <ServiceAccountDialog
+        open={editOpen}
+        onOpenChange={setEditOpen}
+        account={displayedAccount}
       />
     </>
   );

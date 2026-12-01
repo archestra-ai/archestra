@@ -82,21 +82,26 @@ beforeEach(() => {
   vi.mocked(useEnterpriseFeature).mockReturnValue(true);
 });
 
-test("opens an account's page from its row and its editor from the pencil", async () => {
+test("opens an account's page from its row and its editor dialog from the pencil", async () => {
   const user = userEvent.setup();
   renderPage();
 
   await user.click(await screen.findByText("Never used"));
   expect(push).toHaveBeenCalledWith(`/settings/service-accounts/${account.id}`);
 
+  push.mockClear();
   await user.click(
     screen.getByRole("button", {
       name: "Edit service account Automation worker",
     }),
   );
-  expect(push).toHaveBeenLastCalledWith(
-    `/settings/service-accounts/${account.id}/edit`,
+  const dialog = await screen.findByRole("dialog", {
+    name: "Edit service account",
+  });
+  expect(within(dialog).getByLabelText("Display name")).toHaveValue(
+    "Automation worker",
   );
+  expect(push).not.toHaveBeenCalled();
 });
 
 test("marks an account that has a description and reveals it on hover", async () => {

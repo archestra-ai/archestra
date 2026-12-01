@@ -114,6 +114,9 @@ beforeEach(() => {
   vi.mocked(useAllPermissions).mockReturnValue({
     data: {},
   } as unknown as ReturnType<typeof useAllPermissions>);
+  vi.mocked(useSession).mockReturnValue({
+    data: { user: { id: "user-1" } },
+  } as unknown as ReturnType<typeof useSession>);
   vi.mocked(useOrganization).mockReturnValue({
     data: null,
   } as unknown as ReturnType<typeof useOrganization>);
@@ -136,7 +139,7 @@ function renderWithClient(ui: React.ReactNode) {
   );
 }
 
-test("leads the overview with what the account is for", async () => {
+test("leads the overview with what the account is for and opens the edit dialog from Edit", async () => {
   server.use(
     http.get(`${origin}/api/service-accounts/:id`, () =>
       HttpResponse.json({
@@ -146,11 +149,20 @@ test("leads the overview with what the account is for", async () => {
       }),
     ),
   );
+  const user = userEvent.setup();
   renderWithClient(<ServiceAccountDetailPage serviceAccountId={account.id} />);
 
   expect(
     await screen.findByText("Syncs tickets into the support knowledge base"),
   ).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Edit service account",
+  });
+  expect(within(dialog).getByLabelText("Display name")).toHaveValue(
+    account.name,
+  );
 });
 
 test("gives API keys and federated credentials a tab each", async () => {

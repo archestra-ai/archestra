@@ -70,11 +70,11 @@ import {
 } from "@/lib/service-account.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { useSetSettingsAction } from "../layout";
-import { CreateServiceAccountDialog } from "./_parts/create-service-account-dialog";
 import {
   DisableServiceAccountsDialog,
   disableInsteadHint,
 } from "./_parts/disable-confirm-dialogs";
+import { ServiceAccountDialog } from "./_parts/service-account-dialog";
 
 const ALL = "all";
 
@@ -96,6 +96,9 @@ export default function ServiceAccountsSettingsPage() {
   const { searchParams, setFilters } = useDataTableQueryParams();
   const setActionButton = useSetSettingsAction();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [accountToEdit, setAccountToEdit] = useState<ServiceAccount | null>(
+    null,
+  );
   const { data: canReadServiceAccounts, isPending: isCheckingPermissions } =
     useHasPermissions({ serviceAccount: ["read"] });
   const { data: scopedGrants } = useScopedCapabilities();
@@ -262,10 +265,7 @@ export default function ServiceAccountsSettingsPage() {
                 {
                   icon: <Pencil className="h-4 w-4" />,
                   label: "Edit service account",
-                  onClick: () =>
-                    router.push(
-                      `/settings/service-accounts/${account.id}/edit`,
-                    ),
+                  onClick: () => setAccountToEdit(account),
                 },
                 {
                   icon: account.disabled ? (
@@ -300,7 +300,7 @@ export default function ServiceAccountsSettingsPage() {
         ]}
       />
     ),
-    [canOnAccount, applyDisabled, router],
+    [canOnAccount, applyDisabled],
   );
 
   // `DataTable` sets the table's `minWidth` to the sum of these sizes, so the
@@ -637,9 +637,15 @@ export default function ServiceAccountsSettingsPage() {
         }
       />
 
-      <CreateServiceAccountDialog
-        open={isCreateOpen}
-        onOpenChange={setIsCreateOpen}
+      <ServiceAccountDialog
+        open={isCreateOpen || accountToEdit !== null}
+        account={accountToEdit}
+        onOpenChange={(open) => {
+          if (!open) {
+            setIsCreateOpen(false);
+            setAccountToEdit(null);
+          }
+        }}
       />
     </div>
   );

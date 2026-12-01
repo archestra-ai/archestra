@@ -25,10 +25,6 @@ vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/organization.query");
 vi.mock("sonner");
-vi.mock("@/app/settings/layout", () => ({
-  useSetSettingsAction: () => () => undefined,
-  useSetSettingsPageHeader: () => () => undefined,
-}));
 
 import { toast } from "sonner";
 import {
@@ -37,14 +33,26 @@ import {
   useScopedCapabilities,
 } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
-import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import { useRouter } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
-import { ServiceAccountEditPage } from "./service-account-edit-page";
+import {
+  type EditableServiceAccount,
+  ServiceAccountDialog,
+} from "./service-account-dialog";
 import { account, baseHandlers, origin } from "./service-account.test-data";
 
+const creates: unknown[] = [];
 const updates: unknown[] = [];
 const server = setupServer(
   ...baseHandlers,
+  http.post(`${origin}/api/service-accounts`, async ({ request }) => {
+    creates.push(await request.json());
+    return HttpResponse.json({
+      ...account,
+      id: "created-sa",
+      ...(creates.at(-1) as object),
+    });
+  }),
   http.patch(`${origin}/api/service-accounts/:id`, async ({ request }) => {
     updates.push(await request.json());
     return HttpResponse.json({ ...account, ...(updates.at(-1) as object) });
@@ -52,7 +60,6 @@ const server = setupServer(
 );
 
 const push = vi.fn();
-let searchParams = new URLSearchParams();
 
 beforeAll(() => {
   server.listen({ onUnhandledRequest: "error" });
@@ -65,13 +72,8 @@ afterAll(() => {
 });
 beforeEach(() => {
   vi.clearAllMocks();
-  searchParams = new URLSearchParams();
-  vi.mocked(useSearchParams).mockImplementation(
-    () => searchParams as ReturnType<typeof useSearchParams>,
-  );
-  vi.mocked(usePathname).mockReturnValue(
-    `/settings/service-accounts/${account.id}`,
-  );
+  creates.length = 0;
+  updates.length = 0;
   vi.mocked(useRouter).mockReturnValue({
     push,
     replace: vi.fn(),
@@ -92,25 +94,51 @@ beforeEach(() => {
   vi.mocked(useEnterpriseFeature).mockReturnValue(true);
 });
 
-function renderWithClient(ui: React.ReactNode) {
-  render(
+function renderDialog(
+  editAccount: EditableServiceAccount | null = account,
+  onOpenChange = vi.fn(),
+) {
+  return render(
     <QueryClientProvider
       client={
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      {ui}
+      <ServiceAccountDialog
+        open
+        onOpenChange={onOpenChange}
+        account={editAccount}
+      />
     </QueryClientProvider>,
   );
 }
 
-beforeEach(() => {
-  updates.length = 0;
+test("creates a service account and opens its detail page", async () => {
+  const onOpenChange = vi.fn();
+  const user = userEvent.setup();
+  renderDialog(null, onOpenChange);
+
+  await user.type(await screen.findByLabelText("Display name"), "CI deployer");
+  await user.click(screen.getByRole("button", { name: "Create" }));
+
+  await waitFor(() =>
+    expect(creates).toEqual([
+      {
+        name: "CI deployer",
+        description: null,
+        icon: null,
+        role: "member",
+      },
+    ]),
+  );
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  expect(push).toHaveBeenCalledWith("/settings/service-accounts/created-sa");
 });
 
-test("saves a renamed account and returns to its page", async () => {
+test("saves a renamed account and closes the dialog", async () => {
+  const onOpenChange = vi.fn();
   const user = userEvent.setup();
-  renderWithClient(<ServiceAccountEditPage serviceAccountId={account.id} />);
+  renderDialog(account, onOpenChange);
 
   const name = await screen.findByLabelText("Display name");
   await user.clear(name);
@@ -128,24 +156,19 @@ test("saves a renamed account and returns to its page", async () => {
       },
     ]),
   );
-  expect(push).toHaveBeenCalledWith(`/settings/service-accounts/${account.id}`);
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  expect(push).not.toHaveBeenCalled();
 });
 
 test("edits the description, and saves a blank one as cleared", async () => {
-  server.use(
-    http.get(`${origin}/api/service-accounts/:id`, () =>
-      HttpResponse.json({
-        ...account,
-        description: "Posts deploy notes",
-        tokens: [],
-      }),
-    ),
-  );
   const user = userEvent.setup();
-  renderWithClient(<ServiceAccountEditPage serviceAccountId={account.id} />);
+  renderDialog({
+    ...account,
+    description: "Posts deploy notes",
+  });
 
   const description = await screen.findByLabelText(/Description/);
-  await waitFor(() => expect(description).toHaveValue("Posts deploy notes"));
+  expect(description).toHaveValue("Posts deploy notes");
   await user.clear(description);
   await user.type(description, "   ");
   await user.click(screen.getByRole("button", { name: "Save changes" }));
@@ -157,7 +180,7 @@ test("edits the description, and saves a blank one as cleared", async () => {
 
 test("links a service account to a team", async () => {
   const user = userEvent.setup();
-  renderWithClient(<ServiceAccountEditPage serviceAccountId={account.id} />);
+  renderDialog(account);
 
   await user.click(await screen.findByRole("combobox", { name: "Team" }));
   await user.click(await screen.findByRole("option", { name: "Platform" }));
@@ -179,7 +202,7 @@ test("links a service account to a team", async () => {
 
 test("saves added labels with the account", async () => {
   const user = userEvent.setup();
-  renderWithClient(<ServiceAccountEditPage serviceAccountId={account.id} />);
+  renderDialog(account);
 
   // Labels wait under Advanced while the account has none.
   await user.click(await screen.findByRole("button", { name: /Advanced/ }));
@@ -199,24 +222,6 @@ test("saves added labels with the account", async () => {
       },
     ]),
   );
-});
-
-test("sends someone who may not update the account to its page", async () => {
-  vi.mocked(useHasPermissions).mockImplementation(
-    (permissions) =>
-      ({
-        data: !permissions.serviceAccount?.includes("update"),
-        isPending: false,
-      }) as unknown as ReturnType<typeof useHasPermissions>,
-  );
-  renderWithClient(<ServiceAccountEditPage serviceAccountId={account.id} />);
-
-  await waitFor(() =>
-    expect(
-      vi.mocked(useRouter).mock.results.at(-1)?.value.replace,
-    ).toHaveBeenCalledWith(`/settings/service-accounts/${account.id}`),
-  );
-  expect(screen.queryByLabelText("Display name")).not.toBeInTheDocument();
 });
 
 test("places a duplicate service account name under Display name without toasting", async () => {
@@ -240,7 +245,7 @@ test("places a duplicate service account name under Display name without toastin
     ),
   );
   const user = userEvent.setup();
-  renderWithClient(<ServiceAccountEditPage serviceAccountId={account.id} />);
+  renderDialog(account);
 
   const name = await screen.findByLabelText("Display name");
   await user.clear(name);

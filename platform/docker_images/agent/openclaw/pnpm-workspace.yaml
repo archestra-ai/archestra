@@ -15,4 +15,6 @@ overrides:
   "tar@>=7.0.0 <7.5.21": 7.5.21
   "undici@>=6.0.0 <6.29.1": 6.29.1
   "undici@>=8.0.0 <8.12.2": 8.12.2
+  # CVE-2026-140009 (HIGH, uncontrolled resource consumption) is fixed by 8.23.0.
+  "ws@>=8.0.0 <8.23.0": 8.23.0
   "zod@>=4.0.0 <4.6.6": 4.6.6

@@ -77,9 +77,7 @@ import {
 } from "./openappa-policy-change";
 import { isPolicyChangeTool } from "./openappa-policy-change.utils";
 import {
-  type BlockedAttemptTarget,
   collectRemedyTargetsFromCalls,
-  getRemedyHeaderSlots,
   linearizeGuardedCalls,
   useRemedyTargetsContext,
 } from "./openappa-remedy-target";
@@ -896,13 +894,6 @@ export function CompactToolGroup({
                 tool={entry}
                 turnActive={turnActive}
                 onToolApprovalResponse={onToolApprovalResponse}
-                remedyTarget={
-                  entry.part.toolCallId
-                    ? remedyTargets.byRemedyToolCallId.get(
-                        entry.part.toolCallId,
-                      )
-                    : undefined
-                }
               />
             );
           })}
@@ -966,7 +957,6 @@ function ExpandedToolCard({
   tool,
   turnActive,
   onToolApprovalResponse,
-  remedyTarget,
 }: {
   tool: CompactToolEntry | CompactAppEntry;
   /** The call's turn is still running. */
@@ -976,7 +966,6 @@ function ExpandedToolCard({
     approved: boolean;
     reason?: string;
   }) => void;
-  remedyTarget?: BlockedAttemptTarget;
 }) {
   const { part, toolResultPart, errorText, toolName, nestedToolCalls } = tool;
   const { data: session } = useSession();
@@ -1060,18 +1049,12 @@ function ExpandedToolCard({
     isQueued && settledHeaderState === "input-available"
       ? ("input-queued" as const)
       : settledHeaderState;
-  const remedyHeader = getRemedyHeaderSlots(
-    getToolCardTitle(resolvedPolicyToolName) ?? resolvedPolicyToolName,
-    remedyTarget,
-  );
 
   return (
     <Tool open className="mb-0">
       <ToolHeader
         type={`tool-${displayToolName}`}
         title={getToolCardTitle(displayToolName)}
-        titleContent={remedyHeader.titleContent}
-        subtitle={remedyHeader.subtitle}
         state={headerState}
         statusLabel={humanRuling?.label}
         isCollapsible={false}

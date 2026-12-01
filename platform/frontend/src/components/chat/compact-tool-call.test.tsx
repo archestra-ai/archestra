@@ -1851,7 +1851,7 @@ describe("CompactToolGroup", () => {
     expect(screen.getByText("Queued")).toBeVisible();
   });
 
-  it("orders parallel blocked calls, out-of-order remedies, and retries together and shows the blocked call in the remedy card header", () => {
+  it("orders parallel blocked calls, out-of-order remedies, and retries together while keeping remedy cards plain", () => {
     mockGetToolShortName.mockImplementation((name: string) =>
       name.startsWith("archestra__") ? name.slice("archestra__".length) : null,
     );
@@ -1970,21 +1970,10 @@ describe("CompactToolGroup", () => {
       name: "execute remedy plan",
     });
     fireEvent.click(remedyButtons[0]);
-    expect(screen.getByTestId("remedy-blocked-call")).toHaveTextContent(
-      "archestra__execute_remedy_plan for blocked fs__read_file",
-    );
-    expect(screen.getByTestId("remedy-blocked-call-args")).toHaveTextContent(
-      'path: "/etc/archestra/incidents/inc-482-timeline.md"',
-    );
-    expect(screen.queryByText("Blocked call")).not.toBeInTheDocument();
-
-    fireEvent.click(remedyButtons[1]);
-    expect(screen.getByTestId("remedy-blocked-call")).toHaveTextContent(
-      "archestra__execute_remedy_plan for blocked fs__read_file",
-    );
-    expect(screen.getByTestId("remedy-blocked-call-args")).toHaveTextContent(
-      'path: "/etc/archestra/runbooks/eu-west-failover.md"',
-    );
+    expect(
+      screen.getByText("archestra__execute_remedy_plan"),
+    ).toBeInTheDocument();
+    expect(container).toHaveTextContent('"offer_id": "offer_a"');
   });
 });
 

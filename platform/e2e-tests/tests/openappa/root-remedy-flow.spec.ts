@@ -663,14 +663,6 @@ async function expectGuardedCallCircles(page: Page): Promise<void> {
   ).toBeVisible();
   await expect(page.getByText(/__get_remedy_plans$/)).toHaveCount(0);
 
-  // The remedy card header names which blocked call it executed for.
-  await page
-    .getByRole("button", { name: "execute remedy plan", exact: true })
-    .click();
-  await expect(page.getByTestId("remedy-blocked-call")).toContainText(
-    `${CONTROL_TOOL} for blocked ${BLOCKED_TOOL}`,
-  );
-
   // The released call's card holds its own request and result only.
   await page.getByRole("button", { name: "list skills", exact: true }).click();
   await expect(blockedLabels).toHaveCount(0);

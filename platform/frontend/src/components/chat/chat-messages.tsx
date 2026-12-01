@@ -154,10 +154,8 @@ import { isPolicyChangeTool } from "./openappa-policy-change.utils";
 import {
   collectRemedyTargets,
   collectRemedyTargetsFromCalls,
-  getRemedyHeaderSlots,
   linearizeGuardedCalls,
   RemedyTargetsProvider,
-  useRemedyTarget,
 } from "./openappa-remedy-target";
 import { PolicyDiffReferenceCollector } from "./policy-diff-deduplication";
 import {
@@ -2117,7 +2115,6 @@ const MessageTool = memo(
     // A proposal of a file this conversation previewed: the person approving
     // it reads that preview's diff, not the raw file a second time.
     const previewed = usePreviewedChange(part.toolCallId);
-    const remedyTarget = useRemedyTarget(part.toolCallId);
     const previewedChange =
       previewed &&
       !policyChange &&
@@ -2258,11 +2255,6 @@ const MessageTool = memo(
       );
     }
 
-    const remedyHeader = getRemedyHeaderSlots(
-      getToolCardTitle(mcpAppToolName) ?? mcpAppToolName,
-      remedyTarget,
-    );
-
     return (
       <Tool
         className={isExpandable ? "cursor-pointer" : ""}
@@ -2273,8 +2265,6 @@ const MessageTool = memo(
         <ToolHeader
           type={`tool-${displayToolName}`}
           title={getToolCardTitle(displayToolName)}
-          titleContent={remedyHeader.titleContent}
-          subtitle={remedyHeader.subtitle}
           state={getHeaderState({
             state: part.state || "input-available",
             toolResultPart,
@@ -2545,48 +2535,46 @@ function SubagentToolCalls({
     return null;
   }
   return (
-    <RemedyTargetsProvider value={scopedRemedyTargets}>
-      <div className="pt-2 space-y-1.5">
-        <div className="px-3">
-          <SectionLabel accent="bg-violet-400">Tools</SectionLabel>
-        </div>
-        <div className="px-3 space-y-1">
-          {orderedChildren.map((child) => (
-            /* Display-only: a subagent's calls are completed, autonomous child
-             activity. agentId and the approval/auth/install callbacks are
-             intentionally omitted so an agent-scoped action can't fire against
-             the parent agent (the child ran the tool, not the parent). A child
-             that is itself a delegation nests its own children between its
-             Request and Result, recursing the same layout. */
-            <MessageTool
-              key={child.toolCallId}
-              part={synthesizeSubagentToolPart(child)}
-              toolResultPart={null}
-              toolName={child.toolName}
-              turnActive={turnActive}
-              canExpandToolCalls={canExpandToolCalls}
-              connectedCatalogIds={connectedCatalogIds}
-              getToolShortName={getToolShortName}
-              toolIconMap={toolIconMap}
-              nestedToolCalls={
-                subagentToolCalls.has(child.toolCallId) ? (
-                  <SubagentToolCalls
-                    parentToolCallId={child.toolCallId}
-                    subagentToolCalls={subagentToolCalls}
-                    depth={depth + 1}
-                    turnActive={turnActive}
-                    canExpandToolCalls={canExpandToolCalls}
-                    connectedCatalogIds={connectedCatalogIds}
-                    getToolShortName={getToolShortName}
-                    toolIconMap={toolIconMap}
-                  />
-                ) : null
-              }
-            />
-          ))}
-        </div>
+    <div className="pt-2 space-y-1.5">
+      <div className="px-3">
+        <SectionLabel accent="bg-violet-400">Tools</SectionLabel>
       </div>
-    </RemedyTargetsProvider>
+      <div className="px-3 space-y-1">
+        {orderedChildren.map((child) => (
+          /* Display-only: a subagent's calls are completed, autonomous child
+           activity. agentId and the approval/auth/install callbacks are
+           intentionally omitted so an agent-scoped action can't fire against
+           the parent agent (the child ran the tool, not the parent). A child
+           that is itself a delegation nests its own children between its
+           Request and Result, recursing the same layout. */
+          <MessageTool
+            key={child.toolCallId}
+            part={synthesizeSubagentToolPart(child)}
+            toolResultPart={null}
+            toolName={child.toolName}
+            turnActive={turnActive}
+            canExpandToolCalls={canExpandToolCalls}
+            connectedCatalogIds={connectedCatalogIds}
+            getToolShortName={getToolShortName}
+            toolIconMap={toolIconMap}
+            nestedToolCalls={
+              subagentToolCalls.has(child.toolCallId) ? (
+                <SubagentToolCalls
+                  parentToolCallId={child.toolCallId}
+                  subagentToolCalls={subagentToolCalls}
+                  depth={depth + 1}
+                  turnActive={turnActive}
+                  canExpandToolCalls={canExpandToolCalls}
+                  connectedCatalogIds={connectedCatalogIds}
+                  getToolShortName={getToolShortName}
+                  toolIconMap={toolIconMap}
+                />
+              ) : null
+            }
+          />
+        ))}
+      </div>
+    </div>
   );
 }
 

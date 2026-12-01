@@ -2,7 +2,6 @@ import type { ArchestraToolShortName } from "@archestra/shared";
 import { describe, expect, it } from "vitest";
 import {
   collectRemedyTargetsFromCalls,
-  formatBlockedCallHeaderArgs,
   linearizeGuardedCalls,
   type RemedyToolCall,
 } from "./openappa-remedy-target";
@@ -80,14 +79,12 @@ describe("remedy targets", () => {
     expect(first).toMatchObject({
       blockedToolCallId: "blocked-a",
       toolName: "fs__read_file",
-      displayTitle: "fs__read_file",
       input: { path: "/etc/archestra/incidents/inc-482-timeline.md" },
       releasedToolCallId: "retry-a",
     });
     expect(second).toMatchObject({
       blockedToolCallId: "blocked-b",
       toolName: "fs__read_file",
-      displayTitle: "fs__read_file",
       input: { path: "/etc/archestra/runbooks/eu-west-failover.md" },
       releasedToolCallId: "retry-b",
     });
@@ -268,30 +265,6 @@ describe("remedy targets", () => {
     expect(result.blockedAttempts).toHaveLength(1);
     expect(result.byRemedyToolCallId.get("remedy-2")?.blockedToolCallId).toBe(
       "blocked-1",
-    );
-  });
-
-  it("formats blocked call arguments concisely for the remedy card header", () => {
-    expect(formatBlockedCallHeaderArgs({})).toBeNull();
-    expect(formatBlockedCallHeaderArgs(undefined)).toBeNull();
-
-    expect(
-      formatBlockedCallHeaderArgs({
-        id: "",
-        limit: 2000,
-        offset: 1,
-        filename: "inc-482-eu-west-timeline.md",
-        project_id: "",
-      })?.summary,
-    ).toBe('filename: "inc-482-eu-west-timeline.md", limit: 2000, offset: 1');
-
-    expect(
-      formatBlockedCallHeaderArgs({
-        path: "/etc/archestra/incidents/inc-482-timeline.md",
-        encoding: "utf-8",
-      })?.summary,
-    ).toBe(
-      'path: "/etc/archestra/incidents/inc-482-timeline.md", encoding: "utf-8"',
     );
   });
 });

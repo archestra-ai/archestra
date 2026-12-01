@@ -65,13 +65,14 @@ function TestWizard({
 
   return (
     <IdentityProviderWizardShell
+      title="Configure test provider"
       form={form}
       activeSection={activeSection}
       navItems={navItems}
       onActiveSectionChange={setActiveSection}
       onSubmit={onSubmit}
       primaryAction={
-        <Button type="submit" size="sm">
+        <Button type="submit">
           <span>Save</span>
         </Button>
       }

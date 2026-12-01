@@ -15,22 +15,14 @@ import {
 } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
-import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { CreateIdentityProviderPage } from "./create-identity-provider-page.ee";
+import { CreateIdentityProviderDialog } from "./create-identity-provider-dialog.ee";
 
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
-vi.mock("@/lib/navigation");
 vi.mock("sonner");
-vi.mock("@/app/settings/layout", () => ({
-  useSetSettingsAction: () => vi.fn(),
-  useSetSettingsPageHeader: () => vi.fn(),
-}));
 
 const origin = "http://localhost:9000";
 const server = setupServer();
-const push = vi.fn();
-const replace = vi.fn();
 
 beforeAll(() => {
   archestraApiClient.setConfig({ baseUrl: origin });
@@ -38,26 +30,11 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  push.mockReset();
-  replace.mockReset();
-  vi.mocked(usePathname).mockReturnValue("/settings/identity-providers/new");
-  vi.mocked(useSearchParams).mockReturnValue(
-    new URLSearchParams("provider=generic-oidc") as unknown as ReturnType<
-      typeof useSearchParams
-    >,
-  );
-  vi.mocked(useRouter).mockReturnValue({
-    push,
-    replace,
-  } as unknown as ReturnType<typeof useRouter>);
   vi.mocked(useEnterpriseFeature).mockReturnValue(true);
   vi.mocked(useHasPermissions).mockReturnValue({
     data: true,
     isPending: false,
   } as ReturnType<typeof useHasPermissions>);
-  server.use(
-    http.get(`${origin}/api/identity-providers`, () => HttpResponse.json([])),
-  );
 });
 
 afterEach(() => server.resetHandlers());
@@ -66,7 +43,7 @@ afterAll(() => {
   archestraApiClient.setConfig({ baseUrl: "" });
 });
 
-it("sends one registration for a double click, shows discovery errors at the issuer, and redirects to the new provider page on retry", async () => {
+it("renders a 5-step wizard dialog, locks double-clicks, shows discovery errors on Issuer, and closes on success", async () => {
   let requests = 0;
   const failure = "Could not load the sign-in settings for this issuer.";
   server.use(
@@ -87,13 +64,17 @@ it("sends one registration for a double click, shows discovery errors at the iss
     }),
   );
 
+  const onOpenChange = vi.fn();
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   render(
     <QueryClientProvider client={client}>
-      <CreateIdentityProviderPage
-        defaultValuesOverride={{
+      <CreateIdentityProviderDialog
+        open
+        onOpenChange={onOpenChange}
+        providerName="Okta"
+        defaultValues={{
           providerId: "example-idp",
           issuer: "https://idp.example.test",
           domain: "",
@@ -110,6 +91,9 @@ it("sends one registration for a double click, shows discovery errors at the iss
     </QueryClientProvider>,
   );
 
+  expect(
+    await screen.findByRole("dialog", { name: "Configure Okta" }),
+  ).toBeVisible();
   for (const stepLabel of [
     "OIDC settings",
     "Attribute mapping",
@@ -127,12 +111,10 @@ it("sends one registration for a double click, shows discovery errors at the iss
   await waitFor(() => expect(issuer).toBeInvalid());
   expect(issuer).toHaveAccessibleDescription(expect.stringContaining(failure));
   expect(requests).toBe(1);
-  expect(push).not.toHaveBeenCalled();
+  expect(onOpenChange).not.toHaveBeenCalled();
 
   fireEvent.click(create);
-  await waitFor(() =>
-    expect(push).toHaveBeenCalledWith("/settings/identity-providers/idp-1"),
-  );
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   expect(requests).toBe(2);
   client.clear();
 });

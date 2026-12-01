@@ -2396,9 +2396,6 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   // Type-wide grants are an access decision, not a role definition, so the
   // page answers to the same permission that opens the roles screen.
   "/settings/identity-providers": { identityProvider: ["read"] },
-  "/settings/identity-providers/new": { identityProvider: ["create"] },
-  "/settings/identity-providers/[id]": { identityProvider: ["read"] },
-  "/settings/identity-providers/[id]/edit": { identityProvider: ["read"] },
   "/settings/secrets": { organizationSettings: ["read"] },
   "/settings/credentials": { credential: ["read"] },
   "/settings/blob-providers": { organizationSettings: ["read"] },

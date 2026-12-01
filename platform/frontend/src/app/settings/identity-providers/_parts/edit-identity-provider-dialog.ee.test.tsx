@@ -5,7 +5,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import type { ReactNode } from "react";
 import {
   afterAll,
   afterEach,
@@ -18,33 +17,18 @@ import {
 } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
-import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { IdentityProviderDetailPage } from "./identity-provider-detail-page.ee";
+import { EditIdentityProviderDialog } from "./edit-identity-provider-dialog.ee";
 
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
-vi.mock("@/lib/navigation");
 vi.mock("sonner");
-
-let headerActionNode: ReactNode = null;
-let headerConfig: { backLink?: ReactNode; title?: ReactNode } | null = null;
-vi.mock("@/app/settings/layout", () => ({
-  useSetSettingsAction: () => (node: ReactNode) => {
-    headerActionNode = node;
-  },
-  useSetSettingsPageHeader: () => (config: typeof headerConfig) => {
-    headerConfig = config;
-  },
-}));
 
 const origin = "http://localhost:9000";
 const server = setupServer();
-const push = vi.fn();
-const replace = vi.fn();
 
 const storedOkta = {
   id: "idp-okta",
-  providerId: "okta",
+  providerId: "Okta",
   issuer: "https://acme.okta.com",
   domain: "acme.com",
   ssoLoginEnabled: true,
@@ -69,20 +53,6 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  push.mockReset();
-  replace.mockReset();
-  headerActionNode = null;
-  headerConfig = null;
-  vi.mocked(usePathname).mockReturnValue(
-    "/settings/identity-providers/idp-okta",
-  );
-  vi.mocked(useSearchParams).mockReturnValue(
-    new URLSearchParams() as unknown as ReturnType<typeof useSearchParams>,
-  );
-  vi.mocked(useRouter).mockReturnValue({
-    push,
-    replace,
-  } as unknown as ReturnType<typeof useRouter>);
   vi.mocked(useEnterpriseFeature).mockReturnValue(true);
   vi.mocked(useHasPermissions).mockReturnValue({
     data: true,
@@ -101,22 +71,8 @@ afterAll(() => {
   archestraApiClient.setConfig({ baseUrl: "" });
 });
 
-function renderDetailPage() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  return {
-    client,
-    ...render(
-      <QueryClientProvider client={client}>
-        <IdentityProviderDetailPage identityProviderId="idp-okta" />
-      </QueryClientProvider>,
-    ),
-  };
-}
-
-describe("IdentityProviderDetailPage", () => {
-  it("loads the provider onto its 5-step page, discards or guards unsaved edits, updates in place, and deletes back to the list", async () => {
+describe("EditIdentityProviderDialog", () => {
+  it("loads the provider into a 5-step wizard dialog, guards unsaved edits, updates, and deletes", async () => {
     let updatedPayload: Record<string, unknown> | null = null;
     let deleted = false;
     server.use(
@@ -136,10 +92,23 @@ describe("IdentityProviderDetailPage", () => {
       }),
     );
 
+    const onOpenChange = vi.fn();
     const user = userEvent.setup();
-    const { client } = renderDetailPage();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <EditIdentityProviderDialog
+          identityProviderId="idp-okta"
+          open
+          onOpenChange={onOpenChange}
+        />
+      </QueryClientProvider>,
+    );
 
-    const issuer = await screen.findByRole("textbox", { name: "Issuer" });
+    const dialog = await screen.findByRole("dialog", { name: "Edit Okta" });
+    const issuer = within(dialog).getByRole("textbox", { name: "Issuer" });
     expect(issuer).toHaveValue("https://acme.okta.com");
     for (const label of [
       "OIDC settings",
@@ -148,50 +117,41 @@ describe("IdentityProviderDetailPage", () => {
       "Team sync",
       "Tool access",
     ]) {
-      expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+      expect(
+        within(dialog).getByRole("button", { name: label }),
+      ).toBeInTheDocument();
     }
 
-    // Typing reveals "Discard changes" and guards leaving the page.
+    // Typing guards Cancel with "Discard unsaved changes?".
     await user.clear(issuer);
     await user.type(issuer, "https://login.acme.com");
-    expect(
-      screen.getByRole("button", { name: "Discard changes" }),
-    ).toBeVisible();
-
-    render(
-      <QueryClientProvider client={client}>
-        {headerConfig?.backLink}
-        {headerActionNode}
-      </QueryClientProvider>,
-    );
-    await user.click(
-      screen.getByRole("link", { name: /Back to identity providers/ }),
-    );
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     const confirm = await screen.findByRole("dialog", {
       name: "Discard unsaved changes?",
     });
     await user.click(
       within(confirm).getByRole("button", { name: "Keep editing" }),
     );
-    expect(push).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
 
-    // Discard changes restores the stored issuer without leaving the page.
-    await user.click(screen.getByRole("button", { name: "Discard changes" }));
-    expect(issuer).toHaveValue("https://acme.okta.com");
-
-    // Updating saves in place on the details/edit page.
-    const domains = screen.getByLabelText(/Allowed email domains/i);
+    // Restore valid edits and save: updates and closes the dialog.
+    const domains = within(dialog).getByLabelText(/Allowed email domains/i);
     await user.clear(domains);
     await user.type(domains, "acme.com, sub.acme.com");
-    await user.click(screen.getByRole("button", { name: "Update provider" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Update provider" }),
+    );
     await waitFor(() =>
       expect(updatedPayload).toMatchObject({
+        issuer: "https://login.acme.com",
         domain: "acme.com, sub.acme.com",
       }),
     );
+    expect(onOpenChange).toHaveBeenCalledWith(false);
 
-    // Deleting via the header Delete button confirms and returns to the list.
-    await user.click(screen.getByRole("button", { name: "Delete" }));
+    // Deleting confirms and closes the dialog.
+    onOpenChange.mockClear();
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     const deleteDialog = await screen.findByRole("dialog", {
       name: "Delete identity provider",
     });
@@ -199,9 +159,7 @@ describe("IdentityProviderDetailPage", () => {
       within(deleteDialog).getByRole("button", { name: "Delete" }),
     );
     await waitFor(() => expect(deleted).toBe(true));
-    await waitFor(() =>
-      expect(push).toHaveBeenCalledWith("/settings/identity-providers"),
-    );
+    expect(onOpenChange).toHaveBeenCalledWith(false);
     client.clear();
   });
 });

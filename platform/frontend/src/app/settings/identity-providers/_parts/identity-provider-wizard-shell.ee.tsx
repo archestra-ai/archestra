@@ -6,17 +6,24 @@ import {
   type IdentityProviderFormValues,
 } from "@archestra/shared";
 import { AlertCircle, ArrowLeft, ArrowRight, Check } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   type SubmitHandler,
   type UseFormReturn,
   useFormState,
 } from "react-hook-form";
+import { StandardFormDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { Form } from "@/components/ui/form";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { WizardFooter } from "@/components/wizard-footer";
+import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { useWizardStepFocus } from "@/lib/hooks/use-wizard-step-focus";
 import { cn } from "@/lib/utils/tailwind";
 import { listIdentityProviderFormIssues } from "./identity-provider-form-validation.ee";
@@ -40,6 +47,11 @@ interface MarkedIdentityProviderStep extends IdentityProviderDialogNavItem {
 }
 
 interface IdentityProviderWizardShellProps {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  title: ReactNode;
+  titleAdornment?: ReactNode;
+  description?: ReactNode;
   form: UseFormReturn<IdentityProviderFormValues>;
   activeSection: IdentityProviderDialogSection;
   navItems: IdentityProviderDialogNavItem[];
@@ -48,13 +60,17 @@ interface IdentityProviderWizardShellProps {
   children: ReactNode;
   primaryAction: ReactNode;
   secondaryLeftAction?: ReactNode;
-  onCancel?: () => void;
-  hideFooter?: boolean;
+  isDirty?: boolean;
   readOnly?: boolean;
   banner?: ReactNode;
 }
 
 export function IdentityProviderWizardShell({
+  open = true,
+  onOpenChange,
+  title,
+  titleAdornment,
+  description,
   form,
   activeSection,
   navItems,
@@ -63,15 +79,17 @@ export function IdentityProviderWizardShell({
   children,
   primaryAction,
   secondaryLeftAction,
-  onCancel,
-  hideFooter = false,
+  isDirty,
   readOnly = false,
   banner,
 }: IdentityProviderWizardShellProps) {
-  const formRef = useRef<HTMLFormElement>(null);
-  useWizardStepFocus(activeSection, formRef);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const stepContentRef = useRef<HTMLDivElement>(null);
+  useWizardStepFocus(activeSection, stepContentRef);
 
-  const { errors } = useFormState({ control: form.control });
+  const { errors, isDirty: formIsDirty } = useFormState({
+    control: form.control,
+  });
   // A step that is not on screen can hold the field that stops the save, so
   // each step with a refused field is marked in the stepper.
   const sectionOf = (section: IdentityProviderDialogSection) =>
@@ -118,6 +136,14 @@ export function IdentityProviderWizardShell({
     }
   }, [focusTarget, activeSection, form]);
 
+  const handleStepSelect = useCallback(
+    (nextSection: IdentityProviderDialogSection) => {
+      onActiveSectionChange(nextSection);
+      bodyRef.current?.scrollTo({ top: 0 });
+    },
+    [onActiveSectionChange],
+  );
+
   const handleSubmit = form.handleSubmit(
     (data, event) => {
       setSaveRefused(false);
@@ -130,7 +156,7 @@ export function IdentityProviderWizardShell({
       const section = sectionOf(refused.section);
       setSaveRefused(true);
       setFocusTarget({ path: refused.path, section });
-      onActiveSectionChange(section);
+      handleStepSelect(section);
     },
   );
 
@@ -144,30 +170,85 @@ export function IdentityProviderWizardShell({
       ? navItems[activeIndex + 1]
       : undefined;
 
+  const effectiveDirty = readOnly ? false : (isDirty ?? formIsDirty);
+
   return (
     <Form {...form}>
-      <form ref={formRef} onSubmit={handleSubmit} className="space-y-6">
-        {banner}
+      <StandardFormDialog
+        open={open}
+        onOpenChange={onOpenChange ?? (() => {})}
+        isDirty={effectiveDirty}
+        title={title}
+        titleAdornment={titleAdornment}
+        description={description}
+        size="large"
+        className="h-[min(76rem,94dvh)] max-h-[94dvh] max-w-6xl"
+        bodyRef={bodyRef}
+        onSubmit={handleSubmit}
+        beforeBody={
+          <div className="shrink-0 border-b px-4 py-3">
+            <IdentityProviderWizardStepper
+              steps={markedSteps}
+              activeStep={activeSection}
+              onSelect={handleStepSelect}
+            />
+          </div>
+        }
+        footer={
+          <>
+            <div className="mr-auto flex items-center gap-2">
+              {prevStep && (
+                <Button
+                  key="back"
+                  type="button"
+                  variant="ghost"
+                  onClick={() => handleStepSelect(prevStep.id)}
+                >
+                  <ArrowLeft />
+                  <span>Back</span>
+                </Button>
+              )}
+              {secondaryLeftAction}
+            </div>
+            {readOnly ? (
+              <DialogCancelButton key="close" variant="default">
+                <span>Close</span>
+              </DialogCancelButton>
+            ) : (
+              <>
+                <DialogCancelButton key="cancel" variant="outline" />
+                {nextStep && (
+                  <Button
+                    key="next"
+                    type="button"
+                    variant="outline"
+                    onClick={() => handleStepSelect(nextStep.id)}
+                  >
+                    <span>Next</span>
+                    <ArrowRight />
+                  </Button>
+                )}
+                {primaryAction}
+              </>
+            )}
+          </>
+        }
+      >
+        <div ref={stepContentRef} className="space-y-4">
+          {banner}
 
-        <IdentityProviderWizardStepper
-          steps={markedSteps}
-          activeStep={activeSection}
-          onSelect={onActiveSectionChange}
-        />
+          {firstIssue && (
+            <InlineNotice variant="error" role="alert" aria-live="polite">
+              <AlertCircle />
+              <span className="font-medium">Could not save provider.</span>
+              <InlineNoticeText>
+                {issues.length > 1
+                  ? `${issues.length} fields need fixing. The first is in ${issueSection}: ${firstIssue.message}`
+                  : `Fix the error in ${issueSection}: ${firstIssue.message}`}
+              </InlineNoticeText>
+            </InlineNotice>
+          )}
 
-        {firstIssue && (
-          <InlineNotice variant="error" role="alert" aria-live="polite">
-            <AlertCircle />
-            <span className="font-medium">Could not save provider.</span>
-            <InlineNoticeText>
-              {issues.length > 1
-                ? `${issues.length} fields need fixing. The first is in ${issueSection}: ${firstIssue.message}`
-                : `Fix the error in ${issueSection}: ${firstIssue.message}`}
-            </InlineNoticeText>
-          </InlineNotice>
-        )}
-
-        <div className="rounded-lg border bg-card p-6">
           {readOnly ? (
             <fieldset disabled className="min-w-0">
               {children}
@@ -176,52 +257,7 @@ export function IdentityProviderWizardShell({
             children
           )}
         </div>
-
-        {!hideFooter && (
-          <WizardFooter>
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              {prevStep && (
-                <Button
-                  key="back"
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onActiveSectionChange(prevStep.id)}
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                  <span>Back</span>
-                </Button>
-              )}
-              {secondaryLeftAction}
-            </div>
-            <div className="flex items-center gap-2">
-              {onCancel && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={onCancel}
-                >
-                  <span>Cancel</span>
-                </Button>
-              )}
-              {nextStep && (
-                <Button
-                  key="next"
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onActiveSectionChange(nextStep.id)}
-                >
-                  <span>Next</span>
-                  <ArrowRight className="h-4 w-4" />
-                </Button>
-              )}
-              {primaryAction}
-            </div>
-          </WizardFooter>
-        )}
-      </form>
+      </StandardFormDialog>
     </Form>
   );
 }
@@ -286,7 +322,10 @@ function IdentityProviderWizardStepper({
                       : "text-muted-foreground group-hover:text-foreground",
                   )}
                 >
-                  <span aria-hidden="true" className="inline-flex shrink-0">
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex size-3.5 shrink-0 items-center justify-center"
+                  >
                     {step.invalid ? (
                       <AlertCircle className="size-3 text-destructive" />
                     ) : isComplete ? (
@@ -296,20 +335,20 @@ function IdentityProviderWizardStepper({
                     )}
                   </span>
                   <span className="truncate">{step.label}</span>
+                  {step.status && (
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "ml-auto shrink-0 truncate text-[11px] font-normal",
+                        step.invalid
+                          ? "text-destructive"
+                          : "text-muted-foreground",
+                      )}
+                    >
+                      {step.status}
+                    </span>
+                  )}
                 </span>
-                {step.status && (
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "block truncate text-[11px] font-normal",
-                      step.invalid
-                        ? "text-destructive"
-                        : "text-muted-foreground",
-                    )}
-                  >
-                    {step.status}
-                  </span>
-                )}
               </UnstyledButton>
             </li>
           );

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 "use client";
 
 import type { IdentityProviderDialogSection } from "./identity-provider-wizard-shell.ee";
@@ -23,10 +24,6 @@ export function getIdentityProviderDialogNavItems(
     { id: "attribute-mapping", label: "Attribute mapping" },
     { id: "role-mapping", label: "Role mapping" },
     { id: "team-sync", label: "Team sync" },
-    {
-      id: "enterprise-managed-credentials",
-      label: "Tool access",
-      status: "Token exchange, agent identity",
-    },
+    { id: "enterprise-managed-credentials", label: "Tool access" },
   ];
 }

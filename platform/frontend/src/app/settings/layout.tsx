@@ -471,7 +471,6 @@ const SETTINGS_RECORD_PATHS = [
   /^\/settings\/roles\/[^/]+/,
   /^\/settings\/service-accounts\/[^/]+/,
   /^\/settings\/oauth-clients\/[^/]+/,
-  /^\/settings\/identity-providers\/[^/]+/,
 ];
 
 function GuardrailsDescription() {

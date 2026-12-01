@@ -72,10 +72,18 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+      id-token: write # Sign in to dhi.io when the platform image has to be built here.
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      # The capture builds the platform image when CI published none for this
+      # commit, and the Dockerfile's hardened base images refuse anonymous pulls.
+      - name: Log in to Docker Hardened Images
+        uses: $/.github/actions/dhi-login
+        with:
+          dockerfile: ./platform/Dockerfile
+          dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
       - uses: $/.github/actions/capture-docs-screenshots
       - name: Collect the images that changed
         run: |

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import {
   createGoogleGenAIClient,
+  createVertexClientForLocation,
   isVertexModelReachable,
   resolveVertexLocation,
 } from "@/clients/gemini-client";
@@ -81,6 +82,24 @@ describe("Vertex AI location resolution", () => {
     });
   });
 
+  describe("with a multi-region location", () => {
+    test.each([
+      "eu",
+      "us",
+    ])("serves global-only models from %s without the global endpoint", (location) => {
+      config.llm.gemini.vertexAi.location = location;
+      // The multi-region endpoints serve the global-only generations, so
+      // they stay in the configured multi-region for data residency.
+      expect(isVertexModelReachable("gemini-3.5-flash")).toBe(true);
+      expect(isVertexModelReachable("gemini-embedding-2")).toBe(true);
+      expect(resolveVertexLocation("gemini-3.5-flash")).toBe(location);
+
+      config.llm.gemini.vertexAi.allowGlobalEndpoint = true;
+      expect(resolveVertexLocation("gemini-3.5-flash")).toBe(location);
+      expect(resolveVertexLocation("gemini-2.5-pro")).toBe(location);
+    });
+  });
+
   test("falls back to the configured location when no model is given", () => {
     // Catalog-listing calls are not about one model.
     expect(resolveVertexLocation()).toBe("us-central1");
@@ -135,5 +154,35 @@ describe("GoogleGenAI credential configuration", () => {
         apiVersion: "v1beta",
       },
     });
+  });
+});
+
+describe("Vertex AI endpoint host", () => {
+  beforeEach(() => {
+    mockGoogleGenAI.mockClear();
+    config.llm.gemini.vertexAi.project = "test-project";
+    config.llm.gemini.vertexAi.credentialsFile = "";
+  });
+
+  test.each([
+    ["eu", "https://aiplatform.eu.rep.googleapis.com/"],
+    ["us", "https://aiplatform.us.rep.googleapis.com/"],
+  ])("addresses the %s multi-region at its own host", (location, baseUrl) => {
+    createVertexClientForLocation(location, "[GeminiTest]", null, {
+      "x-test": "1",
+    });
+
+    expect(mockGoogleGenAI).toHaveBeenCalledWith(
+      expect.objectContaining({
+        location,
+        httpOptions: { baseUrl, headers: { "x-test": "1" } },
+      }),
+    );
+  });
+
+  test("leaves the host of a single region to the SDK", () => {
+    createVertexClientForLocation("europe-west4", "[GeminiTest]");
+
+    expect(mockGoogleGenAI.mock.calls[0][0]).not.toHaveProperty("httpOptions");
   });
 });

@@ -78,7 +78,15 @@ archestra:
     ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME: gvisor
 ```
 
-New runs then start on the sandboxed runtime. To check, list the runtime pods in their namespace. Each shows its RuntimeClass. With gVisor, `kubectl exec <pod> -- uname -r` also reports a different kernel version than the node's:
+For Kata Containers, use its RuntimeClass name instead, such as `kata-qemu` from a [kata-deploy](https://github.com/kata-containers/kata-containers/tree/main/tools/packaging/kata-deploy) install or `kata-vm-isolation` on AKS:
+
+```yaml
+archestra:
+  env:
+    ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME: kata-qemu
+```
+
+New runs then start on the sandboxed runtime. To check, list the runtime pods in their namespace. Each shows its RuntimeClass. With gVisor or Kata, `kubectl exec <pod> -- uname -r` also reports a different kernel version than the node's:
 
 ```bash
 kubectl get pods -n <namespace> -l archestra.io/agent-workspace \

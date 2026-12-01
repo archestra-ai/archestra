@@ -2,7 +2,10 @@
 
 import type { UIMessage } from "@ai-sdk/react";
 import {
+  ARCHESTRA_TOOL_PREFIX,
+  ARCHESTRA_TOOL_SHORT_NAMES,
   type ArchestraToolShortName,
+  MCP_SERVER_TOOL_NAME_SEPARATOR,
   TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME,
   TOOL_GET_REMEDY_PLANS_SHORT_NAME,
   TOOL_RUN_TOOL_SHORT_NAME,
@@ -42,6 +45,10 @@ const EMPTY_COLLECTION: RemedyTargetCollection = {
   byMemberToolCallId: new Map(),
   blockedAttempts: [],
 };
+
+const BUILTIN_SHORT_NAMES: ReadonlySet<string> = new Set<string>(
+  ARCHESTRA_TOOL_SHORT_NAMES,
+);
 
 const RemedyTargetsContext = createContext<RemedyTargetCollection | null>(null);
 
@@ -134,8 +141,10 @@ export function collectRemedyTargetsFromCalls(
       getToolShortName,
     });
     const resolved = resolveCall(call, getToolShortName);
-    const resolvedShortName =
-      getToolShortName(resolved.toolName) ?? resolved.toolName;
+    const resolvedShortName = resolveBuiltInShortName(
+      resolved.toolName,
+      getToolShortName,
+    );
     const isRemedy = resolvedShortName === TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME;
 
     if (isRemedy) {
@@ -160,7 +169,8 @@ export function collectRemedyTargetsFromCalls(
       ]);
       attemptedCall = blockedAttempt;
     } else if (
-      getToolShortName(call.toolName) !== TOOL_GET_REMEDY_PLANS_SHORT_NAME
+      resolveBuiltInShortName(call.toolName, getToolShortName) !==
+      TOOL_GET_REMEDY_PLANS_SHORT_NAME
     ) {
       const output = call.toolResultPart?.output ?? call.part.output;
       const errorText =
@@ -169,10 +179,12 @@ export function collectRemedyTargetsFromCalls(
           part: call.part,
           toolResultPart: call.toolResultPart ?? null,
         });
+      const resultState = (call.toolResultPart ?? call.part).state;
       const isRefusal =
         Boolean(errorText) ||
-        hasAppaRefusal(output) ||
-        structuredOfferIds(output).length > 0;
+        resultState === "output-error" ||
+        isFlaggedErrorOutput(output) ||
+        hasExplicitRefusalMetadata(output);
       if (isRefusal) {
         offerIds = uniqueStrings([
           ...extractOfferIds(output),
@@ -182,12 +194,13 @@ export function collectRemedyTargetsFromCalls(
       } else {
         const candidateInput = withoutProxyTransportArguments({
           toolName: resolved.toolName,
-          shortName: getToolShortName(resolved.toolName),
+          shortName: resolvedShortName,
           input: resolved.input,
         });
         const signature = canonicalCallSignature(
           resolved.toolName,
           candidateInput,
+          getToolShortName,
         );
         const matchingAttempt = blockedAttempts.find(
           (pending) =>
@@ -203,16 +216,24 @@ export function collectRemedyTargetsFromCalls(
     }
 
     if (!attemptedCall || offerIds.length === 0) continue;
+    const attemptedShortName = resolveBuiltInShortName(
+      attemptedCall.toolName,
+      getToolShortName,
+    );
     const input = withoutProxyTransportArguments({
       toolName: attemptedCall.toolName,
-      shortName: getToolShortName(attemptedCall.toolName),
+      shortName: attemptedShortName,
       input: attemptedCall.input,
     });
     const pending: PendingBlockedAttempt = {
       blockedToolCallId: toolCallId,
       toolName: attemptedCall.toolName,
       input,
-      canonicalSignature: canonicalCallSignature(attemptedCall.toolName, input),
+      canonicalSignature: canonicalCallSignature(
+        attemptedCall.toolName,
+        input,
+        getToolShortName,
+      ),
       remedyToolCallIds: [],
       releasedToolCallId: null,
     };
@@ -344,12 +365,32 @@ type PendingBlockedAttempt = {
   releasedToolCallId: string | null;
 };
 
-function canonicalCallSignature(toolName: string, input: unknown): string {
+function resolveBuiltInShortName(
+  toolName: string,
+  getToolShortName: (name: string) => ArchestraToolShortName | null,
+): ArchestraToolShortName | null {
+  const direct = getToolShortName(toolName);
+  if (direct) return direct;
+  if (toolName.includes(MCP_SERVER_TOOL_NAME_SEPARATOR)) return null;
+  const prefixed = getToolShortName(`${ARCHESTRA_TOOL_PREFIX}${toolName}`);
+  if (prefixed) return prefixed;
+  return BUILTIN_SHORT_NAMES.has(toolName)
+    ? (toolName as ArchestraToolShortName)
+    : null;
+}
+
+function canonicalCallSignature(
+  toolName: string,
+  input: unknown,
+  getToolShortName: (name: string) => ArchestraToolShortName | null,
+): string {
+  const shortName = resolveBuiltInShortName(toolName, getToolShortName);
+  const canonicalTool = shortName ? `builtin:${shortName}` : `mcp:${toolName}`;
   const normalizedInput =
     input === undefined || (isRecord(input) && Object.keys(input).length === 0)
       ? {}
       : input;
-  return `${toolName}\0${stableStringify(normalizedInput)}`;
+  return `${canonicalTool}\0${stableStringify(normalizedInput)}`;
 }
 
 function stableStringify(value: unknown): string {
@@ -377,7 +418,10 @@ function resolveCall(
   const toolName = resolveRunToolTargetName(call.part, call.toolName, {
     getToolShortName,
   });
-  if (getToolShortName(call.toolName) !== TOOL_RUN_TOOL_SHORT_NAME) {
+  if (
+    resolveBuiltInShortName(call.toolName, getToolShortName) !==
+    TOOL_RUN_TOOL_SHORT_NAME
+  ) {
     return { toolName, input: call.part.input };
   }
   const wrapped = call.part.input as { tool_args?: unknown } | undefined;
@@ -403,50 +447,24 @@ function extractOfferIds(value: unknown): string[] {
   ]);
 }
 
-function structuredOfferIds(value: unknown): string[] {
-  let candidate = value;
-  if (typeof candidate === "string") {
-    try {
-      candidate = JSON.parse(candidate);
-    } catch {
-      return [];
-    }
-  }
-  if (Array.isArray(candidate)) {
-    return uniqueStrings(candidate.flatMap(structuredOfferIds));
-  }
-  if (!isRecord(candidate)) return [];
-  const offers = candidate.offers;
-  const own = Array.isArray(offers)
-    ? offers.flatMap((offer) => {
-        if (!isRecord(offer)) return [];
-        const id = nonEmptyString(offer.offer_id);
-        return id ? [id] : [];
-      })
-    : [];
-  return uniqueStrings([
-    ...own,
-    ...Object.values(candidate).flatMap((nested) =>
-      nested === offers ? [] : structuredOfferIds(nested),
-    ),
-  ]);
+function isFlaggedErrorOutput(value: unknown): boolean {
+  return isRecord(value) && value.isError === true;
 }
 
-function hasAppaRefusal(value: unknown): boolean {
-  if (typeof value === "string") {
-    const text = value.toLowerCase();
-    return (
-      text.includes("[appa]") &&
-      (text.includes("refus") ||
-        text.includes("blocked") ||
-        text.includes("denied") ||
-        text.includes("cannot run") ||
-        text.includes("not authorized"))
-    );
-  }
-  if (Array.isArray(value)) return value.some(hasAppaRefusal);
+function hasExplicitRefusalMetadata(value: unknown): boolean {
   if (!isRecord(value)) return false;
-  return Object.values(value).some(hasAppaRefusal);
+  if (isRefusalRecord(value)) return true;
+  return isRecord(value.structuredContent)
+    ? isRefusalRecord(value.structuredContent)
+    : false;
+}
+
+function isRefusalRecord(record: Record<string, unknown>): boolean {
+  return (
+    record.peer_read_denied === true ||
+    record.decision === "deny_call" ||
+    record.decision === "deny_return"
+  );
 }
 
 function toolNameFromPart(part: UIMessage["parts"][number]): string | null {

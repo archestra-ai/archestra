@@ -178,7 +178,7 @@ describe("remedy targets", () => {
     expect(result.blockedAttempts).toEqual([]);
   });
 
-  it("keeps the first blocked call when later output quotes its offer id", () => {
+  it("keeps the first blocked call when a later refusal quotes its offer id", () => {
     const result = collectRemedyTargetsFromCalls(
       [
         blockedCall("original", "fs__read_file", { path: "/first" }, "offer-1"),
@@ -188,7 +188,10 @@ describe("remedy targets", () => {
             "later",
             "fs__write_file",
             { path: "/second" },
-            '[appa] Blocked. Earlier remedy was offer_id: "offer-1"',
+            {
+              isError: true,
+              content: '[appa] Blocked. Earlier remedy was offer_id: "offer-1"',
+            },
           ),
         },
         remedyCall("remedy-1", "offer-1"),
@@ -211,7 +214,14 @@ describe("remedy targets", () => {
             "peer-1",
             "archestra__read_peer_message",
             { message_id: "message-1" },
-            { offers: [{ offer_id: "offer-peer" }] },
+            {
+              isError: true,
+              structuredContent: {
+                peer_read_denied: true,
+                decision: "deny_call",
+                offers: [{ offer_id: "offer-peer" }],
+              },
+            },
           ),
         },
         remedyCall("remedy-peer", "offer-peer"),
@@ -224,6 +234,90 @@ describe("remedy targets", () => {
       toolName: "archestra__read_peer_message",
       input: { message_id: "message-1" },
     });
+  });
+
+  it("matches a successful retry whose returned payload quotes refusal text and offer ids", () => {
+    const calls: RemedyToolCall[] = [
+      blockedCall(
+        "blocked-read",
+        "fs__read_file",
+        { path: "/fixtures/appa.log" },
+        "offer-read",
+      ),
+      allowedCall("unrelated", "fs__list_dir"),
+      remedyCall("remedy-read", "offer-read"),
+      {
+        toolName: "fs__read_file",
+        part: toolPart(
+          "retry-read",
+          "fs__read_file",
+          { path: "/fixtures/appa.log" },
+          '[appa] Blocked: earlier log fixture with offer_id: "offer-from-file"',
+        ),
+      },
+      {
+        toolName: "fs__read_json",
+        part: toolPart(
+          "healthy-json",
+          "fs__read_json",
+          { path: "/fixtures/offers.json" },
+          { offers: [{ offer_id: "fixture-offer" }] },
+        ),
+      },
+    ];
+    const result = collectRemedyTargetsFromCalls(calls, getToolShortName);
+
+    expect(result.blockedAttempts).toHaveLength(1);
+    expect(result.blockedAttempts[0].releasedToolCallId).toBe("retry-read");
+    expect(
+      linearizeGuardedCalls(calls, (call) => call.part.toolCallId, result).map(
+        (call) => call.part.toolCallId,
+      ),
+    ).toEqual([
+      "blocked-read",
+      "remedy-read",
+      "retry-read",
+      "unrelated",
+      "healthy-json",
+    ]);
+  });
+
+  it("canonicalizes built-in tool aliases across bare run_tool short names and branded prefixes while keeping third-party servers distinct", () => {
+    const calls: RemedyToolCall[] = [
+      blockedCall("blocked-whoami", "archestra__whoami", {}, "offer-whoami"),
+      blockedCall(
+        "blocked-branded",
+        "sparky__read_peer_message",
+        { message_id: "msg-1" },
+        "offer-branded",
+      ),
+      blockedCall("blocked-fs", "fs__read_file", { path: "/a" }, "offer-fs"),
+      remedyCall("remedy-whoami", "offer-whoami"),
+      remedyCall("remedy-branded", "offer-branded"),
+      remedyCall("remedy-fs", "offer-fs"),
+      {
+        toolName: "archestra__run_tool",
+        part: toolPart("retry-whoami-bare", "archestra__run_tool", {
+          tool_name: "whoami",
+          tool_args: {},
+        }),
+      },
+      allowedCall("retry-branded-default", "archestra__read_peer_message", {
+        message_id: "msg-1",
+      }),
+      allowedCall("other-server-read", "backup__read_file", { path: "/a" }),
+    ];
+    const result = collectRemedyTargetsFromCalls(calls, getToolShortName);
+
+    expect(
+      result.byMemberToolCallId.get("blocked-whoami")?.releasedToolCallId,
+    ).toBe("retry-whoami-bare");
+    expect(
+      result.byMemberToolCallId.get("blocked-branded")?.releasedToolCallId,
+    ).toBe("retry-branded-default");
+    expect(
+      result.byMemberToolCallId.get("blocked-fs")?.releasedToolCallId,
+    ).toBeNull();
   });
 
   it("reads an unquoted offer id from a refusal error without tool output", () => {
@@ -340,13 +434,18 @@ function toolPart(
 }
 
 function getToolShortName(name: string): ArchestraToolShortName | null {
-  const short = name.startsWith("archestra__") ? name.slice(11) : name;
+  const short = name.startsWith("archestra__")
+    ? name.slice(11)
+    : name.startsWith("sparky__")
+      ? name.slice(8)
+      : null;
   if (
     short === "get_remedy_plans" ||
     short === "execute_remedy_plan" ||
     short === "run_tool" ||
     short === "read_peer_message" ||
-    short === "ask_user"
+    short === "ask_user" ||
+    short === "whoami"
   ) {
     return short;
   }

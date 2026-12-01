@@ -17,6 +17,7 @@ import {
 } from "@/auth";
 import {
   actorFromUserId,
+  isServiceAccountUserId,
   serviceAccountUserId,
 } from "@/auth/service-account-user-id";
 import logger from "@/logging";
@@ -983,7 +984,11 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
           sessionId: crypto.randomUUID(),
           source: "chat",
           projectId: request.body.projectId,
-          runtimeMode: "interactive",
+          // Nobody attaches to a service account's run to end its session, so
+          // an interactive one would stay working until its hard deadline.
+          runtimeMode: isServiceAccountUserId(request.user.id)
+            ? "one_shot"
+            : "interactive",
           runtimeLimits: limits,
         },
       });

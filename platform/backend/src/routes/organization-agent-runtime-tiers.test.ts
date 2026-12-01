@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { MEMBER_ROLE_NAME, PLATFORM_ADMIN_ROLE_NAME } from "@archestra/shared";
 import { vi } from "vitest";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
@@ -638,5 +640,30 @@ describe("Agent Runtime tiers: GET /api/organization/agent-runtime-tiers and PAT
     expect(
       (await OrganizationModel.getById(organizationId))?.agentRuntimeTiers,
     ).toBeNull();
+  });
+
+  test("a service account changes the tiers only with a built-in admin role", async ({
+    makeServiceAccount,
+  }) => {
+    const actAs = async (role: string) => {
+      const serviceAccount = await makeServiceAccount(organizationId, { role });
+      user = { ...user, id: serviceAccountUserId(serviceAccount.id) };
+    };
+    const change = {
+      agentRuntimeTiers: { tiers: [tier("S", 1)], defaultTier: "S" },
+    };
+
+    await actAs(MEMBER_ROLE_NAME);
+    expect((await patch(change)).statusCode).toBe(403);
+    expect(
+      (await OrganizationModel.getById(organizationId))?.agentRuntimeTiers,
+    ).toBeNull();
+
+    await actAs(PLATFORM_ADMIN_ROLE_NAME);
+    const response = await patch(change);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(
+      (await read()).tiers.map((entry: { name: string }) => entry.name),
+    ).toEqual(["S"]);
   });
 });

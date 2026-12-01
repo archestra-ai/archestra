@@ -178,6 +178,33 @@ export const isGlobalAdmin = async (
   );
 };
 
+/**
+ * Whether the caller holds one of the organization's built-in admin roles, a
+ * service account included.
+ *
+ * For organization settings an administrator can change and change back, such
+ * as the runtime tiers, which automation (Terraform under a service account)
+ * manages. A custom role never qualifies, as in {@link isGlobalAdmin}.
+ * Irreversible actions keep to `isGlobalAdmin`, which no service account
+ * passes.
+ */
+export const holdsBuiltInAdminRole = async (
+  userId: string,
+  organizationId: string,
+): Promise<boolean> => {
+  const serviceAccount = await getServiceAccountFromSyntheticUserId({
+    userId,
+    organizationId,
+  });
+  if (serviceAccount) {
+    return (
+      serviceAccount.role === ADMIN_ROLE_NAME ||
+      serviceAccount.role === PLATFORM_ADMIN_ROLE_NAME
+    );
+  }
+  return isGlobalAdmin(userId, organizationId);
+};
+
 export const getPermissionsForUserContext = async (params: {
   userId: string;
   organizationId: string;

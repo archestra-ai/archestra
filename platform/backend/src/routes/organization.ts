@@ -26,7 +26,11 @@ import { chatOpsManager } from "@/agents/chatops/chatops-manager";
 import { assertModelTrioTiers } from "@/agents/subagent-tiers";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { hasPermission } from "@/auth";
-import { getPermissionsForUserContext, isGlobalAdmin } from "@/auth/utils";
+import {
+  getPermissionsForUserContext,
+  holdsBuiltInAdminRole,
+  isGlobalAdmin,
+} from "@/auth/utils";
 import { describeOrganizationDefaultModel } from "@/auto-routing/organization-default";
 import config from "@/config";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
@@ -389,7 +393,7 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, body, user }, reply) => {
-      if (!(await isGlobalAdmin(user.id, organizationId)))
+      if (!(await holdsBuiltInAdminRole(user.id, organizationId)))
         throw new ApiError(
           403,
           "Only administrators can change MCP runtime tiers",
@@ -505,8 +509,9 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
       let storedTiers: StoredAgentRuntimeTierSettings | null | undefined;
       if (body.agentRuntimeTiers !== undefined) {
         // Tier sizes reserve cluster capacity, so like the built-in browser
-        // they need a built-in administrator role.
-        if (!(await isGlobalAdmin(user.id, organizationId))) {
+        // they need a built-in administrator role. A service account that
+        // holds one qualifies: the tiers are managed from Terraform.
+        if (!(await holdsBuiltInAdminRole(user.id, organizationId))) {
           throw new ApiError(
             403,
             "Only administrators can change the Agent Runtime tiers",

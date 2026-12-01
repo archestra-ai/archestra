@@ -697,6 +697,7 @@ function EnvironmentEditorDialog({
     useState<EnvironmentDialogSection>("general");
   // The permissions section keeps its edits in its own form. This dialog's
   // Save is the only Save on screen, so it commits them too.
+  const bodyRef = useRef<HTMLDivElement>(null);
   const permissionsSave = useRef<(() => Promise<void>) | null>(null);
   const registerPermissionsSave = useCallback(
     (save: (() => Promise<void>) | null) => {
@@ -988,6 +989,7 @@ function EnvironmentEditorDialog({
       if (flushed) setLabels(flushed);
     }
     setActiveSection(next);
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
   };
 
   const wizardSteps: ReadonlyArray<EnvironmentWizardStep> = [
@@ -1014,7 +1016,7 @@ function EnvironmentEditorDialog({
       onOpenChange={onOpenChange}
       title={title}
       description={dialogDescriptionText}
-      className="max-w-3xl"
+      className="h-[min(42rem,85dvh)] max-w-3xl"
       initialFocusRef={nameInputRef}
       headerExtra={
         <ExternalDocsLink
@@ -1033,12 +1035,17 @@ function EnvironmentEditorDialog({
           if (canSave && !isPending) handleSave();
         }}
       >
-        <DialogBody className="space-y-5">
+        <div className="shrink-0 border-b px-4 py-3">
           <EnvironmentWizardStepper
             steps={wizardSteps}
             activeStep={activeSection}
             onSelect={goToSection}
           />
+        </div>
+        <DialogBody
+          ref={bodyRef}
+          className="space-y-4 [scrollbar-gutter:stable]"
+        >
           <div hidden={activeSection !== "general"} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="environment-name">
@@ -1291,6 +1298,7 @@ function EnvironmentEditorDialog({
           <DialogStickyFooter className="mt-0">
             {activeSection === "egress" ? (
               <Button
+                key="back"
                 type="button"
                 variant="ghost"
                 className="mr-auto"
@@ -1302,8 +1310,9 @@ function EnvironmentEditorDialog({
               </Button>
             ) : null}
             <Button
+              key="cancel"
               type="button"
-              variant={activeSection === "general" ? "ghost" : "outline"}
+              variant="outline"
               onClick={() => onOpenChange(false)}
               disabled={isPending}
             >
@@ -1311,6 +1320,7 @@ function EnvironmentEditorDialog({
             </Button>
             {activeSection === "general" ? (
               <Button
+                key="next"
                 type="button"
                 variant="outline"
                 onClick={() => goToSection("egress")}
@@ -1320,7 +1330,7 @@ function EnvironmentEditorDialog({
                 <ArrowRight />
               </Button>
             ) : null}
-            <Button type="submit" disabled={!canSave || isPending}>
+            <Button key="save" type="submit" disabled={!canSave || isPending}>
               <span>{isPending ? "Saving…" : "Save"}</span>
             </Button>
           </DialogStickyFooter>
@@ -1394,7 +1404,10 @@ function EnvironmentWizardStepper({
                       : "text-muted-foreground group-hover:text-foreground",
                   )}
                 >
-                  <span aria-hidden="true" className="inline-flex shrink-0">
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex size-3.5 shrink-0 items-center justify-center"
+                  >
                     {step.invalid ? (
                       <AlertCircle className="size-3 text-destructive" />
                     ) : isComplete ? (
@@ -1404,20 +1417,20 @@ function EnvironmentWizardStepper({
                     )}
                   </span>
                   <span className="truncate">{step.label}</span>
+                  {step.status && (
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "ml-auto shrink-0 truncate text-[11px] font-normal",
+                        step.invalid
+                          ? "text-destructive"
+                          : "text-muted-foreground",
+                      )}
+                    >
+                      {step.status}
+                    </span>
+                  )}
                 </span>
-                {step.status && (
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "block truncate text-[11px] font-normal",
-                      step.invalid
-                        ? "text-destructive"
-                        : "text-muted-foreground",
-                    )}
-                  >
-                    {step.status}
-                  </span>
-                )}
               </UnstyledButton>
             </li>
           );

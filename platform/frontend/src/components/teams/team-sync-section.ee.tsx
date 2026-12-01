@@ -55,9 +55,11 @@ export function TeamSyncSection({
   // Minimal team-sync projection (team:read) rather than the full provider
   // configuration, so team admins without identityProvider:read can link
   // groups to their team.
-  const { data: providers = [] } = useTeamSyncIdentityProviderOptions({
-    enabled: open,
-  });
+  const { data: providerData, isLoading: isProvidersLoading = false } =
+    useTeamSyncIdentityProviderOptions({
+      enabled: open,
+    });
+  const providers = providerData ?? [];
   const { data: canCreateIdentityProviders = false } = useHasPermissions({
     identityProvider: ["create"],
   });
@@ -234,7 +236,7 @@ export function TeamSyncSection({
           </p>
         </div>
 
-        {providers.length === 0 && !readOnly && (
+        {!isProvidersLoading && providers.length === 0 && !readOnly && (
           <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
             {canCreateIdentityProviders ? (
               <>
@@ -255,12 +257,14 @@ export function TeamSyncSection({
           </p>
         )}
 
-        {(rows.length > 0 || isLoading) && (
+        {(rows.length > 0 ||
+          ((isLoading || isProvidersLoading) &&
+            (readOnly || isProvidersLoading || providers.length > 0))) && (
           <DataTable
             columns={columns}
             data={rows}
             getRowId={(row) => row.id}
-            isLoading={isLoading}
+            isLoading={isLoading || isProvidersLoading}
             getRowClassName={(row) =>
               row.kind === "add"
                 ? "relative text-muted-foreground hover:bg-muted/40 has-[button:focus-visible]:bg-muted/40"

@@ -156,6 +156,7 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
   );
   const labelsRef = useRef<ProfileLabelsRef>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const stepContentRef = useRef<HTMLDivElement>(null);
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -222,6 +223,7 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
       if (flushed) setLabels(flushed);
     }
     setActiveSection(next);
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
   };
 
   useEffect(() => {
@@ -266,12 +268,14 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
     }
     if (previousSectionRef.current === activeSection) return;
     previousSectionRef.current = activeSection;
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
     if (nameError) return;
-    const heading =
-      stepContentRef.current?.querySelector<HTMLElement>("h2, h3");
+    const heading = stepContentRef.current?.querySelector<HTMLElement>(
+      ":scope > div:not([hidden]) h2, :scope > div:not([hidden]) h3",
+    );
     if (heading) {
       heading.tabIndex = -1;
-      heading.focus();
+      heading.focus({ preventScroll: true });
     }
   }, [activeSection, nameError, open]);
 
@@ -499,12 +503,24 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
       title={title}
       description={descriptionText}
       onSubmit={handleSubmit}
-      className="max-w-3xl"
+      className="h-[min(36rem,85dvh)] max-w-3xl"
+      bodyRef={bodyRef}
       initialFocusRef={readOnly ? undefined : nameInputRef}
+      beforeBody={
+        <div className="shrink-0 border-b px-4 py-3">
+          <TeamWizardStepper
+            steps={wizardSteps}
+            activeStep={activeSection}
+            allUnlocked={Boolean(team) && !readOnly}
+            onSelect={goToSection}
+          />
+        </div>
+      }
       footer={
         <>
           {prevStep ? (
             <Button
+              key="back"
               type="button"
               variant="ghost"
               className="mr-auto"
@@ -516,9 +532,10 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
           ) : null}
           {sectionHasSave ? (
             <>
-              <DialogCancelButton variant={nextStep ? "ghost" : "outline"} />
+              <DialogCancelButton key="cancel" variant="outline" />
               {nextStep ? (
                 <Button
+                  key="next-secondary"
                   type="button"
                   variant="outline"
                   onClick={() => goToSection(nextStep.id)}
@@ -527,7 +544,7 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
                   <ArrowRight />
                 </Button>
               ) : null}
-              <Button type="submit" disabled={saveTeam.isPending}>
+              <Button key="submit" type="submit" disabled={saveTeam.isPending}>
                 <span>
                   {saveTeam.isPending
                     ? isCreatingFirstStep
@@ -541,33 +558,33 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
             </>
           ) : nextStep ? (
             <>
-              <DialogCancelButton variant="outline">
+              <DialogCancelButton key="close-secondary" variant="outline">
                 <span>Close</span>
               </DialogCancelButton>
-              <Button type="button" onClick={() => goToSection(nextStep.id)}>
+              <Button
+                key="next-primary"
+                type="button"
+                onClick={() => goToSection(nextStep.id)}
+              >
                 <span>Next</span>
                 <ArrowRight />
               </Button>
             </>
           ) : (
             // Asks first when another section holds unsaved edits.
-            <DialogCancelButton variant="default">
+            <DialogCancelButton key="close-primary" variant="default">
               <span>Close</span>
             </DialogCancelButton>
           )}
         </>
       }
     >
-      <div className="space-y-5">
-        <TeamWizardStepper
-          steps={wizardSteps}
-          activeStep={activeSection}
-          allUnlocked={Boolean(team) && !readOnly}
-          onSelect={goToSection}
-        />
-
-        <div ref={stepContentRef} className="space-y-4">
-          {activeSection === "team" && (
+      <div ref={stepContentRef} className="space-y-4">
+        {!readOnly && (
+          <div
+            hidden={activeSection !== "team"}
+            inert={activeSection !== "team"}
+          >
             <TeamSection
               team={team}
               name={name}
@@ -596,8 +613,13 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
               onLabelsChange={setLabels}
               readOnlyDetails={!canEditDetails}
             />
-          )}
-          {activeSection === "members" && team && (
+          </div>
+        )}
+        {team && !readOnly && (
+          <div
+            hidden={activeSection !== "members"}
+            inert={activeSection !== "members"}
+          >
             <MembersSection
               open={open}
               team={team}
@@ -610,26 +632,31 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
                 syncAvailable ? () => goToSection("team-sync") : undefined
               }
             />
-          )}
-          {(activeSection === "team" || activeSection === "members") && (
-            <RoleAssignmentBlockedNotice
-              error={assignmentBlocked}
-              name={{
-                role: formatRoleName(roles),
-                team:
-                  activeSection === "members"
-                    ? team?.name
-                    : organizationTeams.find(
-                        (candidate) => candidate.id === parentId,
-                      )?.name,
-              }}
-            />
-          )}
+          </div>
+        )}
+        {(activeSection === "team" || activeSection === "members") && (
+          <RoleAssignmentBlockedNotice
+            error={assignmentBlocked}
+            name={{
+              role: formatRoleName(roles),
+              team:
+                activeSection === "members"
+                  ? team?.name
+                  : organizationTeams.find(
+                      (candidate) => candidate.id === parentId,
+                    )?.name,
+            }}
+          />
+        )}
 
-          {activeSection === "team-sync" && team && (
+        {team && (syncAvailable || readOnly) && (
+          <div
+            hidden={activeSection !== "team-sync"}
+            inert={activeSection !== "team-sync"}
+          >
             <TeamSyncSection open={open} team={team} readOnly={readOnly} />
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </StandardFormDialog>
   );
@@ -695,7 +722,10 @@ function TeamWizardStepper({
                       "group-hover:text-foreground",
                   )}
                 >
-                  <span aria-hidden="true" className="inline-flex shrink-0">
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex size-3.5 shrink-0 items-center justify-center"
+                  >
                     {isComplete ? (
                       <Check className="size-3 text-primary" />
                     ) : (
@@ -703,15 +733,15 @@ function TeamWizardStepper({
                     )}
                   </span>
                   <span className="truncate">{step.label}</span>
+                  {step.status && (
+                    <span
+                      aria-hidden="true"
+                      className="ml-auto shrink-0 truncate text-[11px] font-normal text-muted-foreground"
+                    >
+                      {step.status}
+                    </span>
+                  )}
                 </span>
-                {step.status && (
-                  <span
-                    aria-hidden="true"
-                    className="block truncate text-[11px] font-normal text-muted-foreground"
-                  >
-                    {step.status}
-                  </span>
-                )}
               </UnstyledButton>
             </li>
           );
@@ -1111,8 +1141,14 @@ function MembersSection({
   ]);
 
   // Saved totals with the staged changes applied.
-  let memberCount = savedTotals?.members ?? 0;
-  let adminCount = savedTotals?.admins ?? 0;
+  const fallbackMembers = team.members?.length ?? 0;
+  const fallbackAdmins =
+    team.members?.filter((member) => member.role === ADMIN_ROLE_NAME).length ??
+    0;
+  let memberCount = savedTotals?.members ?? fallbackMembers;
+  let adminCount = savedTotals?.admins ?? fallbackAdmins;
+  const countsPending =
+    savedTotals === undefined && isMemberPagePending && fallbackMembers === 0;
   for (const change of changes.values()) {
     if (change.type === "add") {
       memberCount += 1;
@@ -1212,7 +1248,12 @@ function MembersSection({
       <h3 className="sr-only">Team members</h3>
       <div className="space-y-2">
         <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2">
-          <p className="flex min-w-0 items-center gap-1.5 truncate text-sm text-muted-foreground">
+          <p
+            className={cn(
+              "flex min-w-0 items-center gap-1.5 truncate text-sm text-muted-foreground",
+              countsPending && "invisible",
+            )}
+          >
             <MemberCount value={memberCount} noun="member" />
             <span aria-hidden>·</span>
             <MemberCount value={adminCount} noun="admin" />

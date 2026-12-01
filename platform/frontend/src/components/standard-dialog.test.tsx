@@ -29,6 +29,25 @@ describe("StandardDialog", () => {
     );
   });
 
+  it("pins beforeBody above the scrollable dialog body and reserves scrollbar gutter", () => {
+    render(
+      <StandardDialog
+        open
+        onOpenChange={vi.fn()}
+        title="Wizard"
+        beforeBody={<nav aria-label="Progress">Stepper</nav>}
+      >
+        <div>Step content</div>
+      </StandardDialog>,
+    );
+    const body = document.body.querySelector('[data-slot="dialog-body"]');
+    const stepper = screen.getByRole("navigation", { name: "Progress" });
+
+    expect(stepper).toBeInTheDocument();
+    expect(body).not.toContainElement(stepper);
+    expect(body).toHaveClass("[scrollbar-gutter:stable]");
+  });
+
   it("submits through the shared form shell", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();

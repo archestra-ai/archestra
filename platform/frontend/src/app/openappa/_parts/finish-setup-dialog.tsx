@@ -486,11 +486,27 @@ function FinishSetupDialog({
       title={header.title}
       description={header.description}
       size="medium"
+      className={steps.length > 1 ? "h-[min(36rem,85dvh)]" : undefined}
+      headerClassName={
+        steps.length > 1 ? "min-h-[5.25rem] justify-center" : undefined
+      }
+      beforeBody={
+        steps.length > 1 ? (
+          <div className="shrink-0 border-b px-4 py-3">
+            <SetupStepper
+              steps={steps.map((entry) => STEP_LABELS[entry])}
+              current={index}
+              onSelect={(target) => goTo(steps[target] ?? "finish")}
+            />
+          </div>
+        ) : undefined
+      }
       bodyClassName="space-y-5"
       footer={
         <>
           {last ? null : (
             <Button
+              key="cancel"
               type="button"
               variant="outline"
               onClick={() => onOpenChange(false)}
@@ -499,11 +515,12 @@ function FinishSetupDialog({
             </Button>
           )}
           {last ? (
-            <Button type="button" onClick={done}>
+            <Button key="done" type="button" onClick={done}>
               <span>Done</span>
             </Button>
           ) : (
             <Button
+              key="continue"
               type="button"
               disabled={
                 (step === "app" && !ready) ||
@@ -517,13 +534,6 @@ function FinishSetupDialog({
         </>
       }
     >
-      {steps.length > 1 ? (
-        <SetupStepper
-          steps={steps.map((entry) => STEP_LABELS[entry])}
-          current={index}
-          onSelect={(target) => goTo(steps[target] ?? "finish")}
-        />
-      ) : null}
       {step === "app" ? (
         <GithubAppPermissionsStep
           grants={grants.data ?? null}

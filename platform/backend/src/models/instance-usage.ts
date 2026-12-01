@@ -1,4 +1,4 @@
-import { and, count, countDistinct, eq } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { notDeleted } from "@/database/schemas/soft-deletable-table";
 import type { AgentType, InstanceEntityCounts } from "@/types";
@@ -13,13 +13,28 @@ class InstanceUsageModel {
       [teams],
       agentRows,
       [llmProxies],
-      [llmProviders],
+      llmProviderRows,
       [virtualApiKeys],
       [mcpServers],
       [conversations],
       [skills],
       [apps],
       [knowledgeBases],
+      [projects],
+      connectorRows,
+      [scheduleTriggers],
+      chatopsBindingRows,
+      [costExports],
+      [plugins],
+      [environments],
+      [modelPools],
+      [autoRouters],
+      [agentRuns],
+      [serviceAccounts],
+      [a2aRemoteAgents],
+      [identityProviders],
+      [limits],
+      [hooks],
     ] = await Promise.all([
       db.select({ total: count() }).from(schema.usersTable),
       db.select({ total: count() }).from(schema.teamsTable),
@@ -42,9 +57,7 @@ class InstanceUsageModel {
           ),
         ),
       db
-        .select({
-          total: countDistinct(schema.llmProviderApiKeysTable.provider),
-        })
+        .selectDistinct({ provider: schema.llmProviderApiKeysTable.provider })
         .from(schema.llmProviderApiKeysTable),
       db.select({ total: count() }).from(schema.virtualApiKeysTable),
       db
@@ -69,6 +82,41 @@ class InstanceUsageModel {
         .select({ total: count() })
         .from(schema.knowledgeBasesTable)
         .where(notDeleted(schema.knowledgeBasesTable)),
+      db
+        .select({ total: count() })
+        .from(schema.projectsTable)
+        .where(notDeleted(schema.projectsTable)),
+      db
+        .select({
+          connectorType: schema.knowledgeBaseConnectorsTable.connectorType,
+          total: count(),
+        })
+        .from(schema.knowledgeBaseConnectorsTable)
+        .where(notDeleted(schema.knowledgeBaseConnectorsTable))
+        .groupBy(schema.knowledgeBaseConnectorsTable.connectorType),
+      db.select({ total: count() }).from(schema.scheduleTriggersTable),
+      db
+        .select({
+          provider: schema.chatopsChannelBindingsTable.provider,
+          total: count(),
+        })
+        .from(schema.chatopsChannelBindingsTable)
+        .groupBy(schema.chatopsChannelBindingsTable.provider),
+      db.select({ total: count() }).from(schema.costExportsTable),
+      db
+        .select({ total: count() })
+        .from(schema.pluginsTable)
+        .where(notDeleted(schema.pluginsTable)),
+      db.select({ total: count() }).from(schema.environmentsTable),
+      db.select({ total: count() }).from(schema.modelPoolsTable),
+      db.select({ total: count() }).from(schema.autoRoutersTable),
+      // Every Agent Runtime turn ever started, like the conversation count.
+      db.select({ total: count() }).from(schema.agentRunsTable),
+      db.select({ total: count() }).from(schema.serviceAccountsTable),
+      db.select({ total: count() }).from(schema.a2aRemoteAgentsTable),
+      db.select({ total: count() }).from(schema.identityProvidersTable),
+      db.select({ total: count() }).from(schema.limitsTable),
+      db.select({ total: count() }).from(schema.hookFilesTable),
     ]);
 
     const agentCountsByType: Record<AgentType, number> = {
@@ -88,15 +136,39 @@ class InstanceUsageModel {
       profiles: agentCountsByType.profile,
       mcpGateways: agentCountsByType.mcp_gateway,
       llmProxies: llmProxies?.total ?? 0,
-      llmProviders: llmProviders?.total ?? 0,
+      llmProviders: llmProviderRows.length,
+      llmProviderNames: llmProviderRows.map((row) => row.provider).sort(),
       virtualApiKeys: virtualApiKeys?.total ?? 0,
       mcpServers: mcpServers?.total ?? 0,
       conversations: conversations?.total ?? 0,
       skills: skills?.total ?? 0,
       apps: apps?.total ?? 0,
       knowledgeBases: knowledgeBases?.total ?? 0,
+      projects: projects?.total ?? 0,
+      knowledgeBaseConnectors: sumTotals(connectorRows),
+      knowledgeBaseConnectorTypes: connectorRows
+        .map((row) => row.connectorType)
+        .sort(),
+      scheduleTriggers: scheduleTriggers?.total ?? 0,
+      chatopsBindings: sumTotals(chatopsBindingRows),
+      chatopsProviders: chatopsBindingRows.map((row) => row.provider).sort(),
+      costExports: costExports?.total ?? 0,
+      plugins: plugins?.total ?? 0,
+      environments: environments?.total ?? 0,
+      modelPools: modelPools?.total ?? 0,
+      autoRouters: autoRouters?.total ?? 0,
+      agentRuns: agentRuns?.total ?? 0,
+      serviceAccounts: serviceAccounts?.total ?? 0,
+      a2aRemoteAgents: a2aRemoteAgents?.total ?? 0,
+      identityProviders: identityProviders?.total ?? 0,
+      limits: limits?.total ?? 0,
+      hooks: hooks?.total ?? 0,
     };
   }
 }
 
 export default InstanceUsageModel;
+
+function sumTotals(rows: { total: number }[]): number {
+  return rows.reduce((sum, row) => sum + row.total, 0);
+}

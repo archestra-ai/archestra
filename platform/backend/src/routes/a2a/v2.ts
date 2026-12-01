@@ -40,6 +40,7 @@ import { a2aTaskEventNotifier } from "@/agents/a2a/a2a-task-event-notifier";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
 import { AgentModel, ModelModel } from "@/models";
+import { productAnalytics } from "@/observability/product-analytics";
 import {
   extractBearerToken,
   resolveTokenOrganizationId,
@@ -1059,6 +1060,7 @@ class A2AV2Router {
     // always worked this way.
     const parsed = schema.parse(params) as A2ARouteRequest;
     if (method === "SendMessage") {
+      captureMessageReceived({ actor, streaming: false });
       await this.resolveFileParts(parsed as A2AProtocolSendMessageRequest);
       await this.preflightDetachedAgentRuntime({
         agent,
@@ -1128,6 +1130,7 @@ class A2AV2Router {
       followFromSeq: number;
     }) => void;
   }) {
+    captureMessageReceived({ actor: params.actor, streaming: true });
     return this.manager.sendMessage({
       ...params,
       taskRun: { createTask: true, detached: true },
@@ -1321,3 +1324,17 @@ class A2AV2Router {
 }
 
 export default a2aRoutes;
+
+function captureMessageReceived(params: {
+  actor: A2AActor;
+  streaming: boolean;
+}): void {
+  productAnalytics.capture("a2a_message_received", {
+    userId: params.actor.kind === "user" ? params.actor.id : null,
+    properties: {
+      api_version: "v2",
+      streaming: params.streaming,
+      actor_kind: params.actor.kind,
+    },
+  });
+}

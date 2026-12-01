@@ -1499,7 +1499,9 @@ async function handleDeployMcpServer(
           server.scope === "personal" && server.ownerId === context.userId,
       );
       if (existingPersonal) {
-        return successResult(
+        // `created: false` tells the audit writer nothing was installed.
+        return structuredSuccessResult(
+          { id: existingPersonal.id, created: false },
           [
             "This MCP server is already installed (returning existing deployment).",
             "",

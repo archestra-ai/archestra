@@ -16,6 +16,7 @@ import { BlobProvider, describeBlobProviderError } from "./blob-provider";
  * GCS interoperability) through a custom endpoint and path-style addressing.
  */
 export class S3BlobProvider extends BlobProvider {
+  readonly type = "s3";
   private readonly client: S3Client;
   private readonly bucket: string;
   private readonly config: S3BlobProviderConfig;

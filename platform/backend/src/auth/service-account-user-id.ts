@@ -9,6 +9,17 @@ export const SERVICE_ACCOUNT_USER_ID_PREFIX = "service-account:";
 export const isServiceAccountUserId = (userId: string): boolean =>
   userId.startsWith(SERVICE_ACCOUNT_USER_ID_PREFIX);
 
+/**
+ * The id when it belongs to a person, else null: service accounts act under a
+ * synthetic user id, and system work under the literal "system".
+ */
+export const personUserId = (
+  userId: string | null | undefined,
+): string | null =>
+  !userId || userId === "system" || isServiceAccountUserId(userId)
+    ? null
+    : userId;
+
 /** The synthetic user id a service account acts under. */
 export const serviceAccountUserId = (serviceAccountId: string): string =>
   `${SERVICE_ACCOUNT_USER_ID_PREFIX}${serviceAccountId}`;

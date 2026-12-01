@@ -102,6 +102,7 @@ import { ngrokTunnelManager } from "@/ngrok-tunnel-manager";
 import { initializeObservabilityMetrics } from "@/observability";
 import { activeUsersMetricCollector } from "@/observability/metrics/active-users";
 import { reportAbnormalPreviousTermination } from "@/observability/previous-termination-report";
+import { productAnalytics } from "@/observability/product-analytics";
 // oxlint-disable-next-line no-restricted-imports -- dual-licensed, self-guards on the license flag
 import { rumExporter } from "@/observability/rum/exporter.ee";
 import { createCachedOpenApiRouteHandler } from "@/openapi/cached-openapi-route";
@@ -194,6 +195,8 @@ import {
 
 async function flushShutdownTelemetry(): Promise<void> {
   if (!isMainModule) return;
+  // Send product events still waiting for their batch.
+  await productAnalytics.flush();
   // Deliver queued error reports before exit; resolves at once without Sentry.
   await Sentry.flush(SENTRY_SHUTDOWN_FLUSH_TIMEOUT_MS);
   await (await import("./observability/tracing/sdk")).shutdownTelemetry();

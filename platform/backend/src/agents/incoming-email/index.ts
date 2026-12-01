@@ -10,6 +10,7 @@ import OrganizationModel from "@/models/organization";
 import ProcessedEmailModel from "@/models/processed-email";
 import TeamModel from "@/models/team";
 import UserModel from "@/models/user";
+import { productAnalytics } from "@/observability/product-analytics";
 import { RouteCategory, startActiveChatSpan } from "@/observability/tracing";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
 import { startDetachedAgentTask } from "@/services/agent-runtime/start-task";
@@ -832,6 +833,14 @@ ${formattedHistory}
   // and public messages run as the system actor even when the address happens
   // to match a user, so they cannot consume that user's personal credentials.
   const emailUser = userId === "system" ? null : senderUser;
+
+  productAnalytics.capture("incoming_email_handled", {
+    userId: emailUser?.id,
+    properties: {
+      provider: provider.providerId,
+      security_mode: securityMode,
+    },
+  });
 
   const runtime = resolveAgentRuntime(agent);
   if (runtime) {

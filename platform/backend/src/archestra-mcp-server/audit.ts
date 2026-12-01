@@ -650,6 +650,8 @@ const TOOL_AUDIT_SPECS: Record<string, ArchestraToolAuditSpec> = {
   deploy_mcp_server: {
     resourceType: "mcpServer",
     action: "mcpServer.created",
+    // A repeat call returns the existing personal install.
+    recordWhen: (result) => result.structuredContent?.created !== false,
     idFromResult: (s) => str(s?.id ?? s?.serverId),
     fetchById: (id, orgId) => McpServerModel.findByIdForAudit(id, orgId),
   },

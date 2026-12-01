@@ -59,10 +59,33 @@ test("refuses an unprivileged launch at once when the RuntimeClass does not exis
     code: "launch.misconfigured",
     retriable: false,
   });
-  // A privileged run never uses the RuntimeClass.
+  // A privileged run on gVisor never uses the RuntimeClass.
   await expect(
     agentRuntimeClassDetector.assertUsable({ privileged: true }),
   ).resolves.toBeUndefined();
+});
+
+test("refuses a privileged launch too when its Kata RuntimeClass does not exist", async () => {
+  config.agentRuntime.runtimeClassName = "kata-vm-isolation";
+  server.use(
+    http.post(PODS_URL, () =>
+      HttpResponse.json(
+        {
+          kind: "Status",
+          status: "Failure",
+          code: 403,
+          reason: "Forbidden",
+          message:
+            'pods "archestra-runtime-class-check-" is forbidden: pod rejected: RuntimeClass "kata-vm-isolation" not found',
+        },
+        { status: 403 },
+      ),
+    ),
+  );
+
+  await expect(
+    agentRuntimeClassDetector.assertUsable({ privileged: true }),
+  ).rejects.toMatchObject({ statusCode: 409 });
 });
 
 test("checks with a dry-run pod in the Agent Runtime namespace, and launches when it is admitted", async () => {

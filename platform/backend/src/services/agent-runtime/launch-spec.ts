@@ -17,7 +17,10 @@ import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import { getBedrockRegion } from "@/clients/bedrock-credentials";
 import { selectMCPGatewayToken } from "@/clients/chat-mcp-client";
 import config from "@/config";
-import { resolveAgentRuntimeNodeSelector } from "@/k8s/agent-runtime/node-placement";
+import {
+  resolveAgentRuntimeClassName,
+  resolveAgentRuntimeNodeSelector,
+} from "@/k8s/agent-runtime/node-placement";
 import {
   AgentModel,
   AgentWorkspaceModel,
@@ -628,7 +631,9 @@ export async function buildAgentRunLaunchSpec(params: {
       nodeSelector: resolveAgentRuntimeNodeSelector({
         privileged: params.runtime.privileged,
       }),
-      runtimeClassName: config.agentRuntime.runtimeClassName,
+      runtimeClassName: resolveAgentRuntimeClassName({
+        privileged: params.runtime.privileged,
+      }),
       imagePullSecrets: params.imagePullSecrets ?? [],
       effectiveNetworkPolicy: params.effectiveNetworkPolicy,
       inputFileCount: params.inputFiles?.length ?? 0,

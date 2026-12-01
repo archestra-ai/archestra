@@ -4,7 +4,9 @@ import { TaskModel } from "@/models";
 import * as metrics from "@/observability/metrics";
 import type { InsertTask, Task, TaskHandler, TaskLane } from "@/types";
 import { TASK_LANES } from "@/types";
+import { withDrainScope } from "@/utils/drain-scope";
 import PERIODIC_TASK_DEFINITIONS from "./periodic-tasks";
+import { TaskInterruptedByShutdownError } from "./task-interrupted-error";
 
 export class TaskQueueService {
   private handlers = new Map<string, TaskHandler>();
@@ -23,6 +25,8 @@ export class TaskQueueService {
   private pollInFlight: Promise<void> | null = null;
   private lastStuckSweepAt = 0;
   private drainResolve: (() => void) | null = null;
+  // Fires when shutdown stops waiting for in-flight tasks (see stopWorker).
+  private shutdownAbort = new AbortController();
 
   registerHandler(taskType: string, handler: TaskHandler): void {
     this.handlers.set(taskType, handler);
@@ -120,6 +124,7 @@ export class TaskQueueService {
     const pollIntervalMs = config.kb.taskWorkerPollIntervalSeconds * 1000;
 
     this.stopping = false;
+    this.shutdownAbort = new AbortController();
     // Sweep on the first poll of a fresh worker, then at most once per minute.
     this.lastStuckSweepAt = 0;
 
@@ -179,7 +184,19 @@ export class TaskQueueService {
       "[TaskQueue] Draining in-flight tasks...",
     );
 
-    const result = await this.raceWithDeadline(this.waitForDrain(), deadline);
+    let result = await this.raceWithDeadline(this.waitForDrain(), deadline);
+
+    if (result === "timeout") {
+      // Ask the remaining handlers to stop, and give them a moment to settle
+      // their own state before the rows go back to the queue. Releasing a task
+      // whose handler is still winding down lets another replica start the
+      // same work while this one has not let go of it yet.
+      this.shutdownAbort.abort(new TaskInterruptedByShutdownError());
+      result = await this.raceWithDeadline(
+        this.waitForDrain(),
+        Date.now() + SHUTDOWN_ABORT_SETTLE_MS,
+      );
+    }
 
     if (result === "timeout") {
       const remainingIds = [...this.activeTaskIds];
@@ -360,9 +377,15 @@ export class TaskQueueService {
     const startTime = Date.now();
 
     try {
-      await handler(task.payload as Record<string, unknown>, {
-        taskId: task.id,
-      });
+      // Queue work does not arrive through the HTTP admission hook, so it gets
+      // its own drain scope here. Without one, the loopback LLM proxy and MCP
+      // gateway refuse every call a running task makes once shutdown begins.
+      await withDrainScope(() =>
+        handler(task.payload as Record<string, unknown>, {
+          taskId: task.id,
+          shutdownSignal: this.shutdownAbort.signal,
+        }),
+      );
       await TaskModel.complete(task.id);
       const durationSeconds = (Date.now() - startTime) / 1000;
       metrics.taskQueue.reportTaskCompleted(task.taskType, durationSeconds);
@@ -372,6 +395,19 @@ export class TaskQueueService {
       );
       await this.rescheduleIfPeriodic(task.taskType);
     } catch (error) {
+      if (error instanceof TaskInterruptedByShutdownError) {
+        logger.info(
+          { taskId: task.id, taskType: task.taskType },
+          "[TaskQueue] Task interrupted by shutdown, releasing back to queue",
+        );
+        // Untracked means stopWorker already released it after its deadline;
+        // releasing again could reset a row another replica has since claimed.
+        if (this.activeTaskIds.has(task.id)) {
+          await TaskModel.releaseToQueue([task.id]);
+        }
+        return;
+      }
+
       metrics.taskQueue.reportTaskFailed(task.taskType);
       const errorMessage =
         error instanceof Error ? error.message : String(error);
@@ -498,6 +534,9 @@ const STUCK_TASK_TIMEOUT_MS = 5 * 60 * 1000;
 // are lightweight and infrequent; content and permission ingestion have their
 // own configurable caps (config.kb.*).
 const SYSTEM_LANE_MAX_CONCURRENT = 4;
+// How long stopWorker waits, after aborting, for handlers to stop cleanly. Fits
+// inside the cleanup time the server reserves beyond the worker timeout.
+const SHUTDOWN_ABORT_SETTLE_MS = 5_000;
 const LANES = Object.keys(TASK_LANES) as TaskLane[];
 
 function isUniqueViolation(error: unknown): boolean {

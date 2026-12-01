@@ -1366,8 +1366,9 @@ describe("McpClient", () => {
     };
 
     const lastAuthorizationHeader = async () => {
-      const { StreamableHTTPClientTransport } =
-        await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+      const { StreamableHTTPClientTransport } = await import(
+        "@modelcontextprotocol/sdk/client/streamableHttp.js"
+      );
       const [, options] =
         vi.mocked(StreamableHTTPClientTransport).mock.calls.at(-1) ?? [];
       return new Headers(options?.requestInit?.headers).get("authorization");
@@ -1396,8 +1397,9 @@ describe("McpClient", () => {
           });
           return { ok: true };
         });
-      const { StreamableHTTPError } =
-        await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+      const { StreamableHTTPError } = await import(
+        "@modelcontextprotocol/sdk/client/streamableHttp.js"
+      );
       mockListTools
         .mockRejectedValueOnce(
           new StreamableHTTPError(
@@ -1486,8 +1488,9 @@ describe("McpClient", () => {
           message: "invalid_grant",
           description: "The refresh token is invalid or has expired",
         });
-      const { StreamableHTTPError } =
-        await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+      const { StreamableHTTPError } = await import(
+        "@modelcontextprotocol/sdk/client/streamableHttp.js"
+      );
       mockListTools.mockRejectedValue(
         new StreamableHTTPError(
           401,

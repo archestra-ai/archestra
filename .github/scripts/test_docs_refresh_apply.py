@@ -77,7 +77,7 @@ class DescribeTest(unittest.TestCase):
     def test_the_description_carries_the_comparison_table_and_the_run(self):
         body = module.describe(PAGE, "12", "true", RUN)
         self.assertIn("- Screenshots: 12 changed.", body)
-        self.assertIn("| Proxy | Requests per Second |", body)
+        self.assertIn("| Proxy | Median Added Time to First Token |", body)
         self.assertIn("| Archestra | ", body)
         self.assertTrue(body.endswith(f"[Workflow run]({RUN})\n"))
         self.assertLess(len(body.split("\n")), 20)

@@ -104,23 +104,17 @@ const comparison = {
 const counted = { 1: "one", 2: "two", 3: "three", 4: "four" };
 const runUrl = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/;
 
-/** One repeat's rate, or the range the repeats span. */
-function range(values, digits) {
-  const [low, high] = [Math.min(...values), Math.max(...values)].map((value) =>
-    value.toFixed(digits),
-  );
-  return low === high ? low : `${low}–${high}`;
-}
+const ms = (value) => `${value.toFixed(2)} ms`;
 
 /**
- * The docs page with the marked LLM proxy comparison rewritten from one
- * clean-database run of benchmarks/cross-proxy: `metrics` is its summary.json,
+ * The docs page with the marked LLM proxy comparison rewritten from the
+ * streaming results of one clean-database run of benchmarks/cross-proxy: `metrics` is its summary.json,
  * `profile` its profile.json. Text between the markers is replaced whole.
  */
 export function updateComparisonTable(markdown, metrics, profile, meta) {
   const row = (target) =>
     Array.isArray(metrics)
-      ? metrics.find((entry) => entry?.target === target && !entry.streaming)
+      ? metrics.find((entry) => entry?.target === target && entry.streaming)
       : undefined;
   const rows = { Archestra: row("archestra"), LiteLLM: row("litellm-default") };
   const repeats = profile?.repeats;
@@ -128,23 +122,20 @@ export function updateComparisonTable(markdown, metrics, profile, meta) {
     profile?.mode !== "sensitivity" ||
     !Number.isInteger(repeats) ||
     repeats <= 0 ||
-    !Number.isInteger(profile.requests) ||
-    profile.requests <= 0 ||
+    !Number.isInteger(profile.streamRequests) ||
+    profile.streamRequests <= 0 ||
     metrics.length !== 4 ||
     Object.values(rows).some(
       (entry) =>
         !entry ||
         entry.errors !== 0 ||
-        entry.samples !== profile.requests * repeats ||
+        entry.samples !== profile.streamRequests * repeats ||
         entry.repeats?.length !== repeats ||
-        entry.repeats.some(
-          (repeat) =>
-            repeat.errors !== 0 ||
-            !Number.isFinite(repeat.requestsPerSecond) ||
-            repeat.requestsPerSecond <= 0,
-        ) ||
+        entry.repeats.some((repeat) => repeat.errors !== 0) ||
         ["p50", "p95", "p99"].some(
-          (key) => !Number.isFinite(entry.clientAddedMs?.[key]),
+          (key) =>
+            !Number.isFinite(entry.clientAddedMs?.[key]) ||
+            !Number.isFinite(entry.firstContentAddedMs?.[key]),
         ),
     ) ||
     metrics.some((entry) => entry?.errors !== 0)
@@ -167,26 +158,20 @@ export function updateComparisonTable(markdown, metrics, profile, meta) {
     markdown.indexOf(comparison.start) > markdown.indexOf(comparison.end)
   )
     throw new Error("Benchmark docs must contain exactly one comparison block");
-  const rates = Object.fromEntries(
-    Object.entries(rows).map(([name, entry]) => [
-      name,
-      entry.repeats.map((repeat) => repeat.requestsPerSecond),
-    ]),
-  );
   const repository = meta.runUrl.split("/actions/")[0];
   const block = [
-    `Archestra handled ${range(rates.Archestra, 0)} requests per second versus LiteLLM’s ${range(rates.LiteLLM, 0)} on the same machine.`,
+    `Archestra added a median of ${ms(rows.Archestra.firstContentAddedMs.p50)} to a streamed response’s first token versus LiteLLM’s ${ms(rows.LiteLLM.firstContentAddedMs.p50)} on the same machine.`,
     "",
-    "| Proxy | Requests per Second | Median Added Latency | P95 Added Latency | P99 Added Latency |",
-    "| --- | ---: | ---: | ---: | ---: |",
+    "| Proxy | Median Added Time to First Token | P99 Added Time to First Token | Median Added Latency | P95 Added Latency | P99 Added Latency |",
+    "| --- | ---: | ---: | ---: | ---: | ---: |",
     ...Object.entries(rows).map(
       ([name, entry]) =>
-        `| ${name} | ${range(rates[name], 1)} | ${["p50", "p95", "p99"].map((key) => `${entry.clientAddedMs[key].toFixed(2)} ms`).join(" | ")} |`,
+        `| ${name} | ${ms(entry.firstContentAddedMs.p50)} | ${ms(entry.firstContentAddedMs.p99)} | ${["p50", "p95", "p99"].map((key) => ms(entry.clientAddedMs[key])).join(" | ")} |`,
     ),
     "",
     `- Each proxy: four logical CPUs of an ${meta.cpu}, 8 GiB RAM, one worker; 50 concurrent requests with authentication and usage accounting.`,
-    `- Per proxy: ${(profile.requests * repeats).toLocaleString("en-US")} non-streaming requests over ${counted[repeats] ?? repeats} repeat${repeats === 1 ? "" : "s"} after warmup, zero errors. RPS shows the repeat range, not maximum capacity.`,
-    "- Added latency is client response time minus that request’s mock-provider duration. Archestra awaits log writes; LiteLLM writes asynchronously with default content storage.",
+    `- Per proxy: ${(profile.streamRequests * repeats).toLocaleString("en-US")} streaming requests over ${counted[repeats] ?? repeats} repeat${repeats === 1 ? "" : "s"} after warmup, zero errors.`,
+    "- Added time is what the client measured minus that request’s mock-provider time: to the first content chunk, and to the end of the stream.",
     "",
     `Measured ${meta.date} on Archestra \`${meta.ref}\` at [\`${meta.commit.slice(0, 7)}\`](${repository}/commit/${meta.commit}) against LiteLLM ${meta.litellmVersion}.`,
   ].join("\n");

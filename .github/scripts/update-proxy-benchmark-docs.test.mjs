@@ -233,7 +233,7 @@ async function comparison() {
   };
 }
 
-test("the comparison block reproduces the published 2026-11-29 numbers and leaves the rest of the page alone", async () => {
+test("the comparison block shows the 2026-11-29 streaming results and leaves the rest of the page alone", async () => {
   const { page, metrics, profile } = await comparison();
   const result = updateComparisonTable(page, metrics, profile, measured);
   const start = "<!-- llm-proxy-comparison-results:start -->";
@@ -243,18 +243,19 @@ test("the comparison block reproduces the published 2026-11-29 numbers and leave
   const block = result.split(start)[1].split(end)[0];
   assert.match(
     block,
-    /^\nArchestra handled 518–526 requests per second versus LiteLLM’s 155 on the same machine\.\n/,
+    /^\nArchestra added a median of 1\.94 ms to a streamed response’s first token versus LiteLLM’s 354\.23 ms on the same machine\.\n/,
   );
   assert.ok(
     block.includes(
-      "| Archestra | 517.6–526.4 | 91.51 ms | 141.79 ms | 209.56 ms |\n| LiteLLM | 155.0 | 286.40 ms | 356.81 ms | 993.27 ms |",
+      "| Archestra | 1.94 ms | 30.84 ms | 5.50 ms | 65.48 ms | 85.92 ms |\n| LiteLLM | 354.23 ms | 1217.67 ms | 428.89 ms | 1225.52 ms | 1273.14 ms |",
     ),
   );
   assert.ok(
     block.includes(
-      "- Per proxy: 10,000 non-streaming requests over two repeats after warmup, zero errors.",
+      "- Per proxy: 2,000 streaming requests over two repeats after warmup, zero errors.",
     ),
   );
+  assert.ok(!block.includes("Requests per Second"));
   assert.ok(
     block.includes(
       "Measured 2026-11-29 on Archestra `main` at [`79b56eb`](https://github.com/archestra-ai/archestra/commit/79b56ebd4c5c3331d590825d8132f8effd5ae36b) against LiteLLM 1.106.4.",
@@ -268,12 +269,12 @@ test("an errored, partial, primary-mode or wrongly sized comparison cannot repla
   for (const change of [
     (m) => (m[0].errors = 1),
     (m) => (m[3].errors = 2),
-    (m) => (m[2].repeats[1].errors = 1),
-    (m) => (m[0].samples -= 1),
-    (m) => m[0].repeats.pop(),
+    (m) => (m[3].repeats[1].errors = 1),
+    (m) => (m[1].samples -= 1),
+    (m) => m[1].repeats.pop(),
     (m) => m.splice(2, 1),
-    (m) => (m[2].clientAddedMs.p99 = null),
-    (m) => (m[0].repeats[0].requestsPerSecond = 0),
+    (m) => (m[3].clientAddedMs.p99 = null),
+    (m) => (m[1].firstContentAddedMs.p50 = undefined),
     (m, p) => (p.mode = "primary"),
     (m, p) => (p.repeats = 4),
   ]) {

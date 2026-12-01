@@ -88,6 +88,9 @@ class DescribeTest(unittest.TestCase):
         self.assertIn("not updated; the measurement did not finish", body)
         self.assertNotIn("| Proxy |", body)
 
+    def test_a_failed_capture_is_not_reported_as_no_change(self):
+        self.assertIn("- Screenshots: not updated; the capture failed.", module.describe(PAGE, "failed", "true", RUN))
+
     def test_unexpected_arguments_are_refused(self):
         for images, tables, run in [("many", "true", RUN), ("1", "yes", RUN), ("1", "true", "https://example.com/x")]:
             with self.assertRaises(module.Failure):

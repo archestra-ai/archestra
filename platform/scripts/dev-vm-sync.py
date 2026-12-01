@@ -70,9 +70,9 @@ VM = os.environ.get("ARCHESTRA_DEV_VM", "archestra-dev")
 HOST = "lima-" + VM
 SSH = ["ssh", "-F", os.path.expanduser("~/.lima/%s/ssh.config" % VM), "-o", "BatchMode=yes", HOST]
 # Stacks that can run at once; archestra-dev.yaml forwards their ports. The
-# first uses Tilt's defaults; stack N (1 to 4) uses app 13000+N, API 19000+N
+# first uses Tilt's defaults; stack N (1 to 9) uses app 13000+N, API 19000+N
 # and Tilt 20350+N, the same in the VM and on the Mac.
-STACKS = 5
+STACKS = 10
 # The VM's repo of git data, in its home; outside ~/sync, where prune removes
 # what has no sync. One for every checkout: they share the history.
 GIT_STORE = "git/archestra.git"
@@ -315,10 +315,25 @@ def free_stack():
     the Mutagen sessions into this VM and their checkouts' .env."""
     taken = {stack_of(top) for top in syncs().values()
              if os.path.realpath(top) != os.path.realpath(TOP)}
-    free = [n for n in range(STACKS) if n not in taken]
+    forwarded = forwarded_stacks()
+    free = [n for n in range(forwarded) if n not in taken]
+    if not free and forwarded < STACKS:
+        die("all %d stacks this VM forwards ports for are taken; it can have %d "
+            "(platform/dev/vm/README.md, Several stacks at once)" % (forwarded, STACKS))
     if not free:
         die("all %d stacks are taken by other synced checkouts (mutagen sync list)" % STACKS)
     return free[0]
+
+
+def forwarded_stacks():
+    """How many stacks the VM forwards ports for. A VM keeps the port ranges it
+    was created with, so one made when there were fewer stacks has fewer."""
+    try:
+        config = open(os.path.expanduser("~/.lima/%s/lima.yaml" % VM)).read()
+    except OSError:
+        return STACKS
+    last = re.search(r"hostPortRange:\s*\[\s*13001\s*,\s*(\d+)\s*\]", config)
+    return min(STACKS, int(last.group(1)) - 13000 + 1) if last else STACKS
 
 
 def namespace(name):

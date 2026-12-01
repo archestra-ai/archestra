@@ -50,7 +50,7 @@ Tilt picks up the rest.
    store and the Rust build folder are shared, so this and Tilt's first run
    are fast.
 4. `scripts/dev-vm-sync.py tilt` if the user wants the app. It runs next to
-   the other checkouts' stacks; up to 5 at once.
+   the other checkouts' stacks; up to 10 synced at once.
 
 **Removing a worktree:** `git worktree remove ../<folder>` on the Mac, then
 `dev-vm-sync.py prune`. It stops the worktree's Tilt and removes its sync, VM

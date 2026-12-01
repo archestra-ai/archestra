@@ -313,9 +313,15 @@ RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image
  && mkdir -p /opt/hermes-python \
  && tar -xzf /tmp/hermes-python.tgz -C /opt/hermes-python --strip-components=1 \
  && rm /tmp/hermes-python.tgz \
- # Hermes builds and runs its TUI on the Node and pnpm its lock pins, which
- # are newer than the image's own; both stay private to Hermes.
- && set -- $(python3 -c 'import json, sys; a = json.load(open("/opt/hermes/pm/lock.json"))["packages"]["node"]["artifacts"][sys.argv[1]]; print(a["url"], a["sha256"])' "${python_target}") \
+ # Hermes builds and runs its TUI on the Node major and pnpm its lock pins,
+ # which are newer than the image's own; both stay private to Hermes. Node is
+ # pinned here to a newer 26.x patch release than the lock's 26.12.1, the same
+ # way as Python above. Digests from its SHASUMS256.txt.
+ && case "${TARGETARCH}" in \
+      amd64) set -- x64 5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864 ;; \
+      arm64) set -- arm64 89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd ;; \
+    esac \
+ && set -- "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-$1.tar.xz" "$2" \
  && curl -fsSL "$1" -o /tmp/hermes-node.tar.xz \
  && echo "$2  /tmp/hermes-node.tar.xz" | sha256sum -c - \
  && mkdir -p /opt/hermes-node \

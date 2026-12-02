@@ -72,6 +72,10 @@ import {
   runSetsOwnClaudeToken,
 } from "@/services/agent-runtime/preflight";
 import {
+  mayAttachAgentRun,
+  mayReadAgentRunOutput,
+} from "@/services/agent-runtime/run-access";
+import {
   agentRunUrl,
   submittedRunNextStep,
 } from "@/services/agent-runtime/run-handle";
@@ -1172,6 +1176,9 @@ const RunFailureSchema = z
     "Machine-readable failure of a failed run: a stable code and whether a new run of the same Agent is likely to succeed unchanged. Null otherwise.",
   );
 
+/** The longest message the agent run routes accept. */
+const AGENT_RUN_MESSAGE_MAX_LENGTH = 100_000;
+
 const RunSummarySchema = z.object({
   run_id: z
     .string()
@@ -1751,6 +1758,8 @@ const registry = defineArchestraTools([
         .string()
         .trim()
         .min(1, "message is required.")
+        // As on the start and continue routes.
+        .max(AGENT_RUN_MESSAGE_MAX_LENGTH)
         .describe(
           "What the agent should do, including handoff context and acceptance criteria.",
         ),
@@ -1826,10 +1835,13 @@ const registry = defineArchestraTools([
     handler: async ({ args, context }) => {
       try {
         const actor = requireActor(context);
+        // As on GET /api/agent-runs/:taskId: the owner, or whoever the run
+        // or its project is shared with.
         const run = await requireAccessibleRun({
           runId: args.run_id,
           actor,
           callerAgentId: context.agent.id,
+          access: "shared",
         });
         if ("error" in run) return errorResult(run.error);
         const task = run.row;
@@ -2164,6 +2176,8 @@ const registry = defineArchestraTools([
         .string()
         .trim()
         .min(1, "message is required.")
+        // As on the start and continue routes.
+        .max(AGENT_RUN_MESSAGE_MAX_LENGTH)
         .refine(
           (message) => !message.includes("\0"),
           "message cannot contain a NUL character. Describe it as U+0000 or an escaped \\u0000 sequence instead.",
@@ -2231,6 +2245,21 @@ const registry = defineArchestraTools([
             }),
           });
         if (session.endedAt) {
+          // As on POST /api/agent-runs/:taskId/continue: a new turn uses the
+          // Agent, so it takes the use grant on it.
+          if (
+            !(await ResourcePermissions.allows({
+              userId: actorPrincipalUserId(actor),
+              organizationId: actor.organizationId,
+              resource: "agent",
+              scope: session.agentId,
+              action: "use",
+            }))
+          ) {
+            return errorResult(
+              "You no longer have access to use this run's Agent. No new turn was started.",
+            );
+          }
           const decision = workspace
             ? workspaceContinuation({ workspace, liveTurn: false })
             : null;
@@ -2303,10 +2332,12 @@ const registry = defineArchestraTools([
     handler: async ({ args, context }) => {
       try {
         const actor = requireActor(context);
+        // As on POST /api/agent-runs/:taskId/cancel: the owner only.
         const run = await requireAccessibleRun({
           runId: args.run_id,
           actor,
           callerAgentId: context.agent.id,
+          access: "owner",
         });
         if ("error" in run) return errorResult(run.error);
         const task = run.row;
@@ -2888,6 +2919,7 @@ async function requireAccessibleRun(params: {
   runId: string;
   actor: A2AActor;
   callerAgentId?: string;
+  access?: RunAccess;
 }): ReturnType<typeof requireAccessibleTask> {
   const taskId = await AgentRunModel.findCurrentTurnTaskId({
     runId: params.runId,
@@ -2898,22 +2930,34 @@ async function requireAccessibleRun(params: {
     taskId,
     actor: params.actor,
     callerAgentId: params.callerAgentId,
+    access: params.access,
   });
 }
 
 /**
- * A turn the caller may see: their own, or any in their organization when they
- * hold agent:admin. Missing and inaccessible return the same message so run
- * ids cannot be probed.
+ * Who besides a turn's own actor may reach it:
+ * - `admin`: anyone with org-wide agent:update.
+ * - `shared`: whoever GET /api/agent-runs/:taskId lets read it (a share of
+ *   the run or its project, or terminal access).
+ * - `owner`: nobody, as on POST /api/agent-runs/:taskId/cancel.
+ */
+type RunAccess = "admin" | "shared" | "owner";
+
+/**
+ * A turn the caller may see: their own, or another one `access` admits.
+ * Missing and inaccessible return the same message so run ids cannot be
+ * probed.
  */
 async function requireAccessibleTask({
   taskId,
   actor,
   callerAgentId,
+  access = "admin",
 }: {
   taskId: string;
   actor: A2AActor;
   callerAgentId?: string;
+  access?: RunAccess;
 }): Promise<
   | { row: Awaited<ReturnType<typeof A2ATaskModel.findById>> & object }
   | { error: string }
@@ -2945,19 +2989,51 @@ async function requireAccessibleTask({
     context !== null &&
     context.actorKind === actor.kind &&
     context.actorId === actor.id;
-  if (!isOwn) {
-    const isAdmin =
-      row.agentId !== null &&
-      (await ResourcePermissions.allows({
-        userId: actorPrincipalUserId(actor),
-        organizationId: actor.organizationId,
-        resource: "agent",
-        scope: "*",
-        action: "update",
-      }));
-    if (!isAdmin) return notFound;
+  if (!isOwn && !(await othersMayReach({ taskId, row, actor, access }))) {
+    return notFound;
   }
   return { row };
+}
+
+async function othersMayReach(params: {
+  taskId: string;
+  row: { agentId: string | null };
+  actor: A2AActor;
+  access: RunAccess;
+}): Promise<boolean> {
+  const { actor } = params;
+  const viewer = {
+    userId: actorPrincipalUserId(actor),
+    organizationId: actor.organizationId,
+  };
+  switch (params.access) {
+    case "owner":
+      return false;
+    case "admin":
+      return (
+        params.row.agentId !== null &&
+        ResourcePermissions.allows({
+          ...viewer,
+          resource: "agent",
+          scope: "*",
+          action: "update",
+        })
+      );
+    case "shared": {
+      const session = await AgentRunModel.findSessionByTaskId({
+        taskId: params.taskId,
+        organizationId: actor.organizationId,
+      });
+      if (!session) return false;
+      return (
+        (await mayAttachAgentRun(session, viewer)) ||
+        mayReadAgentRunOutput(
+          { taskId: params.taskId, projectId: session.projectId },
+          viewer,
+        )
+      );
+    }
+  }
 }
 
 function failedLaunch(

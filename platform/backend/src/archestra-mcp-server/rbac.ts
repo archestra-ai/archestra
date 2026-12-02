@@ -385,19 +385,20 @@ export const TOOL_PERMISSIONS: Record<
   download_file: { resource: "agent", action: "read" },
   upload_file: { resource: "agent", action: "read" },
 
-  // Runs are an Agent capability, including when an Agent opts into
-  // Agent Runtime. Per-run ownership stays in the handlers.
-  start_agent_run: { resource: "agent", action: "read" },
-  get_agent_run: { resource: "agent", action: "read" },
-  list_agent_runs: { resource: "agent", action: "read" },
-  steer_agent_run: { resource: "agent", action: "read" },
-  cancel_agent_run: { resource: "agent", action: "read" },
+  // As on the agent run routes, which any member may call: the handlers
+  // decide, from access to the Agent and ownership of the run.
+  start_agent_run: null,
+  get_agent_run: null,
+  list_agent_runs: null,
+  steer_agent_run: null,
+  cancel_agent_run: null,
+  read_workspace_file: null,
+  write_workspace_file: null,
+  transfer_workspace_file: null,
+  delete_workspace: null,
+  // No route posts into a run's chat thread. Runs are an Agent capability.
   post_agent_run_file: { resource: "agent", action: "read" },
   post_agent_run_message: { resource: "agent", action: "read" },
-  read_workspace_file: { resource: "agent", action: "read" },
-  write_workspace_file: { resource: "agent", action: "read" },
-  transfer_workspace_file: { resource: "agent", action: "read" },
-  delete_workspace: { resource: "agent", action: "read" },
   // Writes only the caller's own personal credential, so it needs no elevated
   // permission; the handler additionally requires access to the target Agent
   // and refuses keys declared at organization scope.

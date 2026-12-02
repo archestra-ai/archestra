@@ -95,6 +95,11 @@ export const TOOL_LIST_MODEL_POOLS_SHORT_NAME = "list_model_pools";
 export const TOOL_CREATE_MODEL_POOL_SHORT_NAME = "create_model_pool";
 export const TOOL_UPDATE_MODEL_POOL_SHORT_NAME = "update_model_pool";
 export const TOOL_DELETE_MODEL_POOL_SHORT_NAME = "delete_model_pool";
+export const TOOL_LIST_ENVIRONMENTS_SHORT_NAME = "list_environments";
+export const TOOL_GET_ENVIRONMENT_SHORT_NAME = "get_environment";
+export const TOOL_CREATE_ENVIRONMENT_SHORT_NAME = "create_environment";
+export const TOOL_UPDATE_ENVIRONMENT_SHORT_NAME = "update_environment";
+export const TOOL_DELETE_ENVIRONMENT_SHORT_NAME = "delete_environment";
 export const TOOL_LIST_AUDIT_LOGS_SHORT_NAME = "list_audit_logs";
 export const TOOL_GET_AUDIT_LOG_SHORT_NAME = "get_audit_log";
 export const TOOL_LIST_LLM_INTERACTIONS_SHORT_NAME = "list_llm_interactions";
@@ -363,6 +368,11 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_CREATE_MODEL_POOL_SHORT_NAME,
   TOOL_UPDATE_MODEL_POOL_SHORT_NAME,
   TOOL_DELETE_MODEL_POOL_SHORT_NAME,
+  TOOL_LIST_ENVIRONMENTS_SHORT_NAME,
+  TOOL_GET_ENVIRONMENT_SHORT_NAME,
+  TOOL_CREATE_ENVIRONMENT_SHORT_NAME,
+  TOOL_UPDATE_ENVIRONMENT_SHORT_NAME,
+  TOOL_DELETE_ENVIRONMENT_SHORT_NAME,
   TOOL_LIST_AUDIT_LOGS_SHORT_NAME,
   TOOL_GET_AUDIT_LOG_SHORT_NAME,
   TOOL_LIST_LLM_INTERACTIONS_SHORT_NAME,
@@ -487,6 +497,7 @@ export const ARCHESTRA_TOOL_GROUPS = [
   { id: "mcp_servers", label: "MCP Servers" },
   { id: "teams", label: "Teams" },
   { id: "permissions", label: "Permissions" },
+  { id: "organization", label: "Organization" },
   { id: "llm", label: "LLM Configuration" },
   { id: "limits", label: "Limits" },
   { id: "logs", label: "Logs" },
@@ -620,6 +631,11 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   create_model_pool: "llm",
   update_model_pool: "llm",
   delete_model_pool: "llm",
+  list_environments: "organization",
+  get_environment: "organization",
+  create_environment: "organization",
+  update_environment: "organization",
+  delete_environment: "organization",
   list_audit_logs: "logs",
   get_audit_log: "logs",
   list_llm_interactions: "logs",

@@ -1,0 +1,155 @@
+import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
+import {
+  EnvironmentLabelModel,
+  EnvironmentModel,
+  InternalMcpCatalogModel,
+  McpServerModel,
+} from "@/models";
+import { reconcileCatalogDeployments } from "@/services/environments/deployment-reconciliation";
+import {
+  createEnvironment,
+  updateEnvironment,
+} from "@/services/environments/environment";
+import {
+  ApiError,
+  type CreateEnvironment,
+  type Environment,
+  type NetworkPolicy,
+  type UpdateEnvironment,
+} from "@/types";
+
+/**
+ * What a person or an agent asks of environments, for the REST routes and the
+ * built-in tools alike: the cluster checks before a write and the
+ * reconciliation of running MCP servers after one live here, around the
+ * writes in `environment.ts`.
+ */
+
+/** One environment of the organization with its labels, or 404. */
+export async function getEnvironment(params: {
+  id: string;
+  organizationId: string;
+}) {
+  const environment = await EnvironmentModel.findByIdForOrganization(
+    params.id,
+    params.organizationId,
+  );
+  if (!environment) {
+    throw new ApiError(404, "Environment not found");
+  }
+  const labels = await EnvironmentLabelModel.getLabelsForMany([environment.id]);
+  return { ...environment, labels: labels.get(environment.id) ?? [] };
+}
+
+/** Creates an environment for its creator, once its namespace is known to exist. */
+export async function createEnvironmentForUser(params: {
+  organizationId: string;
+  userId: string;
+  data: CreateEnvironment;
+}): Promise<Environment> {
+  if (params.data.namespace != null) {
+    await assertNamespaceExists(params.data.namespace);
+  }
+  return createEnvironment(params);
+}
+
+/**
+ * Updates an environment. When its namespace or network policy really
+ * changes and the runtime is enabled, every MCP server assigned to it is
+ * reconciled.
+ */
+export async function updateEnvironmentAndReconcile(params: {
+  id: string;
+  organizationId: string;
+  data: UpdateEnvironment;
+}): Promise<Environment> {
+  const { id, organizationId, data } = params;
+  const namespaceChanging = data.namespace !== undefined;
+  const networkPolicyChanging = data.networkPolicy !== undefined;
+
+  if (namespaceChanging && data.namespace != null) {
+    await assertNamespaceExists(data.namespace);
+  }
+
+  // Capture old namespace before the update.
+  const currentEnv =
+    namespaceChanging || networkPolicyChanging
+      ? await EnvironmentModel.findByIdForOrganization(id, organizationId)
+      : null;
+
+  const namespaceActuallyChanging =
+    namespaceChanging &&
+    currentEnv !== null &&
+    data.namespace !== (currentEnv?.namespace ?? null);
+  const networkPolicyActuallyChanging =
+    networkPolicyChanging &&
+    currentEnv !== null &&
+    !sameNetworkPolicy(data.networkPolicy ?? null, currentEnv.networkPolicy);
+
+  // Pre-load deployments while the OLD namespace is still in the DB.
+  // getOrLoadDeployment reads environmentId → namespace from the DB;
+  // if we pre-load before the update, those in-memory K8sDeployment objects
+  // still point at the old namespace so teardown targets the right place.
+  let catalogsToRestart: { id: string; multitenant: boolean }[] = [];
+  if (namespaceActuallyChanging && mcpServerRuntimeManager.isEnabled) {
+    catalogsToRestart = await InternalMcpCatalogModel.findByEnvironmentId(id);
+    const servers = await McpServerModel.findByCatalogIds(
+      catalogsToRestart.map((c) => c.id),
+    );
+    await Promise.all(
+      servers.map((s) => mcpServerRuntimeManager.getOrLoadDeployment(s.id)),
+    );
+  }
+  if (
+    networkPolicyActuallyChanging &&
+    !namespaceActuallyChanging &&
+    mcpServerRuntimeManager.isEnabled
+  ) {
+    catalogsToRestart = await InternalMcpCatalogModel.findByEnvironmentId(id);
+  }
+
+  const updated = await updateEnvironment({
+    id,
+    organizationId,
+    data,
+  });
+
+  if (
+    (namespaceActuallyChanging || networkPolicyActuallyChanging) &&
+    mcpServerRuntimeManager.isEnabled
+  ) {
+    await reconcileCatalogDeployments({
+      catalogs: catalogsToRestart,
+      reason: namespaceActuallyChanging
+        ? "environment namespace change"
+        : "environment network policy change",
+    });
+  }
+
+  return updated;
+}
+
+// === Internal helpers ===
+
+/**
+ * A namespace must exist in the cluster before the database names it:
+ * otherwise pods assigned to the environment can never start.
+ */
+async function assertNamespaceExists(namespace: string): Promise<void> {
+  if (!mcpServerRuntimeManager.isEnabled) return;
+  try {
+    await mcpServerRuntimeManager.validateNamespace(namespace);
+  } catch (err) {
+    throw new ApiError(
+      400,
+      err instanceof Error ? err.message : "Namespace validation failed",
+    );
+  }
+}
+
+function sameNetworkPolicy(
+  a: NetworkPolicy | null,
+  b: NetworkPolicy | null,
+): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}

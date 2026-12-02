@@ -81,6 +81,10 @@ import {
 } from "./delegation";
 import { isArchestraToolAvailableToAgent } from "./dynamic-tools";
 import {
+  toolEntries as environmentToolEntries,
+  tools as environmentTools,
+} from "./environments";
+import {
   type ArchestraRuntimeToolEntry,
   errorResult,
   formatZodError,
@@ -226,6 +230,7 @@ function getToolEntries(): Partial<
       ...serviceAccountToolEntries,
       ...limitToolEntries,
       ...auditLogToolEntries,
+      ...environmentToolEntries,
       ...logToolEntries,
       ...modelPoolToolEntries,
       ...toolAssignmentToolEntries,
@@ -270,6 +275,7 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...serviceAccountTools,
       ...limitTools,
       ...auditLogTools,
+      ...environmentTools,
       ...logTools,
       ...modelPoolTools,
       ...toolAssignmentTools,

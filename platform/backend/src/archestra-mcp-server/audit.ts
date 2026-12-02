@@ -12,6 +12,7 @@ import AgentToolModel from "@/models/agent-tool";
 import AgentWorkspaceModel from "@/models/agent-workspace";
 import AppModel from "@/models/app";
 import AuditLogModel from "@/models/audit-log";
+import EnvironmentModel from "@/models/environment";
 import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import HookFileModel from "@/models/hook-file";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
@@ -510,6 +511,26 @@ const TOOL_AUDIT_SPECS: Record<string, ArchestraToolAuditSpec> = {
     action: "serviceAccount.deleted",
     idFromArgs: (a) => str(a.id),
     fetchById: (id, orgId) => ServiceAccountModel.findByIdForAudit(id, orgId),
+  },
+
+  // Environments
+  create_environment: {
+    resourceType: "environment",
+    action: "environment.created",
+    idFromResult: (s) => str(s?.id),
+    fetchById: (id, orgId) => EnvironmentModel.findByIdForAudit(id, orgId),
+  },
+  update_environment: {
+    resourceType: "environment",
+    action: "environment.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => EnvironmentModel.findByIdForAudit(id, orgId),
+  },
+  delete_environment: {
+    resourceType: "environment",
+    action: "environment.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => EnvironmentModel.findByIdForAudit(id, orgId),
   },
 
   // Model pools

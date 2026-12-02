@@ -190,6 +190,12 @@ export const TOOL_PERMISSIONS: Record<
   delete_limit: { resource: "llmLimit", action: "delete" },
   get_agent_token_usage: { resource: "llmLimit", action: "read" },
   get_llm_proxy_token_usage: { resource: "llmLimit", action: "read" },
+  // Environments
+  list_environments: { resource: "environment", action: "read" },
+  get_environment: { resource: "environment", action: "read" },
+  create_environment: { resource: "environment", action: "create" },
+  update_environment: { resource: "environment", action: "update" },
+  delete_environment: { resource: "environment", action: "delete" },
   // Model pools
   list_model_pools: { resource: "llmModel", action: "read" },
   create_model_pool: { resource: "llmModel", action: "update" },

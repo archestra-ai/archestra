@@ -101,6 +101,8 @@ export const TOOL_DELETE_LIMIT_SHORT_NAME = "delete_limit";
 export const TOOL_GET_AGENT_TOKEN_USAGE_SHORT_NAME = "get_agent_token_usage";
 export const TOOL_GET_LLM_PROXY_TOKEN_USAGE_SHORT_NAME =
   "get_llm_proxy_token_usage";
+export const TOOL_UPDATE_LLM_MODEL_SHORT_NAME = "update_llm_model";
+export const TOOL_DELETE_LLM_MODEL_SHORT_NAME = "delete_llm_model";
 export const TOOL_LIST_LLM_PROVIDER_KEYS_SHORT_NAME = "list_llm_provider_keys";
 export const TOOL_GET_LLM_PROVIDER_KEY_SHORT_NAME = "get_llm_provider_key";
 export const TOOL_UPDATE_LLM_PROVIDER_KEY_SHORT_NAME =
@@ -394,6 +396,8 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_DELETE_LIMIT_SHORT_NAME,
   TOOL_GET_AGENT_TOKEN_USAGE_SHORT_NAME,
   TOOL_GET_LLM_PROXY_TOKEN_USAGE_SHORT_NAME,
+  TOOL_UPDATE_LLM_MODEL_SHORT_NAME,
+  TOOL_DELETE_LLM_MODEL_SHORT_NAME,
   TOOL_LIST_LLM_PROVIDER_KEYS_SHORT_NAME,
   TOOL_GET_LLM_PROVIDER_KEY_SHORT_NAME,
   TOOL_UPDATE_LLM_PROVIDER_KEY_SHORT_NAME,
@@ -675,6 +679,8 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   delete_limit: "limits",
   get_agent_token_usage: "limits",
   get_llm_proxy_token_usage: "limits",
+  update_llm_model: "llm",
+  delete_llm_model: "llm",
   list_llm_provider_keys: "llm",
   get_llm_provider_key: "llm",
   update_llm_provider_key: "llm",

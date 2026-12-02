@@ -49,6 +49,8 @@ export const TOOL_ROUTE_TWINS: Partial<
   create_environment: [RouteId.CreateEnvironment],
   update_environment: [RouteId.UpdateEnvironment],
   delete_environment: [RouteId.DeleteEnvironment],
+  update_llm_model: [RouteId.UpdateModel],
+  delete_llm_model: [RouteId.DeleteModel],
   list_llm_provider_keys: [RouteId.GetLlmProviderApiKeys],
   get_llm_provider_key: [RouteId.GetLlmProviderApiKey],
   update_llm_provider_key: [RouteId.UpdateLlmProviderApiKey],

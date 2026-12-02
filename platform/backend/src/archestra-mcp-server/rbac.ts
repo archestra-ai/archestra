@@ -209,6 +209,10 @@ export const TOOL_PERMISSIONS: Record<
   create_environment: { resource: "environment", action: "create" },
   update_environment: { resource: "environment", action: "update" },
   delete_environment: { resource: "environment", action: "delete" },
+  // Models. Editing one is decided per model by the service; removing one
+  // needs organization-wide llmModel:update, as the route does.
+  update_llm_model: null,
+  delete_llm_model: { resource: "llmModel", action: "update" },
   // Provider keys. The service decides which keys the caller sees and may
   // change, from scope and grants, as the routes do.
   list_llm_provider_keys: null,

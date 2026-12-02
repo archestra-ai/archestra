@@ -22,6 +22,7 @@ import KnowledgeBaseConnectorModel from "@/models/knowledge-base-connector";
 import LimitModel from "@/models/limit";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
 import McpServerModel from "@/models/mcp-server";
+import ModelModel from "@/models/model";
 import ModelPoolModel from "@/models/model-pool";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
@@ -613,6 +614,20 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
       result.structuredContent.succeeded.length > 0,
     beforeFromResult: (result) => ({ members: result.succeeded }),
     afterFromResult: () => ({ members: [] }),
+  },
+
+  // Models
+  update_llm_model: {
+    resourceType: "llmModel",
+    action: "llmModel.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => ModelModel.findByIdForAudit(id, orgId),
+  },
+  delete_llm_model: {
+    resourceType: "llmModel",
+    action: "llmModel.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => ModelModel.findByIdForAudit(id, orgId),
   },
 
   // Provider keys

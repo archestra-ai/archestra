@@ -102,6 +102,10 @@ import {
 } from "./knowledge-management";
 import { toolEntries as limitToolEntries, tools as limitTools } from "./limits";
 import {
+  toolEntries as llmModelToolEntries,
+  tools as llmModelTools,
+} from "./llm-models";
+import {
   toolEntries as providerKeyToolEntries,
   tools as providerKeyTools,
 } from "./llm-provider-keys";
@@ -250,6 +254,7 @@ function getToolEntries(): Partial<
       ...auditLogToolEntries,
       ...environmentToolEntries,
       ...logToolEntries,
+      ...llmModelToolEntries,
       ...providerKeyToolEntries,
       ...virtualKeyToolEntries,
       ...modelPoolToolEntries,
@@ -299,6 +304,7 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...auditLogTools,
       ...environmentTools,
       ...logTools,
+      ...llmModelTools,
       ...providerKeyTools,
       ...virtualKeyTools,
       ...modelPoolTools,

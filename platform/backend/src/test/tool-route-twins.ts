@@ -34,6 +34,8 @@ export const TOOL_ROUTE_TWINS: Partial<
   update_skills_settings: [RouteId.UpdateSkillsSettings],
   update_connection_settings: [RouteId.UpdateConnectionSettings],
   update_knowledge_settings: [RouteId.UpdateKnowledgeSettings],
+  update_security_settings: [RouteId.UpdateSecuritySettings],
+  update_auth_settings: [RouteId.UpdateAuthSettings],
   update_mcp_settings: [RouteId.UpdateMcpSettings],
   update_agent_settings: [RouteId.UpdateAgentSettings],
   update_integration_settings: [RouteId.UpdateIntegrationSettings],

@@ -193,6 +193,11 @@ export const TOOL_PERMISSIONS: Record<
     resource: "organizationSettings",
     action: "update",
   },
+  update_security_settings: {
+    resource: "organizationSettings",
+    action: "update",
+  },
+  update_auth_settings: { resource: "organizationSettings", action: "update" },
   update_mcp_settings: { resource: "organizationSettings", action: "update" },
   update_agent_settings: { resource: "organizationSettings", action: "update" },
   update_integration_settings: {

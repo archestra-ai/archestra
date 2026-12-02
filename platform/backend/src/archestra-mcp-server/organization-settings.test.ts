@@ -81,6 +81,30 @@ describe("organization settings tools", () => {
     });
   });
 
+  test("an admin sets the default role for new members", async () => {
+    const result = await call(
+      "update_auth_settings",
+      { defaultMemberRole: "member" },
+      adminContext,
+    );
+
+    expect(result.isError, JSON.stringify(result.content)).toBe(false);
+    expect(await OrganizationModel.getById(organizationId)).toMatchObject({
+      defaultMemberRole: "member",
+    });
+  });
+
+  test("a default role that does not exist is refused", async () => {
+    const result = await call(
+      "update_auth_settings",
+      { defaultMemberRole: "no-such-role" },
+      adminContext,
+    );
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("Default role not found");
+  });
+
   test("an admin hides a model provider", async () => {
     const result = await call(
       "update_integration_settings",
@@ -122,6 +146,8 @@ describe("organization settings tools", () => {
       "update_agent_settings",
       "update_integration_settings",
       "update_default_environment",
+      "update_security_settings",
+      "update_auth_settings",
     ]) {
       expect((await call(tool, {}, memberContext)).isError, tool).toBe(true);
     }

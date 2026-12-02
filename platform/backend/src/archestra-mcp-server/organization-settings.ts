@@ -1,11 +1,13 @@
 import {
   TOOL_GET_ORGANIZATION_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_AGENT_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_AUTH_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_CONNECTION_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_DEFAULT_ENVIRONMENT_SHORT_NAME,
   TOOL_UPDATE_INTEGRATION_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_KNOWLEDGE_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_MCP_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_SECURITY_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_SKILLS_SETTINGS_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
@@ -16,7 +18,9 @@ import {
   updateConnectionSettings,
   updateDefaultEnvironment,
   updateKnowledgeSettings,
+  updateAuthSettings,
   updateMcpSettings,
+  updateSecuritySettings,
   updateSkillsSettings,
 } from "@/services/organization-settings";
 import {
@@ -25,7 +29,9 @@ import {
   UpdateDefaultEnvironmentSchema,
   UpdateIntegrationSettingsSchema,
   UpdateKnowledgeSettingsSchema,
+  UpdateAuthSettingsSchema,
   UpdateMcpSettingsSchema,
+  UpdateSecuritySettingsSchema,
   UpdateSkillsSettingsSchema,
 } from "@/types";
 import {
@@ -185,6 +191,36 @@ const registry = defineArchestraTools([
             organizationId: caller.organizationId,
             body: args,
           }),
+        ),
+      );
+    },
+  }),
+  defineArchestraTool({
+    shortName: TOOL_UPDATE_SECURITY_SETTINGS_SHORT_NAME,
+    title: "Update Security Settings",
+    description: `Change the security settings: default tool guardrails, chat file uploads, and the built-in browser (which only a built-in administrator may switch). ${PATCH_NOTE}`,
+    schema: UpdateSecuritySettingsSchema,
+    async handler({ args, context }) {
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
+      return callService("updating security settings", async () =>
+        structuredSuccessResult(
+          await updateSecuritySettings({ ...caller, body: args }),
+        ),
+      );
+    },
+  }),
+  defineArchestraTool({
+    shortName: TOOL_UPDATE_AUTH_SETTINGS_SHORT_NAME,
+    title: "Update Auth Settings",
+    description: `Change the auth settings: sign-in options, required two-factor authentication and session lifetime (enterprise), the default role for new members (needs member:create, and no role above your own), and who receives a removed member's shared items (needs member:delete). Requiring two-factor authentication signs out every member who has not enrolled. ${PATCH_NOTE}`,
+    schema: UpdateAuthSettingsSchema,
+    async handler({ args, context }) {
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
+      return callService("updating auth settings", async () =>
+        structuredSuccessResult(
+          await updateAuthSettings({ ...caller, body: args }),
         ),
       );
     },

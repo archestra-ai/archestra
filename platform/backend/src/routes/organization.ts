@@ -19,16 +19,13 @@ import { z } from "zod";
 import { updateAgentSettings } from "@/agents/organization-agent-settings";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { hasPermission } from "@/auth";
-import { getPermissionsForUserContext, isGlobalAdmin } from "@/auth/utils";
 import { describeOrganizationDefaultModel } from "@/auto-routing/organization-default";
 import config from "@/config";
 import db, { schema, withDbTransaction } from "@/database";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-import { enterpriseTier } from "@/enterprise-tier";
 // SPDX-SnippetEnd
-import logger from "@/logging";
 import {
   InteractionModel,
   InternalMcpCatalogModel,
@@ -38,8 +35,6 @@ import {
   McpToolCallModel,
   MemberModel,
   OrganizationModel,
-  OrganizationRoleModel,
-  SessionModel,
   ToolModel,
 } from "@/models";
 import { openappaBatteriesService } from "@/openappa/batteries";
@@ -55,9 +50,6 @@ import {
 } from "@/services/mcp-runtime-tier-settings";
 import { removeMemberTarget } from "@/services/member-removal";
 import { getMember } from "@/services/organization-member";
-import { assertEligibleNewOwner } from "@/services/owned-resource-handoff";
-import { reconcileManagedPlaywrightSetting } from "@/services/playwright-runtime";
-import { ResourcePermissions } from "@/services/resource-permissions";
 import { syncBuiltInSkillsForOrganization } from "@/services/seed";
 import {
   AgentRuntimeTiersResponseSchema,
@@ -67,7 +59,6 @@ import {
   constructResponseSchema,
   KeywordRankingStatusSchema,
   OrganizationDefaultModelSchema,
-  type OrganizationRole,
   SelectOrganizationSchema,
   UpdateAgentSettingsSchema,
   UpdateAppearanceSettingsSchema,
@@ -83,11 +74,13 @@ import {
 
 import {
   getOrganizationSettings,
+  updateAuthSettings,
   updateConnectionSettings,
-  updateKnowledgeSettings,
-  updateSkillsSettings,
   updateDefaultEnvironment,
+  updateKnowledgeSettings,
   updateMcpSettings,
+  updateSecuritySettings,
+  updateSkillsSettings,
 } from "@/services/organization-settings";
 
 import { updateIntegrationSettings } from "@/agents/organization-integration-settings";
@@ -274,30 +267,9 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, body, user }, reply) => {
-      // Keep the existing permission gate for security settings; the browser
-      // lifecycle control additionally requires a built-in administrator role.
-      if (
-        body.playwrightMcpEnabled !== undefined &&
-        !(await isGlobalAdmin(user.id, organizationId))
-      ) {
-        throw new ApiError(
-          403,
-          "Only administrators can change the built-in browser setting",
-        );
-      }
-      const organization =
-        body.playwrightMcpEnabled !== undefined
-          ? await reconcileManagedPlaywrightSetting({
-              organizationId,
-              settings: body,
-            })
-          : await OrganizationModel.patch(organizationId, body);
-
-      if (!organization) {
-        throw new ApiError(404, "Organization not found");
-      }
-
-      return reply.send(organization);
+      return reply.send(
+        await updateSecuritySettings({ organizationId, userId: user.id, body }),
+      );
     },
   );
 
@@ -540,131 +512,10 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(SelectOrganizationSchema),
       },
     },
-    async ({ organizationId, body, user, headers, serviceAccount }, reply) => {
-      // The default role is stamped onto every account provisioned without an
-      // explicit role (self-signup, ChatOps auto-provisioning, role-less
-      // invitation acceptance), so choosing it is member administration rather
-      // than a general organization setting. Gate it on member:create so the
-      // broader organizationSettings:update — which roles like editor hold to
-      // manage appearance and auth options — is not by itself enough to decide
-      // what new accounts are granted.
-      if ("defaultMemberRole" in body) {
-        const { success: canProvisionMembers } = await hasPermission(
-          { member: ["create"] },
-          headers,
-          serviceAccount,
-          { userId: user.id, organizationId },
-        );
-        if (!canProvisionMembers) {
-          throw new ApiError(
-            403,
-            "You are not authorized to change the default role for new members",
-          );
-        }
-      }
-
-      // Who inherits departing members' shared items is member administration
-      // too: gate it on the permission that removes members.
-      if ("departingMemberOwnerId" in body) {
-        const { success: canRemoveMembers } = await hasPermission(
-          { member: ["delete"] },
-          headers,
-          serviceAccount,
-          { userId: user.id, organizationId },
-        );
-        if (!canRemoveMembers) {
-          throw new ApiError(
-            403,
-            "You are not authorized to choose who receives a departing member's items",
-          );
-        }
-        if (body.departingMemberOwnerId)
-          await assertEligibleNewOwner({
-            candidateId: body.departingMemberOwnerId,
-            organizationId,
-          });
-      }
-
-      // A non-null default role must resolve to a real role in this org
-      // (predefined or custom) — otherwise new members would be provisioned
-      // with a role that grants no permissions.
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      for (const roleIdentifier of body.defaultMemberRole?.split(",") ?? []) {
-        const role = await OrganizationRoleModel.getByIdentifier(
-          roleIdentifier,
-          organizationId,
-        );
-        if (!role) {
-          throw new ApiError(400, "Default role not found");
-        }
-
-        // Existence alone is not enough: predefined roles resolve here too, so
-        // without this the field could name a role more privileged than the
-        // caller and have future accounts provisioned into it. Hold the caller
-        // to the same "only grant what you have" rule custom-role authoring
-        // uses.
-        await assertCallerCanGrantRole({
-          role,
-          userId: user.id,
-          organizationId,
-        });
-      }
-      // SPDX-SnippetEnd
-
-      // Requiring 2FA is enterprise-licensed enforcement (see enterprise-tier
-      // for the small-team allowance). Session caps ride the same gate.
-      if (
-        (body.requireTwoFactor === true ||
-          typeof body.sessionMaxAgeSeconds === "number") &&
-        !enterpriseTier.isCoreActive()
-      ) {
-        throw new ApiError(
-          403,
-          "Requiring two-factor authentication and session lifetime caps " +
-            "are enterprise features. Please contact sales@archestra.ai to " +
-            "enable them.",
-        );
-      }
-
-      // Enrolling in 2FA requires confirming a password (better-auth's
-      // /two-factor/enable mandates it), so on a password-less deployment the
-      // requirement would lock every member out with no way to satisfy it.
-      // SSO deployments enforce MFA at the identity provider instead.
-      if (body.requireTwoFactor === true && config.auth.disableBasicAuth) {
-        throw new ApiError(
-          400,
-          "Two-factor authentication cannot be required while email/password " +
-            "sign-in is disabled: enrolling requires confirming a password. " +
-            "Enforce multi-factor authentication at your identity provider " +
-            "instead.",
-        );
-      }
-
-      const before = await OrganizationModel.getById(organizationId);
-      const organization = await OrganizationModel.patch(organizationId, body);
-
-      if (!organization) {
-        throw new ApiError(404, "Organization not found");
-      }
-
-      // Flipping require-2FA ON revokes every session belonging to a member
-      // who has not enrolled — their next sign-in lands in mandatory setup.
-      // Enrolled members keep their sessions. (The signed session cookie
-      // cache means revocation can lag by up to its 60s TTL.)
-      if (body.requireTwoFactor === true && !before?.requireTwoFactor) {
-        const revoked =
-          await SessionModel.deleteAllForOrganizationMembersWithoutTwoFactor(
-            organizationId,
-          );
-        logger.info(
-          { organizationId, revoked },
-          "require-2FA enabled — revoked sessions of non-enrolled members",
-        );
-      }
-
-      return reply.send(organization);
+    async ({ organizationId, body, user }, reply) => {
+      return reply.send(
+        await updateAuthSettings({ organizationId, userId: user.id, body }),
+      );
     },
   );
 
@@ -1171,34 +1022,3 @@ const RuntimeDependentSchema = z.object({
   /** Absent when Claude Code picks the authentication automatically. */
   claudeCodeAuthentication: z.enum(["provider", "subscription"]).optional(),
 });
-
-async function assertCallerCanGrantRole(params: {
-  role: OrganizationRole;
-  userId: string;
-  organizationId: string;
-}) {
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  await ResourcePermissions.validateSubjectAssignment({
-    organizationId: params.organizationId,
-    userId: params.userId,
-    subjects: [{ type: "role", id: params.role.id }],
-  });
-  // SPDX-SnippetEnd
-  const callerPermissions = await getPermissionsForUserContext({
-    userId: params.userId,
-    organizationId: params.organizationId,
-  });
-  const { valid, missingPermissions } =
-    OrganizationRoleModel.validateRolePermissions(
-      callerPermissions,
-      params.role.permission,
-    );
-  if (!valid) {
-    throw new ApiError(
-      403,
-      `You cannot grant permissions you don't have: ${missingPermissions.join(", ")}`,
-    );
-  }
-}

@@ -314,6 +314,8 @@ export const TOOL_PERMISSIONS: Record<
   // Skill authoring — writes need skill:create/update; create_skill always
   // makes a personal skill, update_skill re-checks the target skill's scope.
   create_skill: { resource: "skill", action: "create" },
+  // The service checks the delete grant on the skill it names.
+  delete_skill: null,
   update_skill: { resource: "skill", action: "update" },
   edit_skill: { resource: "skill", action: "update" },
   // Plugins — the role action is a floor that a grant on any plugin also

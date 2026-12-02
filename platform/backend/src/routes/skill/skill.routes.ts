@@ -61,6 +61,11 @@ import { assertCanAssignEnvironment } from "@/services/environments/environment"
 import { transferResourceOwnership } from "@/services/resource-ownership";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
+  authorizeSkillModify,
+  deleteSkill,
+  findSkillOrThrow,
+} from "@/services/skill-access";
+import {
   builtInSkillShippedWrite,
   findBuiltInSkillBySourceRef,
 } from "@/skills/built-in-skills";
@@ -1231,19 +1236,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params: { id }, organizationId, user }, reply) => {
-      const skill = await findSkillOrThrow(id, organizationId);
-
-      await authorizeSkillModify({
-        skill,
-        userId: user.id,
-        organizationId,
-        action: "delete",
-      });
-
-      const success = await SkillModel.delete(id);
-      if (!success) {
-        throw new ApiError(404, "Skill not found");
-      }
+      await deleteSkill({ id, organizationId, userId: user.id });
       return reply.send({ success: true });
     },
   );
@@ -2313,14 +2306,6 @@ function assertSyncedSkillContentUnchanged(params: {
   }
 }
 
-async function findSkillOrThrow(id: string, organizationId: string) {
-  const skill = await SkillModel.findById(id);
-  if (!skill || skill.organizationId !== organizationId) {
-    throw new ApiError(404, "Skill not found");
-  }
-  return skill;
-}
-
 /**
  * Resolve a live skill and enforce the full read-access path: org scoping
  * plus scope/team/author visibility. Every failure is a 404 so existence is
@@ -2511,68 +2496,6 @@ async function withTeamFkErrorMapped<T>(
       );
     }
     throw error;
-  }
-}
-
-/**
- * Authorize a modify (update/delete/reset) on an existing skill: the caller
- * must be able to see it — else 404, not 403, so scope is not leaked to users
- * who cannot see the skill — and hold the action on it through a grant.
- */
-async function authorizeSkillModify(params: {
-  skill: Skill;
-  userId: string;
-  organizationId: string;
-  action?: "update" | "delete";
-}): Promise<void> {
-  const { skill, userId, organizationId } = params;
-
-  const checker = await getSkillPermissionChecker({ userId, organizationId });
-
-  if (!skill.deletedAt) {
-    // SPDX-SnippetBegin
-    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-    const effective = await ResourcePermissions.getEffective({
-      organizationId,
-      userId,
-      resource: "skill",
-      scope: skill.id,
-    });
-    // SPDX-SnippetEnd
-    if (
-      !effective.grants.some(
-        (grant) =>
-          grant.action === "read" ||
-          grant.action === (params.action ?? "update"),
-      )
-    )
-      throw new ApiError(404, "Skill not found");
-    if (
-      !effective.grants.some(
-        (grant) => grant.action === (params.action ?? "update"),
-      )
-    )
-      throw new ApiError(
-        403,
-        "You do not have permission to modify this skill",
-      );
-  } else {
-    const visible = await SkillTeamModel.userHasSkillAccess({
-      organizationId,
-      userId,
-      skill,
-    });
-    if (
-      !visible &&
-      !checker.allowsScoped?.(skill.id, params.action ?? "update")
-    )
-      throw new ApiError(404, "Skill not found");
-    requireSkillModifyPermission({
-      checker,
-      skillId: skill.id,
-      action: params.action,
-    });
   }
 }
 

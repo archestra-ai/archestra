@@ -204,6 +204,7 @@ export const TOOL_LIST_SKILLS_SHORT_NAME = "list_skills";
 export const TOOL_LOAD_SKILL_SHORT_NAME = "load_skill";
 export const TOOL_CREATE_SKILL_SHORT_NAME = "create_skill";
 export const TOOL_UPDATE_SKILL_SHORT_NAME = "update_skill";
+export const TOOL_DELETE_SKILL_SHORT_NAME = "delete_skill";
 export const TOOL_EDIT_SKILL_SHORT_NAME = "edit_skill";
 // Plugins — client-native hook/skill bundles delivered to developer machines.
 // Access to one plugin is a grant on it; creating one takes plugin:create.
@@ -445,6 +446,7 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_LIST_SKILLS_SHORT_NAME,
   TOOL_LOAD_SKILL_SHORT_NAME,
   TOOL_CREATE_SKILL_SHORT_NAME,
+  TOOL_DELETE_SKILL_SHORT_NAME,
   TOOL_UPDATE_SKILL_SHORT_NAME,
   TOOL_EDIT_SKILL_SHORT_NAME,
   TOOL_LIST_PLUGINS_SHORT_NAME,
@@ -728,6 +730,7 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   load_skill: "skills",
   create_skill: "skills",
   update_skill: "skills",
+  delete_skill: "skills",
   edit_skill: "skills",
 
   list_plugins: "plugins",

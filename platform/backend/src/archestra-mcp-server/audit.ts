@@ -789,6 +789,12 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
     lookupIdAfter: createdSkillId,
     fetchById: skillFetch,
   },
+  delete_skill: {
+    resourceType: "skill",
+    action: "skill.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: skillFetch,
+  },
   update_skill: {
     resourceType: "skill",
     action: "skill.updated",

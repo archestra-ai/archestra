@@ -170,6 +170,7 @@ beforeEach(() => {
     toJSON: () => ({}),
   });
   server.use(
+    http.get(`${origin}/api/agents`, () => HttpResponse.json(paginated([]))),
     // Model rows look up their provider's logo here.
     http.get(`${origin}/api/llm-models/available`, () => HttpResponse.json([])),
     http.get(`${origin}/api/statistics/:kind`, async ({ request, params }) => {
@@ -950,7 +951,7 @@ describe("OrganizationCostsPage", () => {
       ),
     ).toBe(true);
     // The drill-down cannot split, so presets with a split are not offered.
-    fireEvent.click(screen.getByRole("combobox", { name: /^View / }));
+    await userEvent.click(screen.getByRole("combobox", { name: /^View / }));
     expect(
       await screen.findByRole("option", { name: "Tokens by person" }),
     ).toBeInTheDocument();

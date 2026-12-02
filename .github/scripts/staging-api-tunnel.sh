@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Reach the private staging API (https://backend.archestra.dev) from a GitHub
-# runner, for sync-terraform-provider.yml.
+# runner, for the start-staging-agent-run action.
 #
 # Opens the IAM-authenticated IAP tunnel to the staging VPN gateway's TLS
 # forwarder, then points backend.archestra.dev at it on this runner only: an

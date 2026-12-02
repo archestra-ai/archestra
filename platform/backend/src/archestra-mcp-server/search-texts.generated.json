@@ -327,6 +327,10 @@
     "definitionHash": "5e44fbe220501a55266dcf7f5b043d4046e1a28451549f608864988957bafbce",
     "searchText": "explain blocked tool call guardrails policy ruling, list remedy plans offers, why was my tool call denied, security policy violation reason, offer_id plan, unblock tool access, retry blocked call after approval, permission restriction, session scope narrowing"
   },
+  "get_resource_permissions": {
+    "definitionHash": "5b4566be5c53b15d6e0101325283410cc99daf2886b30dc20eec4c8147d6f1cb",
+    "searchText": "read view permissions access grants sharing: who can access an agent, skill, project, model, credential or every object of a type; organization default access policy, roles, teams, users, service accounts, inherited grants, effective actions, revision"
+  },
   "get_runtime_credential": {
     "definitionHash": "842931e5c5933e673346338ee8a49e9993e77c22eba54e8858ada892924240b4",
     "searchText": "get runtime credential details by key, view stored credential definition, metadata, where credential is used, usage references, inspect secret configuration, API key, token, auth credential lookup"
@@ -662,6 +666,10 @@
   "update_plugin": {
     "definitionHash": "1b11e1835852b1a3db0979d956b8b34e636d31f40fff0dd2b5a29240bbf92c9e",
     "searchText": "update plugin metadata, rename display name, edit description, set supported platforms posix windows, change target client claude code codex cursor copilot, replace entire plugin file set, upload plugin files content base64, executable file mode, content hash concurrency check, manual plugin management"
+  },
+  "update_resource_permissions": {
+    "definitionHash": "23557e819150e19c7e016ce0c24e71ecd7dce96e949c73f542f8215ab228ae96",
+    "searchText": "change set replace permissions access grants sharing: share an object or every object of a type with a user, team, role, service account or organization; grant read use update delete manage access, revoke access, organization default access policy"
   },
   "update_runtime_credential": {
     "definitionHash": "c8d7e00a34d44684361bb724e998eaa3f3df4862a117be2b4a49dbb5ac997fc8",

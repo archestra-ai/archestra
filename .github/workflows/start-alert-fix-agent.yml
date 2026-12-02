@@ -81,7 +81,7 @@ jobs:
       actions: read # List the failed jobs of the alerting run.
       id-token: write # Sign in to Google Cloud (staging tunnel) and to Archestra.
     outputs:
-      run_url: ${{ steps.start.outputs.run_url }}
+      run_url: ${{ steps.start.outputs.run-url }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -103,33 +103,23 @@ jobs:
             {name, url: .html_url, step: ([.steps[] | select(.conclusion == "failure") | .name][0] // "setup")}' |
             jq -cs . > "$RUNNER_TEMP/failed-jobs.json"
 
-      # The staging API is private. This account can open the IAP tunnel to
-      # its TLS forwarder and nothing else.
-      - name: Authenticate to Google Cloud
-        uses: archestra-ai/.github/actions/google-auth@v1.32.0
-        with:
-          service_account: ${{ vars.CI_FIXER_GCP_SERVICE_ACCOUNT }}
-          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
-
-      - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
-
-      - name: Open the staging API tunnel
-        run: .github/scripts/staging-api-tunnel.sh
-
+      # The staging API is private: the action opens an IAP tunnel to it and
+      # starts the run, signing in to both with this job's OIDC token.
       - name: Start the agent run
         id: start
+        uses: $/.github/actions/start-staging-agent-run
+        with:
+          gcp-service-account: ${{ vars.CI_FIXER_GCP_SERVICE_ACCOUNT }}
+          workload-identity-provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          service-account-id: ${{ vars.CI_FIXER_SERVICE_ACCOUNT_ID }}
+          agent-id: ${{ vars.CI_FIXER_AGENT_ID }}
+          script: .github/scripts/alert-fix-agent.py
         env:
           KIND: ${{ inputs.kind }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
           SLACK_CHANNEL: ${{ inputs.slack_channel }}
           SLACK_THREAD_TS: ${{ inputs.slack_thread_ts }}
           FAILED_JOBS_FILE: ${{ runner.temp }}/failed-jobs.json
-          BASE_URL: https://backend.archestra.dev
-          PUBLIC_URL: https://frontend.archestra.dev
-          SERVICE_ACCOUNT_ID: ${{ vars.CI_FIXER_SERVICE_ACCOUNT_ID }}
-          AGENT_ID: ${{ vars.CI_FIXER_AGENT_ID }}
-        run: python3 .github/scripts/alert-fix-agent.py
 
   # Says in the alert's thread that the agent took it, or that it did not
   # start, so nobody waits for a pull request that is not coming. The agent's

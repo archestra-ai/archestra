@@ -15,8 +15,20 @@ from urllib.parse import urlencode
 # recent merges, so enabling the scan does not comment on old PRs.
 DISABLED_TARGET_REPORT_WINDOW = timedelta(days=1)
 
+# Second line of a status comment the Backport Fixer agent owns (written by
+# backport-fixer.py when it starts the agent). The scan leaves such a comment
+# alone and starts no second agent for it.
+AGENT_MARKER = "<!-- archestra-backport-agent -->"
+
+# At most this many agent runs are requested by one scan.
+MAX_AGENT_REQUESTS = 10
+
 
 class ManualBackportRequired(Exception):
+    pass
+
+
+class CherryPickConflict(ManualBackportRequired):
     pass
 
 
@@ -29,6 +41,11 @@ class Backporter:
         self.repo = repo
         self.checkout = Path(checkout)
         self.targets = set(targets)
+        # Set by main(): whether this run may hand conflicts to the Backport
+        # Fixer agent, and whether a dispatch asked to replace its earlier run.
+        self.agent_enabled = False
+        self.restart_agent = False
+        self.agent_requests = []
 
     def poll(self):
         # Scan the durable label requests, including old PRs after an outage.
@@ -106,8 +123,22 @@ class Backporter:
                 if has_schema_changes(files):
                     raise ManualBackportRequired("This PR changes database schemas or migrations. Stable fixes exclude schema migrations; prepare a separately reviewed fix without those changes.")
                 self.backport(pr, target, sha, len(parents) > 1)
+            except CherryPickConflict as error:
+                self.conflict(number, target, sha, len(parents) > 1, str(error))
             except ManualBackportRequired as error:
                 self.report(number, target, str(error))
+
+    def conflict(self, number, target, sha, is_merge, message):
+        # Once the agent owns the status comment, it reports there; rewriting
+        # the comment or starting another agent would undo its progress.
+        comment = self.find_comment(number, target)
+        if comment and AGENT_MARKER in comment["body"] and not self.restart_agent:
+            print(f"The Backport Fixer agent already handles #{number} onto {target}.")
+            return
+        comment_id = self.report(number, target, message)
+        if self.agent_enabled and len(self.agent_requests) < MAX_AGENT_REQUESTS:
+            self.agent_requests.append({"pull_request": number, "target": target, "commit": sha,
+                                        "merge_commit": is_merge, "comment_id": comment_id})
 
     def backport(self, pr, target, sha, is_merge):
         number = pr["number"]
@@ -151,7 +182,7 @@ class Backporter:
                     empty = self.git("diff", "--quiet", "HEAD", cwd=worktree, check=False).returncode == 0
                     if not conflicts and empty:
                         raise ManualBackportRequired("The change is already present on this branch. No duplicate backport PR was created.")
-                    raise ManualBackportRequired("The cherry-pick conflicts with this release branch. Resolve it manually with `git cherry-pick -x`; no branch was pushed.")
+                    raise CherryPickConflict("The cherry-pick conflicts with this release branch. Resolve it manually with `git cherry-pick -x`; no branch was pushed.")
                 self.git("push", "origin", f"HEAD:refs/heads/{branch}", cwd=worktree)
             finally:
                 self.git("worktree", "remove", "--force", str(worktree))
@@ -162,15 +193,20 @@ class Backporter:
         return self.api(f"repos/{self.repo}/pulls?{query}")
 
     def report(self, number, target, message):
-        marker = f"<!-- archestra-backport:{number}:{target} -->"
-        body = f"{marker}\nBackport to `{target}`: {message}"
+        """Writes the status comment for this PR and target, and returns its ID."""
+        body = f"{status_marker(number, target)}\nBackport to `{target}`: {message}"
+        comment = self.find_comment(number, target)
+        if comment:
+            if comment["body"] != body:
+                self.api(f"repos/{self.repo}/issues/comments/{comment['id']}", {"body": body}, method="PATCH")
+            return comment["id"]
+        return self.api(f"repos/{self.repo}/issues/{number}/comments", {"body": body})["id"]
+
+    def find_comment(self, number, target):
+        marker = status_marker(number, target)
         comments = self.api(f"repos/{self.repo}/issues/{number}/comments", paginate=True)
-        for comment in comments:
-            if comment.get("user", {}).get("type") == "Bot" and comment["body"].startswith(marker):
-                if comment["body"] != body:
-                    self.api(f"repos/{self.repo}/issues/comments/{comment['id']}", {"body": body}, method="PATCH")
-                return
-        self.api(f"repos/{self.repo}/issues/{number}/comments", {"body": body})
+        return next((comment for comment in comments
+                     if comment.get("user", {}).get("type") == "Bot" and comment["body"].startswith(marker)), None)
 
     def api(self, endpoint, payload=None, *, method=None, paginate=False):
         args = ["gh", "api", endpoint]
@@ -196,6 +232,10 @@ class Backporter:
                               check=check, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
 
 
+def status_marker(number, target):
+    return f"<!-- archestra-backport:{number}:{target} -->"
+
+
 def backport_branch(number, target):
     return f"backport/{target.replace('/', '-')}/pr-{number}"
 
@@ -210,14 +250,20 @@ def main():
     root = Path(__file__).resolve().parents[2]
     targets = json.loads((root / ".github/backport-targets.json").read_text())["branches"]
     bot = Backporter(os.environ["GH_REPO"], root, targets)
+    bot.agent_enabled = os.environ.get("BACKPORT_FIXER", "") == "true"
     source = os.environ.get("SOURCE_PR", "")
     if source:
         number = int(source)
         if number <= 0:
             raise ValueError("PR number must be positive")
+        bot.restart_agent = os.environ.get("RESTART_AGENT", "") == "true"
         bot.run(number, os.environ.get("TARGET_BRANCH", ""))
     else:
         bot.poll()
+    # backport.yml starts one Backport Fixer run per entry.
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            output.write(f"agent_requests={json.dumps(bot.agent_requests)}\n")
 
 
 

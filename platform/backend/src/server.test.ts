@@ -1,4 +1,5 @@
 import net from "node:net";
+import { sql } from "drizzle-orm";
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { errors as undiciErrors } from "undici";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -29,6 +30,7 @@ vi.mock("@sentry/node", async (importOriginal) => {
 
 import { authPlugin } from "@/auth/fastify-plugin/plugin";
 import config from "@/config";
+import db from "@/database";
 import OrganizationModel from "@/models/organization";
 // Import after mock setup
 import healthRoutes from "@/routes/health";
@@ -660,6 +662,34 @@ describe("createFastifyInstance", () => {
           type: "api_internal_server_error",
         },
       });
+    });
+
+    test("answers 400 when the request carries text the database cannot store", async () => {
+      const app = createFastifyInstance();
+      app.post("/test-nul-text", async (request) => {
+        const { name } = request.body as { name: string };
+        await db.execute(sql`select ${name}::text as name`);
+        return {};
+      });
+
+      try {
+        const response = await app.inject({
+          method: "POST",
+          url: "/test-nul-text",
+          payload: { name: "Team\u0000" },
+        });
+
+        expect(response.statusCode, response.body).toBe(400);
+        expect(response.json()).toEqual({
+          error: {
+            message:
+              "This request has a character that can't be saved (a null character, \\u0000). Remove it and try again.",
+            type: "api_validation_error",
+          },
+        });
+      } finally {
+        await app.close();
+      }
     });
 
     test("handles TypeError objects correctly", async () => {

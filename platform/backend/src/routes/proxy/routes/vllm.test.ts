@@ -124,3 +124,66 @@ describe("vLLM proxy response serialization", () => {
     }
   });
 });
+
+describe("vLLM proxy answers without a model", () => {
+  // Some OpenAI-compatible servers leave `model` out of a completion. The
+  // proxy prices the call by its model, so it answers with the one the client
+  // asked for.
+  test("answers with the requested model", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    config.llm.vllm.enabled = true;
+    config.llm.vllm.baseUrl = upstreamUrl;
+    const agent = await makeAgent({ agentType: "llm_proxy" });
+    const owner = await makeUser();
+    await makeMember(owner.id, agent.organizationId);
+    const app = createFastifyInstance();
+    await app.register(vllmProxyRoutes);
+    server.use(
+      http.post(`${upstreamUrl}/chat/completions`, () =>
+        HttpResponse.json({
+          id: "chatcmpl-no-model",
+          object: "chat.completion",
+          created: 1700000000,
+          choices: [
+            {
+              index: 0,
+              finish_reason: "stop",
+              logprobs: null,
+              message: { role: "assistant", content: "Hello." },
+            },
+          ],
+          usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
+        }),
+      ),
+    );
+
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/vllm/${agent.id}/chat/completions`,
+        headers: {
+          authorization: "Bearer synthetic-test-key",
+          "x-archestra-virtual-key": await makePassthroughCredential({
+            organizationId: agent.organizationId,
+            ownerId: owner.id,
+          }),
+        },
+        payload: {
+          model: "synthetic-model",
+          messages: [{ role: "user", content: "Say hello." }],
+        },
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({
+        model: "synthetic-model",
+        choices: [{ message: { content: "Hello." } }],
+      });
+    } finally {
+      await app.close();
+    }
+  });
+});

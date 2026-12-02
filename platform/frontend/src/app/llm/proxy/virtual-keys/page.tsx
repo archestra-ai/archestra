@@ -79,6 +79,7 @@ import {
   useSession,
 } from "@/lib/auth/auth.query";
 import { holdsItemGrant } from "@/lib/auth/auth.utils";
+import { useAvailableAutoRouters } from "@/lib/auto-routing.query";
 import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useBulkRangeSelectionController } from "@/lib/bulk-range-selection-context";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -91,6 +92,7 @@ import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
+import { useModelPools } from "@/lib/model-pools.query";
 import {
   formatRelativeTime,
   formatRelativeTimeFromNow,
@@ -809,6 +811,11 @@ const KEY_TYPE_STYLES = {
   }
 >;
 
+/**
+ * What a key reaches: its providers, then the model pools and auto routers on
+ * it. A key that runs on a pool or a router alone has no provider keys of its
+ * own, so "None" is shown only once both are known to be empty.
+ */
 function VirtualKeyProviders({
   virtualKey,
   label,
@@ -816,14 +823,39 @@ function VirtualKeyProviders({
   virtualKey: VirtualKeyRow;
   label: Parameters<typeof formatProviderKeySummary>[1];
 }) {
-  if (virtualKey.keyType === "passthrough") {
+  const standard = virtualKey.keyType !== "passthrough";
+  const { data: canReadPools } = useHasPermissions({ llmModel: ["read"] });
+  const { data: canReadRouters } = useHasPermissions({
+    llmProviderApiKey: ["read"],
+  });
+  const pools = useModelPools({
+    enabled: standard && canReadPools === true,
+    toastOnError: false,
+  });
+  const routers = useAvailableAutoRouters({
+    enabled: standard && canReadRouters === true,
+  });
+  if (!standard) {
     return <span className="text-muted-foreground">Caller's own key</span>;
   }
-  if (virtualKey.includeFutureProviders)
-    return <span>Current and future providers</span>;
-  return (
-    <span>{formatProviderKeySummary(virtualKey.providerApiKeys, label)}</span>
-  );
+  const onKey = (grants: { name: string; virtualApiKeyIds: string[] }[]) =>
+    grants
+      .filter((grant) => grant.virtualApiKeyIds.includes(virtualKey.id))
+      .map((grant) => grant.name);
+  const names = [
+    ...(virtualKey.includeFutureProviders
+      ? ["Current and future providers"]
+      : virtualKey.providerApiKeys.length > 0
+        ? [formatProviderKeySummary(virtualKey.providerApiKeys, label)]
+        : []),
+    ...onKey(pools.data ?? []),
+    ...onKey(routers.data ?? []),
+  ];
+  if (names.length > 0) return <span>{names.join(", ")}</span>;
+  // Pools or routers the viewer cannot read, or that have not loaded, may
+  // still be on the key.
+  if (!pools.isSuccess || !routers.isSuccess) return <span>—</span>;
+  return <span>None</span>;
 }
 
 /** Who pays for the key and its cap, on two lines or one. */

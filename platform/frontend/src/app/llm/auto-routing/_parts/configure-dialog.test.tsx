@@ -235,13 +235,55 @@ describe("ConfigureAutoRoutingDialog", () => {
     const user = userEvent.setup();
     renderDialog(null, ["auto", "auto:support"]);
 
-    await user.type(await screen.findByLabelText("Name"), "support");
+    const name = await screen.findByLabelText("Name");
+    await user.type(name, "support");
 
-    expect(
-      await screen.findByText("Another router is already named auto:support."),
-    ).toBeInTheDocument();
+    expect(name).toHaveAccessibleDescription(
+      "Another router is already named auto:support.",
+    );
     expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
     expect(created).toEqual([]);
+  });
+
+  it("says under the name field what is wrong with the name", async () => {
+    const user = userEvent.setup();
+    renderDialog(null, []);
+
+    const name = await screen.findByLabelText("Name");
+    expect(name).toBeValid();
+    await user.type(name, "My Router");
+
+    expect(name).toBeInvalid();
+    expect(name).toHaveAccessibleDescription(
+      "Use lowercase letters, numbers, dots, dashes and underscores in the name.",
+    );
+  });
+
+  it("warns when a tier's model is served only on the Responses API", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/llm-models`, () =>
+        HttpResponse.json(
+          Object.values(MODELS).map((modelId) => ({
+            id: dbId(modelId),
+            provider: "anthropic",
+            modelId,
+            description: modelId,
+            ignored: false,
+            embeddingDimensions: null,
+            supportedEndpoints:
+              modelId === MODELS.smart ? ["/responses"] : null,
+            apiKeys: [{ ...KEY, provider: "anthropic", scope: "org" }],
+          })),
+        ),
+      ),
+    );
+    renderDialog(autoRouter, []);
+
+    expect(
+      await screen.findByText(
+        `${MODELS.smart} is served only on the Responses API`,
+      ),
+    ).toBeInTheDocument();
   });
 
   it("warns that routing starts over before the decision model changes", async () => {

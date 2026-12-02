@@ -1,7 +1,10 @@
 "use client";
 
-import { providerSupportsChat } from "@archestra/shared";
-import { Loader2, TriangleAlert } from "lucide-react";
+import {
+  modelLacksChatCompletions,
+  providerSupportsChat,
+} from "@archestra/shared";
+import { Info, Loader2, TriangleAlert } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Controller, type UseFormReturn, useForm } from "react-hook-form";
 import { FormDialog } from "@/components/form-dialog";
@@ -178,6 +181,10 @@ function ConfigureForm({
   // The tiers are saved together, so an edited one needs the other two.
   const tiersEdited = !router || !!form.formState.dirtyFields.tiers;
   const nameError = validateName(values.nameSuffix, router, existingNames);
+  // One such tier takes the whole router off chat completions, and off chats and agents.
+  const responsesOnlyTier = TIER_NAMES.map((tier) =>
+    options.responsesOnlyNames.get(values.tiers[tier].modelId),
+  ).find((name) => name !== undefined);
   const problem =
     nameError ??
     (missingTier && tiersEdited
@@ -219,6 +226,7 @@ function ConfigureForm({
             form={form}
             router={router}
             autoTaken={existingNames.includes(AUTO_ROUTER_NAME)}
+            error={isDirty ? nameError : null}
             disabled={isPending}
           />
           <section className="space-y-3">
@@ -248,6 +256,21 @@ function ConfigureForm({
                 />
               ))}
             </ul>
+            {responsesOnlyTier && (
+              <InlineNotice variant="info">
+                <Info />
+                <InlineNoticeBody>
+                  <span className="font-medium">
+                    {`${responsesOnlyTier} is served only on the Responses API`}
+                  </span>
+                  <InlineNoticeText>
+                    While it is a tier, the router serves Responses requests
+                    only. Chat completions requests are refused, and chats and
+                    agents on the router are not routed.
+                  </InlineNoticeText>
+                </InlineNoticeBody>
+              </InlineNotice>
+            )}
             {unsharedKey && (
               <InlineNotice>
                 <TriangleAlert />
@@ -315,11 +338,14 @@ function NameSection({
   form,
   router,
   autoTaken,
+  error,
   disabled,
 }: {
   form: UseFormReturn<FormValues>;
   router: AutoRouter | null;
   autoTaken: boolean;
+  /** What is wrong with the name as typed, shown under the field. */
+  error: string | null;
   disabled: boolean;
 }) {
   // The bare name `auto` is a name like any other: free unless another router has it.
@@ -339,13 +365,22 @@ function NameSection({
           placeholder="support"
           autoComplete="off"
           disabled={disabled}
+          aria-invalid={error !== null}
+          aria-describedby="auto-router-name-hint"
           {...form.register("nameSuffix")}
         />
       </div>
-      <p className="text-xs text-muted-foreground">
-        {autoFree
-          ? "The model name clients request. Leave it empty to name the router auto."
-          : "The model name clients request. Lowercase letters, numbers, dots, dashes and underscores."}
+      <p
+        id="auto-router-name-hint"
+        className={cn(
+          "text-xs",
+          error ? "text-destructive" : "text-muted-foreground",
+        )}
+      >
+        {error ??
+          (autoFree
+            ? "The model name clients request. Leave it empty to name the router auto."
+            : "The model name clients request. Lowercase letters, numbers, dots, dashes and underscores.")}
       </p>
     </section>
   );
@@ -941,13 +976,39 @@ function useTierOptions(router: AutoRouter | null, state: AutoRoutingState) {
             model: model.description || model.modelId,
             modelId: model.modelId,
             provider: model.provider,
+            badge: responsesOnly(model) ? "Responses only" : undefined,
           },
         ]);
       }
     }
     return byKey;
   }, [models]);
-  return { keys, eligible, modelsByKey };
+  const responsesOnlyNames = useMemo(
+    () =>
+      new Map(
+        models
+          .filter(responsesOnly)
+          .map((model) => [model.id, model.description || model.modelId]),
+      ),
+    [models],
+  );
+  return { keys, eligible, modelsByKey, responsesOnlyNames };
+}
+
+/** The provider serves the model on the Responses API only, so a chat-completions request cannot reach it. */
+function responsesOnly(model: {
+  provider: string;
+  modelId: string;
+  supportedEndpoints: unknown;
+}): boolean {
+  const { supportedEndpoints } = model;
+  return modelLacksChatCompletions({
+    provider: model.provider,
+    modelId: model.modelId,
+    supportedEndpoints: Array.isArray(supportedEndpoints)
+      ? supportedEndpoints.filter((entry) => typeof entry === "string")
+      : null,
+  });
 }
 
 function toFormValues(

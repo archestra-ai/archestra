@@ -2,7 +2,7 @@ import {
   credentialRequiresPerUserScope,
   isChatCompletionsOnlyRouterProvider,
   isModelRouterSupportedProvider,
-  lacksOpenAiChatCompletions,
+  modelLacksChatCompletions,
   perUserCredentialLabel,
   type ResourceVisibilityScope,
   requiresOpenAiResponsesApi,
@@ -287,13 +287,7 @@ export function modelServesChatCompletions(
     "provider" | "modelId" | "supportedEndpoints"
   >,
 ): boolean {
-  return (
-    !requiresResponsesApi(resolution.supportedEndpoints) &&
-    !(
-      resolution.provider === "openai" &&
-      lacksOpenAiChatCompletions(resolution.modelId)
-    )
-  );
+  return !modelLacksChatCompletions(resolution);
 }
 
 /**

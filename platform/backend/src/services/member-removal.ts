@@ -121,7 +121,9 @@ export async function cleanupAfterMembershipRemoval(params: {
   const { userId, organizationId } = params;
   // First, while the user row still exists: the purges below and the user
   // delete only touch what is left once shared resources have moved.
-  await (await port("ownedResourceHandoff")).handOffSharedResources({
+  await (
+    await port("ownedResourceHandoff")
+  ).handOffSharedResources({
     userId,
     organizationId,
     recipientId: params.recipientId,

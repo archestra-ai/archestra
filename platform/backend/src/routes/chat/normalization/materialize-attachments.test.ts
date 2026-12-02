@@ -1191,41 +1191,41 @@ test.for([
   Buffer.from("not gzip"),
   gzipSync("not JSON"),
   gzipSync(Buffer.alloc(33 * 1024 * 1024, 65)),
-])("invalid or oversized gzip contents never enter the model context", async (bytes, {
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-  const messages: ChatMessage[] = [
-    {
-      role: "user",
-      parts: [
-        {
-          type: "file",
-          mediaType: "application/gzip",
-          filename: "report.json.gz",
-          url: `data:application/gzip;base64,${bytes.toString("base64")}`,
-        },
-      ],
-    },
-  ];
-  await extractInlineAttachments({
-    messages,
-    conversationId: conversation.id,
-    organizationId: conversation.organizationId,
-    uploadedByUserId: conversation.userId,
-  });
-  const output = await materializeAttachments({
-    messages,
-    conversationId: conversation.id,
-    ingestibleMimeTypes: new Set(["text/plain"]),
-    sandboxAvailable: false,
-  });
-  expect(output[0].parts?.[0]).toMatchObject({
-    type: "text",
-    text: expect.stringContaining("can't be read"),
-  });
-});
+])(
+  "invalid or oversized gzip contents never enter the model context",
+  async (bytes, { makeAgent, makeConversation }) => {
+    const agent = await makeAgent();
+    const conversation = await makeConversation(agent.id, {
+      organizationId: agent.organizationId,
+    });
+    const messages: ChatMessage[] = [
+      {
+        role: "user",
+        parts: [
+          {
+            type: "file",
+            mediaType: "application/gzip",
+            filename: "report.json.gz",
+            url: `data:application/gzip;base64,${bytes.toString("base64")}`,
+          },
+        ],
+      },
+    ];
+    await extractInlineAttachments({
+      messages,
+      conversationId: conversation.id,
+      organizationId: conversation.organizationId,
+      uploadedByUserId: conversation.userId,
+    });
+    const output = await materializeAttachments({
+      messages,
+      conversationId: conversation.id,
+      ingestibleMimeTypes: new Set(["text/plain"]),
+      sandboxAvailable: false,
+    });
+    expect(output[0].parts?.[0]).toMatchObject({
+      type: "text",
+      text: expect.stringContaining("can't be read"),
+    });
+  },
+);

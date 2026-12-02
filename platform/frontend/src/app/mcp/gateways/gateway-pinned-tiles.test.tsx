@@ -1,8 +1,8 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useRouter } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useDefaultMcpGateway, useProfile } from "@/lib/agent.query";
+import { useRouter } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { GatewayPinnedTiles } from "./gateway-pinned-tiles";
 
@@ -11,7 +11,7 @@ vi.mock("@/lib/agent.query", () => ({
   useDefaultMcpGateway: vi.fn(),
   useProfile: vi.fn(),
 }));
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 beforeEach(() => {
   vi.mocked(useRouter).mockReturnValue({

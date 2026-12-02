@@ -12,7 +12,7 @@ Keep your SDK's model calls and route them through Archestra for usage logs, spe
 
 Configure an OpenAI provider key and a [standard virtual key](/docs/llm-proxy/authentication#standard-virtual-keys) mapped to it.
 
-Set `OPENAI_API_KEY` in your application's server environment to the virtual key. Replace `http://localhost:9000/v1/openai` with your reachable Archestra endpoint. A container's `localhost` refers to that container; use its host-network address, such as Docker Desktop's `host.docker.internal`, when Archestra runs on the host.
+Set `OPENAI_API_KEY` in your application's server environment to the virtual key. Replace `http://localhost:3000/v1/openai` with your reachable Archestra endpoint. A container's `localhost` refers to that container; use its host-network address, such as Docker Desktop's `host.docker.internal`, when Archestra runs on the host.
 
 ## Session IDs for Guardrails
 
@@ -39,7 +39,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { generateText } from "ai";
 
 const openai = createOpenAI({
-  baseURL: "http://localhost:9000/v1/openai",
+  baseURL: "http://localhost:3000/v1/openai",
   apiKey: process.env.OPENAI_API_KEY,
   headers: { "X-Appa-Session-ID": process.env.CONVERSATION_ID! },
 });
@@ -70,7 +70,7 @@ from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
 client = AsyncOpenAI(
-    base_url="http://localhost:9000/v1/openai",
+    base_url="http://localhost:3000/v1/openai",
     api_key=os.environ["OPENAI_API_KEY"],
     default_headers={"X-Appa-Session-ID": os.environ["CONVERSATION_ID"]},
 )
@@ -99,7 +99,7 @@ const agent = new Agent({
   instructions: "Answer the user's request.",
   model: {
     id: "openai/gpt-4o",
-    url: "http://localhost:9000/v1/openai",
+    url: "http://localhost:3000/v1/openai",
     apiKey: process.env.OPENAI_API_KEY,
     headers: { "X-Appa-Session-ID": process.env.CONVERSATION_ID! },
   },

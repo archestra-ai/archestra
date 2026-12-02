@@ -57,7 +57,7 @@ const { keys, models, pools } = vi.hoisted(() => ({
   ],
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/config/config.query");
@@ -103,6 +103,11 @@ vi.mock("@/lib/integration-overrides", () => ({
     isHidden: () => false,
     isKeyHidden: () => false,
     canAddKey: () => true,
+    canAddApiKey: () => true,
+    canAddPersonalSubscription: () => true,
+    personalSubscriptionLabel: (provider: string, fallback?: string) =>
+      provider === "anthropic" ? "Claude Code" : (fallback ?? provider),
+    overrides: null,
   }),
 }));
 

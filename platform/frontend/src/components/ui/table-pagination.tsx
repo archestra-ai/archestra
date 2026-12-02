@@ -16,6 +16,17 @@ import {
 
 export const PAGE_SIZE_OPTIONS = [10, 20, 30, 40, 50, 100];
 
+/**
+ * The sizes the selector offers: the usual ones, and the size in use when it
+ * is not one of them. A page size can come from the URL (`?pageSize=7`); the
+ * selector showed nothing at all for a size it did not list.
+ */
+function pageSizeChoices(pageSize: number): number[] {
+  return PAGE_SIZE_OPTIONS.includes(pageSize)
+    ? PAGE_SIZE_OPTIONS
+    : [...PAGE_SIZE_OPTIONS, pageSize].sort((a, b) => a - b);
+}
+
 interface TablePaginationProps {
   pageIndex: number;
   pageSize: number;
@@ -56,6 +67,7 @@ function RowsPerPageSelect({
   pageSize: number;
   onPageSizeChange: (size: number) => void;
 }) {
+  const sizes = pageSizeChoices(pageSize);
   return (
     <div className="flex shrink-0 items-center gap-2">
       <p className="text-xs font-medium whitespace-nowrap text-muted-foreground md:text-sm md:text-foreground">
@@ -73,7 +85,7 @@ function RowsPerPageSelect({
           <SelectValue placeholder={pageSize} />
         </SelectTrigger>
         <SelectContent side="top">
-          {PAGE_SIZE_OPTIONS.map((size) => (
+          {sizes.map((size) => (
             <SelectItem key={size} value={`${size}`}>
               {size}
             </SelectItem>
@@ -169,13 +181,13 @@ export function TablePagination({
             />
           )}
           {!compact && (
-            <div className="flex w-[100px] items-center justify-center text-sm font-medium">
+            <div className="flex w-[100px] items-center justify-center text-sm font-medium tabular-nums">
               Page {currentPage} of {totalPages}
             </div>
           )}
           <div className="flex items-center gap-2">
             {compact && (
-              <span className="text-sm font-medium">
+              <span className="text-sm font-medium tabular-nums">
                 Page {currentPage} of {totalPages}
               </span>
             )}

@@ -24,18 +24,17 @@ describe("parseForwardedDiagnostic", () => {
     expect(entry?.message).toHaveLength(MAX_DIAGNOSTIC_MESSAGE_LENGTH);
   });
 
-  it.each([
-    "console.log",
-    "console.warn",
-    "console.info",
-  ] as const)("accepts %s forwarded over the runtime-error lane", (errorType) => {
-    const entry = parseForwardedDiagnostic({
-      type: "mcp-apps:runtime-error",
-      errorType,
-      message: "hello from the app",
-    });
-    expect(entry).toEqual({ type: errorType, message: "hello from the app" });
-  });
+  it.each(["console.log", "console.warn", "console.info"] as const)(
+    "accepts %s forwarded over the runtime-error lane",
+    (errorType) => {
+      const entry = parseForwardedDiagnostic({
+        type: "mcp-apps:runtime-error",
+        errorType,
+        message: "hello from the app",
+      });
+      expect(entry).toEqual({ type: errorType, message: "hello from the app" });
+    },
+  );
 
   it("accepts a render-check diagnostic over the runtime-error lane", () => {
     const entry = parseForwardedDiagnostic({

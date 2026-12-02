@@ -1,16 +1,67 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DynamicHead } from "@/components/dynamic-head";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageHeaderBanner } from "@/components/page-header-banner";
 import { PageLayout } from "@/components/page-layout";
+import { PageTitleProvider } from "@/lib/hooks/use-page-title";
+import { usePathname, useSearchParams } from "@/lib/navigation";
+import { useAppearanceSettings } from "@/lib/organization.query";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
-vi.mock("@/lib/hooks/use-app-name", () => ({
-  useAppName: () => "Archestra",
-}));
+vi.mock("@/lib/organization.query");
+
+describe("PageLayout tab title", () => {
+  const appearance = (value: { appName?: string; isFetched: boolean }) =>
+    vi.mocked(useAppearanceSettings).mockReturnValue({
+      data: value.isFetched ? { appName: value.appName } : undefined,
+      isFetched: value.isFetched,
+    } as unknown as ReturnType<typeof useAppearanceSettings>);
+  const page = (title: string) => (
+    <PageTitleProvider>
+      <DynamicHead />
+      <PageLayout title={title} description="">
+        <div />
+      </PageLayout>
+    </PageTitleProvider>
+  );
+
+  beforeEach(() => {
+    document.title = "";
+    vi.mocked(usePathname).mockReturnValue("/plugins");
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams() as ReturnType<typeof useSearchParams>,
+    );
+  });
+
+  it("keeps the page's name when the app name loads after the page", () => {
+    // The page is up before the appearance settings answer. A second writer
+    // used to put the bare app name back at that moment.
+    appearance({ isFetched: false });
+    const { rerender } = render(page("Plugins"));
+
+    appearance({ appName: "Example App", isFetched: true });
+    rerender(page("Plugins"));
+
+    expect(document.title).toBe("Plugins - Example App");
+  });
+
+  it("uses the short default app name beside a page name, and the full one alone", () => {
+    appearance({ isFetched: true });
+    const { unmount } = render(page("Plugins"));
+    expect(document.title).toBe("Plugins - Archestra");
+
+    unmount();
+    render(
+      <PageTitleProvider>
+        <DynamicHead />
+      </PageTitleProvider>,
+    );
+    expect(document.title).toBe("Archestra.AI");
+  });
+});
 
 describe("PageLayout tabs", () => {
   beforeEach(() => {
@@ -408,6 +459,59 @@ describe("PageLayout header", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveClass("min-w-0");
   });
 
+  it("keeps the title's longest word whole beside the actions, which wrap to their own row instead", () => {
+    // jsdom lays nothing out, so this pins the three things the browser needs
+    // for it: a row that wraps, a title box that may not go narrower than its
+    // content (no `min-w-0`), and a cap at the header's width so a name
+    // longer than the header still breaks instead of overflowing.
+    render(
+      <PageLayout
+        title="Environments"
+        description="Namespaces and egress policies."
+        actionButton={<button type="button">Add environment</button>}
+      >
+        <div />
+      </PageLayout>,
+    );
+
+    const titleRow = screen
+      .getByRole("heading", { level: 1 })
+      .closest("[data-page-title-row]") as HTMLElement;
+    expect(titleRow).not.toHaveClass("min-w-0");
+    expect(titleRow).toHaveClass("max-w-full");
+    const copy = titleRow.parentElement?.parentElement as HTMLElement;
+    expect(copy).not.toHaveClass("sm:min-w-0");
+    expect(copy).toHaveClass("sm:max-w-full");
+    const row = copy.parentElement as HTMLElement;
+    expect(row).toHaveClass("flex-wrap");
+    expect(row).toContainElement(
+      screen.getByRole("button", { name: "Add environment" }),
+    );
+  });
+
+  it("lets a title that is composed markup give way as it says itself, as before", () => {
+    // A record page truncates the record's name inside its own title markup.
+    // Holding that title at its full width would push the actions to a second
+    // row for every long name.
+    render(
+      <PageLayout
+        icon={<svg />}
+        title={<span className="block min-w-0 truncate">A long project</span>}
+        actionButton={<button type="button">Edit</button>}
+      >
+        <div />
+      </PageLayout>,
+    );
+
+    const titleRow = screen
+      .getByRole("heading", { level: 1 })
+      .closest("[data-page-title-row]") as HTMLElement;
+    expect(titleRow).toHaveClass("min-w-0");
+    expect(titleRow.parentElement).toHaveClass("sm:min-w-0");
+    expect(titleRow.parentElement?.parentElement).toHaveClass("contents");
+    expect(titleRow.parentElement?.parentElement).not.toHaveClass("sm:flex");
+  });
+
   it("does not change header height when an action is present without a description", () => {
     render(
       <PageLayout
@@ -488,35 +592,35 @@ describe("PageLayout header", () => {
     expect(slot?.children).toHaveLength(0);
   });
 
-  it.each([
-    "wide",
-    "wizard",
-  ] as const)("gives a %s header the shared title and description rhythm", (maxWidth) => {
-    // jsdom has no layout, so the shared spacing tokens are the contract:
-    // every width must use them, and only `wizard` clamps its copy.
-    render(
-      <PageLayout
-        maxWidth={maxWidth}
-        title="Add a new skill"
-        description="Choose where the skill comes from before configuring it."
-      >
-        <div />
-      </PageLayout>,
-    );
+  it.each(["wide", "wizard"] as const)(
+    "gives a %s header the shared title and description rhythm",
+    (maxWidth) => {
+      // jsdom has no layout, so the shared spacing tokens are the contract:
+      // every width must use them, and only `wizard` clamps its copy.
+      render(
+        <PageLayout
+          maxWidth={maxWidth}
+          title="Add a new skill"
+          description="Choose where the skill comes from before configuring it."
+        >
+          <div />
+        </PageLayout>,
+      );
 
-    expect(
-      screen
-        .getByRole("heading", { level: 1 })
-        .closest("[data-page-title-row]"),
-    ).toHaveClass("min-h-10");
-    const description = document.querySelector("[data-page-description]");
-    expect(description).toHaveClass("sm:mt-1");
-    if (maxWidth === "wizard") {
-      expect(description).toHaveClass("hidden", "sm:line-clamp-1");
-    } else {
-      expect(description).not.toHaveClass("hidden");
-    }
-  });
+      expect(
+        screen
+          .getByRole("heading", { level: 1 })
+          .closest("[data-page-title-row]"),
+      ).toHaveClass("min-h-10");
+      const description = document.querySelector("[data-page-description]");
+      expect(description).toHaveClass("sm:mt-1");
+      if (maxWidth === "wizard") {
+        expect(description).toHaveClass("hidden", "sm:line-clamp-1");
+      } else {
+        expect(description).not.toHaveClass("hidden");
+      }
+    },
+  );
 });
 
 const FIVE_TABS = [

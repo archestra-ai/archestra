@@ -1534,7 +1534,6 @@ function useMcpServersForCatalogIds(params: {
   } | null>(null);
   if (servers) lastAnswer.current = { targetKey, servers };
   const requestedKey = sortedIds.join(",");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: requestedKey stands for sortedIds
   return useMemo(() => {
     if (servers) return servers;
     const kept = lastAnswer.current;
@@ -1543,6 +1542,7 @@ function useMcpServersForCatalogIds(params: {
     return kept.servers.filter(
       (server) => server.catalogId && requested.has(server.catalogId),
     );
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- requestedKey stands for sortedIds
   }, [servers, requestedKey, targetKey]);
 }
 

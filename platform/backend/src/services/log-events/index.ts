@@ -351,40 +351,38 @@ async function pageLlm(read: PageRead): Promise<LogEvent[]> {
       },
     }),
   );
-  return rows.map(
-    (row): LogEvent => ({
-      id: row.id,
-      source: "llm",
-      timestamp: row.createdAt.toISOString(),
-      status: row.failed ? "error" : "ok",
-      title: row.model ?? "Unknown model",
-      actor: row.userId
-        ? {
-            kind: "user",
-            name: row.userName ?? "Unknown user",
-            email: row.userEmail ?? undefined,
-          }
-        : { kind: "system", name: "System" },
-      agent: agentOf(row.agentId, row.agentName, row.agentType),
-      client: clientOf(row.externalAgentId, row.source),
-      sessionId: row.sessionId ?? undefined,
-      durationMs: row.durationMs ?? undefined,
-      href: row.sessionId
-        ? `/llm/logs/${encodeURIComponent(row.sessionId)}?request=${row.id}`
-        : `/llm/logs/${row.id}`,
-      llm: {
-        provider: providerOf(row.type),
-        model: row.model ?? "Unknown model",
-        inputTokens: row.inputTokens ?? 0,
-        outputTokens: row.outputTokens ?? 0,
-        cacheReadTokens: row.cacheReadTokens ?? 0,
-        cost: Number(row.cost ?? 0),
-        billingMode: row.billingMode,
-        stream: false,
-        toolCallsRequested: 0,
-      },
-    }),
-  );
+  return rows.map((row): LogEvent => ({
+    id: row.id,
+    source: "llm",
+    timestamp: row.createdAt.toISOString(),
+    status: row.failed ? "error" : "ok",
+    title: row.model ?? "Unknown model",
+    actor: row.userId
+      ? {
+          kind: "user",
+          name: row.userName ?? "Unknown user",
+          email: row.userEmail ?? undefined,
+        }
+      : { kind: "system", name: "System" },
+    agent: agentOf(row.agentId, row.agentName, row.agentType),
+    client: clientOf(row.externalAgentId, row.source),
+    sessionId: row.sessionId ?? undefined,
+    durationMs: row.durationMs ?? undefined,
+    href: row.sessionId
+      ? `/llm/logs/${encodeURIComponent(row.sessionId)}?request=${row.id}`
+      : `/llm/logs/${row.id}`,
+    llm: {
+      provider: providerOf(row.type),
+      model: row.model ?? "Unknown model",
+      inputTokens: row.inputTokens ?? 0,
+      outputTokens: row.outputTokens ?? 0,
+      cacheReadTokens: row.cacheReadTokens ?? 0,
+      cost: Number(row.cost ?? 0),
+      billingMode: row.billingMode,
+      stream: false,
+      toolCallsRequested: 0,
+    },
+  }));
 }
 
 async function pageMcp(read: PageRead): Promise<LogEvent[]> {
@@ -406,28 +404,26 @@ async function pageMcp(read: PageRead): Promise<LogEvent[]> {
       },
     }),
   );
-  return rows.map(
-    (row): LogEvent => ({
-      id: row.id,
-      source: "mcp",
-      timestamp: row.createdAt.toISOString(),
-      status: row.isError ? "error" : "ok",
-      title: row.toolName ?? row.method,
-      actor: row.userId
-        ? { kind: "user", name: row.userName ?? "Unknown user" }
-        : { kind: "system", name: "System" },
-      agent: agentOf(row.agentId, row.agentName, row.agentType),
-      sessionId: row.sessionId ?? undefined,
-      durationMs: row.durationMs ?? undefined,
-      href: `/mcp/logs/${row.id}`,
-      mcp: {
-        server: row.mcpServerName,
-        tool: row.toolName ?? undefined,
-        method: row.method,
-        authMethod: row.authMethod ?? "unknown",
-      },
-    }),
-  );
+  return rows.map((row): LogEvent => ({
+    id: row.id,
+    source: "mcp",
+    timestamp: row.createdAt.toISOString(),
+    status: row.isError ? "error" : "ok",
+    title: row.toolName ?? row.method,
+    actor: row.userId
+      ? { kind: "user", name: row.userName ?? "Unknown user" }
+      : { kind: "system", name: "System" },
+    agent: agentOf(row.agentId, row.agentName, row.agentType),
+    sessionId: row.sessionId ?? undefined,
+    durationMs: row.durationMs ?? undefined,
+    href: `/mcp/logs/${row.id}`,
+    mcp: {
+      server: row.mcpServerName,
+      tool: row.toolName ?? undefined,
+      method: row.method,
+      authMethod: row.authMethod ?? "unknown",
+    },
+  }));
 }
 
 async function pageAudit(read: PageRead): Promise<LogEvent[]> {
@@ -641,19 +637,17 @@ async function mcpFacts(read: FactRead): Promise<FactResult> {
     ...read,
     filters: { q: read.q, sessionId: read.sessionId },
   });
-  const facts = rows.map(
-    (row): LogFact => ({
-      source: "mcp",
-      hour: row.hour.getTime(),
-      status: row.isError ? "error" : "ok",
-      count: row.count,
-      actor: row.userId
-        ? { kind: "user", name: row.userName ?? "Unknown user" }
-        : { kind: "system", name: "System" },
-      agent: agentOf(row.agentId, row.agentName, row.agentType),
-      mcpServer: row.mcpServerName,
-    }),
-  );
+  const facts = rows.map((row): LogFact => ({
+    source: "mcp",
+    hour: row.hour.getTime(),
+    status: row.isError ? "error" : "ok",
+    count: row.count,
+    actor: row.userId
+      ? { kind: "user", name: row.userName ?? "Unknown user" }
+      : { kind: "system", name: "System" },
+    agent: agentOf(row.agentId, row.agentName, row.agentType),
+    mcpServer: row.mcpServerName,
+  }));
   return { facts, truncated: false };
 }
 
@@ -698,21 +692,19 @@ async function connectionFacts(read: FactRead): Promise<FactResult> {
 function smallTypeFacts(events: LogEvent[], read: FactRead): FactResult {
   return {
     truncated: events.length > SMALL_TYPE_CAP,
-    facts: events.slice(0, SMALL_TYPE_CAP).map(
-      (e): LogFact => ({
-        source: e.source,
-        hour: Math.floor(Date.parse(e.timestamp) / HOUR) * HOUR,
-        status: e.status,
-        count: 1,
-        actor: e.actor,
-        client: e.client,
-        decision: e.guardrail?.decision,
-        connectionAction: e.connection?.action,
-        sessionId: e.sessionId,
-        // The readers applied the search already; these match any search.
-        text: read.q ? read.q.toLowerCase() : "",
-      }),
-    ),
+    facts: events.slice(0, SMALL_TYPE_CAP).map((e): LogFact => ({
+      source: e.source,
+      hour: Math.floor(Date.parse(e.timestamp) / HOUR) * HOUR,
+      status: e.status,
+      count: 1,
+      actor: e.actor,
+      client: e.client,
+      decision: e.guardrail?.decision,
+      connectionAction: e.connection?.action,
+      sessionId: e.sessionId,
+      // The readers applied the search already; these match any search.
+      text: read.q ? read.q.toLowerCase() : "",
+    })),
   };
 }
 

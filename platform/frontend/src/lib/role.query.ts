@@ -1,9 +1,33 @@
-import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  archestraApiSdk,
+  type archestraApiTypes,
+  RESOURCE_NAME_TAKEN_MESSAGE,
+} from "@archestra/shared";
+import {
+  keepPreviousData,
+  type QueryClient,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { toast } from "sonner";
 import { toBulkOutcome } from "@/lib/bulk-action";
 import { useAllMatching } from "@/lib/hooks/use-all-matching";
-import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
+import {
+  getApiErrorMessage,
+  getApiErrorType,
+  handleApiError,
+  throwOnApiError,
+  toApiError,
+} from "@/lib/utils/api";
+
+/** Thrown when create/update is refused because another role holds the name. */
+export class RoleNameTakenError extends Error {
+  constructor(message = RESOURCE_NAME_TAKEN_MESSAGE) {
+    super(message);
+    this.name = "RoleNameTakenError";
+  }
+}
 
 const {
   getRoles,
@@ -17,7 +41,7 @@ const {
 type RolesQuery = NonNullable<archestraApiTypes.GetRolesData["query"]>;
 type RolesPaginatedParams = Pick<
   RolesQuery,
-  "limit" | "offset" | "name" | "kind"
+  "limit" | "offset" | "name" | "kind" | "withUsage"
 >;
 type Role = archestraApiTypes.GetRolesResponses["200"]["data"][number];
 
@@ -52,9 +76,10 @@ export const roleKeys = {
  * above any workable number of roles: a picker listing a thousand of them has
  * problems that fetching the thousand-and-first would not fix.
  */
-export function useRoles() {
+export function useRoles(options?: { enabled?: boolean }) {
   return useAllMatching<Role>({
     queryKey: [...roleKeys.lists()],
+    enabled: options?.enabled,
     max: 1000,
     fetchPage: async ({ limit, offset }) => {
       const response = await getRoles({ query: { limit, offset } });
@@ -68,6 +93,10 @@ export function useRoles() {
 export function useRolesPaginated(params: RolesPaginatedParams) {
   return useQuery({
     queryKey: [...roleKeys.lists(), "paginated", params],
+    placeholderData: keepPreviousData,
+    // Who holds a role changes on other pages (Users, Teams, Service
+    // Accounts), so a list that shows usage is read again when it is opened.
+    refetchOnMount: params.withUsage ? "always" : undefined,
     queryFn: async () => {
       const response = await getRoles({ query: params });
       throwOnApiError(response.error, { toastOnError: false });
@@ -89,14 +118,28 @@ export function useRolesPaginated(params: RolesPaginatedParams) {
 }
 
 /**
- * Hook to fetch a specific role by ID
+ * Hook to fetch a specific role by ID. `withUsage` adds how many users,
+ * invitations, teams and service accounts hold it.
  */
-export function useRole(roleId: string | undefined) {
+export function useRole(
+  roleId: string | undefined,
+  options: { withUsage?: boolean } = {},
+) {
+  const queryClient = useQueryClient();
+  const withUsage = options.withUsage === true;
   return useQuery({
-    queryKey: roleKeys.detail(roleId),
+    queryKey: withUsage
+      ? [...roleKeys.detail(roleId), "usage"]
+      : roleKeys.detail(roleId),
+    placeholderData: () => findCachedRole(queryClient, roleId, withUsage),
+    // Who holds the role changes on other pages; read it again when shown.
+    refetchOnMount: withUsage ? "always" : undefined,
     queryFn: async () => {
       if (!roleId) return null;
-      const response = await getRole({ path: { roleId } });
+      const response = await getRole({
+        path: { roleId },
+        query: withUsage ? { withUsage: true } : undefined,
+      });
       throwOnApiError(response.error, {
         allowNotFound: true,
         toastOnError: false,
@@ -116,6 +159,9 @@ export function useCreateRole() {
     mutationFn: async (data: archestraApiTypes.CreateRoleData["body"]) => {
       const response = await createRole({ body: data });
       if (response.error) {
+        if (isRoleNameTaken(response.error, response.response?.status)) {
+          throw new RoleNameTakenError();
+        }
         handleApiError(response.error);
         throw toApiError(response.error);
       }
@@ -147,6 +193,9 @@ export function useUpdateRole() {
         body: data,
       });
       if (response.error) {
+        if (isRoleNameTaken(response.error, response.response?.status)) {
+          throw new RoleNameTakenError();
+        }
         handleApiError(response.error);
         throw toApiError(response.error);
       }
@@ -197,7 +246,14 @@ export function useAllMatchingRoles(
     fetchPage: async ({ limit, offset }) => {
       // Bulk actions only ever apply to custom roles.
       const response = await getRoles({
-        query: { name: params.search, kind: "custom", limit, offset },
+        query: {
+          name: params.search,
+          kind: "custom",
+          limit,
+          offset,
+          // The bulk delete dialog reads who holds each role before it asks.
+          withUsage: true,
+        },
       });
       throwOnApiError(response.error, { toastOnError: false });
       return response.data?.data ?? [];
@@ -219,7 +275,6 @@ export function useDeleteRole() {
     onSuccess: (data) => {
       if (!data) return;
       toast.success("Role deleted");
-      queryClient.invalidateQueries({ queryKey: ["auth"] });
       queryClient.invalidateQueries({ queryKey: roleKeys.lists() });
     },
   });
@@ -228,6 +283,48 @@ export function useDeleteRole() {
 // ===
 // Internal helpers
 // ===
+
+function findCachedRole(
+  queryClient: QueryClient,
+  roleId: string | undefined,
+  preferUsage: boolean,
+): Role | undefined {
+  if (!roleId) return undefined;
+  const cachedDetailWithUsage = queryClient.getQueryData<Role | null>([
+    ...roleKeys.detail(roleId),
+    "usage",
+  ]);
+  if (cachedDetailWithUsage) return cachedDetailWithUsage;
+  const cachedDetail = queryClient.getQueryData<Role | null>(
+    roleKeys.detail(roleId),
+  );
+  if (cachedDetail && (!preferUsage || cachedDetail.usage !== undefined)) {
+    return cachedDetail;
+  }
+
+  let fallback: Role | undefined = cachedDetail ?? undefined;
+  for (const [, value] of queryClient.getQueriesData<
+    Role[] | { data?: Role[] }
+  >({ queryKey: roleKeys.lists() })) {
+    const list = Array.isArray(value) ? value : value?.data;
+    if (!Array.isArray(list)) continue;
+    const match = list.find(
+      (candidate) => candidate.id === roleId || candidate.role === roleId,
+    );
+    if (!match) continue;
+    if (match.usage !== undefined || !preferUsage) return match;
+    fallback ??= match;
+  }
+  return fallback;
+}
+
+function isRoleNameTaken(error: unknown, status?: number): boolean {
+  return (
+    status === 409 ||
+    getApiErrorType(error) === "api_conflict_error" ||
+    getApiErrorMessage(error) === "That role name is already taken"
+  );
+}
 
 function dedupeByRole(roles: Role[]): Role[] {
   const seen = new Set<string>();

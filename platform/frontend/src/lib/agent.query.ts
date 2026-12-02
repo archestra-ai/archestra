@@ -587,12 +587,13 @@ export function useDeleteProfile() {
       }
       return data;
     },
-    onSuccess: (data) => {
+    onSuccess: (data, id) => {
       if (!data) return;
       queryClient.invalidateQueries({ queryKey: ["agents"] });
       // Deleting a member's personal default moves it to their next personal
       // agent (or clears it), so the cached value is stale.
       queryClient.invalidateQueries({ queryKey: memberDefaultAgentQueryKey });
+      clearDeletedOrganizationDefaultAgent(queryClient, [id]);
     },
   });
 }
@@ -632,7 +633,12 @@ export function useBulkDeleteProfiles() {
         body: { ids: profiles.map((profile) => profile.id) },
       }).then(({ data, error }) => {
         throwOnApiError(error, { toastOnError: false });
-        return toBulkOutcome(data ?? { succeeded: [], failed: [] });
+        const result = data ?? { succeeded: [], failed: [] };
+        clearDeletedOrganizationDefaultAgent(
+          queryClient,
+          result.succeeded.map((deleted) => deleted.id),
+        );
+        return toBulkOutcome(result);
       }),
     // Settled rather than success: a partly applied batch still moved rows, so
     // the list is stale either way.
@@ -1167,4 +1173,24 @@ function invalidateCapabilitiesForNewAgent(queryClient: QueryClient) {
   queryClient.invalidateQueries({
     queryKey: authQueryKeys.scopedCapabilities(),
   });
+}
+
+/**
+ * Deleting the organization's default agent clears that setting on the
+ * server. The organization is cached for minutes and its own mutations write
+ * the new value into the cache, so a delete does the same: Settings would
+ * otherwise go on showing the deleted agent as the default until a reload.
+ */
+function clearDeletedOrganizationDefaultAgent(
+  queryClient: QueryClient,
+  deletedAgentIds: readonly string[],
+) {
+  queryClient.setQueryData<archestraApiTypes.GetOrganizationResponses["200"]>(
+    organizationKeys.details(),
+    (organization) =>
+      organization?.defaultAgentId &&
+      deletedAgentIds.includes(organization.defaultAgentId)
+        ? { ...organization, defaultAgentId: null }
+        : organization,
+  );
 }

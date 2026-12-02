@@ -6,7 +6,9 @@ import {
 } from "@archestra/shared";
 import {
   and,
+  asc,
   count,
+  desc,
   eq,
   exists,
   gte,
@@ -28,7 +30,10 @@ import {
   createPaginatedResult,
   decodeCursor,
 } from "@/database/utils/pagination";
-import { buildTokenizedSearchFilter } from "@/database/utils/text-search";
+import {
+  buildTokenizedSearchFilter,
+  foldedText,
+} from "@/database/utils/text-search";
 import logger from "@/logging";
 import TeamModel from "./team";
 
@@ -350,6 +355,7 @@ class MemberModel {
                   buildTokenizedSearchFilter({
                     query: params.search,
                     columns: [table.name],
+                    foldAccents: true,
                   }),
                   and(
                     eq(table.name, ""),
@@ -362,6 +368,7 @@ class MemberModel {
               : buildTokenizedSearchFilter({
                   query: params.search,
                   columns: [table.name, table.email],
+                  foldAccents: true,
                 })
             : undefined,
           cursor
@@ -406,6 +413,7 @@ class MemberModel {
             ? buildTokenizedSearchFilter({
                 query: params.search,
                 columns: [table.name, table.email],
+                foldAccents: true,
               })
             : undefined,
           cursor
@@ -582,15 +590,16 @@ class MemberModel {
     pagination: { limit: number; offset: number };
     name?: string;
     role?: string;
+    /** Defaults to the name, A to Z. */
+    sortBy?: "name" | "email" | "createdAt";
+    sortDirection?: "asc" | "desc";
   }) {
     const { organizationId, pagination, name, role } = params;
     // Every token has to land somewhere, but not necessarily in the same
     // field or the order it was typed — so "Ada Lovelace" still finds a
-    // directory-synced "Lovelace, Ada M.".
-    const searchFilter = buildTokenizedSearchFilter({
-      query: name,
-      columns: [schema.usersTable.name, schema.usersTable.email],
-    });
+    // directory-synced "Lovelace, Ada M.". Accents are ignored, so "zoe"
+    // finds "Zoë".
+    const searchFilter = memberUserSearchFilter(name);
 
     const filters = [
       eq(schema.membersTable.organizationId, organizationId),
@@ -601,6 +610,24 @@ class MemberModel {
         : []),
       ...(searchFilter ? [searchFilter] : []),
     ];
+
+    // Names and emails are ordered the way a person reads a list: without
+    // regard to case or accents ("bob" before "Zoë"). The stored value and
+    // the id settle ties, so pages never repeat or skip a row.
+    const direction = params.sortDirection === "desc" ? desc : asc;
+    const sortBy = params.sortBy ?? "name";
+    const order =
+      sortBy === "createdAt"
+        ? [direction(schema.membersTable.createdAt)]
+        : sortBy === "email"
+          ? [
+              direction(foldedText(schema.usersTable.email)),
+              direction(schema.usersTable.email),
+            ]
+          : [
+              direction(foldedText(schema.usersTable.name)),
+              direction(schema.usersTable.name),
+            ];
 
     const [data, totalResult] = await Promise.all([
       db
@@ -622,7 +649,7 @@ class MemberModel {
           eq(schema.membersTable.userId, schema.usersTable.id),
         )
         .where(and(...filters))
-        .orderBy(schema.usersTable.name)
+        .orderBy(...order, asc(schema.membersTable.id))
         .limit(pagination.limit)
         .offset(pagination.offset),
       db
@@ -937,6 +964,7 @@ function memberUserSearchFilter(search: string | undefined) {
   return buildTokenizedSearchFilter({
     query: search,
     columns: [schema.usersTable.name, schema.usersTable.email],
+    foldAccents: true,
   });
 }
 

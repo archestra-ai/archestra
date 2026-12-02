@@ -3,7 +3,12 @@ import {
   type archestraApiTypes,
   calculatePaginationMeta,
 } from "@archestra/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { UserSelectOption } from "@/components/user-select-option";
@@ -11,6 +16,7 @@ import { authClient } from "@/lib/clients/auth/auth-client";
 import { useAllMatching } from "@/lib/hooks/use-all-matching";
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
+import { invitationKeys } from "./invitation.keys";
 import {
   organizationKeys,
   useActiveOrganizationId,
@@ -20,7 +26,7 @@ import {
   RoleAssignmentBlockedError,
 } from "./role-assignment-blocked";
 
-const { bulkDeleteMembers, getMemberOwnedResources, getMembers } =
+const { bulkDeleteMembers, getMembersOwnedResources, getMembers } =
   archestraApiSdk;
 
 /**
@@ -33,13 +39,6 @@ export const memberKeys = {
     [...memberKeys.lists(), "paginated", query] as const,
 };
 
-export const invitationKeys = {
-  all: ["invitations-paginated"] as const,
-  lists: () => [...invitationKeys.all, "list"] as const,
-  paginated: (query: Record<string, string | number | undefined>) =>
-    [...invitationKeys.lists(), "paginated", query] as const,
-};
-
 type MembersQuery = NonNullable<archestraApiTypes.GetMembersData["query"]>;
 type MembersResponse = archestraApiTypes.GetMembersResponses["200"];
 export type Member = MembersResponse["data"][number];
@@ -48,7 +47,7 @@ export type MemberBulkTarget =
 export type MemberBulkOutcome =
   archestraApiTypes.BulkDeleteMembersResponses["200"];
 
-type InvitationsQuery = NonNullable<{ limit: number; offset: number }>;
+type InvitationsQuery = { limit: number; offset: number; email?: string };
 export type Invitation = {
   id: string;
   email: string;
@@ -98,12 +97,13 @@ export function useAllMatchingMembers(
 
 export function useMembersPaginated(
   query: Required<Pick<MembersQuery, "limit" | "offset">> &
-    Pick<MembersQuery, "name" | "role">,
+    Pick<MembersQuery, "name" | "role" | "sortBy" | "sortDirection">,
   options?: { enabled?: boolean },
 ) {
   return useQuery({
     enabled: options?.enabled ?? true,
     queryKey: memberKeys.paginated(query),
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const response = await getMembers({ query });
       throwOnApiError(response.error, { toastOnError: false });
@@ -194,9 +194,7 @@ export function useMemberSearch({
 /**
  * Paginated invitations hook (pending invitations only)
  */
-export function useInvitationsPaginated(
-  query: Required<Pick<InvitationsQuery, "limit" | "offset">>,
-) {
+export function useInvitationsPaginated(query: InvitationsQuery) {
   const { data: activeOrganizationId } = useActiveOrganizationId();
 
   return useQuery<PaginatedInvitationsResponse>({
@@ -204,36 +202,28 @@ export function useInvitationsPaginated(
       ...query,
       organizationId: activeOrganizationId,
     }),
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       if (!activeOrganizationId) {
         return buildEmptyPaginatedInvitations(query);
       }
 
-      const response = await authClient.organization.listInvitations({
-        query: { organizationId: activeOrganizationId },
-      });
-      const allInvitations: Invitation[] =
-        response.data
-          ?.filter(
-            (invitation: RawInvitation) => invitation.status === "pending",
-          )
-          .map((invitation: RawInvitation) => ({
-            id: invitation.id,
-            email: invitation.email,
-            role: invitation.role ?? null,
-            expiresAt:
-              invitation.expiresAt?.toISOString() ?? new Date().toISOString(),
-            status: invitation.status,
-          })) ?? [];
+      const allInvitations = await listPendingInvitations(activeOrganizationId);
 
-      const paginatedInvitations = allInvitations.slice(
+      const email = query.email?.trim().toLowerCase();
+      const matches = email
+        ? allInvitations.filter((invitation) =>
+            invitation.email.toLowerCase().includes(email),
+          )
+        : allInvitations;
+      const paginatedInvitations = matches.slice(
         query.offset,
         query.offset + query.limit,
       );
 
       return {
         data: paginatedInvitations,
-        pagination: calculatePaginationMeta(allInvitations.length, {
+        pagination: calculatePaginationMeta(matches.length, {
           limit: query.limit,
           offset: query.offset,
         }),
@@ -289,23 +279,26 @@ export type MemberOwnedResources =
   archestraApiTypes.GetMemberOwnedResourcesResponses["200"];
 
 /**
- * What a member owns: what others use (which moves to a new owner when they
- * are removed) and how many personal items are deleted with them.
+ * What the given members own, taken together: what others use (which moves to
+ * a new owner when they are removed) and how many personal items are deleted
+ * with them. One request however many members are asked about.
  */
-export function useMemberOwnedResources(
-  userId: string,
+export function useMembersOwnedResources(
+  userIds: string[],
   { enabled = true }: { enabled?: boolean } = {},
 ) {
+  // The same people in another order are the same question.
+  const sortedIds = useMemo(() => [...userIds].sort(), [userIds]);
   return useQuery({
-    queryKey: [...memberKeys.all, "owned-resources", userId] as const,
+    queryKey: [...memberKeys.all, "owned-resources", sortedIds] as const,
     queryFn: async () => {
-      const { data, error } = await getMemberOwnedResources({
-        path: { userId },
+      const { data, error } = await getMembersOwnedResources({
+        body: { userIds: sortedIds },
       });
       throwOnApiError(error, { toastOnError: false });
       return data ?? { shared: [], personal: [] };
     },
-    enabled,
+    enabled: enabled && sortedIds.length > 0,
   });
 }
 
@@ -336,21 +329,31 @@ export function useRemoveMember() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["auth"] });
-      queryClient.invalidateQueries({ queryKey: memberKeys.all });
       queryClient.invalidateQueries({
         queryKey: organizationKeys.memberSignupStatus(),
       });
       toast.success("Member removed");
     },
+    // After a refusal too: the usual reason is a list that is out of date,
+    // such as a member someone else has just removed.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: memberKeys.all }),
   });
 }
 
-/** Removes accepted and pending-signup members in one typed backend batch. */
+/**
+ * Removes accepted and pending-signup members in one typed backend batch.
+ * Everything they shared with others goes to `newOwnerId`, or to you when it
+ * is omitted.
+ */
 export function useBulkDeleteMembers() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (targets: MemberBulkTarget[]) => {
-      const response = await bulkDeleteMembers({ body: { targets } });
+    mutationFn: async (params: {
+      targets: MemberBulkTarget[];
+      newOwnerId?: string;
+    }) => {
+      const response = await bulkDeleteMembers({ body: params });
       if (response.error) {
         handleApiError(response.error);
         throw toApiError(response.error);
@@ -364,6 +367,20 @@ export function useBulkDeleteMembers() {
         queryKey: organizationKeys.memberSignupStatus(),
       });
     },
+  });
+}
+
+/**
+ * Every pending invitation of the organization, for a reader that filters
+ * them itself: a role's page lists the ones that carry the role.
+ */
+export function usePendingInvitations(options?: { enabled?: boolean }) {
+  const { data: activeOrganizationId } = useActiveOrganizationId();
+  return useQuery({
+    queryKey: invitationKeys.pending(activeOrganizationId),
+    queryFn: () =>
+      activeOrganizationId ? listPendingInvitations(activeOrganizationId) : [],
+    enabled: !!activeOrganizationId && options?.enabled !== false,
   });
 }
 
@@ -394,6 +411,26 @@ export function useCancelInvitationMutation() {
       });
     },
   });
+}
+
+async function listPendingInvitations(
+  organizationId: string,
+): Promise<Invitation[]> {
+  const response = await authClient.organization.listInvitations({
+    query: { organizationId },
+  });
+  return (
+    response.data
+      ?.filter((invitation: RawInvitation) => invitation.status === "pending")
+      .map((invitation: RawInvitation) => ({
+        id: invitation.id,
+        email: invitation.email,
+        role: invitation.role ?? null,
+        expiresAt:
+          invitation.expiresAt?.toISOString() ?? new Date().toISOString(),
+        status: invitation.status,
+      })) ?? []
+  );
 }
 
 function buildEmptyPaginatedInvitations(query: InvitationsQuery) {

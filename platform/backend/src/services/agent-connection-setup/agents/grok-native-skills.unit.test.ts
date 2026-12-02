@@ -166,107 +166,105 @@ test("native skill lifecycle preserves passive hook-named resources, unmanaged s
   );
 });
 
-test.each([
-  "linked",
-  "case-collision",
-  "plugin-manifest",
-  "plugin-request",
-])("native skill %s refuses without overwriting unmanaged files", (kind) => {
-  const current = fixture(),
-    destination = path.join(current.root, "native/skills");
-  mkdirSync(destination, { recursive: true });
-  if (kind === "linked")
-    symlinkSync(current.skill, path.join(destination, "sample"));
-  if (kind === "case-collision") {
-    mkdirSync(path.join(destination, "Sample"));
-    writeFileSync(path.join(destination, "Sample/SKILL.md"), "user");
-  }
-  if (kind === "plugin-manifest") {
-    mkdirSync(path.join(current.skill, ".grok-plugin"));
+test.each(["linked", "case-collision", "plugin-manifest", "plugin-request"])(
+  "native skill %s refuses without overwriting unmanaged files",
+  (kind) => {
+    const current = fixture(),
+      destination = path.join(current.root, "native/skills");
+    mkdirSync(destination, { recursive: true });
+    if (kind === "linked")
+      symlinkSync(current.skill, path.join(destination, "sample"));
+    if (kind === "case-collision") {
+      mkdirSync(path.join(destination, "Sample"));
+      writeFileSync(path.join(destination, "Sample/SKILL.md"), "user");
+    }
+    if (kind === "plugin-manifest") {
+      mkdirSync(path.join(current.skill, ".grok-plugin"));
+      writeFileSync(
+        path.join(current.skill, ".grok-plugin/plugin.json"),
+        '{"name":"not-a-standalone-skill","hooks":"hooks/hooks.json"}',
+      );
+      current.commit();
+    }
+    const result =
+      kind === "plugin-request"
+        ? spawnSync(
+            process.execPath,
+            [
+              "-e",
+              GROK_SKILLS +
+                "\nsyncGrokSkills(" +
+                JSON.stringify({
+                  source: { ...current.source, pluginNames: ["not-delivered"] },
+                  home: current.native,
+                  privateRoot: current.root,
+                  install: true,
+                }) +
+                ");",
+            ],
+            { env: current.env, encoding: "utf8" },
+          )
+        : current.sync();
+    expect(result.status).not.toBe(0);
+    expect(
+      existsSync(path.join(current.native, "installed-plugins/registry.json")),
+    ).toBe(false);
+  },
+);
+
+test.each(["skill-rename", "state-rename"])(
+  "native skills recover interrupted %s without losing the previous generation",
+  (stage) => {
+    const current = fixture();
+    expect(current.sync().status).toBe(0);
+    const destination = path.join(
+      current.root,
+      "native/skills/sample/references/hooks-guide.md",
+    );
     writeFileSync(
-      path.join(current.skill, ".grok-plugin/plugin.json"),
-      '{"name":"not-a-standalone-skill","hooks":"hooks/hooks.json"}',
+      path.join(current.skill, "references/hooks-guide.md"),
+      "new managed revision\n",
     );
     current.commit();
-  }
-  const result =
-    kind === "plugin-request"
-      ? spawnSync(
-          process.execPath,
-          [
-            "-e",
-            GROK_SKILLS +
-              "\nsyncGrokSkills(" +
-              JSON.stringify({
-                source: { ...current.source, pluginNames: ["not-delivered"] },
-                home: current.native,
-                privateRoot: current.root,
-                install: true,
-              }) +
-              ");",
-          ],
-          { env: current.env, encoding: "utf8" },
-        )
-      : current.sync();
-  expect(result.status).not.toBe(0);
-  expect(
-    existsSync(path.join(current.native, "installed-plugins/registry.json")),
-  ).toBe(false);
-});
-
-test.each([
-  "skill-rename",
-  "state-rename",
-])("native skills recover interrupted %s without losing the previous generation", (stage) => {
-  const current = fixture();
-  expect(current.sync().status).toBe(0);
-  const destination = path.join(
-    current.root,
-    "native/skills/sample/references/hooks-guide.md",
-  );
-  writeFileSync(
-    path.join(current.skill, "references/hooks-guide.md"),
-    "new managed revision\n",
-  );
-  current.commit();
-  const preload = path.join(current.home, "fault.cjs");
-  writeFileSync(
-    preload,
-    `const fs=require("node:fs"),original=fs.renameSync;let failed=false;fs.renameSync=function(from,to){if(!failed && ${stage === "skill-rename" ? 'to.endsWith("/skills/sample")' : 'to.endsWith("/native-skills.json")'}){failed=true;throw Error("synthetic rename failure");}return original.apply(this,arguments);};`,
-  );
-  const failed = spawnSync(
-    process.execPath,
-    [
-      "-e",
-      GROK_SKILLS +
-        "\nsyncGrokSkills(" +
-        JSON.stringify({
-          source: current.source,
-          home: current.native,
-          privateRoot: current.root,
-          install: true,
-        }) +
-        ");",
-    ],
-    {
-      env: {
-        ...current.env,
-        NODE_OPTIONS: `--require=${JSON.stringify(preload)}`,
+    const preload = path.join(current.home, "fault.cjs");
+    writeFileSync(
+      preload,
+      `const fs=require("node:fs"),original=fs.renameSync;let failed=false;fs.renameSync=function(from,to){if(!failed && ${stage === "skill-rename" ? 'to.endsWith("/skills/sample")' : 'to.endsWith("/native-skills.json")'}){failed=true;throw Error("synthetic rename failure");}return original.apply(this,arguments);};`,
+    );
+    const failed = spawnSync(
+      process.execPath,
+      [
+        "-e",
+        GROK_SKILLS +
+          "\nsyncGrokSkills(" +
+          JSON.stringify({
+            source: current.source,
+            home: current.native,
+            privateRoot: current.root,
+            install: true,
+          }) +
+          ");",
+      ],
+      {
+        env: {
+          ...current.env,
+          NODE_OPTIONS: `--require=${JSON.stringify(preload)}`,
+        },
+        encoding: "utf8",
       },
-      encoding: "utf8",
-    },
-  );
-  expect(failed.status).not.toBe(0);
-  expect(existsSync(path.join(current.root, "native-skills-update.json"))).toBe(
-    true,
-  );
-  const recovered = current.sync();
-  expect(recovered.status, recovered.stderr).toBe(0);
-  expect(readFileSync(destination, "utf8")).toBe("new managed revision\n");
-  expect(existsSync(path.join(current.root, "native-skills-update.json"))).toBe(
-    false,
-  );
-});
+    );
+    expect(failed.status).not.toBe(0);
+    expect(
+      existsSync(path.join(current.root, "native-skills-update.json")),
+    ).toBe(true);
+    const recovered = current.sync();
+    expect(recovered.status, recovered.stderr).toBe(0);
+    expect(readFileSync(destination, "utf8")).toBe("new managed revision\n");
+    expect(
+      existsSync(path.join(current.root, "native-skills-update.json")),
+    ).toBe(false);
+  },
+);
 
 test.skipIf(!process.env.ARCHESTRA_GROK_TEST_BINARY)(
   "real historical plugin delivery migrates to native skills without touching a foreign registry entry",

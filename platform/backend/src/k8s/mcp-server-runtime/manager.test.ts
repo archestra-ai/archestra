@@ -19,7 +19,7 @@ import OrganizationModel from "@/models/organization";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-// biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
+// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 import type { McpServer, NetworkPolicy } from "@/types";
 
@@ -607,6 +607,52 @@ describe("McpServerRuntimeManager", () => {
     });
   });
 
+  // Narrower than `!isEnabled`: only a deployment whose Kubernetes config did
+  // not load has no cluster. Callers that must not leave workloads behind (the
+  // built-in browser's teardown) skip their cluster work on this alone.
+  describe("hasNoCluster", () => {
+    beforeEach(() => {
+      vi.clearAllMocks();
+      mockK8sDeploymentInstances.length = 0;
+    });
+
+    test("is true when the Kubernetes config fails to load", async () => {
+      const mockLoadFromDefault = vi
+        .spyOn(k8s.KubeConfig.prototype, "loadFromDefault")
+        .mockImplementation(() => {
+          throw new Error("Failed to load kubeconfig");
+        });
+
+      const { McpServerRuntimeManager } = await import("./manager");
+      const manager = new McpServerRuntimeManager();
+
+      expect(manager.hasNoCluster).toBe(true);
+
+      mockLoadFromDefault.mockRestore();
+    });
+
+    test("is false with a cluster, also after the runtime was shut down", async () => {
+      const mockLoadFromDefault = vi
+        .spyOn(k8s.KubeConfig.prototype, "loadFromDefault")
+        .mockImplementation(() => {});
+      const mockMakeApiClient = vi
+        .spyOn(k8s.KubeConfig.prototype, "makeApiClient")
+        .mockReturnValue({} as k8s.CoreV1Api);
+
+      const { McpServerRuntimeManager } = await import("./manager");
+      const manager = new McpServerRuntimeManager();
+      expect(manager.hasNoCluster).toBe(false);
+
+      await manager.shutdown();
+
+      expect(manager.isEnabled).toBe(false);
+      expect(manager.hasNoCluster).toBe(false);
+
+      mockLoadFromDefault.mockRestore();
+      mockMakeApiClient.mockRestore();
+    });
+  });
+
   describe("status transitions", () => {
     beforeEach(() => {
       vi.clearAllMocks();
@@ -1073,150 +1119,154 @@ describe("McpServerRuntimeManager", () => {
       mockK8sDeploymentInstances.length = 0;
     });
 
-    test.each([
-      true,
-      false,
-    ])("restores distinct sibling deployments after shared reinstall (awaitReady=%s)", async (awaitReady) => {
-      const mockLoadFromDefault = vi
-        .spyOn(k8s.KubeConfig.prototype, "loadFromDefault")
-        .mockImplementation(() => {});
-      const mockMakeApiClient = vi
-        .spyOn(k8s.KubeConfig.prototype, "makeApiClient")
-        .mockReturnValue({} as k8s.CoreV1Api);
+    test.each([true, false])(
+      "restores distinct sibling deployments after shared reinstall (awaitReady=%s)",
+      async (awaitReady) => {
+        const mockLoadFromDefault = vi
+          .spyOn(k8s.KubeConfig.prototype, "loadFromDefault")
+          .mockImplementation(() => {});
+        const mockMakeApiClient = vi
+          .spyOn(k8s.KubeConfig.prototype, "makeApiClient")
+          .mockReturnValue({} as k8s.CoreV1Api);
 
-      const McpServerModel = (await import("@/models/mcp-server")).default;
-      const McpHttpSessionModel = (await import("@/models/mcp-http-session"))
-        .default;
-      const InternalMcpCatalogModel = (
-        await import("@/models/internal-mcp-catalog")
-      ).default;
+        const McpServerModel = (await import("@/models/mcp-server")).default;
+        const McpHttpSessionModel = (await import("@/models/mcp-http-session"))
+          .default;
+        const InternalMcpCatalogModel = (
+          await import("@/models/internal-mcp-catalog")
+        ).default;
 
-      const catalogId = "shared-multitenant-catalog";
-      const tenantAId = "server-tenant-a";
-      const tenantBId = "server-tenant-b";
+        const catalogId = "shared-multitenant-catalog";
+        const tenantAId = "server-tenant-a";
+        const tenantBId = "server-tenant-b";
 
-      const installs = [
-        { id: tenantAId, catalogId, serverType: "local" },
-        { id: tenantBId, catalogId, serverType: "local" },
-      ];
+        const installs = [
+          { id: tenantAId, catalogId, serverType: "local" },
+          { id: tenantBId, catalogId, serverType: "local" },
+        ];
 
-      vi.mocked(McpServerModel.findByCatalogId).mockResolvedValue(
-        installs as unknown as Awaited<
-          ReturnType<typeof McpServerModel.findByCatalogId>
-        >,
-      );
-      vi.mocked(McpServerModel.findById).mockImplementation(async (id) => {
-        const found = installs.find((s) => s.id === id);
-        return (found ?? null) as unknown as Awaited<
-          ReturnType<typeof McpServerModel.findById>
-        >;
-      });
-      vi.mocked(InternalMcpCatalogModel.findById).mockResolvedValue({
-        id: catalogId,
-        serverType: "local",
-        multitenant: true,
-        localConfig: {
-          dockerImage: "registry/mcp:v2",
-          command: "node",
-          arguments: ["server.js"],
-          environment: [],
-        },
-      } as unknown as Awaited<
-        ReturnType<typeof InternalMcpCatalogModel.findById>
-      >);
-      vi.mocked(McpHttpSessionModel.deleteByMcpServerId).mockResolvedValue(0);
+        vi.mocked(McpServerModel.findByCatalogId).mockResolvedValue(
+          installs as unknown as Awaited<
+            ReturnType<typeof McpServerModel.findByCatalogId>
+          >,
+        );
+        vi.mocked(McpServerModel.findById).mockImplementation(async (id) => {
+          const found = installs.find((s) => s.id === id);
+          return (found ?? null) as unknown as Awaited<
+            ReturnType<typeof McpServerModel.findById>
+          >;
+        });
+        vi.mocked(InternalMcpCatalogModel.findById).mockResolvedValue({
+          id: catalogId,
+          serverType: "local",
+          multitenant: true,
+          localConfig: {
+            dockerImage: "registry/mcp:v2",
+            command: "node",
+            arguments: ["server.js"],
+            environment: [],
+          },
+        } as unknown as Awaited<
+          ReturnType<typeof InternalMcpCatalogModel.findById>
+        >);
+        vi.mocked(McpHttpSessionModel.deleteByMcpServerId).mockResolvedValue(0);
 
-      const { McpServerRuntimeManager } = await import("./manager");
-      const manager = new McpServerRuntimeManager();
+        const { McpServerRuntimeManager } = await import("./manager");
+        const manager = new McpServerRuntimeManager();
 
-      // Inject mock K8s clients startServer checks for.
-      const managerAny = manager as unknown as {
-        k8sAttach: unknown;
-        k8sLog: unknown;
-        k8sExec: unknown;
-      };
-      managerAny.k8sAttach = {};
-      managerAny.k8sLog = {};
-      managerAny.k8sExec = {};
+        // Inject mock K8s clients startServer checks for.
+        const managerAny = manager as unknown as {
+          k8sAttach: unknown;
+          k8sLog: unknown;
+          k8sExec: unknown;
+        };
+        managerAny.k8sAttach = {};
+        managerAny.k8sLog = {};
+        managerAny.k8sExec = {};
 
-      // Pre-seed the in-memory map with a mock deployment for tenant A
-      // (the representative). All cleanup methods are spies.
-      const stopDeployment = vi.fn().mockResolvedValue(undefined);
-      const deleteK8sService = vi.fn().mockResolvedValue(undefined);
-      const deleteK8sSecret = vi.fn().mockResolvedValue(undefined);
-      const deleteDockerRegistrySecrets = vi.fn().mockResolvedValue(undefined);
-      const deleteK8sNetworkPolicy = vi.fn().mockResolvedValue(undefined);
-      const waitForDeploymentReady = vi.fn().mockResolvedValue(undefined);
+        // Pre-seed the in-memory map with a mock deployment for tenant A
+        // (the representative). All cleanup methods are spies.
+        const stopDeployment = vi.fn().mockResolvedValue(undefined);
+        const deleteK8sService = vi.fn().mockResolvedValue(undefined);
+        const deleteK8sSecret = vi.fn().mockResolvedValue(undefined);
+        const deleteDockerRegistrySecrets = vi
+          .fn()
+          .mockResolvedValue(undefined);
+        const deleteK8sNetworkPolicy = vi.fn().mockResolvedValue(undefined);
+        const waitForDeploymentReady = vi.fn().mockResolvedValue(undefined);
 
-      // @ts-expect-error - accessing private property for testing
-      manager.mcpServerIdToDeploymentMap.set(tenantAId, {
-        stopDeployment,
-        deleteK8sService,
-        deleteK8sSecret,
-        deleteDockerRegistrySecrets,
-        deleteK8sNetworkPolicy,
-        waitForDeploymentReady,
-      });
-      // Also seed tenant B so we can verify its entry gets dropped too.
-      // @ts-expect-error - accessing private property for testing
-      manager.mcpServerIdToDeploymentMap.set(tenantBId, {
-        stopDeployment: vi.fn(),
-        deleteK8sService: vi.fn(),
-        deleteK8sSecret: vi.fn(),
-        deleteDockerRegistrySecrets: vi.fn(),
-        deleteK8sNetworkPolicy: vi.fn(),
-      });
-
-      // Mirror startServer registering the new representative, without creating pods.
-      const representative = { waitForDeploymentReady };
-      const startServerSpy = vi
-        .spyOn(manager, "startServer")
-        .mockImplementation(async () => {
-          // @ts-expect-error - accessing private property for testing
-          manager.mcpServerIdToDeploymentMap.set(tenantAId, representative);
+        // @ts-expect-error - accessing private property for testing
+        manager.mcpServerIdToDeploymentMap.set(tenantAId, {
+          stopDeployment,
+          deleteK8sService,
+          deleteK8sSecret,
+          deleteDockerRegistrySecrets,
+          deleteK8sNetworkPolicy,
+          waitForDeploymentReady,
+        });
+        // Also seed tenant B so we can verify its entry gets dropped too.
+        // @ts-expect-error - accessing private property for testing
+        manager.mcpServerIdToDeploymentMap.set(tenantBId, {
+          stopDeployment: vi.fn(),
+          deleteK8sService: vi.fn(),
+          deleteK8sSecret: vi.fn(),
+          deleteDockerRegistrySecrets: vi.fn(),
+          deleteK8sNetworkPolicy: vi.fn(),
         });
 
-      await manager.reinstallSharedDeployment(catalogId, { awaitReady });
+        // Mirror startServer registering the new representative, without creating pods.
+        const representative = { waitForDeploymentReady };
+        const startServerSpy = vi
+          .spyOn(manager, "startServer")
+          .mockImplementation(async () => {
+            // @ts-expect-error - accessing private property for testing
+            manager.mcpServerIdToDeploymentMap.set(tenantAId, representative);
+          });
 
-      // Stale HTTP sessions were dropped for both siblings.
-      expect(
-        vi
-          .mocked(McpHttpSessionModel.deleteByMcpServerId)
-          .mock.calls.map((c) => c[0]),
-      ).toEqual(expect.arrayContaining([tenantAId, tenantBId]));
+        await manager.reinstallSharedDeployment(catalogId, { awaitReady });
 
-      // Only the Deployment is replaced. Service, Secret, registry credentials
-      // and policy are declarative and startServer reconciles them in place.
-      expect(stopDeployment).toHaveBeenCalledTimes(1);
-      expect(deleteK8sService).not.toHaveBeenCalled();
-      expect(deleteK8sSecret).not.toHaveBeenCalled();
-      expect(deleteDockerRegistrySecrets).not.toHaveBeenCalled();
-      expect(deleteK8sNetworkPolicy).not.toHaveBeenCalled();
+        // Stale HTTP sessions were dropped for both siblings.
+        expect(
+          vi
+            .mocked(McpHttpSessionModel.deleteByMcpServerId)
+            .mock.calls.map((c) => c[0]),
+        ).toEqual(expect.arrayContaining([tenantAId, tenantBId]));
 
-      // Every sibling is reloaded without waiting for its next tool call.
-      // @ts-expect-error - accessing private property for testing
-      expect(manager.mcpServerIdToDeploymentMap.has(tenantBId)).toBe(true);
-      // @ts-expect-error - accessing private property for testing
-      const tenantB = manager.mcpServerIdToDeploymentMap.get(tenantBId);
-      expect(
-        mockK8sDeploymentInstances.some(
-          (deployment) =>
-            (deployment.options.mcpServer as { id: string }).id === tenantBId,
-        ),
-      ).toBe(true);
-      // Distinct install identity must not alias the representative's object.
-      expect(tenantB).not.toBe(representative);
-      expect(tenantB).toMatchObject({
-        options: { mcpServer: { id: tenantBId } },
-      });
+        // Only the Deployment is replaced. Service, Secret, registry credentials
+        // and policy are declarative and startServer reconciles them in place.
+        expect(stopDeployment).toHaveBeenCalledTimes(1);
+        expect(deleteK8sService).not.toHaveBeenCalled();
+        expect(deleteK8sSecret).not.toHaveBeenCalled();
+        expect(deleteDockerRegistrySecrets).not.toHaveBeenCalled();
+        expect(deleteK8sNetworkPolicy).not.toHaveBeenCalled();
 
-      // Recreate happened via startServer for the representative.
-      expect(startServerSpy).toHaveBeenCalledTimes(1);
-      expect(startServerSpy.mock.calls[0][0]).toMatchObject({ id: tenantAId });
+        // Every sibling is reloaded without waiting for its next tool call.
+        // @ts-expect-error - accessing private property for testing
+        expect(manager.mcpServerIdToDeploymentMap.has(tenantBId)).toBe(true);
+        // @ts-expect-error - accessing private property for testing
+        const tenantB = manager.mcpServerIdToDeploymentMap.get(tenantBId);
+        expect(
+          mockK8sDeploymentInstances.some(
+            (deployment) =>
+              (deployment.options.mcpServer as { id: string }).id === tenantBId,
+          ),
+        ).toBe(true);
+        // Distinct install identity must not alias the representative's object.
+        expect(tenantB).not.toBe(representative);
+        expect(tenantB).toMatchObject({
+          options: { mcpServer: { id: tenantBId } },
+        });
 
-      mockLoadFromDefault.mockRestore();
-      mockMakeApiClient.mockRestore();
-    });
+        // Recreate happened via startServer for the representative.
+        expect(startServerSpy).toHaveBeenCalledTimes(1);
+        expect(startServerSpy.mock.calls[0][0]).toMatchObject({
+          id: tenantAId,
+        });
+
+        mockLoadFromDefault.mockRestore();
+        mockMakeApiClient.mockRestore();
+      },
+    );
 
     test("no-ops when no installs exist for the catalog", async () => {
       const mockLoadFromDefault = vi
@@ -1498,9 +1548,8 @@ describe("McpServerRuntimeManager", () => {
         defaultNetworkPolicy,
       } as unknown as Awaited<ReturnType<typeof OrganizationModel.getFirst>>);
 
-      const { resolveEffectiveNetworkPolicy } = await import(
-        "@/services/environments/network-policy"
-      );
+      const { resolveEffectiveNetworkPolicy } =
+        await import("@/services/environments/network-policy");
       vi.mocked(resolveEffectiveNetworkPolicy).mockResolvedValueOnce({
         source: "organization_default",
         policy: defaultNetworkPolicy,
@@ -3923,7 +3972,7 @@ describe("McpServerRuntimeManager idle hibernation", () => {
       vi.useFakeTimers();
       try {
         const { manager, internals } = await makeManager();
-        // biome-ignore lint/style/noRestrictedImports: the sweep deadline under test is enterprise-licensed
+        // oxlint-disable-next-line no-restricted-imports -- the sweep deadline under test is enterprise-licensed
         const { SWEEP_DEADLINE_MS } = await import("./hibernation.ee");
         // The first sweep hangs on its very first await; later ones are normal.
         vi.mocked(OrganizationModel.getMcpIdleHibernationEnabled)
@@ -4191,9 +4240,8 @@ describe("McpServerRuntimeManager idle hibernation", () => {
 
     test("a wake exhausted by an image that never pulled says so, after the sentence callers match on", async () => {
       const { manager, internals, McpServerWakeError } = await makeManager();
-      const { McpServerReadinessTimeoutError } = await import(
-        "./k8s-deployment"
-      );
+      const { McpServerReadinessTimeoutError } =
+        await import("./k8s-deployment");
       const deployment = makeDeployment({ state: "hibernated" });
       const pullError =
         'ImagePullBackOff - Back-off pulling image "registry.invalid/nope:1"';
@@ -4278,9 +4326,8 @@ describe("McpServerRuntimeManager idle hibernation", () => {
 
     test("a genuinely broken pod stays terminal — a failed wake is never dressed up as retryable", async () => {
       const { manager, internals, McpServerWakeError } = await makeManager();
-      const { McpServerDeploymentFailedError } = await import(
-        "./k8s-deployment"
-      );
+      const { McpServerDeploymentFailedError } =
+        await import("./k8s-deployment");
       const deployment = makeDeployment({ state: "hibernated" });
       deployment.waitForDeploymentReady.mockRejectedValueOnce(
         new McpServerDeploymentFailedError(
@@ -4311,9 +4358,8 @@ describe("McpServerRuntimeManager idle hibernation", () => {
       // timeout naming nothing anyone could act on, instead of the pod's own
       // reason the first caller got.
       const { manager, internals } = await makeManager();
-      const { McpServerDeploymentFailedError } = await import(
-        "./k8s-deployment"
-      );
+      const { McpServerDeploymentFailedError } =
+        await import("./k8s-deployment");
       const deployment = makeDeployment({ state: "failed" });
       deployment.errorMessage = "CrashLoopBackOff - server exited on boot";
       // Cluster truth agrees it is still broken.
@@ -4360,9 +4406,8 @@ describe("McpServerRuntimeManager idle hibernation", () => {
       vi.useFakeTimers();
       try {
         const { manager, internals, McpServerWakeError } = await makeManager();
-        const { MCP_DEPLOYMENT_TRANSITION_DEADLINE_MS } = await import(
-          "./deployment-transition"
-        );
+        const { MCP_DEPLOYMENT_TRANSITION_DEADLINE_MS } =
+          await import("./deployment-transition");
         const deployment = makeDeployment({ state: "hibernated" });
         // A Kubernetes call that never comes back. The ready-wait's own budget
         // cannot end this, because the wait itself is what hangs.

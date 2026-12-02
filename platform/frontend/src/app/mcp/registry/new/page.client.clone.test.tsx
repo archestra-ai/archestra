@@ -1,6 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
@@ -11,6 +10,7 @@ import {
   type FullCatalogItem,
   useInternalMcpCatalogItem,
 } from "@/lib/mcp/mcp-registry.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
   useOrganization,
@@ -26,7 +26,7 @@ vi.mock("@/components/initial-resource-permissions", () => ({
   InitialResourcePermissions: () => null,
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 
 vi.mock("@/lib/config/config.query");

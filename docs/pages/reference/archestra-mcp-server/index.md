@@ -308,6 +308,13 @@ Find tool inputs, output fields, and access requirements by topic.
 - <span id="add_team_external_group"></span>[`add_team_external_group`](/docs/reference/archestra-mcp-server/organization#add_team_external_group)
 - <span id="remove_team_external_group"></span>[`remove_team_external_group`](/docs/reference/archestra-mcp-server/organization#remove_team_external_group)
 
+<span id="permissions"></span>
+
+**[Permissions](/docs/reference/archestra-mcp-server/organization)**
+
+- <span id="get_resource_permissions"></span>[`get_resource_permissions`](/docs/reference/archestra-mcp-server/organization#get_resource_permissions)
+- <span id="update_resource_permissions"></span>[`update_resource_permissions`](/docs/reference/archestra-mcp-server/organization#update_resource_permissions)
+
 <span id="plugins"></span>
 
 **[Plugins](/docs/reference/archestra-mcp-server/organization)**

@@ -69,9 +69,10 @@ export interface GeminiRequestWithModel extends GeminiRequest {
 // REQUEST ADAPTER
 // =============================================================================
 
-class GeminiRequestAdapter
-  implements LLMRequestAdapter<GeminiRequestWithModel, GeminiContents>
-{
+class GeminiRequestAdapter implements LLMRequestAdapter<
+  GeminiRequestWithModel,
+  GeminiContents
+> {
   readonly provider = "gemini" as const;
   private request: GeminiRequestWithModel;
   private modifiedModel: string | null = null;
@@ -675,9 +676,10 @@ class GeminiResponseAdapter implements LLMResponseAdapter<GeminiResponse> {
 // STREAM ADAPTER
 // =============================================================================
 
-class GeminiStreamAdapter
-  implements LLMStreamAdapter<GeminiStreamChunk, GeminiResponse>
-{
+class GeminiStreamAdapter implements LLMStreamAdapter<
+  GeminiStreamChunk,
+  GeminiResponse
+> {
   readonly provider = "gemini" as const;
   readonly state: StreamAccumulatorState;
   private readonly toolNameCodec: GeminiToolNameCodec;

@@ -120,35 +120,36 @@ describe.skipIf(availableShells.length === 0)(
     for (const shell of availableShells.length
       ? availableShells
       : shells.slice(0, 1)) {
-      test.each([
-        0, 23,
-      ])(`${shell}: preserves payload/cwd and removes the temporary file after exit %i`, (exitCode) => {
-        const fixture = makeFixture();
-        const script = renderScript();
-        const result = runPowerShell({
-          shell,
-          fixture,
-          script,
-          env: { ARCH_NODE_EXIT: String(exitCode) },
-        });
-        expect(result.status === 0, result.stderr).toBe(exitCode === 0);
-        const observed = JSON.parse(readFileSync(fixture.result, "utf8"));
-        expect(observed).toMatchObject({
-          marker,
-          cwd: fixture.cwd,
-          args: [],
-        });
-        expect(path.dirname(observed.file)).toBe(fixture.temp);
-        expect(path.extname(observed.file)).toBe(".cjs");
-        expect(existsSync(observed.file)).toBe(false);
-        expect(readdirSync(fixture.temp)).toEqual([]);
-        expect(existsSync(fixture.success)).toBe(exitCode === 0);
-        expect(result.stdout + result.stderr).not.toContain(marker);
-        if (exitCode !== 0)
-          expect(result.stdout + result.stderr).toContain(
-            "Connection setup failed (exit 23)",
-          );
-      });
+      test.each([0, 23])(
+        `${shell}: preserves payload/cwd and removes the temporary file after exit %i`,
+        (exitCode) => {
+          const fixture = makeFixture();
+          const script = renderScript();
+          const result = runPowerShell({
+            shell,
+            fixture,
+            script,
+            env: { ARCH_NODE_EXIT: String(exitCode) },
+          });
+          expect(result.status === 0, result.stderr).toBe(exitCode === 0);
+          const observed = JSON.parse(readFileSync(fixture.result, "utf8"));
+          expect(observed).toMatchObject({
+            marker,
+            cwd: fixture.cwd,
+            args: [],
+          });
+          expect(path.dirname(observed.file)).toBe(fixture.temp);
+          expect(path.extname(observed.file)).toBe(".cjs");
+          expect(existsSync(observed.file)).toBe(false);
+          expect(readdirSync(fixture.temp)).toEqual([]);
+          expect(existsSync(fixture.success)).toBe(exitCode === 0);
+          expect(result.stdout + result.stderr).not.toContain(marker);
+          if (exitCode !== 0)
+            expect(result.stdout + result.stderr).toContain(
+              "Connection setup failed (exit 23)",
+            );
+        },
+      );
 
       test(`${shell}: removes its payload after a launch exception`, () => {
         const fixture = makeFixture();

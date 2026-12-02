@@ -4,13 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAgentRuntimePreflight } from "@/lib/agent-runtime.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import {
-  useAllChatOpsBindings,
-  useChatOpsStatus,
-} from "@/lib/chatops/chatops.query";
-import {
   useSlackAgentBotChannels,
   useSlackAgentBots,
 } from "@/lib/chatops/chatops-config.query";
+import {
+  useAllChatOpsBindings,
+  useChatOpsStatus,
+} from "@/lib/chatops/chatops.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { AgentWorkSources } from "./agent-work-sources";
 

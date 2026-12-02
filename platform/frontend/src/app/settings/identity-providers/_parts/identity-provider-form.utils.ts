@@ -23,6 +23,27 @@ export function normalizeIdentityProviderFormValues(
     storedSecretPaths?: readonly IdentityProviderSecretPath[];
   },
 ): IdentityProviderFormValues {
+  // Outer white space is never part of an identifier or a URL; it would be
+  // stored and then fail to match what the identity provider sends.
+  data = {
+    ...data,
+    providerId: data.providerId.trim(),
+    issuer: data.issuer.trim(),
+  };
+  if (data.providerType === "saml" && data.samlConfig) {
+    return {
+      ...data,
+      samlConfig: {
+        ...data.samlConfig,
+        issuer: data.samlConfig.issuer.trim(),
+        entryPoint: data.samlConfig.entryPoint.trim(),
+        callbackUrl: fillSamlCallbackUrl({
+          callbackUrl: data.samlConfig.callbackUrl,
+          providerId: data.providerId,
+        }),
+      },
+    };
+  }
   if (data.providerType !== "oidc" || !data.oidcConfig) {
     return data;
   }
@@ -77,7 +98,7 @@ export function normalizeIdentityProviderFormValues(
     oidcConfig: normalizeOidcConfigForEnterpriseExchange({
       oidcConfig,
       exchangeStrategy,
-      enterpriseManagedCredentials: {
+      enterpriseManagedCredentials: withoutUnshownExchangeSecret({
         exchangeStrategy: enterpriseManagedCredentials.exchangeStrategy
           ? enterpriseManagedCredentials.exchangeStrategy
           : inferredExchangeType,
@@ -88,7 +109,7 @@ export function normalizeIdentityProviderFormValues(
         subjectTokenType:
           enterpriseManagedCredentials.subjectTokenType ??
           getDefaultSubjectTokenType(inferredExchangeType),
-      },
+      }),
     }),
   };
 }
@@ -102,13 +123,118 @@ export function normalizeOidcIssuerFields(
   }
 
   const issuer = data.issuer.trim();
+  const endpoints = trimmedOidcEndpoints(oidcConfig);
+  // The form's own promise: "Leave blank for providers that publish no
+  // discovery document, and set the endpoints below instead." A blank field
+  // with the sign-in endpoints typed in is that case, so registration must not
+  // go looking for a document at the issuer.
+  const skipDiscovery =
+    oidcConfig.skipDiscovery ||
+    (!oidcConfig.discoveryEndpoint?.trim() &&
+      hasManualSignInEndpoints(endpoints));
 
   return {
     ...oidcConfig,
+    ...endpoints,
+    clientId: oidcConfig.clientId.trim(),
     issuer,
-    discoveryEndpoint: resolveDiscoveryEndpoint({ oidcConfig, issuer }),
+    ...(skipDiscovery ? { skipDiscovery: true } : {}),
+    discoveryEndpoint: resolveDiscoveryEndpoint({
+      oidcConfig: { ...oidcConfig, skipDiscovery },
+      issuer,
+    }),
   };
 }
+
+/**
+ * The endpoints that make an OIDC provider usable without a discovery
+ * document: where to send the person and where to redeem the code.
+ */
+function hasManualSignInEndpoints(oidcConfig: {
+  authorizationEndpoint?: string;
+  tokenEndpoint?: string;
+}): boolean {
+  return Boolean(
+    oidcConfig.authorizationEndpoint?.trim() &&
+    oidcConfig.tokenEndpoint?.trim(),
+  );
+}
+
+/**
+ * The SAML Assertion Consumer Service URL this deployment answers on for a
+ * provider. While no provider ID is typed, the place it will take is held by
+ * {@link SAML_CALLBACK_PROVIDER_ID_TOKEN}.
+ */
+export function defaultSamlCallbackUrl(params: {
+  origin: string;
+  providerId: string;
+}): string {
+  return `${params.origin}${SAML_CALLBACK_PATH}${
+    params.providerId.trim() || SAML_CALLBACK_PROVIDER_ID_TOKEN
+  }`;
+}
+
+/**
+ * The callback URL after the provider ID changed. A URL that still ends with
+ * the previous ID (or the unfilled token) is this deployment's own default,
+ * so it follows the ID; a URL the admin wrote themselves is left alone.
+ */
+export function followProviderIdInSamlCallbackUrl(params: {
+  callbackUrl: string;
+  previousProviderId: string;
+  providerId: string;
+}): string {
+  const previousEnding =
+    params.previousProviderId.trim() || SAML_CALLBACK_PROVIDER_ID_TOKEN;
+  for (const ending of [previousEnding, SAML_CALLBACK_PROVIDER_ID_TOKEN]) {
+    const suffix = `${SAML_CALLBACK_PATH}${ending}`;
+    if (params.callbackUrl.endsWith(suffix)) {
+      return `${params.callbackUrl.slice(0, -ending.length)}${
+        params.providerId.trim() || SAML_CALLBACK_PROVIDER_ID_TOKEN
+      }`;
+    }
+  }
+  return params.callbackUrl;
+}
+
+/**
+ * The callback URL of a provider whose ID is known, as it is saved and as the
+ * edit dialog shows it: a token still in it (a provider saved before the
+ * field followed the ID, or an ID never retyped) becomes the ID, so the URL
+ * handed to the identity provider never carries literal braces.
+ */
+export function fillSamlCallbackUrl(params: {
+  callbackUrl: string;
+  providerId: string;
+}): string {
+  const callbackUrl = params.callbackUrl.trim();
+  return params.providerId
+    ? callbackUrl.replaceAll(SAML_CALLBACK_PROVIDER_ID_TOKEN, params.providerId)
+    : callbackUrl;
+}
+
+const SAML_CALLBACK_PATH = "/api/auth/sso/saml2/sp/acs/";
+const SAML_CALLBACK_PROVIDER_ID_TOKEN = "{providerId}";
+
+function trimmedOidcEndpoints(
+  oidcConfig: NonNullable<IdentityProviderFormValues["oidcConfig"]>,
+) {
+  const trimmed: Partial<
+    Record<(typeof OIDC_OPTIONAL_ENDPOINT_FIELDS)[number], string>
+  > = {};
+  for (const field of OIDC_OPTIONAL_ENDPOINT_FIELDS) {
+    const value = oidcConfig[field];
+    if (typeof value === "string") trimmed[field] = value.trim();
+  }
+  return trimmed;
+}
+
+const OIDC_OPTIONAL_ENDPOINT_FIELDS = [
+  "authorizationEndpoint",
+  "tokenEndpoint",
+  "userInfoEndpoint",
+  "jwksEndpoint",
+] as const;
 
 export function inferEnterpriseExchangeType(params: {
   issuer: string;
@@ -231,6 +357,23 @@ function withoutBlankEntraAgentId(
       .filter(([, value]) => value !== "" && value !== undefined),
   ) as typeof entraAgentId;
   return { ...rest, entraAgentId: { ...cleaned, blueprintClientId } };
+}
+
+/**
+ * Tool access shows the secret of the chosen authentication only: the client
+ * secret, or the private key. A secret typed into the other box and then
+ * hidden by changing the choice is not saved, since nothing on screen says it
+ * would be. Sent blank, it leaves a secret the provider already stores as it
+ * is; the form keeps what was typed, so changing the choice back shows it.
+ */
+function withoutUnshownExchangeSecret(
+  credentials: EnterpriseManagedCredentialsFormValues,
+): EnterpriseManagedCredentialsFormValues {
+  const unshown =
+    credentials.tokenEndpointAuthentication === "private_key_jwt"
+      ? "clientSecret"
+      : "privateKeyPem";
+  return credentials[unshown] ? { ...credentials, [unshown]: "" } : credentials;
 }
 
 const AGENT_IDENTITY_PRIVATE_KEY_PATH =

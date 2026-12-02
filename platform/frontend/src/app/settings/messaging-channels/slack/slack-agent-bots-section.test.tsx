@@ -4,7 +4,6 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useSearchParams } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -16,7 +15,6 @@ import {
   vi,
 } from "vitest";
 import { useSession } from "@/lib/auth/auth.query";
-import { useAllChatOpsBindings } from "@/lib/chatops/chatops.query";
 import {
   useConvertSlackAppToAgentBot,
   useCreateSlackAgentBotApp,
@@ -29,7 +27,9 @@ import {
   useUpdateSlackAgentBot,
   useUpdateSlackChatOpsConfig,
 } from "@/lib/chatops/chatops-config.query";
+import { useAllChatOpsBindings } from "@/lib/chatops/chatops.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useSearchParams } from "@/lib/navigation";
 import { SlackAgentBotsSection } from "./slack-agent-bots-section";
 
 const optionRequests: string[] = [];
@@ -91,7 +91,7 @@ function QueryBoundary({ children }: { children: React.ReactNode }) {
 }
 
 const router = vi.hoisted(() => ({ replace: vi.fn() }));
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   useRouter: () => router,
   useSearchParams: vi.fn(),
 }));
@@ -287,7 +287,12 @@ describe("SlackAgentBotsSection", () => {
     );
     expect(screen.getByRole("dialog", { name: "Connect Slack" })).toBeVisible();
 
-    await userEvent.type(screen.getByLabelText("Access token"), "xoxe.xoxp-1");
+    // Spaces are not a token: nothing is sent to Slack for them.
+    await userEvent.type(screen.getByLabelText("Access token"), "   ");
+    await userEvent.type(screen.getByLabelText("Refresh token"), "   ");
+    expect(screen.getByRole("button", { name: "Connect" })).toBeDisabled();
+
+    await userEvent.type(screen.getByLabelText("Access token"), "xoxe.xoxp-1 ");
     await userEvent.type(screen.getByLabelText("Refresh token"), "xoxe-1");
     await userEvent.click(screen.getByRole("button", { name: "Connect" }));
 

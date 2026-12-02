@@ -17,6 +17,18 @@ import sys
 import time
 
 
+# The /mcp dialog's own heading line: "Manage MCP servers" through Claude
+# 2.1.326, "MCP servers" from 2.1.330. Only a whole line counts, since the
+# command palette shows "/mcp  Manage MCP servers" while /mcp is typed.
+MENU_HEADING = re.compile(r"^\s*(?:Manage )?MCP servers\s*$", re.MULTILINE)
+
+
+def mcp_menu(screen: str) -> str | None:
+    """The open /mcp dialog's text below its heading, or None."""
+    heading = MENU_HEADING.search(screen)
+    return screen[heading.end():] if heading else None
+
+
 def gateway_state(menu: str) -> str:
     gateway = next(
         (line for line in menu.splitlines() if re.search(r"(?:^|\s)archestra(?:\s|$)", line)),
@@ -62,13 +74,13 @@ def main() -> int:
             screen = subprocess.check_output(
                 ["tmux", "capture-pane", "-p", "-t", pane], text=True
             )
-            if not opened and "Manage MCP servers" not in screen and "bypass permissions" in screen and "❯" in screen and time.monotonic() >= next_probe:
+            menu = mcp_menu(screen)
+            if not opened and menu is None and "bypass permissions" in screen and "❯" in screen and time.monotonic() >= next_probe:
                 subprocess.run(["tmux", "send-keys", "-t", pane, "-l", "/mcp"], check=True)
                 subprocess.run(["tmux", "send-keys", "-t", pane, "Enter"], check=True)
                 opened = True
                 next_probe = time.monotonic() + 0.5
-            if opened and "Manage MCP servers" in screen:
-                menu = screen.split("Manage MCP servers", 1)[1]
+            if opened and menu is not None:
                 state = gateway_state(menu)
                 if state == "ready":
                     ready = True
@@ -87,7 +99,7 @@ def main() -> int:
             # Wait for the menu to close before placing the task into the input.
             while child.poll() is None and time.monotonic() < deadline:
                 screen = subprocess.check_output(["tmux", "capture-pane", "-p", "-t", pane], text=True)
-                if "Manage MCP servers" not in screen:
+                if mcp_menu(screen) is None:
                     break
                 time.sleep(0.05)
             else:

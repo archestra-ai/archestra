@@ -60,7 +60,7 @@ import {
 // xAI's CLI chat proxy rejects a Grok CLI version below its minimum with
 // HTTP 426, and xAI raises that minimum without notice. An hourly workflow
 // proposes updates from the stable Grok CLI release channel.
-const GROK_CLI_CLIENT_VERSION = "1.0.92";
+const GROK_CLI_CLIENT_VERSION = "1.0.98";
 
 const MAX_CACHED_TOKENS = 1000;
 
@@ -421,6 +421,7 @@ export class XaiSubscriptionTokenManager {
     credential: XaiSubscriptionCredential,
   ): XaiSubscriptionCredential {
     let current = credential;
+    // oxlint-disable-next-line oxc/no-accumulating-spread -- the loop merges two small objects, at most KNOWN_REFRESH_TOKEN_LIMIT times
     for (let hop = 0; hop < KNOWN_REFRESH_TOKEN_LIMIT; hop++) {
       const next = this.validationRotations.get(
         hashToken(current.refreshToken),
@@ -471,8 +472,8 @@ export class XaiSubscriptionTokenManager {
         const stored = decodeXaiSubscriptionCredential(value);
         return Boolean(
           stored &&
-            stored.userId === credential.userId &&
-            lineage.includes(hashToken(stored.refreshToken)),
+          stored.userId === credential.userId &&
+          lineage.includes(hashToken(stored.refreshToken)),
         );
       },
     });
@@ -1131,8 +1132,8 @@ function freshStoredAccessToken(
 } {
   return Boolean(
     credential.accessToken &&
-      (credential.accessTokenExpiresAtMs ?? 0) - Date.now() >
-        STORED_ACCESS_TOKEN_MIN_REMAINING_MS,
+    (credential.accessTokenExpiresAtMs ?? 0) - Date.now() >
+      STORED_ACCESS_TOKEN_MIN_REMAINING_MS,
   );
 }
 

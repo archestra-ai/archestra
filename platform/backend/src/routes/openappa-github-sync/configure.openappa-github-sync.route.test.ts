@@ -16,6 +16,7 @@ import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaPolicyTestsModel from "@/models/openappa-policy-tests";
+import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
 import { secretManager } from "@/secrets-manager";
@@ -37,7 +38,6 @@ import { useMswServer } from "@/test/msw";
 import { registerRoutePermissions } from "@/test/route-permissions";
 import routes from "./openappa-github-sync.routes";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle fixture, not a React hook
 const server = useMswServer();
 // The setup request's commit is kept in the shared cache.
 setupTestCacheManager();
@@ -758,62 +758,61 @@ describe("APPA GitHub sync", () => {
       apiStatus: 409,
       message: "retry setup",
     },
-  ])("explains GitHub repository creation HTTP $githubStatus", async ({
-    githubStatus,
-    apiStatus,
-    message,
-  }) => {
-    const { privateKey } = generateKeyPairSync("rsa", {
-      modulusLength: 2048,
-      privateKeyEncoding: { type: "pkcs8", format: "pem" },
-      publicKeyEncoding: { type: "spki", format: "pem" },
-    });
-    const installationId = randomUUID();
-    const secret = await secretManager().createSecret(
-      { apiToken: privateKey },
-      "test-template-app",
-    );
-    const githubApp = await GithubAppConfigModel.create({
-      organizationId,
-      name: "Policy App",
-      githubUrl: "https://api.github.com",
-      appId: "123",
-      installationId,
-      secretId: secret.id,
-    });
-    server.use(
-      http.post(
-        `https://api.github.com/app/installations/${installationId}/access_tokens`,
-        () =>
-          HttpResponse.json({
-            token: "test-installation-token",
-            expires_at: new Date(Date.now() + 3600000).toISOString(),
-          }),
-      ),
-      http.post(
-        "https://api.github.com/repos/archestra-ai/openappa-config/generate",
-        () =>
-          HttpResponse.json(
-            { message: "GitHub rejected request" },
-            { status: githubStatus },
-          ),
-      ),
-    );
+  ])(
+    "explains GitHub repository creation HTTP $githubStatus",
+    async ({ githubStatus, apiStatus, message }) => {
+      const { privateKey } = generateKeyPairSync("rsa", {
+        modulusLength: 2048,
+        privateKeyEncoding: { type: "pkcs8", format: "pem" },
+        publicKeyEncoding: { type: "spki", format: "pem" },
+      });
+      const installationId = randomUUID();
+      const secret = await secretManager().createSecret(
+        { apiToken: privateKey },
+        "test-template-app",
+      );
+      const githubApp = await GithubAppConfigModel.create({
+        organizationId,
+        name: "Policy App",
+        githubUrl: "https://api.github.com",
+        appId: "123",
+        installationId,
+        secretId: secret.id,
+      });
+      server.use(
+        http.post(
+          `https://api.github.com/app/installations/${installationId}/access_tokens`,
+          () =>
+            HttpResponse.json({
+              token: "test-installation-token",
+              expires_at: new Date(Date.now() + 3600000).toISOString(),
+            }),
+        ),
+        http.post(
+          "https://api.github.com/repos/archestra-ai/openappa-config/generate",
+          () =>
+            HttpResponse.json(
+              { message: "GitHub rejected request" },
+              { status: githubStatus },
+            ),
+        ),
+      );
 
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/openappa/github-sync/repository",
-      payload: {
-        owner: "example",
-        name: "new-policy",
-        githubAppConfigId: githubApp.id,
-        interval: "1h",
-      },
-    });
-    expect(response.statusCode).toBe(apiStatus);
-    expect(response.json().error.message).toContain(message);
-    expect(await OpenAppaGithubSyncModel.find(organizationId)).toBeNull();
-  });
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/openappa/github-sync/repository",
+        payload: {
+          owner: "example",
+          name: "new-policy",
+          githubAppConfigId: githubApp.id,
+          interval: "1h",
+        },
+      });
+      expect(response.statusCode).toBe(apiStatus);
+      expect(response.json().error.message).toContain(message);
+      expect(await OpenAppaGithubSyncModel.find(organizationId)).toBeNull();
+    },
+  );
 
   test.each([
     {
@@ -852,95 +851,94 @@ describe("APPA GitHub sync", () => {
       fileSha: "d".repeat(40),
       resumes: false,
     },
-  ])("setup recovery protects existing work: $scenario", async ({
-    isPrivate,
-    template,
-    fileSha,
-    resumes,
-  }) => {
-    const { privateKey } = generateKeyPairSync("rsa", {
-      modulusLength: 2048,
-      privateKeyEncoding: { type: "pkcs8", format: "pem" },
-      publicKeyEncoding: { type: "spki", format: "pem" },
-    });
-    const installationId = randomUUID();
-    const secret = await secretManager().createSecret(
-      { apiToken: privateKey },
-      "test-template-app",
-    );
-    const githubApp = await GithubAppConfigModel.create({
-      organizationId,
-      name: "Policy App",
-      githubUrl: "https://api.github.com",
-      appId: "123",
-      installationId,
-      secretId: secret.id,
-    });
-    const git = fakeGitData("example/new-policy", {
-      head: { "appa.toml": "# The template's example\n" },
-    });
-    server.use(
-      http.post(
-        `https://api.github.com/app/installations/${installationId}/access_tokens`,
-        () =>
+  ])(
+    "setup recovery protects existing work: $scenario",
+    async ({ isPrivate, template, fileSha, resumes }) => {
+      const { privateKey } = generateKeyPairSync("rsa", {
+        modulusLength: 2048,
+        privateKeyEncoding: { type: "pkcs8", format: "pem" },
+        publicKeyEncoding: { type: "spki", format: "pem" },
+      });
+      const installationId = randomUUID();
+      const secret = await secretManager().createSecret(
+        { apiToken: privateKey },
+        "test-template-app",
+      );
+      const githubApp = await GithubAppConfigModel.create({
+        organizationId,
+        name: "Policy App",
+        githubUrl: "https://api.github.com",
+        appId: "123",
+        installationId,
+        secretId: secret.id,
+      });
+      const git = fakeGitData("example/new-policy", {
+        head: { "appa.toml": "# The template's example\n" },
+      });
+      server.use(
+        http.post(
+          `https://api.github.com/app/installations/${installationId}/access_tokens`,
+          () =>
+            HttpResponse.json({
+              token: "test-installation-token",
+              expires_at: new Date(Date.now() + 3600000).toISOString(),
+            }),
+        ),
+        http.post(
+          "https://api.github.com/repos/archestra-ai/openappa-config/generate",
+          () => HttpResponse.json({ message: "exists" }, { status: 422 }),
+        ),
+        http.get("https://api.github.com/repos/example/new-policy", () =>
           HttpResponse.json({
-            token: "test-installation-token",
-            expires_at: new Date(Date.now() + 3600000).toISOString(),
+            full_name: "example/new-policy",
+            default_branch: "main",
+            private: isPrivate,
+            template_repository: { full_name: template },
           }),
-      ),
-      http.post(
-        "https://api.github.com/repos/archestra-ai/openappa-config/generate",
-        () => HttpResponse.json({ message: "exists" }, { status: 422 }),
-      ),
-      http.get("https://api.github.com/repos/example/new-policy", () =>
-        HttpResponse.json({
-          full_name: "example/new-policy",
-          default_branch: "main",
-          private: isPrivate,
-          template_repository: { full_name: template },
-        }),
-      ),
-      http.get(
-        "https://api.github.com/repos/archestra-ai/openappa-config/contents/appa.toml",
-        () => HttpResponse.json({ sha: "b".repeat(40) }),
-      ),
-      http.get(
-        "https://api.github.com/repos/example/new-policy/contents/appa.toml",
-        ({ request }) =>
-          new URL(request.url).searchParams.get("ref") === commit
-            ? HttpResponse.text(git.files()["appa.toml"] ?? "")
-            : HttpResponse.json({ sha: fileSha }),
-      ),
-      http.get(
-        "https://api.github.com/repos/example/new-policy/commits/main",
-        () => HttpResponse.json({ sha: commit }),
-      ),
-      // The template's files beside the policy, current: nothing to add.
-      contentsOf("example/new-policy", git.files),
-    );
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/openappa/github-sync/repository",
-      payload: {
-        owner: "example",
-        name: "new-policy",
-        githubAppConfigId: githubApp.id,
-        interval: "1h",
-      },
-    });
-    if (!resumes) {
-      expect(response.statusCode).toBe(409);
-      expect(git.state.commits).toBe(0);
-      expect(await OpenAppaGithubSyncModel.find(organizationId)).toBeNull();
-      return;
-    }
-    expect(response.statusCode, response.body).toBe(200);
-    expect(git.state.commits).toBe(1);
-    expect(git.written()).toEqual({
-      "appa.toml": (await guardrailsPolicyService.get(organizationId)).content,
-    });
-    expect(response.json().source.repo).toBe("example/new-policy");
-  });
+        ),
+        http.get(
+          "https://api.github.com/repos/archestra-ai/openappa-config/contents/appa.toml",
+          () => HttpResponse.json({ sha: "b".repeat(40) }),
+        ),
+        http.get(
+          "https://api.github.com/repos/example/new-policy/contents/appa.toml",
+          ({ request }) =>
+            new URL(request.url).searchParams.get("ref") === commit
+              ? HttpResponse.text(git.files()["appa.toml"] ?? "")
+              : HttpResponse.json({ sha: fileSha }),
+        ),
+        http.get(
+          "https://api.github.com/repos/example/new-policy/commits/main",
+          () => HttpResponse.json({ sha: commit }),
+        ),
+        // The template's files beside the policy, current: nothing to add.
+        contentsOf("example/new-policy", git.files),
+      );
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/openappa/github-sync/repository",
+        payload: {
+          owner: "example",
+          name: "new-policy",
+          githubAppConfigId: githubApp.id,
+          interval: "1h",
+        },
+      });
+      if (!resumes) {
+        expect(response.statusCode).toBe(409);
+        expect(git.state.commits).toBe(0);
+        expect(await OpenAppaGithubSyncModel.find(organizationId)).toBeNull();
+        return;
+      }
+      expect(response.statusCode, response.body).toBe(200);
+      expect(git.state.commits).toBe(1);
+      expect(git.written()).toEqual({
+        "appa.toml": (await guardrailsPolicyService.get(organizationId))
+          .content,
+      });
+      expect(response.json().source.repo).toBe("example/new-policy");
+    },
+  );
 
   test("replace switches a running sync to an existing repository with its own validation folder, audited", async () => {
     const { privateKey } = generateKeyPairSync("rsa", {
@@ -2587,6 +2585,155 @@ describe("APPA GitHub sync", () => {
       .where(eq(schema.membersTable.userId, adminId));
     expect((await configure()).statusCode).toBe(403);
     expect((await action({ action: "disconnect" })).statusCode).toBe(403);
+  });
+
+  test("protection shares the credential read across independently scoped permission probes, and rechecks grants freshly", async () => {
+    const { privateKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+      publicKeyEncoding: { type: "spki", format: "pem" },
+    });
+    const installationId = randomUUID();
+    const secret = await secretManager().createSecret(
+      { apiToken: privateKey },
+      "test-protection-app",
+    );
+    const githubApp = await GithubAppConfigModel.create({
+      organizationId,
+      name: "Policy App",
+      githubUrl: "https://api.github.com",
+      appId: "123",
+      installationId,
+      secretId: secret.id,
+    });
+    await OpenAppaGithubSyncModel.save(organizationId, {
+      ...source,
+      ref: "main",
+      githubAppConfigId: githubApp.id,
+      selfService: true,
+    });
+    const includedPolicy = `include = ["mcp/*.toml"]\n${policy}`;
+    const savedSource = await OpenAppaGithubSyncModel.find(organizationId);
+    await OpenAppaGithubSyncModel.finish({
+      organizationId,
+      revision: savedSource!.revision,
+      outcome: {
+        content: includedPolicy,
+        contentHash: createHash("sha256").update(includedPolicy).digest("hex"),
+        sourceCommit: commit,
+      },
+    });
+    let workflowsGranted = false;
+    const minted: Array<{
+      repositories: string[];
+      permissions: Record<string, string>;
+    }> = [];
+    server.use(
+      http.get("https://api.github.com/app", () =>
+        HttpResponse.json({ slug: "policy-app", name: "Policy App" }),
+      ),
+      http.get(
+        `https://api.github.com/app/installations/${installationId}`,
+        () =>
+          HttpResponse.json({
+            html_url: "https://github.com/settings/installations/123",
+          }),
+      ),
+      http.get(
+        "https://api.github.com/repos/example/policies/rules/branches/main",
+        () => HttpResponse.json([]),
+      ),
+      http.post(
+        `https://api.github.com/app/installations/${installationId}/access_tokens`,
+        async ({ request }) => {
+          const body = (await request.json()) as (typeof minted)[number];
+          minted.push(body);
+          if (body.permissions.workflows && !workflowsGranted)
+            return HttpResponse.json(
+              { message: "Permission not granted" },
+              { status: 422 },
+            );
+          return HttpResponse.json({
+            token: "synthetic-job-token",
+            expires_at: new Date(Date.now() + 3600000).toISOString(),
+          });
+        },
+      ),
+    );
+    const reads = vi.spyOn(RuntimeCredentialDefinitionModel, "findById");
+    const protection = await app.inject({
+      method: "GET",
+      url: "/api/openappa/github-sync/protection?fresh=true",
+    });
+    expect(protection.statusCode, protection.body).toBe(200);
+    expect(protection.json()).toMatchObject({
+      branchRules: { state: "missing" },
+      app: {
+        permissions: [
+          { name: "contents", granted: true },
+          { name: "pull_requests", granted: true },
+          { name: "checks", granted: true },
+          { name: "workflows", granted: false },
+        ],
+      },
+    });
+    expect(reads).toHaveBeenCalledTimes(5);
+    expect(minted).toHaveLength(6);
+    expect(minted).toEqual(
+      expect.arrayContaining(
+        ["contents", "pull_requests", "checks", "workflows"].map((name) => ({
+          repositories: ["policies"],
+          permissions: { [name]: "write" },
+        })),
+      ),
+    );
+    expect(
+      minted.every(({ repositories }) => repositories.join() === "policies"),
+    ).toBe(true);
+    workflowsGranted = true;
+    minted.length = 0;
+    reads.mockClear();
+    const recheck = await app.inject({
+      method: "GET",
+      url: "/api/openappa/github-sync/app-grants",
+    });
+    expect(recheck.statusCode, recheck.body).toBe(200);
+    expect(
+      recheck
+        .json()
+        .permissions.every(({ granted }: { granted: boolean }) => granted),
+    ).toBe(true);
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(minted).toHaveLength(4);
+    workflowsGranted = false;
+    minted.length = 0;
+    const revoked = await app.inject({
+      method: "GET",
+      url: "/api/openappa/github-sync/app-grants",
+    });
+    expect(revoked.statusCode, revoked.body).toBe(200);
+    expect(
+      revoked
+        .json()
+        .permissions.find(({ name }: { name: string }) => name === "workflows")
+        .granted,
+    ).toBe(false);
+    expect(minted).toHaveLength(4);
+    server.use(
+      http.post(
+        `https://api.github.com/app/installations/${installationId}/access_tokens`,
+        () =>
+          HttpResponse.json(
+            { message: "Temporarily unavailable" },
+            { status: 500 },
+          ),
+      ),
+    );
+    const unavailable = await app.inject({
+      method: "GET",
+      url: "/api/openappa/github-sync/app-grants",
+    });
+    expect(unavailable.statusCode).toBe(502);
   });
 
   test("the App's permissions read answers null without a GitHub App source, and takes the permission to read organization settings", async () => {

@@ -52,9 +52,9 @@ function createProvider(overrides?: { botUserId?: string }): SlackProvider {
     signingSecret: SIGNING_SECRET,
     appId: "A12345",
   });
-  // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
+  // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
   (provider as any).botUserId = overrides?.botUserId || "UBOT123";
-  // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
+  // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
   (provider as any).client = {}; // truthy so methods don't bail
   return provider;
 }
@@ -118,25 +118,24 @@ const QUOTED_BLOCKS = [
 ];
 
 describe("SlackProvider quoted message content", () => {
-  test.each([
-    undefined,
-    "",
-    "   ",
-  ])("keeps the quoted report and request when fallback text is %j", async (text) => {
-    const provider = createProvider();
-    const result = await provider.parseWebhookNotification(
-      makeEventPayload(
+  test.each([undefined, "", "   "])(
+    "keeps the quoted report and request when fallback text is %j",
+    async (text) => {
+      const provider = createProvider();
+      const result = await provider.parseWebhookNotification(
+        makeEventPayload(
+          {},
+          {
+            text,
+            blocks: QUOTED_BLOCKS,
+          },
+        ),
         {},
-        {
-          text,
-          blocks: QUOTED_BLOCKS,
-        },
-      ),
-      {},
-    );
-    expect(result?.text).toContain(QUOTED_REPORT);
-    expect(result?.text).toContain(QUOTE_REQUEST.trim());
-  });
+      );
+      expect(result?.text).toContain(QUOTED_REPORT);
+      expect(result?.text).toContain(QUOTE_REQUEST.trim());
+    },
+  );
 
   test("a mention in rich text activates message events and keeps follow-ups addressed", async () => {
     const provider = createProvider();
@@ -164,7 +163,7 @@ describe("SlackProvider quoted message content", () => {
 
   test("thread history retains a rich-text quoted root for a plain-text follow-up", async () => {
     const provider = createProvider();
-    // biome-ignore lint/suspicious/noExplicitAny: inject the Slack API boundary
+    // oxlint-disable-next-line typescript/no-explicit-any -- inject the Slack API boundary
     (provider as any).client = {
       conversations: {
         replies: vi.fn().mockResolvedValue({
@@ -192,7 +191,7 @@ describe("SlackProvider quoted message content", () => {
 
   test("thread history keeps bot messages that carry content only in attachments or blocks", async () => {
     const provider = createProvider();
-    // biome-ignore lint/suspicious/noExplicitAny: inject the Slack API boundary
+    // oxlint-disable-next-line typescript/no-explicit-any -- inject the Slack API boundary
     (provider as any).client = {
       conversations: {
         replies: vi.fn().mockResolvedValue({
@@ -515,6 +514,177 @@ describe("SlackProvider.parseWebhookNotification", () => {
     expect(result).toBeNull();
   });
 
+  describe("message an app posted with a user token (bot_id and user)", () => {
+    // What Slack sends when n8n, Zapier or a script posts with a person's
+    // `xoxp-` token: `user` is the person, `bot_id` is the posting app.
+    const throughApp = (eventOverrides: Record<string, unknown> = {}) =>
+      makeEventPayload(
+        {},
+        {
+          type: "message",
+          user: "U_PERSON",
+          bot_id: "B_WORKFLOW_APP",
+          app_id: "A_WORKFLOW_APP",
+          text: "<@UBOT123> how many transactions today?",
+          ...eventOverrides,
+        },
+      );
+
+    function providerWithUsers(
+      users: Record<string, Record<string, unknown> | Error>,
+    ) {
+      const provider = createProvider();
+      const info = vi.fn(async ({ user }: { user: string }) => {
+        const found = users[user];
+        if (!found) throw new Error("user_not_found");
+        if (found instanceof Error) throw found;
+        return { ok: true, user: { id: user, ...found } };
+      });
+      // oxlint-disable-next-line typescript/no-explicit-any -- test-only — stub Slack client
+      (provider as any).client = { users: { info } };
+      return { provider, info };
+    }
+
+    test("is handled when the sender is a person", async () => {
+      const { provider } = providerWithUsers({
+        U_PERSON: { is_bot: false, real_name: "Pat Person" },
+      });
+
+      const result = await provider.parseWebhookNotification(throughApp(), {});
+
+      expect(result?.senderId).toBe("U_PERSON");
+      expect(result?.senderName).toBe("Pat Person");
+      expect(result?.text).toBe("how many transactions today?");
+      expect(result?.metadata?.botMentioned).toBe(true);
+    });
+
+    test("is handled as an app_mention event too", async () => {
+      const { provider } = providerWithUsers({
+        U_PERSON: { is_bot: false, real_name: "Pat Person" },
+      });
+
+      const result = await provider.parseWebhookNotification(
+        throughApp({ type: "app_mention" }),
+        {},
+      );
+
+      expect(result?.senderId).toBe("U_PERSON");
+    });
+
+    test.each([
+      ["a bot user", { is_bot: true }],
+      ["a workflow bot", { is_bot: false, is_workflow_bot: true }],
+      ["a deleted user", { is_bot: false, deleted: true }],
+      ["a user Slack does not describe as a person", {}],
+    ])("is ignored when the sender is %s", async (_name, user) => {
+      const { provider } = providerWithUsers({ U_PERSON: user });
+
+      const result = await provider.parseWebhookNotification(throughApp(), {});
+
+      expect(result).toBeNull();
+    });
+
+    test("is ignored when it has subtype bot_message, without asking Slack", async () => {
+      const { provider, info } = providerWithUsers({
+        U_PERSON: { is_bot: false },
+      });
+
+      const result = await provider.parseWebhookNotification(
+        throughApp({ subtype: "bot_message" }),
+        {},
+      );
+
+      expect(result).toBeNull();
+      expect(info).not.toHaveBeenCalled();
+    });
+
+    test("is ignored when it has no user", async () => {
+      const { provider, info } = providerWithUsers({});
+
+      const result = await provider.parseWebhookNotification(
+        throughApp({ user: undefined }),
+        {},
+      );
+
+      expect(result).toBeNull();
+      expect(info).not.toHaveBeenCalled();
+    });
+
+    test("is ignored from this bot, a sibling bot, Slackbot, and this bot's own app, without asking Slack", async () => {
+      const person = { is_bot: false };
+      const { provider, info } = providerWithUsers({
+        UBOT123: person,
+        U_SIBLING: person,
+        USLACKBOT: person,
+        U_PERSON: person,
+      });
+      provider.setSiblingBotUserIds(["UBOT123", "U_SIBLING"]);
+      // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
+      (provider as any).botId = "B_OWN";
+
+      for (const overrides of [
+        { user: "UBOT123" },
+        { user: "U_SIBLING" },
+        { user: "USLACKBOT" },
+        { user: "U_PERSON", bot_id: "B_OWN" },
+      ]) {
+        expect(
+          await provider.parseWebhookNotification(throughApp(overrides), {}),
+        ).toBeNull();
+      }
+      expect(info).not.toHaveBeenCalled();
+    });
+
+    test("is ignored when Slack cannot be asked, and asked again on the next message", async () => {
+      const users: Record<string, Record<string, unknown> | Error> = {
+        U_PERSON: new Error("ratelimited"),
+      };
+      const { provider } = providerWithUsers(users);
+
+      expect(
+        await provider.parseWebhookNotification(throughApp(), {}),
+      ).toBeNull();
+
+      users.U_PERSON = { is_bot: false, real_name: "Pat Person" };
+      const result = await provider.parseWebhookNotification(
+        throughApp({ ts: "1234567890.200000" }),
+        {},
+      );
+
+      expect(result?.senderId).toBe("U_PERSON");
+    });
+
+    test("asks Slack once per sender", async () => {
+      const { provider, info } = providerWithUsers({
+        U_APP_BOT: { is_bot: true },
+      });
+
+      for (const ts of ["1234567890.100000", "1234567890.200000"]) {
+        expect(
+          await provider.parseWebhookNotification(
+            throughApp({ user: "U_APP_BOT", ts }),
+            {},
+          ),
+        ).toBeNull();
+      }
+
+      expect(info).toHaveBeenCalledTimes(1);
+    });
+
+    test("still waits for an @mention in a channel", async () => {
+      const { provider } = providerWithUsers({
+        U_PERSON: { is_bot: false, real_name: "Pat Person" },
+      });
+
+      const result = await provider.parseWebhookNotification(
+        throughApp({ text: "nightly report is ready" }),
+        {},
+      );
+
+      expect(result).toBeNull();
+    });
+  });
+
   test("message from the bot itself (matching botUserId) returns null", async () => {
     const provider = createProvider({ botUserId: "UBOT123" });
     const payload = makeEventPayload({}, { user: "UBOT123" });
@@ -553,18 +723,18 @@ describe("SlackProvider.parseWebhookNotification", () => {
     expect(result).toBeNull();
   });
 
-  test.each([
-    "app_mention",
-    "message",
-  ])("bare mention delivered as %s is still processed", async (type) => {
-    const provider = createProvider();
-    const payload = makeEventPayload({}, { type, text: "<@UBOT123>" });
+  test.each(["app_mention", "message"])(
+    "bare mention delivered as %s is still processed",
+    async (type) => {
+      const provider = createProvider();
+      const payload = makeEventPayload({}, { type, text: "<@UBOT123>" });
 
-    const result = await provider.parseWebhookNotification(payload, {});
+      const result = await provider.parseWebhookNotification(payload, {});
 
-    expect(result).not.toBeNull();
-    expect(result?.text).toBe("");
-  });
+      expect(result).not.toBeNull();
+      expect(result?.text).toBe("");
+    },
+  );
 
   test("empty direct message without a mention is ignored", async () => {
     const provider = createProvider();
@@ -731,7 +901,7 @@ describe("SlackProvider.parseWebhookNotification", () => {
 
   test("mentionedOthers resolves other mentioned users, excluding the bot", async () => {
     const provider = createProvider();
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — stub Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — stub Slack client
     (provider as any).client = {
       users: {
         info: vi.fn(async ({ user }: { user: string }) => ({
@@ -760,7 +930,7 @@ describe("SlackProvider.parseWebhookNotification", () => {
 
   test("botName carries the bot's Slack display name when resolvable", async () => {
     const provider = createProvider();
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — stub Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — stub Slack client
     (provider as any).client = {
       users: {
         info: vi.fn(async () => ({ user: { real_name: "Ildestra" } })),
@@ -992,7 +1162,7 @@ describe("SlackProvider.parseWebhookNotification — answer-all channels", () =>
   test("the Stop button keeps answer-all enabled for later messages", async () => {
     const provider = createProvider();
     const apiCall = vi.fn().mockResolvedValue({ ok: true });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — inject client mock
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — inject client mock
     (provider as any).client = { apiCall };
     const channel = "C_ANSWER_ALL_STOP";
     const threadTs = "7777777777.000010";
@@ -1057,12 +1227,12 @@ describe("SlackProvider — bots pinned to an agent sharing a channel", () => {
       },
       { pinnedAgentId: "11111111-1111-4111-8111-111111111111" },
     );
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
     (marketing as any).botUserId = MARKETING_BOT;
     const apiCall = vi.fn().mockResolvedValue({ ok: true });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — inject client mock
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — inject client mock
     (marketing as any).client = { apiCall };
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — inject client mock
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — inject client mock
     (main as any).client = { apiCall };
     for (const bot of [main, marketing]) {
       bot.setSiblingBotUserIds([MAIN_BOT, MARKETING_BOT]);
@@ -1112,42 +1282,41 @@ describe("SlackProvider — bots pinned to an agent sharing a channel", () => {
     ).toBeNull();
   });
 
-  test.each([
-    "stop",
-    "command",
-    "reaction",
-  ])("%s on one bot leaves the other answering the thread", async (control) => {
-    const { main, marketing } = createBots();
-    await main.parseWebhookNotification(
-      message(`<@${MAIN_BOT}> start`, "5555555555.000020"),
-      {},
-    );
-    await marketing.parseWebhookNotification(
-      message(`<@${MARKETING_BOT}> start`, "5555555555.000021"),
-      {},
-    );
+  test.each(["stop", "command", "reaction"])(
+    "%s on one bot leaves the other answering the thread",
+    async (control) => {
+      const { main, marketing } = createBots();
+      await main.parseWebhookNotification(
+        message(`<@${MAIN_BOT}> start`, "5555555555.000020"),
+        {},
+      );
+      await marketing.parseWebhookNotification(
+        message(`<@${MARKETING_BOT}> start`, "5555555555.000021"),
+        {},
+      );
 
-    const mutePayload =
-      control === "stop"
-        ? stopPayload({ channel: CHANNEL, thread_ts: THREAD })
-        : control === "command"
-          ? message(`<@${MARKETING_BOT}> mute`, "5555555555.000023")
-          : makeEventPayload(
-              {},
-              {
-                type: "reaction_added",
-                reaction: "mute",
-                item: { type: "message", channel: CHANNEL, ts: THREAD },
-              },
-            );
-    await marketing.parseWebhookNotification(mutePayload, {});
+      const mutePayload =
+        control === "stop"
+          ? stopPayload({ channel: CHANNEL, thread_ts: THREAD })
+          : control === "command"
+            ? message(`<@${MARKETING_BOT}> mute`, "5555555555.000023")
+            : makeEventPayload(
+                {},
+                {
+                  type: "reaction_added",
+                  reaction: "mute",
+                  item: { type: "message", channel: CHANNEL, ts: THREAD },
+                },
+              );
+      await marketing.parseWebhookNotification(mutePayload, {});
 
-    const next = message("anyone there?", "5555555555.000022");
-    expect(await marketing.parseWebhookNotification(next, {})).toEqual(
-      control === "stop" ? expect.any(Object) : null,
-    );
-    expect(await main.parseWebhookNotification(next, {})).not.toBeNull();
-  });
+      const next = message("anyone there?", "5555555555.000022");
+      expect(await marketing.parseWebhookNotification(next, {})).toEqual(
+        control === "stop" ? expect.any(Object) : null,
+      );
+      expect(await main.parseWebhookNotification(next, {})).not.toBeNull();
+    },
+  );
 
   dbTest(
     "only the bot of the channel's agent answers every message",
@@ -1166,9 +1335,9 @@ describe("SlackProvider — bots pinned to an agent sharing a channel", () => {
           },
           { pinnedAgentId: agentId },
         );
-        // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
+        // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
         (bot as any).botUserId = botUserId;
-        // biome-ignore lint/suspicious/noExplicitAny: test-only — inject client mock
+        // oxlint-disable-next-line typescript/no-explicit-any -- test-only — inject client mock
         (bot as any).client = {
           apiCall: vi.fn().mockResolvedValue({ ok: true }),
           reactions: {
@@ -1251,7 +1420,7 @@ describe("SlackProvider.parseWebhookNotification — thread mute controls", () =
   function createStopProvider(apiCall = vi.fn().mockResolvedValue({})) {
     const provider = createProvider();
     const setStatus = vi.fn().mockResolvedValue({ ok: true });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — inject client mock
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — inject client mock
     (provider as any).client = {
       apiCall,
       assistant: { threads: { setStatus } },
@@ -1353,92 +1522,97 @@ describe("SlackProvider.parseWebhookNotification — thread mute controls", () =
     expect(apiCall).toHaveBeenCalledTimes(1);
   });
 
-  test.each([
-    "mute",
-    ":mute:",
-    ":shushing_face:",
-    "<@UBOT123> mute",
-  ])("%s mutes an active thread, cancels its run, and stays quiet until re-mentioned", async (text) => {
-    const { provider } = createStopProvider();
-    const channel = "C_MUTE_TEXT";
-    const threadTs = "6666666666.000030";
-    const message = (text: string) =>
-      makeEventPayload(
-        {},
-        {
-          type: "message",
-          channel,
-          text,
-          thread_ts: threadTs,
-        },
-      );
-    await provider.parseWebhookNotification(message("<@UBOT123> start"), {});
-    const run = chatOpsRunRegistry.register({
-      provider: "slack",
-      channelId: channel,
-      threadId: threadTs,
-    });
-    expect(
-      await provider.parseWebhookNotification(message(text), {}),
-    ).toBeNull();
-    expect(run.signal.aborted).toBe(true);
-    expect(
-      await provider.parseWebhookNotification(message("follow up"), {}),
-    ).toBeNull();
-    expect(
-      await provider.parseWebhookNotification(message("<@UBOT123> resume"), {}),
-    ).not.toBeNull();
-    expect(
-      await provider.parseWebhookNotification(message("follow up"), {}),
-    ).not.toBeNull();
-    run.unregister();
-  });
-
-  test.each([
-    "mute",
-    "shushing_face",
-  ])("%s reaction on a reply resolves the root and mutes it", async (reaction) => {
-    const { provider } = createStopProvider();
-    const threadTs = "6666666666.000040";
-    const getReaction = vi.fn().mockResolvedValue({
-      message: { ts: "6666666666.000041", thread_ts: threadTs },
-    });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — inject Slack boundary
-    (provider as any).client.reactions = { get: getReaction };
-    await provider.parseWebhookNotification(
-      makeEventPayload({}, { thread_ts: threadTs }),
-      {},
-    );
-    const result = await provider.parseWebhookNotification(
-      makeEventPayload(
-        {},
-        {
-          type: "reaction_added",
-          reaction,
-          item: { type: "message", channel: "C12345", ts: "6666666666.000041" },
-        },
-      ),
-      {},
-    );
-    expect(result).toBeNull();
-    expect(getReaction).toHaveBeenCalledWith({
-      channel: "C12345",
-      timestamp: "6666666666.000041",
-    });
-    expect(
-      await provider.parseWebhookNotification(
+  test.each(["mute", ":mute:", ":shushing_face:", "<@UBOT123> mute"])(
+    "%s mutes an active thread, cancels its run, and stays quiet until re-mentioned",
+    async (text) => {
+      const { provider } = createStopProvider();
+      const channel = "C_MUTE_TEXT";
+      const threadTs = "6666666666.000030";
+      const message = (text: string) =>
         makeEventPayload(
           {},
           {
             type: "message",
-            text: "follow up",
+            channel,
+            text,
             thread_ts: threadTs,
+          },
+        );
+      await provider.parseWebhookNotification(message("<@UBOT123> start"), {});
+      const run = chatOpsRunRegistry.register({
+        provider: "slack",
+        channelId: channel,
+        threadId: threadTs,
+      });
+      expect(
+        await provider.parseWebhookNotification(message(text), {}),
+      ).toBeNull();
+      expect(run.signal.aborted).toBe(true);
+      expect(
+        await provider.parseWebhookNotification(message("follow up"), {}),
+      ).toBeNull();
+      expect(
+        await provider.parseWebhookNotification(
+          message("<@UBOT123> resume"),
+          {},
+        ),
+      ).not.toBeNull();
+      expect(
+        await provider.parseWebhookNotification(message("follow up"), {}),
+      ).not.toBeNull();
+      run.unregister();
+    },
+  );
+
+  test.each(["mute", "shushing_face"])(
+    "%s reaction on a reply resolves the root and mutes it",
+    async (reaction) => {
+      const { provider } = createStopProvider();
+      const threadTs = "6666666666.000040";
+      const getReaction = vi.fn().mockResolvedValue({
+        message: { ts: "6666666666.000041", thread_ts: threadTs },
+      });
+      // oxlint-disable-next-line typescript/no-explicit-any -- test-only — inject Slack boundary
+      (provider as any).client.reactions = { get: getReaction };
+      await provider.parseWebhookNotification(
+        makeEventPayload({}, { thread_ts: threadTs }),
+        {},
+      );
+      const result = await provider.parseWebhookNotification(
+        makeEventPayload(
+          {},
+          {
+            type: "reaction_added",
+            reaction,
+            item: {
+              type: "message",
+              channel: "C12345",
+              ts: "6666666666.000041",
+            },
           },
         ),
         {},
-      ),
-    ).toBeNull();
-  });
+      );
+      expect(result).toBeNull();
+      expect(getReaction).toHaveBeenCalledWith({
+        channel: "C12345",
+        timestamp: "6666666666.000041",
+      });
+      expect(
+        await provider.parseWebhookNotification(
+          makeEventPayload(
+            {},
+            {
+              type: "message",
+              text: "follow up",
+              thread_ts: threadTs,
+            },
+          ),
+          {},
+        ),
+      ).toBeNull();
+    },
+  );
 
   test("a reaction on a tracked root mutes without a Slack lookup", async () => {
     const { provider } = createStopProvider();
@@ -1476,38 +1650,41 @@ describe("SlackProvider.parseWebhookNotification — thread mute controls", () =
   test.each([
     { reaction: "thumbsup", user: "U_SENDER" },
     { reaction: "mute", user: "UBOT123" },
-  ])("unrelated and self reactions leave activation intact: %j", async (event) => {
-    const { provider } = createStopProvider();
-    const threadTs = "6666666666.000060";
-    await provider.parseWebhookNotification(
-      makeEventPayload({}, { thread_ts: threadTs }),
-      {},
-    );
-    await provider.parseWebhookNotification(
-      makeEventPayload(
+  ])(
+    "unrelated and self reactions leave activation intact: %j",
+    async (event) => {
+      const { provider } = createStopProvider();
+      const threadTs = "6666666666.000060";
+      await provider.parseWebhookNotification(
+        makeEventPayload({}, { thread_ts: threadTs }),
         {},
-        {
-          type: "reaction_added",
-          ...event,
-          item: { type: "message", channel: "C12345", ts: threadTs },
-        },
-      ),
-      {},
-    );
-    expect(
+      );
       await provider.parseWebhookNotification(
         makeEventPayload(
           {},
           {
-            type: "message",
-            text: "follow up",
-            thread_ts: threadTs,
+            type: "reaction_added",
+            ...event,
+            item: { type: "message", channel: "C12345", ts: threadTs },
           },
         ),
         {},
-      ),
-    ).not.toBeNull();
-  });
+      );
+      expect(
+        await provider.parseWebhookNotification(
+          makeEventPayload(
+            {},
+            {
+              type: "message",
+              text: "follow up",
+              thread_ts: threadTs,
+            },
+          ),
+          {},
+        ),
+      ).not.toBeNull();
+    },
+  );
 });
 
 function stopPayload(event: { channel: string; thread_ts: string }) {
@@ -1532,7 +1709,7 @@ describe("SlackProvider.sendReply", () => {
   test("sends native markdown blocks and includes footer in fallback text", async () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = {
       chat: { postMessage },
     };
@@ -1581,7 +1758,7 @@ describe("SlackProvider.sendReply", () => {
   test("delimits bare PR URLs without changing existing links or code", async () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only Slack network boundary
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only Slack network boundary
     (provider as any).client = { chat: { postMessage } };
     const url = "https://github.com/example/project/pull/42";
     const unchanged = `Inline ${url} stays inline.\n[PR](${url})\n<${url}>\n\`${url}\`\n\`\`\`sh\ncurl ${url}\n\`\`\``;
@@ -1608,7 +1785,7 @@ describe("SlackProvider.sendReply", () => {
   test("renders the conversation link and hint beneath the answer above the footer", async () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { chat: { postMessage } };
 
     await provider.sendReply({
@@ -1670,7 +1847,7 @@ describe("SlackProvider.sendReply", () => {
       { pinnedAgentId: "11111111-1111-4111-8111-111111111111" },
     );
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { chat: { postMessage } };
     const reply = (footer: string) =>
       provider.sendReply({
@@ -1714,7 +1891,7 @@ describe("SlackProvider.sendReply", () => {
   test("renders one branding line when the model signed off with the footer itself", async () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { chat: { postMessage } };
 
     await provider.sendReply({
@@ -1764,44 +1941,49 @@ describe("SlackProvider.sendReply", () => {
     ["shortcode on its own line", "Here you go.\n\n:robot_face: Agent"],
     ["run onto the last sentence", "Here you go. 🤖 Agent"],
     ["both at once", "Here you go. :robot_face: Agent\n\n:robot_face: Agent"],
-  ])("renders one branding line when the model signed off with %s", async (_shape, replyText) => {
-    const provider = createProvider();
-    const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
+  ])(
+    "renders one branding line when the model signed off with %s",
+    async (_shape, replyText) => {
+      const provider = createProvider();
+      const postMessage = vi
+        .fn()
+        .mockResolvedValue({ ts: "2222222222.000000" });
+      // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
+      (provider as any).client = { chat: { postMessage } };
 
-    await provider.sendReply({
-      originalMessage: {
-        messageId: "1234567890.123456",
-        channelId: "C12345",
-        workspaceId: "T12345",
-        threadId: "1111111111.000000",
-        senderId: "U_SENDER",
-        senderName: "Test User",
-        text: "hello",
-        rawText: "hello",
-        timestamp: new Date(),
-        isThreadReply: false,
-      },
-      text: replyText,
-      footer: "🤖 Agent",
-    });
+      await provider.sendReply({
+        originalMessage: {
+          messageId: "1234567890.123456",
+          channelId: "C12345",
+          workspaceId: "T12345",
+          threadId: "1111111111.000000",
+          senderId: "U_SENDER",
+          senderName: "Test User",
+          text: "hello",
+          rawText: "hello",
+          timestamp: new Date(),
+          isThreadReply: false,
+        },
+        text: replyText,
+        footer: "🤖 Agent",
+      });
 
-    const { blocks, text } = postMessage.mock.calls[0][0];
-    expect(blocks).toEqual([
-      { type: "markdown", text: "Here you go." },
-      {
-        type: "context",
-        elements: [{ type: "plain_text", text: "🤖 Agent", emoji: true }],
-      },
-    ]);
-    expect(text).toBe("Here you go.\n\n🤖 Agent");
-  });
+      const { blocks, text } = postMessage.mock.calls[0][0];
+      expect(blocks).toEqual([
+        { type: "markdown", text: "Here you go." },
+        {
+          type: "context",
+          elements: [{ type: "plain_text", text: "🤖 Agent", emoji: true }],
+        },
+      ]);
+      expect(text).toBe("Here you go.\n\n🤖 Agent");
+    },
+  );
 
   test("posts the footer alone when the reply was nothing but an echoed footer", async () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { chat: { postMessage } };
 
     await provider.sendReply({
@@ -1841,7 +2023,7 @@ describe("SlackProvider.sendReply", () => {
       .mockResolvedValueOnce({ ts: "1000.000002" })
       .mockResolvedValueOnce({ ts: "1000.000003" })
       .mockResolvedValueOnce({ ts: "1000.000004" });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { chat: { postMessage } };
 
     // Mirrors the actual repro from prod logs: 1 H1 + 55 sections of
@@ -1929,7 +2111,7 @@ describe("SlackProvider.sendReply", () => {
       .mockResolvedValueOnce({ ts: "2000.000001" })
       .mockResolvedValueOnce({ ts: "2000.000002" })
       .mockResolvedValueOnce({ ts: "2000.000003" });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { chat: { postMessage } };
 
     const section = (n: number) =>
@@ -1967,7 +2149,7 @@ describe("SlackProvider.sendReply", () => {
   test("truncates the text fallback for large replies to avoid msg_too_large", async () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "3333333333.000000" });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { chat: { postMessage } };
 
     // 8,000 chars in a single paragraph → one chunk (under the 12k block cap),
@@ -2008,7 +2190,7 @@ describe("SlackProvider.addApprovalRequestForm", () => {
   test("embeds only a slimmed-down original message in the button value (msg_too_large guard)", async () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "4444444444.000000" });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { chat: { postMessage } };
 
     await provider.addApprovalRequestForm({
@@ -2054,7 +2236,7 @@ describe("SlackProvider.addApprovalRequestForm", () => {
   test("asks for approval of the tool, with arguments behind a View arguments button", async () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "4444444444.000000" });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { chat: { postMessage } };
 
     await provider.addApprovalRequestForm({
@@ -2087,7 +2269,7 @@ describe("SlackProvider.addApprovalRequestForm", () => {
   test("lists what approving also accepts as escaped text", async () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "4444444444.000000" });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { chat: { postMessage } };
 
     await provider.addApprovalRequestForm({
@@ -2105,7 +2287,7 @@ describe("SlackProvider.addApprovalRequestForm", () => {
   test("escapes review text that closes its code fence", async () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "4444444444.000000" });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { chat: { postMessage } };
 
     await provider.addApprovalRequestForm({
@@ -2121,7 +2303,7 @@ describe("SlackProvider.addApprovalRequestForm", () => {
   test("omits View arguments when there are no arguments", async () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "4444444444.000000" });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { chat: { postMessage } };
 
     await provider.addApprovalRequestForm({
@@ -2138,7 +2320,7 @@ describe("SlackProvider.addApprovalRequestForm", () => {
   test("shows a review without a structured tool as its text, without View arguments", async () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "4444444444.000000" });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { chat: { postMessage } };
 
     await provider.addApprovalRequestForm({
@@ -2166,7 +2348,7 @@ describe("SlackProvider View arguments", () => {
   async function postForm(provider: SlackProvider, toolArgs: object) {
     const postMessage = vi.fn().mockResolvedValue({ ts: "4444444444.000000" });
     const open = vi.fn().mockResolvedValue({ ok: true });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { chat: { postMessage }, views: { open } };
     await provider.addApprovalRequestForm({
       ...approvalFormOptions(),
@@ -2255,7 +2437,7 @@ describe("SlackProvider.updateApprovalRequest", () => {
   ])("approved=%s decidedBy=%s", async (approved, decidedByUserId, text) => {
     const provider = createProvider();
     const update = vi.fn().mockResolvedValue({ ok: true });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { chat: { update } };
 
     await provider.updateApprovalRequest({
@@ -2379,7 +2561,7 @@ describe("SlackProvider.sendAgentSelectionCard", () => {
   test("uses shared Slack command names in the welcome card", async () => {
     const provider = createProvider();
     const postEphemeral = vi.fn().mockResolvedValue({ ok: true });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = {
       chat: { postEphemeral },
     };
@@ -2415,7 +2597,7 @@ describe("SlackProvider.sendAgentSelectionCard", () => {
   test("keeps the agent picker within Slack's option limits", async () => {
     const provider = createProvider();
     const postEphemeral = vi.fn().mockResolvedValue({ ok: true });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { chat: { postEphemeral } };
 
     await provider.sendAgentSelectionCard({
@@ -2583,9 +2765,9 @@ describe("SlackProvider file attachment downloads", () => {
       signingSecret: SIGNING_SECRET,
       appId: "A12345",
     });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
     (provider as any).botUserId = overrides?.botUserId || "UBOT123";
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
     (provider as any).client = {}; // truthy so methods don't bail
     return provider;
   }
@@ -3379,11 +3561,11 @@ describe("SlackProvider file attachment downloads", () => {
       signingSecret: SIGNING_SECRET,
       appId: "A12345",
     });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — bypass private field
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
     (provider as any).botUserId = "UBOT123";
     // client is null (not initialized) — downloadSlackFiles bails with []
     // (the current-message path treats it as "no attachments").
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     const result = await (provider as any).downloadSlackFiles([
       {
         id: "F1",
@@ -3735,7 +3917,7 @@ describe("SlackProvider.getThreadHistory file metadata", () => {
     const provider = createProvider();
 
     // Mock conversations.replies to return messages with files
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = {
       conversations: {
         replies: vi.fn().mockResolvedValue({
@@ -3799,7 +3981,7 @@ describe("SlackProvider.getThreadHistory file metadata", () => {
   test("skips files without download URL", async () => {
     const provider = createProvider();
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = {
       conversations: {
         replies: vi.fn().mockResolvedValue({
@@ -3835,7 +4017,7 @@ describe("SlackProvider.getThreadHistory file metadata", () => {
   test("retains a text-less message that carries a downloadable file", async () => {
     const provider = createProvider();
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = {
       conversations: {
         replies: vi.fn().mockResolvedValue({
@@ -3909,6 +4091,85 @@ describe("SlackProvider.getThreadHistory file metadata", () => {
       },
     ]);
   });
+
+  test("a message an app posted with a person's user token is that person's turn", async () => {
+    const provider = createProvider();
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
+    (provider as any).botId = "B_OWN";
+    const file = {
+      id: "F1",
+      name: "report.pdf",
+      mimetype: "application/pdf",
+      size: 2048,
+      url_private_download: "https://files.slack.com/files-pri/T123/report.pdf",
+    };
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — stub Slack client
+    (provider as any).client = {
+      users: {
+        info: vi.fn(async ({ user }: { user: string }) => ({
+          user:
+            user === "U_PERSON"
+              ? { id: user, is_bot: false, real_name: "Pat Person" }
+              : { id: user, is_bot: true, real_name: "Deploy Bot" },
+        })),
+      },
+      conversations: {
+        replies: vi.fn().mockResolvedValue({
+          messages: [
+            {
+              ts: "1000.001",
+              user: "U_PERSON",
+              bot_id: "B_WORKFLOW_APP",
+              bot_profile: { name: "Workflow App" },
+              text: "<@UBOT123> nightly numbers?",
+            },
+            {
+              // Text-less, file only: kept, as for a typed message.
+              ts: "1000.002",
+              user: "U_PERSON",
+              bot_id: "B_WORKFLOW_APP",
+              bot_profile: { name: "Workflow App" },
+              text: "",
+              files: [file],
+            },
+            {
+              ts: "1000.003",
+              user: "U_DEPLOY_BOT",
+              bot_id: "B_DEPLOY",
+              bot_profile: { name: "Deploy Bot" },
+              text: "Deploy finished",
+            },
+            {
+              ts: "1000.004",
+              user: "UBOT123",
+              bot_id: "B_OWN",
+              text: "Here are the numbers",
+            },
+          ],
+        }),
+      },
+    };
+
+    const history = await provider.getThreadHistory({
+      channelId: "C12345",
+      workspaceId: "T12345",
+      threadId: "1000.001",
+    });
+
+    expect(
+      history.map(({ senderId, senderName, isFromBot }) => ({
+        senderId,
+        senderName,
+        isFromBot,
+      })),
+    ).toEqual([
+      { senderId: "U_PERSON", senderName: "Pat Person", isFromBot: false },
+      { senderId: "U_PERSON", senderName: "Pat Person", isFromBot: false },
+      { senderId: "U_DEPLOY_BOT", senderName: "Deploy Bot", isFromBot: false },
+      { senderId: "UBOT123", senderName: "UBOT123", isFromBot: true },
+    ]);
+    expect(history[1]?.files).toHaveLength(1);
+  });
 });
 
 // =============================================================================
@@ -3932,11 +4193,11 @@ describe("SlackProvider scope detection", () => {
       (s) => s !== "files:read" && s !== "users:read.email",
     ).join(",");
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     (provider as any).parseGrantedScopes(grantedScopes);
 
     expect(provider.hasMissingScopes()).toBe(true);
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — access private field
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — access private field
     const missing = (provider as any).missingScopes as string[];
     expect(missing).toEqual(
       expect.arrayContaining(["files:read", "users:read.email"]),
@@ -3947,7 +4208,7 @@ describe("SlackProvider scope detection", () => {
   test("reports no missing scopes when all are granted", () => {
     const provider = createUninitializedProvider();
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     (provider as any).parseGrantedScopes(SLACK_REQUIRED_BOT_SCOPES.join(","));
 
     expect(provider.hasMissingScopes()).toBe(false);
@@ -3956,7 +4217,7 @@ describe("SlackProvider scope detection", () => {
   test("handles null header gracefully", () => {
     const provider = createUninitializedProvider();
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     (provider as any).parseGrantedScopes(null);
 
     expect(provider.hasMissingScopes()).toBe(false);
@@ -3967,7 +4228,7 @@ describe("SlackProvider scope detection", () => {
 
     const scopeHeader = [...SLACK_REQUIRED_BOT_SCOPES, "extra:scope"].join(",");
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — invoke private method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     (provider as any).parseGrantedScopes(scopeHeader);
 
     expect(provider.hasMissingScopes()).toBe(false);
@@ -3996,14 +4257,14 @@ describe("SlackProvider.notifyMissingScopes", () => {
       signingSecret: SIGNING_SECRET,
       appId: "A12345",
     });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — set private fields
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — set private fields
     (provider as any).botUserId = "UBOT123";
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — set private fields
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — set private fields
     (provider as any).teamId = "T12345";
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — set private fields
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — set private fields
     (provider as any).missingScopes = missingScopes;
     const mockPostMessage = vi.fn().mockResolvedValue({ ok: true });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = {
       chat: { postMessage: mockPostMessage },
     };
@@ -4032,7 +4293,7 @@ describe("SlackProvider.notifyMissingScopes", () => {
 
     await provider.notifyMissingScopes(fakeMessage);
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — access mock
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — access mock
     const mockPostMessage = (provider as any).client.chat.postMessage;
     expect(mockPostMessage).toHaveBeenCalledTimes(1);
 
@@ -4052,7 +4313,7 @@ describe("SlackProvider.notifyMissingScopes", () => {
 
     await provider.notifyMissingScopes(fakeMessage);
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — access mock
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — access mock
     const mockPostMessage = (provider as any).client.chat.postMessage;
     expect(mockPostMessage).not.toHaveBeenCalled();
   });
@@ -4079,7 +4340,7 @@ describe("SlackProvider.notifyMissingScopes", () => {
 
     await provider.notifyMissingScopes(fakeMessage);
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — access mock
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — access mock
     const mockPostMessage = (provider as any).client.chat.postMessage;
     expect(mockPostMessage).not.toHaveBeenCalled();
   });
@@ -4095,7 +4356,7 @@ describe("SlackProvider.notifyMissingScopes", () => {
 
     await provider.notifyMissingScopes(fakeMessage);
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — access mock
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — access mock
     const callArgs = (provider as any).client.chat.postMessage.mock.calls[0][0];
     expect(callArgs.text).toContain("`files:read`");
     expect(callArgs.text).toContain("`users:read.email`");
@@ -4105,7 +4366,7 @@ describe("SlackProvider.notifyMissingScopes", () => {
     const provider = createProviderWithMissingScopes(["files:read"]);
 
     vi.spyOn(cacheManager, "get").mockResolvedValue(undefined);
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — access mock
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — access mock
     (provider as any).client.chat.postMessage.mockRejectedValue(
       new Error("channel_not_found"),
     );
@@ -4141,14 +4402,14 @@ describe("SlackProvider.notifyMissingScopes", () => {
       signingSecret: SIGNING_SECRET,
       appId: "",
     });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — set private fields
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — set private fields
     (provider as any).botUserId = "UBOT123";
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — set private fields
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — set private fields
     (provider as any).teamId = "T12345";
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — set private fields
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — set private fields
     (provider as any).missingScopes = ["files:read"];
     const mockPostMessage = vi.fn().mockResolvedValue({ ok: true });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = {
       chat: { postMessage: mockPostMessage },
     };
@@ -4185,7 +4446,7 @@ describe("SlackProvider.handleSlashCommandSocket", () => {
   function setup() {
     const provider = createProvider();
     const response = { response_type: "ephemeral", text: "ok" };
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — stub method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — stub method
     vi.spyOn(provider as any, "handleSlashCommand").mockResolvedValue(response);
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
@@ -4197,7 +4458,7 @@ describe("SlackProvider.handleSlashCommandSocket", () => {
     const { provider, response, fetchSpy } = setup();
     const ack = vi.fn().mockResolvedValue(undefined);
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — call private
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — call private
     await (provider as any).handleSlashCommandSocket(slashBody, ack);
 
     expect(ack).toHaveBeenCalledWith(response);
@@ -4209,7 +4470,7 @@ describe("SlackProvider.handleSlashCommandSocket", () => {
     const ack = vi.fn().mockRejectedValue(new Error("socket not ready"));
 
     await expect(
-      // biome-ignore lint/suspicious/noExplicitAny: test-only — call private
+      // oxlint-disable-next-line typescript/no-explicit-any -- test-only — call private
       (provider as any).handleSlashCommandSocket(slashBody, ack),
     ).resolves.toBeUndefined();
 
@@ -4226,7 +4487,7 @@ describe("SlackProvider.handleSlashCommandSocket", () => {
     const bodyWithoutUrl = { ...slashBody, response_url: undefined };
 
     await expect(
-      // biome-ignore lint/suspicious/noExplicitAny: test-only — call private
+      // oxlint-disable-next-line typescript/no-explicit-any -- test-only — call private
       (provider as any).handleSlashCommandSocket(bodyWithoutUrl, ack),
     ).resolves.toBeUndefined();
 
@@ -4238,7 +4499,7 @@ describe("SlackProvider.handleSlashCommandSocket", () => {
     try {
       const provider = createProvider();
       const response = { response_type: "ephemeral", text: "ok" };
-      // biome-ignore lint/suspicious/noExplicitAny: test-only — stub method
+      // oxlint-disable-next-line typescript/no-explicit-any -- test-only — stub method
       vi.spyOn(provider as any, "handleSlashCommand").mockImplementation(
         () =>
           new Promise((resolve) => setTimeout(() => resolve(response), 5_000)),
@@ -4248,7 +4509,7 @@ describe("SlackProvider.handleSlashCommandSocket", () => {
         .mockResolvedValue(new Response(null, { status: 200 }));
       const ack = vi.fn().mockResolvedValue(undefined);
 
-      // biome-ignore lint/suspicious/noExplicitAny: test-only — call private
+      // oxlint-disable-next-line typescript/no-explicit-any -- test-only — call private
       const done = (provider as any).handleSlashCommandSocket(slashBody, ack);
       await vi.advanceTimersByTimeAsync(2_500);
       expect(ack).toHaveBeenCalledTimes(1);
@@ -4269,13 +4530,13 @@ describe("SlackProvider.handleSlashCommandSocket", () => {
 
   test("handleSlashCommand throws → error response delivered", async () => {
     const provider = createProvider();
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — stub method
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — stub method
     vi.spyOn(provider as any, "handleSlashCommand").mockRejectedValue(
       new Error("boom"),
     );
     const ack = vi.fn().mockResolvedValue(undefined);
 
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — call private
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — call private
     await (provider as any).handleSlashCommandSocket(slashBody, ack);
 
     expect(ack).toHaveBeenCalledWith(
@@ -4298,7 +4559,7 @@ describe("SlackProvider.handleSlashCommand — signup welcome", () => {
     const conversationsOpen = vi
       .fn()
       .mockResolvedValue({ channel: { id: "D_WELCOME" } });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — fake Slack client boundary
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — fake Slack client boundary
     (provider as any).client = {
       users: {
         info: vi.fn().mockResolvedValue({
@@ -4537,7 +4798,7 @@ describe("SlackProvider.getChannelDescription", () => {
         channel: { purpose: { value: " Release coordination " } },
       })
       .mockResolvedValueOnce({ channel: { purpose: { value: "Incidents" } } });
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = { conversations: { info } };
 
     expect(await provider.getChannelDescription("C1")).toBe(
@@ -4567,7 +4828,7 @@ describe("SlackProvider.getChannelDescription", () => {
 
   test("a channel without a purpose has no description", async () => {
     const provider = createProvider();
-    // biome-ignore lint/suspicious/noExplicitAny: test-only — mock Slack client
+    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
     (provider as any).client = {
       conversations: {
         info: vi

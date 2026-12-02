@@ -8,10 +8,10 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { describeKey } from "@/components/virtual-key-badge";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { copilotCredentialSourceLabel } from "@/lib/organization-subscription";
 import { cn } from "@/lib/utils/tailwind";
+import { describeKey } from "./describe-key";
 import { AgentIdenticon } from "./hue-avatar";
 import { isKnowledgeSource, type LogSession } from "./logs-table-format";
 

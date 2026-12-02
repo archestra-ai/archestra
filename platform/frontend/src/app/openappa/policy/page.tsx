@@ -1,15 +1,12 @@
+import { useSearchParams } from "@/lib/navigation";
 import { PolicyPage } from "./page.client";
 
-export default async function OpenAppaPolicyPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ entry?: string; line?: string }>;
-}) {
-  const { entry, line } = await searchParams;
-  const focusLine = Number(line);
+export default function OpenAppaPolicyPage() {
+  const searchParams = useSearchParams();
+  const focusLine = Number(searchParams.get("line"));
   return (
     <PolicyPage
-      sourceEntry={entry}
+      sourceEntry={searchParams.get("entry") ?? undefined}
       focusLine={
         Number.isSafeInteger(focusLine) && focusLine > 0 ? focusLine : undefined
       }

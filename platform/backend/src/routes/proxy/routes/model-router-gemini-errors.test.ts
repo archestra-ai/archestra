@@ -11,7 +11,6 @@ import { expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
 import modelRouterProxyRoutes from "./model-router";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper, not a React hook.
 const server = useMswServer();
 const BASE_URL = "https://gemini-errors.example.test";
 const MODEL = "gemini-2.5-pro";
@@ -71,52 +70,52 @@ for (const stream of [false, true]) {
       message: "The input token count",
       internalCode: ArchestraInternalErrorCode.ContextLengthExceeded,
     },
-  ])(`returns a readable error for $label (stream: ${stream})`, async ({
-    status,
-    contentType,
-    body,
-    message,
-    internalCode,
-  }, { makeOrganization, makeAgent, makeSecret, makeLlmProviderApiKey }) => {
-    const { agent, value } = await makeGeminiRouterKey({
-      makeOrganization,
-      makeAgent,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-
-    let upstreamCalls = 0;
-    server.use(
-      http.post(`${BASE_URL}/v1beta/models/:operation`, () => {
-        upstreamCalls++;
-        return new HttpResponse(body, {
-          status,
-          headers: { "content-type": contentType },
-        });
-      }),
-    );
-    const app = createFastifyInstance();
-    await app.register(modelRouterProxyRoutes);
-    try {
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/model-router/${agent.id}/responses`,
-        headers: {
-          authorization: `Bearer ${value}`,
-          "user-agent": "test-client",
-        },
-        payload: { model: `gemini:${MODEL}`, input: "Hello", stream },
+  ])(
+    `returns a readable error for $label (stream: ${stream})`,
+    async (
+      { status, contentType, body, message, internalCode },
+      { makeOrganization, makeAgent, makeSecret, makeLlmProviderApiKey },
+    ) => {
+      const { agent, value } = await makeGeminiRouterKey({
+        makeOrganization,
+        makeAgent,
+        makeSecret,
+        makeLlmProviderApiKey,
       });
 
-      expect(response.statusCode, response.body).toBe(status);
-      expect(response.json().error.message).toContain(message);
-      expect(response.json().error.message).not.toContain('{"error"');
-      expect(response.json().error.internal_code).toBe(internalCode);
-      expect(upstreamCalls).toBe(1);
-    } finally {
-      await app.close();
-    }
-  });
+      let upstreamCalls = 0;
+      server.use(
+        http.post(`${BASE_URL}/v1beta/models/:operation`, () => {
+          upstreamCalls++;
+          return new HttpResponse(body, {
+            status,
+            headers: { "content-type": contentType },
+          });
+        }),
+      );
+      const app = createFastifyInstance();
+      await app.register(modelRouterProxyRoutes);
+      try {
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/model-router/${agent.id}/responses`,
+          headers: {
+            authorization: `Bearer ${value}`,
+            "user-agent": "test-client",
+          },
+          payload: { model: `gemini:${MODEL}`, input: "Hello", stream },
+        });
+
+        expect(response.statusCode, response.body).toBe(status);
+        expect(response.json().error.message).toContain(message);
+        expect(response.json().error.message).not.toContain('{"error"');
+        expect(response.json().error.internal_code).toBe(internalCode);
+        expect(upstreamCalls).toBe(1);
+      } finally {
+        await app.close();
+      }
+    },
+  );
 }
 
 test("a Responses stream that fails mid-way ends the response the client opened", async ({

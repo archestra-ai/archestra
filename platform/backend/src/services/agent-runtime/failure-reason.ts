@@ -56,7 +56,7 @@ const FailureSchema = z
       .trim()
       .min(1)
       .max(2000)
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: reject terminal control characters in image-authored messages
+      // oxlint-disable-next-line no-control-regex -- reject terminal control characters in image-authored messages
       .refine((message) => !/[\x00-\x08\x0b-\x1f\x7f]/.test(message)),
   })
   .strict();

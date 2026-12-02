@@ -79,41 +79,44 @@ async function saveToken(userId = USER_ID, refreshToken = "xoxe-1") {
 }
 
 describe("SlackAppFactory", () => {
-  test.each([
-    "agent",
-    "router",
-  ] as const)("%s app sends events to the webhook origin while OAuth stays on the frontend", async (kind) => {
-    config.frontendBaseUrl = "https://app.example.com";
-    config.chatops.webhookBaseUrl = "https://hooks.example.com";
-    await saveToken();
-    const params = {
-      appName: "example_bot",
-      connectionMode: "webhook" as const,
-      organizationId: "org-1",
-      userId: USER_ID,
-    };
-    const result =
-      kind === "agent"
-        ? await slackAppFactory.createAgentApp({ ...params, agentId: AGENT_ID })
-        : await slackAppFactory.createRouterApp(params);
-    const { manifest } = slack.create.mock.calls[0][0];
-    const webhook = `https://hooks.example.com/api/webhooks/chatops/slack${kind === "agent" ? `/agents/${AGENT_ID}` : ""}`;
-    expect(manifest.settings.event_subscriptions.request_url).toBe(webhook);
-    expect(manifest.settings.interactivity.request_url).toBe(
-      `${webhook}/interactive`,
-    );
-    if (kind === "router") {
-      expect(manifest.features.slash_commands[0].url).toBe(
-        `${webhook}/slash-command`,
+  test.each(["agent", "router"] as const)(
+    "%s app sends events to the webhook origin while OAuth stays on the frontend",
+    async (kind) => {
+      config.frontendBaseUrl = "https://app.example.com";
+      config.chatops.webhookBaseUrl = "https://hooks.example.com";
+      await saveToken();
+      const params = {
+        appName: "example_bot",
+        connectionMode: "webhook" as const,
+        organizationId: "org-1",
+        userId: USER_ID,
+      };
+      const result =
+        kind === "agent"
+          ? await slackAppFactory.createAgentApp({
+              ...params,
+              agentId: AGENT_ID,
+            })
+          : await slackAppFactory.createRouterApp(params);
+      const { manifest } = slack.create.mock.calls[0][0];
+      const webhook = `https://hooks.example.com/api/webhooks/chatops/slack${kind === "agent" ? `/agents/${AGENT_ID}` : ""}`;
+      expect(manifest.settings.event_subscriptions.request_url).toBe(webhook);
+      expect(manifest.settings.interactivity.request_url).toBe(
+        `${webhook}/interactive`,
       );
-    }
-    const callback =
-      "https://app.example.com/api/webhooks/chatops/slack/oauth/callback";
-    expect(manifest.oauth_config.redirect_urls).toEqual([callback]);
-    expect(new URL(result.installUrl).searchParams.get("redirect_uri")).toBe(
-      callback,
-    );
-  });
+      if (kind === "router") {
+        expect(manifest.features.slash_commands[0].url).toBe(
+          `${webhook}/slash-command`,
+        );
+      }
+      const callback =
+        "https://app.example.com/api/webhooks/chatops/slack/oauth/callback";
+      expect(manifest.oauth_config.redirect_urls).toEqual([callback]);
+      expect(new URL(result.installUrl).searchParams.get("redirect_uri")).toBe(
+        callback,
+      );
+    },
+  );
 
   test("retargeting an existing app uses the separate webhook origin", async () => {
     config.chatops.webhookBaseUrl = "https://hooks.example.com";

@@ -5,7 +5,6 @@ import {
   ARCHESTRA_TOOL_SHORT_NAMES,
   type ArchestraToolShortName,
   clientFilterToAgentIds,
-  DEFAULT_ARCHESTRA_TOOL_NAMES,
   DEFAULT_ARCHESTRA_TOOL_SHORT_NAMES,
   getArchestraToolGroupId,
   isAppRuntimeOnlyArchestraToolShortName,

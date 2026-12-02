@@ -183,29 +183,34 @@ describe("Kimi Code image entrypoint", () => {
     { model: "kimi-for-coding", thinking: ["thinking"] },
     { model: "kimi-k2-thinking", thinking: ["thinking"] },
     { model: "moonshot-v1-8k", thinking: [] },
-  ])("declares the thinking support of the Kimi model $model", async ({
-    model,
-    thinking,
-  }) => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
-    try {
-      const { bin, runtime } = await prepare(root);
-      await exec("bash", [path.join(bin, "archestra-kimi")], {
-        cwd: root,
-        env: runtimeEnv({
-          root,
-          mode: "one_shot",
-          ARCHESTRA_AGENT_RUNTIME_MODEL_PROVIDER: "kimi-code",
-          ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL: model,
-        }),
-      });
-      const config = await readToml(path.join(runtime, "kimi", "config.toml"));
-      const models = config.models as Record<string, Record<string, unknown>>;
-      expect(models.archestra.capabilities).toEqual(["tool_use", ...thinking]);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+  ])(
+    "declares the thinking support of the Kimi model $model",
+    async ({ model, thinking }) => {
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
+      try {
+        const { bin, runtime } = await prepare(root);
+        await exec("bash", [path.join(bin, "archestra-kimi")], {
+          cwd: root,
+          env: runtimeEnv({
+            root,
+            mode: "one_shot",
+            ARCHESTRA_AGENT_RUNTIME_MODEL_PROVIDER: "kimi-code",
+            ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL: model,
+          }),
+        });
+        const config = await readToml(
+          path.join(runtime, "kimi", "config.toml"),
+        );
+        const models = config.models as Record<string, Record<string, unknown>>;
+        expect(models.archestra.capabilities).toEqual([
+          "tool_use",
+          ...thinking,
+        ]);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("writes non-ASCII config values as literal TOML text", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
@@ -283,50 +288,53 @@ describe("Kimi Code image entrypoint", () => {
     }
   });
 
-  test.each([
-    "present",
-    "missing",
-  ])("resumes only the recorded session (%s marker)", async (marker) => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
-    try {
-      const { bin, runtime } = await prepare(root);
-      if (marker === "present") {
-        await writeFile(path.join(runtime, "kimi-main-session"), "session_1\n");
-      }
-      const result = await exec("bash", [path.join(bin, "archestra-kimi")], {
-        cwd: root,
-        env: runtimeEnv({
-          root,
-          mode: "interactive",
-          ARCHESTRA_AGENT_RUNTIME_CONTINUE: "1",
-          ARCHESTRA_AGENT_RUNTIME_TASK: "",
-        }),
-      }).catch((error) => error);
+  test.each(["present", "missing"])(
+    "resumes only the recorded session (%s marker)",
+    async (marker) => {
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
+      try {
+        const { bin, runtime } = await prepare(root);
+        if (marker === "present") {
+          await writeFile(
+            path.join(runtime, "kimi-main-session"),
+            "session_1\n",
+          );
+        }
+        const result = await exec("bash", [path.join(bin, "archestra-kimi")], {
+          cwd: root,
+          env: runtimeEnv({
+            root,
+            mode: "interactive",
+            ARCHESTRA_AGENT_RUNTIME_CONTINUE: "1",
+            ARCHESTRA_AGENT_RUNTIME_TASK: "",
+          }),
+        }).catch((error) => error);
 
-      if (marker === "present") {
-        expect(
-          (await readFile(path.join(runtime, "started"), "utf8")).split("\n"),
-        ).toEqual([
-          "archestra-kimi-tui-start",
-          "kimi",
-          "--yolo",
-          "--session",
-          "session_1",
-          "",
-        ]);
-      } else {
-        expect(result.code).toBe(78);
-        expect(result.stderr).toContain(
-          "Cannot resume the saved Kimi Code session",
-        );
-        await expect(
-          readFile(path.join(runtime, "started"), "utf8"),
-        ).rejects.toThrow();
+        if (marker === "present") {
+          expect(
+            (await readFile(path.join(runtime, "started"), "utf8")).split("\n"),
+          ).toEqual([
+            "archestra-kimi-tui-start",
+            "kimi",
+            "--yolo",
+            "--session",
+            "session_1",
+            "",
+          ]);
+        } else {
+          expect(result.code).toBe(78);
+          expect(result.stderr).toContain(
+            "Cannot resume the saved Kimi Code session",
+          );
+          await expect(
+            readFile(path.join(runtime, "started"), "utf8"),
+          ).rejects.toThrow();
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
       }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 });
 
 describe("Kimi Code MCP gateway bridge", () => {
@@ -399,32 +407,33 @@ describe("Kimi Code MCP gateway bridge", () => {
   test.each([
     { name: "a JSON-RPC error", status: 200 },
     { name: "an HTTP rejection without a JSON-RPC answer", status: 401 },
-  ])("records a failed catalog when tools/list returns $name", async ({
-    status,
-  }) => {
-    const gateway = await startGateway(
-      (body) =>
-        body.method === "tools/list"
-          ? status === 200
-            ? { error: { code: -32603, message: "Synthetic failure" } }
-            : { status, body: { error: "unauthorized" } }
-          : { protocolVersion: "2025-03-26", capabilities: {} },
-      [],
-    );
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
-    const bridge = startBridge(root, gateway.url);
-    try {
-      await bridge.request({ method: "initialize" });
-      const listed = await bridge.request({ method: "tools/list" });
-      // Kimi still receives an answer, so it never hangs on the request.
-      expect(listed.error).toBeDefined();
-      expect(await gatewayState(root)).toBe("failed");
-    } finally {
-      bridge.close();
-      await gateway.close();
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+  ])(
+    "records a failed catalog when tools/list returns $name",
+    async ({ status }) => {
+      const gateway = await startGateway(
+        (body) =>
+          body.method === "tools/list"
+            ? status === 200
+              ? { error: { code: -32603, message: "Synthetic failure" } }
+              : { status, body: { error: "unauthorized" } }
+            : { protocolVersion: "2025-03-26", capabilities: {} },
+        [],
+      );
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
+      const bridge = startBridge(root, gateway.url);
+      try {
+        await bridge.request({ method: "initialize" });
+        const listed = await bridge.request({ method: "tools/list" });
+        // Kimi still receives an answer, so it never hangs on the request.
+        expect(listed.error).toBeDefined();
+        expect(await gatewayState(root)).toBe("failed");
+      } finally {
+        bridge.close();
+        await gateway.close();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe("Kimi Code prompt gate", () => {
@@ -433,47 +442,48 @@ describe("Kimi Code prompt gate", () => {
     { state: { state: "ready", tools: 0 }, openappa: "0", allowed: true },
     { state: { state: "ready", tools: 0 }, openappa: "1", allowed: false },
     { state: { state: "failed", tools: 0 }, openappa: "0", allowed: false },
-  ])("decides a delegated prompt for $state (OpenAPPA $openappa)", async ({
-    state,
-    openappa,
-    allowed,
-  }) => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
-    try {
-      const runtime = path.join(root, "runtime");
-      await mkdir(runtime);
-      await writeFile(
-        path.join(runtime, "kimi-gateway-state.json"),
-        JSON.stringify(state),
-      );
-      const result = await runHook(
-        root,
-        "UserPromptSubmit",
-        { session_id: "s-1", prompt: [{ type: "text", text: "Work." }] },
-        { ARCHESTRA_AGENT_RUNTIME_OPENAPPA: openappa },
-      );
-      if (allowed) {
-        expect(result.code).toBe(0);
+  ])(
+    "decides a delegated prompt for $state (OpenAPPA $openappa)",
+    async ({ state, openappa, allowed }) => {
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
+      try {
+        const runtime = path.join(root, "runtime");
+        await mkdir(runtime);
+        await writeFile(
+          path.join(runtime, "kimi-gateway-state.json"),
+          JSON.stringify(state),
+        );
+        const result = await runHook(
+          root,
+          "UserPromptSubmit",
+          { session_id: "s-1", prompt: [{ type: "text", text: "Work." }] },
+          { ARCHESTRA_AGENT_RUNTIME_OPENAPPA: openappa },
+        );
+        if (allowed) {
+          expect(result.code).toBe(0);
+          await expect(
+            stat(path.join(runtime, "turn.failure")),
+          ).rejects.toThrow();
+          return;
+        }
+        // Exit 2 is Kimi's block: the prompt never reaches the model.
+        expect(result.code).toBe(2);
+        expect(
+          JSON.parse(
+            await readFile(path.join(runtime, "turn.failure"), "utf8"),
+          ),
+        ).toMatchObject({ version: 1, code: "mcp_startup" });
+        expect(
+          await readFile(path.join(runtime, "final-answer.txt"), "utf8"),
+        ).toBe(GATEWAY_FAILURE);
         await expect(
-          stat(path.join(runtime, "turn.failure")),
-        ).rejects.toThrow();
-        return;
+          stat(path.join(runtime, "turn-complete.failed")),
+        ).resolves.toBeTruthy();
+      } finally {
+        await rm(root, { recursive: true, force: true });
       }
-      // Exit 2 is Kimi's block: the prompt never reaches the model.
-      expect(result.code).toBe(2);
-      expect(
-        JSON.parse(await readFile(path.join(runtime, "turn.failure"), "utf8")),
-      ).toMatchObject({ version: 1, code: "mcp_startup" });
-      expect(
-        await readFile(path.join(runtime, "final-answer.txt"), "utf8"),
-      ).toBe(GATEWAY_FAILURE);
-      await expect(
-        stat(path.join(runtime, "turn-complete.failed")),
-      ).resolves.toBeTruthy();
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 
   test("leaves a blocked plain prompt for the print-mode driver to report", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
@@ -554,50 +564,50 @@ describe("Kimi Code turn hooks", () => {
       answer: "The Kimi Code turn was cancelled before it completed.\n",
       failure: "kimi_turn_failed",
     },
-  ])("settles a delegated terminal turn after $name", async ({
-    event,
-    payload,
-    ending,
-    answer,
-    failure,
-  }) => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
-    try {
-      const runtime = await sessionWithAnswer(root, "s-1", ending);
-      const result = await runHook(root, event, {
-        session_id: "s-1",
-        ...payload,
-      });
+  ])(
+    "settles a delegated terminal turn after $name",
+    async ({ event, payload, ending, answer, failure }) => {
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
+      try {
+        const runtime = await sessionWithAnswer(root, "s-1", ending);
+        const result = await runHook(root, event, {
+          session_id: "s-1",
+          ...payload,
+        });
 
-      expect(result.code).toBe(0);
-      expect(
-        await readFile(path.join(runtime, "final-answer.txt"), "utf8"),
-      ).toBe(answer);
-      await expect(
-        stat(path.join(runtime, "turn-complete")),
-      ).resolves.toBeTruthy();
-      const transcript = JSON.parse(
-        await readFile(path.join(runtime, "readable-transcript.json"), "utf8"),
-      );
-      expect(transcript.entries.at(-1).text).toBe("The tests pass.");
-      if (failure) {
+        expect(result.code).toBe(0);
         expect(
-          JSON.parse(
-            await readFile(path.join(runtime, "turn.failure"), "utf8"),
-          ),
-        ).toMatchObject({ version: 1, code: failure });
+          await readFile(path.join(runtime, "final-answer.txt"), "utf8"),
+        ).toBe(answer);
         await expect(
-          stat(path.join(runtime, "turn-complete.failed")),
+          stat(path.join(runtime, "turn-complete")),
         ).resolves.toBeTruthy();
-      } else {
-        await expect(
-          stat(path.join(runtime, "turn-complete.failed")),
-        ).rejects.toThrow();
+        const transcript = JSON.parse(
+          await readFile(
+            path.join(runtime, "readable-transcript.json"),
+            "utf8",
+          ),
+        );
+        expect(transcript.entries.at(-1).text).toBe("The tests pass.");
+        if (failure) {
+          expect(
+            JSON.parse(
+              await readFile(path.join(runtime, "turn.failure"), "utf8"),
+            ),
+          ).toMatchObject({ version: 1, code: failure });
+          await expect(
+            stat(path.join(runtime, "turn-complete.failed")),
+          ).resolves.toBeTruthy();
+        } else {
+          await expect(
+            stat(path.join(runtime, "turn-complete.failed")),
+          ).rejects.toThrow();
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
       }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 
   test.each([
     { code: "provider.api_error", status: 503, failure: "kimi_unavailable" },
@@ -616,30 +626,31 @@ describe("Kimi Code turn hooks", () => {
       status: null,
       failure: "kimi_turn_failed",
     },
-  ])("classifies a failed turn's $code ($status) as $failure", async ({
-    code,
-    status,
-    failure,
-  }) => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
-    try {
-      const runtime = await sessionWithAnswer(
-        root,
-        "s-1",
-        failedTurn(code, status),
-      );
-      // Every coded Kimi error carries the same generic name.
-      await runHook(root, "StopFailure", {
-        session_id: "s-1",
-        error_type: "Error2",
-      });
-      expect(
-        JSON.parse(await readFile(path.join(runtime, "turn.failure"), "utf8")),
-      ).toMatchObject({ version: 1, code: failure });
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+  ])(
+    "classifies a failed turn's $code ($status) as $failure",
+    async ({ code, status, failure }) => {
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
+      try {
+        const runtime = await sessionWithAnswer(
+          root,
+          "s-1",
+          failedTurn(code, status),
+        );
+        // Every coded Kimi error carries the same generic name.
+        await runHook(root, "StopFailure", {
+          session_id: "s-1",
+          error_type: "Error2",
+        });
+        expect(
+          JSON.parse(
+            await readFile(path.join(runtime, "turn.failure"), "utf8"),
+          ),
+        ).toMatchObject({ version: 1, code: failure });
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("waits for the turn's recorded end before classifying a failure", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
@@ -680,37 +691,38 @@ describe("Kimi Code turn hooks", () => {
     { event: "PermissionResult", payload: {}, attention: "clear" },
     { event: "TurnStarted", payload: {}, attention: "clear" },
     { event: "StopFailure", payload: {}, attention: "set Waiting for input" },
-  ])("reports $event to Agent Runtime in an interactive session", async ({
-    event,
-    payload,
-    attention,
-  }) => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
-    try {
-      const runtime = await sessionWithAnswer(
-        root,
-        "s-1",
-        completedTurn("end_turn"),
-      );
-      const recorder = await attentionRecorder(root, runtime);
-      await runHook(
-        root,
-        event,
-        { session_id: "s-1", ...payload },
-        {
-          ARCHESTRA_AGENT_RUNTIME_MODE: "interactive",
-          ARCHESTRA_AGENT_ATTENTION_COMMAND: recorder,
-        },
-      );
-      expect(await readFile(path.join(runtime, "attention.log"), "utf8")).toBe(
-        `${attention}\n`,
-      );
-      // An interactive turn stays open for the person in the terminal.
-      await expect(stat(path.join(runtime, "turn-complete"))).rejects.toThrow();
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+  ])(
+    "reports $event to Agent Runtime in an interactive session",
+    async ({ event, payload, attention }) => {
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
+      try {
+        const runtime = await sessionWithAnswer(
+          root,
+          "s-1",
+          completedTurn("end_turn"),
+        );
+        const recorder = await attentionRecorder(root, runtime);
+        await runHook(
+          root,
+          event,
+          { session_id: "s-1", ...payload },
+          {
+            ARCHESTRA_AGENT_RUNTIME_MODE: "interactive",
+            ARCHESTRA_AGENT_ATTENTION_COMMAND: recorder,
+          },
+        );
+        expect(
+          await readFile(path.join(runtime, "attention.log"), "utf8"),
+        ).toBe(`${attention}\n`);
+        // An interactive turn stays open for the person in the terminal.
+        await expect(
+          stat(path.join(runtime, "turn-complete")),
+        ).rejects.toThrow();
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   test.each([
     { name: "another session", sessionId: "other", plain: "0" },
@@ -1046,37 +1058,34 @@ describe("Kimi Code print-mode driver", () => {
 });
 
 describe("Kimi Code session lookup", () => {
-  test.each([
-    "s-*",
-    "s-?",
-    "s-[1]",
-    "../s-1",
-    "a/b",
-  ])("refuses the session id %s without touching any session", async (sessionId) => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
-    try {
-      const runtime = await sessionWithAnswer(
-        root,
-        "s-1",
-        stepEnded("end_turn"),
-      );
-      const result = await exec(
-        "python3",
-        [
-          path.join(IMAGE_BIN, "archestra-kimi-transcript"),
-          sessionId,
-          "--outcome",
-        ],
-        { env: transcriptEnv(root) },
-      ).catch((error) => error);
-      expect(result.code).toBe(65);
-      await expect(
-        stat(path.join(runtime, "readable-transcript.json")),
-      ).rejects.toThrow();
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+  test.each(["s-*", "s-?", "s-[1]", "../s-1", "a/b"])(
+    "refuses the session id %s without touching any session",
+    async (sessionId) => {
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
+      try {
+        const runtime = await sessionWithAnswer(
+          root,
+          "s-1",
+          stepEnded("end_turn"),
+        );
+        const result = await exec(
+          "python3",
+          [
+            path.join(IMAGE_BIN, "archestra-kimi-transcript"),
+            sessionId,
+            "--outcome",
+          ],
+          { env: transcriptEnv(root) },
+        ).catch((error) => error);
+        expect(result.code).toBe(65);
+        await expect(
+          stat(path.join(runtime, "readable-transcript.json")),
+        ).rejects.toThrow();
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("finds the session under whichever project directory holds it", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
@@ -1164,51 +1173,53 @@ describe("Kimi Code terminal starter", () => {
     { mode: "one_shot", running: true, steers: true },
     { mode: "one_shot", running: false, steers: false },
     { mode: "interactive", running: true, steers: false },
-  ])("steers queued messages in $mode mode (turn running: $running)", async ({
-    mode,
-    running,
-    steers,
-  }) => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
-    try {
-      const runtime = path.join(root, "runtime");
-      const shims = path.join(root, "shims");
-      await mkdir(runtime);
-      await mkdir(shims);
-      if (running) await writeFile(path.join(runtime, "kimi-turn-running"), "");
-      // tmux shows the queued-message hint; every call is recorded.
-      await writeFile(
-        path.join(shims, "tmux"),
-        `#!/bin/sh\nprintf '%s\\n' "$*" >> "${runtime}/tmux.log"\n[ "$1" = capture-pane ] && printf '%s\\n' '│ > STEER' '  ↑ to edit · ctrl-s to steer immediately'\nexit 0\n`,
-      );
-      await writeFile(path.join(shims, "kimi"), "#!/bin/sh\nsleep 2\n");
-      await chmod(path.join(shims, "tmux"), 0o755);
-      await chmod(path.join(shims, "kimi"), 0o755);
-      await exec(
-        "python3",
-        [path.join(IMAGE_BIN, "archestra-kimi-tui-start"), "kimi"],
-        {
-          env: {
-            PATH: `${shims}${path.delimiter}${process.env.PATH}`,
-            TMUX_PANE: "%1",
-            ARCHESTRA_AGENT_RUNTIME_DIR: runtime,
-            ARCHESTRA_AGENT_RUNTIME_MODE: mode,
-            // A restore without a task: only the watcher touches the pane.
-            ARCHESTRA_AGENT_RUNTIME_TASK: "",
+  ])(
+    "steers queued messages in $mode mode (turn running: $running)",
+    async ({ mode, running, steers }) => {
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
+      try {
+        const runtime = path.join(root, "runtime");
+        const shims = path.join(root, "shims");
+        await mkdir(runtime);
+        await mkdir(shims);
+        if (running)
+          await writeFile(path.join(runtime, "kimi-turn-running"), "");
+        // tmux shows the queued-message hint; every call is recorded.
+        await writeFile(
+          path.join(shims, "tmux"),
+          `#!/bin/sh\nprintf '%s\\n' "$*" >> "${runtime}/tmux.log"\n[ "$1" = capture-pane ] && printf '%s\\n' '│ > STEER' '  ↑ to edit · ctrl-s to steer immediately'\nexit 0\n`,
+        );
+        await writeFile(path.join(shims, "kimi"), "#!/bin/sh\nsleep 2\n");
+        await chmod(path.join(shims, "tmux"), 0o755);
+        await chmod(path.join(shims, "kimi"), 0o755);
+        await exec(
+          "python3",
+          [path.join(IMAGE_BIN, "archestra-kimi-tui-start"), "kimi"],
+          {
+            env: {
+              PATH: `${shims}${path.delimiter}${process.env.PATH}`,
+              TMUX_PANE: "%1",
+              ARCHESTRA_AGENT_RUNTIME_DIR: runtime,
+              ARCHESTRA_AGENT_RUNTIME_MODE: mode,
+              // A restore without a task: only the watcher touches the pane.
+              ARCHESTRA_AGENT_RUNTIME_TASK: "",
+            },
           },
-        },
-      );
-      const calls = (
-        await readFile(path.join(runtime, "tmux.log"), "utf8").catch(() => "")
-      )
-        .split("\n")
-        .filter(Boolean);
-      expect(calls.some((call) => call === "send-keys -t %1 C-s")).toBe(steers);
-      if (!running) expect(calls).toEqual([]);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+        );
+        const calls = (
+          await readFile(path.join(runtime, "tmux.log"), "utf8").catch(() => "")
+        )
+          .split("\n")
+          .filter(Boolean);
+        expect(calls.some((call) => call === "send-keys -t %1 C-s")).toBe(
+          steers,
+        );
+        if (!running) expect(calls).toEqual([]);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 // =============================================================================

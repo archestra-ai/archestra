@@ -47,16 +47,16 @@ const GROK_CLI_CLIENT_VERSION = "1.0.46";
   );
 });
 
-test.each([
-  "1.0.46",
-  "1.0.45",
-])("leaves the source unchanged for %s", (version) => {
-  const source = 'const GROK_CLI_CLIENT_VERSION = "1.0.46";\n';
-  const result = runUpdater(source, version);
+test.each(["1.0.46", "1.0.45"])(
+  "leaves the source unchanged for %s",
+  (version) => {
+    const source = 'const GROK_CLI_CLIENT_VERSION = "1.0.46";\n';
+    const result = runUpdater(source, version);
 
-  expect(result.status).toBe(0);
-  expect(result.updatedSource).toBe(source);
-});
+    expect(result.status).toBe(0);
+    expect(result.updatedSource).toBe(source);
+  },
+);
 
 test("rejects syntax errors elsewhere in the source file", () => {
   const source =
@@ -68,18 +68,16 @@ test("rejects syntax errors elsewhere in the source file", () => {
   expect(result.updatedSource).toBe(source);
 });
 
-test.each([
-  "1.0.47-alpha.1",
-  "v1.0.47",
-  "1.0.47\nnext",
-  "<html>",
-])("rejects an invalid stable version %s", (version) => {
-  const source = 'const GROK_CLI_CLIENT_VERSION = "1.0.46";\n';
-  const result = runUpdater(source, version);
+test.each(["1.0.47-alpha.1", "v1.0.47", "1.0.47\nnext", "<html>"])(
+  "rejects an invalid stable version %s",
+  (version) => {
+    const source = 'const GROK_CLI_CLIENT_VERSION = "1.0.46";\n';
+    const result = runUpdater(source, version);
 
-  expect(result.status).not.toBe(0);
-  expect(result.updatedSource).toBe(source);
-});
+    expect(result.status).not.toBe(0);
+    expect(result.updatedSource).toBe(source);
+  },
+);
 
 test.each([
   'const OTHER_VERSION = "1.0.46";\n',

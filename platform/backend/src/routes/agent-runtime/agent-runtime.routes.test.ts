@@ -24,6 +24,7 @@ import {
   RuntimeCredentialDefinitionModel,
 } from "@/models";
 import MemberModel from "@/models/member";
+import OrganizationModel from "@/models/organization";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import ServiceAccountModel from "@/models/service-account";
 import { claudeCodeAccountManager } from "@/services/agent-runtime/claude-code-account";
@@ -51,7 +52,6 @@ vi.mock("@/services/agent-runtime/start-task", () => ({
   startDetachedAgentTask: vi.fn(),
 }));
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const oauthServer = useMswServer();
 // Transfer tickets live in the shared cache so any replica can redeem them.
 setupTestCacheManager();
@@ -317,6 +317,58 @@ describe("Agent Runtime routes", () => {
     }
     expect(JSON.stringify(audits)).not.toContain("never-record-native-code");
     expect(JSON.stringify(audits)).not.toContain("sk-ant-oat");
+  });
+
+  test.for([
+    { anthropic: { hidden: true } },
+    { anthropic: { plans: { personal: { hidden: true } } } },
+  ])(
+    "refuses a new Claude Code sign-in when %j turns Claude Code off",
+    async (modelProviderOverrides, { makeAgent }) => {
+      assert(agent.runtime);
+      const claudeAgent = await makeAgent({
+        organizationId,
+        authorId: user.id,
+        agentType: "agent",
+        runtime: {
+          ...agent.runtime,
+          command: ["archestra-claude-code"],
+          inferenceProtocol: "anthropic",
+          credentials: [],
+          claudeCode: { authentication: "subscription" },
+        },
+      });
+      await OrganizationModel.patch(organizationId, { modelProviderOverrides });
+
+      for (const url of [
+        "/api/agent-runtime/claude-code/account",
+        `/api/agents/${claudeAgent.id}/runtime/claude-code/account`,
+      ]) {
+        const started = await app.inject({ method: "POST", url });
+        expect(started.statusCode, url).toBe(400);
+        expect(started.json().error.message).toContain("turned off");
+        // Disconnecting stays possible.
+        expect((await app.inject({ method: "DELETE", url })).statusCode).toBe(
+          200,
+        );
+      }
+    },
+  );
+
+  test("still starts a Claude Code sign-in when only Anthropic API keys are off", async () => {
+    await OrganizationModel.patch(organizationId, {
+      modelProviderOverrides: {
+        anthropic: { plans: { apiKey: { hidden: true } } },
+      },
+    });
+
+    const started = await app.inject({
+      method: "POST",
+      url: "/api/agent-runtime/claude-code/account",
+    });
+
+    expect(started.statusCode, started.body).toBe(200);
+    expect(started.json().state).toBe("awaiting_code");
   });
 
   test("manages the caller's personal Claude Code subscription without an agent and shares it with Claude Code agents", async ({
@@ -854,6 +906,7 @@ describe("Agent Runtime routes", () => {
         message: "Implement the requested change.",
         systemParams: expect.objectContaining({
           projectId: project.id,
+          runtimeMode: "interactive",
           runtimeLimits: expect.objectContaining({
             tier: "S",
             maxDurationHours: 2,
@@ -898,6 +951,113 @@ describe("Agent Runtime routes", () => {
       "Implement the requested change",
     );
     expect(JSON.stringify(audit)).not.toContain("requirements.txt");
+  });
+
+  test("lists an Agent's failed turns since a time, earlier turns of a session included", async () => {
+    // A session whose first turn failed and whose current turn is running:
+    // the default listing shows the current turn only.
+    const earlier = await createTask(agent.id);
+    const earlierRun = await createRun({
+      taskId: earlier.id,
+      actorUserId: user.id,
+      workloadName: "agent-run-continued",
+    });
+    await settleFailedA2ATask({
+      taskId: earlier.id,
+      contextId: earlier.contextId,
+      statusReason: "The Agent Runtime pod failed.",
+      failure: { code: "pod.evicted", retriable: true },
+    });
+    const current = await createTask(agent.id);
+    const currentRun = await createRun({
+      taskId: current.id,
+      actorUserId: user.id,
+      workloadName: "agent-run-continued",
+    });
+    await createWorkspace({ run: currentRun, state: "active" });
+    const other = await createTask(agent.id);
+    await createRun({ taskId: other.id, actorUserId: user.id });
+    await settleFailedA2ATask({
+      taskId: other.id,
+      contextId: other.contextId,
+      statusReason: "The Agent Runtime turn exited with status 1",
+    });
+    expect(earlierRun.workloadName).toBe(currentRun.workloadName);
+
+    const list = async (query: string) => {
+      const response = await app.inject({
+        method: "GET",
+        url: `/api/agents/${agent.id}/runs${query}`,
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return (response.json() as Array<{ taskId: string }>).map(
+        (run) => run.taskId,
+      );
+    };
+
+    expect((await list("")).sort()).toEqual([current.id, other.id].sort());
+    const since = new Date(Date.now() - 60_000).toISOString();
+    expect(
+      (await list(`?failedSince=${encodeURIComponent(since)}`)).sort(),
+    ).toEqual([earlier.id, other.id].sort());
+    expect(
+      await list(`?failedSince=${encodeURIComponent(since)}&limit=1`),
+    ).toHaveLength(1);
+    const later = new Date(Date.now() + 60_000).toISOString();
+    expect(await list(`?failedSince=${encodeURIComponent(later)}`)).toEqual([]);
+    expect(await list("?limit=1")).toHaveLength(1);
+
+    const invalid = await app.inject({
+      method: "GET",
+      url: `/api/agents/${agent.id}/runs?failedSince=yesterday`,
+    });
+    expect(invalid.statusCode).toBe(400);
+  });
+
+  test("starts a service account's run in one-shot mode, so it ends with its turn", async ({
+    makeAgent,
+    makeServiceAccount,
+  }) => {
+    // Nobody attaches to a service account's run: an interactive session
+    // would stay working until its hard deadline.
+    const account = await makeServiceAccount(organizationId, {
+      role: "admin",
+    });
+    const unattended = await makeAgent({
+      organizationId,
+      authorId: user.id,
+      agentType: "agent",
+      runtime: {
+        image: "example.com/coding-agent:latest",
+        command: null,
+        inferenceProtocol: "openai_responses",
+        backend: "kubernetes",
+        steerMode: "pipe",
+        privileged: false,
+        environment: null,
+        credentials: [],
+        ttlHours: null,
+        idleTimeoutMinutes: null,
+      },
+    });
+    const task = await createTask(unattended.id);
+    vi.mocked(startDetachedAgentTask).mockResolvedValue(task);
+    user = { ...user, id: serviceAccountUserId(account.id) };
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/agents/${unattended.id}/runs`,
+      payload: { message: "Triage the issue." },
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(startDetachedAgentTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: { kind: "serviceAccount", id: account.id, organizationId },
+        agentId: unattended.id,
+        systemParams: expect.objectContaining({ runtimeMode: "one_shot" }),
+      }),
+    );
   });
 
   test("exposes a classified failure on run reads and leaves other runs without one", async () => {

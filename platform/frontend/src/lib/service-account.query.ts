@@ -1,10 +1,23 @@
-import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
+import {
+  archestraApiSdk,
+  type archestraApiTypes,
+  RESOURCE_NAME_TAKEN_MESSAGE,
+} from "@archestra/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { runBulkAction, toBulkOutcome } from "@/lib/bulk-action";
+import { getApiErrorType } from "@/lib/utils/api";
 import { parseRoleAssignmentBlocked } from "./role-assignment-blocked";
-import { handleApiError, throwOnApiError, toApiError } from "./utils";
+import { handleApiError, throwOnApiError, toApiError } from "./utils/api";
+
+/** Thrown when create/update is refused because another service account holds the name. */
+export class ServiceAccountNameTakenError extends Error {
+  constructor(message = RESOURCE_NAME_TAKEN_MESSAGE) {
+    super(message);
+    this.name = "ServiceAccountNameTakenError";
+  }
+}
 
 export type ServiceAccount =
   archestraApiTypes.GetServiceAccountsResponses["200"][number];
@@ -60,7 +73,10 @@ export function useServiceAccount(id: string | null) {
     queryFn: async () => {
       if (!id) return null;
       const { data, error } = await getServiceAccount({ path: { id } });
-      throwOnApiError(error, { allowNotFound: true });
+      // The request carries only the ID, so a validation refusal means a
+      // malformed ID that cannot exist.
+      if (getApiErrorType(error) === "api_validation_error") return null;
+      throwOnApiError(error, { allowNotFound: true, toastOnError: false });
 
       return data ?? null;
     },
@@ -75,11 +91,17 @@ export function useCreateServiceAccount() {
     mutationFn: async (
       body: archestraApiTypes.CreateServiceAccountData["body"],
     ) => {
-      const { data, error } = await createServiceAccount({ body });
+      const { data, error, response } = await createServiceAccount({ body });
       if (error) {
-        // A refused role is explained in the dialog, not a toast.
+        // A refused role or taken name is explained in the form, not a toast.
         const blocked = parseRoleAssignmentBlocked(error);
         if (blocked) throw blocked;
+        if (
+          response?.status === 409 ||
+          getApiErrorType(error) === "api_conflict_error"
+        ) {
+          throw new ServiceAccountNameTakenError();
+        }
         handleApiError(error);
         throw toApiError(error);
       }
@@ -88,7 +110,7 @@ export function useCreateServiceAccount() {
     },
     onSuccess: (data) => {
       if (!data) return;
-      toast.success("Service account created successfully");
+      toast.success("Service account created");
       // Also refreshes the label filter's key/value vocabulary, which a new
       // account's labels may have just extended.
       queryClient.invalidateQueries({ queryKey: ["service-accounts"] });
@@ -107,14 +129,20 @@ export function useUpdateServiceAccount() {
       id: string;
       body: archestraApiTypes.UpdateServiceAccountData["body"];
     }) => {
-      const { data, error } = await updateServiceAccount({
+      const { data, error, response } = await updateServiceAccount({
         path: { id },
         body,
       });
       if (error) {
-        // A refused role is explained in the dialog, not a toast.
+        // A refused role or taken name is explained in the form, not a toast.
         const blocked = parseRoleAssignmentBlocked(error);
         if (blocked) throw blocked;
+        if (
+          response?.status === 409 ||
+          getApiErrorType(error) === "api_conflict_error"
+        ) {
+          throw new ServiceAccountNameTakenError();
+        }
         handleApiError(error);
         throw toApiError(error);
       }
@@ -123,7 +151,7 @@ export function useUpdateServiceAccount() {
     },
     onSuccess: (data) => {
       if (!data) return;
-      toast.success("Service account updated successfully");
+      toast.success("Service account updated");
       queryClient.invalidateQueries({ queryKey: ["service-accounts"] });
       queryClient.invalidateQueries({ queryKey: ["service-account", data.id] });
     },
@@ -145,7 +173,7 @@ export function useDeleteServiceAccount() {
     },
     onSuccess: (data) => {
       if (!data) return;
-      toast.success("Service account deleted successfully");
+      toast.success("Service account deleted");
       queryClient.invalidateQueries({ queryKey: ["service-accounts"] });
     },
   });
@@ -175,7 +203,7 @@ export function useCreateServiceAccountToken() {
     },
     onSuccess: (data, variables) => {
       if (!data) return;
-      toast.success("API key created successfully");
+      toast.success("API key created");
       queryClient.invalidateQueries({ queryKey: ["service-accounts"] });
       queryClient.invalidateQueries({
         queryKey: ["service-account", variables.id],
@@ -249,7 +277,7 @@ export function useDeleteServiceAccountToken() {
     },
     onSuccess: (data, variables) => {
       if (!data) return;
-      toast.success("API key deleted successfully");
+      toast.success("API key revoked");
       queryClient.invalidateQueries({ queryKey: ["service-accounts"] });
       queryClient.invalidateQueries({
         queryKey: ["service-account", variables.id],
@@ -296,41 +324,6 @@ export function useBulkServiceAccountTokenAction() {
         },
       }),
     onSettled: (_data, _error, variables) => {
-      queryClient.invalidateQueries({ queryKey: ["service-accounts"] });
-      queryClient.invalidateQueries({
-        queryKey: ["service-account", variables.id],
-      });
-    },
-  });
-}
-
-export function useUpdateServiceAccountToken() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({
-      id,
-      tokenId,
-      body,
-    }: {
-      id: string;
-      tokenId: string;
-      body: archestraApiTypes.UpdateServiceAccountTokenData["body"];
-    }) => {
-      const { data, error } = await updateServiceAccountToken({
-        path: { id, tokenId },
-        body,
-      });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
-
-      return data;
-    },
-    onSuccess: (data, variables) => {
-      if (!data) return;
-      toast.success("API key updated successfully");
       queryClient.invalidateQueries({ queryKey: ["service-accounts"] });
       queryClient.invalidateQueries({
         queryKey: ["service-account", variables.id],

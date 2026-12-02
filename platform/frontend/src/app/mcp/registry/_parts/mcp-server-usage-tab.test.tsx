@@ -160,9 +160,8 @@ test("explains the empty case instead of rendering an empty list", async () => {
 });
 
 test("catalog cards share one global preview and only a dense catalog needs a fallback", async () => {
-  const { useMcpUsageSummary } = await import(
-    "@/lib/mcp/mcp-agent-usage.query"
-  );
+  const { useMcpUsageSummary } =
+    await import("@/lib/mcp/mcp-agent-usage.query");
   const all = Array.from({ length: 105 }, (_, i) => ({
     id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
     name: `Auto ${String(i).padStart(3, "0")}`,

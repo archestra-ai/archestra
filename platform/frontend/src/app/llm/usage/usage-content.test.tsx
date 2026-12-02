@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
 import type { ReactNode } from "react";
+import { BrowserRouter } from "react-router";
 import {
   afterAll,
   afterEach,
@@ -20,8 +21,8 @@ import {
   it,
   vi,
 } from "vitest";
-import { makeUsageData } from "./usage.test-data";
 import { UsageContent } from "./usage-content";
+import { makeUsageData } from "./usage.test-data";
 
 vi.mock("recharts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("recharts")>();
@@ -69,13 +70,15 @@ vi.mock("recharts", async (importOriginal) => {
 
 const render = (ui: ReactNode) =>
   renderUi(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      {ui}
-    </QueryClientProvider>,
+    <BrowserRouter>
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        {ui}
+      </QueryClientProvider>
+    </BrowserRouter>,
   );
 
 const server = setupServer();
@@ -92,31 +95,38 @@ describe("usage exploration", () => {
     [9, "$9.00"],
     [-0.25, "-$0.25"],
     [0, "$0.00"],
-  ])("explores personal net savings %s without inventing a model breakdown", async (net, formatted) => {
-    const user = userEvent.setup();
-    const data = makeUsageData();
-    data.breakdown.tokenMix.cacheSavings = net;
-    render(<UsageContent {...data} />);
-    await user.click(screen.getByRole("button", { name: /^Show / }));
-    await user.click(
-      screen.getByRole("menuitem", { name: "Net cache savings" }),
-    );
-    expect(screen.getByRole("button", { name: "by All usage" })).toBeVisible();
-    expect(screen.getAllByText(formatted).length).toBeGreaterThan(0);
-    expect(screen.getByText(/including subscription usage/)).toBeVisible();
-    expect(screen.getByRole("button", { name: /^Pivot$/i })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Lines" })).toBeDisabled();
-    expect(within(screen.getByRole("table")).getByText("$1.00")).toBeVisible();
-    expect(
-      screen.queryByRole("region", { name: "Prompt caching" }),
-    ).not.toBeInTheDocument();
-    if (net < 0) {
-      await user.click(screen.getByRole("button", { name: "Stacked bars" }));
+  ])(
+    "explores personal net savings %s without inventing a model breakdown",
+    async (net, formatted) => {
+      const user = userEvent.setup();
+      const data = makeUsageData();
+      data.breakdown.tokenMix.cacheSavings = net;
+      render(<UsageContent {...data} />);
+      await user.click(screen.getByRole("button", { name: /^Show / }));
+      await user.click(
+        screen.getByRole("menuitem", { name: "Net cache savings" }),
+      );
       expect(
-        within(screen.getByRole("tooltip")).getByText(formatted),
+        screen.getByRole("button", { name: "by All usage" }),
       ).toBeVisible();
-    }
-  });
+      expect(screen.getAllByText(formatted).length).toBeGreaterThan(0);
+      expect(screen.getByText(/including subscription usage/)).toBeVisible();
+      expect(screen.getByRole("button", { name: /^Pivot$/i })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Lines" })).toBeDisabled();
+      expect(
+        within(screen.getByRole("table")).getByText("$1.00"),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("region", { name: "Prompt caching" }),
+      ).not.toBeInTheDocument();
+      if (net < 0) {
+        await user.click(screen.getByRole("button", { name: "Stacked bars" }));
+        expect(
+          within(screen.getByRole("tooltip")).getByText(formatted),
+        ).toBeVisible();
+      }
+    },
+  );
   it("charts cache reads and writes as selectable personal metrics and exports them", async () => {
     const user = userEvent.setup();
     const downloads = captureDownloads();

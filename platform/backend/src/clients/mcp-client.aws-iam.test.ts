@@ -22,7 +22,6 @@ let signedCalls: { caller: unknown; accessKey: string | undefined }[];
 /** The access key each tools/list was signed with. */
 let listedBy: (string | undefined)[];
 
-// biome-ignore lint/correctness/useHookAtTopLevel: registers test lifecycle hooks, not a React hook
 useMswServer(
   // Each role session gets an access key naming the session it belongs to.
   http.post("https://sts.us-east-1.amazonaws.com/", async ({ request }) => {

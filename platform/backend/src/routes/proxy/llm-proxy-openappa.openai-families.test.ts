@@ -261,109 +261,111 @@ describe("OpenAPPA client trajectory binding on the OpenAI families", () => {
     ["opencode", "kilo"].flatMap((client) =>
       [false, true].map((multiple) => ({ client, multiple })),
     ),
-  )("returns ordinary gateway question answers through the $client native form (multiple=$multiple)", async ({
-    client,
-    multiple,
-  }) => {
-    const labels = Array.from(
-      { length: multiple ? 12 : 2 },
-      (_, i) => `Format ${i + 1}`,
-    );
-    const questionText = "Which report format?";
-    let calls = [
-      {
-        id: "call_format",
-        name: "archestra__ask_user",
-        arguments: JSON.stringify({
-          question: questionText,
-          options: labels.map((label) => ({ label })),
-          allowMultiple: multiple,
-        }),
-      },
-    ];
-    vi.spyOn(openaiAdapterFactory, "createClient").mockImplementation(() => {
-      const provider = createOpenAiTestClient({ nonStreamingToolCalls: calls });
-      const create = provider.chat.completions.create;
-      provider.chat.completions.create = async (params) => {
-        providerBodies.push(structuredClone(params));
-        return create(params);
-      };
-      return provider as never;
-    });
-    const body = openCodePayload();
-    const tools = [
-      ...body.tools,
-      ...["archestra__ask_user", "question"].map((name) => ({
-        type: "function",
-        function: {
-          name,
-          description: name,
-          parameters: { type: "object", properties: {} },
-        },
-      })),
-    ];
-    const headers = {
-      ...internalCallHeader(),
-      ...openCodeHeaders(),
-      "user-agent": `${client}/1.18.29`,
-      "x-session-id": OPENCODE_SESSION,
-    };
-    const messages = [{ role: "user", content: "Choose a report format." }];
-    const asked = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/chat/completions`,
-      remoteAddress: "127.0.0.1",
-      headers,
-      payload: { ...body, stream: false, tools, messages },
-    });
-    expect(asked.statusCode, asked.body).toBe(200);
-    const question = asked.json().choices[0].message.tool_calls[0];
-    expect(question.function.name).toBe("question");
-    expect(JSON.parse(question.function.arguments)).toEqual({
-      questions: [
+  )(
+    "returns ordinary gateway question answers through the $client native form (multiple=$multiple)",
+    async ({ client, multiple }) => {
+      const labels = Array.from(
+        { length: multiple ? 12 : 2 },
+        (_, i) => `Format ${i + 1}`,
+      );
+      const questionText = "Which report format?";
+      let calls = [
         {
-          question: questionText,
-          header: expect.any(String),
-          options: labels.map((label) => ({ label, description: label })),
-          multiple,
+          id: "call_format",
+          name: "archestra__ask_user",
+          arguments: JSON.stringify({
+            question: questionText,
+            options: labels.map((label) => ({ label })),
+            allowMultiple: multiple,
+          }),
         },
-      ],
-    });
-    const selected = multiple ? [labels[0], labels.at(-1)] : [labels.at(-1)];
-    const answer = `User has answered your questions: "${questionText}"="${selected.join(", ")}". You can now continue with the user's answers in mind.`;
-    calls = [];
-    providerBodies.length = 0;
-    const answered = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/chat/completions`,
-      remoteAddress: "127.0.0.1",
-      headers,
-      payload: {
-        ...body,
-        stream: false,
-        tools,
-        messages: [
-          ...messages,
-          { role: "assistant", content: null, tool_calls: [question] },
-          { role: "tool", tool_call_id: question.id, content: answer },
+      ];
+      vi.spyOn(openaiAdapterFactory, "createClient").mockImplementation(() => {
+        const provider = createOpenAiTestClient({
+          nonStreamingToolCalls: calls,
+        });
+        const create = provider.chat.completions.create;
+        provider.chat.completions.create = async (params) => {
+          providerBodies.push(structuredClone(params));
+          return create(params);
+        };
+        return provider as never;
+      });
+      const body = openCodePayload();
+      const tools = [
+        ...body.tools,
+        ...["archestra__ask_user", "question"].map((name) => ({
+          type: "function",
+          function: {
+            name,
+            description: name,
+            parameters: { type: "object", properties: {} },
+          },
+        })),
+      ];
+      const headers = {
+        ...internalCallHeader(),
+        ...openCodeHeaders(),
+        "user-agent": `${client}/1.18.29`,
+        "x-session-id": OPENCODE_SESSION,
+      };
+      const messages = [{ role: "user", content: "Choose a report format." }];
+      const asked = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${agent.id}/chat/completions`,
+        remoteAddress: "127.0.0.1",
+        headers,
+        payload: { ...body, stream: false, tools, messages },
+      });
+      expect(asked.statusCode, asked.body).toBe(200);
+      const question = asked.json().choices[0].message.tool_calls[0];
+      expect(question.function.name).toBe("question");
+      expect(JSON.parse(question.function.arguments)).toEqual({
+        questions: [
+          {
+            question: questionText,
+            header: expect.any(String),
+            options: labels.map((label) => ({ label, description: label })),
+            multiple,
+          },
         ],
-      },
-    });
-    expect(answered.statusCode, answered.body).toBe(200);
-    const sent = providerBodies.at(-1) as {
-      messages: Array<{
-        role: string;
-        tool_call_id?: string;
-        content: unknown;
-      }>;
-    };
-    expect(
-      sent.messages.find(
-        (message) =>
-          message.role === "tool" && message.tool_call_id === question.id,
-      ),
-    ).toMatchObject({ content: answer });
-  });
+      });
+      const selected = multiple ? [labels[0], labels.at(-1)] : [labels.at(-1)];
+      const answer = `User has answered your questions: "${questionText}"="${selected.join(", ")}". You can now continue with the user's answers in mind.`;
+      calls = [];
+      providerBodies.length = 0;
+      const answered = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${agent.id}/chat/completions`,
+        remoteAddress: "127.0.0.1",
+        headers,
+        payload: {
+          ...body,
+          stream: false,
+          tools,
+          messages: [
+            ...messages,
+            { role: "assistant", content: null, tool_calls: [question] },
+            { role: "tool", tool_call_id: question.id, content: answer },
+          ],
+        },
+      });
+      expect(answered.statusCode, answered.body).toBe(200);
+      const sent = providerBodies.at(-1) as {
+        messages: Array<{
+          role: string;
+          tool_call_id?: string;
+          content: unknown;
+        }>;
+      };
+      expect(
+        sent.messages.find(
+          (message) =>
+            message.role === "tool" && message.tool_call_id === question.id,
+        ),
+      ).toMatchObject({ content: answer });
+    },
+  );
 
   test.for(
     ["incomplete", "content_filter", "failed", "eof"].flatMap((terminal) =>
@@ -371,222 +373,225 @@ describe("OpenAPPA client trajectory binding on the OpenAI families", () => {
         [false, true].map((child) => ({ terminal, stream, child })),
       ),
     ),
-  )("fails the real subscription Chat client without ending the governed turn (terminal=$terminal, stream=$stream, child=$child)", async ({
-    terminal,
-    stream,
-    child,
-  }) => {
-    const success = vi.fn(async () => undefined);
-    const error = vi.fn(async () => undefined);
-    const cleanup = vi.fn(async () => undefined);
-    const unregister = registerLlmProxyPlugin({
-      id: "test-subscription-terminal",
-      onPrepareToolCalls: success,
-      onToolCalls: success,
-      buffersModelResponse: () => child,
-      onBufferedModelResponse: success,
-      onModelResponse: success,
-      onComplete: success,
-      onError: error,
-      onCleanup: cleanup,
-    });
-    let upstreamCalls = 0;
-    const usage = {
-      input_tokens: 10,
-      input_tokens_details: { cached_tokens: 3 },
-      output_tokens: 7,
-      total_tokens: 17,
-    };
-    const incomplete =
-      terminal === "incomplete" || terminal === "content_filter";
-    const nativeEvents = [
-      {
-        type: "response.created",
-        response: {
-          id: "resp_subscription_partial",
-          status: "in_progress",
-          output: [],
-          usage,
-        },
-      },
-      {
-        type: "response.output_text.delta",
-        delta: "Partial subscription answer",
-      },
-      {
-        type: "response.output_item.added",
-        item: {
-          id: "fc_subscription_partial",
-          type: "function_call",
-          call_id: "call_subscription_partial",
-          name: "get_weather",
-          arguments: '{"location":',
-        },
-      },
-      ...(terminal === "eof"
-        ? []
-        : [
-            {
-              type: incomplete ? "response.incomplete" : "response.failed",
-              response: {
-                id: "resp_subscription_partial",
-                status: incomplete ? "incomplete" : "failed",
-                output: [],
-                incomplete_details: incomplete
-                  ? {
-                      reason:
-                        terminal === "content_filter"
-                          ? "content_filter"
-                          : "max_messages",
-                    }
-                  : null,
-                error: incomplete
-                  ? null
-                  : { code: "server_error", message: "Provider failed" },
-                usage,
-              },
-            },
-          ]),
-    ];
-    const respond = async (request: Request) => {
-      expect(new URL(request.url).pathname).toMatch(/\/responses$/);
-      upstreamCalls += 1;
-      const body = (await request.json()) as {
-        stream: boolean;
-        input: unknown[];
+  )(
+    "fails the real subscription Chat client without ending the governed turn (terminal=$terminal, stream=$stream, child=$child)",
+    async ({ terminal, stream, child }) => {
+      const success = vi.fn(async () => undefined);
+      const error = vi.fn(async () => undefined);
+      const cleanup = vi.fn(async () => undefined);
+      const unregister = registerLlmProxyPlugin({
+        id: "test-subscription-terminal",
+        onPrepareToolCalls: success,
+        onToolCalls: success,
+        buffersModelResponse: () => child,
+        onBufferedModelResponse: success,
+        onModelResponse: success,
+        onComplete: success,
+        onError: error,
+        onCleanup: cleanup,
+      });
+      let upstreamCalls = 0;
+      const usage = {
+        input_tokens: 10,
+        input_tokens_details: { cached_tokens: 3 },
+        output_tokens: 7,
+        total_tokens: 17,
       };
-      expect(body.stream).toBe(true);
-      return new HttpResponse(
-        nativeEvents
-          .map(
-            (event) =>
-              `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
-          )
-          .join(""),
+      const incomplete =
+        terminal === "incomplete" || terminal === "content_filter";
+      const nativeEvents = [
         {
-          headers: { "content-type": "text/event-stream" },
-        },
-      );
-    };
-    vi.spyOn(openaiAdapterFactory, "createClient").mockImplementation(
-      (_key, options) =>
-        createOpenAiCodexClient({
-          options,
-          innerFetch: async (input, init) => respond(new Request(input, init)),
-          credential: {
-            refreshToken: "test-refresh-token",
-            accountId: "test-account",
-            accessToken: "test-access-token",
-            accessTokenExpiresAtMs: Date.now() + 60 * 60 * 1000,
+          type: "response.created",
+          response: {
+            id: "resp_subscription_partial",
+            status: "in_progress",
+            output: [],
+            usage,
           },
-        }),
-    );
-    try {
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/openai/${agent.id}/chat/completions`,
-        remoteAddress: "127.0.0.1",
-        headers: {
-          ...internalCallHeader(),
-          ...openCodeHeaders(),
-          "x-session-id": "subscription-parent",
-          ...(child ? { "x-opencode-session": "subscription-child" } : {}),
         },
-        payload: { ...openCodePayload(), stream },
-      });
-      expect(upstreamCalls, response.body).toBe(1);
-      expect(response.statusCode, response.body).toBe(
-        incomplete || stream ? 200 : 502,
-      );
-      expect(response.body).not.toContain("call_subscription_partial");
-      expect(response.body).not.toContain("finished subagent");
-      if (child)
-        expect(response.body).not.toContain("Partial subscription answer");
-      const frames =
-        stream && response.statusCode === 200
-          ? response.body
-              .split("\n")
-              .filter(
-                (line) => line.startsWith("data: ") && line !== "data: [DONE]",
-              )
-              .map((line) => JSON.parse(line.slice(6)))
-          : [];
-      if (incomplete) {
-        const reason =
-          terminal === "content_filter" ? "content_filter" : "length";
-        if (stream) {
-          expect(
-            frames.filter(
-              (frame) => frame.choices?.[0]?.finish_reason === reason,
-            ),
-          ).toHaveLength(1);
-          expect(frames.some((frame) => frame.error)).toBe(false);
-          if (!child) {
-            expect(
-              frames
-                .map((frame) => frame.choices?.[0]?.delta?.content ?? "")
-                .join(""),
-            ).toContain("Partial subscription answer");
-          }
-        } else {
-          expect(response.json().choices[0]).toMatchObject({
-            message: { content: child ? "" : "Partial subscription answer" },
-            finish_reason: reason,
-          });
-        }
-      } else if (frames.length > 0) {
-        expect(frames.filter((frame) => frame.error)).toHaveLength(1);
-        expect(frames.some((frame) => frame.choices?.[0]?.finish_reason)).toBe(
-          false,
-        );
-      }
-      expect(success).not.toHaveBeenCalled();
-      expect(error).toHaveBeenCalledOnce();
-      expect(cleanup).toHaveBeenCalledOnce();
-      expect(
-        events.some((event) =>
-          ["tool_call", "child_end", "turn_end"].includes(String(event.event)),
-        ),
-      ).toBe(false);
-      expect(
-        Boolean(
-          events.find((event) => event.event === "session_start")?.parent_id,
-        ),
-      ).toBe(child);
-      const records = await InteractionModel.getAllInteractionsForProfile(
-        agent.id,
-      );
-      expect(records).toHaveLength(1);
-      expect(records[0]).toMatchObject({
-        inputTokens: 7,
-        outputTokens: 7,
-        cacheReadTokens: 3,
-      });
-      expect(records[0].response).toMatchObject({
-        object: "chat.completion",
-        provider_response_id: "resp_subscription_partial",
-        status: terminal === "failed" ? "failed" : "incomplete",
-        choices: [
+        {
+          type: "response.output_text.delta",
+          delta: "Partial subscription answer",
+        },
+        {
+          type: "response.output_item.added",
+          item: {
+            id: "fc_subscription_partial",
+            type: "function_call",
+            call_id: "call_subscription_partial",
+            name: "get_weather",
+            arguments: '{"location":',
+          },
+        },
+        ...(terminal === "eof"
+          ? []
+          : [
+              {
+                type: incomplete ? "response.incomplete" : "response.failed",
+                response: {
+                  id: "resp_subscription_partial",
+                  status: incomplete ? "incomplete" : "failed",
+                  output: [],
+                  incomplete_details: incomplete
+                    ? {
+                        reason:
+                          terminal === "content_filter"
+                            ? "content_filter"
+                            : "max_messages",
+                      }
+                    : null,
+                  error: incomplete
+                    ? null
+                    : { code: "server_error", message: "Provider failed" },
+                  usage,
+                },
+              },
+            ]),
+      ];
+      const respond = async (request: Request) => {
+        expect(new URL(request.url).pathname).toMatch(/\/responses$/);
+        upstreamCalls += 1;
+        const body = (await request.json()) as {
+          stream: boolean;
+          input: unknown[];
+        };
+        expect(body.stream).toBe(true);
+        return new HttpResponse(
+          nativeEvents
+            .map(
+              (event) =>
+                `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+            )
+            .join(""),
           {
-            message: { content: "Partial subscription answer" },
-            finish_reason: incomplete
-              ? terminal === "content_filter"
-                ? "content_filter"
-                : "length"
-              : "error",
+            headers: { "content-type": "text/event-stream" },
           },
-        ],
-        usage: { prompt_tokens: 10, completion_tokens: 7 },
-      });
-      if (terminal === "eof")
-        expect(records[0].response).toMatchObject({
-          incomplete_details: null,
-          error: { code: "proxy_stream_incomplete" },
+        );
+      };
+      vi.spyOn(openaiAdapterFactory, "createClient").mockImplementation(
+        (_key, options) =>
+          createOpenAiCodexClient({
+            options,
+            innerFetch: async (input, init) =>
+              respond(new Request(input, init)),
+            credential: {
+              refreshToken: "test-refresh-token",
+              accountId: "test-account",
+              accessToken: "test-access-token",
+              accessTokenExpiresAtMs: Date.now() + 60 * 60 * 1000,
+            },
+          }),
+      );
+      try {
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/openai/${agent.id}/chat/completions`,
+          remoteAddress: "127.0.0.1",
+          headers: {
+            ...internalCallHeader(),
+            ...openCodeHeaders(),
+            "x-session-id": "subscription-parent",
+            ...(child ? { "x-opencode-session": "subscription-child" } : {}),
+          },
+          payload: { ...openCodePayload(), stream },
         });
-    } finally {
-      unregister();
-    }
-  });
+        expect(upstreamCalls, response.body).toBe(1);
+        expect(response.statusCode, response.body).toBe(
+          incomplete || stream ? 200 : 502,
+        );
+        expect(response.body).not.toContain("call_subscription_partial");
+        expect(response.body).not.toContain("finished subagent");
+        if (child)
+          expect(response.body).not.toContain("Partial subscription answer");
+        const frames =
+          stream && response.statusCode === 200
+            ? response.body
+                .split("\n")
+                .filter(
+                  (line) =>
+                    line.startsWith("data: ") && line !== "data: [DONE]",
+                )
+                .map((line) => JSON.parse(line.slice(6)))
+            : [];
+        if (incomplete) {
+          const reason =
+            terminal === "content_filter" ? "content_filter" : "length";
+          if (stream) {
+            expect(
+              frames.filter(
+                (frame) => frame.choices?.[0]?.finish_reason === reason,
+              ),
+            ).toHaveLength(1);
+            expect(frames.some((frame) => frame.error)).toBe(false);
+            if (!child) {
+              expect(
+                frames
+                  .map((frame) => frame.choices?.[0]?.delta?.content ?? "")
+                  .join(""),
+              ).toContain("Partial subscription answer");
+            }
+          } else {
+            expect(response.json().choices[0]).toMatchObject({
+              message: { content: child ? "" : "Partial subscription answer" },
+              finish_reason: reason,
+            });
+          }
+        } else if (frames.length > 0) {
+          expect(frames.filter((frame) => frame.error)).toHaveLength(1);
+          expect(
+            frames.some((frame) => frame.choices?.[0]?.finish_reason),
+          ).toBe(false);
+        }
+        expect(success).not.toHaveBeenCalled();
+        expect(error).toHaveBeenCalledOnce();
+        expect(cleanup).toHaveBeenCalledOnce();
+        expect(
+          events.some((event) =>
+            ["tool_call", "child_end", "turn_end"].includes(
+              String(event.event),
+            ),
+          ),
+        ).toBe(false);
+        expect(
+          Boolean(
+            events.find((event) => event.event === "session_start")?.parent_id,
+          ),
+        ).toBe(child);
+        const records = await InteractionModel.getAllInteractionsForProfile(
+          agent.id,
+        );
+        expect(records).toHaveLength(1);
+        expect(records[0]).toMatchObject({
+          inputTokens: 7,
+          outputTokens: 7,
+          cacheReadTokens: 3,
+        });
+        expect(records[0].response).toMatchObject({
+          object: "chat.completion",
+          provider_response_id: "resp_subscription_partial",
+          status: terminal === "failed" ? "failed" : "incomplete",
+          choices: [
+            {
+              message: { content: "Partial subscription answer" },
+              finish_reason: incomplete
+                ? terminal === "content_filter"
+                  ? "content_filter"
+                  : "length"
+                : "error",
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 7 },
+        });
+        if (terminal === "eof")
+          expect(records[0].response).toMatchObject({
+            incomplete_details: null,
+            error: { code: "proxy_stream_incomplete" },
+          });
+      } finally {
+        unregister();
+      }
+    },
+  );
 
   test.for(
     (["incomplete", "failed"] as const).flatMap((status) =>
@@ -594,825 +599,850 @@ describe("OpenAPPA client trajectory binding on the OpenAI families", () => {
         [false, true].map((child) => ({ status, stream, child })),
       ),
     ),
-  )("keeps a Responses $status generation failed (stream=$stream, child=$child)", async ({
-    status,
-    stream,
-    child,
-  }, { makeUser, makeMember }) => {
-    const dispatch = native.dispatchHook.getMockImplementation();
-    native.dispatchHook.mockImplementation(async (raw: string) => {
-      const event = JSON.parse(raw);
-      if (event.event === "tool_call" && event.tool === "web_search") {
-        events.push(event);
-        return JSON.stringify({
-          decision: "deny_call",
-          feedback: "Search results are not admitted",
-          offers: [],
-          review: [],
-        });
-      }
-      return dispatch?.(raw);
-    });
-    const prepareCalls = vi.fn(async () => undefined);
-    const toolCalls = vi.fn(async () => undefined);
-    const hostedCalls = vi.fn(async () => undefined);
-    const bufferedResponse = vi.fn(async () => undefined);
-    const modelResponse = vi.fn(async () => undefined);
-    const complete = vi.fn(async () => undefined);
-    const cleanup = vi.fn(async () => undefined);
-    const error = vi.fn(async () => {
-      if (status === "failed" && stream && !child) {
-        throw new Error("Error hook failed");
-      }
-    });
-    const unregister = registerLlmProxyPlugin({
-      id: "test-terminal-failure",
-      onPrepareToolCalls: prepareCalls,
-      onToolCalls: toolCalls,
-      onHostedToolCalls: hostedCalls,
-      buffersModelResponse: () => child,
-      onBufferedModelResponse: bufferedResponse,
-      onModelResponse: modelResponse,
-      onComplete: complete,
-      onError: error,
-      onCleanup: cleanup,
-    });
-    const reasoning = {
-      id: "rs_partial",
-      type: "reasoning",
-      summary: [{ type: "summary_text", text: "PARTIAL_REASONING_MARKER" }],
-    };
-    const message = {
-      id: "msg_partial",
-      type: "message",
-      role: "assistant",
-      status: "incomplete",
-      content: [
-        { type: "output_text", text: "Partial answer", annotations: [] },
-      ],
-    };
-    const search = {
-      id: "ws_partial",
-      type: "web_search_call",
-      status: "completed",
-      action: { type: "search", query: "UNADMITTED_RAW_SEARCH_MARKER" },
-    };
-    const dependentMessage = {
-      ...message,
-      id: "msg_after_search",
-      content: [
-        {
-          type: "output_text",
-          text: "UNADMITTED_SEARCH_DERIVED_MARKER",
-          annotations: [],
-        },
-      ],
-    };
-    const call = {
-      id: "fc_partial",
-      type: "function_call",
-      call_id: "call_partial",
-      name: "exec_command",
-      arguments: '{"cmd":',
-      status: "incomplete",
-    };
-    const custom = {
-      id: "ct_partial",
-      type: "custom_tool_call",
-      call_id: "custom_partial",
-      name: "apply_patch",
-      input: "*** Begin Patch",
-      status: "incomplete",
-    };
-    const terminal = {
-      id: "resp_failure",
-      object: "response",
-      created_at: 123,
-      model: "gpt-5.5",
-      status,
-      // Streamed items must survive even when the final envelope omits them.
-      output: stream
-        ? []
-        : [reasoning, message, search, dependentMessage, call, custom],
-      incomplete_details:
-        status === "incomplete" ? { reason: "max_messages" } : null,
-      error:
-        status === "failed"
-          ? { code: "server_error", message: "Provider failed" }
-          : null,
-      usage:
-        status === "failed"
-          ? null
-          : {
-              input_tokens: 10,
-              input_tokens_details: { cached_tokens: 3 },
-              output_tokens: 7,
-              output_tokens_details: { reasoning_tokens: 5 },
-              total_tokens: 17,
-            },
-    };
-    const respond = () => {
-      if (!stream) return HttpResponse.json(terminal);
-      const nativeEvents: unknown[] = [
-        {
-          type: "response.created",
-          sequence_number: 0,
-          response: { ...terminal, status: "in_progress", output: [] },
-        },
-      ];
-      let sequence = 1;
-      for (const [output_index, item] of [
-        reasoning,
-        message,
-        search,
-        dependentMessage,
-        call,
-        custom,
-      ].entries()) {
-        nativeEvents.push({
-          type: "response.output_item.added",
-          sequence_number: sequence++,
-          output_index,
-          item,
-        });
-        if (item === message || item === dependentMessage)
-          nativeEvents.push({
-            type: "response.output_text.delta",
-            sequence_number: sequence++,
-            output_index,
-            content_index: 0,
-            item_id: item.id,
-            delta: item.content[0].text,
+  )(
+    "keeps a Responses $status generation failed (stream=$stream, child=$child)",
+    async ({ status, stream, child }, { makeUser, makeMember }) => {
+      const dispatch = native.dispatchHook.getMockImplementation();
+      native.dispatchHook.mockImplementation(async (raw: string) => {
+        const event = JSON.parse(raw);
+        if (event.event === "tool_call" && event.tool === "web_search") {
+          events.push(event);
+          return JSON.stringify({
+            decision: "deny_call",
+            feedback: "Search results are not admitted",
+            offers: [],
+            review: [],
           });
-        nativeEvents.push({
-          type: "response.output_item.done",
-          sequence_number: sequence++,
-          output_index,
-          item,
-        });
-      }
-      nativeEvents.push({
-        type: `response.${status}`,
-        sequence_number: sequence++,
-        response: terminal,
-      });
-      return new HttpResponse(
-        nativeEvents
-          .map((event) => `data: ${JSON.stringify(event)}\n\n`)
-          .join(""),
-        { headers: { "content-type": "text/event-stream" } },
-      );
-    };
-    vi.spyOn(openAiResponsesAdapterFactory, "createClient").mockImplementation(
-      () =>
-        new OpenAIProvider({
-          apiKey: "test-key",
-          baseURL: "https://native-responses.test/v1",
-          maxRetries: 0,
-          fetch: async (input) => {
-            expect(
-              new URL(input instanceof Request ? input.url : String(input))
-                .pathname,
-            ).toBe("/v1/responses");
-            return respond();
-          },
-        }),
-    );
-    try {
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/openai/${agent.id}/responses`,
-        remoteAddress: "127.0.0.1",
-        headers: { ...internalCallHeader(), ...codexHeaders() },
-        payload: {
-          ...codexPayload({
-            session_id: CODEX_SESSION,
-            thread_id: child ? CODEX_FORK_THREAD : CODEX_THREAD,
-            ...(child ? { parent_thread_id: CODEX_THREAD } : {}),
-          }),
-          stream,
-          tools: [
-            ...codexPayload({}).tools,
-            { type: "custom", name: "apply_patch" },
-            { type: "web_search" },
-          ],
-        },
-      });
-      expect(response.statusCode, response.body).toBe(200);
-      const frames = stream
-        ? response.body
-            .split("\n")
-            .filter(
-              (line) => line.startsWith("data: ") && line !== "data: [DONE]",
-            )
-            .map((line) => JSON.parse(line.slice("data: ".length)))
-        : [];
-      if (stream) {
-        expect(
-          frames.filter((frame) => frame.type === `response.${status}`),
-        ).toHaveLength(1);
-        expect(
-          frames.some((frame) => frame.type === "response.completed"),
-        ).toBe(false);
-        expect(frames.some((frame) => frame.type === "error")).toBe(false);
-        expect(
-          frames.some(
-            (frame) =>
-              frame.item?.type === "function_call" ||
-              frame.item?.type === "custom_tool_call" ||
-              frame.type === "response.function_call_arguments.delta" ||
-              frame.type === "response.custom_tool_call_input.delta",
-          ),
-        ).toBe(false);
-        // The failed terminal ends the stream, as OpenAI's does: no `[DONE]`.
-        expect(frames.at(-1)?.type).toBe(`response.${status}`);
-        expect(response.body).not.toContain("[DONE]");
-      }
-      const released = stream
-        ? frames.find((frame) => frame.type === `response.${status}`).response
-        : response.json();
-      const start = events.find((event) => event.event === "session_start");
-      expect(start).toBeDefined();
-      expect(Boolean(start?.parent_id)).toBe(child);
-      let releasedMessage = message;
-      if (stream && !child) {
-        const session = await OpenAppaSessionModel.find({
-          organizationId: agent.organizationId,
-          sessionId: String(start?.session_id),
-        });
-        expect(session?.receiptToken).toBeTruthy();
-        if (session?.receiptToken) {
-          releasedMessage = {
-            ...message,
-            content: [
-              {
-                ...message.content[0],
-                text: appendSessionReceipt(
-                  message.content[0].text,
-                  session.receiptToken,
-                ),
-              },
-            ],
-          };
         }
-      }
-      const persisted = {
-        ...terminal,
-        output: stream ? [reasoning, releasedMessage] : [],
-      };
-      // A buffered child's failed generation was never admitted, so its text
-      // stays off the wire while the provider's partial is still recorded.
-      const withheld = stream && child;
-      expect(released).toMatchObject(
-        withheld ? { ...persisted, output: [] } : persisted,
-      );
-      if (child) {
-        expect(response.body).not.toContain("Partial answer");
-        expect(response.body).not.toContain("PARTIAL_REASONING_MARKER");
-      }
-      expect(response.body).not.toContain("UNADMITTED_RAW_SEARCH_MARKER");
-      expect(response.body).not.toContain("UNADMITTED_SEARCH_DERIVED_MARKER");
-      expect(response.body).not.toContain("finished subagent");
-      expect(error).toHaveBeenCalledOnce();
-      expect(cleanup).toHaveBeenCalledOnce();
-      for (const hook of [
-        prepareCalls,
-        toolCalls,
-        hostedCalls,
-        bufferedResponse,
-        modelResponse,
-        complete,
-      ]) {
-        expect(hook).not.toHaveBeenCalled();
-      }
-      expect(
-        events.filter((event) =>
-          ["tool_call", "child_end", "turn_end"].includes(String(event.event)),
-        ),
-      ).toEqual([]);
-      const findInteractions = async () =>
-        (
-          await InteractionModel.findAllPaginated(
-            { limit: 10, offset: 0 },
-            undefined,
-            undefined,
-            undefined,
-            { organizationId: agent.organizationId, profileId: agent.id },
-          )
-        ).data;
-      await expect.poll(findInteractions).toHaveLength(1);
-      const recorded = await findInteractions();
-      expect(recorded).toHaveLength(1);
-      if (withheld) expect(recorded[0].response).toMatchObject(persisted);
-      else expect(recorded[0].response).toEqual(released);
-      expect(JSON.stringify(recorded[0].response)).not.toContain("UNADMITTED_");
-      expect(recorded[0].processedRequest).not.toBeNull();
-      if (status === "incomplete") {
-        expect(recorded[0]).toMatchObject({
-          inputTokens: 7,
-          outputTokens: 7,
-          cacheReadTokens: 3,
-        });
-      }
-
-      // Real API readback must retain the native envelope, including null usage.
-      const reader = await makeUser();
-      await makeMember(reader.id, agent.organizationId, { role: "admin" });
-      const { createFastifyInstance } = await import("@/fastify-instance");
-      const readApp = createFastifyInstance();
-      readApp.addHook("onRequest", async (request) => {
-        request.user = reader;
-        request.organizationId = agent.organizationId;
+        return dispatch?.(raw);
       });
-      const { default: interactionRoutes } = await import("../interaction");
-      await readApp.register(interactionRoutes);
-      try {
-        const detail = await readApp.inject({
-          method: "GET",
-          url: `/api/interactions/${recorded[0].id}`,
-          headers: internalCallHeader(),
-        });
-        expect(detail.statusCode, detail.body).toBe(200);
-        expect(detail.json().response).toEqual(recorded[0].response);
-        const list = await readApp.inject({
-          method: "GET",
-          url: `/api/interactions?profileId=${agent.id}`,
-          headers: internalCallHeader(),
-        });
-        expect(list.statusCode, list.body).toBe(200);
-        expect(list.json().data[0].response).toEqual(recorded[0].response);
-      } finally {
-        await readApp.close();
-      }
-      // The native policy boundary would hold this call on a completed turn;
-      // failure must discard it without fabricating or invoking that verdict.
-      const verdicts = await appaService.evaluateHostedToolCalls(
-        {
-          organization_id: agent.organizationId,
-          session_id: String(start?.session_id),
-          caller_id: `user:${userId}`,
-          ...(start?.parent_id ? { parent_id: String(start.parent_id) } : {}),
-        },
-        [
+      const prepareCalls = vi.fn(async () => undefined);
+      const toolCalls = vi.fn(async () => undefined);
+      const hostedCalls = vi.fn(async () => undefined);
+      const bufferedResponse = vi.fn(async () => undefined);
+      const modelResponse = vi.fn(async () => undefined);
+      const complete = vi.fn(async () => undefined);
+      const cleanup = vi.fn(async () => undefined);
+      const error = vi.fn(async () => {
+        if (status === "failed" && stream && !child) {
+          throw new Error("Error hook failed");
+        }
+      });
+      const unregister = registerLlmProxyPlugin({
+        id: "test-terminal-failure",
+        onPrepareToolCalls: prepareCalls,
+        onToolCalls: toolCalls,
+        onHostedToolCalls: hostedCalls,
+        buffersModelResponse: () => child,
+        onBufferedModelResponse: bufferedResponse,
+        onModelResponse: modelResponse,
+        onComplete: complete,
+        onError: error,
+        onCleanup: cleanup,
+      });
+      const reasoning = {
+        id: "rs_partial",
+        type: "reasoning",
+        summary: [{ type: "summary_text", text: "PARTIAL_REASONING_MARKER" }],
+      };
+      const message = {
+        id: "msg_partial",
+        type: "message",
+        role: "assistant",
+        status: "incomplete",
+        content: [
+          { type: "output_text", text: "Partial answer", annotations: [] },
+        ],
+      };
+      const search = {
+        id: "ws_partial",
+        type: "web_search_call",
+        status: "completed",
+        action: { type: "search", query: "UNADMITTED_RAW_SEARCH_MARKER" },
+      };
+      const dependentMessage = {
+        ...message,
+        id: "msg_after_search",
+        content: [
           {
-            id: search.id,
-            name: "web_search",
-            arguments: search.action,
-            output: JSON.stringify([search, dependentMessage]),
+            type: "output_text",
+            text: "UNADMITTED_SEARCH_DERIVED_MARKER",
+            annotations: [],
           },
         ],
-        { canonicalize: (name) => name },
+      };
+      const call = {
+        id: "fc_partial",
+        type: "function_call",
+        call_id: "call_partial",
+        name: "exec_command",
+        arguments: '{"cmd":',
+        status: "incomplete",
+      };
+      const custom = {
+        id: "ct_partial",
+        type: "custom_tool_call",
+        call_id: "custom_partial",
+        name: "apply_patch",
+        input: "*** Begin Patch",
+        status: "incomplete",
+      };
+      const terminal = {
+        id: "resp_failure",
+        object: "response",
+        created_at: 123,
+        model: "gpt-5.5",
+        status,
+        // Streamed items must survive even when the final envelope omits them.
+        output: stream
+          ? []
+          : [reasoning, message, search, dependentMessage, call, custom],
+        incomplete_details:
+          status === "incomplete" ? { reason: "max_messages" } : null,
+        error:
+          status === "failed"
+            ? { code: "server_error", message: "Provider failed" }
+            : null,
+        usage:
+          status === "failed"
+            ? null
+            : {
+                input_tokens: 10,
+                input_tokens_details: { cached_tokens: 3 },
+                output_tokens: 7,
+                output_tokens_details: { reasoning_tokens: 5 },
+                total_tokens: 17,
+              },
+      };
+      const respond = () => {
+        if (!stream) return HttpResponse.json(terminal);
+        const nativeEvents: unknown[] = [
+          {
+            type: "response.created",
+            sequence_number: 0,
+            response: { ...terminal, status: "in_progress", output: [] },
+          },
+        ];
+        let sequence = 1;
+        for (const [output_index, item] of [
+          reasoning,
+          message,
+          search,
+          dependentMessage,
+          call,
+          custom,
+        ].entries()) {
+          nativeEvents.push({
+            type: "response.output_item.added",
+            sequence_number: sequence++,
+            output_index,
+            item,
+          });
+          if (item === message || item === dependentMessage)
+            nativeEvents.push({
+              type: "response.output_text.delta",
+              sequence_number: sequence++,
+              output_index,
+              content_index: 0,
+              item_id: item.id,
+              delta: item.content[0].text,
+            });
+          nativeEvents.push({
+            type: "response.output_item.done",
+            sequence_number: sequence++,
+            output_index,
+            item,
+          });
+        }
+        nativeEvents.push({
+          type: `response.${status}`,
+          sequence_number: sequence++,
+          response: terminal,
+        });
+        return new HttpResponse(
+          nativeEvents
+            .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+            .join(""),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      };
+      vi.spyOn(
+        openAiResponsesAdapterFactory,
+        "createClient",
+      ).mockImplementation(
+        () =>
+          new OpenAIProvider({
+            apiKey: "test-key",
+            baseURL: "https://native-responses.test/v1",
+            maxRetries: 0,
+            fetch: async (input) => {
+              expect(
+                new URL(input instanceof Request ? input.url : String(input))
+                  .pathname,
+              ).toBe("/v1/responses");
+              return respond();
+            },
+          }),
       );
-      expect(verdicts).toEqual([
-        {
-          kind: "hold",
-          feedback: expect.stringContaining("Search results are not admitted"),
-        },
-      ]);
-    } finally {
-      unregister();
-    }
-  });
+      try {
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/openai/${agent.id}/responses`,
+          remoteAddress: "127.0.0.1",
+          headers: { ...internalCallHeader(), ...codexHeaders() },
+          payload: {
+            ...codexPayload({
+              session_id: CODEX_SESSION,
+              thread_id: child ? CODEX_FORK_THREAD : CODEX_THREAD,
+              ...(child ? { parent_thread_id: CODEX_THREAD } : {}),
+            }),
+            stream,
+            tools: [
+              ...codexPayload({}).tools,
+              { type: "custom", name: "apply_patch" },
+              { type: "web_search" },
+            ],
+          },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        const frames = stream
+          ? response.body
+              .split("\n")
+              .filter(
+                (line) => line.startsWith("data: ") && line !== "data: [DONE]",
+              )
+              .map((line) => JSON.parse(line.slice("data: ".length)))
+          : [];
+        if (stream) {
+          expect(
+            frames.filter((frame) => frame.type === `response.${status}`),
+          ).toHaveLength(1);
+          expect(
+            frames.some((frame) => frame.type === "response.completed"),
+          ).toBe(false);
+          expect(frames.some((frame) => frame.type === "error")).toBe(false);
+          expect(
+            frames.some(
+              (frame) =>
+                frame.item?.type === "function_call" ||
+                frame.item?.type === "custom_tool_call" ||
+                frame.type === "response.function_call_arguments.delta" ||
+                frame.type === "response.custom_tool_call_input.delta",
+            ),
+          ).toBe(false);
+          // The failed terminal ends the stream, as OpenAI's does: no `[DONE]`.
+          expect(frames.at(-1)?.type).toBe(`response.${status}`);
+          expect(response.body).not.toContain("[DONE]");
+        }
+        const released = stream
+          ? frames.find((frame) => frame.type === `response.${status}`).response
+          : response.json();
+        const start = events.find((event) => event.event === "session_start");
+        expect(start).toBeDefined();
+        expect(Boolean(start?.parent_id)).toBe(child);
+        let releasedMessage = message;
+        if (stream && !child) {
+          const session = await OpenAppaSessionModel.find({
+            organizationId: agent.organizationId,
+            sessionId: String(start?.session_id),
+          });
+          expect(session?.receiptToken).toBeTruthy();
+          if (session?.receiptToken) {
+            releasedMessage = {
+              ...message,
+              content: [
+                {
+                  ...message.content[0],
+                  text: appendSessionReceipt(
+                    message.content[0].text,
+                    session.receiptToken,
+                  ),
+                },
+              ],
+            };
+          }
+        }
+        const persisted = {
+          ...terminal,
+          output: stream ? [reasoning, releasedMessage] : [],
+        };
+        // A buffered child's failed generation was never admitted, so its text
+        // stays off the wire while the provider's partial is still recorded.
+        const withheld = stream && child;
+        expect(released).toMatchObject(
+          withheld ? { ...persisted, output: [] } : persisted,
+        );
+        if (child) {
+          expect(response.body).not.toContain("Partial answer");
+          expect(response.body).not.toContain("PARTIAL_REASONING_MARKER");
+        }
+        expect(response.body).not.toContain("UNADMITTED_RAW_SEARCH_MARKER");
+        expect(response.body).not.toContain("UNADMITTED_SEARCH_DERIVED_MARKER");
+        expect(response.body).not.toContain("finished subagent");
+        expect(error).toHaveBeenCalledOnce();
+        expect(cleanup).toHaveBeenCalledOnce();
+        for (const hook of [
+          prepareCalls,
+          toolCalls,
+          hostedCalls,
+          bufferedResponse,
+          modelResponse,
+          complete,
+        ]) {
+          expect(hook).not.toHaveBeenCalled();
+        }
+        expect(
+          events.filter((event) =>
+            ["tool_call", "child_end", "turn_end"].includes(
+              String(event.event),
+            ),
+          ),
+        ).toEqual([]);
+        const findInteractions = async () =>
+          (
+            await InteractionModel.findAllPaginated(
+              { limit: 10, offset: 0 },
+              undefined,
+              undefined,
+              undefined,
+              { organizationId: agent.organizationId, profileId: agent.id },
+            )
+          ).data;
+        await expect.poll(findInteractions).toHaveLength(1);
+        const recorded = await findInteractions();
+        expect(recorded).toHaveLength(1);
+        if (withheld) expect(recorded[0].response).toMatchObject(persisted);
+        else expect(recorded[0].response).toEqual(released);
+        expect(JSON.stringify(recorded[0].response)).not.toContain(
+          "UNADMITTED_",
+        );
+        expect(recorded[0].processedRequest).not.toBeNull();
+        if (status === "incomplete") {
+          expect(recorded[0]).toMatchObject({
+            inputTokens: 7,
+            outputTokens: 7,
+            cacheReadTokens: 3,
+          });
+        }
+
+        // Real API readback must retain the native envelope, including null usage.
+        const reader = await makeUser();
+        await makeMember(reader.id, agent.organizationId, { role: "admin" });
+        const { createFastifyInstance } = await import("@/fastify-instance");
+        const readApp = createFastifyInstance();
+        readApp.addHook("onRequest", async (request) => {
+          request.user = reader;
+          request.organizationId = agent.organizationId;
+        });
+        const { default: interactionRoutes } = await import("../interaction");
+        await readApp.register(interactionRoutes);
+        try {
+          const detail = await readApp.inject({
+            method: "GET",
+            url: `/api/interactions/${recorded[0].id}`,
+            headers: internalCallHeader(),
+          });
+          expect(detail.statusCode, detail.body).toBe(200);
+          expect(detail.json().response).toEqual(recorded[0].response);
+          const list = await readApp.inject({
+            method: "GET",
+            url: `/api/interactions?profileId=${agent.id}`,
+            headers: internalCallHeader(),
+          });
+          expect(list.statusCode, list.body).toBe(200);
+          expect(list.json().data[0].response).toEqual(recorded[0].response);
+        } finally {
+          await readApp.close();
+        }
+        // The native policy boundary would hold this call on a completed turn;
+        // failure must discard it without fabricating or invoking that verdict.
+        const verdicts = await appaService.evaluateHostedToolCalls(
+          {
+            organization_id: agent.organizationId,
+            session_id: String(start?.session_id),
+            caller_id: `user:${userId}`,
+            ...(start?.parent_id ? { parent_id: String(start.parent_id) } : {}),
+          },
+          [
+            {
+              id: search.id,
+              name: "web_search",
+              arguments: search.action,
+              output: JSON.stringify([search, dependentMessage]),
+            },
+          ],
+          { canonicalize: (name) => name },
+        );
+        expect(verdicts).toEqual([
+          {
+            kind: "hold",
+            feedback: expect.stringContaining(
+              "Search results are not admitted",
+            ),
+          },
+        ]);
+      } finally {
+        unregister();
+      }
+    },
+  );
 
   test.for(
     (["incomplete", "failed"] as const).flatMap((status) =>
       [false, true].map((child) => ({ status, child })),
     ),
-  )("withholds a buffered child's failed non-stream Responses text (status=$status, child=$child)", async ({
-    status,
-    child,
-  }) => {
-    const unadmitted = vi.fn(async () => undefined);
-    const error = vi.fn(async () => undefined);
-    const cleanup = vi.fn(async () => undefined);
-    const unregister = registerLlmProxyPlugin({
-      id: "test-non-stream-terminal-text",
-      buffersModelResponse: () => child,
-      onBufferedModelResponse: unadmitted,
-      onModelResponse: unadmitted,
-      onComplete: unadmitted,
-      onError: error,
-      onCleanup: cleanup,
-    });
-    const reasoning = {
-      id: "rs_text_only",
-      type: "reasoning",
-      summary: [{ type: "summary_text", text: "PARTIAL_REASONING_MARKER" }],
-    };
-    const message = {
-      id: "msg_text_only",
-      type: "message",
-      role: "assistant",
-      status: "incomplete",
-      content: [
-        {
-          type: "output_text",
-          text: "PARTIAL_TEXT_ONLY_MARKER",
-          annotations: [],
-        },
-      ],
-    };
-    const usage = {
-      input_tokens: 10,
-      input_tokens_details: { cached_tokens: 3 },
-      output_tokens: 7,
-      output_tokens_details: { reasoning_tokens: 5 },
-      total_tokens: 17,
-    };
-    const terminal = {
-      id: "resp_text_only",
-      object: "response",
-      created_at: 123,
-      model: "gpt-5.5",
-      status,
-      output: [reasoning, message],
-      incomplete_details:
-        status === "incomplete" ? { reason: "max_output_tokens" } : null,
-      error:
-        status === "failed"
-          ? { code: "server_error", message: "Provider failed" }
-          : null,
-      usage,
-    };
-    vi.spyOn(openAiResponsesAdapterFactory, "createClient").mockImplementation(
-      () =>
-        new OpenAIProvider({
-          apiKey: "test-key",
-          baseURL: "https://native-responses.test/v1",
-          maxRetries: 0,
-          fetch: async () => HttpResponse.json(terminal),
-        }),
-    );
-    try {
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/openai/${agent.id}/responses`,
-        remoteAddress: "127.0.0.1",
-        headers: { ...internalCallHeader(), ...codexHeaders() },
-        payload: {
-          ...codexPayload({
-            session_id: CODEX_SESSION,
-            thread_id: child ? CODEX_FORK_THREAD : CODEX_THREAD,
-            ...(child ? { parent_thread_id: CODEX_THREAD } : {}),
-          }),
-          stream: false,
-        },
+  )(
+    "withholds a buffered child's failed non-stream Responses text (status=$status, child=$child)",
+    async ({ status, child }) => {
+      const unadmitted = vi.fn(async () => undefined);
+      const error = vi.fn(async () => undefined);
+      const cleanup = vi.fn(async () => undefined);
+      const unregister = registerLlmProxyPlugin({
+        id: "test-non-stream-terminal-text",
+        buffersModelResponse: () => child,
+        onBufferedModelResponse: unadmitted,
+        onModelResponse: unadmitted,
+        onComplete: unadmitted,
+        onError: error,
+        onCleanup: cleanup,
       });
-      expect(response.statusCode, response.body).toBe(200);
-      expect(response.json()).toMatchObject({
-        ...terminal,
-        output: child ? [] : [reasoning, message],
-      });
-      if (child) {
-        expect(response.body).not.toContain("PARTIAL_TEXT_ONLY_MARKER");
-        expect(response.body).not.toContain("PARTIAL_REASONING_MARKER");
-      }
-      expect(error).toHaveBeenCalledOnce();
-      expect(cleanup).toHaveBeenCalledOnce();
-      expect(unadmitted).not.toHaveBeenCalled();
-      expect(
-        events.filter((event) =>
-          ["child_end", "turn_end"].includes(String(event.event)),
-        ),
-      ).toEqual([]);
-      const recorded = await InteractionModel.getAllInteractionsForProfile(
-        agent.id,
-      );
-      expect(recorded).toHaveLength(1);
-      expect(recorded[0].response).toMatchObject({
-        ...terminal,
+      const reasoning = {
+        id: "rs_text_only",
+        type: "reasoning",
+        summary: [{ type: "summary_text", text: "PARTIAL_REASONING_MARKER" }],
+      };
+      const message = {
+        id: "msg_text_only",
+        type: "message",
+        role: "assistant",
+        status: "incomplete",
+        content: [
+          {
+            type: "output_text",
+            text: "PARTIAL_TEXT_ONLY_MARKER",
+            annotations: [],
+          },
+        ],
+      };
+      const usage = {
+        input_tokens: 10,
+        input_tokens_details: { cached_tokens: 3 },
+        output_tokens: 7,
+        output_tokens_details: { reasoning_tokens: 5 },
+        total_tokens: 17,
+      };
+      const terminal = {
+        id: "resp_text_only",
+        object: "response",
+        created_at: 123,
+        model: "gpt-5.5",
+        status,
         output: [reasoning, message],
-      });
-      expect(recorded[0]).toMatchObject({
-        inputTokens: 7,
-        outputTokens: 7,
-        cacheReadTokens: 3,
-      });
-    } finally {
-      unregister();
-    }
-  });
+        incomplete_details:
+          status === "incomplete" ? { reason: "max_output_tokens" } : null,
+        error:
+          status === "failed"
+            ? { code: "server_error", message: "Provider failed" }
+            : null,
+        usage,
+      };
+      vi.spyOn(
+        openAiResponsesAdapterFactory,
+        "createClient",
+      ).mockImplementation(
+        () =>
+          new OpenAIProvider({
+            apiKey: "test-key",
+            baseURL: "https://native-responses.test/v1",
+            maxRetries: 0,
+            fetch: async () => HttpResponse.json(terminal),
+          }),
+      );
+      try {
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/openai/${agent.id}/responses`,
+          remoteAddress: "127.0.0.1",
+          headers: { ...internalCallHeader(), ...codexHeaders() },
+          payload: {
+            ...codexPayload({
+              session_id: CODEX_SESSION,
+              thread_id: child ? CODEX_FORK_THREAD : CODEX_THREAD,
+              ...(child ? { parent_thread_id: CODEX_THREAD } : {}),
+            }),
+            stream: false,
+          },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        expect(response.json()).toMatchObject({
+          ...terminal,
+          output: child ? [] : [reasoning, message],
+        });
+        if (child) {
+          expect(response.body).not.toContain("PARTIAL_TEXT_ONLY_MARKER");
+          expect(response.body).not.toContain("PARTIAL_REASONING_MARKER");
+        }
+        expect(error).toHaveBeenCalledOnce();
+        expect(cleanup).toHaveBeenCalledOnce();
+        expect(unadmitted).not.toHaveBeenCalled();
+        expect(
+          events.filter((event) =>
+            ["child_end", "turn_end"].includes(String(event.event)),
+          ),
+        ).toEqual([]);
+        const recorded = await InteractionModel.getAllInteractionsForProfile(
+          agent.id,
+        );
+        expect(recorded).toHaveLength(1);
+        expect(recorded[0].response).toMatchObject({
+          ...terminal,
+          output: [reasoning, message],
+        });
+        expect(recorded[0]).toMatchObject({
+          inputTokens: 7,
+          outputTokens: 7,
+          cacheReadTokens: 3,
+        });
+      } finally {
+        unregister();
+      }
+    },
+  );
 
   test.for(
     [false, true].flatMap((partial) =>
       [false, true].map((child) => ({ partial, child })),
     ),
-  )("fails a Responses clean EOF before ending a governed turn (partial=$partial, child=$child)", async ({
-    partial,
-    child,
-  }, { makeUser, makeMember }) => {
-    const successfulResponse = vi.fn(async () => undefined);
-    const prepareCalls = vi.fn(async () => undefined);
-    const toolCalls = vi.fn(async () => undefined);
-    const complete = vi.fn(async () => undefined);
-    const error = vi.fn(async () => {
-      if (partial && !child) throw new Error("EOF error hook failed");
-    });
-    const cleanup = vi.fn(async () => undefined);
-    const unregister = registerLlmProxyPlugin({
-      id: "test-clean-eof",
-      onPrepareToolCalls: prepareCalls,
-      onToolCalls: toolCalls,
-      buffersModelResponse: () => child,
-      onBufferedModelResponse: successfulResponse,
-      onModelResponse: successfulResponse,
-      onComplete: complete,
-      onError: error,
-      onCleanup: cleanup,
-    });
-    const reasoning = { id: "rs_eof", type: "reasoning", summary: [] };
-    const message = {
-      id: "msg_eof",
-      type: "message",
-      role: "assistant",
-      status: "incomplete",
-      content: [
-        { type: "output_text", text: "Partial answer", annotations: [] },
-      ],
-    };
-    const create = vi.fn(async () => ({
-      async *[Symbol.asyncIterator]() {
-        if (!partial) return;
-        yield {
-          type: "response.created",
-          sequence_number: 0,
-          response: {
-            id: "resp_eof",
-            object: "response",
-            created_at: 123,
-            model: "gpt-5.5",
-            status: "in_progress",
-            output: [],
-            usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
-          },
-        };
-        yield {
-          type: "response.output_item.done",
-          sequence_number: 1,
-          output_index: 0,
-          item: reasoning,
-        };
-        yield {
-          type: "response.output_text.delta",
-          sequence_number: 2,
-          output_index: 1,
-          content_index: 0,
-          item_id: message.id,
-          delta: "Partial answer",
-        };
-        yield {
-          type: "response.output_item.done",
-          sequence_number: 3,
-          output_index: 1,
-          item: message,
-        };
-        yield {
-          type: "response.output_item.added",
-          sequence_number: 4,
-          output_index: 2,
-          item: {
-            id: "fc_eof",
-            type: "function_call",
-            call_id: "call_eof",
-            name: "exec_command",
-            arguments: '{"cmd":',
-            status: "in_progress",
-          },
-        };
-        yield {
-          type: "response.output_item.added",
-          sequence_number: 5,
-          output_index: 3,
-          item: {
-            id: "ct_eof",
-            type: "custom_tool_call",
-            call_id: "custom_eof",
-            name: "apply_patch",
-            input: "*** Begin Patch",
-            status: "in_progress",
-          },
-        };
-      },
-    }));
-    vi.spyOn(openAiResponsesAdapterFactory, "createClient").mockReturnValue({
-      responses: { create },
-    } as never);
-    try {
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/openai/${agent.id}/responses`,
-        remoteAddress: "127.0.0.1",
-        headers: { ...internalCallHeader(), ...codexHeaders() },
-        payload: {
-          ...codexPayload({
-            session_id: CODEX_SESSION,
-            thread_id: child ? CODEX_FORK_THREAD : CODEX_THREAD,
-            ...(child ? { parent_thread_id: CODEX_THREAD } : {}),
-          }),
-          stream: true,
-        },
+  )(
+    "fails a Responses clean EOF before ending a governed turn (partial=$partial, child=$child)",
+    async ({ partial, child }, { makeUser, makeMember }) => {
+      const successfulResponse = vi.fn(async () => undefined);
+      const prepareCalls = vi.fn(async () => undefined);
+      const toolCalls = vi.fn(async () => undefined);
+      const complete = vi.fn(async () => undefined);
+      const error = vi.fn(async () => {
+        if (partial && !child) throw new Error("EOF error hook failed");
       });
-      expect(response.statusCode, response.body).toBe(partial ? 200 : 502);
-      const frames = response.body
-        .split("\n")
-        .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
-        .map((line) => JSON.parse(line.slice("data: ".length)));
-      const failures = frames.filter((frame) => frame.type === "error");
-      if (partial) {
-        expect(failures).toHaveLength(1);
-        expect(failures[0]).toMatchObject({
-          sequence_number: expect.any(Number),
-          error: { code: "proxy_stream_incomplete" },
-        });
-        expect(failures[0].error.message).toContain("without a terminal event");
-      } else {
-        expect(failures).toHaveLength(0);
-        expect(response.json().error.message).toContain(
-          "without a terminal event",
-        );
-      }
-      expect(frames.some((frame) => frame.type === "response.completed")).toBe(
-        false,
-      );
-      expect(frames.some((frame) => frame.type === "response.incomplete")).toBe(
-        false,
-      );
-      expect(
-        frames.some(
-          (frame) =>
-            frame.item?.type === "function_call" ||
-            frame.item?.type === "custom_tool_call",
-        ),
-      ).toBe(false);
-      expect(response.body).not.toContain("finished subagent");
-      expect(create).toHaveBeenCalledOnce();
-      expect(error).toHaveBeenCalledOnce();
-      expect(cleanup).toHaveBeenCalledOnce();
-      for (const hook of [
-        prepareCalls,
-        toolCalls,
-        successfulResponse,
-        complete,
-      ]) {
-        expect(hook).not.toHaveBeenCalled();
-      }
-      expect(
-        events.filter((event) =>
-          ["tool_call", "child_end", "turn_end"].includes(String(event.event)),
-        ),
-      ).toEqual([]);
-      expect(
-        Boolean(
-          events.find((event) => event.event === "session_start")?.parent_id,
-        ),
-      ).toBe(child);
-      const findInteractions = async () =>
-        (
-          await InteractionModel.findAllPaginated(
-            { limit: 10, offset: 0 },
-            undefined,
-            undefined,
-            undefined,
-            { organizationId: agent.organizationId, profileId: agent.id },
-          )
-        ).data;
-      await expect.poll(findInteractions).toHaveLength(1);
-      const recorded = await findInteractions();
-      expect(recorded[0].response).toMatchObject({
-        object: "response",
-        model: "gpt-5.5",
+      const cleanup = vi.fn(async () => undefined);
+      const unregister = registerLlmProxyPlugin({
+        id: "test-clean-eof",
+        onPrepareToolCalls: prepareCalls,
+        onToolCalls: toolCalls,
+        buffersModelResponse: () => child,
+        onBufferedModelResponse: successfulResponse,
+        onModelResponse: successfulResponse,
+        onComplete: complete,
+        onError: error,
+        onCleanup: cleanup,
+      });
+      const reasoning = { id: "rs_eof", type: "reasoning", summary: [] };
+      const message = {
+        id: "msg_eof",
+        type: "message",
+        role: "assistant",
         status: "incomplete",
-        incomplete_details: null,
-        error: {
-          code: "proxy_stream_incomplete",
-          message: expect.stringContaining("without a terminal event"),
+        content: [
+          { type: "output_text", text: "Partial answer", annotations: [] },
+        ],
+      };
+      const create = vi.fn(async () => ({
+        async *[Symbol.asyncIterator]() {
+          if (!partial) return;
+          yield {
+            type: "response.created",
+            sequence_number: 0,
+            response: {
+              id: "resp_eof",
+              object: "response",
+              created_at: 123,
+              model: "gpt-5.5",
+              status: "in_progress",
+              output: [],
+              usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
+            },
+          };
+          yield {
+            type: "response.output_item.done",
+            sequence_number: 1,
+            output_index: 0,
+            item: reasoning,
+          };
+          yield {
+            type: "response.output_text.delta",
+            sequence_number: 2,
+            output_index: 1,
+            content_index: 0,
+            item_id: message.id,
+            delta: "Partial answer",
+          };
+          yield {
+            type: "response.output_item.done",
+            sequence_number: 3,
+            output_index: 1,
+            item: message,
+          };
+          yield {
+            type: "response.output_item.added",
+            sequence_number: 4,
+            output_index: 2,
+            item: {
+              id: "fc_eof",
+              type: "function_call",
+              call_id: "call_eof",
+              name: "exec_command",
+              arguments: '{"cmd":',
+              status: "in_progress",
+            },
+          };
+          yield {
+            type: "response.output_item.added",
+            sequence_number: 5,
+            output_index: 3,
+            item: {
+              id: "ct_eof",
+              type: "custom_tool_call",
+              call_id: "custom_eof",
+              name: "apply_patch",
+              input: "*** Begin Patch",
+              status: "in_progress",
+            },
+          };
         },
-        output: partial
-          ? [
-              reasoning,
-              expect.objectContaining({
-                id: message.id,
-                type: "message",
-                content: [
-                  expect.objectContaining({
-                    text: expect.stringContaining("Partial answer"),
-                  }),
-                ],
-              }),
-            ]
-          : [],
-      });
-      if (partial) {
-        expect(recorded[0].response).toMatchObject({
-          id: "resp_eof",
-          model: "gpt-5.5",
-          created_at: 123,
-          usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
-        });
-        expect(recorded[0]).toMatchObject({ inputTokens: 3, outputTokens: 2 });
-      }
-      // The recorded failure is built from an inert field subset only: no
-      // executable-capable field from the observed stream (tool calls,
-      // function_call items) survives into interaction history.
-      const persisted = JSON.stringify(recorded[0].response);
-      expect(persisted).not.toContain("call_eof");
-      expect(persisted).not.toContain("custom_eof");
-      expect(persisted).not.toContain("apply_patch");
-      expect(
-        Object.keys(recorded[0].response as Record<string, unknown>).sort(),
-      ).toEqual(
-        [
-          "created_at",
-          "error",
-          "id",
-          "incomplete_details",
-          "model",
-          "object",
-          "output",
-          "status",
-          "usage",
-        ].sort(),
-      );
-      const reader = await makeUser();
-      await makeMember(reader.id, agent.organizationId, { role: "admin" });
-      const { createFastifyInstance } = await import("@/fastify-instance");
-      const readApp = createFastifyInstance();
-      readApp.addHook("onRequest", async (request) => {
-        request.user = reader;
-        request.organizationId = agent.organizationId;
-      });
-      const { default: interactionRoutes } = await import("../interaction");
-      await readApp.register(interactionRoutes);
+      }));
+      vi.spyOn(openAiResponsesAdapterFactory, "createClient").mockReturnValue({
+        responses: { create },
+      } as never);
       try {
-        const detail = await readApp.inject({
-          method: "GET",
-          url: `/api/interactions/${recorded[0].id}`,
-          headers: internalCallHeader(),
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/openai/${agent.id}/responses`,
+          remoteAddress: "127.0.0.1",
+          headers: { ...internalCallHeader(), ...codexHeaders() },
+          payload: {
+            ...codexPayload({
+              session_id: CODEX_SESSION,
+              thread_id: child ? CODEX_FORK_THREAD : CODEX_THREAD,
+              ...(child ? { parent_thread_id: CODEX_THREAD } : {}),
+            }),
+            stream: true,
+          },
         });
-        expect(detail.statusCode, detail.body).toBe(200);
-        expect(detail.json().response).toEqual(recorded[0].response);
+        expect(response.statusCode, response.body).toBe(partial ? 200 : 502);
+        const frames = response.body
+          .split("\n")
+          .filter(
+            (line) => line.startsWith("data: ") && line !== "data: [DONE]",
+          )
+          .map((line) => JSON.parse(line.slice("data: ".length)));
+        const failures = frames.filter((frame) => frame.type === "error");
+        if (partial) {
+          expect(failures).toHaveLength(1);
+          expect(failures[0]).toMatchObject({
+            sequence_number: expect.any(Number),
+            error: { code: "proxy_stream_incomplete" },
+          });
+          expect(failures[0].error.message).toContain(
+            "without a terminal event",
+          );
+        } else {
+          expect(failures).toHaveLength(0);
+          expect(response.json().error.message).toContain(
+            "without a terminal event",
+          );
+        }
+        expect(
+          frames.some((frame) => frame.type === "response.completed"),
+        ).toBe(false);
+        expect(
+          frames.some((frame) => frame.type === "response.incomplete"),
+        ).toBe(false);
+        expect(
+          frames.some(
+            (frame) =>
+              frame.item?.type === "function_call" ||
+              frame.item?.type === "custom_tool_call",
+          ),
+        ).toBe(false);
+        expect(response.body).not.toContain("finished subagent");
+        expect(create).toHaveBeenCalledOnce();
+        expect(error).toHaveBeenCalledOnce();
+        expect(cleanup).toHaveBeenCalledOnce();
+        for (const hook of [
+          prepareCalls,
+          toolCalls,
+          successfulResponse,
+          complete,
+        ]) {
+          expect(hook).not.toHaveBeenCalled();
+        }
+        expect(
+          events.filter((event) =>
+            ["tool_call", "child_end", "turn_end"].includes(
+              String(event.event),
+            ),
+          ),
+        ).toEqual([]);
+        expect(
+          Boolean(
+            events.find((event) => event.event === "session_start")?.parent_id,
+          ),
+        ).toBe(child);
+        const findInteractions = async () =>
+          (
+            await InteractionModel.findAllPaginated(
+              { limit: 10, offset: 0 },
+              undefined,
+              undefined,
+              undefined,
+              { organizationId: agent.organizationId, profileId: agent.id },
+            )
+          ).data;
+        await expect.poll(findInteractions).toHaveLength(1);
+        const recorded = await findInteractions();
+        expect(recorded[0].response).toMatchObject({
+          object: "response",
+          model: "gpt-5.5",
+          status: "incomplete",
+          incomplete_details: null,
+          error: {
+            code: "proxy_stream_incomplete",
+            message: expect.stringContaining("without a terminal event"),
+          },
+          output: partial
+            ? [
+                reasoning,
+                expect.objectContaining({
+                  id: message.id,
+                  type: "message",
+                  content: [
+                    expect.objectContaining({
+                      text: expect.stringContaining("Partial answer"),
+                    }),
+                  ],
+                }),
+              ]
+            : [],
+        });
+        if (partial) {
+          expect(recorded[0].response).toMatchObject({
+            id: "resp_eof",
+            model: "gpt-5.5",
+            created_at: 123,
+            usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
+          });
+          expect(recorded[0]).toMatchObject({
+            inputTokens: 3,
+            outputTokens: 2,
+          });
+        }
+        // The recorded failure is built from an inert field subset only: no
+        // executable-capable field from the observed stream (tool calls,
+        // function_call items) survives into interaction history.
+        const persisted = JSON.stringify(recorded[0].response);
+        expect(persisted).not.toContain("call_eof");
+        expect(persisted).not.toContain("custom_eof");
+        expect(persisted).not.toContain("apply_patch");
+        expect(
+          Object.keys(recorded[0].response as Record<string, unknown>).sort(),
+        ).toEqual(
+          [
+            "created_at",
+            "error",
+            "id",
+            "incomplete_details",
+            "model",
+            "object",
+            "output",
+            "status",
+            "usage",
+          ].sort(),
+        );
+        const reader = await makeUser();
+        await makeMember(reader.id, agent.organizationId, { role: "admin" });
+        const { createFastifyInstance } = await import("@/fastify-instance");
+        const readApp = createFastifyInstance();
+        readApp.addHook("onRequest", async (request) => {
+          request.user = reader;
+          request.organizationId = agent.organizationId;
+        });
+        const { default: interactionRoutes } = await import("../interaction");
+        await readApp.register(interactionRoutes);
+        try {
+          const detail = await readApp.inject({
+            method: "GET",
+            url: `/api/interactions/${recorded[0].id}`,
+            headers: internalCallHeader(),
+          });
+          expect(detail.statusCode, detail.body).toBe(200);
+          expect(detail.json().response).toEqual(recorded[0].response);
+        } finally {
+          await readApp.close();
+        }
       } finally {
-        await readApp.close();
+        unregister();
       }
-    } finally {
-      unregister();
-    }
-  });
+    },
+  );
 
   test.each([
     ["allowed", false],
     ["blocked", true],
-  ])("serves a proxy-only OpenCode client when a tool is %s", async (_label, blocked) => {
-    const dispatch = native.dispatchHook.getMockImplementation();
-    native.dispatchHook.mockImplementation(async (raw: string) => {
-      if (blocked && JSON.parse(raw).event === "tool_call")
-        return JSON.stringify({
-          decision: "deny_call",
-          feedback: "[appa] This tool is blocked by policy",
-        });
-      return dispatch?.(raw);
-    });
-    vi.spyOn(openaiAdapterFactory, "createClient").mockImplementation(() => {
-      const client = createOpenAiTestClient({
-        nonStreamingToolCalls: [
-          { id: "call_weather", name: "get_weather", arguments: "{}" },
-        ],
+  ])(
+    "serves a proxy-only OpenCode client when a tool is %s",
+    async (_label, blocked) => {
+      const dispatch = native.dispatchHook.getMockImplementation();
+      native.dispatchHook.mockImplementation(async (raw: string) => {
+        if (blocked && JSON.parse(raw).event === "tool_call")
+          return JSON.stringify({
+            decision: "deny_call",
+            feedback: "[appa] This tool is blocked by policy",
+            // A remedy only the MCP gateway's tools can carry out.
+            offers: [{ offer_id: "offer-1" }],
+          });
+        return dispatch?.(raw);
       });
-      const create = client.chat.completions.create;
-      client.chat.completions.create = async (params) => {
-        providerBodies.push(structuredClone(params));
-        return create(params);
-      };
-      return client as never;
-    });
+      vi.spyOn(openaiAdapterFactory, "createClient").mockImplementation(() => {
+        const client = createOpenAiTestClient({
+          nonStreamingToolCalls: [
+            { id: "call_weather", name: "get_weather", arguments: "{}" },
+          ],
+        });
+        const create = client.chat.completions.create;
+        client.chat.completions.create = async (params) => {
+          providerBodies.push(structuredClone(params));
+          return create(params);
+        };
+        return client as never;
+      });
 
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/chat/completions`,
-      remoteAddress: "127.0.0.1",
-      headers: {
-        ...internalCallHeader(),
-        ...openCodeHeaders(),
-        "x-appa-session-id": `proxy-only-${blocked ? "blocked" : "allowed"}`,
-      },
-      payload: {
-        ...openCodePayload(),
-        stream: false,
-        tools: openCodePayload().tools.slice(0, 1),
-      },
-    });
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${agent.id}/chat/completions`,
+        remoteAddress: "127.0.0.1",
+        headers: {
+          ...internalCallHeader(),
+          ...openCodeHeaders(),
+          "x-appa-session-id": `proxy-only-${blocked ? "blocked" : "allowed"}`,
+        },
+        payload: {
+          ...openCodePayload(),
+          stream: false,
+          tools: openCodePayload().tools.slice(0, 1),
+        },
+      });
 
-    expect(response.statusCode, response.body).toBe(200);
-    const message = response.json().choices[0].message;
-    if (blocked) {
-      expect(message.content).toContain("This tool is blocked by policy");
-      expect(message.content).toContain("MCP gateway");
-      expect(message.tool_calls ?? []).toHaveLength(0);
-    } else {
-      expect(message.tool_calls[0].function.name).toBe("get_weather");
-    }
-    expect(JSON.stringify(providerBodies)).not.toContain("archestra__");
-  });
+      expect(response.statusCode, response.body).toBe(200);
+      const message = response.json().choices[0].message;
+      if (blocked) {
+        expect(message.content).toContain("This tool is blocked by policy");
+        expect(message.content).toContain("MCP gateway");
+        expect(message.tool_calls ?? []).toHaveLength(0);
+      } else {
+        expect(message.tool_calls[0].function.name).toBe("get_weather");
+      }
+      expect(JSON.stringify(providerBodies)).not.toContain("archestra__");
+    },
+  );
 
   test("marks a fresh Codex root when its native session arrives in client metadata", async () => {
     config.openappa.offerSigningSecret =
@@ -1698,42 +1728,42 @@ describe("OpenAPPA client trajectory binding on the OpenAI families", () => {
   test.for([
     ["a Work thread", "codex_work_desktop"],
     ["the Codex tab", "Codex Desktop"],
-  ] as const)("governs %s of the ChatGPT desktop app as a native Codex session", async ([
-    ,
-    originator,
-  ], { makeAgent }) => {
-    await makeAgent({
-      name: "My Gateway",
-      agentType: "mcp_gateway",
-      organizationId: agent.organizationId,
-    });
+  ] as const)(
+    "governs %s of the ChatGPT desktop app as a native Codex session",
+    async ([, originator], { makeAgent }) => {
+      await makeAgent({
+        name: "My Gateway",
+        agentType: "mcp_gateway",
+        organizationId: agent.organizationId,
+      });
 
-    const { output } = await deniedCodexTurn(
-      [codexNamespace("mcp__my_gateway")],
-      {
-        ...codexHeaders(),
-        "x-archestra-agent-id": "openai_codex",
-        "user-agent": "Codex Desktop/0.163.0 (Windows 10.0.26200; x86_64)",
-        originator,
-      },
-    );
+      const { output } = await deniedCodexTurn(
+        [codexNamespace("mcp__my_gateway")],
+        {
+          ...codexHeaders(),
+          "x-archestra-agent-id": "openai_codex",
+          "user-agent": "Codex Desktop/0.163.0 (Windows 10.0.26200; x86_64)",
+          originator,
+        },
+      );
 
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        event: "tool_call",
-        tool: "exec_command",
-        session_id: expect.stringContaining(CODEX_THREAD),
-      }),
-    );
-    expect(output).toEqual([
-      expect.objectContaining({
-        type: "function_call",
-        call_id: "call_shell",
-        name: "archestra__get_remedy_plans",
-        namespace: "mcp__my_gateway",
-      }),
-    ]);
-  });
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          event: "tool_call",
+          tool: "exec_command",
+          session_id: expect.stringContaining(CODEX_THREAD),
+        }),
+      );
+      expect(output).toEqual([
+        expect.objectContaining({
+          type: "function_call",
+          call_id: "call_shell",
+          name: "archestra__get_remedy_plans",
+          namespace: "mcp__my_gateway",
+        }),
+      ]);
+    },
+  );
 
   test("delivers a Codex denial notice under the namespace Codex declared it in", async ({
     makeAgent,
@@ -1783,306 +1813,317 @@ describe("OpenAPPA client trajectory binding on the OpenAI families", () => {
     ]);
   });
 
-  test.each([
-    false,
-    true,
-  ])("delivers an authorized Codex spawn retry through final validation (stream=%s)", async (stream) => {
-    const dispatch = native.dispatchHook.getMockImplementation();
-    if (!dispatch) throw new Error("missing native boundary fixture");
-    native.dispatchHook.mockImplementation(async (raw: string) => {
-      const event = JSON.parse(raw);
-      if (event.event === "tool_result") {
-        events.push(event);
-        return JSON.stringify({ decision: "ack" });
-      }
-      return dispatch(raw);
-    });
-    const authorized = {
-      message: "Read the bounded report",
-      task_name: "reader",
-    };
-    const retry = {
-      type: "function_call",
-      id: "fc_retry",
-      call_id: "call_retry",
-      name: "spawn_agent",
-      arguments: JSON.stringify({ ...authorized, message: "A rewritten task" }),
-      status: "completed",
-    };
-    const completed = {
-      id: "resp_retry",
-      object: "response",
-      created_at: 1,
-      status: "completed",
-      model: "gpt-5.5",
-      output: [retry],
-      usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
-    };
-    vi.spyOn(openAiResponsesAdapterFactory, "createClient").mockImplementation(
-      () =>
-        ({
-          responses: {
-            create: async () =>
-              stream
-                ? {
-                    async *[Symbol.asyncIterator]() {
-                      yield {
-                        type: "response.output_item.added",
-                        output_index: 0,
-                        sequence_number: 1,
-                        item: {
-                          ...retry,
-                          arguments: "",
-                          status: "in_progress",
-                        },
-                      };
-                      yield {
-                        type: "response.function_call_arguments.delta",
-                        output_index: 0,
-                        sequence_number: 2,
-                        item_id: retry.id,
-                        delta: retry.arguments,
-                      };
-                      yield {
-                        type: "response.output_item.done",
-                        output_index: 0,
-                        sequence_number: 3,
-                        item: retry,
-                      };
-                      yield {
-                        type: "response.completed",
-                        sequence_number: 4,
-                        response: completed,
-                      };
-                    },
-                  }
-                : completed,
-          },
-        }) as never,
-    );
-    const payload = codexPayload({
-      session_id: CODEX_SESSION,
-      thread_id: CODEX_THREAD,
-    });
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/responses`,
-      remoteAddress: "127.0.0.1",
-      headers: { ...internalCallHeader(), ...codexHeaders() },
-      payload: {
-        ...payload,
-        stream,
-        tools: [
-          ...payload.tools,
-          {
-            type: "namespace",
-            name: "collaboration",
-            tools: [
-              {
-                type: "function",
-                name: "spawn_agent",
-                parameters: { type: "object", properties: {} },
-              },
-            ],
-          },
-        ],
-        input: [
-          ...payload.input,
-          {
-            ...retry,
-            call_id: "call_held",
-            namespace: "collaboration",
-            arguments: JSON.stringify(authorized),
-          },
-          {
-            type: "function_call_output",
-            call_id: "call_held",
-            output: "Declare a return label before retrying this spawn.",
-          },
-          {
-            type: "function_call",
-            call_id: "call_remedy",
-            name: "archestra__execute_remedy_plan",
-            arguments:
-              '{"offer_id":"spawn-offer","label":{"audience":["internal"]}}',
-          },
-          {
-            type: "function_call_output",
-            call_id: "call_remedy",
-            output: `[appa] Authorized. Call the collaboration.spawn_agent tool again with exactly these arguments: ${JSON.stringify(authorized)}`,
-          },
-        ],
-      },
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    const frames = stream
-      ? response.body
-          .split("\n")
-          .filter(
-            (line) => line.startsWith("data: ") && line !== "data: [DONE]",
-          )
-          .map((line) => JSON.parse(line.slice("data: ".length)))
-      : [];
-    const output = stream
-      ? frames.findLast((event) => event.type === "response.completed")
-          ?.response.output
-      : response.json().output;
-    expect(output).toEqual([
-      expect.objectContaining({
-        name: "spawn_agent",
-        namespace: "collaboration",
-      }),
-    ]);
-    expect(JSON.parse(output[0].arguments)).toEqual(authorized);
-    expect(
-      events.filter((event) => event.event === "tool_call" && event.spawn),
-    ).toEqual([expect.objectContaining({ arguments: authorized })]);
-    if (stream) {
-      const added = frames.filter(
-        (event) => event.type === "response.output_item.added",
-      );
-      const done = frames.filter(
-        (event) => event.type === "response.output_item.done",
-      );
-      expect(added).toHaveLength(1);
-      expect(added[0].item).toMatchObject({
-        name: "spawn_agent",
-        namespace: "collaboration",
+  test.each([false, true])(
+    "delivers an authorized Codex spawn retry through final validation (stream=%s)",
+    async (stream) => {
+      const dispatch = native.dispatchHook.getMockImplementation();
+      if (!dispatch) throw new Error("missing native boundary fixture");
+      native.dispatchHook.mockImplementation(async (raw: string) => {
+        const event = JSON.parse(raw);
+        if (event.event === "tool_result") {
+          events.push(event);
+          return JSON.stringify({ decision: "ack" });
+        }
+        return dispatch(raw);
       });
-      expect(done).toHaveLength(1);
-      expect(done[0].item).toMatchObject(output[0]);
-      expect(
-        frames
-          .filter(
-            (event) => event.type === "response.function_call_arguments.delta",
-          )
-          .map((event) => event.delta)
-          .join(""),
-      ).toBe(output[0].arguments);
-      expect(frames.at(-1)?.type).toBe("response.completed");
-    }
-  });
-
-  test.for([
-    false,
-    true,
-  ])("delivers a held web search's notice under the gateway's namespace, with a stamped id (stream=%s)", async (stream, {
-    makeAgent,
-  }) => {
-    config.openappa = {
-      ...config.openappa,
-      offerSigningSecret: "test-offer-signing-secret-32chars",
-    };
-    await makeAgent({
-      name: "My Gateway",
-      agentType: "mcp_gateway",
-      organizationId: agent.organizationId,
-    });
-    native.dispatchHook.mockImplementation(async (raw: string) => {
-      const event = JSON.parse(raw);
-      events.push(event);
-      if (event.event === "tool_call")
-        return JSON.stringify({
-          decision: "deny_call",
-          feedback: "[appa] NATIVE REFUSAL",
-        });
-      return JSON.stringify({ decision: "ack" });
-    });
-    const search = {
-      id: "ws_1",
-      type: "web_search_call",
-      status: "completed",
-      action: { type: "search", query: "latest release" },
-    };
-    const answer = {
-      id: "msg_1",
-      type: "message",
-      role: "assistant",
-      status: "completed",
-      content: [{ type: "output_text", text: "Found it", annotations: [] }],
-    };
-    const completed = {
-      id: "resp_search",
-      object: "response",
-      created_at: 1,
-      status: "completed",
-      model: "gpt-5.5",
-      output: [search, answer],
-      usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
-    };
-    vi.spyOn(openAiResponsesAdapterFactory, "createClient").mockImplementation(
-      () =>
-        ({
-          responses: {
-            create: async (params: { stream?: boolean }) => {
-              if (!params.stream) return completed;
-              return {
-                async *[Symbol.asyncIterator]() {
-                  yield {
-                    type: "response.output_item.added",
-                    sequence_number: 1,
-                    output_index: 0,
-                    item: { ...search, status: "in_progress" },
-                  };
-                  yield {
-                    type: "response.output_item.done",
-                    sequence_number: 2,
-                    output_index: 0,
-                    item: search,
-                  };
-                  yield {
-                    type: "response.output_item.done",
-                    sequence_number: 3,
-                    output_index: 1,
-                    item: answer,
-                  };
-                  yield {
-                    type: "response.completed",
-                    sequence_number: 4,
-                    response: completed,
-                  };
-                },
-              };
+      const authorized = {
+        message: "Read the bounded report",
+        task_name: "reader",
+      };
+      const retry = {
+        type: "function_call",
+        id: "fc_retry",
+        call_id: "call_retry",
+        name: "spawn_agent",
+        arguments: JSON.stringify({
+          ...authorized,
+          message: "A rewritten task",
+        }),
+        status: "completed",
+      };
+      const completed = {
+        id: "resp_retry",
+        object: "response",
+        created_at: 1,
+        status: "completed",
+        model: "gpt-5.5",
+        output: [retry],
+        usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
+      };
+      vi.spyOn(
+        openAiResponsesAdapterFactory,
+        "createClient",
+      ).mockImplementation(
+        () =>
+          ({
+            responses: {
+              create: async () =>
+                stream
+                  ? {
+                      async *[Symbol.asyncIterator]() {
+                        yield {
+                          type: "response.output_item.added",
+                          output_index: 0,
+                          sequence_number: 1,
+                          item: {
+                            ...retry,
+                            arguments: "",
+                            status: "in_progress",
+                          },
+                        };
+                        yield {
+                          type: "response.function_call_arguments.delta",
+                          output_index: 0,
+                          sequence_number: 2,
+                          item_id: retry.id,
+                          delta: retry.arguments,
+                        };
+                        yield {
+                          type: "response.output_item.done",
+                          output_index: 0,
+                          sequence_number: 3,
+                          item: retry,
+                        };
+                        yield {
+                          type: "response.completed",
+                          sequence_number: 4,
+                          response: completed,
+                        };
+                      },
+                    }
+                  : completed,
             },
-          },
-        }) as never,
-    );
+          }) as never,
+      );
+      const payload = codexPayload({
+        session_id: CODEX_SESSION,
+        thread_id: CODEX_THREAD,
+      });
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${agent.id}/responses`,
+        remoteAddress: "127.0.0.1",
+        headers: { ...internalCallHeader(), ...codexHeaders() },
+        payload: {
+          ...payload,
+          stream,
+          tools: [
+            ...payload.tools,
+            {
+              type: "namespace",
+              name: "collaboration",
+              tools: [
+                {
+                  type: "function",
+                  name: "spawn_agent",
+                  parameters: { type: "object", properties: {} },
+                },
+              ],
+            },
+          ],
+          input: [
+            ...payload.input,
+            {
+              ...retry,
+              call_id: "call_held",
+              namespace: "collaboration",
+              arguments: JSON.stringify(authorized),
+            },
+            {
+              type: "function_call_output",
+              call_id: "call_held",
+              output: "Declare a return label before retrying this spawn.",
+            },
+            {
+              type: "function_call",
+              call_id: "call_remedy",
+              name: "archestra__execute_remedy_plan",
+              arguments:
+                '{"offer_id":"spawn-offer","label":{"audience":["internal"]}}',
+            },
+            {
+              type: "function_call_output",
+              call_id: "call_remedy",
+              output: `[appa] Authorized. Call the collaboration.spawn_agent tool again with exactly these arguments: ${JSON.stringify(authorized)}`,
+            },
+          ],
+        },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      const frames = stream
+        ? response.body
+            .split("\n")
+            .filter(
+              (line) => line.startsWith("data: ") && line !== "data: [DONE]",
+            )
+            .map((line) => JSON.parse(line.slice("data: ".length)))
+        : [];
+      const output = stream
+        ? frames.findLast((event) => event.type === "response.completed")
+            ?.response.output
+        : response.json().output;
+      expect(output).toEqual([
+        expect.objectContaining({
+          name: "spawn_agent",
+          namespace: "collaboration",
+        }),
+      ]);
+      expect(JSON.parse(output[0].arguments)).toEqual(authorized);
+      expect(
+        events.filter((event) => event.event === "tool_call" && event.spawn),
+      ).toEqual([expect.objectContaining({ arguments: authorized })]);
+      if (stream) {
+        const added = frames.filter(
+          (event) => event.type === "response.output_item.added",
+        );
+        const done = frames.filter(
+          (event) => event.type === "response.output_item.done",
+        );
+        expect(added).toHaveLength(1);
+        expect(added[0].item).toMatchObject({
+          name: "spawn_agent",
+          namespace: "collaboration",
+        });
+        expect(done).toHaveLength(1);
+        expect(done[0].item).toMatchObject(output[0]);
+        expect(
+          frames
+            .filter(
+              (event) =>
+                event.type === "response.function_call_arguments.delta",
+            )
+            .map((event) => event.delta)
+            .join(""),
+        ).toBe(output[0].arguments);
+        expect(frames.at(-1)?.type).toBe("response.completed");
+      }
+    },
+  );
 
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/responses`,
-      remoteAddress: "127.0.0.1",
-      headers: { ...internalCallHeader(), ...codexHeaders() },
-      payload: {
-        ...codexPayload({ session_id: CODEX_SESSION, thread_id: CODEX_THREAD }),
-        stream,
-        tools: [{ type: "web_search" }, codexNamespace("mcp__my_gateway")],
-      } as Record<string, unknown>,
-    });
+  test.for([false, true])(
+    "delivers a held web search's notice under the gateway's namespace, with a stamped id (stream=%s)",
+    async (stream, { makeAgent }) => {
+      config.openappa = {
+        ...config.openappa,
+        offerSigningSecret: "test-offer-signing-secret-32chars",
+      };
+      await makeAgent({
+        name: "My Gateway",
+        agentType: "mcp_gateway",
+        organizationId: agent.organizationId,
+      });
+      native.dispatchHook.mockImplementation(async (raw: string) => {
+        const event = JSON.parse(raw);
+        events.push(event);
+        if (event.event === "tool_call")
+          return JSON.stringify({
+            decision: "deny_call",
+            feedback: "[appa] NATIVE REFUSAL",
+          });
+        return JSON.stringify({ decision: "ack" });
+      });
+      const search = {
+        id: "ws_1",
+        type: "web_search_call",
+        status: "completed",
+        action: { type: "search", query: "latest release" },
+      };
+      const answer = {
+        id: "msg_1",
+        type: "message",
+        role: "assistant",
+        status: "completed",
+        content: [{ type: "output_text", text: "Found it", annotations: [] }],
+      };
+      const completed = {
+        id: "resp_search",
+        object: "response",
+        created_at: 1,
+        status: "completed",
+        model: "gpt-5.5",
+        output: [search, answer],
+        usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
+      };
+      vi.spyOn(
+        openAiResponsesAdapterFactory,
+        "createClient",
+      ).mockImplementation(
+        () =>
+          ({
+            responses: {
+              create: async (params: { stream?: boolean }) => {
+                if (!params.stream) return completed;
+                return {
+                  async *[Symbol.asyncIterator]() {
+                    yield {
+                      type: "response.output_item.added",
+                      sequence_number: 1,
+                      output_index: 0,
+                      item: { ...search, status: "in_progress" },
+                    };
+                    yield {
+                      type: "response.output_item.done",
+                      sequence_number: 2,
+                      output_index: 0,
+                      item: search,
+                    };
+                    yield {
+                      type: "response.output_item.done",
+                      sequence_number: 3,
+                      output_index: 1,
+                      item: answer,
+                    };
+                    yield {
+                      type: "response.completed",
+                      sequence_number: 4,
+                      response: completed,
+                    };
+                  },
+                };
+              },
+            },
+          }) as never,
+      );
 
-    expect(response.statusCode, response.body).toBe(200);
-    // What Codex keeps: the last completed envelope, or the whole response.
-    const output: Record<string, unknown>[] = stream
-      ? response.body
-          .split("\n")
-          .filter(
-            (line) => line.startsWith("data: ") && line !== "data: [DONE]",
-          )
-          .map((line) => JSON.parse(line.slice("data: ".length)))
-          .findLast((event) => event.type === "response.completed").response
-          .output
-      : response.json().output;
-    const notice = output.find((item) => item.type === "function_call");
-    expect(notice).toMatchObject({
-      name: "archestra__get_remedy_plans",
-      namespace: "mcp__my_gateway",
-    });
-    expect(parseTrajectoryStamp(String(notice?.call_id))).toMatchObject({
-      sessionId: CODEX_THREAD,
-      callId: "ws_1",
-    });
-    expect(JSON.stringify(output)).not.toContain("Found it");
-  });
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${agent.id}/responses`,
+        remoteAddress: "127.0.0.1",
+        headers: { ...internalCallHeader(), ...codexHeaders() },
+        payload: {
+          ...codexPayload({
+            session_id: CODEX_SESSION,
+            thread_id: CODEX_THREAD,
+          }),
+          stream,
+          tools: [{ type: "web_search" }, codexNamespace("mcp__my_gateway")],
+        } as Record<string, unknown>,
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      // What Codex keeps: the last completed envelope, or the whole response.
+      const output: Record<string, unknown>[] = stream
+        ? response.body
+            .split("\n")
+            .filter(
+              (line) => line.startsWith("data: ") && line !== "data: [DONE]",
+            )
+            .map((line) => JSON.parse(line.slice("data: ".length)))
+            .findLast((event) => event.type === "response.completed").response
+            .output
+        : response.json().output;
+      const notice = output.find((item) => item.type === "function_call");
+      expect(notice).toMatchObject({
+        name: "archestra__get_remedy_plans",
+        namespace: "mcp__my_gateway",
+      });
+      expect(parseTrajectoryStamp(String(notice?.call_id))).toMatchObject({
+        sessionId: CODEX_THREAD,
+        callId: "ws_1",
+      });
+      expect(JSON.stringify(output)).not.toContain("Found it");
+    },
+  );
 
   test("keeps an invalid run_tool display-name target from aborting the completed stream", async ({
     makeAgent,
@@ -2419,160 +2460,168 @@ describe("OpenAPPA client trajectory binding on the OpenAI families", () => {
     expect(sent).not.toContain("archestra__get_remedy_plans");
   });
 
-  test.each([
-    true,
-    false,
-  ])("a Codex summarizer under a new thread opens as a fork of the thread its stamped history came from (stream=%s)", async (stream) => {
-    config.openappa = {
-      ...config.openappa,
-      offerSigningSecret: "test-offer-signing-secret-32chars",
-    };
-    const call = {
-      type: "function_call",
-      id: "fc_weather",
-      call_id: "call_weather",
-      name: "get_weather",
-      arguments: '{"location":"SF"}',
-      status: "completed",
-    };
-    const completed = {
-      id: "resp_weather",
-      object: "response",
-      created_at: 1,
-      status: "completed",
-      model: "gpt-5.5",
-      output: [call],
-      usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
-    };
-    vi.spyOn(openAiResponsesAdapterFactory, "createClient").mockImplementation(
-      () =>
-        ({
-          responses: {
-            create: async (params: { stream?: boolean }) => {
-              providerBodies.push(structuredClone(params));
-              if (!params.stream) return completed;
-              return {
-                async *[Symbol.asyncIterator]() {
-                  yield {
-                    type: "response.output_item.added",
-                    sequence_number: 1,
-                    output_index: 0,
-                    item: { ...call, arguments: "", status: "in_progress" },
-                  };
-                  yield {
-                    type: "response.function_call_arguments.delta",
-                    sequence_number: 2,
-                    output_index: 0,
-                    item_id: call.id,
-                    delta: call.arguments,
-                  };
-                  yield {
-                    type: "response.output_item.done",
-                    sequence_number: 3,
-                    output_index: 0,
-                    item: call,
-                  };
-                  yield {
-                    type: "response.completed",
-                    sequence_number: 4,
-                    response: completed,
-                  };
-                },
-              };
+  test.each([true, false])(
+    "a Codex summarizer under a new thread opens as a fork of the thread its stamped history came from (stream=%s)",
+    async (stream) => {
+      config.openappa = {
+        ...config.openappa,
+        offerSigningSecret: "test-offer-signing-secret-32chars",
+      };
+      const call = {
+        type: "function_call",
+        id: "fc_weather",
+        call_id: "call_weather",
+        name: "get_weather",
+        arguments: '{"location":"SF"}',
+        status: "completed",
+      };
+      const completed = {
+        id: "resp_weather",
+        object: "response",
+        created_at: 1,
+        status: "completed",
+        model: "gpt-5.5",
+        output: [call],
+        usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
+      };
+      vi.spyOn(
+        openAiResponsesAdapterFactory,
+        "createClient",
+      ).mockImplementation(
+        () =>
+          ({
+            responses: {
+              create: async (params: { stream?: boolean }) => {
+                providerBodies.push(structuredClone(params));
+                if (!params.stream) return completed;
+                return {
+                  async *[Symbol.asyncIterator]() {
+                    yield {
+                      type: "response.output_item.added",
+                      sequence_number: 1,
+                      output_index: 0,
+                      item: { ...call, arguments: "", status: "in_progress" },
+                    };
+                    yield {
+                      type: "response.function_call_arguments.delta",
+                      sequence_number: 2,
+                      output_index: 0,
+                      item_id: call.id,
+                      delta: call.arguments,
+                    };
+                    yield {
+                      type: "response.output_item.done",
+                      sequence_number: 3,
+                      output_index: 0,
+                      item: call,
+                    };
+                    yield {
+                      type: "response.completed",
+                      sequence_number: 4,
+                      response: completed,
+                    };
+                  },
+                };
+              },
             },
-          },
-        }) as never,
-    );
+          }) as never,
+      );
 
-    const first = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/responses`,
-      remoteAddress: "127.0.0.1",
-      headers: { ...internalCallHeader(), ...codexHeaders() },
-      payload: {
-        ...codexPayload({ session_id: CODEX_SESSION, thread_id: CODEX_THREAD }),
-        stream,
-      } as Record<string, unknown>,
-    });
-    expect(first.statusCode, first.body).toBe(200);
-    // What Codex keeps: the final output item, streamed or returned whole.
-    const given: { call_id: string } = stream
-      ? first.body
+      const first = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${agent.id}/responses`,
+        remoteAddress: "127.0.0.1",
+        headers: { ...internalCallHeader(), ...codexHeaders() },
+        payload: {
+          ...codexPayload({
+            session_id: CODEX_SESSION,
+            thread_id: CODEX_THREAD,
+          }),
+          stream,
+        } as Record<string, unknown>,
+      });
+      expect(first.statusCode, first.body).toBe(200);
+      // What Codex keeps: the final output item, streamed or returned whole.
+      const given: { call_id: string } = stream
+        ? first.body
+            .split("\n")
+            .filter(
+              (line) => line.startsWith("data: ") && line !== "data: [DONE]",
+            )
+            .map((line) => JSON.parse(line.slice("data: ".length)))
+            .findLast(
+              (event) =>
+                event.type === "response.output_item.done" &&
+                event.item?.type === "function_call",
+            ).item
+        : first.json().output[0];
+      expect(parseTrajectoryStamp(given.call_id)).toMatchObject({
+        sessionId: CODEX_THREAD,
+        callId: "call_weather",
+      });
+      // The log keeps the provider's id, which the history the next request
+      // logs answers the call by.
+      const logged = await latestLoggedResponse(agent.id);
+      expect(logged).toContain('"call_id":"call_weather"');
+      expect(logged).not.toContain(given.call_id);
+      if (stream) {
+        // A client that keeps the last completed envelope holds the same id.
+        const envelope = first.body
           .split("\n")
           .filter(
             (line) => line.startsWith("data: ") && line !== "data: [DONE]",
           )
           .map((line) => JSON.parse(line.slice("data: ".length)))
-          .findLast(
-            (event) =>
-              event.type === "response.output_item.done" &&
-              event.item?.type === "function_call",
-          ).item
-      : first.json().output[0];
-    expect(parseTrajectoryStamp(given.call_id)).toMatchObject({
-      sessionId: CODEX_THREAD,
-      callId: "call_weather",
-    });
-    // The log keeps the provider's id, which the history the next request
-    // logs answers the call by.
-    const logged = await latestLoggedResponse(agent.id);
-    expect(logged).toContain('"call_id":"call_weather"');
-    expect(logged).not.toContain(given.call_id);
-    if (stream) {
-      // A client that keeps the last completed envelope holds the same id.
-      const envelope = first.body
-        .split("\n")
-        .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
-        .map((line) => JSON.parse(line.slice("data: ".length)))
-        .findLast((event) => event.type === "response.completed");
-      expect(envelope.response.output).toContainEqual(
-        expect.objectContaining({ call_id: given.call_id }),
-      );
-    }
+          .findLast((event) => event.type === "response.completed");
+        expect(envelope.response.output).toContainEqual(
+          expect.objectContaining({ call_id: given.call_id }),
+        );
+      }
 
-    events.length = 0;
-    providerBodies.length = 0;
-    const compaction = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/responses`,
-      remoteAddress: "127.0.0.1",
-      headers: { ...internalCallHeader(), ...codexHeaders() },
-      payload: {
-        ...codexPayload({
-          session_id: CODEX_RESUMED_SESSION,
-          thread_id: CODEX_FORK_THREAD,
+      events.length = 0;
+      providerBodies.length = 0;
+      const compaction = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${agent.id}/responses`,
+        remoteAddress: "127.0.0.1",
+        headers: { ...internalCallHeader(), ...codexHeaders() },
+        payload: {
+          ...codexPayload({
+            session_id: CODEX_RESUMED_SESSION,
+            thread_id: CODEX_FORK_THREAD,
+          }),
+          stream: false,
+          input: [
+            { role: "user", content: "Check the weather" },
+            { ...call, call_id: given.call_id },
+            {
+              type: "function_call_output",
+              call_id: given.call_id,
+              output: "Sunny",
+            },
+            { role: "user", content: "Summarize this conversation." },
+          ],
+        } as Record<string, unknown>,
+      });
+
+      expect(compaction.statusCode, compaction.body).toBe(200);
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          event: "session_start",
+          session_id: `user:${userId}|${CODEX_FORK_THREAD}`,
+          fork_of: `user:${userId}|${CODEX_THREAD}`,
         }),
-        stream: false,
-        input: [
-          { role: "user", content: "Check the weather" },
-          { ...call, call_id: given.call_id },
-          {
-            type: "function_call_output",
-            call_id: given.call_id,
-            output: "Sunny",
-          },
-          { role: "user", content: "Summarize this conversation." },
-        ],
-      } as Record<string, unknown>,
-    });
-
-    expect(compaction.statusCode, compaction.body).toBe(200);
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        event: "session_start",
-        session_id: `user:${userId}|${CODEX_FORK_THREAD}`,
-        fork_of: `user:${userId}|${CODEX_THREAD}`,
-      }),
-    );
-    expect(events).not.toContainEqual(
-      expect.objectContaining({
-        session_id: `user:${userId}|${CODEX_THREAD}`,
-      }),
-    );
-    const sent = JSON.stringify(providerBodies);
-    expect(sent).toContain('"call_id":"call_weather"');
-    expect(sent).not.toContain(given.call_id);
-  });
+      );
+      expect(events).not.toContainEqual(
+        expect.objectContaining({
+          session_id: `user:${userId}|${CODEX_THREAD}`,
+        }),
+      );
+      const sent = JSON.stringify(providerBodies);
+      expect(sent).toContain('"call_id":"call_weather"');
+      expect(sent).not.toContain(given.call_id);
+    },
+  );
 
   test("contradictory Codex trajectory metadata is refused before the provider", async () => {
     const response = await app.inject({
@@ -3321,32 +3370,32 @@ describe("OpenAPPA parallel call matrix on the OpenAI families", () => {
     { stream: false, mode: "mixed" },
     { stream: true, mode: "multi-deny" },
     { stream: false, mode: "multi-deny" },
-  ] as const)("answers a Chat Completions batch call by call (stream=$stream, mode=$mode)", async ({
-    stream,
-    mode,
-  }) => {
-    denyTools = new Set(deniedIn(mode));
+  ] as const)(
+    "answers a Chat Completions batch call by call (stream=$stream, mode=$mode)",
+    async ({ stream, mode }) => {
+      denyTools = new Set(deniedIn(mode));
 
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/chat/completions`,
-      remoteAddress: "127.0.0.1",
-      headers: { ...internalCallHeader(), ...chatHeaders() },
-      payload: chatPayload(stream) as Record<string, unknown>,
-    });
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${agent.id}/chat/completions`,
+        remoteAddress: "127.0.0.1",
+        headers: { ...internalCallHeader(), ...chatHeaders() },
+        payload: chatPayload(stream) as Record<string, unknown>,
+      });
 
-    expect(response.statusCode, response.body).toBe(200);
-    // Each batch uses exactly one provider request.
-    expect(providerBodies).toHaveLength(1);
-    expect(
-      events
-        .filter((event) => event.event === "tool_call")
-        .map((event) => event.tool),
-    ).toEqual(["read_file", "delete_file"]);
-    // Admitted calls are not cancelled.
-    expect(events.map((event) => event.event)).not.toContain("cancel_call");
-    expectMatrix(chatCallsFrom(response.body, stream), mode);
-  });
+      expect(response.statusCode, response.body).toBe(200);
+      // Each batch uses exactly one provider request.
+      expect(providerBodies).toHaveLength(1);
+      expect(
+        events
+          .filter((event) => event.event === "tool_call")
+          .map((event) => event.tool),
+      ).toEqual(["read_file", "delete_file"]);
+      // Admitted calls are not cancelled.
+      expect(events.map((event) => event.event)).not.toContain("cancel_call");
+      expectMatrix(chatCallsFrom(response.body, stream), mode);
+    },
+  );
 
   test.each([
     { stream: true, mode: "all-allow" },
@@ -3355,30 +3404,30 @@ describe("OpenAPPA parallel call matrix on the OpenAI families", () => {
     { stream: false, mode: "mixed" },
     { stream: true, mode: "multi-deny" },
     { stream: false, mode: "multi-deny" },
-  ] as const)("answers a Responses batch call by call (stream=$stream, mode=$mode)", async ({
-    stream,
-    mode,
-  }) => {
-    denyTools = new Set(deniedIn(mode));
+  ] as const)(
+    "answers a Responses batch call by call (stream=$stream, mode=$mode)",
+    async ({ stream, mode }) => {
+      denyTools = new Set(deniedIn(mode));
 
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/openai/${agent.id}/responses`,
-      remoteAddress: "127.0.0.1",
-      headers: { ...internalCallHeader(), ...responsesHeaders() },
-      payload: responsesPayload(stream) as Record<string, unknown>,
-    });
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${agent.id}/responses`,
+        remoteAddress: "127.0.0.1",
+        headers: { ...internalCallHeader(), ...responsesHeaders() },
+        payload: responsesPayload(stream) as Record<string, unknown>,
+      });
 
-    expect(response.statusCode, response.body).toBe(200);
-    // Each batch uses exactly one provider request.
-    expect(providerBodies).toHaveLength(1);
-    expect(
-      events
-        .filter((event) => event.event === "tool_call")
-        .map((event) => event.tool),
-    ).toEqual(["read_file", "delete_file"]);
-    // Admitted calls are not cancelled.
-    expect(events.map((event) => event.event)).not.toContain("cancel_call");
-    expectMatrix(responsesCallsFrom(response.body, stream), mode);
-  });
+      expect(response.statusCode, response.body).toBe(200);
+      // Each batch uses exactly one provider request.
+      expect(providerBodies).toHaveLength(1);
+      expect(
+        events
+          .filter((event) => event.event === "tool_call")
+          .map((event) => event.tool),
+      ).toEqual(["read_file", "delete_file"]);
+      // Admitted calls are not cancelled.
+      expect(events.map((event) => event.event)).not.toContain("cancel_call");
+      expectMatrix(responsesCallsFrom(response.body, stream), mode);
+    },
+  );
 });

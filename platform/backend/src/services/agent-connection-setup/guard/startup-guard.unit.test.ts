@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noTemplateCurlyInString: asserts on emitted shell source, where `${VAR}` is shell parameter expansion
+// oxlint-disable no-template-curly-in-string -- asserts on emitted shell source, where `${VAR}` is shell parameter expansion
 
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -959,68 +959,65 @@ describe("renderStartupGuardScript", () => {
     expect(existsSync(guardHome.skipFile)).toBe(false);
   });
 
-  test.each([
-    "u",
-    "U",
-    "uu",
-    "UU",
-  ])("interactive, stale: an early %s does not request a manual update", async (key) => {
-    const { output, guardHome } = await runGuardInteractive({
-      script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
-      curlExitCode: 0,
-      curlBody: `{"mcp":"ok","llm":"ok","guardVersion":${STARTUP_GUARD_FORMAT_VERSION + 1}}`,
-      keys: key,
-    });
-    expect(output).toContain(
-      "Could not update Archestra launch check automatically",
-    );
-    expect(output).not.toContain("To update, re-run");
-    // advisory only — the guard never disconnects or removes anything, and it
-    // still exits cleanly so the wrapper can launch the client
-    expect(output).not.toContain("Disconnected");
-    expect(existsSync(guardHome.guardFile)).toBe(true);
-    expect(existsSync(guardHome.skipFile)).toBe(false);
-  });
+  test.each(["u", "U", "uu", "UU"])(
+    "interactive, stale: an early %s does not request a manual update",
+    async (key) => {
+      const { output, guardHome } = await runGuardInteractive({
+        script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
+        curlExitCode: 0,
+        curlBody: `{"mcp":"ok","llm":"ok","guardVersion":${STARTUP_GUARD_FORMAT_VERSION + 1}}`,
+        keys: key,
+      });
+      expect(output).toContain(
+        "Could not update Archestra launch check automatically",
+      );
+      expect(output).not.toContain("To update, re-run");
+      // advisory only — the guard never disconnects or removes anything, and it
+      // still exits cleanly so the wrapper can launch the client
+      expect(output).not.toContain("Disconnected");
+      expect(existsSync(guardHome.guardFile)).toBe(true);
+      expect(existsSync(guardHome.skipFile)).toBe(false);
+    },
+  );
 
-  test.each([
-    "c",
-    "C",
-  ])("interactive, stale: a queued %s remains available for reconfigure after a refresh attempt", async (key) => {
-    const { output, guardHome } = await runGuardInteractive({
-      script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
-      curlExitCode: 0,
-      curlBody: `{"mcp":"ok","llm":"ok","guardVersion":${STARTUP_GUARD_FORMAT_VERSION + 1}}`,
-      keys: `${key}\r`,
-    });
-    expect(output).toContain(
-      "Could not update Archestra launch check automatically",
-    );
-    expect(output).toContain("Press 1-3 to disconnect");
-    expect(output).not.toContain("Disconnected");
-    expect(existsSync(guardHome.skipFile)).toBe(false);
-  });
+  test.each(["c", "C"])(
+    "interactive, stale: a queued %s remains available for reconfigure after a refresh attempt",
+    async (key) => {
+      const { output, guardHome } = await runGuardInteractive({
+        script: renderStartupGuardScript(CTX, CLAUDE_CODE_GUARD_CLIENT),
+        curlExitCode: 0,
+        curlBody: `{"mcp":"ok","llm":"ok","guardVersion":${STARTUP_GUARD_FORMAT_VERSION + 1}}`,
+        keys: `${key}\r`,
+      });
+      expect(output).toContain(
+        "Could not update Archestra launch check automatically",
+      );
+      expect(output).toContain("Press 1-3 to disconnect");
+      expect(output).not.toContain("Disconnected");
+      expect(existsSync(guardHome.skipFile)).toBe(false);
+    },
+  );
 
-  test.each([
-    "Archestra",
-    "Archestra Staging",
-    "Acme AI",
-  ])("interactive branding: %s only draws its own brand", async (appName) => {
-    const { output } = await runGuardInteractive({
-      script: renderStartupGuardScript(
-        { ...CTX, appName },
-        CLAUDE_CODE_GUARD_CLIENT,
-      ),
-      curlExitCode: 0,
-      curlBody: `{"mcp":"ok","llm":"ok","guardVersion":${STARTUP_GUARD_FORMAT_VERSION}}`,
-      keys: "",
-    });
-    expect(output).toContain(appName);
-    expect(output.includes("⣾⣿⣿⣿⣿⣷")).toBe(appName !== "Acme AI");
-    expect(output.includes("Secure access to your AI tools")).toBe(
-      appName !== "Acme AI",
-    );
-    expect(output).not.toContain("Update available");
-  });
+  test.each(["Archestra", "Archestra Staging", "Acme AI"])(
+    "interactive branding: %s only draws its own brand",
+    async (appName) => {
+      const { output } = await runGuardInteractive({
+        script: renderStartupGuardScript(
+          { ...CTX, appName },
+          CLAUDE_CODE_GUARD_CLIENT,
+        ),
+        curlExitCode: 0,
+        curlBody: `{"mcp":"ok","llm":"ok","guardVersion":${STARTUP_GUARD_FORMAT_VERSION}}`,
+        keys: "",
+      });
+      expect(output).toContain(appName);
+      expect(output.includes("⣾⣿⣿⣿⣿⣷")).toBe(appName !== "Acme AI");
+      expect(output.includes("Secure access to your AI tools")).toBe(
+        appName !== "Acme AI",
+      );
+      expect(output).not.toContain("Update available");
+    },
+  );
 
   test("interactive, disconnecting the last remote uninstalls the guard: no update nag for a guard that's gone", async () => {
     // A single-remote guard whose only remote the platform reports down, plus a
@@ -1244,44 +1241,47 @@ describe("buildStartupGuardInstallSection", () => {
   test.each([
     [CLAUDE_CODE_GUARD_CLIENT, ["stop session-123", "login", "upgrade"]],
     [CODEX_GUARD_CLIENT, ["upgrade", "login"]],
-  ])("%s utility commands bypass the guard and keep their arguments", async (client, commands) => {
-    const { home } = await runInstallSection({
-      client,
-      ctx: { ...CTX, runtimeHandoffInstructions: "runtime instructions" },
-    });
-    const bin = path.join(home, "bin");
-    await mkdir(bin);
-    await writeFile(
-      path.join(bin, client.binary),
-      `#!/usr/bin/env bash\nprintf '%s\\n' "$@" >> "$HOME/client-args.log"\n`,
-      { mode: 0o755 },
-    );
-    await writeFile(
-      path.join(bin, "curl"),
-      "#!/usr/bin/env bash\nprintf 'called\\n' >> \"$HOME/curl.log\"\n",
-      { mode: 0o755 },
-    );
-    const shells = ["bash", ...(existsSync("/bin/zsh") ? ["zsh"] : [])];
-    for (const shell of shells) {
-      for (const args of commands) {
-        await execFileAsync(
-          shell,
-          ["-c", `source "$HOME/.${shell}rc"; ${client.binary} ${args}`],
-          {
-            env: {
-              ...process.env,
-              HOME: home,
-              PATH: `${bin}:${process.env.PATH}`,
+  ])(
+    "%s utility commands bypass the guard and keep their arguments",
+    async (client, commands) => {
+      const { home } = await runInstallSection({
+        client,
+        ctx: { ...CTX, runtimeHandoffInstructions: "runtime instructions" },
+      });
+      const bin = path.join(home, "bin");
+      await mkdir(bin);
+      await writeFile(
+        path.join(bin, client.binary),
+        `#!/usr/bin/env bash\nprintf '%s\\n' "$@" >> "$HOME/client-args.log"\n`,
+        { mode: 0o755 },
+      );
+      await writeFile(
+        path.join(bin, "curl"),
+        "#!/usr/bin/env bash\nprintf 'called\\n' >> \"$HOME/curl.log\"\n",
+        { mode: 0o755 },
+      );
+      const shells = ["bash", ...(existsSync("/bin/zsh") ? ["zsh"] : [])];
+      for (const shell of shells) {
+        for (const args of commands) {
+          await execFileAsync(
+            shell,
+            ["-c", `source "$HOME/.${shell}rc"; ${client.binary} ${args}`],
+            {
+              env: {
+                ...process.env,
+                HOME: home,
+                PATH: `${bin}:${process.env.PATH}`,
+              },
             },
-          },
-        );
+          );
+        }
       }
-    }
-    expect(await readFile(path.join(home, "client-args.log"), "utf8")).toBe(
-      `${Array.from({ length: shells.length }, () => commands.flatMap((command) => command.split(" ")).join("\n")).join("\n")}\n`,
-    );
-    expect(existsSync(path.join(home, "curl.log"))).toBe(false);
-  });
+      expect(await readFile(path.join(home, "client-args.log"), "utf8")).toBe(
+        `${Array.from({ length: shells.length }, () => commands.flatMap((command) => command.split(" ")).join("\n")).join("\n")}\n`,
+      );
+      expect(existsSync(path.join(home, "curl.log"))).toBe(false);
+    },
+  );
 
   test("writes the guard file and hooks an idempotent marker block into shell profiles", () => {
     const section = buildStartupGuardInstallSection(

@@ -6,8 +6,8 @@ import {
   BatteryCharging,
   FileCode2,
 } from "lucide-react";
-import Link from "next/link";
 import type { ComponentProps } from "react";
+import Link from "@/components/link";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils/tailwind";
 import { batteryDisplayName } from "./battery-display-name";

@@ -8,8 +8,8 @@ import {
   type SupportedProvider,
 } from "@archestra/shared";
 import { Info, Settings2 } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useState } from "react";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import type { ModelWithApiKeys } from "@/lib/llm-models.query";

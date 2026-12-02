@@ -695,15 +695,15 @@ oauth_host = "https://auth.kimi.com"
       platform: "windows" as const,
       signIn: 'node "$HOME\\.archestra\\kimi-code\\lifecycle.cjs" sign-in',
     },
-  ])("signs in through its helper and starts kimi on $platform", ({
-    platform,
-    signIn,
-  }) => {
-    const ctx = { ...context, platform };
-    const ending = buildEnding(ctx, "Kimi Code", kimiCodeSetup.ending(ctx));
-    expect(ending.signIn?.text).toBe(signIn);
-    expect(ending.launch?.text).toBe("kimi");
-  });
+  ])(
+    "signs in through its helper and starts kimi on $platform",
+    ({ platform, signIn }) => {
+      const ctx = { ...context, platform };
+      const ending = buildEnding(ctx, "Kimi Code", kimiCodeSetup.ending(ctx));
+      expect(ending.signIn?.text).toBe(signIn);
+      expect(ending.launch?.text).toBe("kimi");
+    },
+  );
 
   test("sets up the native build from Kimi Code's install script", () => {
     const f = fixture({ native: true, config: USER_CONFIG });

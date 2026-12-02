@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 import { createHash } from "node:crypto";
 import {
   ADMIN_ROLE_NAME,

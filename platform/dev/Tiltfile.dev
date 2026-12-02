@@ -3,7 +3,10 @@
 # Env-driven so a parallel Tilt session (separate worktree) doesn't collide.
 # Defined up here so the MCP RBAC block below can render into the right
 # namespace.
+# The port the browser opens. The backend listens on it and serves the web app
+# and the API; the frontend dev server behind it has a port of its own.
 frontend_port = os.getenv('ARCHESTRA_FRONTEND_PORT', '3000')
+frontend_dev_server_port = os.getenv('ARCHESTRA_FRONTEND_DEV_SERVER_PORT', str(int(frontend_port) + 2173))
 frontend_int_tests_port = os.getenv('ARCHESTRA_FRONTEND_INT_TESTS_PORT', '3010')
 # Same namespace the backend's K8s MCP orchestrator uses to spawn MCP server
 # pods. The MCP RBAC, the port-forwarder, and the orchestrator all have to
@@ -137,35 +140,6 @@ stop_with_tilt = '(tilt_pid=$PPID; while kill -0 "$tilt_pid" 2>/dev/null; do sle
 is_prod = os.getenv('PROD') == 'true'
 dev_resource_name = 'pnpm-prod' if is_prod else 'pnpm-dev'
 
-# Build env dict to sync ARCHESTRA_* to NEXT_PUBLIC_ARCHESTRA_* for frontend
-# This is rebuilt on each Tiltfile evaluation (triggered by .env changes)
-def get_frontend_env():
-  env = {}
-
-  # Sync ARCHESTRA_* to NEXT_PUBLIC_ARCHESTRA_* if not already set
-  sync_vars = [
-    'ARCHESTRA_INTERNAL_API_BASE_URL',
-    'ARCHESTRA_API_BASE_URL',
-    'ARCHESTRA_SENTRY_ENVIRONMENT',
-    'ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED',
-    'ARCHESTRA_ENTERPRISE_LICENSE_KNOWLEDGE_BASE_ACTIVATED',
-    'ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING',
-    'ARCHESTRA_AUTH_DISABLE_BASIC_AUTH',
-    'ARCHESTRA_AUTH_DISABLE_INVITATIONS',
-  ]
-
-  for var in sync_vars:
-    value = os.getenv(var)
-    next_public_var = 'NEXT_PUBLIC_' + var
-    next_public_value = os.getenv(next_public_var)
-    # Only sync if ARCHESTRA_* is set and NEXT_PUBLIC_* is not
-    if value and value != '' and not next_public_value:
-      env[next_public_var] = value
-
-  return env
-
-frontend_env_vars = get_frontend_env()
-
 code_runtime_enabled = os.getenv('ARCHESTRA_CODE_RUNTIME_ENABLED') == 'true'
 backend_resource_deps = ['db-migrate']
 if agent_runtime_enabled:
@@ -284,13 +258,11 @@ local_resource(
 if is_prod:
   local_resource(
     dev_resource_name,
-    cmd='rm -rf frontend/.next && pnpm build',
-    cmd_bat='if exist frontend\\.next rd /s /q frontend\\.next && pnpm build',
+    cmd='pnpm build',
     serve_cmd='pnpm start',
     labels=['dev'],
     resource_deps=['db-migrate'],
-    env=frontend_env_vars,
-    serve_env=frontend_env_vars
+    serve_env={'ARCHESTRA_PORT': frontend_port},
   )
 else:
   backend_watch_deps = ['../.env', 'run-backend-dev.sh']
@@ -367,6 +339,8 @@ else:
     serve_env={
       'ARCHESTRA_AGENT_RUNTIME_WARM_POOL_SIZE': os.getenv('ARCHESTRA_AGENT_RUNTIME_WARM_POOL_SIZE', '0'),
       'ARCHESTRA_DEV_BACKEND_WATCH': backend_watch_mode,
+      'ARCHESTRA_PORT': frontend_port,
+      'ARCHESTRA_FRONTEND_DEV_SERVER_URL': 'http://127.0.0.1:' + frontend_dev_server_port,
     },
     # on Windows, pnpm dev runs directly; cmd.exe handles process termination when Tilt stops.
     # windows users enabling the code runtime set ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST in .env manually.
@@ -377,68 +351,41 @@ else:
     ignore=backend_ignore,
   )
 
-  # Turbopack, as scripts/dev.mjs defaults to; ARCHESTRA_DEV_BUNDLER=webpack in
-  # .env (or the shell) opts out.
-  dev_bundler = os.getenv('ARCHESTRA_DEV_BUNDLER', 'turbopack')
-
-  # Frontend dev server - waits for backend to be ready
-  frontend_serve_env = dict(frontend_env_vars)
-  frontend_serve_env['PORT'] = frontend_port
-  frontend_serve_env['ARCHESTRA_DEV_BUNDLER'] = dev_bundler
-  # Launch scripts/dev.mjs directly, as the int-tests resource below does. The
-  # `pnpm dev --filter` route adds pnpm, turbo, pnpm and sh wrappers around the
-  # same command: four extra Node processes and about 0.35 GB of RSS per dev
-  # server that only forward signals. Tilt already loaded .env into the
-  # environment the serve command inherits.
+  # The frontend dev server (Vite). The browser opens the backend's port; the
+  # backend fetches the app's files from this server and passes its hot-reload
+  # socket through. Launched directly: the `pnpm dev --filter` route adds
+  # pnpm, turbo, pnpm and sh wrappers that only forward signals.
   local_resource(
     dev_resource_name + '-frontend',
-    serve_cmd='trap "pkill -TERM -P $$" EXIT INT TERM; ' + stop_with_tilt + '(cd ../frontend && exec node ./scripts/dev.mjs) & wait $!',
-    serve_cmd_bat='cd ..\\frontend && node .\\scripts\\dev.mjs',
+    serve_cmd='trap "pkill -TERM -P $$" EXIT INT TERM; ' + stop_with_tilt + '(cd ../frontend && exec ./node_modules/.bin/vite) & wait $!',
+    serve_cmd_bat='cd ..\\frontend && node_modules\\.bin\\vite',
     labels=['dev'],
-    resource_deps=[dev_resource_name + '-backend'],
     deps=['../.env'],
-    serve_env=frontend_serve_env
+    serve_env={'ARCHESTRA_FRONTEND_DEV_SERVER_PORT': frontend_dev_server_port},
   )
 
-  # Second frontend instance dedicated to Playwright integration tests
-  # (frontend/tests-integration). Uses MSW for all API calls, so it does NOT
-  # need the backend or DB. Runs on :3010 with a separate .next-pw dist dir
-  # so the lock at <distDir>/dev/lock doesn't collide with the main dev
-  # server's `.next/dev/lock`. Pointing the SDK base URL at an unreachable
-  # port surfaces any escaped (un-mocked) request as ECONNREFUSED instead of
-  # silently hitting the real backend.
+  # Second frontend dev server dedicated to Playwright integration tests
+  # (frontend/tests-integration). The browser opens it directly: MSW answers
+  # every API call, so it needs neither the backend nor the database, and a
+  # request that escapes the mocks fails instead of reaching a real backend.
+  # Its dependency cache is separate, so the two dev servers never rewrite
+  # each other's.
   #
   # Manual: frontend/playwright.config.ts declares this server as its
-  # `webServer` and starts it on demand when nothing listens on :3010, so a
-  # second Next dev server (about 0.6 GB idle, a second watcher over the
-  # frontend tree) only exists once the integration tests run. Keep a
+  # `webServer` and starts it on demand when nothing listens on :3010. Keep a
   # persistent one across runs with: tilt trigger pnpm-dev-frontend-int-tests
   local_resource(
     dev_resource_name + '-frontend-int-tests',
     trigger_mode=TRIGGER_MODE_MANUAL,
     auto_init=False,
-    # Route through scripts/dev.mjs so the int-tests frontend gets the same
-    # bundler handling as `pnpm dev` (ARCHESTRA_DEV_BUNDLER validation and the
-    # Turbopack default). The script adds `-H 127.0.0.1`.
-    serve_cmd='trap "pkill -TERM -P $$" EXIT INT TERM; ' + stop_with_tilt + '(cd ../frontend && exec node ./scripts/dev.mjs -p ' + frontend_int_tests_port + ') & wait $!',
-    serve_cmd_bat='cd ..\\frontend && node .\\scripts\\dev.mjs -p ' + frontend_int_tests_port,
+    serve_cmd='trap "pkill -TERM -P $$" EXIT INT TERM; ' + stop_with_tilt + '(cd ../frontend && exec ./node_modules/.bin/vite) & wait $!',
+    serve_cmd_bat='cd ..\\frontend && node_modules\\.bin\\vite',
     labels=['dev'],
     deps=['../.env'],
     serve_env={
-      'ARCHESTRA_DEV_BUNDLER': dev_bundler,
-      'NEXT_DIST_DIR': '.next-pw',
-      'NEXT_PUBLIC_API_MOCKING': 'enabled',
-      # Both must be pinned: the SSR path reads ARCHESTRA_INTERNAL_API_BASE_URL,
-      # the browser bundle reads NEXT_PUBLIC_ARCHESTRA_INTERNAL_API_BASE_URL.
-      # If only the server var is overridden, a .env value for the public mirror
-      # (e.g. set by `dev:stack:up`) reaches the browser and defeats the
-      # fail-loudly behavior for escaped client-side fetches.
-      # Port 65535, not 1: port 1 is on undici's blocked-ports list, so an
-      # escaped fetch throws "bad port" before dialing instead of the intended
-      # ECONNREFUSED, which breaks SSR rendering. Mirrors frontend/playwright.config.ts.
-      'ARCHESTRA_INTERNAL_API_BASE_URL': 'http://127.0.0.1:65535',
-      'NEXT_PUBLIC_ARCHESTRA_INTERNAL_API_BASE_URL': 'http://127.0.0.1:65535',
-      'NEXT_PUBLIC_SENTRY_DSN': '',
+      'ARCHESTRA_FRONTEND_DEV_SERVER_PORT': frontend_int_tests_port,
+      'ARCHESTRA_FRONTEND_VITE_CACHE_DIR': 'node_modules/.vite-int-tests',
+      'VITE_API_MOCKING': 'enabled',
     }
   )
 

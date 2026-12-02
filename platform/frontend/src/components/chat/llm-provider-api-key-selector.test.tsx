@@ -456,7 +456,7 @@ describe("LlmProviderApiKeySelector subscriptions", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "Add provider key" }));
-    expect(screen.getByText("Add API Key")).toBeInTheDocument();
+    expect(screen.getByText("Add API key")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Create key" }));
 
     vi.mocked(useAvailableLlmProviderApiKeys).mockReturnValue({

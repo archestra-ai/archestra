@@ -3,8 +3,6 @@
 import { DocsPage } from "@archestra/shared";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Pencil, Plus, Route, Shuffle, Trash2 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { EmptyState } from "@/components/empty-state";
@@ -14,6 +12,7 @@ import {
   FilterBar,
   filterSearchClass,
 } from "@/components/filter-bar";
+import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { SearchInput } from "@/components/search-input";
@@ -38,6 +37,7 @@ import {
 } from "@/lib/auto-routing.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useRouter } from "@/lib/navigation";
 import { formatCurrency } from "@/lib/utils/format-currency";
 import { BUDGET_PRESET_LABELS } from "./_parts/budget-presets";
 import { ConfigureAutoRoutingDialog } from "./_parts/configure-dialog";
@@ -51,12 +51,12 @@ export default function AutoRoutersPage() {
   const query = useAutoRouters();
   const routers = query.data ?? [];
   const navigation = useRouter();
-  const { searchParams, updateQueryParams } = useDataTableQueryParams();
+  const { searchParams, setFilters } = useDataTableQueryParams();
   const search = (searchParams.get("search") ?? "").trim().toLowerCase();
 
   const clearFilters = useCallback(
-    () => updateQueryParams({ search: null }),
-    [updateQueryParams],
+    () => setFilters({ search: null }),
+    [setFilters],
   );
 
   const [creating, setCreating] = useState(false);
@@ -269,6 +269,7 @@ export default function AutoRoutersPage() {
               }
               table={
                 <DataTable
+                  urlPagination
                   columns={columns}
                   flexibleColumnIds={["name"]}
                   fixedWidthColumnIds={["budget", "status"]}

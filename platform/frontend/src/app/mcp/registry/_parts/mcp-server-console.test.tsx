@@ -209,35 +209,35 @@ describe("McpServerConsole", () => {
     expect(screen.queryByText("Starting")).toBeNull();
   });
 
-  it.each([
-    false,
-    true,
-  ])("searches pod state only for local connections (hasPods=%s)", async (hasPods) => {
-    const installs = Array.from({ length: 7 }, (_, index) => ({
-      ...MINE,
-      id: `install-${index}`,
-      name: `orbit-${index}`,
-    }));
-    renderConsole("inspector", installs, {
-      deploymentStatuses: {},
-      hasPods,
-    });
-    const list = await openSwitcher();
-    const search = screen.getByRole("combobox");
-    await userEvent.type(search, "start");
+  it.each([false, true])(
+    "searches pod state only for local connections (hasPods=%s)",
+    async (hasPods) => {
+      const installs = Array.from({ length: 7 }, (_, index) => ({
+        ...MINE,
+        id: `install-${index}`,
+        name: `orbit-${index}`,
+      }));
+      renderConsole("inspector", installs, {
+        deploymentStatuses: {},
+        hasPods,
+      });
+      const list = await openSwitcher();
+      const search = screen.getByRole("combobox");
+      await userEvent.type(search, "start");
 
-    if (hasPods) {
-      expect(within(list).getAllByRole("option")).toHaveLength(7);
-    } else {
-      expect(within(list).queryAllByRole("option")).toHaveLength(0);
-      expect(list).toHaveTextContent("No connection matches");
-    }
+      if (hasPods) {
+        expect(within(list).getAllByRole("option")).toHaveLength(7);
+      } else {
+        expect(within(list).queryAllByRole("option")).toHaveLength(0);
+        expect(list).toHaveTextContent("No connection matches");
+      }
 
-    await userEvent.clear(search);
-    await userEvent.type(search, "orbit-3");
-    expect(within(list).getAllByRole("option")).toHaveLength(1);
-    expect(list).toHaveTextContent("orbit-3");
-  });
+      await userEvent.clear(search);
+      await userEvent.type(search, "orbit-3");
+      expect(within(list).getAllByRole("option")).toHaveLength(1);
+      expect(list).toHaveTextContent("orbit-3");
+    },
+  );
 
   it("omits pod metadata throughout the remote connection switcher", async () => {
     const deploymentStatuses = {

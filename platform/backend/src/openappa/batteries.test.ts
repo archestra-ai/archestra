@@ -663,33 +663,32 @@ describe("validating against this deployment", () => {
       ["an IPv4-mapped loopback", "http://[::ffff:127.0.0.1]:3000", false],
       ["the IPv6 unspecified address", "http://[::]:3000", false],
       ["a private address", "http://10.0.0.5:3000", true],
-    ] as const)("under %s, the starter composes and names the host only when the organization runs it", async ([
-      ,
-      url,
-      hinted,
-    ], { makeOrganization }) => {
-      config.frontendBaseUrl = url;
-      const organizationId = (await makeOrganization()).id;
-      const starter = (await guardrailsPolicyService.get(organizationId))
-        .content;
-      const resolution = await openappaDeclarations.resolve({
-        organizationId,
-        content: starter,
-      });
-      const composed = await openappaDeclarations.composeForCheck({
-        root: starter,
-        resolution,
-        deployed: await openappaBatteriesService.deployedBatteries({
+    ] as const)(
+      "under %s, the starter composes and names the host only when the organization runs it",
+      async ([, url, hinted], { makeOrganization }) => {
+        config.frontendBaseUrl = url;
+        const organizationId = (await makeOrganization()).id;
+        const starter = (await guardrailsPolicyService.get(organizationId))
+          .content;
+        const resolution = await openappaDeclarations.resolve({
           organizationId,
+          content: starter,
+        });
+        const composed = await openappaDeclarations.composeForCheck({
+          root: starter,
           resolution,
-        }),
-      });
-      expect(composed.errors).toEqual([]);
-      const policy = parsePolicyToml(composed.content ?? "")?.policy as {
-        deployment: { hint?: string };
-      };
-      expect(policy.deployment.hint !== undefined).toBe(hinted);
-    });
+          deployed: await openappaBatteriesService.deployedBatteries({
+            organizationId,
+            resolution,
+          }),
+        });
+        expect(composed.errors).toEqual([]);
+        const policy = parsePolicyToml(composed.content ?? "")?.policy as {
+          deployment: { hint?: string };
+        };
+        expect(policy.deployment.hint !== undefined).toBe(hinted);
+      },
+    );
   });
 
   test("a starter whose archestra battery has no catalog here is refused when it is new, and warned about when it is the current revision", async ({

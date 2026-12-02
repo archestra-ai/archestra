@@ -1,18 +1,18 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { AccountPageActionSlotContext } from "@/app/account/_parts/account-page-action";
 import { accountSections } from "@/app/account/_parts/account-sections";
 import { useAccountCredentialsAccess } from "@/app/account/_parts/use-account-credentials-access";
 import { BetaBadge } from "@/components/beta-badge";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { WithPermissions } from "@/components/roles/with-permissions";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { DEVICES_HREF } from "@/lib/mcp/desktop-mcp";
+import { usePathname } from "@/lib/navigation";
 
 // The title stays put across tabs — the tab bar says which one is open — and
 // the description says what the open tab is for.
@@ -74,13 +74,20 @@ function AccountShell({ children }: { children: React.ReactNode }) {
   const [pageActionSlot, setPageActionSlot] = useState<HTMLDivElement | null>(
     null,
   );
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
   // No Credentials tab for a reader who uses Settings → Credentials, or who
-  // lacks `credential:read`; its page forwards them.
+  // lacks `credential:read`; its page forwards them. Wait until after hydration
+  // to hide it so the initial client render matches the server HTML.
   const { hasTab: hasCredentialsTab } = useAccountCredentialsAccess();
   const tabs = accountSections
     .filter(
       (section) =>
-        section.href !== "/account/credentials" || hasCredentialsTab !== false,
+        section.href !== "/account/credentials" ||
+        !mounted ||
+        hasCredentialsTab !== false,
     )
     .map((section) =>
       section.href === DEVICES_HREF

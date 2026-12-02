@@ -454,54 +454,56 @@ describe("useInitialChatModelState", () => {
     ["agent-1", "agent-2"],
     [null, "agent-2"],
     ["agent-2", null],
-  ])("follows a project default change from %s to %s", async (before, after) => {
-    const props = {
-      ...baseParams,
-      agents: resetAgents,
-      projectDefaultAgentId: before,
-    };
-    const { result, rerender } = renderHook(
-      (params) => useInitialChatModelState(params),
-      { initialProps: props },
-    );
-    await waitFor(() =>
-      expect(result.current.agentId).toBe(before ?? "agent-1"),
-    );
+  ])(
+    "follows a project default change from %s to %s",
+    async (before, after) => {
+      const props = {
+        ...baseParams,
+        agents: resetAgents,
+        projectDefaultAgentId: before,
+      };
+      const { result, rerender } = renderHook(
+        (params) => useInitialChatModelState(params),
+        { initialProps: props },
+      );
+      await waitFor(() =>
+        expect(result.current.agentId).toBe(before ?? "agent-1"),
+      );
 
-    rerender({ ...props, projectDefaultAgentId: after });
+      rerender({ ...props, projectDefaultAgentId: after });
 
-    const expected = resetAgents[after === "agent-2" ? 1 : 0];
-    await waitFor(() => expect(result.current.agentId).toBe(expected.id));
-    expect(result.current.modelId).toBe(expected.modelId);
-    expect(result.current.apiKeyId).toBe(expected.llmApiKeyId);
-  });
+      const expected = resetAgents[after === "agent-2" ? 1 : 0];
+      await waitFor(() => expect(result.current.agentId).toBe(expected.id));
+      expect(result.current.modelId).toBe(expected.modelId);
+      expect(result.current.apiKeyId).toBe(expected.llmApiKeyId);
+    },
+  );
 
-  it.each([
-    "manual",
-    "url",
-    "conversation",
-  ])("preserves a %s agent choice when the project default changes", async (source) => {
-    const props = {
-      ...baseParams,
-      projectDefaultAgentId: "agent-1",
-      urlAgentId: source === "url" ? "agent-1" : undefined,
-      routeConversationId: source === "conversation" ? "conv-1" : undefined,
-    };
-    const { result, rerender } = renderHook(
-      (params) => useInitialChatModelState(params),
-      { initialProps: props },
-    );
-    await waitFor(() => expect(result.current.agentId).toBe("agent-1"));
-    if (source === "manual") {
-      act(() => result.current.onAgentChange("agent-1"));
-    }
+  it.each(["manual", "url", "conversation"])(
+    "preserves a %s agent choice when the project default changes",
+    async (source) => {
+      const props = {
+        ...baseParams,
+        projectDefaultAgentId: "agent-1",
+        urlAgentId: source === "url" ? "agent-1" : undefined,
+        routeConversationId: source === "conversation" ? "conv-1" : undefined,
+      };
+      const { result, rerender } = renderHook(
+        (params) => useInitialChatModelState(params),
+        { initialProps: props },
+      );
+      await waitFor(() => expect(result.current.agentId).toBe("agent-1"));
+      if (source === "manual") {
+        act(() => result.current.onAgentChange("agent-1"));
+      }
 
-    rerender({ ...props, projectDefaultAgentId: "agent-2" });
+      rerender({ ...props, projectDefaultAgentId: "agent-2" });
 
-    expect(result.current.agentId).toBe("agent-1");
-    expect(result.current.modelId).toBe("uuid-gpt");
-    expect(result.current.apiKeyId).toBe("key-openai");
-  });
+      expect(result.current.agentId).toBe("agent-1");
+      expect(result.current.modelId).toBe("uuid-gpt");
+      expect(result.current.apiKeyId).toBe("key-openai");
+    },
+  );
 
   it("resets the resolved selection when leaving a conversation for the initial chat route", async () => {
     const { result, rerender } = renderHook(

@@ -51,7 +51,6 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import Link from "next/link";
 import {
   type ReactNode,
   useCallback,
@@ -156,6 +155,7 @@ import {
   type KnowledgeSourceOption,
   KnowledgeSourcesEditor,
 } from "@/components/knowledge-sources-editor";
+import Link from "@/components/link";
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
 import { McpConflictServerList } from "@/components/mcp-conflict-server-list";
 import { PageHeaderBanner } from "@/components/page-header-banner";
@@ -229,12 +229,6 @@ import {
   useSyncAgentA2aDelegations,
 } from "@/lib/a2a-remote-agents.query";
 import {
-  useCreateProfile,
-  useDeleteProfile,
-  useProfile,
-  useUpdateProfile,
-} from "@/lib/agent.query";
-import {
   useAgentIdentityBindings,
   useReplaceAgentIdentityBindings,
 } from "@/lib/agent-identity-bindings.query";
@@ -243,8 +237,8 @@ import {
   useUpdateAgentKnowledgeSourceExclusions,
 } from "@/lib/agent-knowledge-source-exclusions.query";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
-import { useAgentRuntimePreflight } from "@/lib/agent-runtime.query";
 import { useAgentRuntimePermissions } from "@/lib/agent-runtime-templates.query";
+import { useAgentRuntimePreflight } from "@/lib/agent-runtime.query";
 import {
   useAgentSkillExclusions,
   useAgentSkills,
@@ -260,6 +254,12 @@ import {
   useAgentDelegations,
   useSyncAgentDelegations,
 } from "@/lib/agent-tools.query";
+import {
+  useCreateProfile,
+  useDeleteProfile,
+  useProfile,
+  useUpdateProfile,
+} from "@/lib/agent.query";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useIdentityProviders } from "@/lib/auth/identity-provider-read.query";
 import { useChatProfileMcpTools } from "@/lib/chat/chat.query";
@@ -286,6 +286,7 @@ import { useAvailableModelPools } from "@/lib/model-pools.query";
 import { isOrganizationSubscription } from "@/lib/organization-subscription";
 import { useSkillsPaginated } from "@/lib/skills/skill.query";
 import { isReportedApiError } from "@/lib/utils/api";
+import { isImeComposing } from "@/lib/utils/ime";
 import { mergeById } from "@/lib/utils/merge-by-id";
 import { cn } from "@/lib/utils/tailwind";
 import { AccessModeCards, accessModeCountStat } from "./access-mode-cards";
@@ -2239,140 +2240,138 @@ export function AgentForm({
 
   // Reset the form on mount and whenever the agent (or its fresh read) changes.
   useEffect(() => {
-    {
-      // Refetch agent data on mount to ensure fresh data
-      if (agent?.id) {
-        refetchAgent();
-      }
-
-      // Use fresh agent data if available, otherwise fall back to prop
-      const agentData = freshAgent || agent;
-
-      const nextValues: AgentFormFields = agentData
-        ? {
-            name: agentData.name,
-            icon: agentData.icon,
-            description: agentData.description || "",
-            systemPrompt: agentData.systemPrompt || "",
-            suggestedPrompts: agentData.suggestedPrompts,
-            assignedTeamIds: agentData.teams.map((t) => t.id),
-            assignedUserIds: agentData.users?.map((u) => u.id) ?? [],
-            labels: agentData.labels,
-            llmApiKeyId: agentData.llmApiKeyId,
-            llmModel: agentData.modelId,
-            modelPoolId: agentData.modelPoolId ?? null,
-            autoRouterId: agentData.autoRouterId ?? null,
-            identityProviderId: agentData.identityProviderId ?? undefined,
-            environmentId: agentData.environmentId ?? undefined,
-            networkPolicy: agentData.networkPolicy ?? null,
-            knowledgeBaseIds: agentData.knowledgeBaseIds,
-            connectorIds: agentData.connectorIds,
-            scope: agentData.scope,
-            initialGrants: [],
-            passthroughHeaders: agentData.passthroughHeaders ?? [],
-            githubActionsAccess: agentData.githubActionsAccess ?? null,
-            subagentLoadBalancing: resolveEffectiveSubagentLoadBalancingConfig(
-              (agentData.subagentLoadBalancing as SubagentLoadBalancingConfig | null) ??
-                null,
-              agentData.accessAllSubagents ?? false,
-            ),
-            runtime: (agentData.runtime as AgentRuntimeConfig | null) ?? null,
-            toolExposureMode: agentData.toolExposureMode ?? "full",
-            missingCredentialBehavior:
-              agentData.missingCredentialBehavior ?? "allow",
-            accessAllTools: agentData.accessAllTools ?? false,
-            accessAllSubagents: agentData.accessAllSubagents ?? false,
-            progressiveSubagentLoading:
-              agentData.progressiveSubagentLoading ?? false,
-          }
-        : {
-            name: initialValues?.name ?? "",
-            icon: initialValues?.icon ?? null,
-            description: initialValues?.description ?? "",
-            // Prefill a starter persona for new agents so the default is
-            // visible and editable in the UI; other agent types don't surface
-            // the instruction.
-            systemPrompt:
-              initialValues?.systemPrompt ??
-              (isInternalAgent ? DEFAULT_AGENT_SYSTEM_PROMPT : ""),
-            suggestedPrompts: [],
-            assignedTeamIds: [],
-            assignedUserIds: [],
-            labels: [],
-            llmApiKeyId: null,
-            llmModel: null,
-            modelPoolId: null,
-            autoRouterId: null,
-            identityProviderId: undefined,
-            environmentId: undefined,
-            networkPolicy: null,
-            knowledgeBaseIds: [],
-            connectorIds: [],
-            scope: "personal",
-            initialGrants: [],
-            passthroughHeaders: [],
-            githubActionsAccess: null,
-            subagentLoadBalancing: null,
-            runtime: initialValues?.runtime ?? null,
-            // New agents default to "Auto" (implicit access to all tools);
-            // admins can switch to "Custom" (explicitly assigned tools).
-            toolExposureMode: "search_and_run_only",
-            missingCredentialBehavior: "allow",
-            accessAllTools: initialValues?.accessAllTools ?? true,
-            accessAllSubagents: true,
-            progressiveSubagentLoading: false,
-          };
-
-      setName(nextValues.name);
-      setIcon(nextValues.icon);
-      setDescription(nextValues.description);
-      setSystemPrompt(nextValues.systemPrompt);
-      setSuggestedPrompts(nextValues.suggestedPrompts);
-      setSuggestedPromptsOpen(false);
-      setLlmApiKeyId(nextValues.llmApiKeyId);
-      setLlmModel(nextValues.llmModel);
-      setModelPoolId(nextValues.modelPoolId);
-      setAutoRouterId(nextValues.autoRouterId);
-      setAssignedTeamIds(nextValues.assignedTeamIds);
-      setAssignedUserIds(nextValues.assignedUserIds);
-      setLabels(nextValues.labels);
-      setIdentityProviderId(nextValues.identityProviderId);
-      setIdentityBindingDrafts(null);
-      setEnvironmentId(nextValues.environmentId);
-      setNetworkPolicy(nextValues.networkPolicy);
-      setKnowledgeBaseIds(nextValues.knowledgeBaseIds);
-      setConnectorIds(nextValues.connectorIds);
-      setScope(nextValues.scope);
-      setInitialGrants(nextValues.initialGrants);
-      setPassthroughHeaders(nextValues.passthroughHeaders);
-      setGithubActionsAccess(nextValues.githubActionsAccess);
-      setSubagentLoadBalancing(nextValues.subagentLoadBalancing);
-      setAgentRuntime(nextValues.runtime);
-      accountBeforeWaysRef.current = null;
-      setToolExposureMode(nextValues.toolExposureMode);
-      setMissingCredentialBehavior(nextValues.missingCredentialBehavior);
-      setAccessAllTools(nextValues.accessAllTools);
-      setAccessAllSubagents(nextValues.accessAllSubagents);
-      setProgressiveSubagentLoading(nextValues.progressiveSubagentLoading);
-      if (!agentData) {
-        // Create mode only: edit mode remounts per agent and seeds each set
-        // from its own request, and clearing here would instead wipe pending
-        // edits on every agent refetch.
-        setSelectedDelegationTargetIds([]);
-        setSelectedA2aConnectionIds([]);
-        setDisabledSubagentIds([]);
-        // A new gateway publishes nothing until an admin opts in, so Custom
-        // with an empty set is the default rather than Auto.
-        setAccessAllSkills(false);
-        setAssignedSkillIds([]);
-        setExcludedSkillIds([]);
-      }
-      initialSnapshotRef.current = buildAgentFormSnapshot(nextValues);
-
-      // Reset counts on (re)seed
-      setSelectedToolsCount(0);
-      lastAutoSelectedProviderRef.current = null;
+    // Refetch agent data on mount to ensure fresh data
+    if (agent?.id) {
+      refetchAgent();
     }
+
+    // Use fresh agent data if available, otherwise fall back to prop
+    const agentData = freshAgent || agent;
+
+    const nextValues: AgentFormFields = agentData
+      ? {
+          name: agentData.name,
+          icon: agentData.icon,
+          description: agentData.description || "",
+          systemPrompt: agentData.systemPrompt || "",
+          suggestedPrompts: agentData.suggestedPrompts,
+          assignedTeamIds: agentData.teams.map((t) => t.id),
+          assignedUserIds: agentData.users?.map((u) => u.id) ?? [],
+          labels: agentData.labels,
+          llmApiKeyId: agentData.llmApiKeyId,
+          llmModel: agentData.modelId,
+          modelPoolId: agentData.modelPoolId ?? null,
+          autoRouterId: agentData.autoRouterId ?? null,
+          identityProviderId: agentData.identityProviderId ?? undefined,
+          environmentId: agentData.environmentId ?? undefined,
+          networkPolicy: agentData.networkPolicy ?? null,
+          knowledgeBaseIds: agentData.knowledgeBaseIds,
+          connectorIds: agentData.connectorIds,
+          scope: agentData.scope,
+          initialGrants: [],
+          passthroughHeaders: agentData.passthroughHeaders ?? [],
+          githubActionsAccess: agentData.githubActionsAccess ?? null,
+          subagentLoadBalancing: resolveEffectiveSubagentLoadBalancingConfig(
+            (agentData.subagentLoadBalancing as SubagentLoadBalancingConfig | null) ??
+              null,
+            agentData.accessAllSubagents ?? false,
+          ),
+          runtime: (agentData.runtime as AgentRuntimeConfig | null) ?? null,
+          toolExposureMode: agentData.toolExposureMode ?? "full",
+          missingCredentialBehavior:
+            agentData.missingCredentialBehavior ?? "allow",
+          accessAllTools: agentData.accessAllTools ?? false,
+          accessAllSubagents: agentData.accessAllSubagents ?? false,
+          progressiveSubagentLoading:
+            agentData.progressiveSubagentLoading ?? false,
+        }
+      : {
+          name: initialValues?.name ?? "",
+          icon: initialValues?.icon ?? null,
+          description: initialValues?.description ?? "",
+          // Prefill a starter persona for new agents so the default is
+          // visible and editable in the UI; other agent types don't surface
+          // the instruction.
+          systemPrompt:
+            initialValues?.systemPrompt ??
+            (isInternalAgent ? DEFAULT_AGENT_SYSTEM_PROMPT : ""),
+          suggestedPrompts: [],
+          assignedTeamIds: [],
+          assignedUserIds: [],
+          labels: [],
+          llmApiKeyId: null,
+          llmModel: null,
+          modelPoolId: null,
+          autoRouterId: null,
+          identityProviderId: undefined,
+          environmentId: undefined,
+          networkPolicy: null,
+          knowledgeBaseIds: [],
+          connectorIds: [],
+          scope: "personal",
+          initialGrants: [],
+          passthroughHeaders: [],
+          githubActionsAccess: null,
+          subagentLoadBalancing: null,
+          runtime: initialValues?.runtime ?? null,
+          // New agents default to "Auto" (implicit access to all tools);
+          // admins can switch to "Custom" (explicitly assigned tools).
+          toolExposureMode: "search_and_run_only",
+          missingCredentialBehavior: "allow",
+          accessAllTools: initialValues?.accessAllTools ?? true,
+          accessAllSubagents: true,
+          progressiveSubagentLoading: false,
+        };
+
+    setName(nextValues.name);
+    setIcon(nextValues.icon);
+    setDescription(nextValues.description);
+    setSystemPrompt(nextValues.systemPrompt);
+    setSuggestedPrompts(nextValues.suggestedPrompts);
+    setSuggestedPromptsOpen(false);
+    setLlmApiKeyId(nextValues.llmApiKeyId);
+    setLlmModel(nextValues.llmModel);
+    setModelPoolId(nextValues.modelPoolId);
+    setAutoRouterId(nextValues.autoRouterId);
+    setAssignedTeamIds(nextValues.assignedTeamIds);
+    setAssignedUserIds(nextValues.assignedUserIds);
+    setLabels(nextValues.labels);
+    setIdentityProviderId(nextValues.identityProviderId);
+    setIdentityBindingDrafts(null);
+    setEnvironmentId(nextValues.environmentId);
+    setNetworkPolicy(nextValues.networkPolicy);
+    setKnowledgeBaseIds(nextValues.knowledgeBaseIds);
+    setConnectorIds(nextValues.connectorIds);
+    setScope(nextValues.scope);
+    setInitialGrants(nextValues.initialGrants);
+    setPassthroughHeaders(nextValues.passthroughHeaders);
+    setGithubActionsAccess(nextValues.githubActionsAccess);
+    setSubagentLoadBalancing(nextValues.subagentLoadBalancing);
+    setAgentRuntime(nextValues.runtime);
+    accountBeforeWaysRef.current = null;
+    setToolExposureMode(nextValues.toolExposureMode);
+    setMissingCredentialBehavior(nextValues.missingCredentialBehavior);
+    setAccessAllTools(nextValues.accessAllTools);
+    setAccessAllSubagents(nextValues.accessAllSubagents);
+    setProgressiveSubagentLoading(nextValues.progressiveSubagentLoading);
+    if (!agentData) {
+      // Create mode only: edit mode remounts per agent and seeds each set
+      // from its own request, and clearing here would instead wipe pending
+      // edits on every agent refetch.
+      setSelectedDelegationTargetIds([]);
+      setSelectedA2aConnectionIds([]);
+      setDisabledSubagentIds([]);
+      // A new gateway publishes nothing until an admin opts in, so Custom
+      // with an empty set is the default rather than Auto.
+      setAccessAllSkills(false);
+      setAssignedSkillIds([]);
+      setExcludedSkillIds([]);
+    }
+    initialSnapshotRef.current = buildAgentFormSnapshot(nextValues);
+
+    // Reset counts on (re)seed
+    setSelectedToolsCount(0);
+    lastAutoSelectedProviderRef.current = null;
   }, [agent, freshAgent, refetchAgent, isInternalAgent, initialValues]);
 
   // A brand-new agent starts in the org's configured landing environment for
@@ -2843,7 +2842,6 @@ export function AgentForm({
   const accountCardsOf = runtime
     ? `${runtime.command?.[0] ?? ""}:${runtime.inferenceProtocol}`
     : null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the runtime that shows the cards changes
   useEffect(() => {
     setAccountWaysCleared(false);
   }, [accountCardsOf]);
@@ -4019,7 +4017,6 @@ export function AgentForm({
         triggerVariant="button"
         triggerClassName="h-8 max-w-[250px] text-xs"
         popoverClassName="w-96"
-        searchPlaceholder="Search API keys..."
         allowOrganizationDefault={
           !!agent || !isClaudeCodeRuntime || usesClaudeSubscription
         }
@@ -4164,13 +4161,13 @@ export function AgentForm({
     newAgentChoosesAccount && !accountLockNamed && choosesAmongAccounts
       ? runtimeStartKind
       : null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: applied once per new agent, when its runtime says so
   useEffect(() => {
     if (startsOnRuntimeKind) {
       setAccountLock(
         startsOnRuntimeKind === "both" ? null : startsOnRuntimeKind,
       );
     }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- applied once per new agent, when its runtime says so
   }, [startsOnRuntimeKind]);
   // What the company card's two fields show. A connection the runtime fixes
   // shows by the name the rule gives: the reader may not be able to read the
@@ -4367,7 +4364,7 @@ export function AgentForm({
             <Tooltip>
               <TooltipTrigger asChild>
                 <div
-                  // biome-ignore lint/a11y/noNoninteractiveTabindex: the selector inside is disabled, so this wrapper takes focus to open the tooltip with the full default name
+                  // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the selector inside is disabled, so this wrapper takes focus to open the tooltip with the full default name
                   tabIndex={0}
                   className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -5678,7 +5675,7 @@ export function AgentForm({
                         <div className="border-t p-3 space-y-4">
                           {suggestedPrompts.map((sp, index) => (
                             <div
-                              // biome-ignore lint/suspicious/noArrayIndexKey: items have no stable ID
+                              // oxlint-disable-next-line react/no-array-index-key -- items have no stable ID
                               key={`sp-${index}`}
                               className="space-y-2 rounded-md border p-3 relative"
                             >
@@ -5894,9 +5891,13 @@ export function AgentForm({
                       <Input
                         placeholder="Type header name and press Enter"
                         aria-label="Add passthrough header"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
                         onKeyDown={(e) => {
                           if (e.key !== "Enter") return;
                           e.preventDefault();
+                          if (isImeComposing(e)) return;
                           const value = e.currentTarget.value
                             .trim()
                             .toLowerCase();

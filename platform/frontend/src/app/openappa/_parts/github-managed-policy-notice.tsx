@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, ExternalLink, LockKeyhole } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/link";
 import { Badge } from "@/components/ui/badge";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { useAppaGithubSync } from "@/lib/openappa-github-sync.query";

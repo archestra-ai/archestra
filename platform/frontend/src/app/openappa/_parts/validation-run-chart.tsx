@@ -101,7 +101,7 @@ export function ValidationRunChartPlaceholder({
     <figure className="space-y-3">
       <div aria-hidden className={PLOT}>
         {PLACEHOLDER.map((height, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a fixed decorative shape
+          // oxlint-disable-next-line react/no-array-index-key -- a fixed decorative shape
           <div key={index} className={COLUMN}>
             <div
               className="w-full rounded-t-sm bg-muted"

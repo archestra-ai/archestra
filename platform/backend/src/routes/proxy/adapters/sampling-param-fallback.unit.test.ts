@@ -20,17 +20,17 @@ describe("detectRejectedSamplingParams", () => {
     ).toEqual(["temperature"]);
   });
 
-  test.each([
-    "message",
-    "responseBody",
-  ])("detects Bedrock's temperature rejection from %s", (field) => {
-    expect(
-      detectRejectedSamplingParams({
-        [field]:
-          "This model doesn't support the temperature field. Remove temperature and try again.",
-      }),
-    ).toEqual(["temperature"]);
-  });
+  test.each(["message", "responseBody"])(
+    "detects Bedrock's temperature rejection from %s",
+    (field) => {
+      expect(
+        detectRejectedSamplingParams({
+          [field]:
+            "This model doesn't support the temperature field. Remove temperature and try again.",
+        }),
+      ).toEqual(["temperature"]);
+    },
+  );
 
   test("detects top_p across spellings and via the responseBody field", () => {
     expect(

@@ -117,6 +117,10 @@ import {
 } from "./projects";
 import { checkToolPermission } from "./rbac";
 import {
+  toolEntries as resourcePermissionToolEntries,
+  tools as resourcePermissionTools,
+} from "./resource-permissions";
+import {
   repairEnvelopedToolArgs,
   toolEntries as runToolEntries,
   tools as runToolTools,
@@ -204,6 +208,7 @@ function getToolEntries(): Partial<
       ...mcpGatewayToolEntries,
       ...mcpServerToolEntries,
       ...teamToolEntries,
+      ...resourcePermissionToolEntries,
       ...limitToolEntries,
       ...logToolEntries,
       ...toolAssignmentToolEntries,
@@ -243,6 +248,7 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...mcpGatewayTools,
       ...mcpServerTools,
       ...teamTools,
+      ...resourcePermissionTools,
       ...limitTools,
       ...logTools,
       ...toolAssignmentTools,
@@ -684,8 +690,7 @@ async function resolveToolAssignment(params: {
         exclusionSets,
         disallowOAuthApp: Boolean(
           context.tokenAuth?.oauthExecution ||
-            (context.tokenAuth?.oauthClientId &&
-              !context.tokenAuth.isUserToken),
+          (context.tokenAuth?.oauthClientId && !context.tokenAuth.isUserToken),
         ),
       }))
     ) {

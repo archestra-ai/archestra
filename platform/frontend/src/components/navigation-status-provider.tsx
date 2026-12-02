@@ -1,7 +1,7 @@
 "use client";
 
-import { usePathname } from "next/navigation";
 import * as React from "react";
+import { usePathname } from "@/lib/navigation";
 
 type NavigationStatusContextValue = {
   isNavigating: boolean;

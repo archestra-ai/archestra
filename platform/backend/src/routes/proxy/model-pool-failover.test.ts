@@ -464,57 +464,66 @@ describe("a pool's own timeouts and cooldown", () => {
     { cooldownSeconds: 300, retryAfter: "600", seconds: 300 },
     { cooldownSeconds: 10, retryAfter: "45", seconds: 45 },
     { cooldownSeconds: 10, retryAfter: "5", seconds: 10 },
-  ])("cools a member down for $seconds s with cooldown $cooldownSeconds and Retry-After $retryAfter", async ({
-    cooldownSeconds,
-    retryAfter,
-    seconds,
-  }, { makeOrganization, makeLlmProviderApiKey }) => {
-    const org = await makeOrganization();
-    const first = await makeLlmProviderApiKey(org.id, null);
-    const second = await makeLlmProviderApiKey(org.id, null);
-    await ModelPoolModel.create({
-      organizationId: org.id,
-      input: {
+  ])(
+    "cools a member down for $seconds s with cooldown $cooldownSeconds and Retry-After $retryAfter",
+    async (
+      { cooldownSeconds, retryAfter, seconds },
+      { makeOrganization, makeLlmProviderApiKey },
+    ) => {
+      const org = await makeOrganization();
+      const first = await makeLlmProviderApiKey(org.id, null);
+      const second = await makeLlmProviderApiKey(org.id, null);
+      await ModelPoolModel.create({
+        organizationId: org.id,
+        input: {
+          name: "claude-haiku-4-5",
+          members: [
+            member(first.id, "claude-haiku-4-5", 1),
+            member(second.id, "claude-haiku-4-5", 2),
+          ],
+          cooldownSeconds,
+          // One bench to measure: a retry after the Retry-After could hit the
+          // first member again once its cooldown ends.
+          retrySettings: { numRetries: 0 },
+        },
+      });
+      const plan = (await planModelPool({
+        organizationId: org.id,
         name: "claude-haiku-4-5",
-        members: [
-          member(first.id, "claude-haiku-4-5", 1),
-          member(second.id, "claude-haiku-4-5", 2),
-        ],
-        cooldownSeconds,
-        // One bench to measure: a retry after the Retry-After could hit the
-        // first member again once its cooldown ends.
-        retrySettings: { numRetries: 0 },
-      },
-    });
-    const plan = (await planModelPool({
-      organizationId: org.id,
-      name: "claude-haiku-4-5",
-      inbound: "anthropic",
-      caller: { providerApiKeyIds: [first.id] },
-    })) as ModelPoolPlan;
+        inbound: "anthropic",
+        caller: { providerApiKeyIds: [first.id] },
+      })) as ModelPoolPlan;
 
-    const before = Date.now();
-    await openThroughModelPool({
-      plan,
-      attempt: {},
-      transportFor: async (m) => transport(m.providerApiKeyId),
-      open: async (t) => {
-        if ((await t.execute({})) === first.id) {
-          throw httpError(429, retryAfter ? { "retry-after": retryAfter } : {});
-        }
-        return "ok";
-      },
-      isRetryable: () => false,
-      shouldContinue: () => true,
-      prepareFailedAttempt: async () => async () => {},
-    });
+      const before = Date.now();
+      await openThroughModelPool({
+        plan,
+        attempt: {},
+        transportFor: async (m) => transport(m.providerApiKeyId),
+        open: async (t) => {
+          if ((await t.execute({})) === first.id) {
+            throw httpError(
+              429,
+              retryAfter ? { "retry-after": retryAfter } : {},
+            );
+          }
+          return "ok";
+        },
+        isRetryable: () => false,
+        shouldContinue: () => true,
+        prepareFailedAttempt: async () => async () => {},
+      });
 
-    const [health] = await withMemberHealth(await ModelPoolModel.list(org.id));
-    const benched = health.members.find((m) => m.providerApiKeyId === first.id);
-    const ms = Date.parse(benched?.benchedUntil ?? "") - before;
-    expect(ms).toBeGreaterThanOrEqual(seconds * 1000 - 1000);
-    expect(ms).toBeLessThanOrEqual(seconds * 1000 + 1000);
-  });
+      const [health] = await withMemberHealth(
+        await ModelPoolModel.list(org.id),
+      );
+      const benched = health.members.find(
+        (m) => m.providerApiKeyId === first.id,
+      );
+      const ms = Date.parse(benched?.benchedUntil ?? "") - before;
+      expect(ms).toBeGreaterThanOrEqual(seconds * 1000 - 1000);
+      expect(ms).toBeLessThanOrEqual(seconds * 1000 + 1000);
+    },
+  );
 });
 
 describe("openThroughModelPool", () => {

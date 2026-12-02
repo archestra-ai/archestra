@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { makeUsageData } from "./usage.test-data";
 import { supportsUsage, usageCube, usageSeries } from "./usage-explorer-data";
+import { makeUsageData } from "./usage.test-data";
 
 const props = makeUsageData();
 

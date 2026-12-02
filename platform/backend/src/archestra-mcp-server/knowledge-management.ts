@@ -1212,12 +1212,11 @@ async function handleCreateKnowledgeConnector(params: {
       args.connector_type === "salesforce" ||
       args.connector_type === "github"
     ) {
-      const validation = await getConnector(args.connector_type).validateConfig(
-        {
-          type: args.connector_type,
-          ...args.config,
-        },
-      );
+      const connectorImpl = await getConnector(args.connector_type);
+      const validation = await connectorImpl.validateConfig({
+        type: args.connector_type,
+        ...args.config,
+      });
       if (!validation.valid)
         return errorResult(
           `Invalid connector configuration: ${validation.error}`,
@@ -1480,9 +1479,8 @@ async function handleUpdateKnowledgeConnector(params: {
         existingConnector.connectorType === "github") &&
       updates.config
     ) {
-      const validation = await getConnector(
-        existingConnector.connectorType,
-      ).validateConfig(updates.config);
+      const connectorImpl = await getConnector(existingConnector.connectorType);
+      const validation = await connectorImpl.validateConfig(updates.config);
       if (!validation.valid)
         return errorResult(
           `Invalid connector configuration: ${validation.error}`,

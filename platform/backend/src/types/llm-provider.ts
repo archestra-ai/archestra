@@ -74,6 +74,8 @@ export type HostedToolCall = {
 export interface CreateClientOptions {
   /** Request-local native Azure SDK deployment and original query. */
   azureRequest?: Readonly<{ deployment?: string; rawQuery: string }>;
+  /** Verified backing model of the selected Azure Chat Completions deployment. */
+  azureChatBackingModel?: string;
   /** Base URL override for the provider API */
   baseUrl?: string;
   /**

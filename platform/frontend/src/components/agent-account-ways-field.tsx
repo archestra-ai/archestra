@@ -95,7 +95,7 @@ export function AgentAccountOptions({
       {/* One card per option. The card's head is the option itself; while it
           is on, what it needs set up sits in the same card, under a hairline,
           so nothing belonging to one option reads as another's. */}
-      {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would nest inside the form's own fieldsets, which disable their descendants. */}
+      {/* oxlint-disable-next-line archestra/use-semantic-elements -- a fieldset would nest inside the form's own fieldsets, which disable their descendants. */}
       <div role="group" aria-label={label} className="flex flex-col gap-3">
         {options.map((option) => {
           const text = (

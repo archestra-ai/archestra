@@ -26,8 +26,8 @@ function ButtonGroup({
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof buttonGroupVariants>) {
   return (
-    // biome-ignore lint/a11y/useSemanticElements: role="group" is the correct ARIA pattern for button groups
     <div
+      // oxlint-disable-next-line archestra/use-semantic-elements -- role="group" is the correct ARIA pattern for button groups
       role="group"
       data-slot="button-group"
       data-orientation={orientation}

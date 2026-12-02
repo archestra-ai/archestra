@@ -61,7 +61,7 @@ export function AgentIdentityFields(props: {
 
   return (
     <div className="space-y-4">
-      <IdentityProviderSectionHeader title="Agent Identities">
+      <IdentityProviderSectionHeader title="Agent identities">
         {exchangeType === "okta_managed"
           ? "Let each agent sign in to Okta as its own AI agent. Tools then call downstream APIs as the user, through that agent, so Okta's delegation rules and logs apply per agent. Bind an agent to its AI agent in the agent's settings."
           : "Let each agent present its own identity as the actor in the token exchange, so downstream tokens name the user and the agent."}
@@ -82,7 +82,7 @@ export function AgentIdentityFields(props: {
           name="oidcConfig.enterpriseManagedCredentials.agentIdentity.source"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Agent Identity</FormLabel>
+              <FormLabel>Agent identity</FormLabel>
               <FormDescription>
                 What each agent proves itself with.
               </FormDescription>
@@ -170,7 +170,7 @@ function ClientKeyFields(props: {
         name="oidcConfig.enterpriseManagedCredentials.agentIdentity.privateKeyPem"
         render={({ field }) => (
           <FormItem>
-            <FormLabel>Agent Private Key</FormLabel>
+            <FormLabel>Agent private key</FormLabel>
             <FormDescription>
               PKCS#8 PEM key {appName} signs each agent client&apos;s assertions
               with. Register its public key on every agent&apos;s client.
@@ -220,7 +220,7 @@ function ClientKeyFields(props: {
             name="oidcConfig.enterpriseManagedCredentials.agentIdentity.actorTokenScope"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>Actor Token Scope (Optional)</FormLabel>
+                <FormLabel>Actor token scope (optional)</FormLabel>
                 <FormDescription>
                   Scope requested in the agent&apos;s own token.
                 </FormDescription>
@@ -269,7 +269,7 @@ function SpiffeFields(props: {
         name="oidcConfig.enterpriseManagedCredentials.agentIdentity.spiffeAudience"
         render={({ field }) => (
           <FormItem>
-            <FormLabel>JWT-SVID Audience (Optional)</FormLabel>
+            <FormLabel>JWT-SVID audience (optional)</FormLabel>
             <FormDescription>
               The <code>aud</code> each agent&apos;s JWT-SVID names. Defaults to
               this identity provider&apos;s issuer.

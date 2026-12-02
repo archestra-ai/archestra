@@ -3,7 +3,6 @@
 import type { Permissions } from "@archestra/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { BlobProviderDialog } from "@/app/settings/blob-providers/_parts/blob-provider-dialog";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
@@ -20,6 +19,7 @@ import {
   useDeleteCostExport,
   useRunCostExport,
 } from "@/lib/cost-export.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useSetCostsAction } from "../layout";
 import { configureStep } from "./_parts/configure-step";
 import { CostExportDialog } from "./_parts/cost-export-dialog";

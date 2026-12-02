@@ -38,7 +38,7 @@ const createMockClient = () => ({
 });
 
 vi.mock("@modelcontextprotocol/sdk/client/index.js", () => ({
-  // biome-ignore lint/complexity/useArrowFunction: mock constructor to satisfy Vitest class warning
+  // oxlint-disable-next-line prefer-arrow-callback -- mock constructor to satisfy Vitest class warning
   Client: vi.fn(function () {
     return createMockClient();
   }),
@@ -731,24 +731,27 @@ describe("executeMcpTool error handling", () => {
   test.each([
     ["a failed", true],
     ["a successful", false],
-  ])("%s result names an image in its text and keeps the payload out of it", async (_case, isError) => {
-    const image = { type: "image", data: "aGVsbG8=", mimeType: "image/png" };
-    vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValueOnce(
-      mockResult({
-        isError,
-        content: [{ type: "text", text: "Chart:" }, image],
-      }),
-    );
+  ])(
+    "%s result names an image in its text and keeps the payload out of it",
+    async (_case, isError) => {
+      const image = { type: "image", data: "aGVsbG8=", mimeType: "image/png" };
+      vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValueOnce(
+        mockResult({
+          isError,
+          content: [{ type: "text", text: "Chart:" }, image],
+        }),
+      );
 
-    const result = await toolBuilderTest.executeMcpTool(baseCtx);
-    // The base64 would bloat the model's context; the card and the model get
-    // the image from rawContent instead.
-    expect(result.content).toBe("Chart:\n[image]");
-    expect(result.rawContent).toEqual([
-      { type: "text", text: "Chart:" },
-      image,
-    ]);
-  });
+      const result = await toolBuilderTest.executeMcpTool(baseCtx);
+      // The base64 would bloat the model's context; the card and the model get
+      // the image from rawContent instead.
+      expect(result.content).toBe("Chart:\n[image]");
+      expect(result.rawContent).toEqual([
+        { type: "text", text: "Chart:" },
+        image,
+      ]);
+    },
+  );
 
   test("falls back to JSON.stringify for content it has no text for", async () => {
     const link = { type: "resource_link", uri: "file:///a.txt", name: "a" };
@@ -920,7 +923,7 @@ describe("chat-mcp-client tool caching", () => {
         tool_name: "workspace__find_projects",
         tool_args: {},
       },
-      // biome-ignore lint/suspicious/noExplicitAny: minimal AI SDK execution context for this unit test
+      // oxlint-disable-next-line typescript/no-explicit-any -- minimal AI SDK execution context for this unit test
       { messages: [] } as any,
     );
 
@@ -1563,7 +1566,7 @@ describe("fetchToolUiResource", () => {
 
   function injectClient(client: ReturnType<typeof buildMockClient>) {
     const cacheKey = chatClient.__test.getCacheKey(AGENT_ID, USER_ID);
-    // biome-ignore lint/suspicious/noExplicitAny: test helper injects mock
+    // oxlint-disable-next-line typescript/no-explicit-any -- test helper injects mock
     chatClient.__test.setCachedClient(cacheKey, client as any);
   }
 
@@ -2014,32 +2017,32 @@ describe("buildArchestraToolOutput", () => {
     expect(modelOutput).toEqual({ type: "text", value: "App rendered clean." });
   });
 
-  test.for([
-    "edit_app",
-    "render_app",
-  ] as const)("returns the rich shape for a direct %s result so chat can mount the app runtime", async (shortName, {
-    makeAgent,
-  }) => {
-    const agent = await makeAgent();
-    const appResponse = {
-      content: [{ type: "text" as const, text: `Created app "Todo" (app-1).` }],
-      structuredContent: { id: "app-1", name: "Todo", latestVersion: 1 },
-      isError: false,
-    };
+  test.for(["edit_app", "render_app"] as const)(
+    "returns the rich shape for a direct %s result so chat can mount the app runtime",
+    async (shortName, { makeAgent }) => {
+      const agent = await makeAgent();
+      const appResponse = {
+        content: [
+          { type: "text" as const, text: `Created app "Todo" (app-1).` },
+        ],
+        structuredContent: { id: "app-1", name: "Todo", latestVersion: 1 },
+        isError: false,
+      };
 
-    const result = await buildArchestraToolOutput({
-      response: appResponse,
-      toolName: `archestra__${shortName}`,
-      toolArguments: {},
-      agentId: agent.id,
-    });
+      const result = await buildArchestraToolOutput({
+        response: appResponse,
+        toolName: `archestra__${shortName}`,
+        toolArguments: {},
+        agentId: agent.id,
+      });
 
-    expect(result).toMatchObject({
-      content: `Created app "Todo" (app-1).`,
-      structuredContent: { id: "app-1" },
-      rawContent: appResponse.content,
-    });
-  });
+      expect(result).toMatchObject({
+        content: `Created app "Todo" (app-1).`,
+        structuredContent: { id: "app-1" },
+        rawContent: appResponse.content,
+      });
+    },
+  );
 
   // scaffold_app only seeds the boilerplate template, which chat never renders —
   // so its result stays plain text (no structuredContent passthrough).

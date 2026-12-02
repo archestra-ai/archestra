@@ -2,7 +2,6 @@
 
 import { LLM_PROXY_OAUTH_SCOPE } from "@archestra/shared";
 import { KeyRound, Plus, ShieldCheck, Waypoints } from "lucide-react";
-import Link from "next/link";
 import { type ReactNode, useId, useState } from "react";
 import {
   getProxyEndpointProviders,
@@ -10,6 +9,7 @@ import {
 } from "@/app/connection/connection-flow.utils";
 import { OauthTokenRequest } from "@/components/connect-rail";
 import { IdentityProviderSelect } from "@/components/identity-provider-select";
+import Link from "@/components/link";
 import { LlmConnectionDialogs } from "@/components/llm-connect-steps";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -29,7 +29,10 @@ import {
   type LlmConnection,
   useLlmConnection,
 } from "@/components/use-llm-connection";
-import { RequestExample } from "@/components/virtual-key-connection-guide";
+import {
+  FloatingCodeExample,
+  RequestExample,
+} from "@/components/virtual-key-connection-guide";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useIdentityProviders } from "@/lib/auth/identity-provider-read.query";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
@@ -197,6 +200,7 @@ function EndpointRequest({
           connectionBaseUrl={baseUrl}
           {...connection.requestProps}
           fields={fields}
+          compactCode={auth === "oauth"}
         />
       ) : (
         <>
@@ -256,6 +260,7 @@ function EndpointRequest({
           <OauthTokenRequest
             {...connection.picked.oauth}
             scope={LLM_PROXY_OAUTH_SCOPE}
+            renderCode={(code) => <FloatingCodeExample code={code} compact />}
           />
         </div>
       )}

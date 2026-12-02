@@ -7,7 +7,9 @@ import {
   TOOL_UNLINK_APP_FROM_PROJECT_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
+import { personUserId } from "@/auth/service-account-user-id";
 import logger from "@/logging";
+import { productAnalytics } from "@/observability/product-analytics";
 import { projectService } from "@/services/project";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import type { ProjectListItem } from "@/types";
@@ -191,6 +193,11 @@ const registry = defineArchestraTools([
             description: args.description ?? null,
             labels: args.labels,
           });
+        // This tool writes no audit row, so it reports the creation itself.
+        productAnalytics.capture("project_created", {
+          userId: personUserId(context.userId),
+          properties: { actor_type: "user" },
+        });
         return structuredSuccessResult(
           {
             success: true,

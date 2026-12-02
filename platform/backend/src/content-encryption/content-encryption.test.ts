@@ -6,23 +6,23 @@ import { sql } from "drizzle-orm";
 import config from "@/config";
 import db, { schema } from "@/database";
 import logger from "@/logging";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed code under test
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
 import ContentEncryptionStateModel from "@/models/content-encryption-state.ee";
 import EncryptionKeyCanaryModel from "@/models/encryption-key-canary";
 import MessageModel from "@/models/message";
 import { beforeEach, describe, expect, test } from "@/test";
 import { spyOnLogger } from "@/test/logging";
 import type { InteractionRequest, InteractionResponse } from "@/types";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed code under test
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
 import { runContentEncryptionBackfill } from "./backfill.ee";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed code under test
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
 import { verifyContentEncryptionKey } from "./guard.ee";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
 import {
   _resetContentKeys,
   decryptContentValue,
   encryptContentValue,
   isContentEnvelope,
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed code under test
 } from "./index.ee";
 
 const SECRET_A = "content-secret-a-0123456789012345";

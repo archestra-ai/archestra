@@ -31,6 +31,7 @@ import {
   useAgentRuntimeTiers,
   useIsGlobalAdmin,
   useOrganization,
+  useOrganizationReadOnOpen,
   useUpdateAgentSettings,
   useUpdateAuthSettings,
 } from "@/lib/organization.query";
@@ -297,6 +298,90 @@ describe("useOrganization", () => {
     await waitFor(() => {
       expect(result.current.data?.connectionSkillsEnabled).toBe(false);
     });
+  });
+});
+
+describe("useOrganizationReadOnOpen", () => {
+  /** A signed-in tab whose cache holds `cached`, read moments ago. */
+  function renderSettingsPage(cached: Record<string, unknown>) {
+    vi.mocked(authClient.getSession).mockResolvedValue(sessionWith("org-1"));
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient.setQueryData(
+      authQueryKeys.session(),
+      sessionWith("org-1").data,
+    );
+    queryClient.setQueryData(organizationKeys.details(), cached);
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    return renderHook(
+      ({ page }: { page: string }) => ({
+        valuesCurrent: useOrganizationReadOnOpen(page),
+        organization: useOrganization().data,
+      }),
+      { wrapper, initialProps: { page: "/settings/skills" } },
+    );
+  }
+
+  it("reads the organization again for each settings page, and is not current until that read answers", async () => {
+    let anonymousOnServer = false;
+    let answer = () => {};
+    const fetchOrganization = vi.fn(async () => {
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      return HttpResponse.json({
+        skillMarketplaceAnonymousAccess: anonymousOnServer,
+      });
+    });
+    server.use(http.get(`${API_ORIGIN}/api/organization`, fetchOrganization));
+
+    // The browser read "on" a moment ago; another admin has turned it off.
+    const { result, rerender } = renderSettingsPage({
+      skillMarketplaceAnonymousAccess: true,
+    });
+
+    await waitFor(() => expect(fetchOrganization).toHaveBeenCalledTimes(1));
+    expect(result.current.valuesCurrent).toBe(false);
+    expect(result.current.organization?.skillMarketplaceAnonymousAccess).toBe(
+      true,
+    );
+
+    act(() => answer());
+    await waitFor(() => expect(result.current.valuesCurrent).toBe(true));
+    expect(result.current.organization?.skillMarketplaceAnonymousAccess).toBe(
+      false,
+    );
+
+    // The next settings page gets its own read.
+    anonymousOnServer = true;
+    rerender({ page: "/settings/apps" });
+    await waitFor(() => expect(fetchOrganization).toHaveBeenCalledTimes(2));
+    expect(result.current.valuesCurrent).toBe(false);
+    act(() => answer());
+    await waitFor(() => expect(result.current.valuesCurrent).toBe(true));
+    expect(result.current.organization?.skillMarketplaceAnonymousAccess).toBe(
+      true,
+    );
+  });
+
+  it("does not hold the page when the read fails", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/organization`, () =>
+        HttpResponse.json({ error: { message: "down" } }, { status: 500 }),
+      ),
+    );
+
+    const { result } = renderSettingsPage({
+      skillMarketplaceAnonymousAccess: true,
+    });
+
+    await waitFor(() => expect(result.current.valuesCurrent).toBe(true));
+    expect(result.current.organization?.skillMarketplaceAnonymousAccess).toBe(
+      true,
+    );
   });
 });
 

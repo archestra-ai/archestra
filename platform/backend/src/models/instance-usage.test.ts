@@ -67,3 +67,41 @@ test("excludes soft-deleted agents", async ({
   const after = await InstanceUsageModel.getEntityCounts();
   expect(before.mcpGateways - after.mcpGateways).toBe(1);
 });
+
+test("names the providers and connector types in use", async ({
+  makeOrganization,
+  makeKnowledgeBase,
+  makeKnowledgeBaseConnector,
+  makeScheduleTrigger,
+  makeServiceAccount,
+}) => {
+  const organization = await makeOrganization();
+  const before = await InstanceUsageModel.getEntityCounts();
+
+  for (const provider of ["openai", "anthropic", "anthropic"] as const) {
+    await LlmProviderApiKeyModel.create({
+      organizationId: organization.id,
+      name: `${provider}-${crypto.randomUUID()}`,
+      provider,
+      scope: "org",
+    });
+  }
+  const knowledgeBase = await makeKnowledgeBase(organization.id);
+  await makeKnowledgeBaseConnector(knowledgeBase.id, organization.id, {
+    connectorType: "jira",
+  });
+  await makeScheduleTrigger({ organizationId: organization.id });
+  await makeServiceAccount(organization.id);
+
+  const after = await InstanceUsageModel.getEntityCounts();
+
+  expect(after.llmProviderNames).toEqual(["anthropic", "openai"]);
+  expect(after.llmProviders).toBe(2);
+  expect(after.knowledgeBaseConnectorTypes).toEqual(["jira"]);
+  expect(after.knowledgeBaseConnectors - before.knowledgeBaseConnectors).toBe(
+    1,
+  );
+  expect(after.scheduleTriggers - before.scheduleTriggers).toBe(1);
+  expect(after.serviceAccounts - before.serviceAccounts).toBe(1);
+  expect(after.chatopsProviders).toEqual([]);
+});

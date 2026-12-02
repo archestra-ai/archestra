@@ -22,24 +22,72 @@ it("suggests a readable name while avoiding case-insensitive tier-name collision
 describe("validateRuntimeTierForm", () => {
   const otherNames = ["S", "M", "L"];
 
-  it("rejects an unrepresentable derived limit while allowing a representable explicit limit", () => {
+  it("refuses a memory amount above the bound the API applies, at the field", () => {
     const values = {
       ...runtimeTierFormValues(null, false),
       name: "Memory",
       cpuRequest: "1",
-      memoryRequestGiB: String(2 ** 42),
     };
-    expect(
-      validateRuntimeTierForm(values, { otherNames }).errors.memoryLimitGiB,
-    ).toBe(
-      "Enter an explicit memory limit; the default exceeds the supported numeric range",
-    );
+    for (const field of ["memoryRequestGiB", "memoryLimitGiB"] as const) {
+      const { errors, tier } = validateRuntimeTierForm(
+        { ...values, [field]: "99999999" },
+        { otherNames },
+      );
+      expect(errors[field]).toBe(
+        "Enter at most 1024 GiB, or leave it blank for the default",
+      );
+      expect(tier).toBeNull();
+    }
     expect(
       validateRuntimeTierForm(
-        { ...values, memoryLimitGiB: String(2 ** 42) },
+        { ...values, memoryRequestGiB: "1024.5" },
         { otherNames },
-      ).tier,
-    ).toMatchObject({ memoryRequestMiB: 2 ** 52, memoryLimitMiB: 2 ** 52 });
+      ).errors.memoryRequestGiB,
+    ).toBe("Enter at most 1024 GiB, or leave it blank for the default");
+  });
+
+  it("leaves a memory amount the tier already stores alone, as the API does, so its other fields stay editable", () => {
+    // Saved before the bound: 99,999,999 GiB of memory request.
+    const stored = {
+      ...runtimeTierFormValues(null, false),
+      name: "Huge",
+      cpuRequest: "1",
+      memoryRequestGiB: "99999999",
+      memoryLimitGiB: "",
+    };
+    // Another field changes: the stored amount is not this save's business.
+    const edited = validateRuntimeTierForm(
+      { ...stored, cpuRequest: "2" },
+      { otherNames, stored },
+    );
+    expect(edited.errors).toEqual({});
+    expect(edited.tier).toMatchObject({
+      cpuRequest: 2,
+      memoryRequestMiB: 99999999 * 1024,
+    });
+    // The amount changes to another one above the bound: refused.
+    expect(
+      validateRuntimeTierForm(
+        { ...stored, memoryRequestGiB: "88888888" },
+        { otherNames, stored },
+      ).errors.memoryRequestGiB,
+    ).toBe("Enter at most 1024 GiB, or leave it blank for the default");
+    // The same amount typed into the other field is new there: refused.
+    expect(
+      validateRuntimeTierForm(
+        { ...stored, memoryLimitGiB: "99999999" },
+        { otherNames, stored },
+      ).errors.memoryLimitGiB,
+    ).toBe("Enter at most 1024 GiB, or leave it blank for the default");
+    // Brought into range, or cleared: saved.
+    for (const memoryRequestGiB of ["1024", ""]) {
+      expect(
+        validateRuntimeTierForm(
+          { ...stored, memoryRequestGiB },
+          { otherNames, stored },
+        ).errors,
+      ).toEqual({});
+    }
   });
 
   it("enforces numeric boundaries and compares limits with effective requests", () => {
@@ -95,8 +143,8 @@ describe("validateRuntimeTierForm", () => {
           ...base,
           cpuRequest: "256",
           cpuLimit: "256",
-          memoryRequestGiB: "4096",
-          memoryLimitGiB: "4096",
+          memoryRequestGiB: "1024",
+          memoryLimitGiB: "1024",
           workspaceGiB: "2048",
         },
         { otherNames },
@@ -104,8 +152,8 @@ describe("validateRuntimeTierForm", () => {
     ).toMatchObject({
       cpuRequest: 256,
       cpuLimit: 256,
-      memoryRequestMiB: 4194304,
-      memoryLimitMiB: 4194304,
+      memoryRequestMiB: 1048576,
+      memoryLimitMiB: 1048576,
       workspaceGiB: 2048,
     });
     expect(

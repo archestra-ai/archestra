@@ -17,6 +17,12 @@ export const AGENT_RUNTIME_TIER_MIN_CPU = 0.1;
 export const AGENT_RUNTIME_TIER_MAX_CPU_REQUEST = 256;
 /** Largest CPU limit a tier may set. */
 export const AGENT_RUNTIME_TIER_MAX_CPU_LIMIT = 256;
+/**
+ * Largest memory request or limit a tier may set: 1024 GiB (1 TiB), enough
+ * for any tier a cluster really schedules, so a typing slip such as 99999999
+ * is refused at the field instead of saved.
+ */
+export const AGENT_RUNTIME_TIER_MAX_MEMORY_MIB = 1024 * 1024;
 /** Most spare containers one tier keeps ready per pool. */
 export const AGENT_RUNTIME_TIER_MAX_WARM_SPARES = 10;
 export const AGENT_RUNTIME_TIER_MAX_COUNT = 12;
@@ -123,11 +129,18 @@ export function agentRuntimeTierMemory(params: {
   const perCpu = AGENT_RUNTIME_MEMORY_GIB_PER_CPU * MIB_PER_GIB;
   const memoryRequestMiB =
     params.memoryRequestMiB ?? Math.round(cpuRequest * perCpu);
-  const memoryLimitMiB = Math.max(
+  const unclampedLimitMiB = Math.max(
     2 * memoryRequestMiB,
     Math.round(cpuRequest * perCpu),
     Math.round((cpuLimit ?? cpuRequest) * perCpu),
   );
+  // Keep a derived default within the 1024 GiB cap whenever the request itself
+  // is within that cap, so leaving the limit blank never exceeds the maximum an
+  // administrator may enter explicitly.
+  const memoryLimitMiB =
+    memoryRequestMiB <= AGENT_RUNTIME_TIER_MAX_MEMORY_MIB
+      ? Math.min(unclampedLimitMiB, AGENT_RUNTIME_TIER_MAX_MEMORY_MIB)
+      : unclampedLimitMiB;
   return { memoryRequestMiB, memoryLimitMiB };
 }
 
@@ -316,6 +329,59 @@ export const AgentRuntimeMemoryMiBSchema = z
   .number()
   .int("Memory is a whole number of MiB")
   .positive("Memory is at least 1 MiB");
+/**
+ * A memory amount as an administrator types it: bounded above. The tier form
+ * checks its fields with this. The API applies the same bound per tier with
+ * {@link runtimeTierMemoryProblems}, which lets a stored amount stay.
+ */
+export const AgentRuntimeMemoryMiBInputSchema = AgentRuntimeMemoryMiBSchema.max(
+  AGENT_RUNTIME_TIER_MAX_MEMORY_MIB,
+  `Memory is at most ${AGENT_RUNTIME_TIER_MAX_MEMORY_MIB / 1024} GiB`,
+);
+
+/**
+ * The tiers of a save whose explicit memory request or limit is above the
+ * bound, as sentences that name the tier. The tier list is saved as a whole,
+ * so an amount a tier already stores is not reported: a tier saved before the
+ * bound does not stop a change to another tier.
+ */
+export function runtimeTierMemoryProblems(params: {
+  tiers: ReadonlyArray<{
+    name: string;
+    previousName?: string;
+    memoryRequestMiB?: number | null;
+    memoryLimitMiB?: number | null;
+  }>;
+  /** The tiers in effect now, with the amounts they store explicitly. */
+  stored: ReadonlyArray<{
+    name: string;
+    memoryRequestMiBOverride?: number;
+    memoryLimitMiBOverride?: number;
+  }>;
+}): string[] {
+  const problems: string[] = [];
+  for (const tier of params.tiers) {
+    const before = findAgentRuntimeTier(
+      params.stored,
+      tier.previousName ?? tier.name,
+    );
+    for (const [amount, storedAmount, label] of [
+      [tier.memoryRequestMiB, before?.memoryRequestMiBOverride, "request"],
+      [tier.memoryLimitMiB, before?.memoryLimitMiBOverride, "limit"],
+    ] as const) {
+      if (
+        amount != null &&
+        amount > AGENT_RUNTIME_TIER_MAX_MEMORY_MIB &&
+        amount !== storedAmount
+      ) {
+        problems.push(
+          `Tier ${tier.name}: the memory ${label} is at most ${AGENT_RUNTIME_TIER_MAX_MEMORY_MIB / 1024} GiB`,
+        );
+      }
+    }
+  }
+  return problems;
+}
 
 /** One tier as an administrator saves it. */
 export const AgentRuntimeTierDefinitionSchema = z.strictObject({

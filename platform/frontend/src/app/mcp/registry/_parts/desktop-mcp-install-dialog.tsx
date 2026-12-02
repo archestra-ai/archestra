@@ -182,6 +182,7 @@ function DesktopMcpAddFlow({
   // the user can add arguments first.
   const startsAtOnce = desktopAddStartsAtOnce({ startAtOnce, command });
   const startedAtOnce = useRef(false);
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- checked after every render until the devices are known; `startedAtOnce` lets it act once
   useEffect(() => {
     if (
       !(startsAtOnce || followServerId) ||

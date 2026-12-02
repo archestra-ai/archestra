@@ -505,20 +505,17 @@ describe("inactive authentication validation", () => {
     },
   };
 
-  it.each([
-    "none",
-    "auth_header",
-    "bearer",
-    "enterprise_managed",
-    "idp_jwt",
-  ])("ignores an invalid OAuth draft for %s", (authMethod) => {
-    const result = formSchema.safeParse({
-      ...values,
-      authMethod,
-      enterpriseManagedConfig: { identityProviderId: "synthetic-idp" },
-    });
-    expect(result.success).toBe(true);
-  });
+  it.each(["none", "auth_header", "bearer", "enterprise_managed", "idp_jwt"])(
+    "ignores an invalid OAuth draft for %s",
+    (authMethod) => {
+      const result = formSchema.safeParse({
+        ...values,
+        authMethod,
+        enterpriseManagedConfig: { identityProviderId: "synthetic-idp" },
+      });
+      expect(result.success).toBe(true);
+    },
+  );
 
   it("still rejects the OAuth draft when OAuth is selected again", () => {
     expect(

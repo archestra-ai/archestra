@@ -45,13 +45,16 @@ describe("MCP alert fingerprints", () => {
     ["not_created", null, "error", "failed-to-start"],
     ["not_created", null, "success", "not-running"],
     ["running", null, "success", null],
-  ])("classifies runtime %s with installation %s", (runtimeState, runtimeError, installationStatus, expected) => {
-    expect(
-      classifyMcpRuntimeAlert({
-        runtimeState,
-        runtimeError,
-        installationStatus,
-      }),
-    ).toBe(expected);
-  });
+  ])(
+    "classifies runtime %s with installation %s",
+    (runtimeState, runtimeError, installationStatus, expected) => {
+      expect(
+        classifyMcpRuntimeAlert({
+          runtimeState,
+          runtimeError,
+          installationStatus,
+        }),
+      ).toBe(expected);
+    },
+  );
 });

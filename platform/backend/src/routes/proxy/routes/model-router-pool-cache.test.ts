@@ -13,7 +13,6 @@ import { drainBackgroundWork } from "@/utils/background-work";
 import routes from "./model-router";
 
 setupTestCacheManager();
-// biome-ignore lint/correctness/useHookAtTopLevel: lifecycle helper
 const server = useMswServer();
 
 for (const stream of [false, true]) {

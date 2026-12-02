@@ -78,12 +78,14 @@ export async function listGuardrailEvents(params: {
   // Each list holds its newest `limit` rows after the cursor, so the newest
   // `limit` of both together are among them.
   const merged = [
-    ...(consults?.data ?? []).map(
-      (consult): GuardrailEvent => ({ type: "consult", consult }),
-    ),
-    ...(yells?.data ?? []).map(
-      (yell): GuardrailEvent => ({ type: "yell", yell }),
-    ),
+    ...(consults?.data ?? []).map((consult): GuardrailEvent => ({
+      type: "consult",
+      consult,
+    })),
+    ...(yells?.data ?? []).map((yell): GuardrailEvent => ({
+      type: "yell",
+      yell,
+    })),
   ].sort((a, b) => {
     const [left, right] = [position(a), position(b)];
     return (

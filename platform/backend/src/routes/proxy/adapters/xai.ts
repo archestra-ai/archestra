@@ -173,9 +173,10 @@ class XaiResponseAdapter implements LLMResponseAdapter<XaiResponse> {
   }
 }
 
-class XaiStreamAdapter
-  implements LLMStreamAdapter<XaiStreamChunk, XaiResponse>
-{
+class XaiStreamAdapter implements LLMStreamAdapter<
+  XaiStreamChunk,
+  XaiResponse
+> {
   readonly provider = "xai" as const;
   private delegate: OpenAIStreamAdapter;
 

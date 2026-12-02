@@ -11,13 +11,11 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { useSetSettingsAction } from "@/app/settings/layout";
 import { AgentIcon } from "@/components/agent-icon";
 import { AgentNameCell } from "@/components/agent-name-cell";
-import { openRowOnPlainClick } from "@/components/agent-pages/row-click-shield";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { EntityLabelFilter } from "@/components/entity-label-filter";
 import {
@@ -27,13 +25,13 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
-import { OAuthClientApis } from "@/components/oauth-client/apis";
-import { oauthCapabilities } from "@/components/oauth-client/configuration-fields";
 import {
   type CreatedCredentials,
   OAuthClientCreatedDialog,
 } from "@/components/oauth-client-created-dialog";
 import { OAuthClientPermissions } from "@/components/oauth-client-permissions";
+import { OAuthClientApis } from "@/components/oauth-client/apis";
+import { oauthCapabilities } from "@/components/oauth-client/configuration-fields";
 import { QueryLoadError } from "@/components/query-load-error";
 import {
   RESOURCE_ACCESS_FILTER_PARAMS,
@@ -55,6 +53,7 @@ import {
 } from "@/lib/entity-labels.query";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useIsMobile } from "@/lib/hooks/use-mobile";
 import {
   useBulkDeleteOauthClients,
   useDeleteOauthClient,
@@ -62,6 +61,7 @@ import {
   useRotateOauthClientSecret,
 } from "@/lib/oauth-clients.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
+import { OAuthClientWizardDialog } from "./_parts/oauth-client-wizard-dialog";
 
 type Client = archestraApiTypes.GetOauthClientsResponses["200"]["data"][number];
 
@@ -76,12 +76,11 @@ export default function OauthClientsPage() {
 // === Internal helpers
 
 /**
- * The organization's OAuth clients, laid out like the service accounts list:
- * filters, then a table whose rows open the client's own page. Creating one
- * is a page of its own, as is editing one.
+ * The organization's OAuth clients: filters, then a table with inline row
+ * actions to edit, rotate secrets, or delete clients.
  */
 function OauthClientsList() {
-  const router = useRouter();
+  const isMobile = useIsMobile();
   const setActionButton = useSetSettingsAction();
   const {
     searchParams,
@@ -122,17 +121,22 @@ function OauthClientsList() {
   const rotate = useRotateOauthClientSecret();
   const remove = useDeleteOauthClient();
   const bulkDelete = useBulkDeleteOauthClients();
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [rotating, setRotating] = useState<Client | null>(null);
   const [deleting, setDeleting] = useState<Client | null>(null);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [revealed, setRevealed] = useState<CreatedCredentials | null>(null);
+  const createFromUrl = searchParams.get("create") === "1";
+  const editIdFromUrl = searchParams.get("edit");
+  const activeEditId = editingId ?? editIdFromUrl;
   const filtered = Boolean(
     search ||
-      labels ||
-      providerApiKeyId ||
-      capability ||
-      grantType ||
-      hasActiveScopeFilters,
+    labels ||
+    providerApiKeyId ||
+    capability ||
+    grantType ||
+    hasActiveScopeFilters,
   );
   const clearFilters = useCallback(
     () =>
@@ -163,22 +167,29 @@ function OauthClientsList() {
     filterSignature: searchParams.toString(),
   });
 
+  const createButton = useMemo(
+    () => (
+      <PermissionButton
+        permissions={{ oauthClient: ["create"] }}
+        size="sm"
+        onClick={() => setCreateOpen(true)}
+      >
+        <Plus className="size-4" />
+        <span>Create OAuth client</span>
+      </PermissionButton>
+    ),
+    [],
+  );
+
   useEffect(() => {
     setActionButton(
       <div className="flex items-center gap-2">
-        <PermissionButton
-          permissions={{ oauthClient: ["create"] }}
-          size="sm"
-          onClick={() => router.push("/settings/oauth-clients/new")}
-        >
-          <Plus className="size-4" />
-          <span>Create OAuth Client</span>
-        </PermissionButton>
+        {createButton}
         <OAuthClientPermissions />
       </div>,
     );
     return () => setActionButton(null);
-  }, [setActionButton, router]);
+  }, [setActionButton, createButton]);
 
   // `DataTable` sets the table's `minWidth` to the sum of these sizes, so the
   // sum has to fit the settings shell's content column (~718px at 1200px
@@ -193,6 +204,7 @@ function OauthClientsList() {
         accessorKey: "name",
         header: "Application",
         size: 200,
+        minSize: 128,
         cell: ({ row }) => (
           <AgentNameCell
             name={row.original.name}
@@ -203,8 +215,6 @@ function OauthClientsList() {
                 ? "For its users"
                 : "As itself"
             }
-            href={`/settings/oauth-clients/${row.original.id}`}
-            underlineOnHover={false}
             extraBadges={
               row.original.disabled ? (
                 <Badge variant="secondary">Disabled</Badge>
@@ -216,15 +226,18 @@ function OauthClientsList() {
       {
         id: "apis",
         header: "APIs",
-        size: 240,
+        size: 160,
         cell: ({ row }) => <OAuthClientApis scopes={row.original.scopes} />,
       },
       {
         accessorKey: "createdAt",
         header: "Created",
-        size: 110,
+        size: 128,
         cell: ({ row }) => (
-          <span title={new Date(row.original.createdAt).toLocaleString()}>
+          <span
+            className="whitespace-nowrap"
+            title={new Date(row.original.createdAt).toLocaleString()}
+          >
             {formatRelativeTimeFromNow(row.original.createdAt)}
           </span>
         ),
@@ -232,44 +245,44 @@ function OauthClientsList() {
       {
         id: "actions",
         header: "Actions",
-        size: 100,
-        cell: ({ row }) => (
-          <TableRowActions
-            itemName={row.original.name}
-            permissionScope={row.original.id}
-            actions={[
-              {
-                icon: <Pencil className="size-4" />,
-                label: "Edit",
-                permissions: { oauthClient: ["update"] },
-                // The edit page's back link returns here, not to the
-                // client's page, when it was opened from the list.
-                onClick: () =>
-                  router.push(
-                    `/settings/oauth-clients/${row.original.id}/edit?from=list`,
-                  ),
-              },
-            ]}
-            dropdownActions={[
-              {
-                icon: <RefreshCw className="size-4" />,
-                label: "Rotate secret",
-                permissions: { oauthClient: ["update"] },
-                onClick: () => setRotating(row.original),
-              },
-              {
-                icon: <Trash2 className="size-4" />,
-                label: "Delete",
-                permissions: { oauthClient: ["delete"] },
-                variant: "destructive",
-                onClick: () => setDeleting(row.original),
-              },
-            ]}
-          />
-        ),
+        size: isMobile ? 88 : 120,
+        cell: ({ row }) => {
+          const secondaryActions = [
+            {
+              icon: <RefreshCw className="size-4" />,
+              label: "Rotate secret",
+              permissions: { oauthClient: ["update"] } as const,
+              onClick: () => setRotating(row.original),
+            },
+            {
+              icon: <Trash2 className="size-4" />,
+              label: "Delete",
+              permissions: { oauthClient: ["delete"] } as const,
+              variant: "destructive" as const,
+              onClick: () => setDeleting(row.original),
+            },
+          ];
+
+          return (
+            <TableRowActions
+              itemName={row.original.name}
+              permissionScope={row.original.id}
+              actions={[
+                {
+                  icon: <Pencil className="size-4" />,
+                  label: "Edit",
+                  permissions: { oauthClient: ["update"] },
+                  onClick: () => setEditingId(row.original.id),
+                },
+                ...(isMobile ? [] : secondaryActions),
+              ]}
+              dropdownActions={isMobile ? secondaryActions : undefined}
+            />
+          );
+        },
       },
     ],
-    [router],
+    [isMobile],
   );
 
   if (query.isLoadingError)
@@ -384,7 +397,7 @@ function OauthClientsList() {
           columns={columns}
           data={clients}
           getRowId={(row) => row.id}
-          isLoading={query.isPending}
+          isLoading={query.isFetching}
           manualPagination
           pagination={{
             pageIndex,
@@ -396,11 +409,6 @@ function OauthClientsList() {
           onRowSelectionChange={setRowSelection}
           onPageRowIdsChange={onPageRowIdsChange}
           hideSelectedCount
-          onRowClick={(client, event) =>
-            openRowOnPlainClick(event, () =>
-              router.push(`/settings/oauth-clients/${client.id}`),
-            )
-          }
           emptyIcon={KeyRound}
           emptyMessage="No OAuth clients yet"
           emptyDescription="Register one for an application that authenticates with OAuth."
@@ -412,12 +420,37 @@ function OauthClientsList() {
           flexibleColumnIds={["name"]}
         />
       </div>
+      {(createOpen || createFromUrl) && (
+        <OAuthClientWizardDialog
+          open
+          onOpenChange={(nextOpen) => {
+            setCreateOpen(nextOpen);
+            if (!nextOpen && createFromUrl) {
+              updateQueryParams({ create: null });
+            }
+          }}
+        />
+      )}
+      {activeEditId !== null && (
+        <OAuthClientWizardDialog
+          open
+          oauthClientId={activeEditId}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) {
+              setEditingId(null);
+              if (editIdFromUrl) {
+                updateQueryParams({ edit: null });
+              }
+            }
+          }}
+        />
+      )}
       <OAuthClientCreatedDialog
         open={!!revealed}
         onOpenChange={(open) => {
           if (!open) setRevealed(null);
         }}
-        title="Client Secret Rotated"
+        title="Client secret rotated"
         credentials={revealed}
       />
       <DeleteConfirmDialog
@@ -425,7 +458,7 @@ function OauthClientsList() {
         onOpenChange={(open) => {
           if (!open) setRotating(null);
         }}
-        title="Rotate Client Secret"
+        title="Rotate client secret"
         description={`Rotate the secret for "${rotating?.name}"? The current secret stops working immediately; the new one is shown once.`}
         confirmLabel="Rotate"
         isPending={rotate.isPending}
@@ -442,7 +475,7 @@ function OauthClientsList() {
         onOpenChange={(open) => {
           if (!open) setDeleting(null);
         }}
-        title="Delete OAuth Client"
+        title="Delete OAuth client"
         description={`Delete "${deleting?.name}"? Applications using it will stop authenticating. This action cannot be undone.`}
         confirmLabel="Delete"
         isPending={remove.isPending}

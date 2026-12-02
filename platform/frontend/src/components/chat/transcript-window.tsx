@@ -151,7 +151,6 @@ export function TranscriptWindowEdge({
   // Restore the anchor's position after the earlier items have mounted. The
   // browser's own scroll anchoring may already have done it, in which case
   // the correction is zero.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs after each backfill commit
   useLayoutEffect(() => {
     const saved = anchor.current;
     const scroller = scrollRef?.current;

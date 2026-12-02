@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 "use client";
 
 import {
@@ -8,21 +9,26 @@ import {
 
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
 import { Download, Layers, Pencil, Plus, Trash2 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useSetSettingsAction } from "@/app/settings/layout";
 import {
   openRowOnPlainClick,
   RowClickShield,
 } from "@/components/agent-pages/row-click-shield";
-import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+import { EmptyState } from "@/components/empty-state";
 import {
   CollectionFilters,
   FilterBar,
   filterSearchClass,
 } from "@/components/filter-bar";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { SearchInput } from "@/components/search-input";
 import {
@@ -33,27 +39,24 @@ import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { BulkActionsScope } from "@/components/ui/bulk-actions-context";
 import { createSelectColumn } from "@/components/ui/bulk-select-column";
 import { DataTable } from "@/components/ui/data-table";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty";
 import { PermissionButton } from "@/components/ui/permission-button";
-import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useAllMatchingRoles,
-  useBulkDeleteRoles,
-  useDeleteRole,
   useRoles,
   useRolesPaginated,
 } from "@/lib/role.query";
 import { BuiltInRolesDialog } from "./built-in-roles-dialog.ee";
+import { allPermissionRows, countGranted } from "./permission-list-model.ee";
+import {
+  RoleDeleteDialog,
+  RolesBulkDeleteDialog,
+} from "./role-delete-dialog.ee";
 import { downloadRoleAsJson } from "./role-export";
+import { describeRoleHolders } from "./role-holders.ee";
+import { RoleWizardDialog } from "./role-wizard-dialog.ee";
 
 type Role = archestraApiTypes.GetRoleResponses["200"];
 
@@ -65,54 +68,98 @@ type Role = archestraApiTypes.GetRoleResponses["200"];
  */
 export function RolesList({ headerAction }: { headerAction?: ReactNode }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const setActionButton = useSetSettingsAction();
   const { data: roles, isPending } = useRoles();
   const hasCustomRoles = (roles ?? []).some((role) => !role.predefined);
+  const [createOpen, setCreateOpen] = useState(false);
 
-  useEffect(() => {
-    setActionButton(
+  const createFromUrl = searchParams?.get("create") === "1";
+  const fromRoleUrl = searchParams?.get("from") ?? null;
+  const editRoleIdFromUrl = searchParams?.get("edit") ?? null;
+  const urlEditRole = useMemo(
+    () =>
+      editRoleIdFromUrl
+        ? ((roles ?? []).find(
+            (entry) => entry.id === editRoleIdFromUrl && !entry.predefined,
+          ) ?? null)
+        : null,
+    [editRoleIdFromUrl, roles],
+  );
+
+  const clearDialogQueryParams = useCallback(
+    (...keys: string[]) => {
+      if (!searchParams) return;
+      const params = new URLSearchParams(searchParams.toString());
+      let changed = false;
+      for (const key of keys) {
+        if (params.has(key)) {
+          params.delete(key);
+          changed = true;
+        }
+      }
+      if (!changed) return;
+      const query = params.toString();
+      const target = query ? `/settings/roles?${query}` : "/settings/roles";
+      (router.replace ?? router.push)(target);
+    },
+    [router, searchParams],
+  );
+
+  const createButton = useMemo(
+    () => (
       <PermissionButton
         permissions={{ ac: ["create"] }}
         size="sm"
-        onClick={() => router.push("/settings/roles/new")}
+        onClick={() => setCreateOpen(true)}
       >
         <Plus className="h-4 w-4" />
-        Create Custom Role
-      </PermissionButton>,
-    );
+        <span>Create custom role</span>
+      </PermissionButton>
+    ),
+    [],
+  );
+
+  useLayoutEffect(() => {
+    setActionButton(createButton);
+    // Warm the dynamic detail chunk while the list is open so clicking a role
+    // row transitions in one paint instead of stalling on chunk fetch.
+    void import("./role-detail-page.ee");
 
     return () => setActionButton(null);
-  }, [setActionButton, router]);
+  }, [setActionButton, createButton]);
 
   return (
     <>
       {!isPending && !hasCustomRoles ? (
-        <Empty className="border">
-          <EmptyHeader className="max-w-md">
-            <EmptyMedia variant="icon">
-              <Layers />
-            </EmptyMedia>
-            <EmptyTitle>No custom roles yet</EmptyTitle>
-            <EmptyDescription>
-              Most access can be composed from the built-in roles. Create a
-              custom role for a set of permissions none of them matches.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent className="max-w-md flex-col gap-2 sm:flex-row sm:justify-center">
-            <PermissionButton
-              permissions={{ ac: ["create"] }}
-              size="sm"
-              className="w-full sm:w-auto"
-              onClick={() => router.push("/settings/roles/new")}
-            >
-              <Plus className="size-4" />
-              <span>Create Custom Role</span>
-            </PermissionButton>
-            {headerAction && <div className="contents">{headerAction}</div>}
-          </EmptyContent>
-        </Empty>
+        <EmptyState
+          className="rounded-md border"
+          icon={Layers}
+          title="No custom roles yet"
+          description="Create one for a set of permissions the built-in roles do not cover."
+          action={headerAction}
+        />
       ) : (
         <RolesTable headerAction={headerAction} />
+      )}
+      {(createOpen || createFromUrl) && (
+        <RoleWizardDialog
+          open
+          onOpenChange={(nextOpen) => {
+            setCreateOpen(nextOpen);
+            if (!nextOpen) clearDialogQueryParams("create", "from");
+          }}
+          initialFromRoleId={createFromUrl ? fromRoleUrl : null}
+        />
+      )}
+      {urlEditRole !== null && (
+        <RoleWizardDialog
+          open
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) clearDialogQueryParams("edit");
+          }}
+          role={urlEditRole}
+        />
       )}
       <BuiltInRolesDialog />
     </>
@@ -139,15 +186,23 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
     data: rolesResponse,
     isFetching: isLoading,
     isLoadingError,
+    error: rolesError,
     refetch,
   } = useRolesPaginated({
     limit: pageSize,
     offset,
     name: nameFilter,
     kind: "custom",
+    // Shown in the table, and what the delete dialog reads before it asks.
+    withUsage: true,
   });
-  const deleteMutation = useDeleteRole();
-  const bulkDelete = useBulkDeleteRoles();
+  const [settledNameFilter, setSettledNameFilter] = useState(nameFilter);
+  useEffect(() => {
+    if (!isLoading) {
+      setSettledNameFilter(nameFilter);
+    }
+  }, [isLoading, nameFilter]);
+  const isSearchLoading = isLoading && nameFilter !== settledNameFilter;
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const clearSelection = useCallback(() => {
@@ -164,10 +219,11 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
       { enabled: allMatchingSelected },
     );
 
+  const [roleToEdit, setRoleToEdit] = useState<Role | null>(null);
   const [roleToDelete, setRoleToDelete] = useState<Role | null>(null);
 
   // Sort: predefined first, then custom
-  const allRoles = [...(rolesResponse?.data ?? [])].sort((a, b) => {
+  const allRoles = (rolesResponse?.data ?? []).toSorted((a, b) => {
     if (a.predefined && !b.predefined) return -1;
     if (!a.predefined && b.predefined) return 1;
     return 0;
@@ -211,7 +267,8 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
       id: "name",
       accessorKey: "name",
       header: "Name",
-      size: 520,
+      size: 320,
+      minSize: 128,
       enableSorting: false,
       cell: ({ row }) => {
         const role = row.original;
@@ -222,10 +279,7 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
         return (
           <div>
             <RowClickShield className="contents">
-              <Link
-                href={`/settings/roles/${role.id}`}
-                className="font-medium capitalize"
-              >
+              <Link href={`/settings/roles/${role.id}`} className="font-medium">
                 {role.name}
               </Link>
             </RowClickShield>
@@ -237,8 +291,36 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
       },
     },
     {
+      id: "permissions",
+      header: "Permissions",
+      size: 108,
+      enableSorting: false,
+      cell: ({ row }) => (
+        <span className="text-sm tabular-nums">
+          {countGranted(row.original.permission, allPermissionRows)}
+        </span>
+      ),
+    },
+    {
+      id: "usage",
+      header: "Used by",
+      size: 120,
+      enableSorting: false,
+      cell: ({ row }) => {
+        const { usage } = row.original;
+        if (!usage) return null;
+        const holders = describeRoleHolders(usage);
+        return (
+          <span className="text-sm text-muted-foreground">
+            {holders.length > 0 ? holders.join(", ") : "Not used"}
+          </span>
+        );
+      },
+    },
+    {
       id: "actions",
       header: "Actions",
+      size: 120,
       enableSorting: false,
       cell: ({ row }) => {
         const role = row.original;
@@ -256,8 +338,7 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
                 icon: <Pencil className="h-4 w-4" />,
                 label: "Edit role",
                 permissions: { ac: ["update"] },
-                onClick: () =>
-                  router.push(`/settings/roles/${role.id}/edit?from=list`),
+                onClick: () => setRoleToEdit(role),
               },
               exportRole,
               {
@@ -286,7 +367,7 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
             actions={headerAction}
             search={
               <SearchInput
-                isLoading={isLoading}
+                isLoading={isSearchLoading}
                 objectNamePlural="roles"
                 searchFields={["name"]}
                 paramName="name"
@@ -299,6 +380,7 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
         {isLoadingError ? (
           <QueryLoadError
             title="Couldn't load your roles"
+            error={rolesError}
             onRetry={() => refetch()}
           />
         ) : (
@@ -307,12 +389,13 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
               count={selectedRoles.length}
               noun="role"
               onClear={clearSelection}
-              busy={bulkDelete.isPending || isFetchingAllMatching}
+              busy={isFetchingAllMatching}
               selectAllMatching={{
                 total: customRoleTotal,
                 pageFullySelected:
                   selectableOnPage.length > 0 &&
                   selectedOnPage.length === selectableOnPage.length,
+                pageCount: selectedOnPage.length,
                 active: allMatchingSelected,
                 onSelectAll: () => setEscalatedFor(filterSignature),
                 matchDescription: nameFilter
@@ -350,6 +433,10 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
                 total,
               }}
               onPaginationChange={setPagination}
+              // Keep every column visible on narrow viewports so permissions
+              // and usage remain discoverable via horizontal scrolling.
+              fixedWidthColumnIds={["permissions", "usage", "actions"]}
+              flexibleColumnIds={["name"]}
               hasActiveFilters={Boolean(nameFilter)}
               onClearFilters={() =>
                 updateQueryParams({
@@ -358,56 +445,39 @@ export function RolesTable({ headerAction }: { headerAction?: ReactNode }) {
                 })
               }
               emptyMessage="No roles found"
+              filteredEmptyMessage="No roles match your filters"
               hideSelectedCount
             />
 
-            {bulkDeleteOpen && (
-              <DeleteConfirmDialog
-                open={bulkDeleteOpen}
-                onOpenChange={setBulkDeleteOpen}
-                title="Delete roles"
-                description={`Delete ${selectedRoles.length} ${
-                  selectedRoles.length === 1 ? "role" : "roles"
-                }? Members holding them fall back to the default role.`}
-                isPending={bulkDelete.isPending}
-                onConfirm={() => {
-                  bulkDelete.mutate(selectedRoles, {
-                    onSuccess: (outcome) => {
-                      reportBulkOutcome({
-                        outcome,
-                        verb: "Deleted",
-                        failureVerb: "delete",
-                        noun: "role",
-                      });
-                      setBulkDeleteOpen(false);
-                      if (outcome.failed.length === 0) clearSelection();
-                    },
-                  });
-                }}
-                confirmLabel="Delete roles"
-                pendingLabel="Deleting..."
-              />
-            )}
+            <RolesBulkDeleteDialog
+              roles={selectedRoles}
+              open={bulkDeleteOpen}
+              onOpenChange={setBulkDeleteOpen}
+              onDeleted={clearSelection}
+            />
           </>
         )}
       </BulkActionsScope>
 
-      <DeleteConfirmDialog
-        open={!!roleToDelete}
+      {roleToEdit !== null && (
+        <RoleWizardDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setRoleToEdit(null);
+          }}
+          role={roleToEdit}
+        />
+      )}
+
+      <RoleDeleteDialog
+        role={roleToDelete}
         onOpenChange={(open) => {
           if (!open) setRoleToDelete(null);
         }}
-        title="Delete Role"
-        description={`Are you sure you want to delete the role "${roleToDelete?.name ?? ""}"? This action cannot be undone.`}
-        isPending={deleteMutation.isPending}
-        onConfirm={() => {
-          if (!roleToDelete) return;
-          deleteMutation.mutate(roleToDelete.id, {
-            onSuccess: (deleted) => {
-              if (deleted) setRoleToDelete(null);
-            },
-          });
-        }}
+        onDeleted={() => setRoleToDelete(null)}
+        holdersHref={
+          roleToDelete ? `/settings/roles/${roleToDelete.id}` : undefined
+        }
       />
     </>
   );

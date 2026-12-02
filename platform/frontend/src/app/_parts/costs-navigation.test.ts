@@ -16,7 +16,10 @@ describe("getCostsNavigationUrl", () => {
     { "/llm/costs": true, "/llm/limits": false },
     { "/llm/costs": true, "/llm/limits": true },
     undefined,
-  ])("opens Costs when it is available or permissions are loading", (permissions) => {
-    expect(getCostsNavigationUrl(permissions)).toBe("/llm/costs");
-  });
+  ])(
+    "opens Costs when it is available or permissions are loading",
+    (permissions) => {
+      expect(getCostsNavigationUrl(permissions)).toBe("/llm/costs");
+    },
+  );
 });

@@ -8,13 +8,13 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import Link from "next/link";
 import { useMemo } from "react";
 import {
   FILE_ROW_ACTION_CLASS,
   FileExplorer,
   type FileExplorerSection,
 } from "@/components/file-workspace/file-explorer";
+import Link from "@/components/link";
 import {
   Tooltip,
   TooltipContent,

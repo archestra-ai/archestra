@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { vi } from "vitest";
 import { createFastifyInstance } from "@/fastify-instance";
-import { ModelModel } from "@/models";
+import { InteractionModel, ModelModel } from "@/models";
 import {
   type LlmProxyPlugin,
   registerLlmProxyPlugin,
@@ -152,53 +152,55 @@ describe("LLM proxy buffered model response streaming", () => {
       // Three UTF-8 bytes per character: under the limit in string length,
       // over it in bytes.
       { char: "€", overLimit: true },
-    ])("sizes SSE strings by UTF-8 bytes ($char)", async ({
-      char,
-      overLimit,
-    }) => {
-      bufferingPlugin({});
-      chatUpstream(
-        chatTurn({ text: [0, 1, 2, 3].map(() => char.repeat(MIB)) }),
-      );
+    ])(
+      "sizes SSE strings by UTF-8 bytes ($char)",
+      async ({ char, overLimit }) => {
+        bufferingPlugin({});
+        chatUpstream(
+          chatTurn({ text: [0, 1, 2, 3].map(() => char.repeat(MIB)) }),
+        );
 
-      const response = await postChat();
+        const response = await postChat();
 
-      expect(response.statusCode).toBe(200);
-      expect(streamError(response.body)).toBe(
-        overLimit ? BUFFER_LIMIT_ERROR : undefined,
-      );
-      expect(contentText(response.body)).toHaveLength(overLimit ? 0 : 4 * MIB);
-    });
+        expect(response.statusCode).toBe(200);
+        expect(streamError(response.body)).toBe(
+          overLimit ? BUFFER_LIMIT_ERROR : undefined,
+        );
+        expect(contentText(response.body)).toHaveLength(
+          overLimit ? 0 : 4 * MIB,
+        );
+      },
+    );
 
     test.for([
       { char: "a", status: 200 },
       { char: "€", status: 413 },
-    ])("sizes binary event-stream frames by byte length ($char)", async ({
-      char,
-      status,
-    }) => {
-      bufferingPlugin({});
-      vi.spyOn(bedrockAdapterFactory, "createClient").mockReturnValue({
-        converseStream: async () =>
-          iterate(bedrockTurn([0, 1, 2, 3].map(() => char.repeat(MIB)))),
-      } as never);
+    ])(
+      "sizes binary event-stream frames by byte length ($char)",
+      async ({ char, status }) => {
+        bufferingPlugin({});
+        vi.spyOn(bedrockAdapterFactory, "createClient").mockReturnValue({
+          converseStream: async () =>
+            iterate(bedrockTurn([0, 1, 2, 3].map(() => char.repeat(MIB)))),
+        } as never);
 
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/bedrock/${agent.id}/converse-stream`,
-        headers: {
-          authorization: "Bearer test-key",
-          "x-archestra-virtual-key": passthroughToken,
-          "content-type": "application/json",
-        },
-        payload: {
-          modelId: BEDROCK_MODEL,
-          messages: [{ role: "user", content: [{ text: "hello" }] }],
-        },
-      });
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/bedrock/${agent.id}/converse-stream`,
+          headers: {
+            authorization: "Bearer test-key",
+            "x-archestra-virtual-key": passthroughToken,
+            "content-type": "application/json",
+          },
+          payload: {
+            modelId: BEDROCK_MODEL,
+            messages: [{ role: "user", content: [{ text: "hello" }] }],
+          },
+        });
 
-      expect(response.statusCode).toBe(status);
-    });
+        expect(response.statusCode).toBe(status);
+      },
+    );
   });
 
   test("releases buffered model output before policy events", async () => {
@@ -224,121 +226,133 @@ describe("LLM proxy buffered model response streaming", () => {
   });
 
   describe("failure terminals withhold unadmitted buffered model output", () => {
-    test.for([
-      { cleanupThrows: false },
-      { cleanupThrows: true },
-    ])("Responses failed terminal (cleanupThrows=$cleanupThrows)", async ({
-      cleanupThrows,
-    }) => {
-      const hooks: string[] = [];
-      bufferingPlugin(terminalHooks(hooks, cleanupThrows));
-      vi.spyOn(
-        openAiResponsesAdapterFactory,
-        "createClient",
-      ).mockImplementation(
-        () =>
-          ({
-            responses: {
-              create: async () => iterate(responsesIncompleteTurn()),
-            },
-          }) as never,
-      );
+    test.for([{ cleanupThrows: false }, { cleanupThrows: true }])(
+      "Responses failed terminal (cleanupThrows=$cleanupThrows)",
+      async ({ cleanupThrows }) => {
+        const hooks: string[] = [];
+        bufferingPlugin(terminalHooks(hooks, cleanupThrows));
+        vi.spyOn(
+          openAiResponsesAdapterFactory,
+          "createClient",
+        ).mockImplementation(
+          () =>
+            ({
+              responses: {
+                create: async () => iterate(responsesIncompleteTurn()),
+              },
+            }) as never,
+        );
 
-      const response = await app.inject({
-        method: "POST",
-        url: `/test/responses/${agent.id}`,
-        headers: {
-          authorization: "Bearer test-key",
-          "x-archestra-virtual-key": passthroughToken,
-          "content-type": "application/json",
-        },
-        payload: { model: "gpt-4o", input: "hello", stream: true },
-      });
+        const response = await app.inject({
+          method: "POST",
+          url: `/test/responses/${agent.id}`,
+          headers: {
+            authorization: "Bearer test-key",
+            "x-archestra-virtual-key": passthroughToken,
+            "content-type": "application/json",
+          },
+          payload: { model: "gpt-4o", input: "hello", stream: true },
+        });
 
-      expect(response.statusCode).toBe(200);
-      expect(hooks).toEqual(["error", "cleanup"]);
-      expect(response.body).not.toContain("PARTIAL RESPONSES TEXT");
-      expect(response.body).not.toContain("PARTIAL RESPONSES REASONING");
-      const terminal = sseFrames(response.body).find(
-        (frame) => frame.type === "response.incomplete",
-      );
-      expect(terminal?.response).toMatchObject({
-        status: "incomplete",
-        incomplete_details: { reason: "max_output_tokens" },
-        usage: { total_tokens: 3 },
-      });
-      // The terminal ends the stream, as OpenAI's Responses stream does: no
-      // `[DONE]` sentinel follows it.
-      expect(sseFrames(response.body).at(-1)?.type).toBe("response.incomplete");
-      expect(response.body).not.toContain("[DONE]");
-      expect(response.body).not.toContain("call_held");
-    });
+        expect(response.statusCode).toBe(200);
+        expect(hooks).toEqual(["error", "cleanup"]);
+        expect(response.body).not.toContain("PARTIAL RESPONSES TEXT");
+        expect(response.body).not.toContain("PARTIAL RESPONSES REASONING");
+        const terminal = sseFrames(response.body).find(
+          (frame) => frame.type === "response.incomplete",
+        );
+        expect(terminal?.response).toMatchObject({
+          status: "incomplete",
+          incomplete_details: { reason: "max_output_tokens" },
+          usage: { total_tokens: 3 },
+        });
+        // The terminal ends the stream, as OpenAI's Responses stream does: no
+        // `[DONE]` sentinel follows it.
+        expect(sseFrames(response.body).at(-1)?.type).toBe(
+          "response.incomplete",
+        );
+        expect(response.body).not.toContain("[DONE]");
+        expect(response.body).not.toContain("call_held");
+      },
+    );
 
-    test.for([
-      { cleanupThrows: false },
-      { cleanupThrows: true },
-    ])("Codex incomplete terminal (cleanupThrows=$cleanupThrows)", async ({
-      cleanupThrows,
-    }) => {
-      const hooks: string[] = [];
-      bufferingPlugin(terminalHooks(hooks, cleanupThrows));
-      vi.spyOn(openaiAdapterFactory, "createClient").mockImplementation(
-        (_key, options) =>
-          createOpenAiCodexClient({
-            options,
-            innerFetch: async () =>
-              new Response(codexIncompleteSse(), {
-                headers: { "content-type": "text/event-stream" },
-              }),
-            credential: {
-              refreshToken: "test-refresh-token",
-              accountId: "test-account",
-              accessToken: "test-access-token",
-              accessTokenExpiresAtMs: Date.now() + 60 * 60 * 1000,
-            },
-          }),
-      );
+    test.for([{ cleanupThrows: false }, { cleanupThrows: true }])(
+      "Codex incomplete terminal (cleanupThrows=$cleanupThrows)",
+      async ({ cleanupThrows }) => {
+        const hooks: string[] = [];
+        bufferingPlugin(terminalHooks(hooks, cleanupThrows));
+        vi.spyOn(openaiAdapterFactory, "createClient").mockImplementation(
+          (_key, options) =>
+            createOpenAiCodexClient({
+              options,
+              innerFetch: async () =>
+                new Response(codexIncompleteSse(), {
+                  headers: { "content-type": "text/event-stream" },
+                }),
+              credential: {
+                refreshToken: "test-refresh-token",
+                accountId: "test-account",
+                accessToken: "test-access-token",
+                accessTokenExpiresAtMs: Date.now() + 60 * 60 * 1000,
+              },
+            }),
+        );
 
-      const response = await postChat();
+        const response = await postChat();
 
-      expect(response.statusCode).toBe(200);
-      expect(hooks).toEqual(["error", "cleanup"]);
-      expect(response.body).not.toContain("PARTIAL CODEX TEXT");
-      const terminal = response.body.indexOf('"finish_reason":"length"');
-      const done = response.body.indexOf("data: [DONE]");
-      expect(terminal).toBeGreaterThanOrEqual(0);
-      expect(done).toBeGreaterThan(terminal);
-      expect(
-        sseFrames(response.body).some(
-          (frame) => frame.usage?.total_tokens === 3,
-        ),
-      ).toBe(true);
-      expect(response.body).not.toContain("call_held");
-    });
+        expect(response.statusCode).toBe(200);
+        expect(hooks).toEqual(["error", "cleanup"]);
+        expect(response.body).not.toContain("PARTIAL CODEX TEXT");
+        const terminal = response.body.indexOf('"finish_reason":"length"');
+        const done = response.body.indexOf("data: [DONE]");
+        expect(terminal).toBeGreaterThanOrEqual(0);
+        expect(done).toBeGreaterThan(terminal);
+        expect(
+          sseFrames(response.body).some(
+            (frame) => frame.usage?.total_tokens === 3,
+          ),
+        ).toBe(true);
+        expect(response.body).not.toContain("call_held");
+      },
+    );
   });
 
   test.for([
     { failingHook: "onBufferedModelResponse" as const },
     { failingHook: "onModelResponse" as const },
-  ])("releases nothing buffered when $failingHook fails", async ({
-    failingHook,
-  }) => {
-    const pluginId = bufferingPlugin({
-      [failingHook]: async () => {
-        throw new Error("hook failed");
-      },
-    });
-    chatUpstream(chatTurn({ text: ["UNREVIEWED TEXT"], toolCall: true }));
+  ])(
+    "releases nothing buffered when $failingHook fails",
+    async ({ failingHook }) => {
+      const pluginId = bufferingPlugin({
+        [failingHook]: async () => {
+          throw new Error("hook failed");
+        },
+      });
+      chatUpstream(chatTurn({ text: ["UNREVIEWED TEXT"], toolCall: true }));
 
-    const response = await postChat();
+      const response = await postChat();
 
-    expect(response.statusCode).toBe(200);
-    expect(streamError(response.body)).toBe(
-      `LLM proxy plugin ${pluginId} failed during ${failingHook}`,
-    );
-    expect(contentText(response.body)).toBe("");
-    expect(response.body).not.toContain("get_weather");
-  });
+      expect(response.statusCode).toBe(200);
+      expect(streamError(response.body)).toBe(
+        `LLM proxy plugin ${pluginId} failed during ${failingHook}`,
+      );
+      expect(contentText(response.body)).toBe("");
+      expect(response.body).not.toContain("get_weather");
+
+      const rows = await InteractionModel.getAllInteractionsForProfile(
+        agent.id,
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        inputTokens: 1,
+        outputTokens: 1,
+        response: expect.objectContaining({
+          error: `LLM proxy plugin ${pluginId} failed during ${failingHook}`,
+        }),
+      });
+      expect(Number(rows[0].cost)).toBeGreaterThan(0);
+    },
+  );
 });
 
 function iterate<T>(items: readonly T[]): AsyncIterable<T> {

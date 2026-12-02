@@ -4,9 +4,9 @@
   "description": "",
   "private": true,
   "scripts": {
-    "lint": "biome check",
-    "lint:fix": "biome check --write",
-    "lint:fix:unsafe": "biome check --write --unsafe",
+    "lint": "oxlint && oxfmt --check",
+    "lint:fix": "oxlint --fix && oxfmt",
+    "lint:fix:unsafe": "oxlint --fix --fix-suggestions --fix-dangerously && oxfmt",
     "type-check": "tsx ../scripts/type-check.ts --noEmit",
     "test:e2e": "pnpm exec playwright test",
     "test:e2e:ui": "pnpm exec playwright test --ui",
@@ -27,7 +27,6 @@
     "@playwright/test": "^1.58.2",
     "@types/node": "^25.5.0",
     "knip": "^6.43.0",
-    "typescript": "catalog:",
-    "typescript-7": "catalog:"
+    "tsrs": "catalog:"
   }
 }

@@ -1701,7 +1701,9 @@ jobs:
 
   # Only the nightly run on main covers the hibernation suite and the
   # firefox/webkit projects, and no merge depends on it, so a failure there
-  # would otherwise go unnoticed.
+  # would otherwise go unnoticed. The first attempt stays quiet:
+  # retry-nightly-platform-e2e.yml re-runs its failed jobs once, and only a
+  # failure of that second attempt (or a later manual one) is reported.
   notify:
     name: Report a nightly failure
     needs:
@@ -1713,7 +1715,7 @@ jobs:
         platform-quickstart-e2e-tests,
         platform-rust-napi-musl-smoke,
       ]
-    if: ${{ always() && github.event_name == 'schedule' && github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    if: ${{ always() && github.event_name == 'schedule' && github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && github.run_attempt > 1 && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:

@@ -179,6 +179,7 @@ workflows:
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'archestra-ai/.github@v1.32.0'
         - 'archestra-ai/.github@v1.45.0'
+    '.github/workflows/retry-nightly-platform-e2e.yml': []
     '.github/workflows/stale-dependabot-prs.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@7cf2603035c4049f674ce8b63bbf9a275c3dfde2'

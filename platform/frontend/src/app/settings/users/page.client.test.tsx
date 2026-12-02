@@ -157,12 +157,14 @@ function renderPage({
   pendingSignupMembers = [],
   disableInvitations = false,
   searchParams = "",
+  isPending = false,
 }: {
   members: Member[];
   total: number;
   pendingSignupMembers?: ReturnType<typeof pendingSignupFor>[];
   disableInvitations?: boolean;
   searchParams?: string;
+  isPending?: boolean;
 }) {
   vi.mocked(useSearchParams).mockReturnValue(
     new URLSearchParams(searchParams) as ReturnType<typeof useSearchParams>,
@@ -173,8 +175,8 @@ function renderPage({
       data: members,
       pagination: { total },
     },
-    isPending: false,
-    isFetching: false,
+    isPending,
+    isFetching: isPending,
   } as unknown as ReturnType<typeof useMembersPaginated>);
   vi.mocked(useMemberSignupStatus).mockReturnValue({
     data: { pendingSignupMembers },
@@ -228,6 +230,15 @@ beforeEach(() => {
 });
 
 describe("Users settings — members table", () => {
+  it("shows a loading status instead of a blank list while members are pending", () => {
+    renderPage({ members: [], total: 0, isPending: true });
+
+    expect(
+      screen.getByRole("status", { name: "Loading users…" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No users yet")).not.toBeInTheDocument();
+  });
+
   it("offers view-as for every listed member except the caller", () => {
     mocks.canImpersonate.mockReturnValue(true);
     const self = { ...makeMember(1), userId: CURRENT_USER_ID };

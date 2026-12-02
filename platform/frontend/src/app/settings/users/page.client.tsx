@@ -25,7 +25,7 @@ import {
 } from "@/components/filter-bar";
 import { FormDialog } from "@/components/form-dialog";
 import { InviteByLinkCard } from "@/components/invite-by-link-card";
-import { LoadingWrapper } from "@/components/loading";
+import { LoadingState, LoadingWrapper } from "@/components/loading";
 import { RoleAssignmentBlockedNotice } from "@/components/role-assignment-blocked-notice";
 import { SearchInput } from "@/components/search-input";
 import { SmallTeamTierBanner } from "@/components/small-team-tier-banner";
@@ -708,7 +708,12 @@ function MembersTab({
         </FilterBar>
       </CollectionFilters>
 
-      <LoadingWrapper isPending={isPending} loadingFallback={null}>
+      <LoadingWrapper
+        isPending={isPending}
+        loadingFallback={
+          <LoadingState variant="content" label="Loading users…" />
+        }
+      >
         <BulkActions
           count={selectedMembers.length}
           noun="user"

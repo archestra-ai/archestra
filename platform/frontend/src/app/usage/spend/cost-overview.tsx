@@ -131,7 +131,7 @@ export function KpiTile({
 }) {
   const body = (
     <>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex min-h-5 items-center justify-between gap-2">
         <span className="line-clamp-2 text-xs font-medium text-muted-foreground sm:line-clamp-none sm:truncate">
           {label}
         </span>

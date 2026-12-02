@@ -22,6 +22,7 @@ import McpServerModel from "@/models/mcp-server";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaYellModel from "@/models/openappa-yell";
+import OrganizationRoleModel from "@/models/organization-role";
 import PluginModel from "@/models/plugin";
 import ProjectModel from "@/models/project";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
@@ -468,6 +469,26 @@ const TOOL_AUDIT_SPECS: Record<string, ArchestraToolAuditSpec> = {
   edit_agent: agentEditSpec,
   edit_mcp_gateway: agentEditSpec,
   patch_agent_skill_policy: { ...agentEditSpec, skipUnchanged: true },
+
+  // Roles
+  create_role: {
+    resourceType: "role",
+    action: "role.created",
+    idFromResult: (s) => str(s?.id),
+    fetchById: (id, orgId) => OrganizationRoleModel.findByIdForAudit(id, orgId),
+  },
+  update_role: {
+    resourceType: "role",
+    action: "role.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => OrganizationRoleModel.findByIdForAudit(id, orgId),
+  },
+  delete_role: {
+    resourceType: "role",
+    action: "role.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => OrganizationRoleModel.findByIdForAudit(id, orgId),
+  },
 
   // Hooks
   create_hook: {

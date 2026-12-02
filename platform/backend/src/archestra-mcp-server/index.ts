@@ -120,6 +120,7 @@ import {
   toolEntries as resourcePermissionToolEntries,
   tools as resourcePermissionTools,
 } from "./resource-permissions";
+import { toolEntries as roleToolEntries, tools as roleTools } from "./roles";
 import {
   repairEnvelopedToolArgs,
   toolEntries as runToolEntries,
@@ -209,6 +210,7 @@ function getToolEntries(): Partial<
       ...mcpServerToolEntries,
       ...teamToolEntries,
       ...resourcePermissionToolEntries,
+      ...roleToolEntries,
       ...limitToolEntries,
       ...logToolEntries,
       ...toolAssignmentToolEntries,
@@ -249,6 +251,7 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...mcpServerTools,
       ...teamTools,
       ...resourcePermissionTools,
+      ...roleTools,
       ...limitTools,
       ...logTools,
       ...toolAssignmentTools,

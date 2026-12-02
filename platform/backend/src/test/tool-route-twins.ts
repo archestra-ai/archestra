@@ -17,6 +17,11 @@ export const TOOL_ROUTE_TWINS: Partial<
 > = {
   get_resource_permissions: [RouteId.GetResourcePermissions],
   update_resource_permissions: [RouteId.UpdateResourcePermissions],
+  list_roles: [RouteId.GetRoles],
+  get_role: [RouteId.GetRole],
+  create_role: [RouteId.CreateRole],
+  update_role: [RouteId.UpdateRole],
+  delete_role: [RouteId.DeleteRole],
   list_hooks: [RouteId.GetHooks],
   create_hook: [RouteId.CreateHook],
   update_hook: [RouteId.UpdateHook],

@@ -170,6 +170,12 @@ export const TOOL_PERMISSIONS: Record<
   // for one object.
   get_resource_permissions: null,
   update_resource_permissions: null,
+  // Roles
+  list_roles: { resource: "ac", action: "read" },
+  get_role: { resource: "ac", action: "read" },
+  create_role: { resource: "ac", action: "create" },
+  update_role: { resource: "ac", action: "update" },
+  delete_role: { resource: "ac", action: "delete" },
   // Limits
   create_limit: { resource: "llmLimit", action: "create" },
   get_limits: { resource: "llmLimit", action: "read" },

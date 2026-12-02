@@ -2415,23 +2415,39 @@ describe("knowledge-management tool execution", () => {
         tool: "unassign_knowledge_connector_from_knowledge_base",
         args: { connector_id: "x", knowledge_base_id: "y" },
       },
+    ];
+
+    // Linking a knowledge source to an agent is an agent update, as on the
+    // agent routes: no role gate, and the handler refuses an agent the caller
+    // cannot update.
+    for (const { tool, sourceArg } of [
       {
         tool: "assign_knowledge_base_to_agent",
-        args: { knowledge_base_id: "x", agent_id: "y" },
+        sourceArg: "knowledge_base_id",
       },
       {
         tool: "unassign_knowledge_base_from_agent",
-        args: { knowledge_base_id: "x", agent_id: "y" },
+        sourceArg: "knowledge_base_id",
       },
       {
         tool: "assign_knowledge_connector_to_agent",
-        args: { connector_id: "x", agent_id: "y" },
+        sourceArg: "connector_id",
       },
       {
         tool: "unassign_knowledge_connector_from_agent",
-        args: { connector_id: "x", agent_id: "y" },
+        sourceArg: "connector_id",
       },
-    ];
+    ]) {
+      test(`${tool} refuses an agent the member cannot update`, async () => {
+        const result = await executeArchestraTool(
+          t(tool),
+          { [sourceArg]: crypto.randomUUID(), agent_id: testAgent.id },
+          memberContext,
+        );
+        expect(result.isError).toBe(true);
+        expect((result.content[0] as any).text).toContain("Agent not found");
+      });
+    }
 
     for (const { tool, args } of mutationTools) {
       test(`${tool} is denied for member without knowledgeSources permission`, async () => {

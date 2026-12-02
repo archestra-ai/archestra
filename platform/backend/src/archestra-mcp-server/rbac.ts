@@ -307,22 +307,12 @@ export const TOOL_PERMISSIONS: Record<
     resource: "knowledgeSource",
     action: "update",
   },
-  assign_knowledge_base_to_agent: {
-    resource: "knowledgeSource",
-    action: "update",
-  },
-  unassign_knowledge_base_from_agent: {
-    resource: "knowledgeSource",
-    action: "update",
-  },
-  assign_knowledge_connector_to_agent: {
-    resource: "knowledgeSource",
-    action: "update",
-  },
-  unassign_knowledge_connector_from_agent: {
-    resource: "knowledgeSource",
-    action: "update",
-  },
+  // Linking a knowledge source to an agent is an agent update, as on the agent
+  // routes: the handler checks update on the agent and access to the source.
+  assign_knowledge_base_to_agent: null,
+  unassign_knowledge_base_from_agent: null,
+  assign_knowledge_connector_to_agent: null,
+  unassign_knowledge_connector_from_agent: null,
 
   // Chat — available to all (operate within user's own chat session)
   todo_write: null,

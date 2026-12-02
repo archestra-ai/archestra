@@ -44,15 +44,15 @@
     "searchText": "bind unbind guardrails battery credential variable to runtime credential key, organization-wide secret mapping, API token provider credentials, configure guardrails policy secrets, Git sync policy, list batteries with credential sources"
   },
   "bulk_assign_tools_to_agents": {
-    "definitionHash": "96db6b82abd3f191e125a603549762d1019bc4519b4abada3a4eeea449e1a567",
+    "definitionHash": "253b52ef679560575f57f7e986f4ad65ae799fddf70789016d9fd9985faf0392",
     "searchText": "bulk assign tools to agents, batch attach multiple tools to multiple agents, grant agent tool access, configure agent capabilities, MCP server tool pinning, credential resolution static dynamic enterprise managed, resolve at call time, create or update assignments"
   },
   "bulk_assign_tools_to_mcp_gateways": {
-    "definitionHash": "1203996a4ee87306b1b6aad63adc7c9d18fd6fcc3a6e68a8ea106ce39ad59b09",
+    "definitionHash": "5586340cdd25da903cc14d17822a8a56a682e6aec971a04b100aac331fb25fe6",
     "searchText": "bulk assign tools to MCP gateways, batch attach tools, add multiple tools to gateway, configure gateway tool access, credential resolution static dynamic enterprise managed, resolve at call time, pin MCP server installation, create or update assignments"
   },
   "bulk_remove_tools_from_agents": {
-    "definitionHash": "81a957220ba7e7e233e66252bf6392fa9d8f40e17c510e812d33e6ae9353c7db",
+    "definitionHash": "201a9cefe8a4d2edc9954f99706a9c756a0e2a8e3bad9facab8c6b44a40a952a",
     "searchText": "bulk remove tools from agents, unassign detach tools, delete tool assignments, batch revoke agent tool access, exclude tools from auto-tool agents, add tool exclusions, agent ID tool ID pairs, restrict agent permissions"
   },
   "cancel_agent_run": {
@@ -112,7 +112,7 @@
     "searchText": "create plugin from file set, upload plugin files path content, publish coding agent extension for Claude Code, Claude Desktop, Codex, Copilot CLI, Cursor, hooks configuration, POSIX Windows platforms, share access grants users teams roles organization permissions, executable file mode, base64"
   },
   "create_project_from_conversation": {
-    "definitionHash": "00d9c98c84d2b20a0facb40805438e1e359cab9e22a1ec8c3f6e0007db2fc2fa",
+    "definitionHash": "dc074ae09964c1d1163262931bbb79601930c5743d757e30a186d16710266843",
     "searchText": "convert current chat conversation into new project, move chat to project, transfer chat files attachments, name defaults to chat title, project description, key value labels tags, organize conversation workspace, save discussion as project"
   },
   "create_role": {
@@ -752,11 +752,11 @@
     "searchText": "set app tools, replace assigned upstream MCP tools for existing app, add remove change app tool assignments, clear all tools, update app tool list by app id, configure app permissions integrations after scaffold"
   },
   "start_agent_run": {
-    "definitionHash": "cf56bfdb30d0769d620e2ba1f69c1f58b0a229966d490ca06bb76b4e5e582117",
+    "definitionHash": "4122bd41045b73e1505d9d36518f96ba0557a81f0343706948c1829baacc7a8a",
     "searchText": "start background agent run, launch remote agent task, hand off work, delegate coding task to runtime agent, load balanced failover, repository handoff with patch and base commit, attachments, credential grants, compute tier CPU memory limits, timeout, max cost budget, returns run id and URL"
   },
   "steer_agent_run": {
-    "definitionHash": "c155b183b64e962df48349b381683bf473eb98a759f34345ed6e57fb1ddd285a",
+    "definitionHash": "50058334757ce9081e711ed6c0566026ab2c69665a733dc4b8b8f4948839fc3d",
     "searchText": "steer agent run, send message to running agent, course correction mid-run, redirect live task, follow-up message continue finished run, resume conversation same workspace, give agent new instructions, interrupt guidance, chat with background agent by run id"
   },
   "sync_guardrails_repository": {

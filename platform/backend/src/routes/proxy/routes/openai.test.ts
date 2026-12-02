@@ -250,6 +250,69 @@ describe("OpenAI proxy reasoning effort", () => {
   });
 });
 
+describe("OpenAI-compatible upstreams", () => {
+  const server = useMswServer();
+
+  // Some OpenAI-compatible servers leave `created` out of a non-streaming
+  // completion. The client still receives the completion, with a `created`
+  // of its own.
+  test("answers a completion that has no created time", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    const app = createOpenAiRouteTestApp();
+    await app.register(openAiProxyRoutes);
+    const agent = await makeAgent({ name: "Compatible Upstream Agent" });
+    const owner = await makeUser();
+    await makeMember(owner.id, agent.organizationId);
+    server.use(
+      http.post("https://api.openai.com/v1/chat/completions", () =>
+        HttpResponse.json({
+          id: "chatcmpl-no-created",
+          object: "chat.completion",
+          model: "gpt-4o",
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: "Hello", refusal: null },
+              finish_reason: "stop",
+              logprobs: null,
+            },
+          ],
+          usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+        }),
+      ),
+    );
+
+    try {
+      const before = Math.floor(Date.now() / 1000);
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/openai/${agent.id}/chat/completions`,
+        headers: {
+          authorization: "Bearer test-key",
+          "x-archestra-virtual-key": await makePassthroughCredential({
+            organizationId: agent.organizationId,
+            ownerId: owner.id,
+          }),
+        },
+        payload: {
+          model: "gpt-4o",
+          messages: [{ role: "user", content: "Hello" }],
+        },
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      const body = response.json();
+      expect(body.choices[0].message.content).toBe("Hello");
+      expect(body.created).toBeGreaterThanOrEqual(before);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
 describe("OpenAI proxy streaming", () => {
   let openAiStubOptions: { interruptAtChunk?: number };
 

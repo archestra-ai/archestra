@@ -6,9 +6,7 @@ import {
 } from "@archestra/shared";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { personUserId } from "@/auth/service-account-user-id";
 import logger from "@/logging";
-import { productAnalytics } from "@/observability/product-analytics";
 import { createHook, deleteHook, listHooks, updateHook } from "@/services/hook";
 import { ApiError, UuidIdSchema } from "@/types";
 import type { HookFile } from "@/types/hook";
@@ -242,11 +240,6 @@ async function handleCreateHook(params: {
         requirements: args.requirements ?? [],
         ...(args.enabled !== undefined && { enabled: args.enabled }),
       },
-    });
-    // This tool writes no audit row, so it reports the creation itself.
-    productAnalytics.capture("hook_created", {
-      userId: personUserId(context.userId),
-      properties: { actor_type: "user", event: hook.event },
     });
     return structuredSuccessResult({ hook: serializeHook(hook) });
   } catch (error) {

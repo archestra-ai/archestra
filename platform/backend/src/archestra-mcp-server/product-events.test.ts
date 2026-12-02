@@ -102,7 +102,7 @@ describe("product events for objects created through Archestra tools", () => {
     await eventsNamed("mcp_server_installed", 1);
   });
 
-  test("create_hook, which writes no audit row, reports the hook itself", async () => {
+  test("create_hook reports the hook once, through its audit row", async () => {
     const result = await executeArchestraTool(
       toolName("create_hook"),
       {

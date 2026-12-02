@@ -16,6 +16,7 @@ export const TOOL_ROUTE_TWINS: Partial<
   Record<ArchestraToolShortName, readonly RouteId[]>
 > = {
   get_resource_permissions: [RouteId.GetResourcePermissions],
+  delete_agent: [RouteId.DeleteAgent],
   update_resource_permissions: [RouteId.UpdateResourcePermissions],
   transfer_ownership: [
     RouteId.TransferAgentOwnership,

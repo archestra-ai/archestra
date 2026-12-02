@@ -493,6 +493,12 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
   create_agent: agentCreateSpec,
   create_mcp_gateway: agentCreateSpec,
   edit_agent: agentEditSpec,
+  delete_agent: {
+    resourceType: "agent",
+    action: "agent.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: agentFetch,
+  },
   edit_mcp_gateway: agentEditSpec,
   patch_agent_skill_policy: { ...agentEditSpec, skipUnchanged: true },
 

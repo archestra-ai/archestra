@@ -1,6 +1,7 @@
 import {
   SupportedProvidersSchema,
   TOOL_CREATE_AGENT_SHORT_NAME,
+  TOOL_DELETE_AGENT_SHORT_NAME,
   TOOL_EDIT_AGENT_SHORT_NAME,
   TOOL_GET_AGENT_SHORT_NAME,
   TOOL_GET_AGENT_SKILL_POLICY_SHORT_NAME,
@@ -29,6 +30,7 @@ import {
   TeamModel,
 } from "@/models";
 import { agentActivationSkillPolicyService } from "@/services/agent-activation-skill-policy";
+import { deleteAgent } from "@/services/agent-deletion";
 import {
   AgentActivationSkillPolicyResponseSchema,
   AgentScopeSchema,
@@ -73,6 +75,7 @@ import {
   resourceSharedWithToolArg,
   toolAccessSelection,
 } from "./resource-access-tool-arg";
+import { callService, NO_CALLER_MESSAGE, toolCaller } from "./service-call";
 import type { ArchestraContext } from "./types";
 
 // === Constants ===
@@ -583,6 +586,21 @@ const registry = defineArchestraTools([
       } catch (error) {
         return catchError(error, "listing agents");
       }
+    },
+  }),
+  defineArchestraTool({
+    shortName: TOOL_DELETE_AGENT_SHORT_NAME,
+    title: "Delete Agent",
+    description:
+      "Delete an agent or MCP gateway. It moves to the trash, where it can be restored; members and projects that chose it as their default are unpinned. Built-in agents and personal MCP gateways cannot be deleted. Requires delete access to it.",
+    schema: z.object({ id: z.string().uuid() }).strict(),
+    async handler({ args, context }) {
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
+      return callService("deleting the agent", async () => {
+        await deleteAgent({ id: args.id, ...caller });
+        return structuredSuccessResult({ success: true, id: args.id });
+      });
     },
   }),
   defineArchestraTool({

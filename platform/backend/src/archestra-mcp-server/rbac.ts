@@ -111,6 +111,8 @@ export const TOOL_PERMISSIONS: Record<
   get_agent: { resource: "agent", action: "read" },
   list_agents: { resource: "agent", action: "read" },
   list_llm_models: { resource: "llmModel", action: "read" },
+  // The service checks the delete grant on the agent or gateway it names.
+  delete_agent: null,
   edit_agent: { resource: "agent", action: "update" },
   get_agent_skill_policy: { resource: "agent", action: "read" },
   patch_agent_skill_policy: { resource: "agent", action: "update" },

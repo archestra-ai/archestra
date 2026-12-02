@@ -516,6 +516,7 @@ export function CreateVirtualKeyDialog({
                     value={effectiveOwnerId ?? ""}
                     onValueChange={setOwnerId}
                     ariaLabel="Key owner"
+                    className="w-full"
                     pinnedOption={
                       currentUser
                         ? {

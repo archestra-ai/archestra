@@ -476,7 +476,7 @@ type Option = { label: string; description: string };
 
 /** A session follows the mode and approvals it opened with for its whole life. */
 const OPEN_SESSIONS_KEEP =
-  "Sessions already open keep the setting they started with.";
+  "Sessions already open, and forks of them, keep the setting they started with.";
 
 const MODE_OPTIONS: Record<GuardrailsMode, Option> = {
   off: { label: "Off", description: "Your policy isn't applied." },

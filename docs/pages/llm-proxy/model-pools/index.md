@@ -8,23 +8,21 @@ beta: "Model Pools are in Beta."
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-Model pools allow clients to reach for a single model, such as `claude-sonnet-5-5`, but under the hood, Archestra will route them from different providers.
+When a provider hits its rate limit or goes down, every client that depends on it stops working. Model pools let clients ask for a single model, such as `claude-sonnet-5-5`, while Archestra routes their requests to different providers under the hood.
 
-Here are some of the common use cases for model pools:
-
-| Goal | How it works |
+| Goal | Set up as |
 | --- | --- |
 | Survive a provider outage | An Anthropic key, with a Bedrock key as the fallback. |
 | Get past a rate limit | Keys from two or three provider accounts sharing traffic. |
-| Fall back to another model | `claude-sonnet-5-5` on Anthropic, with `gpt-6.1-sol` on OpenAI as the fallback in case Anthropic fails. |
+| Fall back to another model | `claude-sonnet-5-5` on Anthropic, with `gpt-6.1-sol` on OpenAI as the fallback. |
 | Use reserved capacity first | An Azure AI Foundry provisioned deployment, with a pay-as-you-go deployment as the fallback while it's rate limited. |
 | Use your subscription first | Your personal GitHub Copilot connection, with a shared OpenAI key as the fallback. |
 
 ## Create a Pool
 
-A model pool comprises a few moving parts: models, members and orders.
+A model pool has a few moving parts: a model, members, and orders.
 
-When creating a pool, we pick a model which will serve as what we would like to provide to the client. From there, we can define members, which are effectively a group of providers that serve the selected model.
+When creating a pool, we pick the model that clients will ask for. From there, we define members: each member is a provider key and the model ID that key uses for the selected model.
 
 Each member has an order: requests go to order 1 and move to order 2 when order 1 can't answer. Members with the same order share its traffic.
 
@@ -43,13 +41,13 @@ Before you start, add provider keys or connect your subscriptions on [Model Prov
 3. Under **Members**, click **Add member**. Pick a **Provider key**, then the **Model** ID that key uses for this model. If the key has no synced models, type the ID.
 4. To share an order's traffic, click **Add member** inside that order and set each member's weight under **Traffic**. To add a fallback, click **Add order**. Drag a member to move it to another order.
 5. Click **Create pool**.
-6. Add the pool to the virtual key or OAuth client your apps use, or their requests skip it. See [Who Can Use a Pool](#who-can-use-a-pool).
+6. A pool only serves the virtual keys and OAuth clients you add it to, so add it to the ones your apps use. See [Who Can Use a Pool](#who-can-use-a-pool).
 
 You can also manage model pools in code with the [Archestra Terraform provider](https://registry.terraform.io/providers/archestra-ai/archestra/latest/docs/resources/model_pool).
 
 ## Selection Strategy
 
-The selection strategy decides which member gets each request. Different strategies forward the request in different manners. Pick it under **Selection strategy** when you create or edit a pool.
+The selection strategy decides which member of an order gets each request. Pick it under **Selection strategy** when you create or edit a pool.
 
 | Selection strategy | Picks | Use it when |
 | --- | --- | --- |
@@ -65,7 +63,7 @@ When a member fails before it starts to answer, the pool sends the request to an
 
 | When the member | What happens | Cooldown |
 | --- | --- | --- |
-| Is rate limited (`429`), returns a server error (`5xx`), can't be reached, or passes a [timeout](#configure-failover) | The pool [retries](#retries) another member, then moves to the next order. | 30 s, or as long as the provider's `Retry-After` asks, up to 60 s |
+| Is rate limited (`429`), returns a server error (`5xx`), can't be reached, or [times out](#configure-failover) | The pool [retries](#retries) another member, then moves to the next order. | 30 s, or as long as the provider's `Retry-After` asks, up to 60 s |
 | Rejects the key or doesn't have the model (`401`, `403`, `404`) | The request skips the rest of its order and goes to the next order. Retries wouldn't help. | 30 s |
 | Is out of credit | The request skips the rest of its order and goes to the next order. | 1 hour |
 | Rejects the request as invalid (`400`) | The error goes to the client. Other members would reject it too. | None |
@@ -98,7 +96,7 @@ A retry sends the request to another healthy member after a temporary failure. W
 
 ## Configure Failover
 
-Failover keeps a pool answering when a member fails: the pool retries another member, then moves to the next order. To change how it does that, edit the pool and go to **Failover**.
+To change how a pool retries and fails over, edit the pool and go to **Failover**.
 
 | Setting | Default (range) | Change it when |
 | --- | --- | --- |

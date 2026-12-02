@@ -884,28 +884,6 @@ export async function verifyJiraBotIdentity(params: {
   };
 }
 
-/**
- * Whether a Jira Cloud site answers at `siteUrl`. Atlassian serves each
- * site's tenant record without credentials and answers 404 for an address
- * nobody registered, so a mistyped site is caught when it is saved, not when
- * the first bot is verified against it.
- */
-export async function findJiraSite(
-  siteUrl: string,
-): Promise<"found" | "unknown" | "unreachable"> {
-  let response: Response;
-  try {
-    response = await fetchJiraTenantInfo(siteUrl);
-  } catch {
-    return "unreachable";
-  }
-  // Only the status matters. Not awaited: nothing here depends on the body
-  // having been released.
-  void response.body?.cancel().catch(() => undefined);
-  if (response.ok) return "found";
-  return response.status === 404 ? "unknown" : "unreachable";
-}
-
 export async function listJiraProjects(params: {
   config: JiraDbConfig;
   bot: JiraBotConfig;
@@ -1053,19 +1031,15 @@ async function jiraRequest<T>(params: {
   throw new Error("Jira rate limit reached; retry this operation later.");
 }
 
-function fetchJiraTenantInfo(siteUrl: string): Promise<Response> {
+async function discoverJiraCloudId(siteUrl: string): Promise<string> {
   const origin = normalizeJiraSiteUrl(siteUrl);
-  return fetch(`${origin}/_edge/tenant_info`, {
+  const response = await fetch(`${origin}/_edge/tenant_info`, {
     method: "GET",
     redirect: "error",
     credentials: "omit",
     signal: AbortSignal.timeout(10_000),
     headers: { Accept: "application/json" },
   });
-}
-
-async function discoverJiraCloudId(siteUrl: string): Promise<string> {
-  const response = await fetchJiraTenantInfo(siteUrl);
   if (!response.ok) {
     await response.body?.cancel();
     throw new Error("Could not resolve this Jira Cloud site's identifier.");

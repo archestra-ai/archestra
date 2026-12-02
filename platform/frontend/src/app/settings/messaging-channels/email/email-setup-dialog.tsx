@@ -66,7 +66,7 @@ export function EmailSetupDialog({
     <SetupDialog
       open={open}
       onOpenChange={handleOpenChange}
-      title={isConfigured ? "Reconfigure Email" : "Set up Email"}
+      title={isConfigured ? "Reconfigure Email" : "Setup Email"}
       description={
         <>
           Follow these steps to route incoming email through {appName}.
@@ -95,7 +95,6 @@ export function EmailSetupDialog({
             ? "Update subscription"
             : "Activate subscription",
         disabled: setupMutation.isPending || !hasWebhookUrl,
-        disabledReason: "Enter the webhook URL to activate the subscription.",
         loading: setupMutation.isPending,
         onClick: async () => {
           const result = await setupMutation.mutateAsync(webhookUrl.trim());

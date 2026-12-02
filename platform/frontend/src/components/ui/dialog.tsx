@@ -5,7 +5,6 @@ import { XIcon } from "lucide-react";
 import * as React from "react";
 
 import { DialogContentContext } from "@/components/ui/dialog-content-context";
-import { isToastTarget, useModalLayerRoot } from "@/components/ui/toast-layer";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
@@ -21,15 +20,7 @@ import { cn } from "@/lib/utils/tailwind";
 function Dialog({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Root>) {
-  // Toasts move out of the footer's corner while this dialog is open.
-  const onOpenChange = useModalLayerRoot(props);
-  return (
-    <DialogPrimitive.Root
-      data-slot="dialog"
-      {...props}
-      onOpenChange={onOpenChange}
-    />
-  );
+  return <DialogPrimitive.Root data-slot="dialog" {...props} />;
 }
 
 function DialogTrigger({
@@ -80,7 +71,6 @@ function DialogContent({
   overlayClassName,
   onOpenAutoFocus,
   onCloseAutoFocus,
-  onInteractOutside,
   onScroll,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
@@ -117,9 +107,7 @@ function DialogContent({
           // Fires before Radix moves focus into the dialog, so the active
           // element is still the control that opened it.
           returnFocusRef.current =
-            document.activeElement instanceof HTMLElement &&
-            document.activeElement !== document.body &&
-            document.activeElement !== document.documentElement
+            document.activeElement instanceof HTMLElement
               ? document.activeElement
               : null;
           onOpenAutoFocus?.(event);
@@ -128,24 +116,10 @@ function DialogContent({
           onCloseAutoFocus?.(event);
           if (event.defaultPrevented) return;
           event.preventDefault();
-          if (
-            document.activeElement instanceof HTMLElement &&
-            document.activeElement !== document.body &&
-            document.activeElement !== document.documentElement
-          ) {
-            return;
-          }
           const opener = returnFocusRef.current;
           if (opener?.isConnected) {
             opener.focus();
           }
-        }}
-        onInteractOutside={(event) => {
-          // A toast is drawn outside the dialog, so closing it (or using its
-          // action) reads as a click outside. It must not close the dialog
-          // and drop the form: see `toast-layer.ts`.
-          if (isToastTarget(event.target)) event.preventDefault();
-          onInteractOutside?.(event);
         }}
         onScroll={pinToOrigin}
         className={cn(
@@ -155,7 +129,7 @@ function DialogContent({
           // the sticky offset resolves against the document viewport in
           // untransformed layout coordinates, and the `translate-y-[-50%]`
           // centering then renders the footer mid-dialog.
-          "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 flex w-full translate-x-[-50%] translate-y-[-50%] flex-col overflow-hidden rounded-lg border pt-4 shadow-lg outline-none duration-200 max-w-4xl max-h-[90dvh]",
+          "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 flex w-full translate-x-[-50%] translate-y-[-50%] flex-col overflow-hidden rounded-lg border pt-4 shadow-lg duration-200 max-w-4xl max-h-[90dvh]",
           className,
         )}
         {...props}

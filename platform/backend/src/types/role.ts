@@ -3,20 +3,6 @@ import { createInsertSchema, createUpdateSchema } from "drizzle-zod";
 import { z } from "zod";
 import { schema } from "@/database/schema";
 
-/** How many holders a role has, by kind. */
-export const OrganizationRoleUsageSchema = z.object({
-  users: z.number().int().describe("Members the role is assigned to"),
-  invitations: z
-    .number()
-    .int()
-    .describe("Pending invitations that grant the role"),
-  teams: z.number().int().describe("Teams that pass the role to their members"),
-  serviceAccounts: z
-    .number()
-    .int()
-    .describe("Service accounts that act with the role"),
-});
-
 export const SelectOrganizationRoleSchema = z.object({
   /**
    * The fact that we are setting id here explicitly (when it is coming from the database is a bit of a hack)
@@ -36,9 +22,6 @@ export const SelectOrganizationRoleSchema = z.object({
    * This dictates to clients whether or not the role is mutable
    */
   predefined: z.boolean(),
-  usage: OrganizationRoleUsageSchema.optional().describe(
-    "Who holds the role, by kind. Present when the request asks for it with `withUsage=true`. A custom role can be deleted only when every count is zero.",
-  ),
 });
 export const InsertOrganizationRoleSchema = createInsertSchema(
   schema.organizationRolesTable,
@@ -59,7 +42,6 @@ export const UpdateOrganizationRoleSchema = createUpdateSchema(
 });
 
 export type OrganizationRole = z.infer<typeof SelectOrganizationRoleSchema>;
-export type OrganizationRoleUsage = z.infer<typeof OrganizationRoleUsageSchema>;
 export type InsertOrganizationRole = z.infer<
   typeof InsertOrganizationRoleSchema
 >;

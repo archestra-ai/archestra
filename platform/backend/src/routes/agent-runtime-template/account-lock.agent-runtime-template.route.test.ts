@@ -467,7 +467,7 @@ describe("an agent's account lock", () => {
       modelId: own.model.id,
     });
     expect(anyCompanyKey.statusCode).toBe(400);
-    expect(anyCompanyKey.json().error.message).toMatch(/account lock/i);
+    expect(anyCompanyKey.json().error.message).toContain("accountLock");
   });
 
   test("a company API key with no connection, or a connection and no model, is saved under every lock, through the API and the MCP tool", async () => {

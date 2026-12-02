@@ -59,17 +59,6 @@ type AgentSelectorProps = {
       className?: string;
       hint?: string;
       /**
-       * The field failed validation: the trigger takes the red border an
-       * `Input` with `aria-invalid` has, and is announced as invalid.
-       */
-      invalid?: boolean;
-      /**
-       * Accessible name of the trigger, for a picker whose visible label is
-       * not a `<label>` (a settings block title). Without it the combobox
-       * announces as unnamed.
-       */
-      ariaLabel?: string;
-      /**
        * Render every agent in one ungrouped list regardless of `agentType`,
        * instead of the default "Agents"/"MCP Gateways" group headings. Use this
        * for single-purpose pickers (e.g. an LLM-proxy or MCP-gateway dropdown)
@@ -156,8 +145,6 @@ function SingleAgentSelector({
   disabled,
   className,
   hint,
-  invalid,
-  ariaLabel,
   flat,
   compactTrigger,
   triggerLabel,
@@ -207,7 +194,6 @@ function SingleAgentSelector({
             size="xs"
             role="combobox"
             aria-expanded={open}
-            aria-label={ariaLabel}
             disabled={disabled}
             className={cn("text-muted-foreground", className)}
           >
@@ -219,8 +205,6 @@ function SingleAgentSelector({
             variant="outline"
             role="combobox"
             aria-expanded={open}
-            aria-invalid={invalid || undefined}
-            aria-label={ariaLabel}
             disabled={disabled}
             className={cn(
               // h-auto + min-h-9 so a two-line row (name + owner email) isn't
@@ -404,10 +388,10 @@ function MultiAgentSelector({
         <div
           ref={anchorRef}
           role="combobox"
-          aria-label={triggerLabel ?? placeholder}
+          aria-label={triggerLabel}
           aria-expanded={open}
           aria-disabled={disabled}
-          tabIndex={disabled ? undefined : 0}
+          tabIndex={disabled ? undefined : triggerLabel ? 0 : -1}
           className={cn(
             "flex min-h-9 w-full flex-wrap items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 text-sm ring-offset-background focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2",
             triggerLabel &&
@@ -421,9 +405,9 @@ function MultiAgentSelector({
             if (!disabled) setOpen(true);
           }}
           onKeyDown={(event) => {
-            if (disabled || event.target !== event.currentTarget) return;
+            if (disabled) return;
             if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
+              if (triggerLabel) event.preventDefault();
               setOpen(true);
             }
           }}
@@ -478,11 +462,14 @@ function MultiAgentSelector({
         // control — capped to the viewport so it can't overflow a phone.
         className="flex max-h-[var(--radix-popover-content-available-height)] w-[var(--radix-popover-trigger-width)] min-w-[min(20rem,calc(100vw-2rem))] flex-col p-0"
         align="start"
+        onOpenAutoFocus={(event) => {
+          if (!triggerLabel) event.preventDefault();
+        }}
         onEscapeKeyDown={() => {
           restoreFocusRef.current = true;
         }}
         onCloseAutoFocus={(event) => {
-          if (restoreFocusRef.current) {
+          if (triggerLabel && restoreFocusRef.current) {
             event.preventDefault();
             anchorRef.current?.focus();
           }

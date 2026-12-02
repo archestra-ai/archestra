@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { AccountPageActionSlotContext } from "@/app/account/_parts/account-page-action";
 import { accountSections } from "@/app/account/_parts/account-sections";
@@ -74,20 +74,13 @@ function AccountShell({ children }: { children: React.ReactNode }) {
   const [pageActionSlot, setPageActionSlot] = useState<HTMLDivElement | null>(
     null,
   );
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    setMounted(true);
-  }, []);
   // No Credentials tab for a reader who uses Settings → Credentials, or who
-  // lacks `credential:read`; its page forwards them. Wait until after hydration
-  // to hide it so the initial client render matches the server HTML.
+  // lacks `credential:read`; its page forwards them.
   const { hasTab: hasCredentialsTab } = useAccountCredentialsAccess();
   const tabs = accountSections
     .filter(
       (section) =>
-        section.href !== "/account/credentials" ||
-        !mounted ||
-        hasCredentialsTab !== false,
+        section.href !== "/account/credentials" || hasCredentialsTab !== false,
     )
     .map((section) =>
       section.href === DEVICES_HREF

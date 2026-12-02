@@ -39,8 +39,6 @@ export function OAuthClientCreatedDialog({
       onOpenChange={onOpenChange}
       title={title}
       description="Copy the client secret now. It will not be shown again."
-      // Shown once: a stray Esc or click outside must not lose it.
-      requireExplicitClose
     >
       <DialogBody className="space-y-4">
         {credentials && (
@@ -50,7 +48,7 @@ export function OAuthClientCreatedDialog({
               <CopyableCode value={credentials.clientId} />
             </div>
             <div className="space-y-2">
-              <Label>Client secret</Label>
+              <Label>Client Secret</Label>
               <CopyableCode value={credentials.clientSecret} />
             </div>
             {isAuthorizationCode && (

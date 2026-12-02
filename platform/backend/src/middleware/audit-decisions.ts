@@ -1297,8 +1297,7 @@ export const AUDIT_DECISIONS = {
   },
   resourceNameClaimsTable: {
     audited: false,
-    reason:
-      "server-side uniqueness bookkeeping written alongside audited named resources",
+    reason: "kept by migration 0668; no code reads or writes it",
   },
 } satisfies Record<keyof typeof schema, AuditDecision>;
 

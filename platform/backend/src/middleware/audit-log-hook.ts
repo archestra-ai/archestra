@@ -339,9 +339,6 @@ const AUDIT_DENYLIST: readonly AuditDenylistEntry[] = [
   // outgrow a URL); it changes nothing.
   { kind: "exact", value: "/api/internal_mcp_catalog/registry/search" },
   { kind: "exact", value: "/api/internal_mcp_catalog/registry/search/ids" },
-  // What several members own, shown before they are removed: a read sent as a
-  // POST body because the list of users can outgrow a URL.
-  { kind: "exact", value: "/api/members/owned-resources" },
   // Read-only embedding/reranker connection tests: probe the provider but mutate
   // no org state. Auditing them recorded a misleading "Success" outcome on failed
   // probes (they return HTTP 200 with `{ success: false }`).

@@ -70,16 +70,12 @@ import {
 } from "@/lib/service-account.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { useSetSettingsAction } from "../layout";
-import {
-  DisableServiceAccountsDialog,
-  disableInsteadHint,
-} from "./_parts/disable-confirm-dialogs";
-import { ServiceAccountDialog } from "./_parts/service-account-dialog";
+import { CreateServiceAccountDialog } from "./_parts/create-service-account-dialog";
 
 const ALL = "all";
 
 /**
- * Statuses worth filtering to, most actionable first. "No active key" is the
+ * Statuses worth filtering to, most actionable first. "No usable key" is the
  * reason this filter exists: those accounts look healthy in every other column
  * and are exactly the ones an operator needs to find.
  */
@@ -96,9 +92,6 @@ export default function ServiceAccountsSettingsPage() {
   const { searchParams, setFilters } = useDataTableQueryParams();
   const setActionButton = useSetSettingsAction();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const [accountToEdit, setAccountToEdit] = useState<ServiceAccount | null>(
-    null,
-  );
   const { data: canReadServiceAccounts, isPending: isCheckingPermissions } =
     useHasPermissions({ serviceAccount: ["read"] });
   const { data: scopedGrants } = useScopedCapabilities();
@@ -120,7 +113,6 @@ export default function ServiceAccountsSettingsPage() {
     isPending,
     isFetching,
     isLoadingError: isServiceAccountsLoadError,
-    error: serviceAccountsError,
     refetch: refetchServiceAccounts,
   } = useServiceAccounts({ labels: labelsFilter });
   const deleteMutation = useDeleteServiceAccount();
@@ -131,12 +123,6 @@ export default function ServiceAccountsSettingsPage() {
   const [accountToDelete, setAccountToDelete] = useState<ServiceAccount | null>(
     null,
   );
-  // Disabling stops whatever uses the account at once, so it asks first;
-  // `bulk` says whether the selection or one row is being disabled.
-  const [disableRequest, setDisableRequest] = useState<{
-    accounts: readonly ServiceAccount[];
-    bulk: boolean;
-  } | null>(null);
   const search = searchParams.get("search") || "";
   const roleFilter = searchParams.get("role") || ALL;
   const statusFilter = searchParams.get("status") || ALL;
@@ -146,30 +132,23 @@ export default function ServiceAccountsSettingsPage() {
     statusFilter !== ALL ||
     Boolean(labelsFilter);
 
-  const createButton = useMemo(
-    () => (
-      <PermissionButton
-        permissions={{ serviceAccount: ["create"] }}
-        size="sm"
-        onClick={() => setIsCreateOpen(true)}
-      >
-        <Plus className="h-4 w-4" />
-        <span>Create service account</span>
-      </PermissionButton>
-    ),
-    [],
-  );
-
   useEffect(() => {
     setActionButton(
       <div className="flex items-center gap-2">
-        {createButton}
+        <PermissionButton
+          permissions={{ serviceAccount: ["create"] }}
+          size="sm"
+          onClick={() => setIsCreateOpen(true)}
+        >
+          <Plus className="h-4 w-4" />
+          Create service account
+        </PermissionButton>
         <ResourceListActions resource="serviceAccount" />
       </div>,
     );
 
     return () => setActionButton(null);
-  }, [setActionButton, createButton]);
+  }, [setActionButton]);
 
   const clearFilters = useCallback(
     () =>
@@ -216,7 +195,7 @@ export default function ServiceAccountsSettingsPage() {
     rows: filteredServiceAccounts,
     getId: (account) => account.id,
     filterSignature: `${search}|${roleFilter}|${statusFilter}|${labelsFilter ?? ""}`,
-    matchDescription: hasActiveFilters ? "match these filters" : null,
+    matchDescription: hasActiveFilters ? "match these filters" : "exist",
   });
 
   const canUpdateSelected = selectedAccounts.every((account) =>
@@ -230,31 +209,7 @@ export default function ServiceAccountsSettingsPage() {
       canOnAccount(account, "update") || canOnAccount(account, "delete"),
   );
 
-  const setDisabledMutate = bulkSetDisabled.mutate;
-  // One request for a row or a selection, answered with one toast.
-  const applyDisabled = useCallback(
-    (params: {
-      accounts: readonly ServiceAccount[];
-      disabled: boolean;
-      bulk: boolean;
-    }) =>
-      setDisabledMutate(
-        { accounts: params.accounts, disabled: params.disabled },
-        {
-          onSuccess: (outcome) => {
-            reportBulkOutcome({
-              outcome,
-              verb: params.disabled ? "Disabled" : "Enabled",
-              failureVerb: params.disabled ? "disable" : "enable",
-              noun: "service account",
-            });
-            setDisableRequest(null);
-            if (params.bulk && outcome.failed.length === 0) clearSelection();
-          },
-        },
-      ),
-    [setDisabledMutate, clearSelection],
-  );
+  const setDisabled = bulkSetDisabled.mutate;
   const renderRowActions = useCallback(
     (account: ServiceAccount) => (
       <TableRowActions
@@ -265,7 +220,10 @@ export default function ServiceAccountsSettingsPage() {
                 {
                   icon: <Pencil className="h-4 w-4" />,
                   label: "Edit service account",
-                  onClick: () => setAccountToEdit(account),
+                  onClick: () =>
+                    router.push(
+                      `/settings/service-accounts/${account.id}/edit`,
+                    ),
                 },
                 {
                   icon: account.disabled ? (
@@ -277,13 +235,10 @@ export default function ServiceAccountsSettingsPage() {
                     ? "Enable service account"
                     : "Disable service account",
                   onClick: () =>
-                    account.disabled
-                      ? applyDisabled({
-                          accounts: [account],
-                          disabled: false,
-                          bulk: false,
-                        })
-                      : setDisableRequest({ accounts: [account], bulk: false }),
+                    setDisabled({
+                      accounts: [account],
+                      disabled: !account.disabled,
+                    }),
                 },
               ]
             : []),
@@ -300,7 +255,7 @@ export default function ServiceAccountsSettingsPage() {
         ]}
       />
     ),
-    [canOnAccount, applyDisabled],
+    [canOnAccount, setDisabled, router],
   );
 
   // `DataTable` sets the table's `minWidth` to the sum of these sizes, so the
@@ -317,8 +272,7 @@ export default function ServiceAccountsSettingsPage() {
       {
         accessorKey: "name",
         header: "Account",
-        size: 160,
-        minSize: 116,
+        size: 128,
         cell: ({ row }) => (
           <AgentNameCell
             name={row.original.name}
@@ -337,15 +291,14 @@ export default function ServiceAccountsSettingsPage() {
       {
         accessorKey: "role",
         header: "Roles",
-        size: 136,
+        // Room for two role names side by side.
+        size: 280,
         cell: ({ row }) => <AssignedRoles role={row.original.role} />,
       },
       {
         accessorKey: "disabled",
         header: "Status",
-        // Room for the longest reading, "No active key" with its icon, so it
-        // does not run into the key count beside it.
-        size: 120,
+        size: 112,
         cell: ({ row }) => (
           <AccountHealthBadge health={getAccountHealth(row.original)} />
         ),
@@ -353,14 +306,13 @@ export default function ServiceAccountsSettingsPage() {
       {
         accessorKey: "tokenCount",
         header: "API keys",
-        // Room for "1 of 2 active" on one line.
-        size: 96,
+        size: 90,
         cell: ({ row }) => <KeyCount account={row.original} />,
       },
       {
         accessorKey: "lastUsedAt",
         header: "Last used",
-        size: 100,
+        size: 108,
         cell: ({ row }) => <LastUsed account={row.original} />,
       },
       // "Created" is deliberately absent. The settings shell gives this table a
@@ -380,7 +332,7 @@ export default function ServiceAccountsSettingsPage() {
         id: "actions",
         header: "Actions",
         // Three actions need their own width; the name column can give up space.
-        size: 120,
+        size: 128,
         cell: ({ row }) => renderRowActions(row.original),
       },
     ];
@@ -391,6 +343,22 @@ export default function ServiceAccountsSettingsPage() {
     await deleteMutation.mutateAsync(accountToDelete.id);
     setAccountToDelete(null);
   };
+
+  const applyBulkDisabled = (disabled: boolean) =>
+    bulkSetDisabled.mutate(
+      { accounts: selectedAccounts, disabled },
+      {
+        onSuccess: (outcome) => {
+          reportBulkOutcome({
+            outcome,
+            verb: disabled ? "Disabled" : "Enabled",
+            failureVerb: disabled ? "disable" : "enable",
+            noun: "service account",
+          });
+          if (outcome.failed.length === 0) clearSelection();
+        },
+      },
+    );
 
   return (
     <div className="space-y-6">
@@ -475,7 +443,6 @@ export default function ServiceAccountsSettingsPage() {
             {isServiceAccountsLoadError ? (
               <QueryLoadError
                 title="Couldn't load your service accounts"
-                error={serviceAccountsError}
                 onRetry={() => refetchServiceAccounts()}
               />
             ) : (
@@ -497,13 +464,7 @@ export default function ServiceAccountsSettingsPage() {
                     }
                     variant="outline"
                     size="sm"
-                    onClick={() =>
-                      applyDisabled({
-                        accounts: selectedAccounts,
-                        disabled: false,
-                        bulk: true,
-                      })
-                    }
+                    onClick={() => applyBulkDisabled(false)}
                   >
                     <Power className="h-4 w-4" />
                     <span>Enable</span>
@@ -518,12 +479,7 @@ export default function ServiceAccountsSettingsPage() {
                     }
                     variant="outline"
                     size="sm"
-                    onClick={() =>
-                      setDisableRequest({
-                        accounts: selectedAccounts,
-                        bulk: true,
-                      })
-                    }
+                    onClick={() => applyBulkDisabled(true)}
                   >
                     <PowerOff className="h-4 w-4" />
                     <span>Disable</span>
@@ -619,33 +575,14 @@ export default function ServiceAccountsSettingsPage() {
           if (!open) setAccountToDelete(null);
         }}
         title="Delete service account"
-        description={
-          <span className="break-words">
-            {`Delete "${accountToDelete?.name ?? ""}"? Its API keys stop working immediately.${disableInsteadHint(accountToDelete)}`}
-          </span>
-        }
+        description="Deleting a service account immediately invalidates all of its API keys. To stop it reversibly, disable it instead."
         isPending={deleteMutation.isPending}
         onConfirm={handleDelete}
       />
 
-      <DisableServiceAccountsDialog
-        accounts={disableRequest?.accounts ?? null}
-        isPending={bulkSetDisabled.isPending}
-        onCancel={() => setDisableRequest(null)}
-        onConfirm={() =>
-          disableRequest && applyDisabled({ ...disableRequest, disabled: true })
-        }
-      />
-
-      <ServiceAccountDialog
-        open={isCreateOpen || accountToEdit !== null}
-        account={accountToEdit}
-        onOpenChange={(open) => {
-          if (!open) {
-            setIsCreateOpen(false);
-            setAccountToEdit(null);
-          }
-        }}
+      <CreateServiceAccountDialog
+        open={isCreateOpen}
+        onOpenChange={setIsCreateOpen}
       />
     </div>
   );
@@ -675,23 +612,19 @@ function DescriptionNote({ description }: { description: string }) {
 }
 
 /**
- * Keys as "active of total", collapsing to one number when they agree. `2` and
- * `0 of 2 active` are very different situations that a bare count renders
- * identically. "Active" is the word the Status column uses for the same count
- * ("No active key").
+ * Keys as "usable of total", collapsing to one number when they agree. `2` and
+ * `0 of 2` are very different situations that a bare count renders identically.
  */
 function KeyCount({ account }: { account: ServiceAccount }) {
-  // A number like every other row: the Status column already says "No keys",
-  // so a second word for the same fact ("None") only reads as a second fact.
-  if (account.tokenCount === 0) {
-    return <span className="text-muted-foreground">0</span>;
-  }
+  if (account.tokenCount === 0) return <span>None</span>;
   if (account.activeTokenCount === account.tokenCount) {
     return <span>{account.tokenCount}</span>;
   }
   return (
-    <span className="whitespace-nowrap">
-      {account.activeTokenCount} of {account.tokenCount} active
+    <span
+      title={`${account.activeTokenCount} of ${account.tokenCount} keys usable`}
+    >
+      {account.activeTokenCount} / {account.tokenCount}
     </span>
   );
 }

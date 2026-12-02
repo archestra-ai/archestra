@@ -1,7 +1,6 @@
-// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 "use client";
 
-import type { IdentityProviderDialogSection } from "./identity-provider-wizard-shell.ee";
+import type { IdentityProviderDialogSection } from "./identity-provider-dialog-shell.ee";
 
 export function getIdentityProviderDialogNavItems(
   providerType: "oidc" | "saml",
@@ -12,18 +11,22 @@ export function getIdentityProviderDialogNavItems(
 }> {
   if (providerType === "saml") {
     return [
-      { id: "general", label: "SAML settings" },
-      { id: "attribute-mapping", label: "Attribute mapping" },
-      { id: "role-mapping", label: "Role mapping" },
-      { id: "team-sync", label: "Team sync" },
+      { id: "general", label: "SAML Settings" },
+      { id: "attribute-mapping", label: "Attribute Mapping" },
+      { id: "role-mapping", label: "Role Mapping" },
+      { id: "team-sync", label: "Team Sync" },
     ];
   }
 
   return [
-    { id: "general", label: "OIDC settings" },
-    { id: "attribute-mapping", label: "Attribute mapping" },
-    { id: "role-mapping", label: "Role mapping" },
-    { id: "team-sync", label: "Team sync" },
-    { id: "enterprise-managed-credentials", label: "Tool access" },
+    { id: "general", label: "OIDC Settings" },
+    { id: "attribute-mapping", label: "Attribute Mapping" },
+    { id: "role-mapping", label: "Role Mapping" },
+    { id: "team-sync", label: "Team Sync" },
+    {
+      id: "enterprise-managed-credentials",
+      label: "Tool Access",
+      status: "Token exchange & agent identities",
+    },
   ];
 }

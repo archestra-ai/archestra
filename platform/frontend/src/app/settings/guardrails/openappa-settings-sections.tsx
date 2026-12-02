@@ -2,9 +2,8 @@
 
 import { DocsPage, getDocsUrl, providerSupportsChat } from "@archestra/shared";
 import { X } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useOpenAppaSetupState } from "@/app/openappa/_parts/use-openappa-setup-state";
-import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import Link from "@/components/link";
 import { LlmModelSearchableSelect } from "@/components/llm-model-select";
@@ -77,7 +76,7 @@ export function OpenAppaEnforcementSetting() {
                 href="/openappa"
                 className="text-primary underline underline-offset-2 hover:text-primary/80"
               >
-                Create one on the Guardrails page
+                Create your policy
               </Link>
               <span> to turn this on.</span>
             </>
@@ -102,7 +101,7 @@ export function OpenAppaEnforcementSetting() {
             onChange={update.mutate}
           />
         ) : (
-          <Skeleton className="h-9 w-80" />
+          <Skeleton className="h-9 w-48" />
         )
       }
     />
@@ -150,7 +149,7 @@ export function OpenAppaPersonApprovalSetting() {
             onChange={update.mutate}
           />
         ) : (
-          <Skeleton className="h-9 w-80" />
+          <Skeleton className="h-9 w-48" />
         )
       }
     />
@@ -308,12 +307,13 @@ export function OpenAppaAnnotatorModelSetting() {
             only to the person running the session.
           </span>
           <span className="mt-2 block">
-            The starting policy asks this model about every tool you haven't
-            annotated yourself (its{" "}
+            It answers the{" "}
             <code className="font-mono text-xs">archestra.llm-annotator</code>{" "}
-            rule). Unless you pick a model, it uses a fast model, such as Claude
-            Haiku or GPT Luna, on the key of the organization's default model,
-            or that default model when the key serves no fast model.
+            annotator, which the starting policy applies to every tool you
+            haven't annotated yourself. Unless you pick a model, it uses a fast
+            model, such as Claude Haiku or GPT Luna, on the key of the
+            organization's default model, or that default model when the key
+            serves no fast model.
           </span>
         </>
       }
@@ -345,7 +345,6 @@ export function OpenAppaAnnotatorModelSetting() {
             />
             {keyId ? (
               <LlmModelSearchableSelect
-                ariaLabel="Annotator model"
                 value={modelId}
                 onValueChange={(value) =>
                   save({ annotatorModelId: value, annotatorLlmApiKeyId: keyId })
@@ -359,15 +358,6 @@ export function OpenAppaAnnotatorModelSetting() {
                 className="w-full"
                 disabled={disabled || modelsLoading || isPlaceholderData}
               />
-            ) : null}
-            {pendingKeyId ? (
-              // The key shows as selected the moment it is picked, but only a
-              // key with a model is stored: say so before a reload drops it.
-              <p className="text-xs text-muted-foreground">
-                <span>
-                  Not saved yet. Pick a model to save this key and model.
-                </span>
-              </p>
             ) : null}
           </div>
         ) : (
@@ -389,8 +379,6 @@ export function OpenAppaClientCoverageSetting() {
     organizationSettings: ["update"],
   });
   const appName = useAppName();
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const confirmation = useLooseningConfirmation(update.isPending);
   return (
     <SettingsBlock
       id="client-coverage"
@@ -410,52 +398,38 @@ export function OpenAppaClientCoverageSetting() {
       }
       control={
         deployment.data ? (
-          <>
-            <Select
-              value={deployment.data.unsupportedClientAction}
-              disabled={
-                !canManage ||
-                !deployment.data.featureEnabled ||
-                update.isPending
-              }
-              onValueChange={(value) => {
-                if (value === "block") update.mutate(value);
-                if (value === "bypass")
-                  confirmation.ask(
-                    {
-                      ...ALLOW_OTHER_CLIENTS,
-                      run: () => update.mutateAsync(value),
-                    },
-                    triggerRef.current,
-                  );
-              }}
+          <Select
+            value={deployment.data.unsupportedClientAction}
+            disabled={
+              !canManage || !deployment.data.featureEnabled || update.isPending
+            }
+            onValueChange={(value) => {
+              if (value === "bypass" || value === "block") update.mutate(value);
+            }}
+          >
+            <SelectTrigger
+              aria-label="Requests from other clients"
+              className="w-full lg:w-48"
             >
-              <SelectTrigger
-                ref={triggerRef}
-                aria-label="Requests from other clients"
-                className="w-full sm:w-80"
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper" align="end">
+              <SelectItem
+                value="bypass"
+                description="Their model calls work, but guardrails don't check them."
               >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper" align="end">
-                <SelectItem
-                  value="bypass"
-                  description="Their model calls work, but Guardrails don't check them."
-                >
-                  Allowed
-                </SelectItem>
-                <SelectItem
-                  value="block"
-                  description="Their model calls fail with an error saying how to add support."
-                >
-                  Blocked
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            {confirmation.dialog}
-          </>
+                Allowed
+              </SelectItem>
+              <SelectItem
+                value="block"
+                description="Their model calls fail with an error saying how to add support."
+              >
+                Blocked
+              </SelectItem>
+            </SelectContent>
+          </Select>
         ) : (
-          <Skeleton className="h-9 w-80" />
+          <Skeleton className="h-9 w-48" />
         )
       }
     />
@@ -532,7 +506,7 @@ function OptionSelect<T extends string>({
         if (isOption(options, picked)) onChange(picked);
       }}
     >
-      <SelectTrigger aria-label={label} className="w-full sm:w-80">
+      <SelectTrigger aria-label={label} className="w-full lg:w-48">
         <SelectValue />
       </SelectTrigger>
       <SelectContent position="popper" align="end">
@@ -593,64 +567,4 @@ function ClientsDocsLink({
   );
 }
 
-/** What the admin is asked before a choice that lets more through is saved. */
-interface LooseningConfirmation {
-  title: string;
-  description: string;
-  confirmLabel: string;
-}
-
-/**
- * The confirm step for a choice that switches a check off. Everything on this
- * page saves the moment it is picked; for these choices a mis-click would
- * quietly stop Guardrails from checking something, so they are saved only
- * after the admin has read what stops. Choices that tighten a check, and
- * turning Guardrails on, save at once.
- *
- * The control keeps showing the stored value until the change is confirmed
- * and saved. A save that fails leaves the dialog open with the error toast.
- */
-function useLooseningConfirmation(isPending: boolean) {
-  const [open, setOpen] = useState(false);
-  const returnFocusRef = useRef<HTMLElement | null>(null);
-  // Kept after closing, so the text does not blank during the exit animation.
-  const [asked, setAsked] = useState<
-    (LooseningConfirmation & { run: () => Promise<unknown> }) | null
-  >(null);
-  return {
-    ask: (
-      confirmation: LooseningConfirmation & { run: () => Promise<unknown> },
-      trigger: HTMLElement | null = null,
-    ) => {
-      returnFocusRef.current = trigger;
-      setAsked(confirmation);
-      setOpen(true);
-    },
-    dialog: (
-      <DeleteConfirmDialog
-        open={open}
-        onOpenChange={setOpen}
-        returnFocusRef={returnFocusRef}
-        title={asked?.title ?? ""}
-        description={asked?.description ?? ""}
-        confirmLabel={asked?.confirmLabel}
-        pendingLabel="Saving..."
-        isPending={isPending}
-        onConfirm={() =>
-          asked?.run().then(
-            () => setOpen(false),
-            // Reported by the query layer; the dialog stays for another try.
-            () => {},
-          )
-        }
-      />
-    ),
-  };
-}
-
-const ALLOW_OTHER_CLIENTS: LooseningConfirmation = {
-  title: "Allow requests from other clients?",
-  description:
-    "Model calls from clients Guardrails cannot follow will work, and Guardrails will not check them.",
-  confirmLabel: "Allow",
-};
+// ===

@@ -145,28 +145,3 @@ describe("MsTeamsSetupDialog file sign-in", () => {
     expect(toggle).toBeChecked();
   });
 });
-
-describe("MsTeamsSetupDialog credentials", () => {
-  it("masks the client secret as the other channels mask their tokens", async () => {
-    server.use(
-      http.get(`${API_ORIGIN}/api/chatops/status`, () =>
-        HttpResponse.json({ providers: [] }),
-      ),
-      http.get(`${API_ORIGIN}/api/chatops/config/ms-teams`, () =>
-        HttpResponse.json({ configured: false }),
-      ),
-    );
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MsTeamsSetupDialog open onOpenChange={vi.fn()} />
-      </QueryClientProvider>,
-    );
-
-    const secret = await screen.findByRole("textbox", {
-      name: "Client secret",
-    });
-    await userEvent.type(secret, "fake-secret");
-    // `SecretInput` draws a masked value as dots through this class.
-    expect(secret).toHaveClass("secret-masked");
-  });
-});

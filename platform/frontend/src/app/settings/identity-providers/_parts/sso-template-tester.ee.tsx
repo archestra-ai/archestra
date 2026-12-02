@@ -5,6 +5,7 @@ import {
   extractSsoGroupsFromClaims,
   extractSsoGroupsFromRenderedTemplate,
   isTruthyTemplateOutput,
+  registerSsoTemplateHelpers,
 } from "@archestra/shared";
 import { Check } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -18,8 +19,8 @@ import type {
   SsoRoleMappingRule,
   SsoTemplateTestMode,
 } from "./sso-template-debug-types.ee";
-import { loadSsoTemplateEngine } from "./sso-template-engine.ee";
 
+type HandlebarsRuntime = typeof import("handlebars");
 interface SsoTemplateTesterProps {
   identityProviderId?: string;
   template: string | undefined;
@@ -38,6 +39,7 @@ const SAMPLE_CLAIMS = {
   email_verified: true,
   groups: ["platform-admins", "engineering"],
 };
+let runtime: Promise<HandlebarsRuntime> | undefined;
 type PreviewResult = {
   error?: string;
   roles?: string;
@@ -62,7 +64,7 @@ export function SsoTemplateTester({
     void (async () => {
       let next: PreviewResult;
       try {
-        const engine = await loadSsoTemplateEngine();
+        const engine = await loadHandlebars();
         if (mode === "role") {
           next = { roles: strictMode ? undefined : defaultRole || "member" };
           for (const [index, rule] of (roleRules ?? []).entries()) {
@@ -192,7 +194,7 @@ export function SsoTemplateTester({
                     <p className="text-xs text-muted-foreground">
                       {roleNames
                         ? "No rule matches this sign-in data, so the default roles apply."
-                        : "No rule matches this sign-in data. Strict mode would prevent sign-in."}
+                        : "No rule matches this sign-in data. Strict Mode would prevent sign-in."}
                     </p>
                   )
                 )}
@@ -202,7 +204,7 @@ export function SsoTemplateTester({
                 <p className="text-sm font-medium" aria-live="polite">
                   {teamSyncEnabled
                     ? `${result?.groups?.length ?? 0} groups extracted`
-                    : "Team sync is off"}
+                    : "Team Sync is off"}
                 </p>
                 {teamSyncEnabled && (
                   <>
@@ -257,4 +259,14 @@ function TemplateCode({ value }: { value: string }) {
       }}
     />
   );
+}
+function loadHandlebars() {
+  runtime ??= import("handlebars/dist/handlebars").then((module) => {
+    const engine = (module.default ?? module) as HandlebarsRuntime;
+    registerSsoTemplateHelpers({
+      registerHelper: (name, helper) => engine.registerHelper(name, helper),
+    });
+    return engine;
+  });
+  return runtime;
 }

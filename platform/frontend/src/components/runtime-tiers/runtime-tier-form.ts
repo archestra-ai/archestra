@@ -1,10 +1,8 @@
 import {
   AGENT_RUNTIME_TIER_MAX_CPU_LIMIT,
   AGENT_RUNTIME_TIER_MAX_CPU_REQUEST,
-  AGENT_RUNTIME_TIER_MAX_MEMORY_MIB,
   AGENT_RUNTIME_TIER_MIN_CPU,
   AGENT_RUNTIME_TIER_NAME_MAX_LENGTH,
-  AgentRuntimeMemoryMiBInputSchema,
   AgentRuntimeMemoryMiBSchema,
   type AgentRuntimeTierDefinitionInput,
   type AgentRuntimeTierSettingsInput,
@@ -155,16 +153,7 @@ export function runtimeTierFormMemory(
  */
 export function validateRuntimeTierForm(
   values: RuntimeTierFormValues,
-  params: {
-    otherNames: readonly string[];
-    /**
-     * The memory amounts the tier being edited already stores, as the form
-     * opened with them. The API leaves a stored amount alone, so one above
-     * the bound stops the save only when it is changed to another such
-     * amount: the tier's other fields stay editable.
-     */
-    stored?: Pick<RuntimeTierFormValues, "memoryRequestGiB" | "memoryLimitGiB">;
-  },
+  params: { otherNames: readonly string[] },
 ): { errors: RuntimeTierFormErrors; tier: RuntimeTierInput | null } {
   const errors: RuntimeTierFormErrors = {};
   const name = values.name.trim();
@@ -215,18 +204,14 @@ export function validateRuntimeTierForm(
   const memoryRequestMiB = memoryMiBFromGiBField(values.memoryRequestGiB);
   const memoryLimitMiB = memoryMiBFromGiBField(values.memoryLimitGiB);
   for (const field of ["memoryRequestGiB", "memoryLimitGiB"] as const) {
-    if (!values[field].trim()) continue;
-    const memoryMiB = memoryMiBFromGiBField(values[field]);
-    if (!AgentRuntimeMemoryMiBSchema.safeParse(memoryMiB).success)
-      errors[field] =
-        "Enter a positive memory amount, or leave it blank for the default";
-    // The API's upper bound, so a slip such as 99999999 stops at the field.
-    else if (
-      !AgentRuntimeMemoryMiBInputSchema.safeParse(memoryMiB).success &&
-      memoryMiB !== memoryMiBFromGiBField(params.stored?.[field] ?? "")
+    if (
+      values[field].trim() &&
+      !AgentRuntimeMemoryMiBSchema.safeParse(
+        memoryMiBFromGiBField(values[field]),
+      ).success
     )
       errors[field] =
-        `Enter at most ${AGENT_RUNTIME_TIER_MAX_MEMORY_MIB / 1024} GiB, or leave it blank for the default`;
+        "Enter a positive memory amount, or leave it blank for the default";
   }
   const memory = runtimeTierFormMemory(values);
   if (

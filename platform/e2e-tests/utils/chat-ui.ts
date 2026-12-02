@@ -126,19 +126,7 @@ export async function ensureWireMockAnthropicChatProvider(params: {
   });
 
   if (!apiKeyId) {
-    // Another worker may create the key between the lookup and this create;
-    // the API then refuses a second key with the same name and Base URL.
-    apiKeyId = await createWireMockAnthropicKey({
-      request,
-      makeApiRequest,
-    }).catch(async (error) => {
-      const created = await findWireMockAnthropicKeyId({
-        request,
-        makeApiRequest,
-      });
-      if (created) return created;
-      throw error;
-    });
+    apiKeyId = await createWireMockAnthropicKey({ request, makeApiRequest });
   }
 
   await syncModels(request);

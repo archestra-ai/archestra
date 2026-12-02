@@ -1,9 +1,8 @@
 "use client";
 
 import type { archestraApiTypes } from "@archestra/shared";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useForm } from "react-hook-form";
-import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { RemoteUserSelect } from "@/components/remote-user-select";
 import {
   isRoleAssignmentBlocked,
@@ -104,11 +103,7 @@ export default function AuthSettingsPage() {
     // (unchanged) form values must never leak into the PATCH body.
     if (enterpriseCoreActive) {
       const sessionMaxAgeSeconds = getSelectedSessionLifetimeSeconds(values);
-      if (
-        // NaN: a custom lifetime that is still empty, which is not a change.
-        !Number.isNaN(sessionMaxAgeSeconds) &&
-        sessionMaxAgeSeconds !== serverSessionMaxAgeSeconds
-      ) {
+      if (sessionMaxAgeSeconds !== serverSessionMaxAgeSeconds) {
         data.sessionMaxAgeSeconds = sessionMaxAgeSeconds;
       }
       if (values.requireTwoFactor !== serverValues.requireTwoFactor) {
@@ -139,27 +134,12 @@ export default function AuthSettingsPage() {
     oauthCustomLifetimeSeconds: watchedValues.oauthCustomLifetimeSeconds,
   });
 
-  // Requiring 2FA signs people out the moment it is saved, so that save
-  // waits here for an explicit yes. Holds the values Save was pressed with.
-  const [twoFactorConfirmation, setTwoFactorConfirmation] =
-    useState<AuthSettingsFormValues | null>(null);
-  const isEnrolledInTwoFactor = !!session?.user.twoFactorEnabled;
-
   async function handleSave(values: AuthSettingsFormValues) {
     const data = computeAuthSettingsPatch(values);
     if (Object.keys(data).length === 0) {
       return;
     }
-    if (data.requireTwoFactor === true) {
-      setTwoFactorConfirmation(values);
-      return;
-    }
-    await saveAuthSettings(data);
-  }
 
-  async function saveAuthSettings(
-    data: archestraApiTypes.UpdateAuthSettingsData["body"],
-  ) {
     const updatedOrganization = await updateAuthSettingsMutation
       .mutateAsync(data)
       // A refused default role shows as a notice under its setting.
@@ -172,7 +152,7 @@ export default function AuthSettingsPage() {
     // server-side — including this one. Sign out cleanly (the cookie cache
     // would otherwise keep the dead session alive for up to a minute) and
     // send the admin through sign-in, which lands on the enrollment page.
-    if (data.requireTwoFactor === true && !isEnrolledInTwoFactor) {
+    if (data.requireTwoFactor === true && !session?.user.twoFactorEnabled) {
       // Direct sign-out (bypasses /auth/sign-out): tear down RUM state the
       // same way that page does.
       rumClient.reset();
@@ -201,7 +181,7 @@ export default function AuthSettingsPage() {
           {enterpriseCoreActive && (
             <>
               <SettingsBlock
-                title="Require two-factor authentication"
+                title="Require Two-Factor Authentication"
                 description={
                   isBasicAuthDisabled
                     ? "Unavailable while email/password sign-in is disabled: enrolling in 2FA requires confirming a password, so requiring it would lock every member out. Enforce multi-factor authentication at your identity provider instead."
@@ -214,8 +194,6 @@ export default function AuthSettingsPage() {
                     render={({ field }) => (
                       <Switch
                         id="requireTwoFactor"
-                        // The block's title is a heading, not a label.
-                        aria-label="Require two-factor authentication"
                         checked={field.value}
                         onCheckedChange={field.onChange}
                         disabled={isBasicAuthDisabled}
@@ -230,7 +208,7 @@ export default function AuthSettingsPage() {
           )}
 
           <SettingsBlock
-            title="Default roles for new users"
+            title="Default Roles for New Users"
             description="Roles assigned to users who join via email/password self-signup or ChatOps auto-provisioning. SSO users are governed by their identity provider's role mapping."
             control={
               <FormField
@@ -264,7 +242,7 @@ export default function AuthSettingsPage() {
           </SettingsBlock>
 
           <SettingsBlock
-            title="New owner when someone leaves"
+            title="New Owner When Someone Leaves"
             description="When someone is deactivated by your identity provider or leaves on their own, what they shared with others, such as agents, skills and MCP servers, moves to this person. When you remove someone yourself, you pick the new owner then."
             control={
               <FormField
@@ -301,38 +279,6 @@ export default function AuthSettingsPage() {
           />
         </SettingsSectionStack>
       </form>
-      <DeleteConfirmDialog
-        open={twoFactorConfirmation !== null}
-        onOpenChange={(open) => {
-          if (!open) setTwoFactorConfirmation(null);
-        }}
-        title="Require two-factor authentication?"
-        description={
-          <span className="flex flex-col gap-2">
-            <span>
-              Saving signs out every member who has not set up two-factor
-              authentication. At their next sign-in they set it up before they
-              can do anything else.
-            </span>
-            <span>
-              {isEnrolledInTwoFactor
-                ? "You have set it up, so you stay signed in."
-                : "You have not set it up, so you are signed out too."}
-            </span>
-          </span>
-        }
-        confirmLabel="Save and sign members out"
-        pendingLabel="Saving..."
-        confirmVariant="default"
-        isPending={updateAuthSettingsMutation.isPending}
-        onConfirm={async () => {
-          if (!twoFactorConfirmation) return;
-          await saveAuthSettings(
-            computeAuthSettingsPatch(twoFactorConfirmation),
-          );
-          setTwoFactorConfirmation(null);
-        }}
-      />
     </Form>
   );
 }

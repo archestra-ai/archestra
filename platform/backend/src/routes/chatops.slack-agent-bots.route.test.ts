@@ -227,25 +227,6 @@ describe("Slack agent bots", () => {
     expect(reinitializeMock).not.toHaveBeenCalled();
   });
 
-  test("rejects whitespace-only credentials without calling Slack", async ({
-    makeInternalAgent,
-  }) => {
-    const agent = await makeInternalAgent({ organizationId });
-
-    const response = await connect(agent.id, {
-      enabled: true,
-      connectionMode: "socket",
-      botToken: "   ",
-      appId: "   ",
-      appLevelToken: "   ",
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain("Bot token is required.");
-    expect(authTestMock).not.toHaveBeenCalled();
-    expect(await ChatOpsConfigModel.getSlackAgentBots()).toEqual([]);
-  });
-
   test("refuses an agent from another organization", async ({
     makeOrganization,
     makeInternalAgent,

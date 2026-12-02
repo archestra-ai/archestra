@@ -91,25 +91,12 @@ export function ModelCapabilityBadges({
   );
 }
 
-/**
- * What a model's token count measures: the context window of a chat model,
- * or the longest input an embedding model takes in one call.
- */
-export type ModelContextLengthKind = "context-window" | "input-limit";
-
 export function ModelContextLengthIndicator({
   contextLength,
-  kind = "context-window",
 }: {
   contextLength: number | null | undefined;
-  kind?: ModelContextLengthKind;
 }) {
   if (!contextLength) return null;
-  const tokens = contextLength.toLocaleString();
-  const label =
-    kind === "input-limit"
-      ? `Up to ${tokens} tokens per input`
-      : `${tokens} token context window`;
 
   return (
     <TooltipProvider delayDuration={300}>
@@ -117,7 +104,7 @@ export function ModelContextLengthIndicator({
         <TooltipTrigger asChild>
           <span
             role="img"
-            aria-label={label}
+            aria-label={`${contextLength.toLocaleString()} token context window`}
             className="inline-flex items-center gap-0.5 font-mono text-xs text-muted-foreground"
           >
             <Layers className="size-3" />
@@ -125,7 +112,7 @@ export function ModelContextLengthIndicator({
           </span>
         </TooltipTrigger>
         <TooltipContent side="top" className="text-xs">
-          {label}
+          {contextLength.toLocaleString()} token context window
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

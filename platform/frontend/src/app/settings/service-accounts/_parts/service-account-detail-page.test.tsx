@@ -43,16 +43,9 @@ const headerAction = vi.hoisted(() => {
     },
   };
 });
-// The last header the page asked the settings layout to draw.
-const pageHeader = vi.hoisted(() => ({
-  current: null as { tabs?: { label: string }[] } | null,
-  set(next: { tabs?: { label: string }[] } | null) {
-    pageHeader.current = next;
-  },
-}));
 vi.mock("@/app/settings/layout", () => ({
   useSetSettingsAction: () => headerAction.set,
-  useSetSettingsPageHeader: () => pageHeader.set,
+  useSetSettingsPageHeader: () => () => undefined,
 }));
 
 function HeaderAction() {
@@ -60,12 +53,10 @@ function HeaderAction() {
   return <>{node as ReactNode}</>;
 }
 
-import { toast } from "sonner";
 import {
   useAllPermissions,
   useHasPermissions,
   useScopedCapabilities,
-  useSession,
 } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
@@ -114,9 +105,6 @@ beforeEach(() => {
   vi.mocked(useAllPermissions).mockReturnValue({
     data: {},
   } as unknown as ReturnType<typeof useAllPermissions>);
-  vi.mocked(useSession).mockReturnValue({
-    data: { user: { id: "user-1" } },
-  } as unknown as ReturnType<typeof useSession>);
   vi.mocked(useOrganization).mockReturnValue({
     data: null,
   } as unknown as ReturnType<typeof useOrganization>);
@@ -139,7 +127,7 @@ function renderWithClient(ui: React.ReactNode) {
   );
 }
 
-test("leads the overview with what the account is for and opens the edit dialog from Edit", async () => {
+test("leads the overview with what the account is for", async () => {
   server.use(
     http.get(`${origin}/api/service-accounts/:id`, () =>
       HttpResponse.json({
@@ -149,20 +137,11 @@ test("leads the overview with what the account is for and opens the edit dialog 
       }),
     ),
   );
-  const user = userEvent.setup();
   renderWithClient(<ServiceAccountDetailPage serviceAccountId={account.id} />);
 
   expect(
     await screen.findByText("Syncs tickets into the support knowledge base"),
   ).toBeVisible();
-
-  await user.click(screen.getByRole("button", { name: "Edit" }));
-  const dialog = await screen.findByRole("dialog", {
-    name: "Edit service account",
-  });
-  expect(within(dialog).getByLabelText("Display name")).toHaveValue(
-    account.name,
-  );
 });
 
 test("gives API keys and federated credentials a tab each", async () => {
@@ -216,7 +195,7 @@ test("searches API keys by name or key prefix and restores results after clearin
   expect(screen.getByText("Backup key")).toBeVisible();
   // Each key shows its prefix under its name, the only part shown again.
   expect(screen.getByText("preview-1…")).toBeVisible();
-  const search = screen.getByPlaceholderText("Search API keys by name or key");
+  const search = screen.getByPlaceholderText("Search API keys by name and key");
   await user.type(search, "preview-1");
   await waitFor(() =>
     expect(screen.queryByText("Deployment key")).not.toBeInTheDocument(),
@@ -356,175 +335,6 @@ test("edits a federated credential from its row", async () => {
     name: "infra apply on main",
     subject: credential.subject,
   });
-});
-
-test("shows no tabs for a service account that does not exist", async () => {
-  server.use(
-    http.get(`${origin}/api/service-accounts/:id`, () =>
-      HttpResponse.json(
-        {
-          error: {
-            message: "Service account not found",
-            type: "api_not_found_error",
-          },
-        },
-        { status: 404 },
-      ),
-    ),
-  );
-  renderWithClient(<ServiceAccountDetailPage serviceAccountId="gone" />);
-
-  expect(
-    await screen.findByText(
-      "This service account doesn't exist, or was deleted.",
-    ),
-  ).toBeVisible();
-  await waitFor(() => expect(pageHeader.current?.tabs).toBeUndefined());
-});
-
-test("treats an ID the API refuses as malformed like an account that does not exist", async () => {
-  // What a cut-off link gives: the API refuses the ID before looking it up.
-  server.use(
-    http.get(`${origin}/api/service-accounts/:id`, () =>
-      HttpResponse.json(
-        {
-          error: {
-            message: "ID must be a valid ID",
-            type: "api_validation_error",
-          },
-        },
-        { status: 400 },
-      ),
-    ),
-  );
-  renderWithClient(<ServiceAccountDetailPage serviceAccountId="not-a-uuid" />);
-
-  expect(
-    await screen.findByText(
-      "This service account doesn't exist, or was deleted.",
-    ),
-  ).toBeVisible();
-  await waitFor(() => expect(pageHeader.current?.tabs).toBeUndefined());
-  // Not an outage: nothing to retry, and no raw validation message.
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-  expect(screen.queryByText(/Couldn't load/)).toBeNull();
-  expect(toast.error).not.toHaveBeenCalled();
-});
-
-test("keeps its tabs for an account that exists, in sentence case", async () => {
-  renderWithClient(<ServiceAccountDetailPage serviceAccountId={account.id} />);
-
-  await screen.findByText("Permissions");
-  expect(pageHeader.current?.tabs?.map((tab) => tab.label)).toEqual([
-    "Overview",
-    "API keys",
-    "Federated credentials",
-  ]);
-});
-
-test("does not call an organization-owned account Personal", async () => {
-  vi.mocked(useSession).mockReturnValue({
-    data: { user: { id: "user-1" } },
-  } as unknown as ReturnType<typeof useSession>);
-  renderWithClient(<ServiceAccountDetailPage serviceAccountId={account.id} />);
-
-  expect(await screen.findByText("Add access")).toBeVisible();
-  expect(screen.queryByText("Who can use it")).not.toBeInTheDocument();
-  expect(screen.queryByText("Personal")).not.toBeInTheDocument();
-  // One label for the account's roles, whether it has one or several.
-  expect(screen.getByText("Roles")).toBeVisible();
-});
-
-test("asks before disabling a key, names it, and uses one word for the state", async () => {
-  const token = {
-    id: "key-1",
-    name: "Deployment key",
-    tokenStart: "arch_abc",
-    disabled: false,
-    expiresAt: null,
-    lastUsedAt: null,
-    createdAt: account.createdAt,
-  };
-  const updates: unknown[] = [];
-  server.use(
-    http.get(`${origin}/api/service-accounts/:id`, () =>
-      HttpResponse.json({ ...account, tokens: [token] }),
-    ),
-    http.patch(
-      `${origin}/api/service-accounts/:id/tokens/:tokenId`,
-      async ({ request }) => {
-        updates.push(await request.json());
-        return HttpResponse.json({ ...token, disabled: true });
-      },
-    ),
-  );
-  searchParams = new URLSearchParams({ tab: "api-keys" });
-  const user = userEvent.setup();
-  renderWithClient(<ServiceAccountDetailPage serviceAccountId={account.id} />);
-
-  const row = (await screen.findByText("Deployment key")).closest("tr");
-  expect(row).toHaveTextContent("Never used");
-  expect(row).toHaveTextContent("Never expires");
-
-  await user.click(
-    screen.getByRole("button", { name: "Disable API key Deployment key" }),
-  );
-  const dialog = await screen.findByRole("dialog", {
-    name: "Disable API key",
-  });
-  expect(dialog).toHaveTextContent('Disable "Deployment key" (arch_abc…)?');
-  expect(updates).toHaveLength(0);
-
-  await user.click(within(dialog).getByRole("button", { name: "Disable" }));
-  await waitFor(() => expect(updates).toEqual([{ disabled: true }]));
-  await waitFor(() =>
-    expect(toast.success).toHaveBeenCalledWith("Disabled 1 API key"),
-  );
-
-  // Revoking names the key too.
-  await user.click(
-    screen.getByRole("button", { name: "Revoke API key Deployment key" }),
-  );
-  expect(
-    await screen.findByRole("dialog", { name: "Revoke API key" }),
-  ).toHaveTextContent(
-    'Revoke "Deployment key" (arch_abc…)? Anything using it stops working immediately. To stop it reversibly, disable it instead.',
-  );
-});
-
-test("does not advise disabling a key that is disabled already", async () => {
-  server.use(
-    http.get(`${origin}/api/service-accounts/:id`, () =>
-      HttpResponse.json({
-        ...account,
-        tokens: [
-          {
-            id: "token-1",
-            name: "Deployment key",
-            tokenStart: "arch_abc",
-            disabled: true,
-            expiresAt: null,
-            lastUsedAt: null,
-            createdAt: account.createdAt,
-          },
-        ],
-      }),
-    ),
-  );
-  searchParams = new URLSearchParams({ tab: "api-keys" });
-  const user = userEvent.setup();
-  renderWithClient(<ServiceAccountDetailPage serviceAccountId={account.id} />);
-
-  await user.click(
-    await screen.findByRole("button", {
-      name: "Revoke API key Deployment key",
-    }),
-  );
-  const dialog = await screen.findByRole("dialog", { name: "Revoke API key" });
-  expect(dialog).toHaveTextContent(
-    'Revoke "Deployment key" (arch_abc…)? Anything using it stops working immediately.',
-  );
-  expect(dialog).not.toHaveTextContent("disable it instead");
 });
 
 test("keeps federated credentials behind the enterprise license", async () => {

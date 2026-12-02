@@ -1,7 +1,7 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -25,19 +25,10 @@ let mockRuntimeBackend: {
   };
 } | null = null;
 let mockRuntimeEnabled: boolean | undefined;
-/** The `orchestratorK8sRuntime` feature: whether the deployment has Kubernetes. */
-let mockKubernetes: boolean | undefined;
-/** The agents a lookup by id finds; null while the lookup has not answered. */
-let mockExistingAgentIds: string[] | null;
 const mockAgentSelector = vi.fn(
-  ({
-    value,
-    placeholder,
-  }: {
-    value: string;
-    placeholder?: string;
-    onValueChange: (value: string) => void;
-  }) => <div>{value || placeholder}</div>,
+  ({ value, placeholder }: { value: string; placeholder?: string }) => (
+    <div>{value || placeholder}</div>
+  ),
 );
 
 vi.mock("@/components/settings/runtime-template-section", () => ({
@@ -125,7 +116,7 @@ vi.mock("@/components/settings/settings-block", () => ({
 
 vi.mock("@/components/agent-selector", () => ({
   AgentSelector: (props: Record<string, unknown>) =>
-    mockAgentSelector(props as Parameters<typeof mockAgentSelector>[0]),
+    mockAgentSelector(props as { value: string }),
 }));
 
 vi.mock("@/components/ui/select", () => ({
@@ -156,22 +147,7 @@ vi.mock("@/lib/config/config.query", () => ({
       ? mockRuntimeBackend
       : feature === "agentRuntime"
         ? mockRuntimeEnabled
-        : feature === "orchestratorK8sRuntime"
-          ? mockKubernetes
-          : undefined,
-}));
-
-vi.mock("@/lib/agent-options.query", () => ({
-  useAgentOptionsByIds: ({ ids }: { ids: readonly string[] }) => ({
-    isSuccess: ids.length > 0 && mockExistingAgentIds !== null,
-    data: (mockExistingAgentIds ?? [])
-      .filter((id) => ids.includes(id))
-      .map((id) => ({ id })),
-  }),
-}));
-
-vi.mock("@/components/agent-runtime-unavailable-notice", () => ({
-  AgentRuntimeUnavailableNotice: () => <div>Agent Runtime is unavailable</div>,
+        : undefined,
 }));
 
 let mockModels: Array<Record<string, unknown>> = [];
@@ -241,23 +217,18 @@ function renderRuntimesPage() {
 }
 
 function renderPage() {
-  return render(pageInProviders());
-}
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
 
-function pageInProviders() {
-  return (
-    <QueryClientProvider client={pageQueryClient}>
+  return render(
+    <QueryClientProvider client={queryClient}>
       <AgentSettingsPage />
-    </QueryClientProvider>
+    </QueryClientProvider>,
   );
 }
 
-let pageQueryClient: QueryClient;
-
 beforeEach(() => {
-  pageQueryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
   vi.mocked(useUpdateIntegrationSettings).mockReturnValue({
     mutateAsync: vi.fn().mockResolvedValue(undefined),
     isPending: false,
@@ -281,8 +252,6 @@ beforeEach(() => {
   ];
   mockRuntimeBackend = null;
   mockRuntimeEnabled = undefined;
-  mockKubernetes = undefined;
-  mockExistingAgentIds = null;
   mockAutoRouters = [];
   mockModels = [
     {
@@ -392,103 +361,6 @@ describe("AgentSettingsPage", () => {
       screen.getByText("Select provider key first..."),
     ).toBeInTheDocument();
     expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
-  });
-
-  it("shows a saved default agent that no longer exists as the personal fallback, without unsaved changes", () => {
-    // Stored before deleting an agent cleared the setting: the id still names
-    // the deleted agent, and the picker used to show an empty "Select agent...".
-    mockOrganization = { ...mockOrganization, defaultAgentId: "deleted-agent" };
-    vi.mocked(useOrganization).mockReturnValue({
-      data: mockOrganization,
-    } as unknown as ReturnType<typeof useOrganization>);
-    mockExistingAgentIds = [];
-
-    renderPage();
-
-    expect(mockAgentSelector).toHaveBeenLastCalledWith(
-      expect.objectContaining({ value: "__personal__" }),
-    );
-    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
-  });
-
-  it("shows the personal fallback when the default agent was deleted after the organization was read", () => {
-    // Back on this page after deleting the default agent elsewhere: the
-    // organization in memory still names it, and the refreshed one says there
-    // is none. The form is filled once, so it still holds the deleted id.
-    mockOrganization = { ...mockOrganization, defaultAgentId: "deleted-agent" };
-    vi.mocked(useOrganization).mockReturnValue({
-      data: mockOrganization,
-    } as unknown as ReturnType<typeof useOrganization>);
-    mockExistingAgentIds = ["deleted-agent"]; // The agent picker still has its cached label.
-    const { rerender } = renderPage();
-
-    vi.mocked(useOrganization).mockReturnValue({
-      data: { ...mockOrganization, defaultAgentId: null },
-    } as unknown as ReturnType<typeof useOrganization>);
-    rerender(pageInProviders());
-
-    expect(mockAgentSelector).toHaveBeenLastCalledWith(
-      expect.objectContaining({ value: "__personal__" }),
-    );
-    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
-  });
-
-  it("saves another agent picked over a deleted default, and nothing when the personal fallback is picked", async () => {
-    mockOrganization = { ...mockOrganization, defaultAgentId: "deleted-agent" };
-    vi.mocked(useOrganization).mockReturnValue({
-      data: mockOrganization,
-    } as unknown as ReturnType<typeof useOrganization>);
-    mockExistingAgentIds = ["agent-2"];
-    const mutateAsync = vi.fn().mockResolvedValue({});
-    vi.mocked(useUpdateAgentSettings).mockReturnValue({
-      mutateAsync,
-      isPending: false,
-    } as unknown as ReturnType<typeof useUpdateAgentSettings>);
-    renderPage();
-    const pick = (value: string) =>
-      act(() => mockAgentSelector.mock.lastCall?.[0].onValueChange(value));
-
-    // The fallback the picker already shows is not an edit.
-    pick("__personal__");
-    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
-
-    pick("agent-2");
-    expect(mockAgentSelector).toHaveBeenLastCalledWith(
-      expect.objectContaining({ value: "agent-2" }),
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(mutateAsync).toHaveBeenCalledWith(
-      expect.objectContaining({ defaultAgentId: "agent-2" }),
-    );
-  });
-
-  it("keeps a saved default agent that exists selected", () => {
-    mockOrganization = { ...mockOrganization, defaultAgentId: "agent-1" };
-    vi.mocked(useOrganization).mockReturnValue({
-      data: mockOrganization,
-    } as unknown as ReturnType<typeof useOrganization>);
-    mockExistingAgentIds = ["agent-1"];
-
-    renderPage();
-
-    expect(mockAgentSelector).toHaveBeenLastCalledWith(
-      expect.objectContaining({ value: "agent-1" }),
-    );
-  });
-
-  it("says the built-in browser needs Kubernetes on a deployment without it, and only there", () => {
-    mockKubernetes = false;
-    const { unmount } = renderPage();
-    expect(
-      screen.getByText("The built-in browser needs Kubernetes."),
-    ).toBeVisible();
-    unmount();
-
-    mockKubernetes = true;
-    renderPage();
-    expect(
-      screen.queryByText("The built-in browser needs Kubernetes."),
-    ).not.toBeInTheDocument();
   });
 
   it("offers fast and smart models only once the normal model is chosen", () => {
@@ -1140,21 +1012,5 @@ describe("Runtime tiers", () => {
         "Changing the tiers needs permission to update organization settings.",
       ),
     ).toBeVisible();
-  });
-
-  it("tells an administrator the tiers wait for Agent Runtime, not for a permission they already have", () => {
-    enableRuntime();
-    mockRuntimeEnabled = false;
-    renderRuntimesPage();
-
-    expect(
-      within(block()).queryByRole("button", { name: "Create tier" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByText("Tiers can be changed once Agent Runtime is available."),
-    ).toBeVisible();
-    expect(
-      screen.queryByText("Only administrators can change the tiers."),
-    ).not.toBeInTheDocument();
   });
 });

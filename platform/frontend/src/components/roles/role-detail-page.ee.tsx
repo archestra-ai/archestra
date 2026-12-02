@@ -2,19 +2,14 @@
 "use client";
 
 import { type PredefinedRoleName, roleDescriptions } from "@archestra/shared";
-import {
-  Copy,
-  Download,
-  FileX,
-  MoreHorizontal,
-  Pencil,
-  Trash2,
-} from "lucide-react";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { Copy, Download, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
 import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
 } from "@/app/settings/layout";
+import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+import Link from "@/components/link";
 import { PageBackLink } from "@/components/page-back-link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { RoleTypeIcon } from "@/components/role-type-icon";
@@ -30,13 +25,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -45,96 +33,58 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useRouter, useSearchParams } from "@/lib/navigation";
-import { useRole } from "@/lib/role.query";
+import { useRouter } from "@/lib/navigation";
+import { useDeleteRole, useRole } from "@/lib/role.query";
 import { PermissionList } from "./permission-list.ee";
-import { RoleDeleteDialog } from "./role-delete-dialog.ee";
 import { downloadRoleAsJson } from "./role-export";
+import { ROLE_PERMISSIONS_INTRO } from "./role-form.ee";
 import { RoleUsage } from "./role-usage.ee";
-import {
-  ROLE_PERMISSIONS_INTRO,
-  RoleWizardDialog,
-} from "./role-wizard-dialog.ee";
 
 /**
- * A role, read-only: its permissions, and who holds it. Custom roles open a
- * 2-step wizard dialog from Edit; a built-in role cannot be edited, so its
- * Edit button is disabled and the way to change it is starting a new role from
- * it.
+ * A role, read-only: its permissions, and who holds it. Editing is a page of
+ * its own; a built-in role has none, so its Edit is disabled and the way to
+ * change it is a new role started from it.
  */
 export function RoleDetailPage({ roleId }: { roleId: string }) {
   const router = useRouter();
-  const searchParams = useSearchParams();
   const setPageHeader = useSetSettingsPageHeader();
   const setActionButton = useSetSettingsAction();
-  const {
-    data: role,
-    isPending,
-    isLoadingError,
-    error,
-    refetch,
-  } = useRole(roleId, { withUsage: true });
-  const [editOpen, setEditOpen] = useState(false);
-  const [duplicateOpen, setDuplicateOpen] = useState(false);
+  const { data: role, isPending, isLoadingError, refetch } = useRole(roleId);
+  const deleteMutation = useDeleteRole();
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [isLeavingAfterDelete, setIsLeavingAfterDelete] = useState(false);
-  const heldRoleRef = useRef<typeof role>(null);
-  if (heldRoleRef.current && heldRoleRef.current.id !== roleId) {
-    heldRoleRef.current = null;
-  }
-  if (role) heldRoleRef.current = role;
-  const displayedRole = isLeavingAfterDelete
-    ? (role ?? heldRoleRef.current)
-    : role;
   const { data: canCreate } = useHasPermissions({ ac: ["create"] });
   const { data: canDelete } = useHasPermissions({ ac: ["delete"] });
   const href = `/settings/roles/${roleId}`;
-  const editFromUrl = searchParams?.get("edit") === "1";
 
-  const handleEditOpenChange = useCallback(
-    (nextOpen: boolean) => {
-      setEditOpen(nextOpen);
-      if (!nextOpen && editFromUrl && searchParams) {
-        const params = new URLSearchParams(searchParams.toString());
-        params.delete("edit");
-        const query = params.toString();
-        const target = query ? `${href}?${query}` : href;
-        (router.replace ?? router.push)(target);
-      }
-    },
-    [editFromUrl, href, router, searchParams],
-  );
-
-  useLayoutEffect(() => {
+  useEffect(() => {
     setPageHeader({
-      title: displayedRole ? (
-        <span className="block min-w-0 truncate">{displayedRole.name}</span>
+      title: role ? (
+        <span className="block min-w-0 truncate capitalize">{role.name}</span>
       ) : (
         "Role"
       ),
-      documentTitle: displayedRole?.name ?? "Role",
-      description: displayedRole
-        ? displayedRole.description ||
-          roleDescriptions[displayedRole.name as PredefinedRoleName]
+      documentTitle: role?.name ?? "Role",
+      description: role
+        ? role.description || roleDescriptions[role.name as PredefinedRoleName]
         : undefined,
-      icon: displayedRole ? (
-        <RoleTypeIcon predefined={displayedRole.predefined} withTooltip />
+      icon: role ? (
+        <RoleTypeIcon predefined={role.predefined} withTooltip />
       ) : undefined,
       backLink: (
         <PageBackLink href="/settings/roles">Back to roles</PageBackLink>
       ),
     });
     return () => setPageHeader(null);
-  }, [setPageHeader, displayedRole, roleId]);
+  }, [setPageHeader, role]);
 
-  useLayoutEffect(() => {
-    if (!displayedRole) {
+  useEffect(() => {
+    if (!role) {
       setActionButton(null);
       return;
     }
     setActionButton(
       <div className="flex shrink-0 items-center gap-2">
-        {displayedRole.predefined ? (
+        {role.predefined ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <span>
@@ -145,15 +95,15 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
               </span>
             </TooltipTrigger>
             <TooltipContent>
-              Built-in roles can&apos;t be changed. Start a new role from this
-              one instead.
+              Built-in roles can't be changed. Start a new role from this one
+              instead.
             </TooltipContent>
           </Tooltip>
         ) : (
           <PermissionButton
             permissions={{ ac: ["update"] }}
             size="sm"
-            onClick={() => setEditOpen(true)}
+            onClick={() => router.push(`${href}/edit`)}
           >
             <Pencil className="size-4" />
             <span className="max-sm:sr-only">Edit</span>
@@ -168,16 +118,18 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {canCreate && (
-              <DropdownMenuItem onClick={() => setDuplicateOpen(true)}>
-                <Copy className="size-4" />
-                New role from this one
+              <DropdownMenuItem asChild>
+                <Link href={`/settings/roles/new?from=${role.id}`}>
+                  <Copy className="size-4" />
+                  New role from this one
+                </Link>
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onClick={() => downloadRoleAsJson(displayedRole)}>
+            <DropdownMenuItem onClick={() => downloadRoleAsJson(role)}>
               <Download className="size-4" />
               Export as JSON
             </DropdownMenuItem>
-            {!displayedRole.predefined && canDelete && (
+            {!role.predefined && canDelete && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
@@ -194,33 +146,24 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
       </div>,
     );
     return () => setActionButton(null);
-  }, [setActionButton, displayedRole, router, href, canCreate, canDelete]);
+  }, [setActionButton, role, router, href, canCreate, canDelete]);
 
   if (isLoadingError) {
     return (
       <QueryLoadError
         title="Couldn't load the role"
-        error={error}
         onRetry={() => refetch()}
       />
     );
   }
-  if (isPending && !displayedRole) {
+  if (isPending) {
     return <Skeleton className="h-64 w-full" />;
   }
-  if (!displayedRole) {
+  if (!role) {
     return (
-      <Empty className="border">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <FileX />
-          </EmptyMedia>
-          <EmptyTitle>Role not found</EmptyTitle>
-          <EmptyDescription>
-            This role doesn&apos;t exist, or was deleted.
-          </EmptyDescription>
-        </EmptyHeader>
-      </Empty>
+      <p className="text-sm text-muted-foreground">
+        This role doesn't exist, or was deleted.
+      </p>
     );
   }
   return (
@@ -230,38 +173,29 @@ export function RoleDetailPage({ roleId }: { roleId: string }) {
           title="Usage"
           description="Who holds this role. Assign it from a user's row in Users, a team's inherited roles, or a service account."
         >
-          <RoleUsage role={displayedRole} />
+          <RoleUsage role={role} />
         </SettingsSection>
         <SettingsSection
           title="Permissions"
           description={ROLE_PERMISSIONS_INTRO}
           stickyLabel
         >
-          <PermissionList permissions={displayedRole.permission} />
+          <PermissionList permissions={role.permission} />
         </SettingsSection>
       </SettingsSectionGroup>
-      {!displayedRole.predefined && (editOpen || editFromUrl) && (
-        <RoleWizardDialog
-          open
-          onOpenChange={handleEditOpenChange}
-          role={displayedRole}
-        />
-      )}
-      {duplicateOpen && (
-        <RoleWizardDialog
-          open
-          onOpenChange={setDuplicateOpen}
-          initialFromRoleId={displayedRole.id}
-        />
-      )}
-      {/* The Usage section above lists the holders, so no link to them. */}
-      <RoleDeleteDialog
-        role={deleteOpen ? displayedRole : null}
+      <DeleteConfirmDialog
+        open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        onDeleted={() => {
-          setIsLeavingAfterDelete(true);
-          router.push("/settings/roles");
-        }}
+        title="Delete role"
+        description={`Delete "${role.name}"? Members holding it fall back to the default role.`}
+        isPending={deleteMutation.isPending}
+        onConfirm={() =>
+          deleteMutation.mutate(role.id, {
+            onSuccess: (deleted) => {
+              if (deleted) router.push("/settings/roles");
+            },
+          })
+        }
       />
     </>
   );

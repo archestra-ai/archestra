@@ -6,7 +6,6 @@ import {
   findAgentRuntimeTier,
   type ResolvedAgentRuntimeTiers,
   resolveAgentRuntimeTiers,
-  runtimeTierMemoryProblems,
   type StoredAgentRuntimeTierSettings,
   sameAgentRuntimeTierName,
 } from "@archestra/shared";
@@ -39,11 +38,6 @@ export async function prepareAgentRuntimeTierChange(params: {
   const { organizationId, input } = params;
   const next = input ?? defaultTierInput();
   const current = await organizationAgentRuntimeTiers(organizationId);
-  const memoryProblems = runtimeTierMemoryProblems({
-    tiers: input?.tiers ?? [],
-    stored: current.tiers,
-  });
-  if (memoryProblems.length) throw new ApiError(400, memoryProblems.join("; "));
   // A name another tier is renamed away from in this save names a new tier,
   // which has no size to keep.
   const renamedAwayNames = next.tiers.flatMap((tier) =>

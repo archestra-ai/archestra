@@ -195,7 +195,7 @@ describe("LlmProviderApiKeyForm", () => {
     expect(screen.getByText(/Sign in with ChatGPT/i)).toBeInTheDocument();
     expect(screen.queryByLabelText("Provider")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Name/)).not.toBeInTheDocument();
-    expect(screen.queryByText("API key")).not.toBeInTheDocument();
+    expect(screen.queryByText("API Key")).not.toBeInTheDocument();
     expect(screen.queryByText("Scope")).not.toBeInTheDocument();
     expect(screen.queryByText("Primary key")).not.toBeInTheDocument();
     expect(screen.queryByText("Base URL")).not.toBeInTheDocument();
@@ -207,7 +207,7 @@ describe("LlmProviderApiKeyForm", () => {
     renderForm({ credentialMode: "api-key", progressive: true });
 
     expect(screen.getByLabelText("Provider")).toBeInTheDocument();
-    expect(screen.getByText("API key")).toBeInTheDocument();
+    expect(screen.getByText("API Key")).toBeInTheDocument();
     expect(screen.queryByText("Who uses this key")).not.toBeInTheDocument();
     expect(screen.getByLabelText(/Name/)).toBeInTheDocument();
     expect(screen.queryByText("Primary key")).not.toBeInTheDocument();

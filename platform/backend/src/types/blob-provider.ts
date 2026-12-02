@@ -1,7 +1,5 @@
 import {
   AzureBlobAuthMethodSchema,
-  BLOB_PROVIDER_KEY_PREFIX_MAX_LENGTH,
-  BLOB_PROVIDER_LOCATION_RULES,
   BlobProviderTypeSchema,
   GcsAuthMethodSchema,
   S3AuthMethodSchema,
@@ -100,8 +98,8 @@ const GcsBlobProviderConfigInputSchema = z
       .string()
       .trim()
       .regex(
-        BLOB_PROVIDER_LOCATION_RULES.gcsBucket.pattern,
-        BLOB_PROVIDER_LOCATION_RULES.gcsBucket.message,
+        /^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$/,
+        "Must be a Cloud Storage bucket name (lowercase letters, digits, dashes, dots, underscores)",
       ),
     keyPrefix: keyPrefixInput(),
     authMethod: GcsAuthMethodSchema,
@@ -158,15 +156,15 @@ const AzureBlobProviderConfigInputSchema = z
       .string()
       .trim()
       .regex(
-        BLOB_PROVIDER_LOCATION_RULES.azureAccountName.pattern,
-        BLOB_PROVIDER_LOCATION_RULES.azureAccountName.message,
+        /^[a-z0-9]{3,24}$/,
+        "Must be a storage account name (3-24 lowercase letters and digits)",
       ),
     container: z
       .string()
       .trim()
       .regex(
-        BLOB_PROVIDER_LOCATION_RULES.azureContainer.pattern,
-        BLOB_PROVIDER_LOCATION_RULES.azureContainer.message,
+        /^(?!.*--)[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/,
+        "Must be a container name (3-63 lowercase letters, digits and single dashes)",
       ),
     keyPrefix: keyPrefixInput(),
     endpoint: z
@@ -334,7 +332,7 @@ export type UpdateBlobProviderRequest = z.infer<
 // =============================================================================
 
 function keyPrefixInput() {
-  return z.string().trim().max(BLOB_PROVIDER_KEY_PREFIX_MAX_LENGTH).default("");
+  return z.string().trim().max(512).default("");
 }
 
 function normalizeKeyPrefix(prefix: string): string {

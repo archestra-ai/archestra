@@ -432,34 +432,6 @@ export const IdpTeamSyncConfigSchema = z.object({
 
 export type IdpTeamSyncConfig = z.infer<typeof IdpTeamSyncConfigSchema>;
 
-/**
- * Whether a SAML configuration says where sign-in is sent: the IdP metadata
- * XML, a sign-on service list (set through the API; the form has no field for
- * it), or an entry point URL. The API refuses a provider without one, and the
- * provider form asks for one in the same terms, so both read this rule.
- */
-export function hasSamlSignOnTarget(samlConfig: {
-  entryPoint?: string;
-  idpMetadata?: {
-    metadata?: string;
-    singleSignOnService?: unknown[];
-  };
-}): boolean {
-  if (samlConfig.entryPoint?.trim()) return isHttpUrl(samlConfig.entryPoint);
-  if (samlConfig.idpMetadata?.metadata?.trim()) return true;
-  if (samlConfig.idpMetadata?.singleSignOnService?.length) return true;
-  return false;
-}
-
-export function isHttpUrl(value: string): boolean {
-  try {
-    const { protocol } = new URL(value);
-    return protocol === "https:" || protocol === "http:";
-  } catch {
-    return false;
-  }
-}
-
 export function isOktaHostname(hostname: string): boolean {
   if (hostname === "okta.com") {
     return true;

@@ -11,11 +11,9 @@ import { userHasPermission } from "@/auth";
 import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import {
-  assertRuntimeCredentialNameIsFree,
   createRuntimeCredentialDefinition,
   deleteRuntimeCredentialConnection,
   deleteRuntimeCredentialDefinition,
-  deriveRuntimeCredentialKey,
   getRuntimeCredentialConnectionAuditSnapshot,
   getRuntimeCredentialUsage,
   listRuntimeCredentialDefinitions,
@@ -26,8 +24,8 @@ import { CredentialAccess } from "@/services/credential-access";
 import { githubUserConnectionManager } from "@/services/github-user-connection";
 import {
   ApiError,
-  CreateRuntimeCredentialDefinitionBodySchema,
   constructResponseSchema,
+  InsertRuntimeCredentialDefinitionSchema,
   RuntimeCredentialDefinitionViewSchema,
   RuntimeCredentialUsageSchema,
   SelectRuntimeCredentialDefinitionSchema,
@@ -143,7 +141,7 @@ const runtimeCredentialRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.CreateRuntimeCredential,
         description: "Create a credential definition",
         tags: ["Credentials"],
-        body: CreateRuntimeCredentialDefinitionBodySchema.extend({
+        body: InsertRuntimeCredentialDefinitionSchema.extend({
           initialGrants: z
             .array(ResourcePermissionGrantSchema)
             .max(200)
@@ -178,25 +176,11 @@ const runtimeCredentialRoutes: FastifyPluginAsyncZod = async (fastify) => {
             "Adding organization or shared credentials needs the credential:create permission.",
           );
       }
-      const nameClaim = await assertRuntimeCredentialNameIsFree({
-        organizationId: request.organizationId,
-        name: definitionInput.name,
-      });
-      const deriveKey = () =>
-        deriveRuntimeCredentialKey({
-          organizationId: request.organizationId,
-          name: definitionInput.name,
-        });
       const definition = await createRuntimeCredentialDefinition({
         organizationId: request.organizationId,
         userId: request.user.id,
-        definition: {
-          ...definitionInput,
-          key: definitionInput.key ?? (await deriveKey()),
-        },
+        definition: definitionInput,
         initialGrants: canCreateShared ? initialGrants : [],
-        nameClaim,
-        deriveKey: definitionInput.key === undefined ? deriveKey : undefined,
       });
       return reply.send(definition);
     },

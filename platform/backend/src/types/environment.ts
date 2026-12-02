@@ -1,16 +1,11 @@
 import {
-  describeInvalidCidr,
-  describeInvalidNetworkPolicyDomain,
   type EnvironmentDefaultableResource,
   EnvironmentDeployKindSchema,
-  findAllowedCidrsProblem,
-  findAllowedDomainsProblem,
-  isValidCidr,
-  NETWORK_POLICY_DOMAIN_PATTERN,
 } from "@archestra/shared";
 import { createSelectSchema } from "drizzle-zod";
 import { z } from "zod";
 import { schema } from "@/database/schema";
+import { isValidCidr } from "@/utils/network";
 import { LabelWithDetailsSchema } from "./label";
 import { RetiredSharingUpdateFieldSchema } from "./visibility";
 
@@ -282,18 +277,16 @@ export type K8sCapabilities = z.infer<typeof K8sCapabilitiesSchema>;
 
 // === Internal helpers ===
 
-// The entry rules and their sentences live in shared, so the forms name the
-// same entry in the same words before a save is sent.
 function createNetworkPolicyDomainSchema() {
   return z
     .string()
     .trim()
     .min(1)
     .max(253)
-    .regex(NETWORK_POLICY_DOMAIN_PATTERN, {
-      error: (issue) =>
-        describeInvalidNetworkPolicyDomain(String(issue.input ?? "")),
-    })
+    .regex(
+      /^(\*\.)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/i,
+      "Must be a domain such as api.example.com or *.example.com",
+    )
     .transform((domain) => domain.toLowerCase());
 }
 
@@ -301,14 +294,10 @@ function createNetworkPolicyCidrSchema() {
   return z
     .string()
     .trim()
-    .superRefine((cidr, ctx) => {
-      if (!isValidCidr(cidr)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: describeInvalidCidr(cidr),
-        });
-      }
-    });
+    .refine(
+      isValidCidr,
+      "Must be a CIDR such as 203.0.113.0/24 or 2001:db8::/32",
+    );
 }
 
 function validateNetworkPolicyInput(
@@ -318,25 +307,21 @@ function validateNetworkPolicyInput(
   },
   ctx: z.RefinementCtx,
 ) {
-  // This runs once every entry has passed its own schema, which names an
-  // entry of the wrong format. The shared list rules check the format again
-  // (the forms have no other check), so here they can only find what is left
-  // for the list: an entry given twice.
-  const repeatedDomain = findAllowedDomainsProblem(value.allowedDomains ?? []);
-  if (repeatedDomain) {
+  const domains = value.allowedDomains ?? [];
+  if (new Set(domains).size !== domains.length) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["allowedDomains"],
-      message: repeatedDomain,
+      message: "Allowed domains must be unique.",
     });
   }
 
-  const repeatedCidr = findAllowedCidrsProblem(value.allowedCidrs ?? []);
-  if (repeatedCidr) {
+  const cidrs = value.allowedCidrs ?? [];
+  if (new Set(cidrs).size !== cidrs.length) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["allowedCidrs"],
-      message: repeatedCidr,
+      message: "Allowed CIDRs must be unique.",
     });
   }
 }

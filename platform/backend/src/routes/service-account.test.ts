@@ -52,14 +52,6 @@ describe("service account routes", () => {
     await app.close();
   });
 
-  test("returns missing for an incomplete service account link", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/service-accounts/cut-off",
-    });
-    expect(response.statusCode).toBe(404);
-  });
-
   test("persists icons through create, list, edit, omission, and removal", async () => {
     const created = await app.inject({
       method: "POST",
@@ -506,34 +498,6 @@ describe("service account routes", () => {
     expect(rename.statusCode).toBe(409);
     expect(rename.json().error.type).toBe("api_conflict_error");
 
-    // Case and spacing do not make a new name.
-    const caseOnly = await create("  nightly   SYNC ");
-    expect(caseOnly.statusCode).toBe(409);
-    expect(caseOnly.json().error.message).toBe(
-      'A service account named "Nightly sync" already exists',
-    );
-    const caseOnlyRename = await app.inject({
-      method: "PATCH",
-      url: `/api/service-accounts/${other.json().id}`,
-      payload: { name: "NIGHTLY SYNC" },
-    });
-    expect(caseOnlyRename.statusCode).toBe(409);
-
-    // An account may change the case of its own name.
-    const recased = await app.inject({
-      method: "PATCH",
-      url: `/api/service-accounts/${other.json().id}`,
-      payload: { name: "weekly sync" },
-    });
-    expect(recased.statusCode).toBe(200);
-    expect(recased.json().name).toBe("weekly sync");
-    const restored = await app.inject({
-      method: "PATCH",
-      url: `/api/service-accounts/${other.json().id}`,
-      payload: { name: "Weekly sync" },
-    });
-    expect(restored.statusCode).toBe(200);
-
     const list = await app.inject({
       method: "GET",
       url: "/api/service-accounts",
@@ -544,34 +508,6 @@ describe("service account routes", () => {
         .map((item: { name: string }) => item.name)
         .sort(),
     ).toEqual(["Nightly sync", "Weekly sync"]);
-  });
-
-  test("an account whose name was a case-only duplicate before the rule can still be edited", async () => {
-    // The database index allows this pair; the route no longer creates it.
-    await ServiceAccountModel.create({
-      organizationId,
-      name: "CI Bot",
-      role: "member",
-      createdBy: null,
-    });
-    const twin = await ServiceAccountModel.create({
-      organizationId,
-      name: "ci bot",
-      role: "member",
-      createdBy: null,
-    });
-
-    const response = await app.inject({
-      method: "PATCH",
-      url: `/api/service-accounts/${twin.id}`,
-      payload: { name: "ci bot", description: "Edited without a rename" },
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toMatchObject({
-      name: "ci bot",
-      description: "Edited without a rename",
-    });
   });
 
   test("rejects token creation after the service account token limit", async () => {

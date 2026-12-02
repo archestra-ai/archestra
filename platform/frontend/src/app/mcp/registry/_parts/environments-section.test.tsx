@@ -1,10 +1,4 @@
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { NetworkPolicyFields } from "@/components/network-policy-fields";
 import { useFeature } from "@/lib/config/config.query";
@@ -133,19 +127,16 @@ vi.mock("@/components/form-dialog", () => ({
     open,
     title,
     description,
-    headerExtra,
     children,
   }: {
     open: boolean;
     title: React.ReactNode;
     description?: React.ReactNode;
-    headerExtra?: React.ReactNode;
     children: React.ReactNode;
   }) =>
     open ? (
       <section role="dialog" aria-label={String(title)}>
         <div data-testid="dialog-description">{description}</div>
-        {headerExtra}
         {children}
       </section>
     ) : null,
@@ -157,12 +148,6 @@ vi.mock("./environment-resource-defaults-dialog", () => ({
   EnvironmentResourceDefaultsDialog: () => null,
 }));
 vi.mock("@/lib/entity-labels.query");
-
-// Radix Select uses scrollIntoView and pointer capture
-Element.prototype.scrollIntoView = vi.fn();
-Element.prototype.hasPointerCapture = vi.fn().mockReturnValue(false);
-Element.prototype.setPointerCapture = vi.fn();
-Element.prototype.releasePointerCapture = vi.fn();
 
 const mutation = { mutate: vi.fn(), isPending: false };
 const publicInternetPolicy = {
@@ -352,190 +337,6 @@ describe("EnvironmentsSection filters", () => {
     expect(
       screen.getByLabelText("Trusted image registries"),
     ).toBeInTheDocument();
-  });
-});
-
-describe("environment name", () => {
-  test("a name another environment has, the built-in Default included, is refused at the field", () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("create=1") as unknown as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    render(<EnvironmentsSection canEdit />);
-    const dialog = within(screen.getByRole("dialog"));
-    const name = dialog.getByRole("textbox", { name: /^Name \*$/ });
-    const save = dialog.getByRole("button", { name: "Save" });
-
-    for (const taken of ["default", " internal  TOOLS "]) {
-      fireEvent.change(name, { target: { value: taken } });
-
-      expect(
-        dialog.getByText("An environment with this name already exists."),
-      ).toBeVisible();
-      expect(name).toBeInvalid();
-      expect(save).toBeDisabled();
-    }
-
-    fireEvent.change(name, { target: { value: "Staging" } });
-
-    expect(
-      dialog.queryByText("An environment with this name already exists."),
-    ).not.toBeInTheDocument();
-    expect(save).toBeEnabled();
-  });
-});
-
-describe("environment dialog: what stops a save", () => {
-  function openCreateDialog() {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("create=1") as unknown as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    render(<EnvironmentsSection canEdit />);
-    const dialog = within(screen.getByRole("dialog"));
-    return {
-      dialog,
-      save: dialog.getByRole("button", { name: "Save" }),
-      section: (name: string) => dialog.getByRole("button", { name }),
-    };
-  }
-
-  test("marks the section whose error keeps Save disabled, and keeps that error in view", () => {
-    const { dialog, save, section } = openCreateDialog();
-    fireEvent.change(dialog.getByRole("textbox", { name: /^Name \*$/ }), {
-      target: { value: "Staging" },
-    });
-    fireEvent.click(dialog.getByRole("button", { name: "Advanced" }));
-    fireEvent.change(dialog.getByLabelText("Validation rule"), {
-      target: { value: "([" },
-    });
-    // Collapsing the block must not hide the reason Save is disabled.
-    fireEvent.click(dialog.getByRole("button", { name: "Advanced" }));
-    expect(dialog.getByText("Not a valid regular expression")).toBeVisible();
-
-    fireEvent.click(section("Network Egress Policy"));
-
-    expect(save).toBeDisabled();
-    expect(section("General")).toHaveAccessibleDescription("1 field to fix");
-    expect(section("Network Egress Policy")).not.toHaveAccessibleDescription();
-
-    fireEvent.click(section("General"));
-    fireEvent.change(dialog.getByLabelText("Validation rule"), {
-      target: { value: "^ok$" },
-    });
-
-    expect(section("General")).not.toHaveAccessibleDescription();
-    expect(save).toBeEnabled();
-  });
-
-  test("a name not typed yet is marked only once its field is out of view", () => {
-    const { save, section } = openCreateDialog();
-
-    expect(save).toBeDisabled();
-    expect(section("General")).not.toHaveAccessibleDescription();
-
-    fireEvent.click(section("Network Egress Policy"));
-
-    expect(section("General")).toHaveAccessibleDescription("1 field to fix");
-  });
-
-  test("names a wrong allowlist entry at its field before the save is sent", async () => {
-    const { dialog, save, section } = openCreateDialog();
-    fireEvent.change(dialog.getByRole("textbox", { name: /^Name \*$/ }), {
-      target: { value: "Staging" },
-    });
-    fireEvent.click(section("Network Egress Policy"));
-    const cidrs = dialog.getByLabelText("Allowed CIDRs");
-
-    fireEvent.change(cidrs, {
-      target: { value: "10.0.0.0/8\nnot-a-cidr\n999.1.1.1/33" },
-    });
-
-    expect(cidrs).toBeInvalid();
-    expect(cidrs).toHaveAccessibleDescription(
-      '"not-a-cidr" is not a CIDR range. Use one such as 203.0.113.0/24 or 2001:db8::/32.',
-    );
-    expect(save).toBeDisabled();
-    fireEvent.click(section("General"));
-    expect(section("Network Egress Policy")).toHaveAccessibleDescription(
-      "1 field to fix",
-    );
-    fireEvent.click(save);
-    expect(mutation.mutate).not.toHaveBeenCalled();
-
-    fireEvent.click(section("Network Egress Policy"));
-    fireEvent.change(cidrs, {
-      target: { value: "10.0.0.0/8\n10.0.0.0/8" },
-    });
-    expect(cidrs).toHaveAccessibleDescription(
-      '"10.0.0.0/8" is listed more than once.',
-    );
-
-    fireEvent.change(cidrs, {
-      target: { value: "10.0.0.0/8\n172.16.0.0/12" },
-    });
-    expect(cidrs).toBeValid();
-    expect(section("Network Egress Policy")).not.toHaveAccessibleDescription();
-    fireEvent.click(save);
-    await waitFor(() =>
-      expect(mutation.mutate).toHaveBeenCalledWith(
-        expect.objectContaining({
-          name: "Staging",
-          networkPolicy: expect.objectContaining({
-            allowedCidrs: ["10.0.0.0/8", "172.16.0.0/12"],
-          }),
-        }),
-        expect.anything(),
-      ),
-    );
-  });
-
-  test("entries the chosen mode leaves out of the policy are not checked", () => {
-    const { dialog, save, section } = openCreateDialog();
-    fireEvent.change(dialog.getByRole("textbox", { name: /^Name \*$/ }), {
-      target: { value: "Staging" },
-    });
-    fireEvent.click(section("Network Egress Policy"));
-    fireEvent.change(dialog.getByLabelText("Allowed CIDRs"), {
-      target: { value: "not-a-cidr" },
-    });
-    expect(save).toBeDisabled();
-
-    // "Block all" sends no CIDRs at all.
-    fireEvent.click(dialog.getByRole("combobox", { name: "Egress" }));
-    fireEvent.click(screen.getByRole("option", { name: /Block all/ }));
-
-    expect(save).toBeEnabled();
-    expect(dialog.queryByText(/is not a CIDR range/)).not.toBeInTheDocument();
-  });
-
-  test("steps forward with Next and back with Back across the 2-step wizard", () => {
-    const { dialog, section } = openCreateDialog();
-
-    expect(section("General")).toHaveAttribute("aria-current", "step");
-    expect(section("Network Egress Policy")).not.toHaveAttribute(
-      "aria-current",
-    );
-    expect(
-      dialog.queryByRole("button", { name: "Back" }),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(dialog.getByRole("button", { name: "Next" }));
-
-    expect(section("Network Egress Policy")).toHaveAttribute(
-      "aria-current",
-      "step",
-    );
-    expect(section("General")).not.toHaveAttribute("aria-current");
-    expect(
-      dialog.queryByRole("button", { name: "Next" }),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(dialog.getByRole("button", { name: "Back" }));
-
-    expect(section("General")).toHaveAttribute("aria-current", "step");
   });
 });
 

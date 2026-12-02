@@ -20,7 +20,6 @@ import JiraPage from "./page";
 
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/hooks/use-app-name");
-vi.mock("@/lib/navigation");
 vi.mock("sonner");
 
 const ORIGIN = "http://localhost:9000";
@@ -250,75 +249,6 @@ describe("Jira setup", () => {
         ingressMode: "poll",
       }),
     );
-  });
-
-  it("reports a malformed email and a missing agent under their fields, not in the browser's bubble", async () => {
-    let posted = false;
-    server.use(
-      http.post(`${ORIGIN}/api/chatops/jira/bots`, () => {
-        posted = true;
-        return HttpResponse.json({});
-      }),
-    );
-    const user = userEvent.setup();
-    renderPage();
-    await user.click(
-      await screen.findByRole("button", { name: "Connect Jira bot" }),
-    );
-    const email = screen.getByLabelText("Jira account email");
-    await user.type(email, "not-an-email");
-    await user.type(screen.getByLabelText("Jira API token"), "token");
-    await user.click(
-      screen.getByRole("button", { name: "Verify and connect" }),
-    );
-
-    expect(
-      await screen.findByText("Enter a valid email address"),
-    ).toBeInTheDocument();
-    expect(email).toHaveAttribute("aria-invalid", "true");
-    // The agent picker is marked the way the inputs are.
-    expect(screen.getByText("Choose an agent")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "" })).toHaveAttribute(
-      "aria-invalid",
-      "true",
-    );
-    // The form checks itself; the browser's own validation would have
-    // stopped the submit before any of these messages showed.
-    expect(email.closest("form")).toHaveAttribute("novalidate");
-    expect(posted).toBe(false);
-  });
-
-  it("warns when the webhook address it shows is a local one", async () => {
-    server.use(
-      http.get(CONFIG_URL, () =>
-        HttpResponse.json({
-          ...config,
-          webhookUrl:
-            "http://127.0.0.1:3000/api/webhooks/chatops/jira/integration-id",
-        }),
-      ),
-    );
-    renderPage();
-
-    expect(
-      await screen.findByText(
-        "This address is not reachable from the Internet",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/is a local address, so Jira Cloud cannot deliver/),
-    ).toHaveTextContent("http://127.0.0.1:3000");
-  });
-
-  it("says nothing more about a public HTTPS webhook address", async () => {
-    renderPage();
-
-    expect(await screen.findByLabelText("Webhook URL")).toHaveValue(
-      config.webhookUrl,
-    );
-    expect(
-      screen.queryByText("This address is not reachable from the Internet"),
-    ).not.toBeInTheDocument();
   });
 
   it("shows an initial configuration failure instead of an empty setup", async () => {

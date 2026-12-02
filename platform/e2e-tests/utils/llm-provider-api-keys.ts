@@ -47,11 +47,11 @@ export async function createLlmProviderApiKey(
     await page.getByLabel(/Base URL/i).fill(params.baseUrl);
   }
 
-  await clickButton({ page, options: { name: "Test & create" } });
+  await clickButton({ page, options: { name: "Test & Create" } });
   // The success toast confirms the upstream test passed and the row will be
   // populated by the next refetch — observing it first turns a single 30 s
   // poll on the row into two cheaper waits and surfaces clearer errors when
-  // "Test & create" itself fails.
+  // "Test & Create" itself fails.
   await expect(page.getByText("API key created successfully")).toBeVisible({
     timeout: 30_000,
   });

@@ -33,8 +33,8 @@ export function useBulkSelection<T>({
    * silently re-pointing "all 40" at a different 40.
    */
   filterSignature: string;
-  /** Completes "…that {matchDescription}."; `null` leaves the clause out. */
-  matchDescription?: string | null;
+  /** Completes "…that {matchDescription}." */
+  matchDescription?: string;
 }) {
   const [storedRowSelection, setStoredRowSelection] =
     useState<RowSelectionState>({});
@@ -87,7 +87,6 @@ export function useBulkSelection<T>({
     pageFullySelected:
       pageSelectableIds.length > 0 &&
       pageSelectableIds.every((id) => rowSelection[id]),
-    pageCount: pageSelectableIds.filter((id) => rowSelection[id]).length,
     active: allMatchingSelected,
     onSelectAll: () => setEscalatedFor(filterSignature),
     matchDescription,

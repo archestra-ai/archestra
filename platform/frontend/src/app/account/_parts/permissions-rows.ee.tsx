@@ -100,8 +100,7 @@ function PermissionsPanel({ permissions }: { permissions: Permissions }) {
       const granting = sources
         .filter((source) => isGranted(source.permissions as Permissions, row))
         .map((source) => ({
-          // Stored data read back before an upgrade has no name yet.
-          label: source.roleName ?? getRoleDisplayName(source.role),
+          label: getRoleDisplayName(source.role),
           predefined: PredefinedRoleNameSchema.safeParse(source.role).success,
           team: source.team?.name ?? null,
         }));

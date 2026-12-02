@@ -751,24 +751,37 @@ export async function handleGetResource<
       return errorResult(`${getLabel} not found.${steer}`);
     }
 
+    // Read access is checked on the record's own type before anything about it
+    // is revealed: an unreadable record, or one of a type these tools do not
+    // read, is reported as not found.
+    if (record.agentType === "llm_proxy") {
+      return errorResult(`${getLabel} not found.`);
+    }
+    if (context.userId && context.organizationId) {
+      try {
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        await ResourcePermissions.require({
+          organizationId: context.organizationId,
+          userId: context.userId,
+          resource: record.agentType === "agent" ? "agent" : "mcpGateway",
+          scope: record.id,
+          action: "read",
+        });
+        // SPDX-SnippetEnd
+      } catch (error) {
+        if (error instanceof ApiError) {
+          return errorResult(`${getLabel} not found.`);
+        }
+        throw error;
+      }
+    }
+
     if (record.agentType !== expectedType) {
       return errorResult(
         `The requested entity is a ${record.agentType}, not a ${expectedType}.`,
       );
-    }
-
-    if (context.userId && context.organizationId) {
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      await ResourcePermissions.require({
-        organizationId: context.organizationId,
-        userId: context.userId,
-        resource: expectedType === "agent" ? "agent" : "mcpGateway",
-        scope: record.id,
-        action: "read",
-      });
-      // SPDX-SnippetEnd
     }
     const canReadSkills =
       expectedType === "agent" && context.organizationId && context.userId

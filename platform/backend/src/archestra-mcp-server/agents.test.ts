@@ -405,6 +405,34 @@ describe("agent tool execution", () => {
     expect((result.content[0] as any).text).not.toContain("agent");
   });
 
+  test("get_mcp_gateway does not reveal the type of an agent the caller cannot read", async ({
+    makeAgent,
+    makeCustomRole,
+    makeMember,
+    makeUser,
+  }) => {
+    const hidden = await makeAgent({
+      organizationId: mockContext.organizationId,
+      agentType: "agent",
+    });
+    const role = await makeCustomRole(mockContext.organizationId as string, {
+      permission: { team: ["read"] },
+    });
+    const member = await makeUser();
+    await makeMember(member.id, mockContext.organizationId as string, {
+      role: role.role,
+    });
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}get_mcp_gateway`,
+      { id: hidden.id },
+      { ...mockContext, userId: member.id },
+    );
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as any).text).toContain("not found");
+    expect((result.content[0] as any).text).not.toContain("is a agent");
+  });
+
   test("create_agent stores the agent's own network policy and edit_agent clears it", async () => {
     const created = await executeArchestraTool(
       `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}create_agent`,

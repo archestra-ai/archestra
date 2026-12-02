@@ -304,6 +304,32 @@ describe("agent tool execution", () => {
     }
   });
 
+  test("create_agent delegates only to sub-agents in the caller's organization", async ({
+    makeAgent,
+    makeOrganization,
+  }) => {
+    const otherOrg = await makeOrganization();
+    const foreign = await makeAgent({
+      organizationId: otherOrg.id,
+      agentType: "agent",
+    });
+    const local = await makeAgent({
+      organizationId: mockContext.organizationId,
+      agentType: "agent",
+    });
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}create_agent`,
+      { name: "Delegating Agent", subAgentIds: [foreign.id, local.id] },
+      mockContext,
+    );
+
+    expect(result.isError, JSON.stringify(result.content)).toBe(false);
+    const text = (result.content[0] as any).text as string;
+    expect(text).toContain(`${foreign.id}: not_found`);
+    expect(text).toContain(`${local.id}: success`);
+  });
+
   test("create_agent stores the agent's own network policy and edit_agent clears it", async () => {
     const created = await executeArchestraTool(
       `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}create_agent`,

@@ -571,12 +571,22 @@ export async function handleCreateResource<
 
     const toolAssignmentResults =
       targetAgentType === "agent" && (args.toolAssignments?.length ?? 0) > 0
-        ? await assignToolAssignments(created.id, args.toolAssignments ?? [])
+        ? await assignToolAssignments({
+            agentId: created.id,
+            assignments: args.toolAssignments ?? [],
+            userId: context.userId,
+            organizationId: context.organizationId,
+          })
         : [];
     const subAgentResults =
       (targetAgentType === "agent" || targetAgentType === "mcp_gateway") &&
       (args.subAgentIds?.length ?? 0) > 0
-        ? await assignSubAgentDelegations(created.id, args.subAgentIds ?? [])
+        ? await assignSubAgentDelegations({
+            agentId: created.id,
+            subAgentIds: args.subAgentIds ?? [],
+            userId: context.userId,
+            organizationId: context.organizationId,
+          })
         : [];
 
     const editLink = buildEditLink(targetAgentType, created.id);
@@ -958,12 +968,22 @@ export async function handleEditResource<
 
     const toolAssignmentResults =
       expectedType === "agent" && (args.toolAssignments?.length ?? 0) > 0
-        ? await assignToolAssignments(args.id, args.toolAssignments ?? [])
+        ? await assignToolAssignments({
+            agentId: args.id,
+            assignments: args.toolAssignments ?? [],
+            userId: context.userId,
+            organizationId: context.organizationId,
+          })
         : [];
     const subAgentResults =
       (expectedType === "agent" || expectedType === "mcp_gateway") &&
       (args.subAgentIds?.length ?? 0) > 0
-        ? await assignSubAgentDelegations(args.id, args.subAgentIds ?? [])
+        ? await assignSubAgentDelegations({
+            agentId: args.id,
+            subAgentIds: args.subAgentIds ?? [],
+            userId: context.userId,
+            organizationId: context.organizationId,
+          })
         : [];
 
     const editLink = buildEditLink(expectedType, updated.id);

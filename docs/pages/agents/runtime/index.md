@@ -89,15 +89,16 @@ What to know:
 - Claude subscription runs use Opus unless you select another **Model**. **Claude account default** follows Claude Code's choice for your account.
 - Tools run with the permissions of the person who started the run.
 
-### Choose the Account a Run Uses
-
-When a team shares a coding agent, people rarely want the same billing setup: one engineer would rather run tasks on their own Claude or ChatGPT subscription than burn company API budget, while another needs a company API key. Archestra resolves who pays in three layers - **runtime → agent → person** - where each layer locks what it sets and passes anything left open to the layer below:
-
-- **Runtime:** in **Settings → Agents → Runtimes** (needs [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update)), lock every agent on a runtime to personal subscriptions or a provider API key, and optionally pin a shared key and model. Changes apply immediately without erasing each agent's own saved settings.
-- **Agent:** when the runtime leaves the choice open, the person configuring an agent chooses whether it allows personal subscriptions, a provider API key, or both, and can optionally fix the key and model.
-- **Person:** when an agent allows both, each person switches their own runs between their personal subscription and the company API key on the agent's page, without changing the agent for anyone else. Changes take effect on the next turn; unattended runs use the agent's own setting.
 
 ![Credentials to use in Claude Code runtime settings, showing personal Claude subscriptions and a provider API key](/docs/automated_screenshots/agents-runtime_account-settings.webp)
+
+### Choose the Account a Run Uses
+
+When a team shares a coding agent, people rarely want the same billing setup: one engineer would rather run tasks on their own Claude or ChatGPT subscription than burn API usage budget, while another needs a shared API key. Archestra resolves who pays in three layers - **runtime → agent → user** - where each layer locks what it sets and passes anything left open to the layer below:
+
+- **Runtime:** in **Settings → Agents → Runtimes**, lock every agent on a runtime to personal subscriptions or API usage, and optionally pin a shared key and model.
+- **Agent:** when the runtime leaves the choice open, the agent editor chooses whether it allows personal subscriptions, a provider API key, or both, and can optionally fix the key and model.
+- **User:** when an agent allows both, each user switches their own runs between their personal subscription and an API key on the agent's page, without changing the agent for anyone else.
 
 ### Clone a Private GitHub Repository
 

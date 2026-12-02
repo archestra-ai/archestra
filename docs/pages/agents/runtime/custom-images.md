@@ -93,21 +93,6 @@ What to know:
 - The Kubernetes cluster must be able to pull your published image.
 - Supply repository tokens through the agent's [environment settings](/docs/agents/runtime#clone-a-private-github-repository), rather than including them in the image.
 
-## Run on Personal Claude Subscriptions
-
-If your custom image wraps Claude Code, people can run it on their own Claude Pro or Max plan instead of a company API key. Each person signs in once, and their OAuth token stays in Archestra - the container only gets a short-lived run key that the LLM Proxy swaps on each request.
-
-Allow personal Claude subscriptions in the runtime's or agent's [account settings](/docs/agents/runtime#choose-the-account-a-run-uses) (only for images that run Claude Code). On subscription runs, Archestra omits `ANTHROPIC_API_KEY` and sets these variables instead:
-
-| Variable | What It Holds |
-| --- | --- |
-| `CLAUDE_CODE_OAUTH_TOKEN` | Short-lived run key that the LLM Proxy swaps for the person's Claude token. |
-| `ANTHROPIC_BASE_URL` | Agent's LLM Proxy endpoint. |
-| `ANTHROPIC_CUSTOM_HEADERS` | Run headers Claude Code must send, including the run key. |
-| `ARCHESTRA_AGENT_RUNTIME_CLAUDE_AUTH` | `subscription`. |
-
-Pass `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_BASE_URL` through to Claude Code unchanged without setting `ANTHROPIC_API_KEY`, and keep the lines in `ANTHROPIC_CUSTOM_HEADERS` while appending the [run headers](#send-the-run-headers).
-
 ## Send the Run Headers
 
 Send four headers on every request to the LLM Proxy and the MCP Gateway. They tie each model call and tool call to its run, so its logs group together and its [Guardrails](/docs/agents/guardrails) restrictions carry across follow-ups.

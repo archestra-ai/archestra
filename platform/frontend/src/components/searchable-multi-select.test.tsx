@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { SearchableMultiSelect } from "./searchable-multi-select";
@@ -142,6 +142,54 @@ describe("SearchableMultiSelect", () => {
     );
 
     expect(onValueChange).toHaveBeenCalledWith(["item-2"]);
+  });
+
+  it.each(["{Enter}", " "])(
+    "removes the focused chip with %j without opening the picker",
+    async (key) => {
+      const user = userEvent.setup();
+      const onValueChange = vi.fn();
+      render(
+        <SearchableMultiSelect
+          value={["item-1", "item-2"]}
+          onValueChange={onValueChange}
+          items={mockItems}
+        />,
+      );
+
+      screen.getByRole("button", { name: "Remove Item One" }).focus();
+      await user.keyboard(key);
+
+      expect(onValueChange).toHaveBeenCalledExactlyOnceWith(["item-2"]);
+      expect(screen.getByRole("combobox")).toHaveFocus();
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    },
+  );
+
+  it("keeps the picker open and selections intact during IME composition", async () => {
+    const user = userEvent.setup();
+    const onValueChange = vi.fn();
+    render(
+      <SearchableMultiSelect
+        value={["item-1"]}
+        onValueChange={onValueChange}
+        items={mockItems}
+      />,
+    );
+
+    await user.click(screen.getByRole("combobox"));
+    const input = screen.getByPlaceholderText("Search...");
+    fireEvent.keyDown(input, { key: "Backspace", keyCode: 229 });
+    fireEvent.keyDown(input, {
+      key: "Escape",
+      isComposing: true,
+      keyCode: 229,
+    });
+
+    expect(onValueChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("listbox")).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   });
 
   it("filters items by search query", async () => {

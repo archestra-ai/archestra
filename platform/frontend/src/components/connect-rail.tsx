@@ -30,7 +30,7 @@ import { cn } from "@/lib/utils/tailwind";
 /**
  * The numbered "how to connect" rail shared by the LLM Proxy page and the MCP
  * Gateway's Connect tab: endpoint, then how callers authenticate, then that
- * method's credential. Render `ConnectStep`s inside an `<ol>`.
+ * method's credential.
  */
 
 export type ConnectStepProps = {
@@ -46,16 +46,56 @@ export type ConnectStepProps = {
   children?: React.ReactNode;
 };
 
-/** One step of the rail: a numbered marker with a line down to the next. */
+/**
+ * One step of a numbered rail: a marker with a line down to the next step.
+ *
+ * - `"rail"` (default) is the connect rail of the LLM Proxy, model pools and
+ *   the MCP Gateway's Connect tab: an outlined 28px marker that ticks when
+ *   the step is `done`. Render these inside an `<ol>`; the list draws the
+ *   line and drops it after the last item.
+ * - `"wizard"` is the wizard rail of the Connect page and the plugin install
+ *   dialog: a filled 32px marker and a larger title. Steps stack directly
+ *   under each other so the rail reads as one line; pass `last` on the final
+ *   one to end it.
+ */
 export function ConnectStep({
+  variant = "rail",
   number,
   title,
   done,
   titleAction,
   detail,
   actions,
+  last = false,
   children,
-}: ConnectStepProps & { number: number }) {
+}: ConnectStepProps & {
+  number: number;
+  variant?: "rail" | "wizard";
+  /** `"wizard"` only: no connector line below the marker. */
+  last?: boolean;
+}) {
+  if (variant === "wizard") {
+    return (
+      <div className="grid grid-cols-[32px_minmax(0,1fr)] gap-x-4">
+        <div className="flex flex-col items-center">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary font-mono text-[13px] font-bold text-primary-foreground">
+            {number}
+          </div>
+          {!last && <div className="w-px flex-1 bg-border" />}
+        </div>
+        <div className={cn("min-w-0", !last && "pb-8")}>
+          <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
+            <h3 className="text-[17px] font-bold tracking-tight text-foreground">
+              {title}
+            </h3>
+            {titleAction}
+          </div>
+          <div className="mt-3">{children}</div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <li className="relative flex gap-3.5 pb-10 before:absolute before:top-8 before:bottom-1 before:left-3.5 before:w-px before:bg-border last:pb-0 last:before:hidden">
       <span className="flex size-7 shrink-0 items-center justify-center rounded-full border border-muted-foreground/40 bg-background text-xs font-semibold text-muted-foreground tabular-nums">

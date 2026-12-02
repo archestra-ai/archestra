@@ -268,8 +268,9 @@ const columns: ColumnDef<ConnectionEvent>[] = [
             <Tooltip key={label}>
               <TooltipTrigger asChild>
                 <Badge
+                  size="xs"
                   variant="outline"
-                  className="cursor-default px-1.5 py-0 text-[10px] font-normal"
+                  className="cursor-default font-normal"
                 >
                   {label}
                 </Badge>

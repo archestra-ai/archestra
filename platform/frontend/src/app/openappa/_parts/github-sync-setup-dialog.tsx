@@ -1739,8 +1739,9 @@ function MissingRepositoryOption({ repo }: { repo: string }) {
         {repo}
       </span>
       <Badge
+        size="xs"
         variant="destructive"
-        className="h-4 shrink-0 px-1.5 text-[10px] font-normal"
+        className="h-4 shrink-0 font-normal"
       >
         Not found
       </Badge>
@@ -1776,8 +1777,9 @@ function RepositoryOption({
           </span>
           {repository.template ? (
             <Badge
+              size="xs"
               variant="secondary"
-              className="h-4 shrink-0 px-1.5 text-[10px] font-normal"
+              className="h-4 shrink-0 font-normal"
             >
               Template
             </Badge>

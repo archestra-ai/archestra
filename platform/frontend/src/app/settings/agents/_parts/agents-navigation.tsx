@@ -20,8 +20,9 @@ export function AgentsSubnav() {
           badge={
             beta && (
               <Badge
+                size="xs"
                 variant="outline"
-                className="border-transparent bg-sidebar-chip px-1.5 py-0 text-[10px] text-sidebar-emphasis dark:border-sidebar-emphasis dark:bg-sidebar"
+                className="border-transparent bg-sidebar-chip text-sidebar-emphasis dark:border-sidebar-emphasis dark:bg-sidebar"
               >
                 Beta
               </Badge>

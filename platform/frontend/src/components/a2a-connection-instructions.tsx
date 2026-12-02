@@ -17,6 +17,7 @@ import {
   CodeBlock,
   CodeBlockCopyButton,
 } from "@/components/ai-elements/code-block";
+import { ConnectStep } from "@/components/connect-rail";
 import { CurlExampleSection } from "@/components/curl-example-section";
 import Link from "@/components/link";
 import { McpOauthManagement } from "@/components/mcp-oauth-management";
@@ -33,7 +34,6 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { Label } from "@/components/ui/label";
-import { WizardStep } from "@/components/wizard-step";
 import { copyToClipboard } from "@/lib/clipboard";
 import config from "@/lib/config/config";
 import { useOrganization } from "@/lib/organization.query";
@@ -529,7 +529,7 @@ curl -X POST "${a2aEndpoint}" \\
 
   return (
     <div>
-      <WizardStep n={1} title="Agent Endpoint">
+      <ConnectStep variant="wizard" number={1} title="Agent Endpoint">
         <div className="space-y-3">
           <ConnectionUrlStep
             bare
@@ -561,9 +561,9 @@ curl -X POST "${a2aEndpoint}" \\
             </CodeBlock>
           </div>
         </div>
-      </WizardStep>
+      </ConnectStep>
 
-      <WizardStep n={2} title="Authentication">
+      <ConnectStep variant="wizard" number={2} title="Authentication">
         <div className="space-y-3">
           <p className="text-sm text-muted-foreground">
             Use a platform token for direct A2A calls. OAuth access tokens and
@@ -587,9 +587,9 @@ curl -X POST "${a2aEndpoint}" \\
             </p>
           )}
         </div>
-      </WizardStep>
+      </ConnectStep>
 
-      <WizardStep n={3} title="Call the agent" last>
+      <ConnectStep variant="wizard" number={3} title="Call the agent" last>
         <div className="space-y-3">
           <CurlExampleSection code={agentCardCurlCode} {...curlExampleProps} />
           <CurlExampleSection code={curlCode} {...curlExampleProps} />
@@ -665,7 +665,7 @@ curl -X POST "${a2aEndpoint}" \\
             .
           </p>
         </div>
-      </WizardStep>
+      </ConnectStep>
 
       <div className="mt-6 space-y-6 border-t pt-6">
         <h3 className="text-[17px] font-bold tracking-tight text-foreground">

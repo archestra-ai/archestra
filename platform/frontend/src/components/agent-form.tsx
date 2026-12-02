@@ -889,7 +889,7 @@ function SubagentsEditor({
           <div className="flex items-center gap-2">
             <Bot className="h-4 w-4 shrink-0 text-muted-foreground" />
             <span className="text-sm font-medium">All local agents</span>
-            <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+            <Badge size="xs" variant="outline">
               Local
             </Badge>
           </div>
@@ -1136,7 +1136,7 @@ function OutboundAgentsEditor({
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex items-center gap-2">
           <Label>External Agents</Label>
-          <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+          <Badge size="xs" variant="secondary">
             Beta
           </Badge>
         </div>

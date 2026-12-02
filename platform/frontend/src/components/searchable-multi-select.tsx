@@ -45,6 +45,13 @@ interface SearchableMultiSelectProps {
   contentAvoidCollisions?: PopoverContentProps["avoidCollisions"];
   listClassName?: string;
   maxBadgeDisplay?: number;
+  /**
+   * How a picked item's chip looks: `"tinted"` (default) is a secondary
+   * Badge; `"neutral"` is a grey, square-cornered chip for fields that list
+   * settings rather than tags, such as model modalities or the integrations
+   * an organization allows.
+   */
+  chipVariant?: "tinted" | "neutral";
   maxSelected?: number;
   minSelected?: number;
   id?: string;
@@ -74,6 +81,7 @@ export function SearchableMultiSelect({
   contentAvoidCollisions,
   listClassName,
   maxBadgeDisplay = 3,
+  chipVariant = "tinted",
   maxSelected,
   minSelected = 0,
   id,
@@ -84,6 +92,7 @@ export function SearchableMultiSelect({
   showSelectedBadges = true,
   selectedSuffix = "selected",
 }: SearchableMultiSelectProps) {
+  const triggerRef = React.useRef<HTMLDivElement>(null);
   const [open, setOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
 
@@ -145,10 +154,15 @@ export function SearchableMultiSelect({
     e.stopPropagation();
     if (disabled || value.length <= minSelected) return;
     onValueChange(value.filter((v) => v !== itemValue));
+    if (e.detail === 0) triggerRef.current?.focus();
   };
 
   const visibleBadges = selectedItems.slice(0, maxBadgeDisplay);
   const hiddenCount = selectedItems.length - maxBadgeDisplay;
+  const chipProps =
+    chipVariant === "neutral"
+      ? ({ variant: "outline", className: NEUTRAL_CHIP_CLASS } as const)
+      : ({ variant: "secondary" } as const);
 
   return (
     <Popover
@@ -157,6 +171,7 @@ export function SearchableMultiSelect({
     >
       <PopoverTrigger asChild>
         <div
+          ref={triggerRef}
           role="combobox"
           id={id}
           aria-label={ariaLabel}
@@ -195,7 +210,7 @@ export function SearchableMultiSelect({
             ) : showSelectedBadges ? (
               <>
                 {visibleBadges.map((item) => (
-                  <Badge key={item.value} variant="secondary">
+                  <Badge key={item.value} {...chipProps}>
                     {item.selectedContent ?? item.label}
                     <UnstyledButton
                       type="button"
@@ -219,7 +234,7 @@ export function SearchableMultiSelect({
                   </Badge>
                 ))}
                 {hiddenCount > 0 && (
-                  <Badge variant="secondary">+{hiddenCount} more</Badge>
+                  <Badge {...chipProps}>+{hiddenCount} more</Badge>
                 )}
               </>
             ) : (
@@ -242,6 +257,9 @@ export function SearchableMultiSelect({
         align={contentAlign ?? "start"}
         side={contentSide}
         avoidCollisions={contentAvoidCollisions}
+        onEscapeKeyDown={(event) => {
+          if (isImeComposing(event)) event.preventDefault();
+        }}
       >
         <div className="flex items-center border-b px-3 py-2">
           {showSearchIcon && (
@@ -311,7 +329,6 @@ export function SearchableMultiSelect({
                   }}
                   className={cn(
                     "relative flex w-full cursor-default select-none items-center justify-between rounded-sm px-2 py-1.5 text-left text-sm outline-none transition-colors hover:bg-accent hover:text-accent-foreground",
-                    isSelected && "bg-accent text-accent-foreground",
                     navigation.activeValue === item.value &&
                       "bg-accent text-accent-foreground",
                     isItemDisabled(item) &&
@@ -341,3 +358,6 @@ export function SearchableMultiSelect({
     </Popover>
   );
 }
+
+const NEUTRAL_CHIP_CLASS =
+  "gap-1.5 rounded-md bg-muted px-2 py-0.5 text-sm font-normal";

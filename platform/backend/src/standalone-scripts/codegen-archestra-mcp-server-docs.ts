@@ -89,6 +89,10 @@ const groupLabel = new Map<ArchestraToolGroupId, string>(
  * with no entry has no requirement beyond its RBAC permission.
  */
 const toolAccessNotes: Partial<Record<ArchestraToolShortName, string>> = {
+  get_resource_permissions:
+    "Requires a user or service account token. Reading the grants for every object of a type requires [`accessPolicies:read`](/docs/reference/permissions#accessPolicies:read). Reading one object's grants requires read or manage access to that object.",
+  update_resource_permissions:
+    "Requires a user or service account token. Changing the grants for every object of a type requires [`accessPolicies:update`](/docs/reference/permissions#accessPolicies:update). Changing one object's grants requires manage access to that object.",
   get_agent_skill_policy:
     "Also requires [`skill:read`](/docs/reference/permissions#skill:read). Returns an internal agent's skill activation policy.",
   patch_agent_skill_policy:
@@ -397,6 +401,7 @@ const toolPageGroups: Record<string, { slug: string; title: string }> = {
   Limits: { slug: "organization", title: "Organization" },
   Logs: { slug: "organization", title: "Organization" },
   Teams: { slug: "organization", title: "Organization" },
+  Permissions: { slug: "organization", title: "Organization" },
   Plugins: { slug: "organization", title: "Organization" },
 };
 

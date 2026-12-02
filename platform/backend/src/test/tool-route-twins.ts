@@ -190,6 +190,28 @@ export const TOOL_ROUTE_TWINS: Partial<
   set_app_lock: [RouteId.LockApp, RouteId.UnlockApp],
   publish_app: [RouteId.UpdateResourcePermissions],
   delete_app: [RouteId.DeleteApp],
+  get_openappa_yell: [RouteId.GetOpenAppaYell],
+  resolve_openappa_yell: [RouteId.UpdateOpenAppaYell],
+  list_openappa_yells: [RouteId.GetOpenAppaYells],
+  list_openappa_consults: [RouteId.GetOpenappaExternalConsults],
+  get_guardrails_policy: [RouteId.GetGuardrailsPolicy],
+  get_openappa_policy_tests: [RouteId.GetOpenAppaPolicyTests],
+  run_openappa_policy_tests: [RouteId.RunOpenAppaPolicyTests],
+  preview_guardrails_validation_change: [RouteId.InspectOpenAppaPolicyTests],
+  update_guardrails_validation: [RouteId.UpdateOpenAppaPolicyTests],
+  list_guardrails_battery_fits: [RouteId.GetOpenappaBatteryMatches],
+  inspect_guardrails_server: [RouteId.GetOpenappaCoverageTools],
+  validate_guardrails_policy: [RouteId.ValidateGuardrailsPolicy],
+  preview_guardrails_policy_change: [RouteId.ValidateGuardrailsPolicy],
+  update_guardrails_policy: [RouteId.UpdateGuardrailsPolicy],
+  bind_guardrails_credential: [RouteId.SetOpenappaCredentialBinding],
+  create_guardrails_repository: [RouteId.CreateAppaGithubRepository],
+  connect_guardrails_repository: [RouteId.ConfigureAppaGithubSync],
+  sync_guardrails_repository: [RouteId.UpdateAppaGithubSync],
+  get_guardrails_server_rules: [
+    RouteId.GetOpenappaServerRulesSource,
+    RouteId.GetOpenappaServerRulesFiles,
+  ],
   create_limit: [RouteId.CreateLimit],
   get_limits: [RouteId.GetLimits],
   update_limit: [RouteId.UpdateLimit],
@@ -255,40 +277,17 @@ export const TOOL_ONLY: Partial<Record<ArchestraToolShortName, string>> = {
   validate_app: "Static checks the model runs before publishing.",
   preview_app_tool: "Runs an assigned tool for the model to see its output.",
   get_app_diagnostics: "Reads the diagnostics the rendered app reported.",
+  get_guardrails_policy_change_status:
+    "Follows the pull request a policy change opened; no route does.",
+  preview_guardrails_server_rules_change:
+    "Checks a server rules draft; no route takes one.",
+  propose_guardrails_server_rules_change:
+    "Opens a pull request for a server's rules; no route does.",
+  get_guardrails_server_rules_change_status:
+    "Follows the pull request a rules change opened; no route does.",
   get_schedule_trigger_run_transcript:
     "REST opens a run as a new conversation instead of reading it.",
 };
-
-/**
- * Tools not sorted into the two lists above yet. It only shrinks: a module
- * leaves it when its tools and routes move onto shared services.
- */
-export const NOT_YET_MAPPED: ReadonlySet<ArchestraToolShortName> =
-  new Set<ArchestraToolShortName>([
-    "get_openappa_yell",
-    "resolve_openappa_yell",
-    "list_openappa_yells",
-    "list_openappa_consults",
-    "get_guardrails_policy",
-    "get_openappa_policy_tests",
-    "run_openappa_policy_tests",
-    "preview_guardrails_validation_change",
-    "update_guardrails_validation",
-    "list_guardrails_battery_fits",
-    "inspect_guardrails_server",
-    "validate_guardrails_policy",
-    "preview_guardrails_policy_change",
-    "update_guardrails_policy",
-    "bind_guardrails_credential",
-    "get_guardrails_policy_change_status",
-    "create_guardrails_repository",
-    "connect_guardrails_repository",
-    "sync_guardrails_repository",
-    "get_guardrails_server_rules",
-    "preview_guardrails_server_rules_change",
-    "propose_guardrails_server_rules_change",
-    "get_guardrails_server_rules_change_status",
-  ]);
 
 /**
  * Mutating tools that write no audit row, and why. The MCP surface bypasses

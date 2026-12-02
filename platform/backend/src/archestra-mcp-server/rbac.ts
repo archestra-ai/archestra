@@ -47,6 +47,8 @@ export const TOOL_PERMISSIONS: Record<
   get_guardrails_policy: { resource: "guardrailsPolicy", action: "read" },
   get_openappa_policy_tests: { resource: "guardrailsPolicy", action: "read" },
   run_openappa_policy_tests: { resource: "guardrailsPolicy", action: "update" },
+  // A reader's replay runs no live battery helper: those checks report
+  // cannot_run unless the caller may change the policy.
   preview_guardrails_validation_change: {
     resource: "guardrailsPolicy",
     action: "read",
@@ -88,10 +90,11 @@ export const TOOL_PERMISSIONS: Record<
     resource: "organizationSettings",
     action: "update",
   },
-  // A server's own rules take no Guardrails permission: the handlers allow
-  // whoever may open the server in the MCP registry to read them, and whoever
-  // may edit it there to propose a change.
-  get_guardrails_server_rules: null,
+  // A server's own rules take no Guardrails permission. Reading them takes
+  // mcpRegistry:read, as on the server rules routes, and the handler then
+  // allows only servers the caller may open. Proposing a change needs edit
+  // access to the server, which the handlers check.
+  get_guardrails_server_rules: { resource: "mcpRegistry", action: "read" },
   preview_guardrails_server_rules_change: null,
   propose_guardrails_server_rules_change: null,
   get_guardrails_server_rules_change_status: null,

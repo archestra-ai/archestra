@@ -10,7 +10,6 @@ import { describe, expect, test } from "vitest";
 import {
   AUDIT_NOT_YET_REVIEWED,
   CHECKS_ROUTE_PERMISSION_PER_CALL,
-  NOT_YET_MAPPED,
   TOOL_ONLY,
   TOOL_ROUTE_TWINS,
   UNAUDITED_MUTATING_TOOLS,
@@ -26,11 +25,9 @@ describe("tools and their REST routes", () => {
     const unsorted: string[] = [];
     const twice: string[] = [];
     for (const tool of ARCHESTRA_TOOL_SHORT_NAMES) {
-      const lists = [
-        tool in TOOL_ROUTE_TWINS,
-        tool in TOOL_ONLY,
-        NOT_YET_MAPPED.has(tool),
-      ].filter(Boolean).length;
+      const lists = [tool in TOOL_ROUTE_TWINS, tool in TOOL_ONLY].filter(
+        Boolean,
+      ).length;
       if (lists === 0) unsorted.push(tool);
       if (lists > 1) twice.push(tool);
     }

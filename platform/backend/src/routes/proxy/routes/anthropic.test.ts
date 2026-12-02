@@ -346,6 +346,69 @@ describe("Anthropic cost tracking", () => {
   });
 });
 
+describe("Anthropic answers without content", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // An Anthropic-compatible server can answer 200 with an error body and no
+  // `content`. The client gets that error, not a crash of the proxy.
+  test("relays an error body as a provider error", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    vi.spyOn(anthropicAdapterFactory, "createClient").mockImplementation(
+      () =>
+        ({
+          messages: {
+            create: () =>
+              Promise.resolve({
+                type: "error",
+                error: { type: "overloaded_error", message: "Overloaded" },
+              }),
+          },
+        }) as never,
+    );
+    const app = Fastify().withTypeProvider<ZodTypeProvider>();
+    app.setValidatorCompiler(validatorCompiler);
+    app.setSerializerCompiler(serializerCompiler);
+    app.setErrorHandler(handleServerError);
+    await app.register(anthropicProxyRoutes);
+    const agent = await makeAgent({ name: "Contentless Answer Agent" });
+    const owner = await makeUser();
+    await makeMember(owner.id, agent.organizationId);
+
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/anthropic/${agent.id}/v1/messages`,
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer test-key",
+          "x-archestra-virtual-key": await makePassthroughCredential({
+            organizationId: agent.organizationId,
+            ownerId: owner.id,
+          }),
+          "anthropic-version": "2023-06-01",
+          "x-api-key": "test-anthropic-key",
+        },
+        payload: {
+          model: "claude-opus-4-20250514",
+          messages: [{ role: "user", content: "Hello!" }],
+          max_tokens: 1024,
+        },
+      });
+
+      expect(response.statusCode, response.body).toBe(502);
+      expect(response.body).toContain("Overloaded");
+      expect(response.body).not.toContain("Cannot read properties");
+    } finally {
+      await app.close();
+    }
+  });
+});
+
 describe("Anthropic streaming mode", () => {
   let anthropicStubOptions: {
     includeToolUse?: boolean;

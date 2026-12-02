@@ -72,7 +72,7 @@ for (const input of ["wheel", "touch"] as const) {
       },
     ]);
     await page.goto("/settings/roles");
-    const opener = page.getByRole("button", { name: "Debug a role" });
+    const opener = page.getByRole("button", { name: "View as user" });
     await opener.click();
     const picker = page.getByRole("combobox", { name: "Select a user" });
     await picker.click();

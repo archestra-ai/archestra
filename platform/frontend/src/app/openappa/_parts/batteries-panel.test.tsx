@@ -1778,7 +1778,11 @@ test("an included battery links to its source on the Policy page; one not includ
   // The battery's dialog shows none of it.
   expect(within(jev).queryByText(/name = "jev.tool-call"/)).toBeNull();
   // The footer's button, not the corner's X.
-  await user.click(within(source).getByText("Close", { selector: "button" }));
+  await user.click(
+    within(
+      source.querySelector('[data-slot="dialog-footer"]') as HTMLElement,
+    ).getByRole("button", { name: "Close" }),
+  );
   await waitFor(() =>
     expect(screen.queryByRole("dialog", { name: "jev source" })).toBeNull(),
   );
@@ -1856,7 +1860,9 @@ test("search matches battery descriptions and clears the result set", async () =
     },
   ];
   show();
-  const search = await screen.findByPlaceholderText(/Search batteries by name/);
+  const search = await screen.findByPlaceholderText(
+    /Search by name, description, or namespace/,
+  );
   await userEvent.setup().type(search, "knowledge");
   expect(
     screen.getByRole("row", { name: /docs Knowledge rules/ }),
@@ -1957,9 +1963,9 @@ test("filters in the URL apply on load, so a reload or a link keeps them", async
   expect(
     screen.getByRole("combobox", { name: "Filter by status" }),
   ).toHaveTextContent("Configured");
-  expect(screen.getByPlaceholderText(/Search batteries by name/)).toHaveValue(
-    "github",
-  );
+  expect(
+    screen.getByPlaceholderText(/Search by name, description, or namespace/),
+  ).toHaveValue("github");
 });
 
 test("an unknown status in the URL shows every battery", async () => {
@@ -1996,7 +2002,7 @@ test("pagination shows the next page and search returns to the first", async () 
   await userEvent
     .setup()
     .type(
-      screen.getByPlaceholderText(/Search batteries by name/),
+      screen.getByPlaceholderText(/Search by name, description, or namespace/),
       "battery-01",
     );
   expect(

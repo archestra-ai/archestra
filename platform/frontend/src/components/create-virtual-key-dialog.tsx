@@ -420,8 +420,8 @@ export function CreateVirtualKeyDialog({
       title={
         createdKeyValue
           ? isPassthrough
-            ? "Passthrough Virtual Key Created"
-            : "Standard Virtual Key Created"
+            ? "Passthrough virtual key created"
+            : "Standard virtual key created"
           : `New ${isPassthrough ? "passthrough key" : "virtual key"}${
               targetLabel ? ` for ${targetLabel}` : ""
             }`

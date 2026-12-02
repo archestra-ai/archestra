@@ -1850,6 +1850,269 @@ describe("CompactToolGroup", () => {
     fireEvent.click(queued);
     expect(screen.getByText("Queued")).toBeVisible();
   });
+
+  it("orders parallel blocked calls, out-of-order remedies, and retries together while keeping remedy cards plain", () => {
+    mockGetToolShortName.mockImplementation((name: string) =>
+      name.startsWith("archestra__") ? name.slice("archestra__".length) : null,
+    );
+    const blockedEntry = (
+      id: string,
+      tool: string,
+      args: Record<string, unknown>,
+      offerId: string,
+    ) => {
+      const ruling = `[appa] Blocked.\n  - archestra__execute_remedy_plan(offer_id: "${offerId}", plan: "Accept")`;
+      return {
+        kind: "tool" as const,
+        key: id,
+        toolName: "archestra__get_remedy_plans",
+        part: {
+          type: "tool-archestra__get_remedy_plans",
+          state: "output-available",
+          toolCallId: id,
+          input: {
+            tool,
+            arguments: JSON.stringify(args),
+            ruling,
+            notice: { v: 1, call_id: id },
+          },
+          output: ruling,
+        } as never,
+        toolResultPart: null,
+        errorText: undefined,
+      };
+    };
+    const remedyEntry = (id: string, offerId: string, viaRunTool = false) => ({
+      kind: "tool" as const,
+      key: id,
+      toolName: viaRunTool
+        ? "archestra__run_tool"
+        : "archestra__execute_remedy_plan",
+      part: {
+        type: viaRunTool
+          ? "tool-archestra__run_tool"
+          : "tool-archestra__execute_remedy_plan",
+        state: "output-available",
+        toolCallId: id,
+        input: viaRunTool
+          ? {
+              tool_name: "archestra__execute_remedy_plan",
+              tool_args: { offer_id: offerId, plan: "Accept" },
+            }
+          : { offer_id: offerId, plan: "Accept" },
+        output: "[appa] Authorized.",
+      } as never,
+      toolResultPart: null,
+      errorText: undefined,
+    });
+    const regularEntry = (
+      id: string,
+      toolName: string,
+      input: Record<string, unknown>,
+    ) => ({
+      kind: "tool" as const,
+      key: id,
+      toolName,
+      part: {
+        type: `tool-${toolName}`,
+        state: "output-available",
+        toolCallId: id,
+        input,
+        output: "ok",
+      } as never,
+      toolResultPart: null,
+      errorText: undefined,
+    });
+
+    const { container } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CompactToolGroup
+          tools={[
+            blockedEntry(
+              "blocked-1",
+              "fs__read_file",
+              { path: "/etc/archestra/incidents/inc-482-timeline.md" },
+              "offer_a",
+            ),
+            regularEntry("allowed-1", "fs__list_dir", { path: "/etc" }),
+            blockedEntry(
+              "blocked-2",
+              "fs__read_file",
+              { path: "/etc/archestra/runbooks/eu-west-failover.md" },
+              "offer_b",
+            ),
+            remedyEntry("remedy-2", "offer_b", true),
+            remedyEntry("remedy-1", "offer_a"),
+            regularEntry("retry-2", "fs__read_file", {
+              path: "/etc/archestra/runbooks/eu-west-failover.md",
+            }),
+            regularEntry("retry-1", "fs__read_file", {
+              path: "/etc/archestra/incidents/inc-482-timeline.md",
+            }),
+          ]}
+        />
+      </QueryClientProvider>,
+    );
+
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "read file (blocked)",
+      "execute remedy plan",
+      "read file",
+      "list dir",
+      "read file (blocked)",
+      "execute remedy plan",
+      "read file",
+    ]);
+    expect(container.querySelector("fieldset")).toBeNull();
+
+    const remedyButtons = screen.getAllByRole("button", {
+      name: "execute remedy plan",
+    });
+    fireEvent.click(remedyButtons[0]);
+    expect(
+      screen.getByText("archestra__execute_remedy_plan"),
+    ).toBeInTheDocument();
+    expect(container).toHaveTextContent('"offer_id": "offer_a"');
+  });
+
+  it("keeps failed retries and omitted-tool_args run_tool retries ordered right after their remedy", () => {
+    mockGetToolShortName.mockImplementation((name: string) =>
+      name.startsWith("archestra__") ? name.slice("archestra__".length) : null,
+    );
+    const rulingA =
+      '[appa] Blocked.\n  - archestra__execute_remedy_plan(offer_id: "offer_err", plan: "Accept")';
+    const rulingB =
+      '[appa] Blocked.\n  - archestra__execute_remedy_plan(offer_id: "offer_whoami", plan: "Accept")';
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CompactToolGroup
+          tools={[
+            {
+              kind: "tool",
+              key: "blocked-err",
+              toolName: "archestra__get_remedy_plans",
+              part: {
+                type: "tool-archestra__get_remedy_plans",
+                state: "output-available",
+                toolCallId: "blocked-err",
+                input: {
+                  tool: "fs__read_file",
+                  arguments: JSON.stringify({ path: "/missing.md" }),
+                  ruling: rulingA,
+                  notice: { v: 1, call_id: "blocked-err" },
+                },
+                output: rulingA,
+              } as never,
+              toolResultPart: null,
+              errorText: undefined,
+            },
+            {
+              kind: "tool",
+              key: "blocked-whoami",
+              toolName: "archestra__get_remedy_plans",
+              part: {
+                type: "tool-archestra__get_remedy_plans",
+                state: "output-available",
+                toolCallId: "blocked-whoami",
+                input: {
+                  tool: "archestra__whoami",
+                  arguments: "{}",
+                  ruling: rulingB,
+                  notice: { v: 1, call_id: "blocked-whoami" },
+                },
+                output: rulingB,
+              } as never,
+              toolResultPart: null,
+              errorText: undefined,
+            },
+            {
+              kind: "tool",
+              key: "clock",
+              toolName: "workspace__clock",
+              part: {
+                type: "tool-workspace__clock",
+                state: "output-available",
+                toolCallId: "clock",
+                input: {},
+                output: "noon",
+              } as never,
+              toolResultPart: null,
+              errorText: undefined,
+            },
+            {
+              kind: "tool",
+              key: "remedy-whoami",
+              toolName: "archestra__execute_remedy_plan",
+              part: {
+                type: "tool-archestra__execute_remedy_plan",
+                state: "output-available",
+                toolCallId: "remedy-whoami",
+                input: { offer_id: "offer_whoami", plan: "Accept" },
+                output: "[appa] Authorized.",
+              } as never,
+              toolResultPart: null,
+              errorText: undefined,
+            },
+            {
+              kind: "tool",
+              key: "remedy-err",
+              toolName: "archestra__execute_remedy_plan",
+              part: {
+                type: "tool-archestra__execute_remedy_plan",
+                state: "output-available",
+                toolCallId: "remedy-err",
+                input: { offer_id: "offer_err", plan: "Accept" },
+                output: "[appa] Authorized.",
+              } as never,
+              toolResultPart: null,
+              errorText: undefined,
+            },
+            {
+              kind: "tool",
+              key: "retry-whoami",
+              toolName: "archestra__run_tool",
+              part: {
+                type: "tool-archestra__run_tool",
+                state: "output-available",
+                toolCallId: "retry-whoami",
+                input: { tool_name: "whoami" },
+                output: "me",
+              } as never,
+              toolResultPart: null,
+              errorText: undefined,
+            },
+            {
+              kind: "tool",
+              key: "retry-err",
+              toolName: "fs__read_file",
+              part: {
+                type: "tool-fs__read_file",
+                state: "output-error",
+                toolCallId: "retry-err",
+                input: { path: "/missing.md" },
+                errorText: "ENOENT",
+              } as never,
+              toolResultPart: null,
+              errorText: "ENOENT",
+            },
+          ]}
+        />
+      </QueryClientProvider>,
+    );
+
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "read file (blocked)",
+      "execute remedy plan",
+      "read file (error)",
+      "whoami (blocked)",
+      "execute remedy plan",
+      "whoami",
+      "clock",
+    ]);
+  });
 });
 
 /**

@@ -1,5 +1,5 @@
 import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { PERSISTED_QUERY_META } from "@/lib/query-persistence";
 import { throwOnApiError } from "@/lib/utils/api";
 
@@ -180,6 +180,7 @@ export function useAssignableTeams(params: {
 export function useTeamsPaginated(params: TeamsPaginatedParams) {
   return useQuery({
     queryKey: ["teams", "paginated", params],
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const { data, error } = await getTeams({ query: params });
       throwOnApiError(error, { toastOnError: false });

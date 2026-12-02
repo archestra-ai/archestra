@@ -607,6 +607,52 @@ describe("McpServerRuntimeManager", () => {
     });
   });
 
+  // Narrower than `!isEnabled`: only a deployment whose Kubernetes config did
+  // not load has no cluster. Callers that must not leave workloads behind (the
+  // built-in browser's teardown) skip their cluster work on this alone.
+  describe("hasNoCluster", () => {
+    beforeEach(() => {
+      vi.clearAllMocks();
+      mockK8sDeploymentInstances.length = 0;
+    });
+
+    test("is true when the Kubernetes config fails to load", async () => {
+      const mockLoadFromDefault = vi
+        .spyOn(k8s.KubeConfig.prototype, "loadFromDefault")
+        .mockImplementation(() => {
+          throw new Error("Failed to load kubeconfig");
+        });
+
+      const { McpServerRuntimeManager } = await import("./manager");
+      const manager = new McpServerRuntimeManager();
+
+      expect(manager.hasNoCluster).toBe(true);
+
+      mockLoadFromDefault.mockRestore();
+    });
+
+    test("is false with a cluster, also after the runtime was shut down", async () => {
+      const mockLoadFromDefault = vi
+        .spyOn(k8s.KubeConfig.prototype, "loadFromDefault")
+        .mockImplementation(() => {});
+      const mockMakeApiClient = vi
+        .spyOn(k8s.KubeConfig.prototype, "makeApiClient")
+        .mockReturnValue({} as k8s.CoreV1Api);
+
+      const { McpServerRuntimeManager } = await import("./manager");
+      const manager = new McpServerRuntimeManager();
+      expect(manager.hasNoCluster).toBe(false);
+
+      await manager.shutdown();
+
+      expect(manager.isEnabled).toBe(false);
+      expect(manager.hasNoCluster).toBe(false);
+
+      mockLoadFromDefault.mockRestore();
+      mockMakeApiClient.mockRestore();
+    });
+  });
+
   describe("status transitions", () => {
     beforeEach(() => {
       vi.clearAllMocks();

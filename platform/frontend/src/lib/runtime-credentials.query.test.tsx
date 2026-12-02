@@ -4,10 +4,11 @@ import {
   QueryClientProvider,
   useQuery,
 } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
 import type { ReactNode } from "react";
+import { toast } from "sonner";
 import {
   afterAll,
   afterEach,
@@ -16,6 +17,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
 import {
   clearPersistedQueryCache,
@@ -27,6 +29,7 @@ import {
   runtimeCredentialsQueryKey,
   useCreateRuntimeCredential,
   useRuntimeCredentials,
+  useUpdateRuntimeCredential,
 } from "./runtime-credentials.query";
 
 const API_ORIGIN = "http://localhost:9000";
@@ -162,5 +165,35 @@ describe("useCreateRuntimeCredential", () => {
     });
 
     await waitFor(() => expect(result.current.grants.data).toBe(2));
+  });
+});
+
+describe("useUpdateRuntimeCredential", () => {
+  it("announces a renamed credential by its new name", async () => {
+    server.use(
+      http.patch(`${API_ORIGIN}/api/credentials/github`, () =>
+        HttpResponse.json({ ...definition, name: "Deploy token" }),
+      ),
+    );
+    const success = vi.spyOn(toast, "success");
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useUpdateRuntimeCredential(), {
+      wrapper,
+    });
+
+    await act(() =>
+      result.current.mutateAsync({
+        key: "github",
+        name: definition.name,
+        body: { name: "Deploy token" },
+      }),
+    );
+
+    expect(success).toHaveBeenCalledWith("Deploy token updated");
   });
 });

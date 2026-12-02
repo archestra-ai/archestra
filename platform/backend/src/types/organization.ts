@@ -1,19 +1,25 @@
 import {
   AgentRuntimeTierSettingsSchema,
+  APP_NAME_MAX_LENGTH,
+  APP_NAME_PATTERN,
+  APP_NAME_RULE_MESSAGE,
   BM25_B_MAX,
   BM25_B_MIN,
   BM25_K1_MAX,
   BM25_K1_MIN,
   ContextualRetrievalModeSchema,
   EmbeddingDimensionsSchema,
+  hasPngSignature,
   KnowledgeConnectorOverridesSchema,
   MAX_FAVICON_SIZE_BYTES,
+  MAX_LOGO_SIZE_BYTES,
   MessagingChannelOverridesSchema,
   ModelProviderOverridesSchema,
   OAUTH_ACCESS_TOKEN_MAX_LIFETIME_SECONDS,
   OAUTH_ACCESS_TOKEN_MIN_LIFETIME_SECONDS,
   OrganizationCustomFontSchema,
   OrganizationThemeSchema,
+  PNG_DATA_URI_PREFIX,
   PopularAgentOverridesSchema,
   RoleAssignmentSchema,
   SESSION_MAX_AGE_MAX_SECONDS,
@@ -41,11 +47,8 @@ import {
 import { LimitCleanupIntervalSchema } from "./limit";
 import { RetiredSharingUpdateFieldSchema } from "./visibility";
 
-const DATA_URI_PREFIX = "data:image/png;base64,";
 const GIF_DATA_URI_PREFIX = "data:image/gif;base64,";
 const SVG_DATA_URI_PREFIX = "data:image/svg+xml;base64,";
-const MAX_LOGO_SIZE_BYTES = 2 * 1024 * 1024; // 2 MB decoded
-const PNG_MAGIC_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 // "GIF87a" or "GIF89a"
 const GIF87A_MAGIC_BYTES = [0x47, 0x49, 0x46, 0x38, 0x37, 0x61];
 const GIF89A_MAGIC_BYTES = [0x47, 0x49, 0x46, 0x38, 0x39, 0x61];
@@ -66,7 +69,7 @@ const Base64PngSchema = z
   .superRefine((val, ctx) => {
     if (val === null) return;
 
-    if (!val.startsWith(DATA_URI_PREFIX)) {
+    if (!val.startsWith(PNG_DATA_URI_PREFIX)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: "Logo must be a PNG image in data URI format",
@@ -74,7 +77,7 @@ const Base64PngSchema = z
       return;
     }
 
-    const base64Payload = val.slice(DATA_URI_PREFIX.length);
+    const base64Payload = val.slice(PNG_DATA_URI_PREFIX.length);
 
     // Validate Base64 encoding via round-trip
     const decoded = Buffer.from(base64Payload, "base64");
@@ -95,10 +98,7 @@ const Base64PngSchema = z
     }
 
     // Verify PNG magic bytes
-    if (
-      decoded.length < PNG_MAGIC_BYTES.length ||
-      !PNG_MAGIC_BYTES.every((byte, i) => decoded[i] === byte)
-    ) {
+    if (!hasPngSignature(decoded)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: "Logo must contain valid PNG image data",
@@ -112,8 +112,11 @@ const Base64PngSchema = z
  * stored before the limit stays until it is replaced.
  */
 const FaviconSchema = Base64PngSchema.superRefine((val, ctx) => {
-  if (val === null || !val.startsWith(DATA_URI_PREFIX)) return;
-  const bytes = Buffer.from(val.slice(DATA_URI_PREFIX.length), "base64").length;
+  if (val === null || !val.startsWith(PNG_DATA_URI_PREFIX)) return;
+  const bytes = Buffer.from(
+    val.slice(PNG_DATA_URI_PREFIX.length),
+    "base64",
+  ).length;
   if (bytes > MAX_FAVICON_SIZE_BYTES) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -133,7 +136,7 @@ const Base64LogoSchema = z
   .transform((val, ctx) => {
     if (val === null) return val;
 
-    const isPng = val.startsWith(DATA_URI_PREFIX);
+    const isPng = val.startsWith(PNG_DATA_URI_PREFIX);
     const isSvg = val.startsWith(SVG_DATA_URI_PREFIX);
     if (!isPng && !isSvg) {
       ctx.addIssue({
@@ -143,7 +146,7 @@ const Base64LogoSchema = z
       return z.NEVER;
     }
 
-    const prefix = isPng ? DATA_URI_PREFIX : SVG_DATA_URI_PREFIX;
+    const prefix = isPng ? PNG_DATA_URI_PREFIX : SVG_DATA_URI_PREFIX;
     const base64Payload = val.slice(prefix.length);
     const decoded = Buffer.from(base64Payload, "base64");
     if (decoded.toString("base64") !== base64Payload) {
@@ -162,10 +165,7 @@ const Base64LogoSchema = z
     }
 
     if (isPng) {
-      if (
-        decoded.length < PNG_MAGIC_BYTES.length ||
-        !PNG_MAGIC_BYTES.every((byte, i) => decoded[i] === byte)
-      ) {
+      if (!hasPngSignature(decoded)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           message: "Logo must contain valid PNG image data",
@@ -201,7 +201,7 @@ export const Base64ImageSchema = z
   .superRefine((val, ctx) => {
     if (val === null) return;
 
-    const isPng = val.startsWith(DATA_URI_PREFIX);
+    const isPng = val.startsWith(PNG_DATA_URI_PREFIX);
     const isGif = val.startsWith(GIF_DATA_URI_PREFIX);
     if (!isPng && !isGif) {
       ctx.addIssue({
@@ -212,7 +212,7 @@ export const Base64ImageSchema = z
     }
 
     const base64Payload = val.slice(
-      isPng ? DATA_URI_PREFIX.length : GIF_DATA_URI_PREFIX.length,
+      isPng ? PNG_DATA_URI_PREFIX.length : GIF_DATA_URI_PREFIX.length,
     );
 
     const decoded = Buffer.from(base64Payload, "base64");
@@ -233,10 +233,7 @@ export const Base64ImageSchema = z
     }
 
     if (isPng) {
-      if (
-        decoded.length < PNG_MAGIC_BYTES.length ||
-        !PNG_MAGIC_BYTES.every((byte, i) => decoded[i] === byte)
-      ) {
+      if (!hasPngSignature(decoded)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           message: "Image must contain valid PNG data",
@@ -471,25 +468,15 @@ export const InsertOrganizationSchema = createInsertSchema(
   appsHackathonRecorderEnabled: true,
 });
 /**
- * The white-label app name is not only shown in the UI: it is substituted into
- * the built-in skills' stored name, description, and body, which are later
- * served through the skill catalog and read as model context. A free-form
- * string would therefore let the substitution introduce line breaks, markdown
- * structure, or imperative text into that context, so the name is held to a
- * single line of ordinary label characters: it must start with a letter or
- * digit, and may then contain letters, digits, spaces, and the punctuation that
- * appears in real product names. Newlines, control characters, and markdown
- * syntax (`#`, `*`, backticks, brackets, angle brackets, pipes) are rejected.
- * Clearing the name is done with `null`, not an empty string.
+ * The white-label app name, held to the rule the Appearance form shows at the
+ * field (see APP_NAME_PATTERN for why it is this strict). Clearing the name is
+ * done with `null`, not an empty string.
  */
 const AppNameSchema = z
   .string()
   .min(1)
-  .max(100)
-  .regex(
-    /^[\p{L}\p{N}][\p{L}\p{N} .,'’\-&()+:!?_/]*$/u,
-    "App name must be a single line starting with a letter or digit, and may only contain letters, digits, spaces, and the punctuation . , ' - & ( ) + : ! ? _ /",
-  );
+  .max(APP_NAME_MAX_LENGTH)
+  .regex(APP_NAME_PATTERN, APP_NAME_RULE_MESSAGE);
 
 export const UpdateAppearanceSettingsSchema = z.object({
   theme: OrganizationThemeSchema.optional(),

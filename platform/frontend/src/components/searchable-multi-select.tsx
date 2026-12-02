@@ -12,6 +12,7 @@ import {
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useListboxNavigation } from "@/lib/hooks/use-listbox-navigation";
 import { matchesSearchTokens } from "@/lib/search-tokens";
+import { isImeComposing } from "@/lib/utils/ime";
 import { cn } from "@/lib/utils/tailwind";
 
 interface SearchableMultiSelectProps {
@@ -91,6 +92,7 @@ export function SearchableMultiSelect({
   showSelectedBadges = true,
   selectedSuffix = "selected",
 }: SearchableMultiSelectProps) {
+  const triggerRef = React.useRef<HTMLDivElement>(null);
   const [open, setOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
 
@@ -152,6 +154,7 @@ export function SearchableMultiSelect({
     e.stopPropagation();
     if (disabled || value.length <= minSelected) return;
     onValueChange(value.filter((v) => v !== itemValue));
+    if (e.detail === 0) triggerRef.current?.focus();
   };
 
   const visibleBadges = selectedItems.slice(0, maxBadgeDisplay);
@@ -168,6 +171,7 @@ export function SearchableMultiSelect({
     >
       <PopoverTrigger asChild>
         <div
+          ref={triggerRef}
           role="combobox"
           id={id}
           aria-label={ariaLabel}
@@ -210,11 +214,12 @@ export function SearchableMultiSelect({
                     {item.selectedContent ?? item.label}
                     <UnstyledButton
                       type="button"
-                      aria-label="Remove selected item"
+                      aria-label={`Remove ${item.label}`}
                       disabled={disabled || value.length <= minSelected}
                       className="ml-1 ring-offset-background rounded-full outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
                           handleRemoveItem(item.value, e);
                         }
                       }}
@@ -252,6 +257,9 @@ export function SearchableMultiSelect({
         align={contentAlign ?? "start"}
         side={contentSide}
         avoidCollisions={contentAvoidCollisions}
+        onEscapeKeyDown={(event) => {
+          if (isImeComposing(event)) event.preventDefault();
+        }}
       >
         <div className="flex items-center border-b px-3 py-2">
           {showSearchIcon && (
@@ -260,11 +268,14 @@ export function SearchableMultiSelect({
           <input
             {...navigation.inputProps}
             onKeyDown={(event) => {
+              if (event.key === "Enter" && isImeComposing(event)) {
+                event.preventDefault();
+                return;
+              }
               if (
                 allowCustom &&
                 event.key === "Enter" &&
                 navigation.activeValue === null &&
-                !event.nativeEvent.isComposing &&
                 !event.altKey &&
                 !event.ctrlKey &&
                 !event.metaKey

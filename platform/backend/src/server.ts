@@ -102,6 +102,7 @@ import { ngrokTunnelManager } from "@/ngrok-tunnel-manager";
 import { initializeObservabilityMetrics } from "@/observability";
 import { activeUsersMetricCollector } from "@/observability/metrics/active-users";
 import { reportAbnormalPreviousTermination } from "@/observability/previous-termination-report";
+import { productAnalytics } from "@/observability/product-analytics";
 // oxlint-disable-next-line no-restricted-imports -- dual-licensed, self-guards on the license flag
 import { rumExporter } from "@/observability/rum/exporter.ee";
 import { createCachedOpenApiRouteHandler } from "@/openapi/cached-openapi-route";
@@ -194,6 +195,8 @@ import {
 
 async function flushShutdownTelemetry(): Promise<void> {
   if (!isMainModule) return;
+  // Send product events still waiting for their batch.
+  await productAnalytics.flush();
   // Deliver queued error reports before exit; resolves at once without Sentry.
   await Sentry.flush(SENTRY_SHUTDOWN_FLUSH_TIMEOUT_MS);
   await (await import("./observability/tracing/sdk")).shutdownTelemetry();
@@ -1405,6 +1408,10 @@ function registerWebServerShutdown(
         fastify.log.info("Public-endpoints listener closed");
       }
 
+      // A run or chat aborted by shutdown leaves its loopback connections
+      // open, and close() waits on them until the forced exit, which skips the
+      // cleanup below. The request drain has finished, so nothing is cut short.
+      fastify.server.closeAllConnections();
       await fastify.close();
       fastify.log.info("Main server closed");
       await drainBackgroundWork();
@@ -1649,6 +1656,10 @@ const startWorker = async () => {
 
       try {
         await Promise.all([drainLlmProxyRequests(healthServer), stoppedWorker]);
+        // A run aborted at the worker deadline leaves its loopback connections
+        // open, and close() waits on them until the forced exit. Everything
+        // admitted has finished by now, so nothing is cut short.
+        healthServer.server.closeAllConnections();
         await healthServer.close();
         await drainBackgroundWork();
         // SPDX-SnippetBegin

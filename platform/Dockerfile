@@ -177,7 +177,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # on every boot (KinD recreates its node each run and its containerd cannot see
 # the host Docker image cache). tagged to match the engine ref the rendered
 # manifest uses, so imagePullPolicy: IfNotPresent finds it locally.
-FROM dhi.io/node:24.22.3-alpine3.23-dev@sha256:46ca2931c263986bd0dd5bc7d4189ae4a54c9bfd2aea30763f7774a0c8149620 AS dagger-engine-image
+FROM dhi.io/node:24.23.0-alpine3.23-dev@sha256:593b05b0739c35aa9cc0a452822130c785c922675a9b0afbd5c5e35ace7042e6 AS dagger-engine-image
 ARG TARGETARCH
 ARG DAGGER_VERSION
 RUN apk add --no-cache skopeo
@@ -234,7 +234,7 @@ RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
 # The script uses paths relative to / so that
 # .github/scripts/test_archestra_cli_image_stage.py can run it in a directory
 # of its own.
-FROM --platform=$BUILDPLATFORM dhi.io/node:24.22.3-alpine3.23-dev@sha256:46ca2931c263986bd0dd5bc7d4189ae4a54c9bfd2aea30763f7774a0c8149620 AS archestra-cli-release
+FROM --platform=$BUILDPLATFORM dhi.io/node:24.23.0-alpine3.23-dev@sha256:593b05b0739c35aa9cc0a452822130c785c922675a9b0afbd5c5e35ace7042e6 AS archestra-cli-release
 WORKDIR /
 COPY archestra-cli/release.lock.json ./release.lock.json
 RUN <<'ARCHESTRA_CLI_RELEASE'
@@ -299,7 +299,7 @@ rm "$sums"
 printf '{ "version": "%s" }\n' "$version" > manifest.json
 ARCHESTRA_CLI_RELEASE
 
-FROM dhi.io/node:24.22.3-alpine3.23-dev@sha256:46ca2931c263986bd0dd5bc7d4189ae4a54c9bfd2aea30763f7774a0c8149620 AS base
+FROM dhi.io/node:24.23.0-alpine3.23-dev@sha256:593b05b0739c35aa9cc0a452822130c785c922675a9b0afbd5c5e35ace7042e6 AS base
 
 # Enable pnpm
 ENV PNPM_HOME="/pnpm"
@@ -541,8 +541,8 @@ RUN node /tmp/prune-backend-deploy.mjs /prod/backend
 # The same hardened Node release without the -dev tools: no shell, no apk, only
 # node and its libraries. The Kubernetes image is built on it (unified-slim).
 # Keep its digest on the same Node release as the -dev pin below.
-FROM dhi.io/node:24.22.3-alpine3.23@sha256:056085462c7ee6d47db4e10ab26a9ff63c6cb4c1b88473096ec9c3660345cb54 AS runtime-base-distroless
-FROM dhi.io/node:24.22.3-alpine3.23-dev@sha256:46ca2931c263986bd0dd5bc7d4189ae4a54c9bfd2aea30763f7774a0c8149620 AS runtime
+FROM dhi.io/node:24.23.0-alpine3.23@sha256:c69cfc68ad97f68d46946f2280d012a886aaf1e3c17f8f1b3a06b5485d117708 AS runtime-base-distroless
+FROM dhi.io/node:24.23.0-alpine3.23-dev@sha256:593b05b0739c35aa9cc0a452822130c785c922675a9b0afbd5c5e35ace7042e6 AS runtime
 WORKDIR /app
 # The hardened image runs as UID 1000 by default. This stage installs packages,
 # and the full image starts as root (see the archestra user below).
@@ -605,9 +605,10 @@ RUN apk --no-cache upgrade && \
     apk add --no-cache --upgrade "libcurl>=8.20.0-r0" && \
     # CVE-2026-63076, CVE-2026-63075, CVE-2026-63072, CVE-2026-54874, CVE-2026-18798,
     # CVE-2026-14457, CVE-2026-14456: OpenSSL vulnerabilities (HIGH) fixed in 3.5.8-r0.
+    # CVE-2026-107493, CVE-2026-84786: OpenSSL vulnerabilities (HIGH) fixed in 3.5.10-r0.
     # Only the libraries are installed here (the `openssl` CLI package is not), so the
     # floors go on libcrypto3/libssl3.
-    apk add --no-cache --upgrade "libcrypto3>=3.5.8-r0" "libssl3>=3.5.8-r0" && \
+    apk add --no-cache --upgrade "libcrypto3>=3.5.10-r0" "libssl3>=3.5.10-r0" && \
     # CVE-2026-4738 (zlib, CRITICAL, fixed in 1.4-r0) and CVE-2026-107891 (musl, HIGH,
     # fixed in 1.2.5-r24).
     apk add --no-cache --upgrade "zlib>=1.4-r0" "musl>=1.2.5-r24" "musl-utils>=1.2.5-r24" && \
@@ -830,8 +831,19 @@ COPY docker/dagger-engine.quickstart.yaml /app/dagger-engine.quickstart.yaml
 # keep this version in step with the Agent Runtime prerequisites in
 # docs/pages/platform-deployment.md.
 ARG AGENT_SANDBOX_VERSION=v1.0.1
-RUN wget -O /app/agent-sandbox.quickstart.yaml \
-        "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/${AGENT_SANDBOX_VERSION}/sandbox-with-extensions.yaml" && \
+# GitHub answers a release download with a short-lived signed link, and that
+# link is sometimes refused the moment it is issued. BusyBox wget has no retry
+# option, so retry here; each attempt gets a new link.
+RUN attempt=1; \
+    until wget -q -T 60 -O /app/agent-sandbox.quickstart.yaml \
+        "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/${AGENT_SANDBOX_VERSION}/sandbox-with-extensions.yaml"; do \
+        if [ "$attempt" -ge 3 ]; then \
+            echo "ERROR: could not download the Agent Sandbox manifest" >&2; \
+            exit 1; \
+        fi; \
+        attempt=$((attempt + 1)); \
+        sleep 5; \
+    done && \
     echo "460c1e0272c793c98de82482aed57db1bddb0afcb979c19325dc6cc52289c44c  /app/agent-sandbox.quickstart.yaml" | sha256sum -c -
 # The pre-baked Dagger Engine docker-archive. Quickstart kind-loads it into the
 # embedded node at boot so the engine starts offline instead of pulling ~352MB

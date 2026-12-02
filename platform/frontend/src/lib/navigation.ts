@@ -5,6 +5,7 @@ import {
   useNavigationType,
   useParams as useRouteParams,
 } from "react-router";
+import { navigationGuard } from "@/lib/navigation-guard";
 
 /**
  * The app's navigation API. Every component navigates through this module and
@@ -39,16 +40,20 @@ export function useRouter(): AppRouter {
   return useMemo<AppRouter>(
     () => ({
       push: (href, options) => {
-        navigate(href, {
-          preventScrollReset: keepsScrollPosition(href, options),
-          state: scrollStateOf(options),
+        navigationGuard.request(href, () => {
+          navigate(href, {
+            preventScrollReset: keepsScrollPosition(href, options),
+            state: scrollStateOf(options),
+          });
         });
       },
       replace: (href, options) => {
-        navigate(href, {
-          replace: true,
-          preventScrollReset: keepsScrollPosition(href, options),
-          state: scrollStateOf(options),
+        navigationGuard.request(href, () => {
+          navigate(href, {
+            replace: true,
+            preventScrollReset: keepsScrollPosition(href, options),
+            state: scrollStateOf(options),
+          });
         });
       },
       back: () => {

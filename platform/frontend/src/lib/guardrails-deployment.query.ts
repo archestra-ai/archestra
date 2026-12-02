@@ -57,6 +57,20 @@ export function useGuardrailsDeployment({
     refetchInterval: poll ? 10_000 : 60_000,
   });
 }
+/**
+ * Whether the viewer can turn Guardrails enforcement on: they may change the
+ * setting and may open the Guardrails page that has the switch. The sidebar's
+ * "Enable AI Guardrails" row is a call to act, so it is shown to these people
+ * only; anyone else landed on "403" from it.
+ */
+export function useCanEnableGuardrails(): boolean {
+  const { data } = useHasPermissions({
+    organizationSettings: ["update"],
+    guardrailsPolicy: ["read"],
+  });
+  return data === true;
+}
+
 export function useUpdateGuardrailsMode() {
   return useUpdateDeployment((mode: GuardrailsMode) => ({ mode }), {
     successToast: (saved) => GUARDRAILS_MODE_TOAST[saved.mode],
@@ -107,6 +121,7 @@ export function useUpdateUnsupportedClientAction() {
     (unsupportedClientAction: Deployment["unsupportedClientAction"]) => ({
       unsupportedClientAction,
     }),
+    { successToast: () => "Other clients setting saved" },
   );
 }
 

@@ -77,7 +77,10 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          # History and tags without file contents: the job needs them only to
+          # find the previous platform release tag. A full clone is about 1 GB.
           fetch-depth: 0
+          filter: blob:none
           ref: ${{ github.sha }}
       - name: Resolve release build inputs
         id: inputs
@@ -121,6 +124,7 @@ jobs:
         uses: $/.github/actions/scan-docker-image
         with:
           image: ${{ steps.image.outputs.reference }}
+          vex-image: ${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}
           platform: linux/${{ matrix.arch }}
           exit-code: "true"
       - name: Record successful scan

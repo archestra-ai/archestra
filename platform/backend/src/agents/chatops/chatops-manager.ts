@@ -19,6 +19,7 @@ import { resolveRunToolTarget } from "@/archestra-mcp-server/run-tool-target";
 import {
   actorFromUserId,
   isServiceAccountUserId,
+  personUserId,
   serviceAccountUserId,
 } from "@/auth/service-account-user-id";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
@@ -46,6 +47,7 @@ import ChatOpsUserAdmissionModel from "@/models/chatops-user-admission";
 import JiraChatOpsEventModel from "@/models/jira-chatops-event";
 import JiraChatOpsIdentityModel from "@/models/jira-chatops-identity";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import { productAnalytics } from "@/observability/product-analytics";
 import { RouteCategory } from "@/observability/tracing";
 import {
   attachHitlReviews,
@@ -1426,6 +1428,15 @@ export class ChatOpsManager {
         sendReply,
       });
     }
+
+    productAnalytics.capture("chatops_message_handled", {
+      userId: personUserId(authResult.userId),
+      properties: {
+        provider: provider.providerId,
+        is_dm: binding.isDm,
+        is_thread_reply: message.isThreadReply,
+      },
+    });
 
     if (
       provider.providerId === "slack" ||

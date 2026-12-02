@@ -15,6 +15,7 @@ import {
   getProvidersWithOptionalApiKey,
   isClaudeCodeRuntimeCommand,
   isClaudeOnBedrock,
+  isClaudeOnGithubCopilot,
   isCodexRuntimeCommand,
   isCopilotRuntimeCommand,
   isGrokRuntimeCommand,
@@ -684,6 +685,18 @@ describe("isClaudeOnBedrock", () => {
       ),
     ).toBe(true);
     expect(isClaudeOnBedrock("us.zai.glm-5")).toBe(false);
+  });
+});
+
+describe("isClaudeOnGithubCopilot", () => {
+  test("reads Claude from Copilot's bare ids only", () => {
+    expect(isClaudeOnGithubCopilot("claude-sonnet-4.5")).toBe(true);
+    expect(isClaudeOnGithubCopilot("claude-opus-4.6")).toBe(true);
+    expect(isClaudeOnGithubCopilot("gpt-4.1")).toBe(false);
+    expect(isClaudeOnGithubCopilot("gemini-2.5-pro")).toBe(false);
+    expect(isClaudeOnGithubCopilot("us.anthropic.claude-haiku-4-5")).toBe(
+      false,
+    );
   });
 });
 

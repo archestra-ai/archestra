@@ -21,6 +21,8 @@ export type OwnedResource = {
   name: string;
   /** Someone other than the owner can read or use it. */
   shared: boolean;
+  /** The user who owns it. */
+  ownerId: string;
 };
 
 /**
@@ -38,7 +40,22 @@ class OwnedResourceModel {
     userId: string;
     organizationId: string;
   }): Promise<OwnedResource[]> {
-    const { userId, organizationId } = params;
+    return OwnedResourceModel.findByOwners({
+      userIds: [params.userId],
+      organizationId: params.organizationId,
+    });
+  }
+
+  /**
+   * {@link findByOwner} for several owners at once: the same six queries
+   * however many users are asked about.
+   */
+  static async findByOwners(params: {
+    userIds: string[];
+    organizationId: string;
+  }): Promise<OwnedResource[]> {
+    const { userIds, organizationId } = params;
+    if (userIds.length === 0) return [];
     const agents = schema.agentsTable;
     const skills = schema.skillsTable;
     const plugins = schema.pluginsTable;
@@ -51,6 +68,7 @@ class OwnedResourceModel {
         db
           .select({
             id: agents.id,
+            ownerId: agents.authorId,
             name: agents.name,
             agentType: agents.agentType,
             // SPDX-SnippetBegin
@@ -77,7 +95,7 @@ class OwnedResourceModel {
           .where(
             and(
               eq(agents.organizationId, organizationId),
-              eq(agents.authorId, userId),
+              inArray(agents.authorId, userIds),
               notDeleted(agents),
               eq(agents.builtIn, false),
               eq(agents.isPersonalGateway, false),
@@ -88,6 +106,7 @@ class OwnedResourceModel {
         db
           .select({
             id: skills.id,
+            ownerId: skills.authorId,
             name: skills.name,
             // SPDX-SnippetBegin
             // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -104,13 +123,14 @@ class OwnedResourceModel {
           .where(
             and(
               eq(skills.organizationId, organizationId),
-              eq(skills.authorId, userId),
+              inArray(skills.authorId, userIds),
               notDeleted(skills),
             ),
           ),
         db
           .select({
             id: plugins.id,
+            ownerId: plugins.authorId,
             name: plugins.displayName,
             // SPDX-SnippetBegin
             // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -127,13 +147,14 @@ class OwnedResourceModel {
           .where(
             and(
               eq(plugins.organizationId, organizationId),
-              eq(plugins.authorId, userId),
+              inArray(plugins.authorId, userIds),
               notDeleted(plugins),
             ),
           ),
         db
           .select({
             id: catalog.id,
+            ownerId: catalog.authorId,
             name: catalog.name,
             // SPDX-SnippetBegin
             // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -150,7 +171,7 @@ class OwnedResourceModel {
           .where(
             and(
               eq(catalog.organizationId, organizationId),
-              eq(catalog.authorId, userId),
+              inArray(catalog.authorId, userIds),
               notDeleted(catalog),
               ne(catalog.id, ARCHESTRA_MCP_CATALOG_ID),
               ne(catalog.serverType, "app"),
@@ -159,6 +180,7 @@ class OwnedResourceModel {
         db
           .select({
             id: apps.id,
+            ownerId: apps.authorId,
             name: apps.name,
             // SPDX-SnippetBegin
             // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -175,13 +197,14 @@ class OwnedResourceModel {
           .where(
             and(
               eq(apps.organizationId, organizationId),
-              eq(apps.authorId, userId),
+              inArray(apps.authorId, userIds),
               notDeleted(apps),
             ),
           ),
         db
           .select({
             id: remoteAgents.id,
+            ownerId: remoteAgents.authorId,
             name: remoteAgents.name,
             // SPDX-SnippetBegin
             // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -198,18 +221,25 @@ class OwnedResourceModel {
           .where(
             and(
               eq(remoteAgents.organizationId, organizationId),
-              eq(remoteAgents.authorId, userId),
+              inArray(remoteAgents.authorId, userIds),
             ),
           ),
       ]);
 
     const row =
       (kind: OwnedResourceKind) =>
-      (r: { id: string; name: string; shared: boolean }): OwnedResource => ({
+      (r: {
+        id: string;
+        name: string;
+        shared: boolean;
+        ownerId: string | null;
+      }): OwnedResource => ({
         kind,
         id: r.id,
         name: r.name,
         shared: Boolean(r.shared),
+        // Every row was selected by its author, so this is never null here.
+        ownerId: r.ownerId ?? "",
       });
     return [
       ...agentRows.map((r) =>

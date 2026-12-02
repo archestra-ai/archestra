@@ -15,6 +15,7 @@ import {
   facetIssues,
   type McpServerIssue,
 } from "@/lib/mcp/mcp-server-issues";
+import { parseTablePagination } from "@/lib/utils/table-pagination";
 import {
   INSTALLED_STATUS_VALUE,
   NOT_INSTALLED_STATUS_VALUE,
@@ -113,18 +114,14 @@ export function sameRankTiers(
 export function registryPageFromParams(params: {
   get(name: string): string | null;
 }): { pageIndex: number; pageSize: number } {
-  // Hand-edited or stale links must not produce a request the API refuses:
-  // anything but a whole page number (`Infinity`, `1e400`, text) is page 1.
-  const requestedPage = Math.floor(Number(params.get("page")));
-  const pageIndex =
-    Number.isSafeInteger(requestedPage) && requestedPage > 1
-      ? requestedPage - 1
-      : 0;
+  // Hand-edited or stale links must not produce a request the API refuses.
+  // The registry is stricter than the shared rule on one point: its cards and
+  // table only offer the listed page sizes, so any other size is the default.
   const requestedPageSize = Number(params.get("pageSize"));
   const pageSize = PAGE_SIZE_OPTIONS.includes(requestedPageSize)
     ? requestedPageSize
     : DEFAULT_TABLE_LIMIT;
-  return { pageIndex, pageSize };
+  return { pageIndex: parseTablePagination(params).pageIndex, pageSize };
 }
 
 /**

@@ -157,6 +157,47 @@ describe("PUT /api/chatops/config/ms-teams", () => {
     }
   });
 
+  test("refuses credentials made of white space before asking Microsoft, and stores typed ones trimmed", async () => {
+    let tokenRequests = 0;
+    server.use(
+      http.post(
+        "https://login.microsoftonline.com/:tenant/oauth2/v2.0/token",
+        () => {
+          tokenRequests++;
+          return HttpResponse.json({ access_token: "token" });
+        },
+      ),
+    );
+    const app = createFastifyInstance();
+    await app.register(chatopsRoutes);
+    try {
+      const blank = await app.inject({
+        method: "PUT",
+        url: "/api/chatops/config/ms-teams",
+        payload: { enabled: true, appId: "   ", appSecret: "   " },
+      });
+      expect(blank.statusCode).toBe(400);
+      expect(blank.json().error.message).toBe(
+        "App ID is required. App secret is required.",
+      );
+      expect(tokenRequests).toBe(0);
+      expect(await ChatOpsConfigModel.getMsTeamsConfig()).toBeNull();
+
+      const padded = await app.inject({
+        method: "PUT",
+        url: "/api/chatops/config/ms-teams",
+        payload: { enabled: true, appId: " app-1 ", appSecret: " secret-1 " },
+      });
+      expect(padded.statusCode, padded.body).toBe(200);
+      expect(await ChatOpsConfigModel.getMsTeamsConfig()).toMatchObject({
+        appId: "app-1",
+        appSecret: "secret-1",
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
   test("merges partial updates with existing DB config", async () => {
     // Seed initial config
     await ChatOpsConfigModel.saveMsTeamsConfig({

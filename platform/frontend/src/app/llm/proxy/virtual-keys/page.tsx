@@ -226,7 +226,7 @@ function VirtualKeysTable() {
             <DropdownMenuTrigger asChild>
               <Button size="sm">
                 <Plus className="h-4 w-4" />
-                <span>Create Virtual Key</span>
+                <span>Create virtual key</span>
                 <ChevronDown className="h-4 w-4" />
               </Button>
             </DropdownMenuTrigger>
@@ -255,7 +255,7 @@ function VirtualKeysTable() {
         ) : (
           <PermissionButton permissions={{ llmVirtualKey: ["create"] }}>
             <Plus className="h-4 w-4" />
-            <span>Create Virtual Key</span>
+            <span>Create virtual key</span>
           </PermissionButton>
         )}
         <ResourceListActions resource="llmVirtualKey" />
@@ -681,7 +681,7 @@ function VirtualKeysTable() {
           onOpenChange={(open) => {
             if (!open) setDeletingKey(null);
           }}
-          title="Delete Virtual Key"
+          title="Delete virtual key"
           description={`Are you sure you want to delete "${deletingKey?.name}"? This action cannot be undone.`}
           confirmLabel="Delete"
           isPending={deleteMutation.isPending}

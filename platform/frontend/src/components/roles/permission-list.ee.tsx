@@ -2,7 +2,7 @@
 "use client";
 
 import type { Permissions } from "@archestra/shared";
-import { Check, Search } from "lucide-react";
+import { Check, Search, X } from "lucide-react";
 import { Fragment, type ReactNode, useId, useState } from "react";
 import {
   FilterBar,
@@ -56,9 +56,14 @@ export function PermissionList({
   const [filter, setFilter] = useState<PermissionFilter>(
     readOnly ? "granted" : "all",
   );
+  const defaultFilter: PermissionFilter = readOnly ? "granted" : "all";
   const entries = filterPermissions({ permissions, query, filter });
   const granted = countGranted(permissions, allPermissionRows);
   const byArea = filter !== "all" && filter !== "granted";
+  const clearFilters = () => {
+    setQuery("");
+    setFilter(defaultFilter);
+  };
   return (
     <div className="space-y-3">
       <PermissionFilterBar
@@ -92,13 +97,23 @@ export function PermissionList({
           </Fragment>
         ))}
         {entries.length === 0 && (
-          <p className="rounded-lg border p-8 text-center text-sm text-muted-foreground">
+          <div className="flex flex-col items-center gap-3 rounded-lg border p-8 text-center text-sm text-muted-foreground">
             {readOnly && filter === "granted" && !query ? (
-              <span>{emptyMessage}</span>
+              <p>{emptyMessage}</p>
             ) : (
-              <span>No permissions match.</span>
+              <>
+                <p>No permissions match.</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={clearFilters}
+                >
+                  <span>Clear filters</span>
+                </Button>
+              </>
             )}
-          </p>
+          </div>
         )}
       </div>
     </div>
@@ -130,23 +145,44 @@ function PermissionFilterBar({
   const defaultFilter = readOnly ? "granted" : "all";
   const area = filter === "all" || filter === "granted" ? "all" : filter;
   const grantedLabel = readOnly ? "Granted" : "Selected";
+  const hasActiveFilters = filter !== defaultFilter || query.trim() !== "";
   return (
     <FilterBar
       search={
-        <div className={cn("relative", filterSearchClass)}>
+        <search className={cn("relative", filterSearchClass)}>
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             id={searchId}
             aria-label="Search permissions"
             placeholder="Search permissions"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
             value={query}
             onChange={(event) => onQuery(event.target.value)}
-            className="h-8 pl-7.5 text-[13px]"
+            className={cn("h-8 pl-7.5 text-[13px]", query.length > 0 && "pr-7")}
           />
-        </div>
+          {query.length > 0 && (
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Clear search"
+              onClick={() => onQuery("")}
+              className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            >
+              <X />
+            </Button>
+          )}
+        </search>
       }
       onClearFilters={
-        filter !== defaultFilter ? () => onFilter(defaultFilter) : undefined
+        hasActiveFilters
+          ? () => {
+              onQuery("");
+              onFilter(defaultFilter);
+            }
+          : undefined
       }
     >
       {compact ? (

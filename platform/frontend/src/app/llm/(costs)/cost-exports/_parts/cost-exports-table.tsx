@@ -187,7 +187,7 @@ export function CostExportsTable(props: {
     rows: filtered,
     getId: (row) => row.costExport.id,
     filterSignature: `${search}|${statusFilter}|${destinationFilter}`,
-    matchDescription: hasActiveFilters ? "match these filters" : "exist",
+    matchDescription: hasActiveFilters ? "match these filters" : null,
   });
   const selected = selectedRows.map((row) => row.costExport);
   const runBulk = async (

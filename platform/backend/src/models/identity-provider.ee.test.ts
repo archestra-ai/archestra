@@ -662,7 +662,7 @@ describe("IdentityProviderModel", () => {
             } as unknown as Parameters<typeof IdentityProviderModel.create>[3],
           ),
         ).rejects.toThrow(
-          'OIDC discovery request to "https://idp.example.com/oauth2/example/.well-known/openid-configuration" failed with status 404.',
+          'Could not load the sign-in settings for issuer "https://idp.example.com/oauth2/example" (HTTP 404). Check the issuer and discovery endpoint.',
         );
 
         expect(registerSSOProvider).not.toHaveBeenCalled();

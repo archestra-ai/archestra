@@ -104,7 +104,7 @@ class KnowledgeSettingsService {
       return {
         ok: false,
         error:
-          "The selected model is not marked as an embedding model with configured dimensions in LLM Providers > Models.",
+          "The selected model is not marked as an embedding model with configured dimensions in Model Providers > Models.",
       };
     }
 
@@ -131,7 +131,10 @@ class KnowledgeSettingsService {
       );
       return {
         ok: false,
-        error: `Failed to verify embedding model. Raw error: ${knowledgeValidationErrorMessage(error)}`,
+        error: testCallFailureMessage({
+          what: "The embedding model did not pass the test call.",
+          error,
+        }),
       };
     }
   }
@@ -216,13 +219,16 @@ class KnowledgeSettingsService {
           : "";
       // The model answered — it just didn't answer with an object. That is a
       // structured-output problem, not a connectivity or credential one, so it
-      // gets its own explanation rather than the raw-error wrapper below.
+      // gets its own explanation rather than the test-call sentence below.
       if (!rerankApiHint && NoObjectGeneratedError.isInstance(error)) {
         return { ok: false, error: unstructuredRerankerResponseMessage(error) };
       }
       return {
         ok: false,
-        error: `Failed to verify reranker model. Raw error: ${knowledgeValidationErrorMessage(error)}${rerankApiHint}`,
+        error: `${testCallFailureMessage({
+          what: "The reranker model did not pass the test call.",
+          error,
+        })}${rerankApiHint}`,
       };
     }
   }
@@ -276,7 +282,7 @@ class KnowledgeSettingsService {
       return {
         ok: false,
         error:
-          "The selected model is text-only (per LLM Providers > Models) — OCR needs a model that accepts PDF or image input.",
+          "The selected model is text-only (per Model Providers > Models) — OCR needs a model that accepts PDF or image input.",
       };
     }
 
@@ -318,7 +324,10 @@ class KnowledgeSettingsService {
       logger.error({ err: error }, "[KnowledgeSettings] OCR validation failed");
       return {
         ok: false,
-        error: `Failed to verify the OCR model with a PDF page. Raw error: ${knowledgeValidationErrorMessage(error)}`,
+        error: testCallFailureMessage({
+          what: "The OCR model did not pass the test with a PDF page.",
+          error,
+        }),
       };
     }
   }
@@ -328,11 +337,46 @@ export const knowledgeSettingsService = new KnowledgeSettingsService();
 
 // ===== Internal helpers =====
 
-function knowledgeValidationErrorMessage(error: unknown): string {
-  return (
-    toKnowledgeBaseUserMessage(error) ??
-    (error instanceof Error ? error.message : "Unknown error")
-  );
+/**
+ * A failed test call as text an admin reads: what was tested in a plain
+ * sentence, then the provider's own answer, which is what tells them what to
+ * change (no credit, wrong model name, a closed endpoint). A failure the
+ * knowledge base already classifies keeps its own message.
+ */
+function testCallFailureMessage(params: {
+  what: string;
+  error: unknown;
+}): string {
+  const { what, error } = params;
+  const classified = toKnowledgeBaseUserMessage(error);
+  if (classified) return classified;
+  const answer = providerAnswer(error);
+  return answer
+    ? `${what} The provider answered: ${answer}`
+    : `${what} The provider gave no reason.`;
+}
+
+/**
+ * The provider's message without what the SDKs wrap around it: the retry
+ * summary of the AI SDK ("Failed after 2 attempts. Last error: …") and the
+ * HTTP status the OpenAI SDK puts in front ("429 …"). Only the error's own
+ * status is taken off: a number the provider's sentence starts with stays.
+ */
+function providerAnswer(error: unknown): string {
+  const lastError = (error as { lastError?: unknown } | null)?.lastError;
+  const source = lastError instanceof Error ? lastError : error;
+  if (!(source instanceof Error)) return "";
+  const { status, statusCode } = source as {
+    status?: unknown;
+    statusCode?: unknown;
+  };
+  const answer = source.message
+    .replace(/^Failed after \d+ attempts?\. Last error: /, "")
+    .trim();
+  const statusPrefix = `${status ?? statusCode} `;
+  return answer.startsWith(statusPrefix)
+    ? answer.slice(statusPrefix.length).trim()
+    : answer;
 }
 
 /**

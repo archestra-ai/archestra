@@ -188,6 +188,23 @@ export function extractGroupsWithTemplate(
   }
 }
 
+/**
+ * Whether Handlebars can parse the template at all. A role-mapping rule that
+ * cannot be parsed never matches at sign-in ({@link evaluateRoleMappingTemplate}
+ * reads the failure as "no match"), so it is refused when it is saved.
+ *
+ * Syntax only: a helper that does not exist parses fine and fails when the
+ * template runs.
+ */
+export function isParseableTemplate(templateString: string): boolean {
+  try {
+    Handlebars.parse(templateString);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export type { UserSystemPromptContext };
 
 // ===== Internal helpers =====

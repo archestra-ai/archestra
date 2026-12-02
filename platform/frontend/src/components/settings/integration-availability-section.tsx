@@ -138,7 +138,7 @@ export function IntegrationAvailabilitySection({
                   onShownItemIdsChange={setAllowed}
                   onOrderChange={setAllowed}
                   label="Agent Runtimes"
-                  emptyMessage="No Agent Runtimes added."
+                  emptyMessage="No Agent Runtimes yet"
                   inlineAdd
                   inlineAddLabel="Add Agent Runtime"
                   disabled={
@@ -150,6 +150,7 @@ export function IntegrationAvailabilitySection({
                 />
               ) : (
                 <SearchableMultiSelect
+                  ariaLabel={typeof title === "string" ? title : undefined}
                   chipVariant="neutral"
                   items={options.map((option) => ({
                     value: option.value,
@@ -189,12 +190,12 @@ export function IntegrationAvailabilitySection({
 }
 
 function selectionKey(ids: readonly string[]): string {
-  return [...ids].sort().join(",");
+  return ids.toSorted().join(",");
 }
 
 function orderedOptions(options: IntegrationOption[], allowed: string[]) {
-  return [...options]
-    .sort((a, b) => {
+  return options
+    .toSorted((a, b) => {
       const aIndex = allowed.indexOf(a.value);
       const bIndex = allowed.indexOf(b.value);
       return (

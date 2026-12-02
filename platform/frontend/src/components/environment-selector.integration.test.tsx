@@ -159,7 +159,7 @@ describe("EnvironmentSelector modes", () => {
     expect(selector).toHaveTextContent(otherEnvironment.name);
     await user.keyboard("{Escape}");
     await user.click(
-      screen.getAllByRole("button", { name: "Remove selected item" })[0],
+      screen.getByRole("button", { name: `Remove ${savedEnvironment.name}` }),
     );
     expect(selector).not.toHaveTextContent(savedEnvironment.name);
     await user.click(selector);

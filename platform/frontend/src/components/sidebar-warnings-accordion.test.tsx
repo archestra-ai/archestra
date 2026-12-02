@@ -25,10 +25,12 @@ vi.mock("@/app/openappa/_parts/guardrails-deployment-toggle", () => ({
   GuardrailsDisabledWarning: () => <div>Guardrails disabled row</div>,
 }));
 let guardrailsEnabled = false;
+let canEnableGuardrails = true;
 vi.mock("@/lib/guardrails-deployment.query", () => ({
   useGuardrailsDeployment: () => ({
     data: { enabled: guardrailsEnabled },
   }),
+  useCanEnableGuardrails: () => canEnableGuardrails,
 }));
 vi.mock("@/lib/navigation");
 
@@ -49,15 +51,18 @@ function setup({
   openappaEnabled = false,
   showGuardrailsStatus,
   enforcementEnabled = false,
+  canEnable = true,
 }: {
   enforcementStatus?: EnforcementStatus;
   canUpdateEnvironment?: boolean;
   openappaEnabled?: boolean;
   showGuardrailsStatus?: boolean;
   enforcementEnabled?: boolean;
+  canEnable?: boolean;
 }) {
   vi.mocked(useFeature).mockReturnValue(openappaEnabled);
   guardrailsEnabled = enforcementEnabled;
+  canEnableGuardrails = canEnable;
   vi.mocked(useHasPermissions).mockImplementation(
     (permissions: Record<string, unknown>) =>
       ({
@@ -253,6 +258,14 @@ describe("SidebarWarningsAccordion guardrails warning row", () => {
     setup({ openappaEnabled: true, showGuardrailsStatus: false });
 
     expect(screen.queryByText("Guardrails disabled row")).toBeNull();
+    expect(screen.queryByRole("list")).toBeNull();
+  });
+
+  it("says nothing to someone who cannot turn enforcement on", () => {
+    setup({ openappaEnabled: true, canEnable: false });
+
+    expect(screen.queryByText("Guardrails disabled row")).toBeNull();
+    // No empty strip either.
     expect(screen.queryByRole("list")).toBeNull();
   });
 

@@ -230,7 +230,7 @@ export function McpOauthManagement({
         onOpenChange={(open) => {
           if (!open) setRotating(null);
         }}
-        title="Rotate Client Secret"
+        title="Rotate client secret"
         description={`Rotate the secret for "${rotating?.name}"? The current secret stops working immediately.`}
         confirmLabel="Rotate"
         isPending={rotate.isPending}
@@ -247,7 +247,7 @@ export function McpOauthManagement({
         onOpenChange={(open) => {
           if (!open) setDeleting(null);
         }}
-        title="Delete OAuth Client"
+        title="Delete OAuth client"
         description={`Delete "${deleting?.name}"? Applications using it will stop authenticating.`}
         confirmLabel="Delete"
         isPending={remove.isPending}
@@ -264,7 +264,7 @@ export function McpOauthManagement({
         onOpenChange={(open) => {
           if (!open) setRevealed(null);
         }}
-        title="OAuth Client Secret"
+        title="OAuth client secret"
         credentials={revealed}
       />
     </div>

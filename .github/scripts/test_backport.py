@@ -297,7 +297,7 @@ assert.equal(allowed('pull_request', {label:'not-backport release/1.3'}), false)
 """
         subprocess.run(["node", "-e", program, condition], check=True)
 
-    def test_expensive_checks_run_in_merge_queue_with_release_exceptions(self):
+    def test_expensive_checks_run_in_merge_queue_only(self):
         workflow = Path(__file__).parents[1] / "workflows/on-pull-requests.yml"
         lines = workflow.read_text().splitlines()
         jobs = [
@@ -330,29 +330,23 @@ const conditions = JSON.parse(process.argv[1]);
 for (const [job, condition] of Object.entries(conditions)) {
   // Job ids contain hyphens, so rewrite needs.<id> as an index.
   const indexed = condition.replace(/needs\.([\w-]+)/g, "needs['$1']");
-  const pullRequest = (login, ref, headRepo, validate) => vm.runInNewContext(indexed, {
+  const pullRequest = (login, ref, headRepo) => vm.runInNewContext(indexed, {
     github: {event_name: 'pull_request', repository: 'archestra-ai/archestra', event: {pull_request: {user: {login}, head: {ref, repo: {full_name: headRepo}}}}},
-    needs: {'release-pr-generated-head': {outputs: validate === undefined ? {} : {validate}}},
+    needs: {},
     startsWith: (value, prefix) => value.startsWith(prefix), always: () => true, cancelled: () => false});
-  if (job === 'platform-lint-and-unit-tests') {
-    const release = ['archestra-releaser[bot]', 'release-please--branches--main--components--platform', 'archestra-ai/archestra'];
-    // The generated head validates; the raw release-please push it supersedes does not.
-    assert.equal(pullRequest(...release, 'true'), true, job);
-    assert.equal(pullRequest(...release, 'false'), false, job);
-    // A failed head lookup still validates.
-    assert.equal(pullRequest(...release, undefined), true, job);
-  }
   for (const [login, ref, headRepo, expected] of [
     ['archestra-automation-prs[bot]', 'backport/release-1.3/pr-42', 'archestra-ai/archestra', false],
     ['archestra-automation-prs[bot]', 'release-please--branches--main', 'archestra-ai/archestra', false],
-    ['archestra-releaser[bot]', 'release-please--branches--main', 'archestra-ai/archestra', job === 'platform-lint-and-unit-tests'],
+    // A release PR carries version bumps only; the queue validates it like any other.
+    ['archestra-releaser[bot]', 'release-please--branches--main', 'archestra-ai/archestra', false],
+    ['archestra-releaser[bot]', 'release-please--branches--main--components--platform', 'archestra-ai/archestra', false],
     ['contributor', 'fix/example', 'archestra-ai/archestra', false],
     ['openappa-archestra-updater[bot]', 'chore/openappa-v1.2.4', 'archestra-ai/archestra', job === 'openappa-native-tests'],
     ['openappa-archestra-updater[bot]', 'chore/openappa-v1.2.4', 'contributor/fork', false],
     ['contributor', 'chore/openappa-v1.2.4', 'archestra-ai/archestra', false],
     ['openappa-archestra-updater[bot]', 'other/change', 'archestra-ai/archestra', false],
   ]) {
-    assert.equal(pullRequest(login, ref, headRepo, 'true'), expected, job);
+    assert.equal(pullRequest(login, ref, headRepo), expected, job);
   }
   // Queue jobs additionally wait on the input check reporting a change for
   // their family. Job ids contain hyphens, so rewrite needs.<id> as an index.

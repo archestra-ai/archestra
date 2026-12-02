@@ -16,6 +16,7 @@ import {
   DocsPage,
   getDocsUrl,
   isProviderApiKeyOptional,
+  nativeEmbeddingDimensions,
   OCR_PDF_INPUT_PROVIDERS,
 } from "@archestra/shared";
 import { formatDistanceToNow } from "date-fns/formatDistanceToNow";
@@ -76,6 +77,7 @@ import {
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 import {
   Select,
   SelectContent,
@@ -106,6 +108,10 @@ import {
   useUpdateKnowledgeSettings,
 } from "@/lib/organization.query";
 import { cn } from "@/lib/utils/tailwind";
+import {
+  embeddingDimensionsLabel,
+  embeddingOptionCapabilities,
+} from "./embedding-model-option";
 import {
   type ConnectionStatus,
   type SectionStatus,
@@ -166,10 +172,13 @@ function AddApiKeyDialog({
   open,
   onOpenChange,
   forEmbedding = false,
+  onCreated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   forEmbedding?: boolean;
+  /** Called with the id of the key this dialog created. */
+  onCreated?: (keyId: string) => void;
 }) {
   const createMutation = useCreateLlmProviderApiKey();
 
@@ -207,7 +216,7 @@ function AddApiKeyDialog({
     const isBedrockSigV4 =
       values.provider === "bedrock" && values.bedrockAuthMethod === "sigv4";
     try {
-      await createMutation.mutateAsync({
+      const created = await createMutation.mutateAsync({
         name: values.name,
         provider: values.provider,
         apiKey: isBedrockSigV4 ? undefined : values.apiKey || undefined,
@@ -226,6 +235,7 @@ function AddApiKeyDialog({
           ? values.awsSessionToken || undefined
           : undefined,
       });
+      if (created?.id) onCreated?.(created.id);
       onOpenChange(false);
     } catch {
       // Error handled by mutation
@@ -273,7 +283,7 @@ function AddApiKeyDialog({
             {createMutation.isPending && (
               <Loader2 className="h-4 w-4 animate-spin" />
             )}
-            <span>Test & Create</span>
+            <span>Test & create</span>
           </Button>
         </DialogStickyFooter>
       </DialogForm>
@@ -289,7 +299,7 @@ function ApiKeySelector({
   label,
   pulse,
   allowedKeyIds,
-  autoSelectFirstKey = true,
+  selectAddedKey = true,
 }: {
   value: string | null;
   onChange: (value: string | null) => void;
@@ -299,16 +309,16 @@ function ApiKeySelector({
   pulse?: boolean;
   allowedKeyIds?: Set<string>;
   /**
-   * Optional sections pass false: auto-filling their key would leave a
-   * half-configured pair (key set, model empty) that blocks the next save of
-   * a section the user never touched.
+   * Select the key the admin adds through this selector's own dialog, as the
+   * next step of what they started. Document OCR passes false and leaves the
+   * choice to the admin.
    */
-  autoSelectFirstKey?: boolean;
+  selectAddedKey?: boolean;
 }) {
   const { data: apiKeys, isPending } = useAvailableLlmProviderApiKeys();
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [apiKeySelectorOpen, setApiKeySelectorOpen] = useState(false);
-  const prevSelectableCountRef = useRef<number | null>(null);
+  const [addedKeyId, setAddedKeyId] = useState<string | null>(null);
 
   const allKeys = apiKeys ?? [];
   // Knowledge connections run outside the LLM proxy, so personal subscription
@@ -322,16 +332,16 @@ function ApiKeySelector({
     : organizationKeys;
   const hasKeys = keys.length > 0;
 
-  // Auto-select the first key when transitioning from 0 → N selectable keys
+  // The key added in this selector's dialog is selected once the list offers
+  // it. Only that key: counting the list instead (0 → N keys) also fires when
+  // the list fills late on a page load, which selected a key nobody chose.
+  const addedKeyIsOffered =
+    addedKeyId !== null && keys.some((key) => key.id === addedKeyId);
   useEffect(() => {
-    if (isPending) return;
-    const prevCount = prevSelectableCountRef.current;
-    prevSelectableCountRef.current = keys.length;
-
-    if (autoSelectFirstKey && prevCount === 0 && keys.length > 0 && !value) {
-      onChange(keys[0].id);
-    }
-  }, [keys, value, onChange, isPending, autoSelectFirstKey]);
+    if (!addedKeyId || !addedKeyIsOffered) return;
+    setAddedKeyId(null);
+    if (!value) onChange(addedKeyId);
+  }, [addedKeyId, addedKeyIsOffered, value, onChange]);
 
   if (isPending) {
     return null;
@@ -349,13 +359,14 @@ function ApiKeySelector({
               className={cn(pulse && SETUP_HIGHLIGHT_CLASS)}
               onClick={() => setShowAddDialog(true)}
             >
-              <Plus className="h-3 w-3 mr-1" />
+              <Plus className="h-4 w-4" aria-hidden="true" />
               Add LLM Provider Key
             </Button>
             <AddApiKeyDialog
               open={showAddDialog}
               onOpenChange={setShowAddDialog}
               forEmbedding={forEmbedding}
+              onCreated={selectAddedKey ? setAddedKeyId : undefined}
             />
           </>
         )}
@@ -520,7 +531,7 @@ function OcrModelSelector({
       }))}
       placeholder="Select vision model..."
       searchPlaceholder="Search vision models..."
-      emptyMessage="No vision-capable models for this key's provider. Mark your model's image or PDF input modality in LLM Providers > Models."
+      emptyMessage="No vision-capable models for this key's provider. Mark a model as reading images or PDFs under Model Providers > Models."
       className={cn("w-full")}
       popoverContentClassName={KNOWLEDGE_MODEL_POPOVER_CLASS}
       popoverListClassName={KNOWLEDGE_MODEL_POPOVER_LIST_CLASS}
@@ -581,14 +592,17 @@ function DropEmbeddingConfigDialog({
 
 function TestConnectionIcon({ status }: { status: ConnectionStatus }) {
   if (status === "testing") {
-    return <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />;
+    return <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />;
   }
   if (status === "connected") {
     return (
-      <CheckCircle2 className="mr-1 h-3.5 w-3.5 text-green-600 dark:text-green-400" />
+      <CheckCircle2
+        className="h-3.5 w-3.5 text-green-600 dark:text-green-400"
+        aria-hidden="true"
+      />
     );
   }
-  return <Zap className="mr-1 h-3.5 w-3.5" />;
+  return <Zap className="h-3.5 w-3.5" aria-hidden="true" />;
 }
 
 /**
@@ -596,9 +610,9 @@ function TestConnectionIcon({ status }: { status: ConnectionStatus }) {
  * the "Keyword ranking" heading line. BM25 scores from corpus statistics
  * rebuilt in the background, so until the first build — or for documents
  * first indexed since the last one — keyword search ranks with PostgreSQL's
- * built-in ranking. This answers "is it ready, and if not, when?"; the
- * consequence lives in the title tooltip so the line stays one glanceable
- * phrase.
+ * built-in ranking. This answers "is it ready, and if not, when?" in one
+ * glanceable phrase; `keywordRankingStatusNote` holds the consequence, which
+ * the section shows as text of its own.
  */
 function KeywordRankingStatusLine({
   status,
@@ -608,7 +622,7 @@ function KeywordRankingStatusLine({
   const line = (
     icon: React.ReactNode,
     text: React.ReactNode,
-    options?: { title?: string; tone?: "muted" | "destructive" },
+    options?: { tone?: "muted" | "destructive" },
   ) => (
     // <output> is the semantic live region: announced when the poll moves the
     // state on, rather than changing silently under a screen reader mid-page.
@@ -619,7 +633,6 @@ function KeywordRankingStatusLine({
           ? "text-destructive"
           : "text-muted-foreground",
       )}
-      title={options?.title}
     >
       {icon}
       <span>{text}</span>
@@ -639,10 +652,6 @@ function KeywordRankingStatusLine({
     return line(
       <Info className="size-3.5 shrink-0" />,
       <span>No documents indexed yet</span>,
-      {
-        title:
-          "Ranking statistics build after the first sync indexes documents.",
-      },
     );
   }
   if (status.lastRefreshFailed) {
@@ -654,11 +663,7 @@ function KeywordRankingStatusLine({
           <span> · retrying {inFromNow(status.nextRefreshAt)}</span>
         ) : null}
       </span>,
-      {
-        tone: "destructive",
-        title:
-          "The last rebuild of the ranking statistics did not finish. Searches keep using the statistics from the last successful one; the server logs carry the error.",
-      },
+      { tone: "destructive" },
     );
   }
   if (status.status === "pending") {
@@ -670,10 +675,6 @@ function KeywordRankingStatusLine({
           <span> · ready {inFromNow(status.nextRefreshAt)}</span>
         ) : null}
       </span>,
-      {
-        title:
-          "Documents indexed since the last statistics update rank with PostgreSQL's built-in ranking until the next one.",
-      },
     );
   }
   return line(
@@ -694,6 +695,28 @@ function KeywordRankingStatusLine({
 }
 
 /**
+ * What the status means for searches, for the states that need saying. It is
+ * shown as text under the section's description: a `title` attribute reaches
+ * neither a keyboard nor a touch screen. The branches follow
+ * `KeywordRankingStatusLine`.
+ */
+function keywordRankingStatusNote(
+  status: archestraApiTypes.GetKeywordRankingStatusResponses["200"],
+): string | null {
+  if (status.refreshing) return null;
+  if (status.status === "no_documents") {
+    return "Ranking statistics build after the first sync indexes documents.";
+  }
+  if (status.lastRefreshFailed) {
+    return "The last rebuild of the ranking statistics did not finish. Searches keep using the statistics from the last successful one; the server logs carry the error.";
+  }
+  if (status.status === "pending") {
+    return "Documents indexed since the last statistics update rank with PostgreSQL's built-in ranking until the next one.";
+  }
+  return null;
+}
+
+/**
  * "in 40 minutes" for a future time, "shortly" for one already past.
  *
  * The timestamp says when the rebuild is DUE, and a backed-up queue can leave
@@ -706,6 +729,74 @@ function inFromNow(timestamp: string): string {
   const due = new Date(timestamp);
   if (due.getTime() <= Date.now()) return "shortly";
   return formatDistanceToNow(due, { addSuffix: true });
+}
+
+/**
+ * What a section has to tell the admin, the same way in all three: the reason
+ * its last test or save failed (the server's sentence, with links clickable),
+ * or what is still missing while a key and a model are not both chosen.
+ */
+function KnowledgeSectionNotice({
+  status,
+  incomplete,
+  missing,
+}: {
+  status: SectionStatus;
+  incomplete: boolean;
+  /** What to do about a half-filled pair. */
+  missing: string;
+}) {
+  if (status.status === "failed" && status.error) {
+    return (
+      <InlineNotice variant="error" className="sm:ml-40">
+        <AlertCircle />
+        <InlineNoticeText className="break-words">
+          <LinkifiedText>{status.error}</LinkifiedText>
+        </InlineNoticeText>
+      </InlineNotice>
+    );
+  }
+  if (!incomplete) return null;
+  return (
+    <InlineNotice variant="neutral" className="sm:ml-40">
+      <Info />
+      <InlineNoticeText>{missing}</InlineNoticeText>
+    </InlineNotice>
+  );
+}
+
+/** The sentence under a pair with one half missing: what to choose to save it. */
+function missingHalf({
+  keyId,
+  what,
+  orClear,
+}: {
+  keyId: string | null;
+  /** The pair with its article: "an embedding", "a reranking", "an OCR". */
+  what: string;
+  /** The section's own button that empties the pair, when it has one. */
+  orClear?: string;
+}): string {
+  const choose = keyId
+    ? `Select ${what} model to save this key`
+    : `Select ${what} API key to save this model`;
+  return orClear
+    ? `${choose}, or use "${orClear}".`
+    : `${choose}, or press Cancel.`;
+}
+
+/**
+ * A section's saved key and model as the page treats them. A model counts
+ * only together with its key: deleting a provider key leaves the model's name
+ * stored without one, and the embedding column holds a name on organizations
+ * that never chose a model. Neither is a choice the admin made, so the page
+ * shows an empty pair and does not ask to complete it.
+ */
+function storedPair(
+  keyId: string | null | undefined,
+  model: string | null | undefined,
+): { keyId: string | null; model: string | null } {
+  return keyId ? { keyId, model: model ?? null } : { keyId: null, model: null };
 }
 
 function KnowledgeSettingsContent() {
@@ -852,6 +943,12 @@ function KnowledgeSettingsContent() {
     selectedEmbeddingApiKey?.provider ??
     selectedEmbeddingModel?.provider ??
     null;
+  const selectedEmbeddingNativeDimensions = selectedEmbeddingModel
+    ? nativeEmbeddingDimensions({
+        provider: selectedEmbeddingModel.provider,
+        modelId: selectedEmbeddingModel.id,
+      })
+    : null;
   const embeddingEmptyMessage = selectedEmbeddingApiKey
     ? `No embedding models detected for "${selectedEmbeddingApiKey.name}".`
     : "Select an embedding API key first.";
@@ -862,17 +959,24 @@ function KnowledgeSettingsContent() {
 
   useEffect(() => {
     if (organization) {
-      // Only set embedding model if user has explicitly configured a key
-      // (otherwise the database default is not a user choice)
-      const hasEmbeddingKey = !!organization.embeddingChatApiKeyId;
-      setEmbeddingModel(
-        hasEmbeddingKey ? (organization.embeddingModel ?? null) : null,
+      const embedding = storedPair(
+        organization.embeddingChatApiKeyId,
+        organization.embeddingModel,
       );
-      setEmbeddingChatApiKeyId(organization.embeddingChatApiKeyId ?? null);
-      setRerankerChatApiKeyId(organization.rerankerChatApiKeyId ?? null);
-      setRerankerModel(organization.rerankerModel ?? null);
-      setOcrChatApiKeyId(organization.ocrChatApiKeyId ?? null);
-      setOcrModel(organization.ocrModel ?? null);
+      const reranker = storedPair(
+        organization.rerankerChatApiKeyId,
+        organization.rerankerModel,
+      );
+      const ocr = storedPair(
+        organization.ocrChatApiKeyId,
+        organization.ocrModel,
+      );
+      setEmbeddingChatApiKeyId(embedding.keyId);
+      setEmbeddingModel(embedding.model);
+      setRerankerChatApiKeyId(reranker.keyId);
+      setRerankerModel(reranker.model);
+      setOcrChatApiKeyId(ocr.keyId);
+      setOcrModel(ocr.model);
       setContextualRetrievalMode(
         organization.kbContextualRetrievalMode ??
           contextualRetrievalDefaultMode,
@@ -922,14 +1026,19 @@ function KnowledgeSettingsContent() {
   rerankerConfigSigRef.current = rerankerConfigSig;
   ocrConfigSigRef.current = ocrConfigSig;
 
-  const serverEmbeddingKeyId = organization?.embeddingChatApiKeyId ?? null;
-  const serverEmbeddingModel = serverEmbeddingKeyId
-    ? (organization?.embeddingModel ?? null)
-    : null;
-  const serverRerankerKeyId = organization?.rerankerChatApiKeyId ?? null;
-  const serverRerankerModel = organization?.rerankerModel ?? null;
-  const serverOcrKeyId = organization?.ocrChatApiKeyId ?? null;
-  const serverOcrModel = organization?.ocrModel ?? null;
+  const { keyId: serverEmbeddingKeyId, model: serverEmbeddingModel } =
+    storedPair(
+      organization?.embeddingChatApiKeyId,
+      organization?.embeddingModel,
+    );
+  const { keyId: serverRerankerKeyId, model: serverRerankerModel } = storedPair(
+    organization?.rerankerChatApiKeyId,
+    organization?.rerankerModel,
+  );
+  const { keyId: serverOcrKeyId, model: serverOcrModel } = storedPair(
+    organization?.ocrChatApiKeyId,
+    organization?.ocrModel,
+  );
   const serverBm25K1 = organization?.kbBm25K1 ?? bm25DefaultK1;
   const serverBm25B = organization?.kbBm25B ?? bm25DefaultB;
   const serverContextualRetrievalMode =
@@ -944,13 +1053,18 @@ function KnowledgeSettingsContent() {
   const bm25K1 = parseFactor(bm25K1Value) ?? serverBm25K1;
   const bm25B = parseFactor(bm25BValue) ?? serverBm25B;
 
-  const hasChanges =
+  const embeddingChanged =
     embeddingModel !== serverEmbeddingModel ||
-    embeddingChatApiKeyId !== serverEmbeddingKeyId ||
+    embeddingChatApiKeyId !== serverEmbeddingKeyId;
+  const rerankerChanged =
     rerankerChatApiKeyId !== serverRerankerKeyId ||
-    rerankerModel !== serverRerankerModel ||
-    ocrChatApiKeyId !== serverOcrKeyId ||
-    ocrModel !== serverOcrModel ||
+    rerankerModel !== serverRerankerModel;
+  const ocrChanged =
+    ocrChatApiKeyId !== serverOcrKeyId || ocrModel !== serverOcrModel;
+  const hasChanges =
+    embeddingChanged ||
+    rerankerChanged ||
+    ocrChanged ||
     effectiveContextualRetrievalMode !== serverContextualRetrievalMode ||
     bm25K1 !== serverBm25K1 ||
     bm25B !== serverBm25B;
@@ -961,6 +1075,16 @@ function KnowledgeSettingsContent() {
     !Number.isFinite(bm25K1) || bm25K1 < BM25_K1_MIN || bm25K1 > BM25_K1_MAX;
   const bm25BInvalid =
     !Number.isFinite(bm25B) || bm25B < BM25_B_MIN || bm25B > BM25_B_MAX;
+
+  // A pair the admin has edited down to one half cannot be saved: the API
+  // refuses it. Hold Save back and say what is missing instead of
+  // round-tripping to a 400. A pair nobody touched is never sent, so it never
+  // holds back the save of another section.
+  const embeddingIncomplete =
+    embeddingChanged && !!embeddingChatApiKeyId !== !!embeddingModel;
+  const rerankerIncomplete =
+    rerankerChanged && !!rerankerChatApiKeyId !== !!rerankerModel;
+  const ocrIncomplete = ocrChanged && !!ocrChatApiKeyId !== !!ocrModel;
 
   // Embedding model is locked once both key and model have been saved
   const isEmbeddingModelLocked =
@@ -1078,14 +1202,6 @@ function KnowledgeSettingsContent() {
       // every field on every save bills three model calls for a factor edit
       // and lets a section the admin never touched (an expired reranker key,
       // say) fail the save.
-      const embeddingChanged =
-        embeddingModel !== serverEmbeddingModel ||
-        embeddingChatApiKeyId !== serverEmbeddingKeyId;
-      const rerankerChanged =
-        rerankerChatApiKeyId !== serverRerankerKeyId ||
-        rerankerModel !== serverRerankerModel;
-      const ocrChanged =
-        ocrChatApiKeyId !== serverOcrKeyId || ocrModel !== serverOcrModel;
       await updateKnowledgeSettings.mutateAsync({
         ...(embeddingChanged && {
           embeddingModel: embeddingModel ?? undefined,
@@ -1099,9 +1215,15 @@ function KnowledgeSettingsContent() {
           ocrChatApiKeyId: ocrChatApiKeyId ?? null,
           ocrModel: ocrModel ?? null,
         }),
+        // Like the factors below: a mode equal to the deployment default is
+        // saved as "inherit", so the organization follows that default if it
+        // changes.
         ...(effectiveContextualRetrievalMode !==
           serverContextualRetrievalMode && {
-          kbContextualRetrievalMode: effectiveContextualRetrievalMode,
+          kbContextualRetrievalMode:
+            effectiveContextualRetrievalMode === contextualRetrievalDefaultMode
+              ? null
+              : effectiveContextualRetrievalMode,
         }),
         kbBm25K1: bm25K1 === bm25DefaultK1 ? null : bm25K1,
         kbBm25B: bm25B === bm25DefaultB ? null : bm25B,
@@ -1154,6 +1276,9 @@ function KnowledgeSettingsContent() {
   };
 
   const isLoadError = isApiKeysLoadError || isModelsWithApiKeysLoadError;
+  const keywordRankingNote = keywordRankingStatus
+    ? keywordRankingStatusNote(keywordRankingStatus)
+    : null;
 
   if (!isInitialLoading && isLoadError) {
     return (
@@ -1218,12 +1343,17 @@ function KnowledgeSettingsContent() {
                       provider: model.provider,
                       description:
                         model.displayName === model.id ? undefined : model.id,
-                      capabilities: model.capabilities,
+                      capabilities: embeddingOptionCapabilities(
+                        model.capabilities,
+                      ),
+                      contextLengthKind: "input-limit",
                       isFree: model.isFree,
                       isBest: model.isBest,
-                      badge: model.embeddingDimensions
-                        ? `${model.embeddingDimensions} dims`
-                        : undefined,
+                      badge: embeddingDimensionsLabel({
+                        provider: model.provider,
+                        modelId: model.id,
+                        dimensions: model.embeddingDimensions,
+                      }),
                     }))}
                     placeholder="Select embedding model..."
                     searchPlaceholder="Search embedding models..."
@@ -1263,25 +1393,36 @@ function KnowledgeSettingsContent() {
                       className="sm:ml-40"
                     />
                   )}
-                {selectedEmbeddingProvider === "gemini" &&
-                  selectedEmbeddingModel?.embeddingDimensions === 1536 && (
+                {selectedEmbeddingModel?.embeddingDimensions &&
+                  selectedEmbeddingNativeDimensions !== null &&
+                  selectedEmbeddingNativeDimensions >
+                    selectedEmbeddingModel.embeddingDimensions && (
                     <p className="flex items-start gap-2 text-xs text-muted-foreground sm:pl-40">
                       <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span>
-                        Gemini will truncate from its native 3072 dimensions via
-                        outputDimensionality.
+                        This model produces {selectedEmbeddingNativeDimensions}{" "}
+                        dimensions; its vectors are shortened to{" "}
+                        {selectedEmbeddingModel.embeddingDimensions}. To keep
+                        all of them, change the model&apos;s embedding
+                        dimensions under{" "}
+                        <Link
+                          href="/llm/models"
+                          className="text-primary underline-offset-2 hover:underline"
+                        >
+                          Model Providers &gt; Models
+                        </Link>{" "}
+                        before the first sync.
                       </span>
                     </p>
                   )}
-                {embeddingStatus.status === "failed" &&
-                  embeddingStatus.error && (
-                    <InlineNotice variant="error" className="sm:ml-40">
-                      <AlertCircle />
-                      <InlineNoticeText>
-                        {embeddingStatus.error}
-                      </InlineNoticeText>
-                    </InlineNotice>
-                  )}
+                <KnowledgeSectionNotice
+                  status={embeddingStatus}
+                  incomplete={embeddingIncomplete}
+                  missing={missingHalf({
+                    keyId: embeddingChatApiKeyId,
+                    what: "an embedding",
+                  })}
+                />
                 <DropEmbeddingConfigDialog
                   open={showDropDialog}
                   onOpenChange={setShowDropDialog}
@@ -1399,13 +1540,15 @@ function KnowledgeSettingsContent() {
                         }
                       />
                     </CardRow>
-                    {rerankerStatus.status === "failed" &&
-                      rerankerStatus.error && (
-                        <p className="flex items-start gap-2 text-sm text-destructive sm:pl-40">
-                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                          <span>{rerankerStatus.error}</span>
-                        </p>
-                      )}
+                    <KnowledgeSectionNotice
+                      status={rerankerStatus}
+                      incomplete={rerankerIncomplete}
+                      missing={missingHalf({
+                        keyId: rerankerChatApiKeyId,
+                        what: "a reranking",
+                        orClear: "Clear reranking",
+                      })}
+                    />
                   </div>
                 )}
               </WithPermissions>
@@ -1444,7 +1587,7 @@ function KnowledgeSettingsContent() {
                             setRerankerModel(null);
                           }}
                         >
-                          <Trash2 className="mr-1 h-3.5 w-3.5" />
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           Clear reranking
                         </Button>
                       </div>
@@ -1490,6 +1633,12 @@ function KnowledgeSettingsContent() {
                             Learn more.
                           </ExternalDocsLink>
                         </p>
+                        {keywordRankingNote && (
+                          <p className="flex items-start gap-2 text-xs text-muted-foreground">
+                            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <span>{keywordRankingNote}</span>
+                          </p>
+                        )}
                       </div>
                       <WithPermissions
                         permissions={{ organizationSettings: ["update"] }}
@@ -1502,7 +1651,7 @@ function KnowledgeSettingsContent() {
                                 htmlFor="bm25-k1"
                                 className="text-sm text-muted-foreground"
                               >
-                                Term Saturation
+                                Term saturation
                               </Label>
                               <Input
                                 id="bm25-k1"
@@ -1514,9 +1663,11 @@ function KnowledgeSettingsContent() {
                                 value={bm25K1Value}
                                 disabled={!hasPermission}
                                 aria-invalid={bm25K1Invalid}
-                                aria-label="Term Saturation"
+                                aria-label="Term saturation"
                                 aria-describedby={
-                                  bm25K1Invalid ? "bm25-k1-error" : undefined
+                                  bm25K1Invalid
+                                    ? "bm25-k1-error bm25-k1-hint"
+                                    : "bm25-k1-hint"
                                 }
                                 onChange={(e) => setBm25K1Text(e.target.value)}
                                 onBlur={() => {
@@ -1534,13 +1685,22 @@ function KnowledgeSettingsContent() {
                                   {BM25_K1_MAX}.
                                 </p>
                               )}
+                              <p
+                                id="bm25-k1-hint"
+                                className="text-xs text-muted-foreground"
+                              >
+                                How much a repeated word keeps adding to a
+                                passage&apos;s score. Higher values reward
+                                repetition more. Between {BM25_K1_MIN} and{" "}
+                                {BM25_K1_MAX}, default {bm25DefaultK1}.
+                              </p>
                             </div>
                             <div className="space-y-2">
                               <Label
                                 htmlFor="bm25-b"
                                 className="text-sm text-muted-foreground"
                               >
-                                Length Normalization
+                                Length normalization
                               </Label>
                               <Input
                                 id="bm25-b"
@@ -1552,9 +1712,11 @@ function KnowledgeSettingsContent() {
                                 value={bm25BValue}
                                 disabled={!hasPermission}
                                 aria-invalid={bm25BInvalid}
-                                aria-label="Length Normalization"
+                                aria-label="Length normalization"
                                 aria-describedby={
-                                  bm25BInvalid ? "bm25-b-error" : undefined
+                                  bm25BInvalid
+                                    ? "bm25-b-error bm25-b-hint"
+                                    : "bm25-b-hint"
                                 }
                                 onChange={(e) => setBm25BText(e.target.value)}
                                 onBlur={() => {
@@ -1572,6 +1734,15 @@ function KnowledgeSettingsContent() {
                                   {BM25_B_MAX}.
                                 </p>
                               )}
+                              <p
+                                id="bm25-b-hint"
+                                className="text-xs text-muted-foreground"
+                              >
+                                How much a long passage is scored down for its
+                                length. Higher values favor short passages more.
+                                Between {BM25_B_MIN} and {BM25_B_MAX}, default{" "}
+                                {bm25DefaultB}.
+                              </p>
                             </div>
                           </div>
                         )}
@@ -1685,7 +1856,7 @@ function KnowledgeSettingsContent() {
                     disabled={!hasPermission}
                     label="OCR API key"
                     allowedKeyIds={ocrCapableKeyIds}
-                    autoSelectFirstKey={false}
+                    selectAddedKey={false}
                   />
                 </CardRow>
                 <CardRow label="Model">
@@ -1702,7 +1873,7 @@ function KnowledgeSettingsContent() {
                     href="/llm/models"
                     className="inline-flex items-center gap-0.5 text-primary underline-offset-2 hover:underline"
                   >
-                    Mark its image or PDF input modality
+                    Mark it as reading images or PDFs
                     <ArrowUpRight className="h-3.5 w-3.5" />
                   </Link>
                 </p>
@@ -1715,12 +1886,15 @@ function KnowledgeSettingsContent() {
                     </span>
                   </p>
                 )}
-                {ocrStatus.status === "failed" && ocrStatus.error && (
-                  <p className="flex items-start gap-2 text-sm text-destructive sm:pl-40">
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                    <span>{ocrStatus.error}</span>
-                  </p>
-                )}
+                <KnowledgeSectionNotice
+                  status={ocrStatus}
+                  incomplete={ocrIncomplete}
+                  missing={missingHalf({
+                    keyId: ocrChatApiKeyId,
+                    what: "an OCR",
+                    orClear: "Clear OCR configuration",
+                  })}
+                />
               </div>
             )}
           </WithPermissions>
@@ -1749,7 +1923,7 @@ function KnowledgeSettingsContent() {
                     )}
                     <Button
                       type="button"
-                      variant="outline"
+                      variant="ghost"
                       size="sm"
                       disabled={!hasPermission}
                       onClick={() => {
@@ -1757,7 +1931,7 @@ function KnowledgeSettingsContent() {
                         setOcrModel(null);
                       }}
                     >
-                      <Trash2 className="mr-1 h-3.5 w-3.5" />
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       Clear OCR configuration
                     </Button>
                   </div>
@@ -1770,7 +1944,13 @@ function KnowledgeSettingsContent() {
         <SettingsSaveBar
           hasChanges={hasChanges}
           isSaving={updateKnowledgeSettings.isPending}
-          disabledSave={bm25K1Invalid || bm25BInvalid}
+          disabledSave={
+            bm25K1Invalid ||
+            bm25BInvalid ||
+            embeddingIncomplete ||
+            rerankerIncomplete ||
+            ocrIncomplete
+          }
           permissions={{ organizationSettings: ["update"] }}
           onSave={handleSave}
           onCancel={handleCancel}

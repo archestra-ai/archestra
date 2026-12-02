@@ -22,6 +22,13 @@ export interface SelectAllMatching {
   total: number;
   /** True when every row on the current page is ticked. */
   pageFullySelected: boolean;
+  /**
+   * How many rows of the current page are ticked. Not the bar's `count`: a
+   * selection can hold rows of other pages too. Not the page's size either: a
+   * page can hold rows that cannot be ticked (your own membership, a built-in
+   * role).
+   */
+  pageCount: number;
   /** True once the caller has escalated to the whole matching set. */
   active: boolean;
   /** Escalate to every matching row. */
@@ -29,9 +36,10 @@ export interface SelectAllMatching {
   /**
    * Completes "…that {matchDescription}." Defaults to "match the current
    * filters"; pass "match this search query" when a search term is what
-   * narrowed the table.
+   * narrowed the table, and `null` when nothing narrows it: the offer then
+   * ends at the count ("Select all 24 teams.").
    */
-  matchDescription?: string;
+  matchDescription?: string | null;
   /**
    * Largest set the caller's action can actually express, for callers whose
    * action sends an ID LIST — the bulk endpoints take at most `MAX_BULK_IDS`
@@ -193,6 +201,14 @@ export function BulkActionsBar({
     (selectAllMatching.max === undefined ||
       selectAllMatching.total <= selectAllMatching.max);
 
+  const selectAllLabel = selectAllMatching
+    ? selectAllMatching.matchDescription === null
+      ? `Select all ${selectAllMatching.total} ${pluralize(selectAllMatching.total)}.`
+      : `Select all ${selectAllMatching.total} ${pluralize(selectAllMatching.total)} that ${
+          selectAllMatching.matchDescription ?? "match the current filters"
+        }.`
+    : "";
+
   return (
     <>
       {/* Mounted unconditionally: a screen reader announces changes to a region
@@ -215,8 +231,11 @@ export function BulkActionsBar({
           aria-hidden={count === 0 ? true : undefined}
           data-slot="bulk-actions-bar"
           className={cn(
-            "w-full rounded-md border bg-muted/40 px-3 py-2",
-            compact && "h-[42px] px-2 py-1",
+            // A container, so the offer's sentence shows by the room the bar
+            // has and not the window's: a narrow column of a wide window is a
+            // narrow bar.
+            "@container w-full rounded-md border bg-muted/40 px-3 py-2",
+            compact && "min-h-[42px] px-2 py-1",
             reserveSpace && "!mt-0 !mb-3 [&+*]:!mt-0",
             className,
           )}
@@ -224,13 +243,14 @@ export function BulkActionsBar({
           <div
             className={cn(
               "flex flex-wrap items-center gap-2",
-              compact && "flex-nowrap gap-1.5 overflow-x-auto",
+              compact && "gap-1.5",
             )}
           >
             <span
               aria-hidden="true"
               data-testid={countTestId}
-              className="shrink-0 text-sm font-medium"
+              title={text}
+              className="min-w-0 max-w-full truncate text-sm font-medium"
             >
               {text}
             </span>
@@ -241,26 +261,26 @@ export function BulkActionsBar({
               </Button>
             )}
             {offerSelectAll && selectAllMatching ? (
-              <div className="flex min-w-0 shrink-0 items-center gap-1 text-sm">
+              <div className="flex min-w-0 max-w-full items-center gap-1 text-sm">
+                <span className="hidden min-w-0 text-muted-foreground @3xl:inline">
+                  {`${selectAllMatching.pageCount} ${pluralize(selectAllMatching.pageCount)} on this page selected.`}
+                </span>
                 <Button
                   variant="link"
                   size="sm"
-                  className="h-auto min-w-0 p-0 text-sm"
+                  className="h-auto min-w-0 shrink p-0 text-sm"
+                  title={selectAllLabel}
                   disabled={busy}
                   onClick={selectAllMatching.onSelectAll}
                 >
-                  Select all {selectAllMatching.total}{" "}
-                  {pluralize(selectAllMatching.total)} that{" "}
-                  {selectAllMatching.matchDescription ??
-                    "match the current filters"}
-                  .
+                  <span className="truncate">{selectAllLabel}</span>
                 </Button>
               </div>
             ) : null}
             <div
               className={cn(
-                "ml-auto flex flex-wrap items-center gap-2",
-                compact && "shrink-0 flex-nowrap gap-1.5",
+                "ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2",
+                compact && "gap-1.5",
               )}
             >
               {children}

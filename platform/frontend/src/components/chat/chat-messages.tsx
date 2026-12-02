@@ -150,6 +150,12 @@ import {
   OpenAppaPolicyChange,
 } from "./openappa-policy-change";
 import { isPolicyChangeTool } from "./openappa-policy-change.utils";
+import {
+  collectRemedyTargets,
+  collectRemedyTargetsFromCalls,
+  linearizeGuardedCalls,
+  RemedyTargetsProvider,
+} from "./openappa-remedy-target";
 import { PolicyDiffReferenceCollector } from "./policy-diff-deduplication";
 import {
   collectPreviewedChanges,
@@ -421,6 +427,10 @@ export function ChatMessages({
   );
   const previewedChanges = useMemo(
     () => collectPreviewedChanges(messages, getToolShortName),
+    [messages, getToolShortName],
+  );
+  const remedyTargets = useMemo(
+    () => collectRemedyTargets(messages, getToolShortName),
     [messages, getToolShortName],
   );
   const groupedAskUserToolCallIds = useMemo(
@@ -1798,9 +1808,11 @@ export function ChatMessages({
   );
 
   return (
-    <PreviewedChangesProvider value={previewedChanges}>
-      {conversation}
-    </PreviewedChangesProvider>
+    <RemedyTargetsProvider value={remedyTargets}>
+      <PreviewedChangesProvider value={previewedChanges}>
+        {conversation}
+      </PreviewedChangesProvider>
+    </RemedyTargetsProvider>
   );
 }
 
@@ -2496,6 +2508,28 @@ function SubagentToolCalls({
   toolIconMap?: ToolIconMap;
 }) {
   const children = subagentToolCalls.get(parentToolCallId);
+  const scopedRemedyTargets = useMemo(
+    () =>
+      collectRemedyTargetsFromCalls(
+        (children ?? []).map((child) => ({
+          toolName: child.toolName,
+          part: synthesizeSubagentToolPart(child),
+          toolResultPart: null,
+          errorText: child.errorText,
+        })),
+        getToolShortName,
+      ),
+    [children, getToolShortName],
+  );
+  const orderedChildren = useMemo(
+    () =>
+      linearizeGuardedCalls(
+        children ?? [],
+        (child) => child.toolCallId,
+        scopedRemedyTargets,
+      ),
+    [children, scopedRemedyTargets],
+  );
   if (!children?.length || depth >= MAX_SUBAGENT_NESTING_DEPTH) {
     return null;
   }
@@ -2505,7 +2539,7 @@ function SubagentToolCalls({
         <SectionLabel accent="bg-violet-400">Tools</SectionLabel>
       </div>
       <div className="px-3 space-y-1">
-        {children.map((child) => (
+        {orderedChildren.map((child) => (
           /* Display-only: a subagent's calls are completed, autonomous child
            activity. agentId and the approval/auth/install callbacks are
            intentionally omitted so an agent-scoped action can't fire against

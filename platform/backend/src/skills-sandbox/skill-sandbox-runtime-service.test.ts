@@ -46,8 +46,14 @@ function uploadPaths(
 }
 
 describe("skillSandboxRuntimeService", () => {
+  // vi.resetModules puts this file in the isolated "mocked" project, where the
+  // shared setup does not reset config between tests; tests run shuffled.
+  const sandboxEnabled = config.skillsSandbox.enabled;
+
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    config.skillsSandbox.enabled = sandboxEnabled;
   });
 
   test("is disabled when no Dagger runner host is configured", () => {

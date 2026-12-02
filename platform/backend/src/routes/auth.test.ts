@@ -41,6 +41,23 @@ describe("auth routes", () => {
     await app.close();
   });
 
+  test("relays better-auth's answer to a remove-member request without a body", async () => {
+    vi.mocked(betterAuth.handler).mockResolvedValue(
+      new Response(JSON.stringify({ message: "Invalid body" }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/auth/organization/remove-member",
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(betterAuth.handler).toHaveBeenCalledOnce();
+  });
+
   test("does not forward direct SSO provider registration", async () => {
     vi.mocked(betterAuth.handler).mockResolvedValue(
       new Response("{}", { status: 200 }),

@@ -55,13 +55,12 @@ describe("MCP runtime tiers", () => {
         .runtimeTier,
     ).toBe("S");
   });
-  it.each([
-    "",
-    "  ",
-    "x".repeat(33),
-  ])("rejects invalid names %j", (runtimeTier) => {
-    expect(
-      LocalConfigSchema.safeParse({ command: "node", runtimeTier }).success,
-    ).toBe(false);
-  });
+  it.each(["", "  ", "x".repeat(33)])(
+    "rejects invalid names %j",
+    (runtimeTier) => {
+      expect(
+        LocalConfigSchema.safeParse({ command: "node", runtimeTier }).success,
+      ).toBe(false);
+    },
+  );
 });

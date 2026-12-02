@@ -28,33 +28,36 @@ async function makeDatabase() {
   return database;
 }
 
-test.each([
-  false,
-  true,
-])("upgrades supported storage without changing credentials or breaking associations (outer transaction: %s)", async (transactional) => {
-  const database = await makeDatabase();
-  try {
-    if (transactional) await database.exec("BEGIN");
-    await database.exec(migration);
-    if (transactional) await database.exec("COMMIT");
-    expect(
-      (await database.query("SELECT * FROM secret ORDER BY id")).rows,
-    ).toEqual([
-      { id: "database", secret: { apiKey: "stored-token" }, is_vault: false },
-      { id: "empty", secret: {}, is_vault: false },
-      { id: "managed", secret: {}, is_vault: true },
-    ]);
-    expect(
-      (await database.query("SELECT * FROM connection")).rows,
-    ).toHaveLength(3);
-    expect(
-      (await database.query("SELECT to_regclass('team_vault_folder') AS name"))
-        .rows,
-    ).toEqual([{ name: null }]);
-  } finally {
-    await database.close();
-  }
-});
+test.each([false, true])(
+  "upgrades supported storage without changing credentials or breaking associations (outer transaction: %s)",
+  async (transactional) => {
+    const database = await makeDatabase();
+    try {
+      if (transactional) await database.exec("BEGIN");
+      await database.exec(migration);
+      if (transactional) await database.exec("COMMIT");
+      expect(
+        (await database.query("SELECT * FROM secret ORDER BY id")).rows,
+      ).toEqual([
+        { id: "database", secret: { apiKey: "stored-token" }, is_vault: false },
+        { id: "empty", secret: {}, is_vault: false },
+        { id: "managed", secret: {}, is_vault: true },
+      ]);
+      expect(
+        (await database.query("SELECT * FROM connection")).rows,
+      ).toHaveLength(3);
+      expect(
+        (
+          await database.query(
+            "SELECT to_regclass('team_vault_folder') AS name",
+          )
+        ).rows,
+      ).toEqual([{ name: null }]);
+    } finally {
+      await database.close();
+    }
+  },
+);
 
 test.each(
   [
@@ -64,36 +67,36 @@ test.each(
   ].flatMap((payload) =>
     [false, true].map((transactional) => ({ payload, transactional })),
   ),
-)("stops before schema changes when a populated payload has uncertain storage: %j", async ({
-  payload,
-  transactional,
-}) => {
-  const database = await makeDatabase();
-  try {
-    await database.query(
-      "INSERT INTO secret VALUES ('uncertain', $1, false, true)",
-      [payload],
-    );
-    await database.query("INSERT INTO connection VALUES ('uncertain')");
-    if (transactional) await database.exec("BEGIN");
-    await expect(database.exec(migration)).rejects.toThrow(
-      "Secret storage needs reconfiguration",
-    );
-    if (transactional) await database.exec("ROLLBACK");
-    expect(
-      (
-        await database.query(
-          "SELECT secret, is_byos_vault FROM secret WHERE id = 'uncertain'",
-        )
-      ).rows,
-    ).toEqual([{ secret: payload, is_byos_vault: true }]);
-    expect(
-      (await database.query("SELECT * FROM connection")).rows,
-    ).toHaveLength(4);
-    expect(
-      (await database.query("SELECT * FROM team_vault_folder")).rows,
-    ).toHaveLength(1);
-  } finally {
-    await database.close();
-  }
-});
+)(
+  "stops before schema changes when a populated payload has uncertain storage: %j",
+  async ({ payload, transactional }) => {
+    const database = await makeDatabase();
+    try {
+      await database.query(
+        "INSERT INTO secret VALUES ('uncertain', $1, false, true)",
+        [payload],
+      );
+      await database.query("INSERT INTO connection VALUES ('uncertain')");
+      if (transactional) await database.exec("BEGIN");
+      await expect(database.exec(migration)).rejects.toThrow(
+        "Secret storage needs reconfiguration",
+      );
+      if (transactional) await database.exec("ROLLBACK");
+      expect(
+        (
+          await database.query(
+            "SELECT secret, is_byos_vault FROM secret WHERE id = 'uncertain'",
+          )
+        ).rows,
+      ).toEqual([{ secret: payload, is_byos_vault: true }]);
+      expect(
+        (await database.query("SELECT * FROM connection")).rows,
+      ).toHaveLength(4);
+      expect(
+        (await database.query("SELECT * FROM team_vault_folder")).rows,
+      ).toHaveLength(1);
+    } finally {
+      await database.close();
+    }
+  },
+);

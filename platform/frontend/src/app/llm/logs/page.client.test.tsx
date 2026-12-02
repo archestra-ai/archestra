@@ -1,11 +1,11 @@
 import type { archestraApiTypes } from "@archestra/shared";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppIconLogo, useAppName } from "@/lib/hooks/use-app-name";
 import { useInteractionSessions } from "@/lib/interactions/interaction.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import LlmProxyLogsPage from "./page.client";
 
@@ -63,7 +63,7 @@ vi.mock("@/lib/agent-options.query", () => ({
   },
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/hooks/use-app-name");
 vi.mock("@/lib/organization.query");
@@ -155,7 +155,7 @@ function makeSessionSummary(
 // role="combobox" takes no accessible name from its contents, so the trigger is
 // addressed by the label it renders.
 async function openProxyFilter(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByText("All Agents"));
+  await user.click(screen.getByText("All agents"));
 }
 
 describe("LlmProxyLogsPage proxy filter", () => {

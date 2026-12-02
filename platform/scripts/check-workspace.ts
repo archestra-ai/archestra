@@ -101,41 +101,12 @@ export function runWorkspaceCommand(input: string[]): number {
     if (manifest.name !== "@frontend") {
       throw new Error(`Unexpected workspace: ${manifest.name}`);
     }
-    const envelope = detectResourceEnvelope();
-    const constrained = heavyLaneActive(envelope);
-    const explicitBundler = args.some((arg) =>
-      ["--webpack", "--turbo", "--turbopack"].includes(arg),
-    );
-    const nodeOptions = process.env.NODE_OPTIONS ?? "";
-    const buildArgs = [...(!explicitBundler ? ["--turbopack"] : []), ...args];
     return runWorkspaceChecks([
       {
         label: "frontend build",
-        command: constrained ? "bash" : "next",
-        args: constrained
-          ? [
-              path.join(path.dirname(SCRIPT), "dev-lite.sh"),
-              "frontend-artifact",
-              "build",
-              ...buildArgs,
-            ]
-          : ["build", ...buildArgs],
-        peakBytes: 3.7 * 1024 ** 3,
-        env: constrained
-          ? {
-              ...process.env,
-              ARCHESTRA_DEV_LITE_SOURCE_MAPS:
-                process.env.ARCHESTRA_DEV_LITE_SOURCE_MAPS ?? "false",
-              CIRCLE_NODE_TOTAL:
-                process.env.CIRCLE_NODE_TOTAL ??
-                String(envelope.availableParallelism + 1),
-              NODE_OPTIONS: /--max[-_]old[-_]space[-_]size(?:=|\s)/.test(
-                nodeOptions,
-              )
-                ? nodeOptions
-                : `${nodeOptions} --max-old-space-size=2048`.trim(),
-            }
-          : process.env,
+        command: "vite",
+        args: ["build", ...args],
+        peakBytes: 2 * 1024 ** 3,
       },
     ]);
   }
@@ -255,7 +226,8 @@ function staticChecks(workspace: string, tests: boolean): WorkspaceCheck[] {
           },
         ]
       : []),
-    { label: `biome (${workspace})`, command: "biome", args: ["ci"] },
+    { label: `oxlint (${workspace})`, command: "oxlint", args: [] },
+    { label: `oxfmt (${workspace})`, command: "oxfmt", args: ["--check"] },
   ];
   if (workspace === "backend") {
     checks.push(

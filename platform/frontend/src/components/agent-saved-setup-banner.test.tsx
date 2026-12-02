@@ -119,47 +119,47 @@ describe("saved agent setup notices", () => {
     expect(screen.queryByText(/internet connection/)).toBeNull();
   });
 
-  it.each([
-    "archestra-codex",
-    "archestra-codex-runtime",
-  ])("leaves the ChatGPT sign-in of an %s agent to its account card, and lists only what the setup check reports", (command) => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { staleTime: Infinity, retry: false } },
-    });
-    // Nobody here has a ChatGPT key, and neither agent has one selected: the
-    // strip said so once, and now stays out of the person's subscription.
-    const renderStrip = (agentId: string, missing: object[]) => {
-      client.setQueryData(["agents", agentId], {
-        id: agentId,
-        runtime: { command: [command], credentials: [] },
+  it.each(["archestra-codex", "archestra-codex-runtime"])(
+    "leaves the ChatGPT sign-in of an %s agent to its account card, and lists only what the setup check reports",
+    (command) => {
+      const client = new QueryClient({
+        defaultOptions: { queries: { staleTime: Infinity, retry: false } },
       });
-      client.setQueryData(["agents", agentId, "runtime", "preflight"], {
-        ready: missing.length === 0,
-        configured: [],
-        misconfigured: [],
-        incompatible: null,
-        missing,
-      });
-      return render(
-        <QueryClientProvider client={client}>
-          <AgentSavedSetupBanner agentId={agentId} canEditAgent />
-        </QueryClientProvider>,
-      );
-    };
+      // Nobody here has a ChatGPT key, and neither agent has one selected: the
+      // strip said so once, and now stays out of the person's subscription.
+      const renderStrip = (agentId: string, missing: object[]) => {
+        client.setQueryData(["agents", agentId], {
+          id: agentId,
+          runtime: { command: [command], credentials: [] },
+        });
+        client.setQueryData(["agents", agentId, "runtime", "preflight"], {
+          ready: missing.length === 0,
+          configured: [],
+          misconfigured: [],
+          incompatible: null,
+          missing,
+        });
+        return render(
+          <QueryClientProvider client={client}>
+            <AgentSavedSetupBanner agentId={agentId} canEditAgent />
+          </QueryClientProvider>,
+        );
+      };
 
-    const waiting = renderStrip("agent-waiting", [
-      { key: "API_TOKEN", label: "API token" },
-    ]);
-    expect(screen.getByText("API token")).toBeVisible();
-    expect(screen.queryByText(/ChatGPT/)).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("link", { name: "Sign in" }),
-    ).not.toBeInTheDocument();
-    waiting.unmount();
+      const waiting = renderStrip("agent-waiting", [
+        { key: "API_TOKEN", label: "API token" },
+      ]);
+      expect(screen.getByText("API token")).toBeVisible();
+      expect(screen.queryByText(/ChatGPT/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", { name: "Sign in" }),
+      ).not.toBeInTheDocument();
+      waiting.unmount();
 
-    // With nothing missing there is no strip at all.
-    const ready = renderStrip("agent-ready", []);
-    expect(ready.container).toBeEmptyDOMElement();
-    client.clear();
-  });
+      // With nothing missing there is no strip at all.
+      const ready = renderStrip("agent-ready", []);
+      expect(ready.container).toBeEmptyDOMElement();
+      client.clear();
+    },
+  );
 });

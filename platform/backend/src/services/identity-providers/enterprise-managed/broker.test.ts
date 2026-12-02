@@ -1199,17 +1199,17 @@ describe("buildEnterpriseCredentialHeader", () => {
     );
   });
 
-  test.each([
-    "env",
-    "body_field",
-  ] as const)("refuses to smuggle a %s-mode credential into an Authorization header", (tokenInjectionMode) => {
-    expect(() =>
-      buildEnterpriseCredentialHeader({
-        config: { tokenInjectionMode },
-        value: "downstream-token",
-      }),
-    ).toThrow(/is not supported for HTTP MCP transports/);
-  });
+  test.each(["env", "body_field"] as const)(
+    "refuses to smuggle a %s-mode credential into an Authorization header",
+    (tokenInjectionMode) => {
+      expect(() =>
+        buildEnterpriseCredentialHeader({
+          config: { tokenInjectionMode },
+          value: "downstream-token",
+        }),
+      ).toThrow(/is not supported for HTTP MCP transports/);
+    },
+  );
 
   test("sends the raw value for raw_authorization mode", () => {
     expect(

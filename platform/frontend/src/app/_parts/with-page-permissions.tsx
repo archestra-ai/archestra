@@ -4,7 +4,6 @@ import {
   alternativePagePermissionsMap,
   requiredPagePermissionsMap,
 } from "@archestra/shared/access-control";
-import { usePathname } from "next/navigation";
 import type React from "react";
 import { ForbiddenPage } from "@/app/_parts/forbidden-page";
 import {
@@ -19,6 +18,7 @@ import {
 } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useTeamLimitAccess } from "@/lib/limits-access";
+import { usePathname } from "@/lib/navigation";
 import { useServerRulesAccess } from "@/lib/openappa-github-sync.query";
 import { POLICY_WORKSPACE_PATH } from "@/lib/openappa-policy-views";
 

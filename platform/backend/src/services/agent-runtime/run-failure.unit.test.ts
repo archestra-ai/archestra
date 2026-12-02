@@ -46,12 +46,15 @@ describe("classifyAgentRunFailure", () => {
       "A personal Claude subscription requires a run acting as a signed-in user.",
     ),
     new ApiError(400, "The configured model is not available"),
-  ])("an untagged client error from the start path is launch.misconfigured: %s", (error) => {
-    expect(classifyAgentRunFailure(error)).toEqual({
-      code: "launch.misconfigured",
-      retriable: false,
-    });
-  });
+  ])(
+    "an untagged client error from the start path is launch.misconfigured: %s",
+    (error) => {
+      expect(classifyAgentRunFailure(error)).toEqual({
+        code: "launch.misconfigured",
+        retriable: false,
+      });
+    },
+  );
 
   test.each([
     new Error("publication connection lost"),

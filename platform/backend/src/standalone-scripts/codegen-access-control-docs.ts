@@ -234,7 +234,7 @@ function generateMarkdownContent(): string {
   return `${generateFrontmatter()}${generateMarkdownBody()}`;
 }
 
-async function main() {
+export async function generateAccessControlDocs() {
   logger.info("📄 Generating access control documentation...");
 
   const docsFilePath = path.join(
@@ -264,7 +264,7 @@ async function main() {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((error) => {
+  generateAccessControlDocs().catch((error) => {
     logger.error("❌ Error generating documentation:", error);
     logger.error({ error }, "Full error details:");
     process.exit(1);

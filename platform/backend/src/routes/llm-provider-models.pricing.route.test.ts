@@ -6,7 +6,6 @@ import { useRouteTestApp } from "@/test/route-test-app";
 import routes from "./llm-provider-models";
 
 setupTestCacheManager();
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper
 const ctx = useRouteTestApp(routes);
 
 test("Models API displays the selected instance and leaves conflicting merged rates unknown", async ({

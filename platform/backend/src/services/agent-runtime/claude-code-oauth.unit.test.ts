@@ -3,7 +3,6 @@ import { expect, test } from "vitest";
 import { useMswServer } from "@/test/msw";
 import { claudeCodeOAuth } from "./claude-code-oauth";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 
 test.for([

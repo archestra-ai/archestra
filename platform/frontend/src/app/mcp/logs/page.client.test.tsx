@@ -6,12 +6,12 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useMcpRegistryIssueIndex } from "@/lib/mcp/mcp-registry.query";
 import { useMcpServers } from "@/lib/mcp/mcp-server.query";
 import { useMcpToolCalls } from "@/lib/mcp/mcp-tool-call.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import McpGatewayLogsPage from "./page.client";
 
 // The cmdk-backed picker reaches for pointer-capture / scrollIntoView /
@@ -68,7 +68,7 @@ vi.mock("@/lib/agent-options.query", () => ({
   },
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/hooks/use-app-name");
 vi.mock("@/lib/organization.query");
@@ -233,7 +233,7 @@ describe("McpGatewayLogsPage filters", () => {
 
     render(<McpGatewayLogsPage />);
 
-    expect(screen.queryByText("All Users")).toBeNull();
+    expect(screen.queryByText("All users")).toBeNull();
   });
 
   it("distinguishes MCP server installations by owner instead of installation id", async () => {

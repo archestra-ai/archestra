@@ -1,21 +1,14 @@
 "use client";
 
-import dynamic from "next/dynamic";
-import { useParams } from "next/navigation";
-import { ErrorBoundary } from "@/app/_parts/error-boundary";
-
-const RoleEditPage = dynamic(() =>
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
-  import("@/components/roles/role-edit-page.ee").then((m) => ({
-    default: m.RoleEditPage,
-  })),
-);
+import { ClientRedirect } from "@/components/client-redirect";
+import { useParams, useSearchParams } from "@/lib/navigation";
 
 export default function EditRolePage() {
   const { id } = useParams<{ id: string }>();
-  return (
-    <ErrorBoundary>
-      <RoleEditPage roleId={decodeURIComponent(id)} />
-    </ErrorBoundary>
-  );
+  const searchParams = useSearchParams();
+  const fromList = searchParams.get("from") === "list";
+  const target = fromList
+    ? `/settings/roles?edit=${encodeURIComponent(id)}`
+    : `/settings/roles/${encodeURIComponent(id)}?edit=1`;
+  return <ClientRedirect to={target} />;
 }

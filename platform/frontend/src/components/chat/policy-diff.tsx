@@ -62,12 +62,12 @@ export function PolicyDiff({
         <section
           className="max-h-80 overflow-auto overscroll-contain py-1 font-mono text-xs leading-5"
           aria-label="Diff preview"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users must be able to scroll the preview
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- keyboard users must be able to scroll the preview
           tabIndex={0}
         >
           {rows.slice(0, TRUNCATED_CONTENT_MAX_LINES).map((row, index) => (
             <PolicyDiffLine
-              // biome-ignore lint/suspicious/noArrayIndexKey: static, ordered preview rows
+              // oxlint-disable-next-line react/no-array-index-key -- static, ordered preview rows
               key={index}
               row={row}
               digits={digits}

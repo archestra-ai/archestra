@@ -1,14 +1,14 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useRouter } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useProfile } from "@/lib/agent.query";
 import { useFeature } from "@/lib/config/config.query";
+import { useRouter } from "@/lib/navigation";
 import { AgentPinnedTiles } from "./agent-pinned-tiles";
 
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/agent.query", () => ({ useProfile: vi.fn() }));
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 const prefetch = vi.fn();
 

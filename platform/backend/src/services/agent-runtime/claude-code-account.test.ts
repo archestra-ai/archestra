@@ -13,7 +13,6 @@ import { decryptSecretValue } from "@/utils/crypto";
 import { claudeCodeAccountManager as manager } from "./claude-code-account";
 
 // Only the provider HTTP boundary is replaced; storage and encryption are real.
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 beforeEach(() => {
   vi.spyOn(agentRuntimeManager, "isEnabled", "get").mockReturnValue(true);

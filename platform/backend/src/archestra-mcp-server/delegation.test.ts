@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 import {
   AGENT_TOOL_PREFIX,
   BUILT_IN_AGENT_IDS,

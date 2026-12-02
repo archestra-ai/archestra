@@ -78,12 +78,11 @@ function SecretInput({
         disabled={disabled}
         onClick={() => setRevealed((value) => !value)}
         className="absolute right-1 top-1/2 h-8 w-8 -translate-y-1/2 text-muted-foreground"
-        title={revealed ? "Hide value" : "Show value"}
       >
         {revealed ? (
-          <EyeOff className="h-4 w-4" />
+          <EyeOff aria-hidden="true" className="h-4 w-4" />
         ) : (
-          <Eye className="h-4 w-4" />
+          <Eye aria-hidden="true" className="h-4 w-4" />
         )}
         <span className="sr-only">
           {revealed ? "Hide value" : "Show value"}

@@ -35,7 +35,7 @@ const navigation = vi.hoisted(() => ({
   search: new URLSearchParams(),
   replace: (() => {}) as (href: string, options?: object) => void,
 }));
-vi.mock("next/navigation", () => {
+vi.mock("@/lib/navigation", () => {
   const router = {
     replace: (href: string, options?: object) =>
       navigation.replace(href, options),
@@ -1600,47 +1600,47 @@ test("links an existing repository whose policy lives elsewhere through Advanced
   );
 });
 
-test.each([
-  "enabled",
-  "disabled",
-] as const)("new App setup follows the %s self-service environment setting", async (value) => {
-  state = {
-    ...state,
-    source: null,
-    selfService: {
-      ...state.selfService,
-      enabled: value === "enabled",
-      environment: {
-        variable: "ARCHESTRA_OPENAPPA_SELF_SERVICE",
-        value,
+test.each(["enabled", "disabled"] as const)(
+  "new App setup follows the %s self-service environment setting",
+  async (value) => {
+    state = {
+      ...state,
+      source: null,
+      selfService: {
+        ...state.selfService,
+        enabled: value === "enabled",
+        environment: {
+          variable: "ARCHESTRA_OPENAPPA_SELF_SERVICE",
+          value,
+        },
       },
-    },
-  };
-  serveApps([[appId, "Policy App"]]);
-  show();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Set up Git sync" }),
-  );
-  fireEvent.click(screen.getByRole("button", { name: /^GitHub/ }));
-  fireEvent.change(screen.getByLabelText("Organization"), {
-    target: { value: "example" },
-  });
-  fireEvent.click(screen.getByText("Use an existing repository"));
-  fireEvent.click(await screen.findByText("Use an App I already have"));
-  const choice = await screen.findByRole("checkbox", {
-    name: "MCP Guardrails Self-Service",
-  });
-  expect(choice).toBeDisabled();
-  if (value === "enabled") {
-    expect(choice).toBeChecked();
-    expect(screen.getByLabelText("Self-service folder")).toHaveValue("mcp");
-  } else {
-    expect(choice).not.toBeChecked();
-    expect(
-      screen.queryByLabelText("Self-service folder"),
-    ).not.toBeInTheDocument();
-  }
-});
+    };
+    serveApps([[appId, "Policy App"]]);
+    show();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Set up Git sync" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^GitHub/ }));
+    fireEvent.change(screen.getByLabelText("Organization"), {
+      target: { value: "example" },
+    });
+    fireEvent.click(screen.getByText("Use an existing repository"));
+    fireEvent.click(await screen.findByText("Use an App I already have"));
+    const choice = await screen.findByRole("checkbox", {
+      name: "MCP Guardrails Self-Service",
+    });
+    expect(choice).toBeDisabled();
+    if (value === "enabled") {
+      expect(choice).toBeChecked();
+      expect(screen.getByLabelText("Self-service folder")).toHaveValue("mcp");
+    } else {
+      expect(choice).not.toBeChecked();
+      expect(
+        screen.queryByLabelText("Self-service folder"),
+      ).not.toBeInTheDocument();
+    }
+  },
+);
 
 test("starts fresh from the template, connects it through a chosen App and finishes once the setup PR merges", async () => {
   const open = vi.spyOn(window, "open").mockReturnValue(null);
@@ -2402,17 +2402,20 @@ test.each([
       );
     },
   ],
-])("?setup=github-sync is dropped without opening setup when %s", async (_name, arrange) => {
-  navigation.search = new URLSearchParams("setup=github-sync");
-  arrange();
-  show();
-  await waitFor(() =>
-    expect(navigation.replace).toHaveBeenCalledWith("/settings/guardrails", {
-      scroll: false,
-    }),
-  );
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-});
+])(
+  "?setup=github-sync is dropped without opening setup when %s",
+  async (_name, arrange) => {
+    navigation.search = new URLSearchParams("setup=github-sync");
+    arrange();
+    show();
+    await waitFor(() =>
+      expect(navigation.replace).toHaveBeenCalledWith("/settings/guardrails", {
+        scroll: false,
+      }),
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  },
+);
 
 test("creating a GitHub App says what to click on GitHub's install page as a path", async () => {
   state = { ...state, hasPolicy: false, source: null };
@@ -2805,9 +2808,7 @@ test("asks before discarding a GitHub source draft", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
   expect(screen.getByLabelText("Repository")).toHaveValue("example/policies");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Discard changes" }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
   expect(close).toHaveBeenCalledWith(false);
 });
 

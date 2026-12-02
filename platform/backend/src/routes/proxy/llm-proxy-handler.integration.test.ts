@@ -25,7 +25,6 @@ import modelRouterRoutes from "./routes/model-router";
 import openAiProxyRoutes from "./routes/openai";
 import vllmProxyRoutes from "./routes/vllm";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: per-test HTTP boundary
 const server = useMswServer();
 setupTestCacheManager();
 
@@ -535,282 +534,280 @@ test.for(
   (["vllm", "openai"] as const).flatMap((provider) =>
     [false, true].map((hideAlias) => ({ provider, hideAlias })),
   ),
-)("hidden Fireworks identity blocks both spellings ($provider, hideAlias=$hideAlias)", async ({
-  provider,
-  hideAlias,
-}, { makeAgent, makeUser, makeMember }) => {
-  const baseUrl = "https://api.fireworks.ai/inference/v1";
-  const canonical = "accounts/fireworks/models/availability-test";
-  const shorthand = "availability-test";
-  config.llm.vllm.enabled = true;
-  config.llm[provider].baseUrl = baseUrl;
-  const agent = await makeAgent({ agentType: "llm_proxy" });
-  const owner = await makeUser();
-  await makeMember(owner.id, agent.organizationId, { role: "admin" });
-  const token = await makePassthroughCredential({
-    organizationId: agent.organizationId,
-    ownerId: owner.id,
-  });
-  const model = await ModelModel.create({
-    provider,
-    modelId: canonical,
-    externalId: `${provider}/${canonical}`,
-    inputModalities: ["text"],
-    outputModalities: ["text"],
-    ignored: !hideAlias,
-  });
-  const alias = await ModelModel.create({
-    provider,
-    modelId: shorthand,
-    externalId: `${provider}/${shorthand}`,
-    inputModalities: ["text"],
-    outputModalities: ["text"],
-    ignored: hideAlias,
-  });
-  let calls = 0;
-  server.use(
-    http.post(`${baseUrl}/chat/completions`, async ({ request }) => {
-      expect(((await request.json()) as { model: string }).model).toBe(
-        canonical,
-      );
-      calls++;
-      return HttpResponse.json({
-        id: "synthetic",
-        object: "chat.completion",
-        created: 1,
-        model: canonical,
-        choices: [
-          {
-            index: 0,
-            message: { role: "assistant", content: "Synthetic answer" },
-            finish_reason: "stop",
-          },
-        ],
-        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-      });
-    }),
-  );
-  const app = createFastifyInstance();
-  await app.register(provider === "vllm" ? vllmProxyRoutes : openAiProxyRoutes);
-  const ask = (model: string) =>
-    app.inject({
-      method: "POST",
-      url: `/v1/${provider}/${agent.id}/chat/completions`,
-      headers: {
-        authorization: "Bearer synthetic-test-key",
-        "x-archestra-virtual-key": token,
-      },
-      payload: {
-        model,
-        messages: [{ role: "user", content: "Synthetic request" }],
-      },
+)(
+  "hidden Fireworks identity blocks both spellings ($provider, hideAlias=$hideAlias)",
+  async ({ provider, hideAlias }, { makeAgent, makeUser, makeMember }) => {
+    const baseUrl = "https://api.fireworks.ai/inference/v1";
+    const canonical = "accounts/fireworks/models/availability-test";
+    const shorthand = "availability-test";
+    config.llm.vllm.enabled = true;
+    config.llm[provider].baseUrl = baseUrl;
+    const agent = await makeAgent({ agentType: "llm_proxy" });
+    const owner = await makeUser();
+    await makeMember(owner.id, agent.organizationId, { role: "admin" });
+    const token = await makePassthroughCredential({
+      organizationId: agent.organizationId,
+      ownerId: owner.id,
     });
-  try {
-    for (const name of [canonical, shorthand]) {
-      const response = await ask(name);
-      expect(response.statusCode, response.body).toBe(403);
-      expect(response.json().error.internal_code).toBe("model_hidden");
-    }
-    expect(calls).toBe(0);
-    await ModelModel.update((hideAlias ? alias : model).id, { ignored: false });
-    for (const name of [canonical, shorthand]) {
-      const response = await ask(name);
-      expect(response.statusCode, response.body).toBe(200);
-    }
-    expect(calls).toBe(2);
-  } finally {
-    await app.close();
-  }
-});
-
-test.for([
-  false,
-  true,
-])("a hidden canonical pool member releases its unsent allowance (stream=%s)", async (stream, {
-  makeOrganization,
-  makeAgent,
-  makeSecret,
-  makeLlmProviderApiKey,
-}) => {
-  const canonical = "accounts/fireworks/models/glm-5p3-flash";
-  const fireworks = "https://api.fireworks.ai/inference/v1";
-  config.llm.vllm.enabled = true;
-  config.llm.vllm.baseUrl = fireworks;
-  const org = await makeOrganization();
-  const agent = await makeAgent({
-    organizationId: org.id,
-    agentType: "llm_proxy",
-  });
-  const key = await makeLlmProviderApiKey(
-    org.id,
-    (await makeSecret({ secret: { apiKey: "synthetic-unsent-pool" } })).id,
-    { provider: "vllm", baseUrl: fireworks },
-  );
-  const virtual = await VirtualApiKeyModel.create({
-    organizationId: org.id,
-    name: "Unsent pool client",
-    ...accessGrants("org"),
-    providerApiKeys: [{ provider: "vllm", providerApiKeyId: key.id }],
-  });
-  const pool = await ModelPoolModel.create({
-    organizationId: org.id,
-    input: {
-      name: "guarded-fireworks-pool",
-      members: [
-        {
-          providerApiKeyId: key.id,
-          modelId: "glm-5p3-flash",
-          priority: 1,
-          weight: 1,
-          enabled: true,
-        },
-      ],
-    },
-  });
-  await ModelPoolModel.setPoolsForVirtualApiKey({
-    organizationId: org.id,
-    virtualApiKeyId: virtual.virtualKey.id,
-    poolIds: [pool.id],
-  });
-  const requestCap = await LimitModel.create({
-    entityType: "virtual_key",
-    entityId: virtual.virtualKey.id,
-    limitType: "requests",
-    cleanupInterval: "calendar_day",
-    limitValue: 1,
-  });
-  await LimitModel.create({
-    entityType: "organization",
-    entityId: org.id,
-    limitType: "token_cost",
-    limitValue: 1,
-    model: [canonical],
-  });
-  await ModelModel.create({
-    externalId: `vllm/${canonical}`,
-    provider: "vllm",
-    modelId: canonical,
-    ignored: true,
-    inputModalities: ["text"],
-    outputModalities: ["text"],
-  });
-  modelsDevClient.clearFetchCache();
-  let dispatched = 0;
-  server.use(
-    http.get("https://models.dev/api.json", () =>
-      HttpResponse.json({
-        "fireworks-ai": {
-          id: "fireworks-ai",
-          name: "Fireworks",
-          models: {
-            [canonical]: {
-              id: canonical,
-              name: "GLM fixture",
-              cost: { input: 2, output: 8 },
-            },
-          },
-        },
-      }),
-    ),
-    http.post(`${fireworks}/chat/completions`, () => {
-      dispatched++;
-      return HttpResponse.json(
-        { error: { message: "Unexpected dispatch" } },
-        { status: 500 },
-      );
-    }),
-  );
-  const app = createFastifyInstance();
-  await app.register(vllmProxyRoutes);
-  try {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/vllm/${agent.id}/chat/completions`,
-        headers: { authorization: `Bearer ${virtual.value}` },
-        payload: {
-          model: "guarded-fireworks-pool",
-          stream,
-          messages: [{ role: "user", content: "Fixture request" }],
-        },
-      });
-      // A leaked reservation would turn the second rejection into quota 429.
-      expect(response.statusCode, response.body).toBe(403);
-      expect(response.json().error.internal_code).toBe("model_hidden");
-      const usage = await LlmThroughputModel.usage([requestCap]);
-      expect(usage.get(requestCap.id)?.currentUsage ?? 0).toBe(0);
-    }
-    expect(dispatched).toBe(0);
-  } finally {
-    await app.close();
-    modelsDevClient.clearFetchCache();
-  }
-});
-
-test.for([
-  false,
-  true,
-])("Gemini embedding aliases cannot bypass a hidden catalog model (stored prefix=%s)", async (prefixed, {
-  makeAgent,
-  makeUser,
-  makeMember,
-}) => {
-  const originalBaseUrl = config.llm.gemini.baseUrl;
-  config.llm.gemini.baseUrl = "https://gemini-availability.example.test";
-  const agent = await makeAgent({ agentType: "llm_proxy" });
-  const owner = await makeUser();
-  await makeMember(owner.id, agent.organizationId, { role: "admin" });
-  const token = await makePassthroughCredential({
-    organizationId: agent.organizationId,
-    ownerId: owner.id,
-  });
-  const bare = "gemini-embedding-001";
-  const stored = prefixed ? `models/${bare}` : bare;
-  const requested = prefixed ? bare : `models/${bare}`;
-  const model = await ModelModel.create({
-    provider: "gemini",
-    modelId: stored,
-    externalId: `gemini/${stored}`,
-    inputModalities: ["text"],
-    outputModalities: ["text"],
-    ignored: true,
-  });
-  let calls = 0;
-  server.use(
-    http.post(
-      "https://gemini-availability.example.test/v1beta/models/:operation",
-      () => {
+    const model = await ModelModel.create({
+      provider,
+      modelId: canonical,
+      externalId: `${provider}/${canonical}`,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+      ignored: !hideAlias,
+    });
+    const alias = await ModelModel.create({
+      provider,
+      modelId: shorthand,
+      externalId: `${provider}/${shorthand}`,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+      ignored: hideAlias,
+    });
+    let calls = 0;
+    server.use(
+      http.post(`${baseUrl}/chat/completions`, async ({ request }) => {
+        expect(((await request.json()) as { model: string }).model).toBe(
+          canonical,
+        );
         calls++;
         return HttpResponse.json({
-          embedding: { values: [0.1, 0.2] },
-          embeddings: [{ values: [0.1, 0.2] }],
+          id: "synthetic",
+          object: "chat.completion",
+          created: 1,
+          model: canonical,
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: "Synthetic answer" },
+              finish_reason: "stop",
+            },
+          ],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
         });
-      },
-    ),
-  );
-  const app = createFastifyInstance();
-  await app.register(geminiProxyRoutes);
-  const ask = () =>
-    app.inject({
-      method: "POST",
-      url: `/v1/gemini/${agent.id}/embeddings`,
-      headers: {
-        authorization: "Bearer synthetic-provider-key",
-        "x-archestra-virtual-key": token,
-      },
-      payload: { model: requested, input: "fixture" },
+      }),
+    );
+    const app = createFastifyInstance();
+    await app.register(
+      provider === "vllm" ? vllmProxyRoutes : openAiProxyRoutes,
+    );
+    const ask = (model: string) =>
+      app.inject({
+        method: "POST",
+        url: `/v1/${provider}/${agent.id}/chat/completions`,
+        headers: {
+          authorization: "Bearer synthetic-test-key",
+          "x-archestra-virtual-key": token,
+        },
+        payload: {
+          model,
+          messages: [{ role: "user", content: "Synthetic request" }],
+        },
+      });
+    try {
+      for (const name of [canonical, shorthand]) {
+        const response = await ask(name);
+        expect(response.statusCode, response.body).toBe(403);
+        expect(response.json().error.internal_code).toBe("model_hidden");
+      }
+      expect(calls).toBe(0);
+      await ModelModel.update((hideAlias ? alias : model).id, {
+        ignored: false,
+      });
+      for (const name of [canonical, shorthand]) {
+        const response = await ask(name);
+        expect(response.statusCode, response.body).toBe(200);
+      }
+      expect(calls).toBe(2);
+    } finally {
+      await app.close();
+    }
+  },
+);
+
+test.for([false, true])(
+  "a hidden canonical pool member releases its unsent allowance (stream=%s)",
+  async (
+    stream,
+    { makeOrganization, makeAgent, makeSecret, makeLlmProviderApiKey },
+  ) => {
+    const canonical = "accounts/fireworks/models/glm-5p3-flash";
+    const fireworks = "https://api.fireworks.ai/inference/v1";
+    config.llm.vllm.enabled = true;
+    config.llm.vllm.baseUrl = fireworks;
+    const org = await makeOrganization();
+    const agent = await makeAgent({
+      organizationId: org.id,
+      agentType: "llm_proxy",
     });
-  try {
-    const hidden = await ask();
-    expect(hidden.statusCode, hidden.body).toBe(403);
-    expect(hidden.json().error.internal_code).toBe("model_hidden");
-    expect(calls).toBe(0);
-    await ModelModel.update(model.id, { ignored: false });
-    const shown = await ask();
-    expect(shown.statusCode, shown.body).toBe(200);
-    expect(calls).toBe(1);
-  } finally {
-    config.llm.gemini.baseUrl = originalBaseUrl;
-    await app.close();
-  }
-});
+    const key = await makeLlmProviderApiKey(
+      org.id,
+      (await makeSecret({ secret: { apiKey: "synthetic-unsent-pool" } })).id,
+      { provider: "vllm", baseUrl: fireworks },
+    );
+    const virtual = await VirtualApiKeyModel.create({
+      organizationId: org.id,
+      name: "Unsent pool client",
+      ...accessGrants("org"),
+      providerApiKeys: [{ provider: "vllm", providerApiKeyId: key.id }],
+    });
+    const pool = await ModelPoolModel.create({
+      organizationId: org.id,
+      input: {
+        name: "guarded-fireworks-pool",
+        members: [
+          {
+            providerApiKeyId: key.id,
+            modelId: "glm-5p3-flash",
+            priority: 1,
+            weight: 1,
+            enabled: true,
+          },
+        ],
+      },
+    });
+    await ModelPoolModel.setPoolsForVirtualApiKey({
+      organizationId: org.id,
+      virtualApiKeyId: virtual.virtualKey.id,
+      poolIds: [pool.id],
+    });
+    const requestCap = await LimitModel.create({
+      entityType: "virtual_key",
+      entityId: virtual.virtualKey.id,
+      limitType: "requests",
+      cleanupInterval: "calendar_day",
+      limitValue: 1,
+    });
+    await LimitModel.create({
+      entityType: "organization",
+      entityId: org.id,
+      limitType: "token_cost",
+      limitValue: 1,
+      model: [canonical],
+    });
+    await ModelModel.create({
+      externalId: `vllm/${canonical}`,
+      provider: "vllm",
+      modelId: canonical,
+      ignored: true,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+    });
+    modelsDevClient.clearFetchCache();
+    let dispatched = 0;
+    server.use(
+      http.get("https://models.dev/api.json", () =>
+        HttpResponse.json({
+          "fireworks-ai": {
+            id: "fireworks-ai",
+            name: "Fireworks",
+            models: {
+              [canonical]: {
+                id: canonical,
+                name: "GLM fixture",
+                cost: { input: 2, output: 8 },
+              },
+            },
+          },
+        }),
+      ),
+      http.post(`${fireworks}/chat/completions`, () => {
+        dispatched++;
+        return HttpResponse.json(
+          { error: { message: "Unexpected dispatch" } },
+          { status: 500 },
+        );
+      }),
+    );
+    const app = createFastifyInstance();
+    await app.register(vllmProxyRoutes);
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/vllm/${agent.id}/chat/completions`,
+          headers: { authorization: `Bearer ${virtual.value}` },
+          payload: {
+            model: "guarded-fireworks-pool",
+            stream,
+            messages: [{ role: "user", content: "Fixture request" }],
+          },
+        });
+        // A leaked reservation would turn the second rejection into quota 429.
+        expect(response.statusCode, response.body).toBe(403);
+        expect(response.json().error.internal_code).toBe("model_hidden");
+        const usage = await LlmThroughputModel.usage([requestCap]);
+        expect(usage.get(requestCap.id)?.currentUsage ?? 0).toBe(0);
+      }
+      expect(dispatched).toBe(0);
+    } finally {
+      await app.close();
+      modelsDevClient.clearFetchCache();
+    }
+  },
+);
+
+test.for([false, true])(
+  "Gemini embedding aliases cannot bypass a hidden catalog model (stored prefix=%s)",
+  async (prefixed, { makeAgent, makeUser, makeMember }) => {
+    const originalBaseUrl = config.llm.gemini.baseUrl;
+    config.llm.gemini.baseUrl = "https://gemini-availability.example.test";
+    const agent = await makeAgent({ agentType: "llm_proxy" });
+    const owner = await makeUser();
+    await makeMember(owner.id, agent.organizationId, { role: "admin" });
+    const token = await makePassthroughCredential({
+      organizationId: agent.organizationId,
+      ownerId: owner.id,
+    });
+    const bare = "gemini-embedding-001";
+    const stored = prefixed ? `models/${bare}` : bare;
+    const requested = prefixed ? bare : `models/${bare}`;
+    const model = await ModelModel.create({
+      provider: "gemini",
+      modelId: stored,
+      externalId: `gemini/${stored}`,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+      ignored: true,
+    });
+    let calls = 0;
+    server.use(
+      http.post(
+        "https://gemini-availability.example.test/v1beta/models/:operation",
+        () => {
+          calls++;
+          return HttpResponse.json({
+            embedding: { values: [0.1, 0.2] },
+            embeddings: [{ values: [0.1, 0.2] }],
+          });
+        },
+      ),
+    );
+    const app = createFastifyInstance();
+    await app.register(geminiProxyRoutes);
+    const ask = () =>
+      app.inject({
+        method: "POST",
+        url: `/v1/gemini/${agent.id}/embeddings`,
+        headers: {
+          authorization: "Bearer synthetic-provider-key",
+          "x-archestra-virtual-key": token,
+        },
+        payload: { model: requested, input: "fixture" },
+      });
+    try {
+      const hidden = await ask();
+      expect(hidden.statusCode, hidden.body).toBe(403);
+      expect(hidden.json().error.internal_code).toBe("model_hidden");
+      expect(calls).toBe(0);
+      await ModelModel.update(model.id, { ignored: false });
+      const shown = await ask();
+      expect(shown.statusCode, shown.body).toBe(200);
+      expect(calls).toBe(1);
+    } finally {
+      config.llm.gemini.baseUrl = originalBaseUrl;
+      await app.close();
+    }
+  },
+);

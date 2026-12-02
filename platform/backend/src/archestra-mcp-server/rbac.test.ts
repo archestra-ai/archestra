@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: test
+// oxlint-disable typescript/no-explicit-any -- test
 
 import {
   type ARCHESTRA_TOOL_SHORT_NAMES,
@@ -196,7 +196,7 @@ describe("checkToolPermission", () => {
       restrictedContext,
     );
     expect(result).not.toBeNull();
-    expect((result?.content[0] as any).text).toContain(
+    expect((result?.content[0] as any)?.text).toContain(
       "do not have permission",
     );
   });
@@ -213,10 +213,10 @@ describe("checkToolPermission", () => {
     expect(result).not.toBeNull();
     // The message must name the cause (an application-scoped credential) and
     // the way out, not read as an internal fault.
-    expect((result?.content[0] as any).text).toContain(
+    expect((result?.content[0] as any)?.text).toContain(
       "requires an acting user",
     );
-    expect((result?.content[0] as any).text).toContain("personal token");
+    expect((result?.content[0] as any)?.text).toContain("personal token");
   });
 
   test("agent:read gates the sandbox tools — admin allowed", async () => {
@@ -250,7 +250,7 @@ describe("checkToolPermission", () => {
     // ...but does NOT allow run_command (needs agent:read)
     const denied = await checkToolPermission(t("run_command"), ctx);
     expect(denied).not.toBeNull();
-    expect((denied?.content[0] as any).text).toContain(
+    expect((denied?.content[0] as any)?.text).toContain(
       "do not have permission",
     );
   });

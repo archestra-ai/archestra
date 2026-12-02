@@ -231,33 +231,33 @@ describe("archestra annotator", () => {
     { model: "k3.1-pro-highspeed", effort: "low" },
     { model: "kimi-for-coding", effort: "low" },
     { model: "kimi-for-coding-highspeed", effort: undefined },
-  ])("uses supported Kimi annotation effort through structured and tagged calls ($model)", async ({
-    model,
-    effort,
-  }) => {
-    await useDefaultModel({ provider: "kimi-code", modelId: model });
-    const sent = answerAt(
-      `/v1/kimi-code/${agentId}/chat/completions`,
-      (body) =>
-        "response_format" in body
-          ? HttpResponse.json(
-              { error: { message: "Structured output is unsupported." } },
-              { status: 400 },
-            )
-          : completion('<annotation>{"rank":"trusted"}</annotation>'),
-    );
+  ])(
+    "uses supported Kimi annotation effort through structured and tagged calls ($model)",
+    async ({ model, effort }) => {
+      await useDefaultModel({ provider: "kimi-code", modelId: model });
+      const sent = answerAt(
+        `/v1/kimi-code/${agentId}/chat/completions`,
+        (body) =>
+          "response_format" in body
+            ? HttpResponse.json(
+                { error: { message: "Structured output is unsupported." } },
+                { status: 400 },
+              )
+            : completion('<annotation>{"rank":"trusted"}</annotation>'),
+      );
 
-    const response = await annotate(bearer());
+      const response = await annotate(bearer());
 
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toEqual({ rank: "trusted" });
-    expect(sent).toHaveLength(2);
-    for (const { body } of sent) {
-      expect(body.model).toBe(model);
-      expect(body.reasoning_effort).toBe(effort);
-      expect(body).not.toHaveProperty("thinking");
-    }
-  });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toEqual({ rank: "trusted" });
+      expect(sent).toHaveLength(2);
+      for (const { body } of sent) {
+        expect(body.model).toBe(model);
+        expect(body.reasoning_effort).toBe(effort);
+        expect(body).not.toHaveProperty("thinking");
+      }
+    },
+  );
 
   test("falls back to a tagged answer for a model that refuses the format, and stops asking it", async () => {
     await useDefaultModel({
@@ -689,23 +689,23 @@ describe("archestra annotator", () => {
     { upstream: 402, consult: 429 },
     { upstream: 503, consult: 502 },
     { upstream: 504, consult: 502 },
-  ])("sends a call the LLM proxy answers with $upstream only once", async ({
-    upstream,
-    consult,
-  }) => {
-    await useDefaultModel({ provider: "openai", modelId: "gpt-4o-mini" });
-    const sent = answerAt(`/v1/openai/${agentId}/chat/completions`, () =>
-      HttpResponse.json(
-        { error: { message: "Upstream failed.", type: "api_error" } },
-        { status: upstream, headers: { "retry-after": "0" } },
-      ),
-    );
+  ])(
+    "sends a call the LLM proxy answers with $upstream only once",
+    async ({ upstream, consult }) => {
+      await useDefaultModel({ provider: "openai", modelId: "gpt-4o-mini" });
+      const sent = answerAt(`/v1/openai/${agentId}/chat/completions`, () =>
+        HttpResponse.json(
+          { error: { message: "Upstream failed.", type: "api_error" } },
+          { status: upstream, headers: { "retry-after": "0" } },
+        ),
+      );
 
-    const response = await annotate(bearer());
+      const response = await annotate(bearer());
 
-    expect(response.statusCode).toBe(consult);
-    expect(sent).toHaveLength(1);
-  });
+      expect(response.statusCode).toBe(consult);
+      expect(sent).toHaveLength(1);
+    },
+  );
 
   test("sends the tagged fallback call the LLM proxy answers with 503 only once", async () => {
     await useDefaultModel({

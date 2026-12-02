@@ -31,9 +31,8 @@ describe("user limit usage routes", () => {
       Object.assign(request, { organizationId, user: admin });
     });
     registerAuditLogHook(app);
-    const { default: defaultUserLimitRoutes } = await import(
-      "./default-user-limit"
-    );
+    const { default: defaultUserLimitRoutes } =
+      await import("./default-user-limit");
     await app.register(defaultUserLimitRoutes);
   });
 

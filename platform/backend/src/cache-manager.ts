@@ -79,8 +79,6 @@ export const CacheKey = {
   LlmToolCallSession: "llm-tool-call-session",
   /** The proxy session behind a yell call it allowed, for the gateway that runs it (consume-once) */
   OpenAppaYellSession: "openappa-yell-session",
-  /** Sessions the proxy admitted as unattended, for the gateway's Break the glass review waiver */
-  OpenAppaUnattendedSession: "openappa-unattended-session",
   OpenAppaYellResult: "openappa-yell-result",
   /** The chat a Cursor subagent's subagents belong to, for the hook steps Cursor sends for them */
   CursorSubagentRoot: "cursor-subagent-root",
@@ -241,6 +239,13 @@ export const CacheKey = {
    * Distributed per-caller subagent load-balancer rotation state shared across backend pods.
    */
   SubagentLoadBalancer: "subagent-load-balancer-v1",
+  /**
+   * MCP File Uploads extension: an upload the gateway asked a caller for, the
+   * upstream state its retry resumes, and each relayed file target.
+   */
+  McpFileUploadSession: "mcp-file-upload-session-v1",
+  McpFileUploadRelay: "mcp-file-upload-relay-v1",
+  McpFileUploadRelayDone: "mcp-file-upload-relay-done-v1",
 } as const;
 
 export type CacheKeyPrefix = (typeof CacheKey)[keyof typeof CacheKey];

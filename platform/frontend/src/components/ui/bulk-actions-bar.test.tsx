@@ -1,6 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { BulkActions, BulkActionsBar } from "./bulk-actions-bar";
+import {
+  BulkActions,
+  BulkActionsBar,
+  type SelectAllMatching,
+} from "./bulk-actions-bar";
 
 describe("BulkActionsBar", () => {
   it("renders no bar until something is selected", () => {
@@ -148,19 +152,27 @@ describe("BulkActionsBar", () => {
   });
 
   describe("selecting past the current page", () => {
+    // A full page of ten ticked rows, out of 203 that match.
+    const matching = (
+      over: Partial<SelectAllMatching> = {},
+    ): SelectAllMatching => ({
+      total: 203,
+      pageFullySelected: true,
+      pageCount: 10,
+      active: false,
+      onSelectAll: vi.fn(),
+      ...over,
+    });
+
     const selectAll = (over: Partial<Parameters<typeof BulkActionsBar>[0]>) =>
       render(
         <BulkActionsBar
           count={10}
           noun="skill"
           countTestId="count"
-          selectAllMatching={{
-            total: 203,
-            pageFullySelected: true,
-            active: false,
-            onSelectAll: vi.fn(),
+          selectAllMatching={matching({
             matchDescription: "match this search query",
-          }}
+          })}
           {...over}
         />,
       );
@@ -176,14 +188,33 @@ describe("BulkActionsBar", () => {
       expect(screen.getByText("10 skills on this page selected.")).toBeTruthy();
     });
 
+    it("ends the offer at the count when nothing narrows the table", () => {
+      selectAll({ selectAllMatching: matching({ matchDescription: null }) });
+
+      expect(offer()?.textContent).toBe("Select all 203 skills.");
+    });
+
+    it("states the page's count, not the whole selection, when rows of other pages are ticked too", () => {
+      selectAll({ count: 12 });
+
+      expect(screen.getByTestId("count").textContent).toBe(
+        "12 skills selected",
+      );
+      expect(screen.getByText("10 skills on this page selected.")).toBeTruthy();
+    });
+
+    it("states the ticked rows of a page that holds a row that cannot be ticked", () => {
+      // Ten rows on screen, one of them the admin's own: nine can be ticked,
+      // and nine is what the sentence says.
+      selectAll({ count: 9, selectAllMatching: matching({ pageCount: 9 }) });
+
+      expect(screen.getByText("9 skills on this page selected.")).toBeTruthy();
+      expect(screen.queryByText(/^Every /)).toBeNull();
+    });
+
     it("stays quiet until every row on the page is ticked", () => {
       selectAll({
-        selectAllMatching: {
-          total: 203,
-          pageFullySelected: false,
-          active: false,
-          onSelectAll: vi.fn(),
-        },
+        selectAllMatching: matching({ pageFullySelected: false, pageCount: 9 }),
       });
 
       expect(offer()).toBeNull();
@@ -198,12 +229,7 @@ describe("BulkActionsBar", () => {
     it("stays quiet when the page already holds everything that matches", () => {
       selectAll({
         count: 203,
-        selectAllMatching: {
-          total: 203,
-          pageFullySelected: true,
-          active: false,
-          onSelectAll: vi.fn(),
-        },
+        selectAllMatching: matching({ pageCount: 203 }),
       });
 
       expect(offer()).toBeNull();
@@ -211,13 +237,10 @@ describe("BulkActionsBar", () => {
 
     it("withholds the offer when the batch would exceed what the action can carry", () => {
       selectAll({
-        selectAllMatching: {
+        selectAllMatching: matching({
           total: 501,
-          pageFullySelected: true,
-          active: false,
-          onSelectAll: vi.fn(),
           max: 500,
-        },
+        }),
       });
 
       expect(offer()).toBeNull();
@@ -232,12 +255,9 @@ describe("BulkActionsBar", () => {
     it("offers the whole set however large it is when no cap is declared", () => {
       selectAll({
         noun: "document",
-        selectAllMatching: {
+        selectAllMatching: matching({
           total: 22_921,
-          pageFullySelected: true,
-          active: false,
-          onSelectAll: vi.fn(),
-        },
+        }),
       });
 
       expect(offer()?.textContent).toContain("22921");
@@ -246,13 +266,11 @@ describe("BulkActionsBar", () => {
     it("reports the whole set once escalated, and stops re-offering it", () => {
       const onSelectAll = vi.fn();
       selectAll({
-        selectAllMatching: {
-          total: 203,
-          pageFullySelected: true,
+        selectAllMatching: matching({
           active: true,
           onSelectAll,
           matchDescription: "match this search query",
-        },
+        }),
       });
 
       expect(screen.getByTestId("count").textContent).toBe(
@@ -264,12 +282,9 @@ describe("BulkActionsBar", () => {
     it("escalates through the caller's handler", () => {
       const onSelectAll = vi.fn();
       selectAll({
-        selectAllMatching: {
-          total: 203,
-          pageFullySelected: true,
-          active: false,
+        selectAllMatching: matching({
           onSelectAll,
-        },
+        }),
       });
 
       fireEvent.click(screen.getByRole("button", { name: /^Select all/ }));

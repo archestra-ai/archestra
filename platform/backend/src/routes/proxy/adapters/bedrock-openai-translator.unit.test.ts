@@ -44,7 +44,7 @@ describe("openaiToConverse — request envelope", () => {
     expect(a.includeUsageInStream).toBe(false);
 
     const b = openaiToConverse(
-      // biome-ignore lint/suspicious/noExplicitAny: schema doesn't yet describe stream_options
+      // oxlint-disable-next-line typescript/no-explicit-any -- schema doesn't yet describe stream_options
       req({ stream: true, stream_options: { include_usage: true } } as any),
     ).openaiContext;
     expect(b.includeUsageInStream).toBe(true);
@@ -499,13 +499,16 @@ describe("openaiToConverse — response_format", () => {
     { type: "text" as const },
     // A format that names no schema has nothing for Converse to enforce.
     { type: "json_schema" as const, json_schema: { name: "status_result" } },
-  ])("$type without a schema is accepted and sets no constraint", (response_format) => {
-    const { converseBody } = openaiToConverse(req({ response_format }));
-    expect(converseBody.outputConfig).toBeUndefined();
-    expect(converseBody.messages).toEqual([
-      { role: "user", content: [{ text: "hello" }] },
-    ]);
-  });
+  ])(
+    "$type without a schema is accepted and sets no constraint",
+    (response_format) => {
+      const { converseBody } = openaiToConverse(req({ response_format }));
+      expect(converseBody.outputConfig).toBeUndefined();
+      expect(converseBody.messages).toEqual([
+        { role: "user", content: [{ text: "hello" }] },
+      ]);
+    },
+  );
 });
 
 describe("openaiToConverse — inference config", () => {
@@ -514,7 +517,7 @@ describe("openaiToConverse — inference config", () => {
       req({
         temperature: 0.7,
         max_tokens: 256,
-        // biome-ignore lint/suspicious/noExplicitAny: schema currently narrow
+        // oxlint-disable-next-line typescript/no-explicit-any -- schema currently narrow
       } as any),
     );
     expect(converseBody.inferenceConfig).toMatchObject({
@@ -525,7 +528,7 @@ describe("openaiToConverse — inference config", () => {
 
   test("maps top_p → topP and stop → stopSequences (array)", () => {
     const { converseBody } = openaiToConverse(
-      // biome-ignore lint/suspicious/noExplicitAny: extension params
+      // oxlint-disable-next-line typescript/no-explicit-any -- extension params
       req({ top_p: 0.9, stop: ["END", "STOP"] } as any),
     );
     expect(converseBody.inferenceConfig?.topP).toBe(0.9);
@@ -537,7 +540,7 @@ describe("openaiToConverse — inference config", () => {
 
   test("stop as a single string is wrapped in an array", () => {
     const { converseBody } = openaiToConverse(
-      // biome-ignore lint/suspicious/noExplicitAny: extension params
+      // oxlint-disable-next-line typescript/no-explicit-any -- extension params
       req({ stop: "END" } as any),
     );
     expect(converseBody.inferenceConfig?.stopSequences).toEqual(["END"]);
@@ -553,13 +556,16 @@ describe("openaiToConverse — inference config", () => {
     [64, 32, 32],
     [64, null, 64],
     [64, undefined, 64],
-  ])("maps max_tokens %s and max_completion_tokens %s to maxTokens %s", (max_tokens, max_completion_tokens, expected) => {
-    const { converseBody } = openaiToConverse(
-      // biome-ignore lint/suspicious/noExplicitAny: extension params, same as the cases above
-      req({ max_tokens, max_completion_tokens } as any),
-    );
-    expect(converseBody.inferenceConfig?.maxTokens).toBe(expected);
-  });
+  ])(
+    "maps max_tokens %s and max_completion_tokens %s to maxTokens %s",
+    (max_tokens, max_completion_tokens, expected) => {
+      const { converseBody } = openaiToConverse(
+        // oxlint-disable-next-line typescript/no-explicit-any -- extension params, same as the cases above
+        req({ max_tokens, max_completion_tokens } as any),
+      );
+      expect(converseBody.inferenceConfig?.maxTokens).toBe(expected);
+    },
+  );
 });
 
 describe("openaiToConverse — images", () => {
@@ -794,27 +800,26 @@ describe("Bedrock reasoning translation", () => {
     ).toThrow("native Converse endpoint");
   });
 
-  test.each([
-    undefined,
-    null,
-    "none" as const,
-  ])("leaves default reasoning unchanged (%s)", (reasoning_effort) => {
-    expect(
-      openaiToConverse(
-        req({ model: "eu.amazon.nova-2-lite-v1:0", reasoning_effort }),
-      ).converseBody.additionalModelRequestFields,
-    ).toBeUndefined();
-  });
+  test.each([undefined, null, "none" as const])(
+    "leaves default reasoning unchanged (%s)",
+    (reasoning_effort) => {
+      expect(
+        openaiToConverse(
+          req({ model: "eu.amazon.nova-2-lite-v1:0", reasoning_effort }),
+        ).converseBody.additionalModelRequestFields,
+      ).toBeUndefined();
+    },
+  );
 
-  test.each([
-    "anthropic.claude-sonnet-4-5",
-    "openai.gpt-oss-20b-1:0",
-  ])("accepts explicitly disabled reasoning for %s", (model) => {
-    expect(
-      openaiToConverse(req({ model, reasoning_effort: "none" })).converseBody
-        .additionalModelRequestFields,
-    ).toBeUndefined();
-  });
+  test.each(["anthropic.claude-sonnet-4-5", "openai.gpt-oss-20b-1:0"])(
+    "accepts explicitly disabled reasoning for %s",
+    (model) => {
+      expect(
+        openaiToConverse(req({ model, reasoning_effort: "none" })).converseBody
+          .additionalModelRequestFields,
+      ).toBeUndefined();
+    },
+  );
 
   test.each([
     "global.openai.gpt-6-luna",
@@ -828,34 +833,36 @@ describe("Bedrock reasoning translation", () => {
     ).toThrow("reasoning_effort is not supported");
   });
 
-  test.each([
-    "minimal",
-    "xhigh",
-    "max",
-  ] as const)("rejects unsupported effort %s instead of dropping it", (reasoning_effort) => {
-    expect(() =>
-      openaiToConverse(
-        req({ model: "eu.amazon.nova-2-lite-v1:0", reasoning_effort }),
-      ),
-    ).toThrow("must be low, medium, or high");
-  });
+  test.each(["minimal", "xhigh", "max"] as const)(
+    "rejects unsupported effort %s instead of dropping it",
+    (reasoning_effort) => {
+      expect(() =>
+        openaiToConverse(
+          req({ model: "eu.amazon.nova-2-lite-v1:0", reasoning_effort }),
+        ),
+      ).toThrow("must be low, medium, or high");
+    },
+  );
 
   test.each([
     { max_tokens: 400 },
     { max_completion_tokens: 400 },
     { temperature: 0 },
     { top_p: 0.5 },
-  ])("rejects Nova high with incompatible explicit parameter %j", (override) => {
-    expect(() =>
-      openaiToConverse(
-        req({
-          model: "eu.amazon.nova-2-lite-v1:0",
-          reasoning_effort: "high",
-          ...override,
-        }),
-      ),
-    ).toThrow("Nova high reasoning requires");
-  });
+  ])(
+    "rejects Nova high with incompatible explicit parameter %j",
+    (override) => {
+      expect(() =>
+        openaiToConverse(
+          req({
+            model: "eu.amazon.nova-2-lite-v1:0",
+            reasoning_effort: "high",
+            ...override,
+          }),
+        ),
+      ).toThrow("Nova high reasoning requires");
+    },
+  );
 
   test("allows Nova high without conflicting inference parameters", () => {
     expect(

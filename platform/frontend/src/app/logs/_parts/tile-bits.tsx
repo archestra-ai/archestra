@@ -44,7 +44,7 @@ export function Sparkline({
         const h = v === 0 ? 0 : Math.max(1.5, (v / max) * H);
         const p = Math.min(h, bad[i] ? Math.max(1.5, (bad[i] / max) * H) : 0);
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: fixed bucket order
+          // oxlint-disable-next-line react/no-array-index-key -- fixed bucket order
           <g key={i}>
             {h > 0 && (
               <rect

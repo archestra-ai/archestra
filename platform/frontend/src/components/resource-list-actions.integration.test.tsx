@@ -23,7 +23,7 @@ import { ResourceListActions } from "./resource-list-actions";
 import { DropdownMenuItem } from "./ui/dropdown-menu";
 
 const navigation = vi.hoisted(() => ({ search: "", replace: vi.fn() }));
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   useSearchParams: () => new URLSearchParams(navigation.search),
   usePathname: () => "/agents",
   useRouter: () => ({ replace: navigation.replace }),

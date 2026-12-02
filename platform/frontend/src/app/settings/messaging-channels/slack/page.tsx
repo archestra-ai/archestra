@@ -9,8 +9,13 @@ import { useEffect, useState } from "react";
 import { NgrokSetupDialog } from "@/components/ngrok-setup-dialog";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
-import { useChatOpsStatus } from "@/lib/chatops/chatops.query";
+import {
+  UnsavedChangesDialog,
+  usePageUnsavedChangesGuard,
+} from "@/components/unsaved-changes-guard";
+import { WebhookAddressWarning } from "@/components/webhook-address-warning";
 import { useUpdateSlackChatOpsConfig } from "@/lib/chatops/chatops-config.query";
+import { useChatOpsStatus } from "@/lib/chatops/chatops.query";
 import config from "@/lib/config/config";
 import { useConfig, usePublicBaseUrl } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
@@ -56,6 +61,7 @@ export default function SlackPage() {
     if (savedMode) setSelectedMode(savedMode);
   }, [savedMode]);
   const hasModeChange = savedMode != null && selectedMode !== savedMode;
+  const guard = usePageUnsavedChangesGuard(hasModeChange);
 
   const isLocalDev =
     configData?.features.isQuickstart || config.environment === "development";
@@ -63,6 +69,7 @@ export default function SlackPage() {
   // ("Slack App", the api.slack.com console) stay literal so the setup steps
   // remain followable.
   const channelLabel = MESSAGING_CHANNEL_LABELS.slack;
+  const webhookAddress = `${publicBaseUrl}/api/webhooks/chatops/slack`;
 
   // A rare setting: it lives under Advanced in the bots section.
   const connectionModeSettings = (
@@ -134,17 +141,23 @@ export default function SlackPage() {
           </div>
         )}
       {selectedMode === "webhook" && !hasModeChange && !isLocalDev && (
-        <InlineNotice variant="info" className="mt-3">
-          <Info />
-          <InlineNoticeText>
-            The webhook endpoint{" "}
-            <code className="bg-muted px-1 py-0.5 rounded">
-              POST {`${publicBaseUrl}/api/webhooks/chatops/slack`}
-            </code>{" "}
-            must be publicly accessible so {channelLabel} can deliver events to{" "}
-            {appName}.
-          </InlineNoticeText>
-        </InlineNotice>
+        <div className="mt-3 flex flex-col gap-2">
+          <InlineNotice variant="info">
+            <Info />
+            <InlineNoticeText>
+              The webhook endpoint{" "}
+              <code className="bg-muted px-1 py-0.5 rounded break-all">
+                POST {webhookAddress}
+              </code>{" "}
+              must be publicly accessible so {channelLabel} can deliver events
+              to {appName}.
+            </InlineNoticeText>
+          </InlineNotice>
+          <WebhookAddressWarning
+            address={webhookAddress}
+            vendor={channelLabel}
+          />
+        </div>
       )}
       {hasModeChange && (
         <div className="mt-3 space-y-3">
@@ -194,6 +207,11 @@ export default function SlackPage() {
       <NgrokSetupDialog
         open={ngrokDialogOpen}
         onOpenChange={setNgrokDialogOpen}
+      />
+      <UnsavedChangesDialog
+        open={guard.confirmOpen}
+        onKeepEditing={guard.keepEditing}
+        onDiscard={guard.discardChanges}
       />
     </div>
   );

@@ -81,12 +81,7 @@ export async function createGitlabToken(params: {
       );
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    throw new ApiError(
-      400,
-      error instanceof GitHostError && error.status === 401
-        ? `${host.webUrl} rejected the token`
-        : `Could not check the token with ${host.webUrl}: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    throw new ApiError(400, gitlabTokenCheckFailure(host.webUrl, error));
   }
   const secret = await secretManager().createSecret(
     { apiToken: params.data.token },
@@ -116,4 +111,22 @@ export async function createGitlabToken(params: {
     webUrl: host.webUrl,
     createdAt: definition.createdAt,
   };
+}
+
+// === internals ===
+
+/**
+ * Why GitLab could not vouch for a token, as one sentence for the person who
+ * typed the address. A host that never answered already says so in its own
+ * message ("Could not reach gitlab.example.com: …"), so that message is not
+ * wrapped in a second "could not" clause.
+ */
+function gitlabTokenCheckFailure(webUrl: string, error: unknown): string {
+  if (error instanceof GitHostError && error.status === 401) {
+    return `${webUrl} rejected the token`;
+  }
+  if (error instanceof GitHostError && error.status === 0) {
+    return `${error.message}. Check the GitLab URL.`;
+  }
+  return `Could not check the token with ${webUrl}: ${error instanceof Error ? error.message : String(error)}`;
 }

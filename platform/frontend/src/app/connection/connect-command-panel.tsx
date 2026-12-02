@@ -1,10 +1,13 @@
 "use client";
 
 import {
+  DEFAULT_RESOURCE_ACCESS_RELATIONS,
   DocsPage,
   OPENCODE_PRIMARY_PROVIDERS,
   PROVIDERS_REQUIRING_BASE_URL,
+  personalSubscriptionTurnedOffMessage,
   providerRequiresPerUserCredential,
+  RESOURCE_ACCESS_RELATIONS,
   resolveMcpClientServerName,
   type SupportedProvider,
 } from "@archestra/shared";
@@ -28,8 +31,6 @@ import {
   TimerOff,
   TriangleAlert,
 } from "lucide-react";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import {
   type ComponentProps,
   useCallback,
@@ -46,6 +47,7 @@ import {
 import { CreditWarningNotice } from "@/components/connection/credit-warning-notice";
 import { CreateLlmProviderApiKeyDialog } from "@/components/create-llm-provider-api-key-dialog";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import Link from "@/components/link";
 import { PROVIDER_CONFIG } from "@/components/llm-provider-api-key-form";
 import { LlmProviderSelectItems } from "@/components/llm-provider-select-items";
 import { ProviderIcon } from "@/components/provider-icon";
@@ -97,20 +99,21 @@ import {
   useAvailableLlmProviderApiKeys,
   useCreateLlmProviderApiKey,
 } from "@/lib/llm-provider-api-keys.query";
-import { useOrganization } from "@/lib/organization.query";
+import { useSearchParams } from "@/lib/navigation";
 import {
   organizationSubscriptionName,
   organizationSubscriptionSubtitle,
 } from "@/lib/organization-subscription";
+import { useOrganization } from "@/lib/organization.query";
+import {
+  canUseAnyPlugin,
+  canUsePlugin,
+} from "@/lib/plugins/plugin-eligibility";
 import {
   isDeliverablePlugin,
   type PluginListItem,
   usePlugins,
 } from "@/lib/plugins/plugin.query";
-import {
-  canUseAnyPlugin,
-  canUsePlugin,
-} from "@/lib/plugins/plugin-eligibility";
 import {
   isDocumentSeedFresh,
   useDocumentSeedFresh,
@@ -150,13 +153,13 @@ import {
 import { GatewayLink } from "./gateway-link";
 import { GatewayServersSummary } from "./gateway-servers-summary";
 import { OsLogos } from "./os-logos";
+import { ConnectionPlatformToggle } from "./platform-select";
 import {
   type ConnectPlatformOption,
   detectPlatform,
   platformLabels,
   toPlatformOption,
 } from "./platform.utils";
-import { ConnectionPlatformToggle } from "./platform-select";
 import { SetupCommandLine } from "./setup-command-line";
 import { SetupSummaryRow } from "./setup-summary-row";
 import {
@@ -377,20 +380,44 @@ export function ConnectCommandPanel({
     client.id !== "grok-build" &&
     pluginsEnabled &&
     canUseAnyPlugin(scopedGrants ?? []);
-  const { data: allPlugins, isPending: pluginsPending } =
-    usePlugins(pluginsQueryEnabled);
-  const plugins = useMemo(
-    () =>
-      (allPlugins ?? []).filter(
-        (plugin) =>
-          isDeliverablePlugin(plugin, client.id) &&
-          canUsePlugin(scopedGrants ?? [], plugin.id),
-      ),
-    [allPlugins, client.id, scopedGrants],
+  // The plugins the Plugins list shows, as on the Connect page itself.
+  const { data: listedPlugins, isPending: pluginsPending } = usePlugins(
+    pluginsQueryEnabled,
+    { access: DEFAULT_RESOURCE_ACCESS_RELATIONS },
   );
+  // Plugins the installer's request (or the page that opened this panel)
+  // names are asked for by name, so they are looked up among every plugin the
+  // viewer may use: one an admin reaches only through admin access is left
+  // out of what is bundled unasked, not out of what was asked for.
+  const { data: connection } = useClientConnection(connectRequest ?? "");
+  const requestedPluginSlugs = connection?.plugins ?? pluginSlugs ?? null;
+  const namesPlugins = pluginsQueryEnabled && !!requestedPluginSlugs?.length;
+  const { data: everyUsablePlugin, isPending: requestedPluginsPending } =
+    usePlugins(namesPlugins, { access: RESOURCE_ACCESS_RELATIONS });
+  const requestedPluginsKey = requestedPluginSlugs?.join(",");
+  const plugins = useMemo(() => {
+    const listed = listedPlugins ?? [];
+    const listedIds = new Set(listed.map((plugin) => plugin.id));
+    const requested = new Set(requestedPluginsKey?.split(",") ?? []);
+    const named = (everyUsablePlugin ?? []).filter(
+      (plugin) => requested.has(plugin.pluginSlug) && !listedIds.has(plugin.id),
+    );
+    return [...listed, ...named].filter(
+      (plugin) =>
+        isDeliverablePlugin(plugin, client.id) &&
+        canUsePlugin(scopedGrants ?? [], plugin.id),
+    );
+  }, [
+    listedPlugins,
+    everyUsablePlugin,
+    requestedPluginsKey,
+    client.id,
+    scopedGrants,
+  ]);
   const pluginsLoading =
     (pluginsEnabled && pluginsPermissionPending) ||
-    (pluginsQueryEnabled && pluginsPending);
+    (pluginsQueryEnabled && pluginsPending) ||
+    (namesPlugins && requestedPluginsPending);
 
   // Toggle one skill, snapshotting the current selection into an explicit set
   // on first interaction (null → all ids, then add/remove the toggled one).
@@ -416,12 +443,23 @@ export function ConnectCommandPanel({
   // OpenCode and Kilo Code get one virtual key for many providers. Other
   // clients get a virtual key when an admin mapped keys for them, and
   // otherwise keep the user's own provider key or subscription.
+  const grokNativeSessionAllowed =
+    !providerCatalog.isPersonalSubscriptionHidden("xai");
   const [grokAuthChoice, setGrokAuthChoice] = useState<
     "native-session" | "provider-key" | "virtual-key" | null
   >(null);
+  const effectiveGrokAuthChoice =
+    grokAuthChoice === "native-session" && !grokNativeSessionAllowed
+      ? null
+      : grokAuthChoice;
   const proxyAuth: ConnectProxyAuth =
     client.id === "grok-build"
-      ? (grokAuthChoice ?? "native-session")
+      ? (effectiveGrokAuthChoice ??
+        (grokNativeSessionAllowed
+          ? "native-session"
+          : adminMappedProviders.size > 0 && canAttribute === true
+            ? "virtual-key"
+            : "provider-key"))
       : client.id === "cursor" || client.id === "pi" || openCodeFamily
         ? "primary-providers"
         : adminMappedProviders.size > 0 && canAttribute === true
@@ -454,7 +492,6 @@ export function ConnectCommandPanel({
   const platform = platformChoice ?? detectedPlatform;
   // Exclusions seed the optional choices; they do not restrict customization.
   // Legacy tools exclusions cannot remove the required gateway.
-  const { data: connection } = useClientConnection(connectRequest ?? "");
   const excludeKey = (connection?.exclude ?? exclude ?? []).join(",");
   const excluded = useMemo(
     () => new Set(excludeKey.split(",").filter(Boolean)),
@@ -473,9 +510,7 @@ export function ConnectCommandPanel({
   // A gateway and plugins picked on the Connect page start selected, once
   // each list has loaded; after that the selection is the user's.
   const presetGateway = connection?.gateway ?? null;
-  const presetPluginsKey = (connection?.plugins ?? pluginSlugs ?? null)?.join(
-    ",",
-  );
+  const presetPluginsKey = requestedPluginsKey;
   const appliedPresets = useRef({ gateway: false, plugins: false });
   useEffect(() => {
     // An empty list is one still loading on the approval page.
@@ -519,18 +554,13 @@ export function ConnectCommandPanel({
 
   // Providers that have an API key the current user can resolve. Virtual-key
   // setups can only be provisioned for these — passthrough doesn't need them.
-  // A GitHub Copilot account whose plan the admins turned off is never offered,
-  // so a setup can't bind it: each plan's own switch decides. Other providers
-  // keep their own rules here (the provider list already drops hidden ones).
+  // An account whose plan the admins turned off (API keys, a personal
+  // subscription, a GitHub Copilot plan) is never offered, so a setup can't
+  // bind it: each plan's own switch decides, as the server's check does.
   const { data: allAvailableKeys, isPending: availableKeysPending } =
     useAvailableLlmProviderApiKeys();
   const availableKeys = useMemo(
-    () =>
-      allAvailableKeys?.filter(
-        (key) =>
-          key.provider !== "github-copilot" ||
-          !providerCatalog.isKeyHidden(key),
-      ),
+    () => allAvailableKeys?.filter((key) => !providerCatalog.isKeyHidden(key)),
     [allAvailableKeys, providerCatalog],
   );
   const usableOpenCodeKeys = useMemo(
@@ -577,6 +607,11 @@ export function ConnectCommandPanel({
     proxyAuth,
   ]);
 
+  const claudeDesktopSubscriptionHidden =
+    client.id === "claude-desktop" &&
+    proxyAuth === "provider-key" &&
+    providerCatalog.isPersonalSubscriptionHidden("anthropic");
+
   // A virtual key can only be minted against a configured key, so virtual-key
   // mode never offers a provider the command would fail on. Passthrough needs
   // no key (the user brings their own at runtime).
@@ -592,6 +627,7 @@ export function ConnectCommandPanel({
             );
       return supportedProviders.filter((provider) => backing.has(provider));
     }
+    if (claudeDesktopSubscriptionHidden) return [];
     if (proxyAuth === "native-session")
       return supportedProviders.filter((provider) => provider === "xai");
     if (proxyAuth !== "virtual-key") return supportedProviders;
@@ -610,6 +646,7 @@ export function ConnectCommandPanel({
     proxyAuth,
     configuredProviders,
     allPrimaryProviders,
+    claudeDesktopSubscriptionHidden,
     usableOpenCodeKeys,
     adminMappedProviders,
     client.id,
@@ -701,7 +738,6 @@ export function ConnectCommandPanel({
     client.id === "grok-build";
   const [modelChoice, setModelChoice] = useState<string | null>(null);
   const [grokCustomModel, setGrokCustomModel] = useState(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: provider is the reset trigger
   useEffect(() => {
     setModelChoice(null);
     setGrokCustomModel(false);
@@ -739,8 +775,11 @@ export function ConnectCommandPanel({
       ? !piModelKeyId || modelCatalog.isPlaceholderData
       : !!perUserModelKeyId &&
         (modelCatalog.isPending || modelCatalog.isPlaceholderData);
-  const modelsByProvider: Partial<typeof modelCatalog.modelsByProvider> =
-    boundCatalogPending ? {} : modelCatalog.modelsByProvider;
+  const catalogModelsByProvider = modelCatalog.modelsByProvider;
+  const modelsByProvider = useMemo<Partial<typeof catalogModelsByProvider>>(
+    () => (boundCatalogPending ? {} : catalogModelsByProvider),
+    [boundCatalogPending, catalogModelsByProvider],
+  );
   // The provider's models this client can run over the API its setup uses:
   // Copilot CLI's Responses setups leave out models served only on Chat
   // Completions, such as Claude on GitHub Copilot. Grok is not filtered here,
@@ -921,9 +960,9 @@ export function ConnectCommandPanel({
   );
   const hasRunnableAnything = Boolean(
     gateway ||
-      proxyActive ||
-      includeSkills ||
-      (pluginsEnabled && selectedPlugins.length),
+    proxyActive ||
+    includeSkills ||
+    (pluginsEnabled && selectedPlugins.length),
   );
   const hasAnything = Boolean(
     hasRunnableAnything || (pluginsEnabled && plugins.length > 0),
@@ -1383,9 +1422,11 @@ export function ConnectCommandPanel({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="native-session">
-              Your SuperGrok subscription (native login)
-            </SelectItem>
+            {grokNativeSessionAllowed ? (
+              <SelectItem value="native-session">
+                {`Your ${providerCatalog.personalSubscriptionLabel("xai")} subscription (native login)`}
+              </SelectItem>
+            ) : null}
             <SelectItem value="provider-key">
               Your own API key (passthrough)
             </SelectItem>
@@ -1583,22 +1624,25 @@ export function ConnectCommandPanel({
               </span>
             ) : effectiveProxyAuth === "native-session" ? (
               <span>
-                Reuses your native SuperGrok login, model names and model
-                selection. Grok refreshes its original credentials directly;
-                nothing is copied. Use /login inside Grok to renew your login.
-                {appName} protection appears in the session receipt. No API key
-                or organization model catalog is required. MCP authorization is
-                a separate sign-in.
+                {`Reuses your native ${providerCatalog.personalSubscriptionLabel("xai")} login, model names and model selection. Grok refreshes its original credentials directly; nothing is copied. Use /login inside Grok to renew your login. ${appName} protection appears in the session receipt. No API key or organization model catalog is required. MCP authorization is a separate sign-in.`}
               </span>
             ) : effectiveProxyAuth === "provider-key" ? (
               client.id === "claude-desktop" ? (
-                <span>
-                  The installer opens Claude subscription sign-in and configures
-                  Desktop. Your token stays on your computer.
-                </span>
+                claudeDesktopSubscriptionHidden ? (
+                  <span>
+                    {personalSubscriptionTurnedOffMessage(
+                      providerCatalog.overrides,
+                      "anthropic",
+                    )}
+                  </span>
+                ) : (
+                  <span>
+                    {`The installer opens ${providerCatalog.personalSubscriptionLabel("anthropic", "Claude")} subscription sign-in and configures Desktop. Your token stays on your computer.`}
+                  </span>
+                )
               ) : client.id === "grok-build" ? (
                 <span>
-                  {`Requests use your own ${provider === "xai" ? "XAI_API_KEY" : provider === "anthropic" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"}. The key stays on your computer until Grok sends it through the proxy. Choose native login instead to use your SuperGrok subscription.`}
+                  {`Requests use your own ${provider === "xai" ? "XAI_API_KEY" : provider === "anthropic" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"}. The key stays on your computer until Grok sends it through the proxy.${grokNativeSessionAllowed ? ` Choose native login instead to use your ${providerCatalog.personalSubscriptionLabel("xai")} subscription.` : ""}`}
                   {passthroughAttributes ? (
                     <span>
                       {" "}
@@ -1903,8 +1947,12 @@ export function ConnectCommandPanel({
       </div>
     ) : null;
 
-  const noVirtualKeyMessage =
-    client.id === "cursor"
+  const noVirtualKeyMessage = claudeDesktopSubscriptionHidden
+    ? personalSubscriptionTurnedOffMessage(
+        providerCatalog.overrides,
+        "anthropic",
+      )
+    : client.id === "cursor"
       ? CURSOR_NO_KEYS_MESSAGE
       : allPrimaryProviders
         ? `No usable primary model providers are available, so ${client.label} connects without model routing. Mark a compatible provider key as primary to route its models.`
@@ -2104,7 +2152,7 @@ export function ConnectCommandPanel({
                     using{" "}
                     <span className="font-medium text-foreground">
                       {client.id === "claude-desktop"
-                        ? "your Claude subscription"
+                        ? `your ${providerCatalog.personalSubscriptionLabel("anthropic", "Claude")} subscription`
                         : "your provider key"}
                     </span>
                   </span>
@@ -2260,7 +2308,7 @@ export function ConnectCommandPanel({
                     ownKeyLabel:
                       client.id === "grok-build"
                         ? proxyAuth === "native-session"
-                          ? "Your SuperGrok subscription (native login)"
+                          ? `Your ${providerCatalog.personalSubscriptionLabel("xai")} subscription (native login)`
                           : "Your own API key (passthrough)"
                         : undefined,
                     providerLabels:
@@ -2433,6 +2481,10 @@ export function ConnectCommandPanel({
                 <InlineNoticeText>
                   {`Routing ${client.label}'s models needs permission to create virtual keys, so it connects without model routing.`}
                 </InlineNoticeText>
+              </InlineNotice>
+            ) : claudeDesktopSubscriptionHidden && hasProxy && includeProxy ? (
+              <InlineNotice variant="info">
+                <InlineNoticeText>{noVirtualKeyMessage}</InlineNoticeText>
               </InlineNotice>
             ) : virtualKeyUnbacked && allPrimaryProviders ? (
               <InlineNotice variant="info">

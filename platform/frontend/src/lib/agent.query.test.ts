@@ -5,9 +5,11 @@ import { createElement, type ReactNode } from "react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  useBulkDeleteProfiles,
   useChatAgentBootstrap,
   useCloneAgent,
   useCreateProfile,
+  useDeleteProfile,
   useImportAgent,
   usePinAgent,
   usePinnedAgentIds,
@@ -17,6 +19,7 @@ import {
 } from "@/lib/agent.query";
 import { authQueryKeys } from "@/lib/auth/auth.query";
 import { useChatProfileMcpTools } from "@/lib/chat/chat.query";
+import { organizationKeys } from "@/lib/organization.query";
 import {
   clearPersistedQueryCache,
   PERSISTED_QUERY_META,
@@ -29,8 +32,10 @@ import { isReportedApiError } from "@/lib/utils/api";
 // module at import time, so only the two SDK calls under test are replaced.
 vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@archestra/shared/api-sdk")>()),
+  bulkDeleteAgents: vi.fn(),
   cloneAgent: vi.fn(),
   createAgent: vi.fn(),
+  deleteAgent: vi.fn(),
   getAgents: vi.fn(),
   getChatAgentRoster: vi.fn(),
   getAgent: vi.fn(),
@@ -180,15 +185,16 @@ describe("agent write mutations", () => {
         return queryClient;
       },
     },
-  ])("refetches the caller's capabilities after an agent $name", async ({
-    run,
-  }) => {
-    const queryClient = await run();
-    expect(
-      queryClient.getQueryState(authQueryKeys.scopedCapabilities())
-        ?.isInvalidated,
-    ).toBe(true);
-  });
+  ])(
+    "refetches the caller's capabilities after an agent $name",
+    async ({ run }) => {
+      const queryClient = await run();
+      expect(
+        queryClient.getQueryState(authQueryKeys.scopedCapabilities())
+          ?.isInvalidated,
+      ).toBe(true);
+    },
+  );
 
   it("shows a caller-specific message after an update succeeds", async () => {
     sdk.updateAgent.mockResolvedValue({
@@ -306,6 +312,96 @@ describe("agent write mutations", () => {
       hook.unmount();
       hook.queryClient.clear();
     }
+  });
+});
+
+// Deleting the organization's default agent clears that setting on the
+// server. The organization is cached for minutes, so Settings went on showing
+// the deleted agent as the default until a full reload.
+describe("deleting the organization's default agent", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function withOrganizationDefault(defaultAgentId: string | null) {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    queryClient.setQueryData(organizationKeys.details(), {
+      id: "org-1",
+      defaultAgentId,
+    });
+    const cachedDefault = () =>
+      queryClient.getQueryData<{ defaultAgentId: string | null }>(
+        organizationKeys.details(),
+      )?.defaultAgentId;
+    return { queryClient, cachedDefault };
+  }
+
+  it("clears the default in the organization held in memory", async () => {
+    sdk.deleteAgent.mockResolvedValue({
+      data: { success: true },
+      error: undefined,
+    } as never);
+    const { queryClient, cachedDefault } = withOrganizationDefault("agent-1");
+    const { result } = setup(() => useDeleteProfile(), queryClient);
+
+    await act(() => result.current.mutateAsync("agent-1"));
+
+    expect(cachedDefault()).toBeNull();
+  });
+
+  it("leaves the default alone when another agent is deleted, or the delete is refused", async () => {
+    sdk.deleteAgent.mockResolvedValue({
+      data: { success: true },
+      error: undefined,
+    } as never);
+    const { queryClient, cachedDefault } = withOrganizationDefault("agent-1");
+    const { result } = setup(() => useDeleteProfile(), queryClient);
+
+    await act(() => result.current.mutateAsync("agent-2"));
+    expect(cachedDefault()).toBe("agent-1");
+
+    sdk.deleteAgent.mockResolvedValue(refused as never);
+    await act(() =>
+      result.current.mutateAsync("agent-1").catch(() => undefined),
+    );
+    expect(cachedDefault()).toBe("agent-1");
+  });
+
+  it("clears it for a bulk delete only when the default was among the agents deleted", async () => {
+    sdk.bulkDeleteAgents.mockResolvedValue({
+      data: {
+        succeeded: [{ id: "agent-2", name: "Two" }],
+        failed: [{ id: "agent-1", name: "One", error: "Not allowed" }],
+      },
+      error: undefined,
+    } as never);
+    const { queryClient, cachedDefault } = withOrganizationDefault("agent-1");
+    const { result } = setup(() => useBulkDeleteProfiles(), queryClient);
+    const both = [
+      { id: "agent-1", name: "One" },
+      { id: "agent-2", name: "Two" },
+    ];
+
+    await act(() => result.current.mutateAsync(both));
+    expect(cachedDefault()).toBe("agent-1");
+
+    sdk.bulkDeleteAgents.mockResolvedValue({
+      data: {
+        succeeded: [
+          { id: "agent-1", name: "One" },
+          { id: "agent-2", name: "Two" },
+        ],
+        failed: [],
+      },
+      error: undefined,
+    } as never);
+    await act(() => result.current.mutateAsync(both));
+    expect(cachedDefault()).toBeNull();
   });
 });
 

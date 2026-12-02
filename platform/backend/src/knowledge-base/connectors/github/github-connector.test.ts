@@ -119,25 +119,28 @@ describe("GithubConnector", () => {
       "",
       "?md",
       "[ab].md",
-    ])("rejects unsupported File Types %s at default and override levels", async (entry) => {
-      for (const settings of [
-        { fileTypes: [entry] },
-        {
-          repositoryOverrides: [
-            { repository: "test-org/my-repo", fileTypes: [entry] },
-          ],
-        },
-      ]) {
-        const result = await connector.validateConfig({
-          ...validConfig,
-          ...settings,
-        });
-        expect(result.valid).toBe(false);
-        expect(result.error).toContain(
-          "Paths and glob patterns are not supported",
-        );
-      }
-    });
+    ])(
+      "rejects unsupported File Types %s at default and override levels",
+      async (entry) => {
+        for (const settings of [
+          { fileTypes: [entry] },
+          {
+            repositoryOverrides: [
+              { repository: "test-org/my-repo", fileTypes: [entry] },
+            ],
+          },
+        ]) {
+          const result = await connector.validateConfig({
+            ...validConfig,
+            ...settings,
+          });
+          expect(result.valid).toBe(false);
+          expect(result.error).toContain(
+            "Paths and glob patterns are not supported",
+          );
+        }
+      },
+    );
 
     test("accepts the existing extension and exact-name forms", async () => {
       expect(
@@ -1490,150 +1493,153 @@ describe("GithubConnector", () => {
           "other-repo:handbook/private.md",
         ],
       },
-    ])("applies repository path filters: $name", async ({
-      filters,
-      expected,
-    }) => {
-      mockGetRef.mockResolvedValue({ data: { object: { sha: "tree" } } });
-      mockGetTree.mockResolvedValue({
-        data: {
-          tree: [
-            "README.md",
-            "docs/guide.md",
-            "docs/internal/guide.md",
-            "docs/internal-extra/guide.md",
-            "docs-internal/guide.md",
-            "handbook/guide.md",
-            "handbook/private.md",
-          ].map((path) => ({ type: "blob", path, sha: path })),
-        },
-      });
-      mockGetContent.mockResolvedValue({
-        data: { content: Buffer.from("content").toString("base64") },
-      });
+    ])(
+      "applies repository path filters: $name",
+      async ({ filters, expected }) => {
+        mockGetRef.mockResolvedValue({ data: { object: { sha: "tree" } } });
+        mockGetTree.mockResolvedValue({
+          data: {
+            tree: [
+              "README.md",
+              "docs/guide.md",
+              "docs/internal/guide.md",
+              "docs/internal-extra/guide.md",
+              "docs-internal/guide.md",
+              "handbook/guide.md",
+              "handbook/private.md",
+            ].map((path) => ({ type: "blob", path, sha: path })),
+          },
+        });
+        mockGetContent.mockResolvedValue({
+          data: { content: Buffer.from("content").toString("base64") },
+        });
 
-      const documents = [];
-      for await (const batch of connector.sync({
-        config: {
-          ...validConfig,
-          repos: ["my-repo", "test-org/other-repo"],
-          includeIssues: false,
-          includePullRequests: false,
-          includeRepositoryFiles: true,
-          includePaths: ["handbook"],
-          repositoryOverrides: filters,
-        },
-        credentials,
-        checkpoint: null,
-      })) {
-        documents.push(...batch.documents);
-      }
-      expect(
-        documents.map(
-          (document) =>
-            `${document.metadata.repo}:${document.metadata.filePath}`,
-        ),
-      ).toEqual(expected.map((entry) => `test-org/${entry}`));
-      expect(mockGetContent).toHaveBeenCalledTimes(expected.length);
-    });
+        const documents = [];
+        for await (const batch of connector.sync({
+          config: {
+            ...validConfig,
+            repos: ["my-repo", "test-org/other-repo"],
+            includeIssues: false,
+            includePullRequests: false,
+            includeRepositoryFiles: true,
+            includePaths: ["handbook"],
+            repositoryOverrides: filters,
+          },
+          credentials,
+          checkpoint: null,
+        })) {
+          documents.push(...batch.documents);
+        }
+        expect(
+          documents.map(
+            (document) =>
+              `${document.metadata.repo}:${document.metadata.filePath}`,
+          ),
+        ).toEqual(expected.map((entry) => `test-org/${entry}`));
+        expect(mockGetContent).toHaveBeenCalledTimes(expected.length);
+      },
+    );
 
-    test.each([
-      "organization",
-      "installation",
-      "explicit",
-    ])("applies filters to repositories selected by %s", async (selection) => {
-      mockListForOrg.mockResolvedValue({
-        data: [
-          { name: "my-repo", html_url: "https://github.com/test-org/my-repo" },
-        ],
-      });
-      mockListReposAccessibleToInstallation.mockResolvedValue({
-        data: {
-          repositories: [
+    test.each(["organization", "installation", "explicit"])(
+      "applies filters to repositories selected by %s",
+      async (selection) => {
+        mockListForOrg.mockResolvedValue({
+          data: [
             {
               name: "my-repo",
-              owner: { login: "outside" },
-              html_url: "https://github.com/outside/my-repo",
-            },
-            {
-              name: "my-repo",
-              owner: { login: "test-org" },
               html_url: "https://github.com/test-org/my-repo",
             },
           ],
-        },
-      });
-      if (selection === "installation") {
-        vi.stubGlobal(
-          "fetch",
-          vi.fn().mockResolvedValue({
-            ok: true,
-            json: async () => ({
-              token: "fixture-installation-token",
-              expires_at: new Date(Date.now() + 60 * 60_000).toISOString(),
-            }),
-          }),
-        );
-      }
-      mockGetRef.mockResolvedValue({ data: { object: { sha: "tree" } } });
-      mockGetTree.mockResolvedValue({
-        data: {
-          tree: [
-            { type: "blob", path: "docs/guide.md", sha: "docs" },
-            { type: "blob", path: "handbook/guide.md", sha: "handbook" },
-          ],
-        },
-      });
-      mockGetContent.mockResolvedValue({
-        data: { content: Buffer.from("content").toString("base64") },
-      });
-      const documents = [];
-      for await (const batch of connector.sync({
-        config: {
-          ...validConfig,
-          repos: selection === "explicit" ? ["outside/my-repo", "my-repo"] : [],
-          ...(selection === "installation"
-            ? {
-                authMethod: "github_app",
-                githubAppConfigId: "00000000-0000-4000-8000-000000000005",
-              }
-            : {}),
-          includeIssues: false,
-          includePullRequests: false,
-          includeRepositoryFiles: true,
-          includePaths: ["handbook"],
-          repositoryOverrides: [
-            { repository: "test-org/my-repo", includePaths: ["docs"] },
-          ],
-        },
-        credentials:
-          selection === "installation"
-            ? {
-                apiToken: appPrivateKey,
-                githubApp: {
-                  githubUrl: "https://api.github.com",
-                  appId: "12345",
-                  installationId: "fixture-path-filters",
-                },
-              }
-            : credentials,
-        checkpoint: null,
-      }))
-        documents.push(...batch.documents);
-      expect(
-        documents.map(
-          (document) =>
-            `${document.metadata.repo}:${document.metadata.filePath}`,
-        ),
-      ).toEqual(
-        selection === "organization"
-          ? ["test-org/my-repo:docs/guide.md"]
-          : [
-              "outside/my-repo:handbook/guide.md",
-              "test-org/my-repo:docs/guide.md",
+        });
+        mockListReposAccessibleToInstallation.mockResolvedValue({
+          data: {
+            repositories: [
+              {
+                name: "my-repo",
+                owner: { login: "outside" },
+                html_url: "https://github.com/outside/my-repo",
+              },
+              {
+                name: "my-repo",
+                owner: { login: "test-org" },
+                html_url: "https://github.com/test-org/my-repo",
+              },
             ],
-      );
-    });
+          },
+        });
+        if (selection === "installation") {
+          vi.stubGlobal(
+            "fetch",
+            vi.fn().mockResolvedValue({
+              ok: true,
+              json: async () => ({
+                token: "fixture-installation-token",
+                expires_at: new Date(Date.now() + 60 * 60_000).toISOString(),
+              }),
+            }),
+          );
+        }
+        mockGetRef.mockResolvedValue({ data: { object: { sha: "tree" } } });
+        mockGetTree.mockResolvedValue({
+          data: {
+            tree: [
+              { type: "blob", path: "docs/guide.md", sha: "docs" },
+              { type: "blob", path: "handbook/guide.md", sha: "handbook" },
+            ],
+          },
+        });
+        mockGetContent.mockResolvedValue({
+          data: { content: Buffer.from("content").toString("base64") },
+        });
+        const documents = [];
+        for await (const batch of connector.sync({
+          config: {
+            ...validConfig,
+            repos:
+              selection === "explicit" ? ["outside/my-repo", "my-repo"] : [],
+            ...(selection === "installation"
+              ? {
+                  authMethod: "github_app",
+                  githubAppConfigId: "00000000-0000-4000-8000-000000000005",
+                }
+              : {}),
+            includeIssues: false,
+            includePullRequests: false,
+            includeRepositoryFiles: true,
+            includePaths: ["handbook"],
+            repositoryOverrides: [
+              { repository: "test-org/my-repo", includePaths: ["docs"] },
+            ],
+          },
+          credentials:
+            selection === "installation"
+              ? {
+                  apiToken: appPrivateKey,
+                  githubApp: {
+                    githubUrl: "https://api.github.com",
+                    appId: "12345",
+                    installationId: "fixture-path-filters",
+                  },
+                }
+              : credentials,
+          checkpoint: null,
+        }))
+          documents.push(...batch.documents);
+        expect(
+          documents.map(
+            (document) =>
+              `${document.metadata.repo}:${document.metadata.filePath}`,
+          ),
+        ).toEqual(
+          selection === "organization"
+            ? ["test-org/my-repo:docs/guide.md"]
+            : [
+                "outside/my-repo:handbook/guide.md",
+                "test-org/my-repo:docs/guide.md",
+              ],
+        );
+      },
+    );
 
     test("treats a root-only folder list as the whole repository", async () => {
       mockListForRepo.mockResolvedValueOnce({ data: [] });

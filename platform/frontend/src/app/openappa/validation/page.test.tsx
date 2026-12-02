@@ -15,7 +15,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import {
   afterAll,
@@ -30,6 +29,7 @@ import { PageBackLink } from "@/components/page-back-link";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { ListReturnUrlTracker } from "@/lib/hooks/use-list-return-url";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { formatDate } from "@/lib/utils/date-time";
 import {
   OpenAppaHeaderModeContext,
@@ -52,7 +52,7 @@ const socket = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth/auth.query");
 vi.mock("sonner");
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 // The WebSocket is a process boundary: capture subscriptions and push
 // progress messages by hand.
 vi.mock("@/lib/websocket/websocket", () => ({
@@ -67,7 +67,7 @@ vi.mock("@/lib/websocket/websocket", () => ({
     },
   },
 }));
-vi.mock("next/link", () => ({
+vi.mock("@/components/link", () => ({
   default: function MockLink({
     href,
     children,
@@ -408,9 +408,7 @@ test("a rename save completing after leaving the editor does not navigate back i
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await started;
   clickBack();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Discard changes" }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
   server.use(http.get(endpoint, () => HttpResponse.json(next)));
   finish();
   await waitFor(() =>
@@ -528,9 +526,7 @@ test("a clean editor reopened during a pending save adopts its completed version
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await started;
   clickBack();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Discard changes" }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
   await openValidationFile(scenario.path);
   const reopened = await screen.findByRole("textbox", {
     name: "Policy validation scenario.appa",
@@ -551,106 +547,104 @@ test("a clean editor reopened during a pending save adopts its completed version
   );
 });
 
-test.each([
-  "file",
-  "new",
-])("%s history draft restores safely and clears on discard or session change", async (kind) => {
-  currentHref =
-    kind === "file"
-      ? "/openappa/validation/file?path=scenario.appa"
-      : "/openappa/validation/new";
-  const label =
-    kind === "file"
-      ? "Policy validation scenario.appa"
-      : "New validation content";
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  const first = showPage(client);
-  fireEvent.change(await screen.findByRole("textbox", { name: label }), {
-    target: { value: "first edit" },
-  });
-  fireEvent.change(screen.getByRole("textbox", { name: label }), {
-    target: { value: "latest edit" },
-  });
-  first.unmount();
-  const restored = showPage(client);
-  expect(await screen.findByRole("textbox", { name: label })).toHaveValue(
-    "latest edit",
-  );
-  expect(client.getQueryData(["openappa-policy-tests", "active"])).toEqual(
-    collection,
-  );
-  restored.unmount();
-  vi.mocked(useSession).mockReturnValue({
-    data: {
-      session: { id: "another-session", activeOrganizationId: "test-org" },
-    },
-  } as ReturnType<typeof useSession>);
-  const changedSession = showPage(client);
-  expect(await screen.findByRole("textbox", { name: label })).toHaveValue(
-    kind === "file" ? scenario.content : "",
-  );
-  fireEvent.change(screen.getByRole("textbox", { name: label }), {
-    target: { value: "discard this edit" },
-  });
-  clickBack();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Discard changes" }),
-  );
-  await screen.findByRole("link", { name: scenario.path });
-  if (kind === "file") {
-    fireEvent.click(screen.getByRole("link", { name: scenario.path }));
-    expect(currentHref).toBe("/openappa/validation/file?path=scenario.appa");
-  } else {
-    // The list has no button into the new-validation editor; reopen its route.
-    changedSession.unmount();
-    currentHref = "/openappa/validation/new";
-    showPage(client);
-  }
-  expect(await screen.findByRole("textbox", { name: label })).toHaveValue(
-    kind === "file" ? scenario.content : "",
-  );
-});
+test.each(["file", "new"])(
+  "%s history draft restores safely and clears on discard or session change",
+  async (kind) => {
+    currentHref =
+      kind === "file"
+        ? "/openappa/validation/file?path=scenario.appa"
+        : "/openappa/validation/new";
+    const label =
+      kind === "file"
+        ? "Policy validation scenario.appa"
+        : "New validation content";
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const first = showPage(client);
+    fireEvent.change(await screen.findByRole("textbox", { name: label }), {
+      target: { value: "first edit" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: label }), {
+      target: { value: "latest edit" },
+    });
+    first.unmount();
+    const restored = showPage(client);
+    expect(await screen.findByRole("textbox", { name: label })).toHaveValue(
+      "latest edit",
+    );
+    expect(client.getQueryData(["openappa-policy-tests", "active"])).toEqual(
+      collection,
+    );
+    restored.unmount();
+    vi.mocked(useSession).mockReturnValue({
+      data: {
+        session: { id: "another-session", activeOrganizationId: "test-org" },
+      },
+    } as ReturnType<typeof useSession>);
+    const changedSession = showPage(client);
+    expect(await screen.findByRole("textbox", { name: label })).toHaveValue(
+      kind === "file" ? scenario.content : "",
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: label }), {
+      target: { value: "discard this edit" },
+    });
+    clickBack();
+    fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+    await screen.findByRole("link", { name: scenario.path });
+    if (kind === "file") {
+      fireEvent.click(screen.getByRole("link", { name: scenario.path }));
+      expect(currentHref).toBe("/openappa/validation/file?path=scenario.appa");
+    } else {
+      // The list has no button into the new-validation editor; reopen its route.
+      changedSession.unmount();
+      currentHref = "/openappa/validation/new";
+      showPage(client);
+    }
+    expect(await screen.findByRole("textbox", { name: label })).toHaveValue(
+      kind === "file" ? scenario.content : "",
+    );
+  },
+);
 
-test.each([
-  "file",
-  "new",
-])("%s history draft keeps its old source version when authoritative inputs changed", async (kind) => {
-  currentHref =
-    kind === "file"
-      ? "/openappa/validation/file?path=scenario.appa"
-      : "/openappa/validation/new";
-  const label =
-    kind === "file"
-      ? "Policy validation scenario.appa"
-      : "New validation content";
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  const first = showPage(client);
-  fireEvent.change(await screen.findByRole("textbox", { name: label }), {
-    target: { value: "older-source edit" },
-  });
-  first.unmount();
-  const next = {
-    ...collection,
-    version: "new-version",
-    files: [{ ...scenario, content: "external edit" }],
-  };
-  server.use(http.get(endpoint, () => HttpResponse.json(next)));
-  client.setQueryData(["openappa-policy-tests", "active"], next);
-  showPage(client);
-  expect(await screen.findByRole("textbox", { name: label })).toHaveValue(
-    "older-source edit",
-  );
-  expect(await screen.findByText("Validation source changed")).toBeVisible();
-  expect(
-    screen.getByRole("button", {
-      name: kind === "file" ? "Save" : "Create validation",
-    }),
-  ).toBeDisabled();
-});
+test.each(["file", "new"])(
+  "%s history draft keeps its old source version when authoritative inputs changed",
+  async (kind) => {
+    currentHref =
+      kind === "file"
+        ? "/openappa/validation/file?path=scenario.appa"
+        : "/openappa/validation/new";
+    const label =
+      kind === "file"
+        ? "Policy validation scenario.appa"
+        : "New validation content";
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const first = showPage(client);
+    fireEvent.change(await screen.findByRole("textbox", { name: label }), {
+      target: { value: "older-source edit" },
+    });
+    first.unmount();
+    const next = {
+      ...collection,
+      version: "new-version",
+      files: [{ ...scenario, content: "external edit" }],
+    };
+    server.use(http.get(endpoint, () => HttpResponse.json(next)));
+    client.setQueryData(["openappa-policy-tests", "active"], next);
+    showPage(client);
+    expect(await screen.findByRole("textbox", { name: label })).toHaveValue(
+      "older-source edit",
+    );
+    expect(await screen.findByText("Validation source changed")).toBeVisible();
+    expect(
+      screen.getByRole("button", {
+        name: kind === "file" ? "Save" : "Create validation",
+      }),
+    ).toBeDisabled();
+  },
+);
 
 test("Git editor previews run without local save and are dropped after edits", async () => {
   let payload: unknown;
@@ -757,9 +751,7 @@ test("file previews show draft diagnostics without changing suite results or his
   expect(savedRuns).toBe(0);
   expect(historyReads).toBe(readsBeforePreview);
   clickBack();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Discard changes" }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
   expect(
     await screen.findByRole("button", { name: "1 passing" }),
   ).toBeVisible();
@@ -834,9 +826,7 @@ test("file preview uses the editor draft and Run all uses persisted files after 
     directory: "traces",
   });
   clickBack();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Discard changes" }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
   fireEvent.click(await screen.findByRole("button", { name: "Run all" }));
   await waitFor(() =>
     expect(suiteSubmitted).toEqual({
@@ -961,9 +951,7 @@ test("Git directory configuration lives in source settings; browser refresh stil
   window.dispatchEvent(beforeUnload);
   expect(beforeUnload.defaultPrevented).toBe(true);
   clickBack();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Discard changes" }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
   await screen.findByRole("link", { name: scenario.path });
   expect(screen.queryByText("Managed in GitHub")).not.toBeInTheDocument();
   await userEvent.click(
@@ -1355,32 +1343,33 @@ test("row deletion persists only after confirmation", async () => {
 test.each([
   { source: "github", canWrite: true },
   { source: "local", canWrite: false },
-])("row deletion is absent for $source with write permission $canWrite", async ({
-  source,
-  canWrite,
-}) => {
-  vi.mocked(useHasPermissions).mockImplementation(
-    (permissions) =>
-      ({
-        data:
-          canWrite || permissions.guardrailsPolicy?.includes("update") !== true,
-      }) as ReturnType<typeof useHasPermissions>,
-  );
-  server.use(
-    http.get(endpoint, () => HttpResponse.json({ ...collection, source })),
-  );
-  showPage();
-  await screen.findByRole("link", { name: scenario.path });
-  expect(
-    screen.queryByRole("button", {
-      name: `Delete ${scenario.path}`,
-    }),
-  ).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Run all" })).toHaveProperty(
-    "disabled",
-    !canWrite,
-  );
-});
+])(
+  "row deletion is absent for $source with write permission $canWrite",
+  async ({ source, canWrite }) => {
+    vi.mocked(useHasPermissions).mockImplementation(
+      (permissions) =>
+        ({
+          data:
+            canWrite ||
+            permissions.guardrailsPolicy?.includes("update") !== true,
+        }) as ReturnType<typeof useHasPermissions>,
+    );
+    server.use(
+      http.get(endpoint, () => HttpResponse.json({ ...collection, source })),
+    );
+    showPage();
+    await screen.findByRole("link", { name: scenario.path });
+    expect(
+      screen.queryByRole("button", {
+        name: `Delete ${scenario.path}`,
+      }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run all" })).toHaveProperty(
+      "disabled",
+      !canWrite,
+    );
+  },
+);
 
 test("last run opens the recorded run in the runner panel; history returns to the filtered collection", async () => {
   currentHref = "/openappa/validation?search=scenario";
@@ -1533,33 +1522,33 @@ test("an opened recorded run stays open when run history refreshes", async () =>
   );
 });
 
-test.each([
-  "/openappa/validation",
-  "/openappa/validation/history",
-])("%s history failures are retryable and never presented as empty", async (href) => {
-  currentHref = href;
-  let failed = true;
-  server.use(
-    http.get(`${endpoint}/runs`, () =>
-      failed
-        ? new HttpResponse(null, { status: 500 })
-        : HttpResponse.json([run]),
-    ),
-  );
-  showPage();
-  expect(await screen.findByText("Could not load run history")).toBeVisible();
-  expect(screen.queryByText("No runs yet")).not.toBeInTheDocument();
-  failed = false;
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  if (href.endsWith("/history"))
-    expect(
-      await screen.findByRole("button", { name: /^Open run from / }),
-    ).toBeVisible();
-  else
-    expect(
-      await screen.findByRole("button", { name: "1 passing" }),
-    ).toBeVisible();
-});
+test.each(["/openappa/validation", "/openappa/validation/history"])(
+  "%s history failures are retryable and never presented as empty",
+  async (href) => {
+    currentHref = href;
+    let failed = true;
+    server.use(
+      http.get(`${endpoint}/runs`, () =>
+        failed
+          ? new HttpResponse(null, { status: 500 })
+          : HttpResponse.json([run]),
+      ),
+    );
+    showPage();
+    expect(await screen.findByText("Could not load run history")).toBeVisible();
+    expect(screen.queryByText("No runs yet")).not.toBeInTheDocument();
+    failed = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    if (href.endsWith("/history"))
+      expect(
+        await screen.findByRole("button", { name: /^Open run from / }),
+      ).toBeVisible();
+    else
+      expect(
+        await screen.findByRole("button", { name: "1 passing" }),
+      ).toBeVisible();
+  },
+);
 
 test("the new validation editor creates only after submission", async () => {
   let submitted:
@@ -1631,9 +1620,7 @@ test("canceling creation discards its form without adding or saving a file", asy
     screen.getByRole("textbox", { name: "New validation content" }),
   ).toHaveValue("unfinished draft");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Discard changes" }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
   await waitFor(() =>
     expect(screen.getByRole("link", { name: scenario.path })).toBeVisible(),
   );

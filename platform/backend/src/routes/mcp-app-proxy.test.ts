@@ -59,9 +59,9 @@ async function buildApp(
   app.decorateRequest("user");
   app.decorateRequest("organizationId");
   app.addHook("preHandler", (request, _reply, done) => {
-    // biome-ignore lint/suspicious/noExplicitAny: test hook sets auth context
+    // oxlint-disable-next-line typescript/no-explicit-any -- test hook sets auth context
     (request as any).user = { id: userId, email: "test@test.com", name: "T" };
-    // biome-ignore lint/suspicious/noExplicitAny: test hook sets auth context
+    // oxlint-disable-next-line typescript/no-explicit-any -- test hook sets auth context
     (request as any).organizationId = organizationId;
     done();
   });

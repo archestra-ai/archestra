@@ -74,13 +74,14 @@ describe("ExecutedAsBadge", () => {
     [{ kind: "platform", callerUserId: "user-1" }, "Me"],
     [{ kind: "platform", callerUserId: "user-2" }, "The caller"],
     [{ kind: "platform", callerUserId: null }, "The caller"],
-  ] as Array<
-    [McpExecutedAs, string]
-  >)("labels a %o identity", (executedAs, label) => {
-    render(<ExecutedAsBadge executedAs={executedAs} meUserId="user-1" />);
+  ] as Array<[McpExecutedAs, string]>)(
+    "labels a %o identity",
+    (executedAs, label) => {
+      render(<ExecutedAsBadge executedAs={executedAs} meUserId="user-1" />);
 
-    expect(screen.getByText(label)).toBeInTheDocument();
-  });
+      expect(screen.getByText(label)).toBeInTheDocument();
+    },
+  );
 
   it("names the caller on a call Archestra ran itself", () => {
     render(

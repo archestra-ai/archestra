@@ -33,18 +33,16 @@ tests:
               mountPath: /app/data
             - name: writable-home
               mountPath: /home/archestra
-            - name: writable-next-cache
-              mountPath: /app/frontend/.next/cache
         documentSelector: *platformPods
       - contains:
           path: spec.template.spec.volumes
           content:
-            name: writable-next-cache
+            name: writable-home
             emptyDir: {}
         documentSelector: *platformPods
       - lengthEqual:
           path: spec.template.spec.volumes
-          count: 6
+          count: 5
         documentSelector: *platformPods
       - equal:
           path: spec.template.spec.initContainers[?(@.name == "vault-secrets")].volumeMounts
@@ -59,8 +57,6 @@ tests:
               mountPath: /app/data
             - name: writable-home
               mountPath: /home/archestra
-            - name: writable-next-cache
-              mountPath: /app/frontend/.next/cache
         documentSelector: *platformPods
 
   - it: runs the migration Job's containers read-only with the same emptyDirs
@@ -73,10 +69,10 @@ tests:
           value: true
       - lengthEqual:
           path: spec.template.spec.containers[0].volumeMounts
-          count: 5
+          count: 4
       - lengthEqual:
           path: spec.template.spec.volumes
-          count: 5
+          count: 4
 
   - it: renders the writable root filesystem and no emptyDirs when the value is off
     set:

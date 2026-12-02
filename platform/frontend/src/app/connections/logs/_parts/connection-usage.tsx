@@ -1,7 +1,6 @@
 "use client";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ArrowLeft, ChevronRight, Search, X } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { QueryChip } from "@/app/llm/(costs)/costs/cost-explorer-parts";
 import { CreatedByCell } from "@/components/created-by-cell";
@@ -11,6 +10,7 @@ import { DataTable } from "@/components/ui/data-table";
 import { Input } from "@/components/ui/input";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import type { AgentAdoption } from "@/lib/connected-client.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import { AgentIcon } from "./agent-icon";
 import {

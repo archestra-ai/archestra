@@ -42,6 +42,8 @@ def validate_metadata(proof, image_id):
 
 
 def inspect(archive, image_id, arch):
+    """The archive's proof. image_id is the runtime config the archive must
+    hold; None reads it from the archive (proof["config"])."""
     with tarfile.open(archive, "r:*") as files:
         members = {}
         for member in files:
@@ -71,7 +73,7 @@ def inspect(archive, image_id, arch):
                 raise ValueError("Invalid OCI descriptor")
             return read("blobs/sha256/" + reference.removeprefix("sha256:"))
 
-        runtime, attestations, provenance = [], [], []
+        runtime, configs, attestations, provenance = [], [], [], []
         pending = []
 
         def walk(index, depth=0):
@@ -85,10 +87,11 @@ def inspect(archive, image_id, arch):
                     pending.append((descriptor, value))
                 else:
                     config = blob(value["config"]["digest"])
-                    if (value["config"]["digest"] != image_id or config["os"] != "linux"
+                    if (image_id not in (None, value["config"]["digest"]) or config["os"] != "linux"
                             or config["architecture"] != arch):
                         raise ValueError("OCI runtime differs from the locally scanned image")
                     runtime.append(descriptor["digest"])
+                    configs.append(value["config"]["digest"])
 
         if read("oci-layout")["imageLayoutVersion"] != "1.0.0":
             raise ValueError("Unsupported OCI layout")
@@ -114,10 +117,10 @@ def inspect(archive, image_id, arch):
                                for subject in statement.get("subject", [])):
                         raise ValueError("Provenance subject differs from the scanned runtime")
                     provenance.append(layer["digest"])
-        proof = {"config": image_id, "runtime_manifest": runtime[0],
+        proof = {"config": configs[0], "runtime_manifest": runtime[0],
                  "attestations": sorted(attestations), "provenance": sorted(provenance),
                  "root": layout["manifests"][0]["digest"], "descriptors": root["manifests"]}
-        validate_metadata(proof, image_id)
+        validate_metadata(proof, configs[0])
         return proof
 
 

@@ -1,14 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ServiceLogoPicker } from "./service-logo-picker";
 
 describe("ServiceLogoPicker", () => {
-  const fetchMock = vi.fn();
-
   beforeEach(() => {
-    fetchMock.mockReset();
-    vi.stubGlobal("fetch", fetchMock);
+    vi.resetModules();
     Object.defineProperty(HTMLElement.prototype, "scrollTo", {
       configurable: true,
       value: vi.fn(),
@@ -16,47 +12,50 @@ describe("ServiceLogoPicker", () => {
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
     Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
+    vi.doUnmock("virtual:service-icons");
   });
 
-  it("loads the catalog only when the picker mounts", async () => {
+  it("offers the icons of the set once the picker mounts", async () => {
+    // The icon set is a few thousand brands: the picker downloads it on
+    // demand, as a module of its own.
+    vi.doMock("virtual:service-icons", () => ({
+      default: {
+        exampleservice: {
+          title: "Example Service",
+          slug: "exampleservice",
+          hex: "181717",
+          path: "M0 0h24v24H0z",
+        },
+      },
+    }));
     const onSelect = vi.fn();
-    fetchMock.mockResolvedValue(
-      Response.json({
-        data: [
-          {
-            title: "GitHub",
-            slug: "github",
-            hex: "181717",
-            path: "M0 0h24v24H0z",
-          },
-        ],
-        total: 1,
-      }),
-    );
+    const { ServiceLogoPicker } = await import("./service-logo-picker");
 
-    renderPicker(onSelect);
+    renderPicker(ServiceLogoPicker, onSelect);
 
-    expect(fetchMock).toHaveBeenCalledWith("/api/service-icons?limit=120", {
-      signal: expect.any(AbortSignal),
-    });
-    fireEvent.click(await screen.findByTitle("GitHub"));
+    fireEvent.click(await screen.findByTitle("Example Service"));
     expect(onSelect).toHaveBeenCalledWith(
       expect.stringContaining("data:image/svg+xml"),
     );
   });
 
-  it("shows a useful fallback when the catalog cannot be loaded", async () => {
-    fetchMock.mockRejectedValue(new Error("network unavailable"));
+  it("shows a useful fallback when the icon set cannot be loaded", async () => {
+    vi.doMock("virtual:service-icons", () => {
+      throw new Error("network unavailable");
+    });
+    const { ServiceLogoPicker } = await import("./service-logo-picker");
 
-    renderPicker(vi.fn());
+    renderPicker(ServiceLogoPicker, vi.fn());
 
     expect(await screen.findByText("Could not load logos")).toBeVisible();
   });
 });
 
-function renderPicker(onSelect: (dataUrl: string) => void) {
+function renderPicker(
+  ServiceLogoPicker: typeof import("./service-logo-picker").ServiceLogoPicker,
+  onSelect: (dataUrl: string) => void,
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });

@@ -11,6 +11,7 @@ import { z } from "zod";
 import { hasPermission } from "@/auth";
 import { enterpriseTier } from "@/enterprise-tier";
 import { MemberModel, TeamLabelModel, TeamModel } from "@/models";
+import type { NameClaim } from "@/models/_shared/name-claim";
 import {
   validateInheritedTeamRoles,
   validateNewTeamMembership,
@@ -20,8 +21,13 @@ import {
   canManageTeamMembers,
   canReadTeam,
   checkLastAdminInvariant,
+  checkTeamName,
   cleanupCredentialSourcesAfterMemberRemoval,
   getTeamForOrg,
+  resolveTeamNameUpdate,
+  saveTeamWithCheckedName,
+  TeamNameTakenError,
+  teamNameTakenMessage,
   validateTeamParent,
 } from "@/services/team-authorization";
 import {
@@ -144,6 +150,7 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
       reply,
     ) => {
+      const nameClaim = await assertTeamNameIsFree({ name, organizationId });
       await validateTeamRoles({ roles, organizationId, userId: user.id });
       await assertValidTeamParent({
         parentId: parentId ?? null,
@@ -170,15 +177,22 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
       }
       return reply.send(
-        await TeamModel.create({
+        await saveTeamWithCheckedName({
           name,
-          description,
           organizationId,
-          createdBy: user.id,
-          parentId,
-          labels,
-          roles,
-        }),
+          nameClaim,
+          write: (nameClaim) =>
+            TeamModel.create({
+              name,
+              description,
+              organizationId,
+              createdBy: user.id,
+              parentId,
+              labels,
+              roles,
+              nameClaim,
+            }),
+        }).catch(rethrowTeamNameTaken),
       );
     },
   );
@@ -282,6 +296,15 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         });
       }
 
+      // The stored name, sent back or left out, stays as it is.
+      const rename = await resolveTeamNameUpdate({
+        name: body.name,
+        team: existingTeam,
+        organizationId,
+      });
+      if (rename.problem !== null) {
+        throw new ApiError(rename.status, rename.problem);
+      }
       await validateTeamRoles({
         roles: body.roles,
         organizationId,
@@ -292,7 +315,14 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
         organizationId,
         userId: user.id,
       });
-      const team = await TeamModel.update(id, body);
+      const team = await saveTeamWithCheckedName({
+        name: rename.name,
+        organizationId,
+        teamId: id,
+        nameClaim: rename.nameClaim,
+        write: (nameClaim) =>
+          TeamModel.update(id, { ...body, name: rename.name, nameClaim }),
+      }).catch(rethrowTeamNameTaken);
 
       if (!team) {
         throw new ApiError(404, "Team not found");
@@ -1013,6 +1043,25 @@ async function assertValidTeamParent(params: {
     cycle: "A team cannot be moved under one of its descendants",
   } as const;
   throw new ApiError(400, messages[result.reason]);
+}
+
+/** The name check of a team save. Returns what the save may claim. */
+async function assertTeamNameIsFree(
+  params: Parameters<typeof checkTeamName>[0],
+): Promise<NameClaim> {
+  const { conflict, nameClaim } = await checkTeamName(params);
+  if (conflict) {
+    throw new ApiError(409, teamNameTakenMessage(conflict.name));
+  }
+  return nameClaim;
+}
+
+/** A save that lost a race for its name gets the name check's own answer. */
+function rethrowTeamNameTaken(error: unknown): never {
+  if (error instanceof TeamNameTakenError) {
+    throw new ApiError(409, error.message);
+  }
+  throw error;
 }
 
 async function assertNotRemovingLastTeamAdmin(params: {

@@ -5,8 +5,11 @@ import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { BedrockClient } from "@/clients/bedrock-client";
 import { useMswServer } from "@/test/msw";
+import { githubCopilotAdapterFactory } from "./adapters";
+import { githubCopilotMessagesAdapterFactory } from "./adapters/github-copilot-messages";
 import {
   canReachMember,
+  inboundPoolWire,
   memberAdapter,
   memberTransport,
   requestedMaxOutputTokens,
@@ -65,13 +68,294 @@ describe("which members a client's wire reaches", () => {
   });
 });
 
+describe("the wire a request arrived in", () => {
+  test("serves pools on both Anthropic Messages routes", () => {
+    expect(inboundPoolWire("anthropic:messages")).toBe("anthropic");
+    expect(inboundPoolWire("github-copilot:messages")).toBe("anthropic");
+    expect(inboundPoolWire("github-copilot:responses")).toBe(
+      "openai-responses",
+    );
+    expect(inboundPoolWire("github-copilot:chatCompletions")).toBe(
+      "openai-chat",
+    );
+  });
+});
+
+describe("a Claude member on GitHub Copilot", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** Copilot's API: the token exchange, then whatever `upstream` answers. */
+  function copilot(upstream: (url: string, init?: RequestInit) => Response) {
+    const calls: { url: string; body: unknown }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.includes("copilot_internal"))
+          return Response.json({
+            token: "copilot-bearer",
+            expires_at: Math.floor(Date.now() / 1000) + 1800,
+          });
+        calls.push({ url, body: JSON.parse(String(init?.body)) });
+        return upstream(url, init);
+      }),
+    );
+    return calls;
+  }
+
+  const request = {
+    model: "claude-pool",
+    max_tokens: 2048,
+    thinking: { type: "enabled", budget_tokens: 1024 },
+    system: [
+      {
+        type: "text",
+        text: "You are terse.",
+        cache_control: { type: "ephemeral" },
+      },
+    ],
+    messages: [
+      { role: "user", content: "hello" },
+      {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "Greet back", signature: "sig_1" },
+          { type: "text", text: "Hi" },
+        ],
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: "again",
+            cache_control: { type: "ephemeral" },
+          },
+        ],
+      },
+    ],
+  };
+  const reply = {
+    id: "msg_copilot",
+    type: "message",
+    role: "assistant",
+    model: "claude-sonnet-4.5",
+    content: [
+      { type: "thinking", thinking: "Greet again", signature: "sig_2" },
+      { type: "text", text: "Hi again" },
+    ],
+    stop_reason: "end_turn",
+    stop_sequence: null,
+    usage: {
+      input_tokens: 4,
+      output_tokens: 6,
+      cache_read_input_tokens: 30,
+      cache_creation_input_tokens: 0,
+    },
+  };
+
+  test("is reached with the Messages adapter only by an Anthropic client", () => {
+    expect(
+      memberAdapter("github-copilot", "anthropic", "claude-sonnet-4.5"),
+    ).toBe(githubCopilotMessagesAdapterFactory);
+    // Copilot serves its other models over chat completions only.
+    expect(memberAdapter("github-copilot", "anthropic", "gpt-4.1")).toBe(
+      githubCopilotAdapterFactory,
+    );
+    expect(
+      memberAdapter("github-copilot", "openai-chat", "claude-sonnet-4.5"),
+    ).toBe(githubCopilotAdapterFactory);
+    expect(memberAdapter("github-copilot", "anthropic")).toBe(
+      githubCopilotAdapterFactory,
+    );
+  });
+
+  test("gets a Claude Code request as is, thinking and cache_control included", async () => {
+    const calls = copilot(() => Response.json(reply));
+    const modelId = "claude-sonnet-4.5";
+    const client = memberAdapter(
+      "github-copilot",
+      "anthropic",
+      modelId,
+    )?.createClient("gho_member", { source: "api" });
+    const transport = memberTransport({
+      inbound: "anthropic",
+      provider: "github-copilot",
+      modelId,
+      client,
+    });
+
+    await expect(transport.execute(request)).resolves.toEqual(reply);
+    expect(calls).toEqual([
+      {
+        url: "https://api.githubcopilot.com/v1/messages",
+        body: { ...request, model: modelId, stream: false },
+      },
+    ]);
+  });
+
+  test("streams Copilot's own events back, thinking and signature included", async () => {
+    const events = [
+      {
+        type: "message_start",
+        message: {
+          ...reply,
+          content: [],
+          usage: { input_tokens: 4, output_tokens: 0 },
+        },
+      },
+      {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "thinking", thinking: "" },
+      },
+      {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "thinking_delta", thinking: "Greet again" },
+      },
+      {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "signature_delta", signature: "sig_2" },
+      },
+      { type: "content_block_stop", index: 0 },
+      {
+        type: "content_block_start",
+        index: 1,
+        content_block: { type: "text", text: "" },
+      },
+      {
+        type: "content_block_delta",
+        index: 1,
+        delta: { type: "text_delta", text: "Hi again" },
+      },
+      { type: "content_block_stop", index: 1 },
+      {
+        type: "message_delta",
+        delta: { stop_reason: "end_turn", stop_sequence: null },
+        usage: { output_tokens: 6 },
+      },
+      { type: "message_stop" },
+    ];
+    const calls = copilot(
+      () =>
+        new Response(
+          events
+            .map(
+              (event) =>
+                `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+            )
+            .join(""),
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    );
+    const modelId = "claude-sonnet-4.5";
+    const client = memberAdapter(
+      "github-copilot",
+      "anthropic",
+      modelId,
+    )?.createClient("gho_member", { source: "api" });
+    const transport = memberTransport({
+      inbound: "anthropic",
+      provider: "github-copilot",
+      modelId,
+      client,
+    });
+    const onAccepted = vi.fn();
+
+    expect(
+      await collect(
+        await transport.executeStream({ ...request, stream: true }, onAccepted),
+      ),
+    ).toEqual(events);
+    expect(onAccepted).toHaveBeenCalledOnce();
+    expect(calls).toEqual([
+      {
+        url: "https://api.githubcopilot.com/v1/messages",
+        body: { ...request, model: modelId, stream: true },
+      },
+    ]);
+  });
+
+  test("is translated when its client was built with the chat adapter", async () => {
+    const execute = vi
+      .spyOn(githubCopilotAdapterFactory, "execute")
+      .mockResolvedValue({
+        id: "chatcmpl_1",
+        object: "chat.completion",
+        created: 1,
+        model: "claude-sonnet-4.5",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "Hi" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+      } as never);
+    const transport = memberTransport({
+      inbound: "anthropic",
+      provider: "github-copilot",
+      modelId: "claude-sonnet-4.5",
+      client: "chat-client",
+      adapter: githubCopilotAdapterFactory as never,
+    });
+
+    await expect(transport.execute(request)).resolves.toMatchObject({
+      type: "message",
+      content: [{ type: "text", text: "Hi" }],
+    });
+    expect(execute).toHaveBeenCalledWith(
+      "chat-client",
+      expect.objectContaining({ model: "claude-sonnet-4.5" }),
+    );
+  });
+
+  test("still answers through chat completions for another Copilot model", async () => {
+    const adapter = memberAdapter("github-copilot", "anthropic", "gpt-4.1")!;
+    const execute = vi.spyOn(adapter, "execute").mockResolvedValue({
+      id: "chatcmpl_1",
+      object: "chat.completion",
+      created: 1,
+      model: "gpt-4.1",
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: "Hi" },
+          finish_reason: "stop",
+        },
+      ],
+      usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+    });
+    const transport = memberTransport({
+      inbound: "anthropic",
+      provider: "github-copilot",
+      modelId: "gpt-4.1",
+      client: "client",
+    });
+
+    await expect(transport.execute(request)).resolves.toMatchObject({
+      type: "message",
+      content: [{ type: "text", text: "Hi" }],
+    });
+    // The chat shape has no place for cache_control or thinking blocks.
+    const sent = JSON.stringify(execute.mock.calls[0]?.[1]);
+    expect(sent).toContain('"model":"gpt-4.1"');
+    expect(sent).not.toContain("cache_control");
+  });
+});
+
 describe("memberTransport", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
   test("sends the same wire as is, with the member's model id", async () => {
-    // biome-ignore lint/style/noNonNullAssertion: zhipuai is poolable
     const adapter = memberAdapter("zhipuai")!;
     const execute = vi
       .spyOn(adapter, "execute")
@@ -93,7 +377,6 @@ describe("memberTransport", () => {
   });
 
   test("answers a Claude Code request from an OpenAI-style member", async () => {
-    // biome-ignore lint/style/noNonNullAssertion: zhipuai is poolable
     const adapter = memberAdapter("zhipuai")!;
     const executeStream = vi.spyOn(adapter, "executeStream").mockResolvedValue(
       from([
@@ -201,7 +484,6 @@ describe("memberTransport", () => {
   });
 
   test("streams another Bedrock model back to a Claude Code request", async () => {
-    // biome-ignore lint/style/noNonNullAssertion: bedrock is poolable
     const adapter = memberAdapter("bedrock")!;
     const executeStream = vi.spyOn(adapter, "executeStream").mockResolvedValue(
       from([
@@ -259,7 +541,6 @@ describe("memberTransport", () => {
   });
 
   test("answers an OpenAI request from an Anthropic member, usage last", async () => {
-    // biome-ignore lint/style/noNonNullAssertion: anthropic is poolable
     const adapter = memberAdapter("anthropic")!;
     vi.spyOn(adapter, "executeStream").mockResolvedValue(
       from([
@@ -318,7 +599,6 @@ describe("memberTransport", () => {
   });
 
   test("errors on an Anthropic stream that was cut off", async () => {
-    // biome-ignore lint/style/noNonNullAssertion: anthropic is poolable
     const adapter = memberAdapter("anthropic")!;
     vi.spyOn(adapter, "executeStream").mockResolvedValue(
       from([
@@ -342,7 +622,6 @@ describe("memberTransport", () => {
   });
 });
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper
 const bedrockServer = useMswServer();
 for (const inbound of ["openai-chat", "anthropic", "gemini"] as const) {
   for (const stream of [false, true]) {

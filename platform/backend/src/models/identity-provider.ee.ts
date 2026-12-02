@@ -3,6 +3,7 @@ import type {
   IdpRoleMappingConfig,
 } from "@archestra/shared";
 import {
+  hasSamlSignOnTarget,
   MEMBER_ROLE_NAME,
   preserveIdentityProviderSecrets,
   TimeInMs,
@@ -607,6 +608,7 @@ class IdentityProviderModel {
     headers: HeadersInit,
     auth: SsoProviderRegistrar,
   ): Promise<IdentityProvider> {
+    assertSamlSignOnTarget(data.samlConfig);
     const { betterAuthRegistrationData, body } =
       await buildSsoProviderRegistration(data, organizationId);
 
@@ -623,10 +625,21 @@ class IdentityProviderModel {
     if (data.userId && isServiceAccountUserId(data.userId)) {
       await insertSsoProviderForServiceAccount(body);
     } else {
-      await auth.api.registerSSOProvider({
-        body,
-        headers: new Headers(headers),
-      });
+      try {
+        await auth.api.registerSSOProvider({
+          body,
+          headers: new Headers(headers),
+        });
+      } catch (error) {
+        if (
+          error instanceof APIError &&
+          error.body?.message ===
+            "SSO provider with this providerId already exists"
+        ) {
+          throw duplicateProviderId();
+        }
+        throw error;
+      }
     }
 
     // Better Auth automatically creates the database record, so we need to find it
@@ -737,6 +750,7 @@ class IdentityProviderModel {
         incoming: data,
         existing: existingProvider,
       });
+    assertSamlSignOnTarget(samlConfig, existingProvider.samlConfig?.entryPoint);
     const oidcConfigJson = serializeConfigValue(oidcConfig);
     const samlConfigJson = serializeConfigValue(samlConfig);
     const roleMappingJson = serializeConfigValue(roleMapping);
@@ -955,6 +969,28 @@ function serializeConfigValue(
   return JSON.stringify(value);
 }
 
+function duplicateProviderId(): ApiError {
+  return new ApiError(
+    422,
+    "An identity provider with this provider ID already exists.",
+    "idp_duplicate_provider_id",
+  );
+}
+
+function assertSamlSignOnTarget(
+  config: Parameters<typeof hasSamlSignOnTarget>[0] | null | undefined,
+  storedEntryPoint?: string,
+): void {
+  if (!config || (config.entryPoint && config.entryPoint === storedEntryPoint))
+    return;
+  if (!hasSamlSignOnTarget(config)) {
+    throw new ApiError(
+      400,
+      "Enter an HTTP or HTTPS SSO entry point URL, or supply the IdP metadata.",
+    );
+  }
+}
+
 /**
  * The registration Better Auth gets for a new SSO provider, and the data it is
  * built from: JSON configs parsed, OIDC mapping defaults filled in, discovery
@@ -1046,19 +1082,13 @@ async function insertSsoProviderForServiceAccount(
       "This providerId is reserved and cannot be used for an SSO provider",
     );
   }
-  if (body.samlConfig && !hasSamlSignOnTarget(body.samlConfig)) {
-    throw new ApiError(
-      400,
-      "SAML configuration requires either idpMetadata.metadata (IdP metadata XML), idpMetadata.singleSignOnService, or a valid entryPoint URL",
-    );
-  }
 
   const [existing] = await db
     .select({ id: schema.identityProvidersTable.id })
     .from(schema.identityProvidersTable)
     .where(eq(schema.identityProvidersTable.providerId, body.providerId));
   if (existing) {
-    throw new ApiError(422, "SSO provider with this providerId already exists");
+    throw duplicateProviderId();
   }
 
   await db.insert(schema.identityProvidersTable).values({
@@ -1070,19 +1100,6 @@ async function insertSsoProviderForServiceAccount(
     organizationId: body.organizationId,
     userId: null,
   });
-}
-
-function hasSamlSignOnTarget(samlConfig: {
-  entryPoint?: string;
-  idpMetadata?: {
-    metadata?: string;
-    singleSignOnService?: unknown[];
-  };
-}): boolean {
-  if (samlConfig.idpMetadata?.metadata) return true;
-  if (samlConfig.idpMetadata?.singleSignOnService?.length) return true;
-  if (!samlConfig.entryPoint) return false;
-  return URL.canParse(samlConfig.entryPoint);
 }
 
 async function hydrateOidcConfigForRegistration<
@@ -1169,7 +1186,8 @@ async function discoverOidcConfig(
       );
       throw new ApiError(
         400,
-        `OIDC discovery request to "${discoveryEndpoint}" failed with status ${response.status}.`,
+        `Could not load the sign-in settings for issuer "${oidcConfig.issuer}" (HTTP ${response.status}). Check the issuer and discovery endpoint.`,
+        "idp_discovery_unavailable",
       );
     }
 
@@ -1238,7 +1256,8 @@ async function discoverOidcConfig(
     );
     throw new ApiError(
       400,
-      `OIDC discovery request to "${discoveryEndpoint}" failed before registration could complete.`,
+      `Could not load the sign-in settings for issuer "${oidcConfig.issuer}". Check the issuer and discovery endpoint.`,
+      "idp_discovery_unavailable",
     );
   }
 }

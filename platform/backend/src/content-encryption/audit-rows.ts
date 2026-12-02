@@ -6,12 +6,12 @@ import {
   type EncryptedChatContentContext,
   encryptEncryptedChatValue,
 } from "./encrypted-chat";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed; server-key at-rest encryption is enterprise and is a no-op without it
 import {
   decryptInteractionRow,
   decryptMcpToolCallRow,
   encryptInteractionInsert,
   encryptMcpToolCallInsert,
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed; server-key at-rest encryption is enterprise and is a no-op without it
 } from "./rows.ee";
 
 /**

@@ -65,7 +65,6 @@ let pullRequest: {
 };
 let scopedTokenRequests: unknown[];
 
-// biome-ignore lint/correctness/useHookAtTopLevel: registers test lifecycle hooks, not a React hook
 const server = useMswServer(
   http.get(`${GITHUB_ISSUER}/.well-known/jwks`, () =>
     HttpResponse.json({ keys: [oidcPublicJwk] }),
@@ -871,20 +870,23 @@ describe("POST /api/github-actions/token", () => {
       { "x-ratelimit-remaining": "4000" },
       "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",
     ],
-  ])("reports %s on the connection check as a GitHub error, not as not linked", async (_case, headers, message) => {
-    server.use(
-      http.get(GITHUB_USER_URL, () =>
-        HttpResponse.json({ message }, { status: 403, headers }),
-      ),
-    );
+  ])(
+    "reports %s on the connection check as a GitHub error, not as not linked",
+    async (_case, headers, message) => {
+      server.use(
+        http.get(GITHUB_USER_URL, () =>
+          HttpResponse.json({ message }, { status: 403, headers }),
+        ),
+      );
 
-    const response = await exchange({ token: await oidcToken() });
+      const response = await exchange({ token: await oidcToken() });
 
-    expect(response.statusCode).toBe(502);
-    expect(response.json().error).toBe("github_error");
-    expect(response.json().message).toContain("rate-limited");
-    expect(scopedTokenRequests).toHaveLength(0);
-  });
+      expect(response.statusCode).toBe(502);
+      expect(response.json().error).toBe("github_error");
+      expect(response.json().message).toContain("rate-limited");
+      expect(scopedTokenRequests).toHaveLength(0);
+    },
+  );
 
   test("reports GitHub failing to check the author's connection", async () => {
     server.use(

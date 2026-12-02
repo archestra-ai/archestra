@@ -2,10 +2,10 @@
 
 import type { ColumnDef } from "@tanstack/react-table";
 import { ChevronRight, Info, Laptop, Trash2 } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 import { CopyableCode } from "@/components/copyable-code";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+import Link from "@/components/link";
 import { McpBridgeSetupDialog } from "@/components/mcp-bridge-setup";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { QueryLoadError } from "@/components/query-load-error";

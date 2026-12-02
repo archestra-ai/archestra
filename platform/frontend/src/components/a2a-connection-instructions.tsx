@@ -6,7 +6,6 @@ import {
   getDocsUrl,
 } from "@archestra/shared";
 import { ChevronDown, Copy, MessageCircle } from "lucide-react";
-import Link from "next/link";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -19,6 +18,7 @@ import {
   CodeBlockCopyButton,
 } from "@/components/ai-elements/code-block";
 import { CurlExampleSection } from "@/components/curl-example-section";
+import Link from "@/components/link";
 import { McpOauthManagement } from "@/components/mcp-oauth-management";
 import { SECRET_PLACEHOLDER_TOKEN } from "@/components/secret-copy-button";
 import {

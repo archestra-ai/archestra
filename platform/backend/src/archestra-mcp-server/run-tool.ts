@@ -407,9 +407,8 @@ async function dispatchTool({
 
     // Dynamic import avoids the circular import between this file and
     // ./index (index.ts imports every tool group, including this one).
-    const { executeArchestraTool, getArchestraToolInputSchema } = await import(
-      "./index"
-    );
+    const { executeArchestraTool, getArchestraToolInputSchema } =
+      await import("./index");
     // Envelope repair against the built-in's published input schema, so the
     // handler's strict zod validation sees the repaired args. Delegations
     // (agent__<name>) have no published JSON schema — the lookup returns

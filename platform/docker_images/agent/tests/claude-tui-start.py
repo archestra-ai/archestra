@@ -7,7 +7,9 @@ import unittest
 
 
 BIN = Path(os.environ.get("ARCHESTRA_TEST_WRAPPERS", "/usr/local/bin"))
-gateway_state = runpy.run_path(str(BIN / "archestra-claude-tui-start"))["gateway_state"]
+tui_start = runpy.run_path(str(BIN / "archestra-claude-tui-start"))
+gateway_state = tui_start["gateway_state"]
+mcp_menu = tui_start["mcp_menu"]
 
 
 class GatewayStateTest(unittest.TestCase):
@@ -62,6 +64,31 @@ class GatewayStateTest(unittest.TestCase):
             "\u2718 other-server\nBuilt-in MCPs (always available)\n"
             "\u276f \u2714 archestra 3 tools"
         ), "ready")
+
+
+class McpMenuTest(unittest.TestCase):
+    def test_finds_each_supported_dialog_heading(self):
+        for heading in ("Manage MCP servers", "MCP servers"):
+            with self.subTest(heading=heading):
+                screen = (
+                    "\u276f /mcp\n" + "\u2500" * 20 + f"\n  {heading}\n  1 server\n"
+                    "    Other MCPs\n  \u276f \u2714 archestra   3 tools\n"
+                )
+                menu = mcp_menu(screen)
+                self.assertIsNotNone(menu)
+                self.assertEqual(gateway_state(menu), "ready")
+
+    def test_command_palette_and_prompt_are_not_the_dialog(self):
+        for screen in (
+            (
+                "\u276f /mcp\n  \u276f /mcp                        Manage MCP servers\n"
+                "    /status                     Show version, account, model, MCP servers, and setup warnings\n"
+            ),
+            "\u276f \n  \u23f5\u23f5 bypass permissions on (shift+tab to cycle)\n",
+            "\u276f list my MCP servers\n",
+        ):
+            with self.subTest(screen=screen):
+                self.assertIsNone(mcp_menu(screen))
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { authQueryKeys } from "@/lib/auth/auth.query";
 import { reportBulkOutcome, runBulkAction } from "./bulk-action";
-import { handleApiError, throwOnApiError, toApiError } from "./utils";
+import { handleApiError, throwOnApiError, toApiError } from "./utils/api";
 
 export type ResourcePermissions =
   archestraApiTypes.GetResourcePermissionsResponses["200"];

@@ -812,9 +812,8 @@ class InternalMcpCatalogModel {
         .orderBy(desc(schema.internalMcpCatalogTable.createdAt));
     } else {
       const baseQuery = db.select().from(schema.internalMcpCatalogTable);
-      dbItems = await (baseListCondition
-        ? baseQuery.where(baseListCondition)
-        : baseQuery
+      dbItems = await (
+        baseListCondition ? baseQuery.where(baseListCondition) : baseQuery
       ).orderBy(desc(schema.internalMcpCatalogTable.createdAt));
     }
 

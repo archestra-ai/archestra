@@ -583,6 +583,103 @@ Required RBAC permission: [`team:read`](/docs/reference/permissions#team:read)
 | `success` | `true` | Yes |  |
 | `teamId` | `string` | Yes |  |
 
+## Permissions
+
+| Tool | Description | Permission |
+|------|-------------|--------------------------|
+| [`get_resource_permissions`](#get_resource_permissions) | Read who may reach one object, or every object of a type: the direct grants, the grants inherited from the organization default, the caller's own actions, and the revision update_resource_permissio... | None † |
+| [`update_resource_permissions`](#update_resource_permissions) | Replace the direct grants on one object, or on every object of a type with scope "*" (the organization default). | None † |
+
+† This tool enforces an additional access requirement beyond its RBAC permission — see its details below.
+
+### get_resource_permissions
+
+Required RBAC permission: None
+
+Additional access requirement: Requires a user or service account token. Reading the grants for every object of a type requires [`accessPolicies:read`](/docs/reference/permissions#accessPolicies:read). Reading one object's grants requires read or manage access to that object.
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `resource` | `"agent" \| "mcpGateway" \| "mcpRegistry" \| "skill" \| "app" \| "llmModel" \| "project" \| "conversation" \| "agentRun" \| "plugin" \| "knowledgeBase" \| "knowledgeConnector" \| "knowledgeFile" \| "llmVirtualKey" \| "llmProviderApiKey" \| "externalAgent" \| "oauthClient" \| "environment" \| "agentRuntime" \| "serviceAccount" \| "credential"` | Yes | The type of object the grants are for, for example agent, skill or project. |
+| `scope` | `"*" \| string` | No | One object's ID, or "*" for the grants that reach every object of this type (the organization default). |
+
+#### Output
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `resource` | `"agent" \| "mcpGateway" \| "mcpRegistry" \| "skill" \| "app" \| "llmModel" \| "project" \| "conversation" \| "agentRun" \| "plugin" \| "knowledgeBase" \| "knowledgeConnector" \| "knowledgeFile" \| "llmVirtualKey" \| "llmProviderApiKey" \| "externalAgent" \| "oauthClient" \| "environment" \| "agentRuntime" \| "serviceAccount" \| "credential"` | Yes |  |
+| `scope` | `"*" \| string` | Yes |  |
+| `name` | `string` | Yes |  |
+| `ownerId` | `string \| null` | Yes |  |
+| `revision` | `integer` | Yes |  |
+| `grants` | `object[]` | Yes |  |
+| `grants[].subject` | `object` | Yes |  |
+| `grants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
+| `grants[].subject.id` | `string \| "*"` | Yes |  |
+| `grants[].actions` | `string[]` | Yes |  |
+| `grants[].name` | `string` | Yes |  |
+| `inheritedGrants` | `object[]` | Yes |  |
+| `inheritedGrants[].subject` | `object` | Yes |  |
+| `inheritedGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
+| `inheritedGrants[].subject.id` | `string \| "*"` | Yes |  |
+| `inheritedGrants[].actions` | `string[]` | Yes |  |
+| `inheritedGrants[].name` | `string` | Yes |  |
+| `inheritedGrants[].sourceScope` | `"*" \| string` | No |  |
+| `effectiveActions` | `string[]` | Yes |  |
+| `canShareOrganizationWide` | `boolean` | Yes |  |
+| `actorSubjects` | `object[]` | Yes |  |
+| `actorSubjects[].type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
+| `actorSubjects[].id` | `string \| "*"` | Yes |  |
+
+### update_resource_permissions
+
+Required RBAC permission: None
+
+Additional access requirement: Requires a user or service account token. Changing the grants for every object of a type requires [`accessPolicies:update`](/docs/reference/permissions#accessPolicies:update). Changing one object's grants requires manage access to that object.
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `resource` | `"agent" \| "mcpGateway" \| "mcpRegistry" \| "skill" \| "app" \| "llmModel" \| "project" \| "conversation" \| "agentRun" \| "plugin" \| "knowledgeBase" \| "knowledgeConnector" \| "knowledgeFile" \| "llmVirtualKey" \| "llmProviderApiKey" \| "externalAgent" \| "oauthClient" \| "environment" \| "agentRuntime" \| "serviceAccount" \| "credential"` | Yes | The type of object the grants are for, for example agent, skill or project. |
+| `scope` | `"*" \| string` | Yes | One object's ID, or "*" for the grants that reach every object of this type (the organization default). |
+| `revision` | `integer` | Yes | The revision get_resource_permissions returned. The update is refused when the grants changed since. |
+| `grants` | `object[]` | Yes | The complete list of direct grants. It replaces the current list: a recipient left out loses its direct grant. Each grant names one subject (a user, team, service account or role by ID, or the whole organization as { type: "organization", id: "*" }) and its actions. |
+| `grants[].subject` | `object` | Yes |  |
+| `grants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
+| `grants[].subject.id` | `string \| "*"` | Yes |  |
+| `grants[].actions` | `string[]` | Yes |  |
+
+#### Output
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `resource` | `"agent" \| "mcpGateway" \| "mcpRegistry" \| "skill" \| "app" \| "llmModel" \| "project" \| "conversation" \| "agentRun" \| "plugin" \| "knowledgeBase" \| "knowledgeConnector" \| "knowledgeFile" \| "llmVirtualKey" \| "llmProviderApiKey" \| "externalAgent" \| "oauthClient" \| "environment" \| "agentRuntime" \| "serviceAccount" \| "credential"` | Yes |  |
+| `scope` | `"*" \| string` | Yes |  |
+| `name` | `string` | Yes |  |
+| `ownerId` | `string \| null` | Yes |  |
+| `revision` | `integer` | Yes |  |
+| `grants` | `object[]` | Yes |  |
+| `grants[].subject` | `object` | Yes |  |
+| `grants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
+| `grants[].subject.id` | `string \| "*"` | Yes |  |
+| `grants[].actions` | `string[]` | Yes |  |
+| `grants[].name` | `string` | Yes |  |
+| `inheritedGrants` | `object[]` | Yes |  |
+| `inheritedGrants[].subject` | `object` | Yes |  |
+| `inheritedGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
+| `inheritedGrants[].subject.id` | `string \| "*"` | Yes |  |
+| `inheritedGrants[].actions` | `string[]` | Yes |  |
+| `inheritedGrants[].name` | `string` | Yes |  |
+| `inheritedGrants[].sourceScope` | `"*" \| string` | No |  |
+| `effectiveActions` | `string[]` | Yes |  |
+| `canShareOrganizationWide` | `boolean` | Yes |  |
+| `actorSubjects` | `object[]` | Yes |  |
+| `actorSubjects[].type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
+| `actorSubjects[].id` | `string \| "*"` | Yes |  |
+
 ## Plugins
 
 | Tool | Description | Permission |
@@ -603,7 +700,7 @@ Required RBAC permission: [`plugin:read`](/docs/reference/permissions#plugin:rea
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `access` | `string[]` | No | Only return items the caller reaches in one of these ways: mine (created by the caller), shared (shared with the caller or one of their teams), org (shared with the whole organization), others (not shared with the caller; visible only through admin access). Omit for everything the caller can read. Use ["mine"] for "my plugins". |
-| `shared_with` | `string[]` | No | Only return items whose own permissions grant read to one of these subjects: org (the whole organization), role:<roleId>, team:<teamId>, user:<userId>, serviceAccount:<serviceAccountId>. Omit for no filtering. |
+| `shared_with` | `string[]` | No | Only return items whose own permissions grant read to one of these subjects: org (the whole organization), role:&lt;roleId&gt;, team:&lt;teamId&gt;, user:&lt;userId&gt;, serviceAccount:&lt;serviceAccountId&gt;. Omit for no filtering. |
 | `owner_ids` | `string[]` | No | Only return items created by one of these user IDs. Omit for no filtering. |
 
 
@@ -653,8 +750,8 @@ Required RBAC permission: [`plugin:update`](/docs/reference/permissions#plugin:u
 | `id` | `string` | Yes | The plugin id, as listed by list_plugins. |
 | `displayName` | `string` | No | Human-readable plugin name. |
 | `description` | `string` | No | What the plugin does. |
-| `enabled` | `boolean` | No | Disabled plugins are left out of future setup commands; already-installed copies are unaffected. |
 | `supportedPlatforms` | `string[]` | No | Operating systems the payload supports. |
+| `clientType` | `"claude-code" \| "claude-desktop" \| "copilot-cli" \| "codex" \| "cursor"` | No | The coding client the plugin is for. Manual plugins only. The files are left as they are, so they have to suit the new client's layout. |
 | `baseContentHash` | `string` | No | Required when files is provided. Use the current contentHash from get_plugin; the replacement is rejected if newer bytes landed first. |
 | `files` | `object[]` | No | WHEN PROVIDED, REPLACES THE PLUGIN'S ENTIRE file set. Omit it to edit only metadata/visibility. Manual plugins only — GitHub-sourced files are read-only. For a small change to one file, prefer edit_plugin over resending every file. |
 | `files[].path` | `string` | Yes |  |

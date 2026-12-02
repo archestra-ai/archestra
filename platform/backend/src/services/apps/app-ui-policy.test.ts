@@ -53,16 +53,16 @@ describe("buildValidatedVersionPayload", () => {
     expect(payload.uiPermissions).toEqual({ camera: {}, clipboardWrite: {} });
   });
 
-  test.each([
-    "__ARCHESTRA_APP_SDK_URL__",
-    "PostMessageTransport",
-  ])("rejects html whose <script> bootstraps the SDK (%s)", async (marker) => {
-    await expect(
-      buildValidatedVersionPayload({
-        html: `<html><head><script>const x = window.${marker};</script></head><body/></html>`,
-      }),
-    ).rejects.toThrow(/must not bootstrap the MCP App SDK/);
-  });
+  test.each(["__ARCHESTRA_APP_SDK_URL__", "PostMessageTransport"])(
+    "rejects html whose <script> bootstraps the SDK (%s)",
+    async (marker) => {
+      await expect(
+        buildValidatedVersionPayload({
+          html: `<html><head><script>const x = window.${marker};</script></head><body/></html>`,
+        }),
+      ).rejects.toThrow(/must not bootstrap the MCP App SDK/);
+    },
+  );
 
   test("a bare < before the marker cannot evade the bootstrap rejection", async () => {
     // Script text is raw text to the browser; a comparison operator before the
@@ -192,20 +192,19 @@ describe("validateAppHtmlStatic", () => {
     expect(findings).toEqual([]);
   });
 
-  test.each([
-    "localStorage",
-    "sessionStorage",
-    "indexedDB",
-  ])("browser storage (%s) in a script is a warning naming the api and archestra.storage", async (api) => {
-    const findings = await validateAppHtmlStatic(
-      `<html><head><script>window.${api}.getItem("k");</script></head><body/></html>`,
-    );
-    expect(findings).toContainEqual({
-      severity: "warning",
-      message: expect.stringContaining(`Uses browser storage (${api})`),
-    });
-    expect(findings.at(-1)?.message).toContain("archestra.storage");
-  });
+  test.each(["localStorage", "sessionStorage", "indexedDB"])(
+    "browser storage (%s) in a script is a warning naming the api and archestra.storage",
+    async (api) => {
+      const findings = await validateAppHtmlStatic(
+        `<html><head><script>window.${api}.getItem("k");</script></head><body/></html>`,
+      );
+      expect(findings).toContainEqual({
+        severity: "warning",
+        message: expect.stringContaining(`Uses browser storage (${api})`),
+      });
+      expect(findings.at(-1)?.message).toContain("archestra.storage");
+    },
+  );
 
   test("an api named only in prose or a comment does not warn", async () => {
     const findings = await validateAppHtmlStatic(

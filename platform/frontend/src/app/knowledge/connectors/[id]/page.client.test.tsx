@@ -85,9 +85,9 @@ vi.mock("@/app/knowledge/knowledge-bases/_parts/edit-connector-dialog", () => ({
   EditConnectorDialog: () => null,
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 
 import ConnectorDetailPage from "./page.client";
 

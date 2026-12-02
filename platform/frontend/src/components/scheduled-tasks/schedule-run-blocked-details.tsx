@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { CopyButton } from "@/components/copy-button";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import {

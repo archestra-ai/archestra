@@ -8,6 +8,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import config from "@/config";
 import MemberModel from "@/models/member";
+import OrganizationRoleModel from "@/models/organization-role";
 import RoleCompositionModel from "@/models/role-composition";
 import { getUserPermissions } from "@/services/user";
 import { ApiError, constructResponseSchema } from "@/types";
@@ -32,6 +33,11 @@ const userRoutes: FastifyPluginAsyncZod = async (fastify) => {
           z.array(
             z.object({
               role: z.string(),
+              roleName: z
+                .string()
+                .describe(
+                  "The role's name as people read it: a custom role's name as its author typed it",
+                ),
               team: z.object({ id: z.string(), name: z.string() }).nullable(),
               permissions: PermissionsSchema,
             }),
@@ -39,8 +45,22 @@ const userRoutes: FastifyPluginAsyncZod = async (fastify) => {
         ),
       },
     },
-    async ({ user, organizationId }) =>
-      RoleCompositionModel.getUserSources({ userId: user.id, organizationId }),
+    async ({ user, organizationId }) => {
+      const sources = await RoleCompositionModel.getUserSources({
+        userId: user.id,
+        organizationId,
+      });
+      // Someone reading their own access may not be allowed to list roles,
+      // so each source carries its role's name.
+      const names = await OrganizationRoleModel.getDisplayNames({
+        identifiers: sources.map((source) => source.role),
+        organizationId,
+      });
+      return sources.map((source) => ({
+        ...source,
+        roleName: names.get(source.role) ?? source.role,
+      }));
+    },
   );
 
   fastify.get(

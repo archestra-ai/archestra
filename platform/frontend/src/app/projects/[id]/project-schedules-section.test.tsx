@@ -30,7 +30,7 @@ Element.prototype.releasePointerCapture = vi.fn();
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/schedule-trigger.query", () => ({
   useScheduleTriggers: vi.fn(),
@@ -56,7 +56,6 @@ vi.mock("@/components/scheduled-tasks/use-resolve-run-chat", () => ({
   useResolveRunChat: vi.fn(() => ({ resolve: vi.fn(), isResolving: false })),
 }));
 
-import { useRouter, useSearchParams } from "next/navigation";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -64,6 +63,7 @@ import {
 } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   type ScheduleTrigger,
   useCreateScheduleTrigger,

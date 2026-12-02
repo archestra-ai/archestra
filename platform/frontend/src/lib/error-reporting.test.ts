@@ -6,7 +6,7 @@ const sentry = vi.hoisted(() => ({
   setUser: vi.fn(),
   captureRouterTransitionStart: vi.fn(),
 }));
-vi.mock("@sentry/nextjs", () => sentry);
+vi.mock("@sentry/react", () => sentry);
 
 const interactive = vi.hoisted(() => {
   let release: () => void = () => undefined;

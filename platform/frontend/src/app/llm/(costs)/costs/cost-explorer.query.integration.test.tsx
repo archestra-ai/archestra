@@ -5,6 +5,7 @@ import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
 import type { ReactNode } from "react";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import { usePivotCube } from "./cost-explorer-data";
 import {
   useAppUsage,
   useKpis,
@@ -12,7 +13,6 @@ import {
   useToolCallUsage,
   useUserUsageWithSeries,
 } from "./cost-explorer.query";
-import { usePivotCube } from "./cost-explorer-data";
 
 vi.mock("sonner");
 const origin = "http://localhost:9000";
@@ -261,29 +261,37 @@ it("fetches every user and requests their per-model series", async () => {
   expect(offsets).toEqual([0, 100]);
 });
 
-it.each([
-  403, 500,
-])("renders a query error rather than reporting no activity for HTTP %s", async (status) => {
-  server.use(
-    http.get(`${origin}/api/statistics/mcp-tool-calls`, () =>
-      HttpResponse.json(
-        { error: { message: "Unavailable", type: "api_authorization_error" } },
-        { status },
+it.each([403, 500])(
+  "renders a query error rather than reporting no activity for HTTP %s",
+  async (status) => {
+    server.use(
+      http.get(`${origin}/api/statistics/mcp-tool-calls`, () =>
+        HttpResponse.json(
+          {
+            error: { message: "Unavailable", type: "api_authorization_error" },
+          },
+          { status },
+        ),
       ),
-    ),
-  );
-  const { result } = renderHook(
-    () =>
-      usePivotCube(
-        { metric: "toolCalls", group: "server", split: "none", chart: "bars" },
-        "30d",
-        true,
-      ),
-    { wrapper },
-  );
-  await waitFor(() => expect(result.current.error).toBeTruthy());
-  expect(result.current.isLoading).toBe(false);
-});
+    );
+    const { result } = renderHook(
+      () =>
+        usePivotCube(
+          {
+            metric: "toolCalls",
+            group: "server",
+            split: "none",
+            chart: "bars",
+          },
+          "30d",
+          true,
+        ),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+    expect(result.current.isLoading).toBe(false);
+  },
+);
 
 it("aligns reported token totals with cache writes and without cache reads or estimated input", async () => {
   server.use(

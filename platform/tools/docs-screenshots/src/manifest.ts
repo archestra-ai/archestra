@@ -584,17 +584,7 @@ export const SHOTS: Shot[] = [
     route: (seed) => `/agents/${seed.agents["Support Triage"]}?section=tools`,
     viewport: { width: 1440, height: 1200 },
     beforeNavigate: async (page) => {
-      // Bootstrap primes the config cache before useConfig can fetch /api/config.
-      await page.route(/\/api\/(config|bootstrap)$/, async (route) => {
-        const response = await route.fetch();
-        const json = await response.json();
-        const config = json.config ?? json;
-        if (config?.features) {
-          config.features.agentHooksEnabled = true;
-          config.features.sandbox = true;
-        }
-        await route.fulfill({ response, json });
-      });
+      await overrideFeatures(page, { agentHooksEnabled: true, sandbox: true });
     },
     prepare: async (page) => {
       await page.addStyleTag({
@@ -646,7 +636,7 @@ export const SHOTS: Shot[] = [
     asset: "automated_screenshots/agents-triggers-and-channels-telegram_setup",
     route: () => "/settings/messaging-channels/telegram",
     prepare: async (page) => {
-      await page.getByRole("button", { name: "Setup Telegram" }).click();
+      await page.getByRole("button", { name: "Set up Telegram" }).click();
     },
     target: (page) => page.getByRole("dialog"),
   },
@@ -738,22 +728,73 @@ function hooksHeading(page: Page) {
 }
 
 async function showRuntimeTierSettings(page: Page) {
+  await overrideFeatures(page, {
+    agentRuntime: true,
+    agentRuntimeBackend: { available: true },
+  });
+}
+
+/**
+ * Shows the page with feature flags this stack does not have on. The app
+ * reads its config from the document it loads (the boot data the backend
+ * writes into the HTML) and, after that, from `/api/bootstrap` and
+ * `/api/config`; all three are patched. An object value is merged into the
+ * flag's existing object, and skipped when the stack reports none.
+ */
+async function overrideFeatures(
+  page: Page,
+  flags: Record<string, boolean | Record<string, unknown>>,
+) {
+  await page.addInitScript({
+    content: `(${BOOT_FEATURES_SCRIPT})(${JSON.stringify(flags)})`,
+  });
   await page.route(/\/api\/(config|bootstrap)$/, async (route) => {
     const response = await route.fetch();
     const json = await response.json();
-    const config = json.config ?? json;
-    if (config?.features) {
-      config.features.agentRuntime = true;
-      if (config.features.agentRuntimeBackend) {
-        config.features.agentRuntimeBackend.available = true;
-      }
-    }
+    patchFeatures(json.config ?? json, flags);
     await route.fulfill({ response, json });
   });
 }
 
+/**
+ * Page script: patches the boot data as the document's own script assigns
+ * it. Plain JavaScript text, so what the page runs does not depend on how
+ * this file was compiled; it applies the same rule as `patchFeatures`.
+ */
+const BOOT_FEATURES_SCRIPT = `function (flags) {
+  var boot;
+  Object.defineProperty(window, "__ARCHESTRA_BOOT__", {
+    configurable: true,
+    get: function () { return boot; },
+    set: function (value) {
+      var config = value && value.shell && value.shell.bootstrap && value.shell.bootstrap.config;
+      var features = config && config.features;
+      if (features) {
+        Object.keys(flags).forEach(function (name) {
+          if (typeof flags[name] !== "object") features[name] = flags[name];
+          else if (features[name]) Object.assign(features[name], flags[name]);
+        });
+      }
+      boot = value;
+    },
+  });
+}`;
+
+function patchFeatures(
+  config: unknown,
+  flags: Record<string, boolean | Record<string, unknown>>,
+) {
+  const features = (config as { features?: Record<string, unknown> } | null)
+    ?.features;
+  if (!features) return;
+  for (const [name, value] of Object.entries(flags)) {
+    if (typeof value !== "object") features[name] = value;
+    else if (features[name]) Object.assign(features[name] as object, value);
+  }
+}
+
 async function prepareThroughputLimit(page: Page) {
-  await page.getByRole("button", { name: "Add Limit", exact: true }).click();
+  await page.getByRole("button", { name: "Add limit", exact: true }).click();
   await page.getByRole("combobox", { name: "Limit kind", exact: true }).click();
   await page.getByRole("option", { name: "Tokens", exact: true }).click();
   await page.getByLabel("Limit value", { exact: true }).fill("100000");

@@ -6,8 +6,8 @@ import type {
   ScopedResource,
 } from "@archestra/shared";
 import { ShieldX } from "lucide-react";
-import Link from "next/link";
 import { Fragment, type ReactNode } from "react";
+import Link from "@/components/link";
 import { resourcePluralNames } from "@/components/resource-permissions";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import {
@@ -110,7 +110,7 @@ function Item({ item }: { item: BlockedItem }) {
       {label}
     </Link>
   ) : (
-    // biome-ignore lint/a11y/noNoninteractiveTabindex: focus opens the tooltip naming the missing permissions.
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus opens the tooltip naming the missing permissions.
     <span tabIndex={0} className={className}>
       {label}
     </span>

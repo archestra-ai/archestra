@@ -11,11 +11,10 @@ import { BatchLogRecordProcessor } from "@opentelemetry/sdk-logs";
 import { NodeSDK } from "@opentelemetry/sdk-node";
 import {
   BatchSpanProcessor,
-  ParentBasedSampler,
+  NoopSpanProcessor,
   type ReadableSpan,
   type Span,
   type SpanProcessor,
-  TraceIdRatioBasedSampler,
 } from "@opentelemetry/sdk-trace-base";
 import {
   ATTR_SERVICE_NAME,
@@ -35,6 +34,7 @@ import { isNoiseRoute } from "@/observability/utils";
 import { ATTR_ROUTE_CATEGORY } from "./attributes";
 import { getHttpInstrumentationConfig } from "./http-instrumentation";
 import { infrastructureSpansEnabled } from "./infrastructure-spans";
+import { otlpSampler } from "./otlp-sampler";
 import { PipelineSampler, PipelineSpanProcessor } from "./pipeline-sampling";
 import { SessionIdGenerator } from "./session";
 import { SessionOperationLogProcessor } from "./session-logs";
@@ -47,6 +47,7 @@ const {
       logExporter: logExporterConfig,
       verboseTracing,
       tracesSampleRate,
+      exportEnabled,
     },
     sentry: { enabled: sentryEnabled, errorsOnly: sentryErrorsOnly },
   },
@@ -71,11 +72,9 @@ const sentryTracingEnabled = sentryEnabled && !sentryErrorsOnly;
  */
 const enableAutoInstrumentations = infrastructureSpansEnabled();
 
-// Configure the OTLP exporter to send traces to the OpenTelemetry Collector
-const traceExporter = new OTLPTraceExporter(traceExporterConfig);
-
-// Configure the OTLP exporter to send logs to the OpenTelemetry Collector
-const logExporter = new OTLPLogExporter(logExporterConfig);
+// Traces and logs go to the OpenTelemetry Collector at the configured
+// endpoint. Without one there is nowhere to send them, so no exporter is
+// built and no span is recorded for this pipeline (see `otlpSampler`).
 
 // Create a resource with service information
 const resource = defaultResource().merge(
@@ -115,18 +114,24 @@ class AgentSpanFilterProcessor implements SpanProcessor {
   }
 }
 
-// Build the OTLP span processor — filtered when Sentry is enabled
-const otlpBatchProcessor = new BatchSpanProcessor(traceExporter);
-const otlpProcessor: SpanProcessor =
-  sentryTracingEnabled && !verboseTracing
-    ? new AgentSpanFilterProcessor(otlpBatchProcessor)
-    : otlpBatchProcessor;
-
 // Create span processors array
-const spanProcessors: SpanProcessor[] = [
-  new PipelineSpanProcessor(otlpProcessor, "otlp"),
-  new PipelineSpanProcessor(new SessionOperationLogProcessor(), "otlp"),
-];
+const spanProcessors: SpanProcessor[] = [];
+
+if (exportEnabled) {
+  // Build the OTLP span processor — filtered when Sentry is enabled
+  const otlpBatchProcessor = new BatchSpanProcessor(
+    new OTLPTraceExporter(traceExporterConfig),
+  );
+  const otlpProcessor: SpanProcessor =
+    sentryTracingEnabled && !verboseTracing
+      ? new AgentSpanFilterProcessor(otlpBatchProcessor)
+      : otlpBatchProcessor;
+  spanProcessors.push(
+    new PipelineSpanProcessor(otlpProcessor, "otlp"),
+    // Its records leave through the log exporter below.
+    new PipelineSpanProcessor(new SessionOperationLogProcessor(), "otlp"),
+  );
+}
 
 // Add Sentry span processor if Sentry traces (receives ALL spans, unfiltered)
 if (sentryTracingEnabled) {
@@ -205,20 +210,30 @@ const sdk = new NodeSDK({
   sampler:
     sentryTracingEnabled && sentryClient
       ? new PipelineSampler(
-          new ParentBasedSampler({
-            root: new TraceIdRatioBasedSampler(tracesSampleRate),
-          }),
+          otlpSampler({ exportEnabled, tracesSampleRate }),
           new SentrySampler(sentryClient),
           verboseTracing,
         )
-      : new ParentBasedSampler({
-          root: new TraceIdRatioBasedSampler(tracesSampleRate),
-        }),
+      : otlpSampler({ exportEnabled, tracesSampleRate }),
   textMapPropagator: sentryTracingEnabled ? new SentryPropagator() : undefined,
-  // Use multiple span processors to send traces to both Sentry and OTLP endpoints
-  spanProcessors,
-  // Export pino logs (with trace context) to the OTLP endpoint
-  logRecordProcessors: [new BatchLogRecordProcessor({ exporter: logExporter })],
+  // Use multiple span processors to send traces to both Sentry and OTLP endpoints.
+  // Never an empty list: without a processor the SDK registers no tracer
+  // provider, and spans would have no trace ID to correlate logs with.
+  spanProcessors:
+    spanProcessors.length > 0 ? spanProcessors : [new NoopSpanProcessor()],
+  // Without an endpoint the SDK would still build its default OTLP metric
+  // exporter from the OTEL_* environment variables; an empty list stops it.
+  ...(exportEnabled ? {} : { metricReaders: [] }),
+  // Export pino logs (with trace context) to the OTLP endpoint. An empty
+  // list, not an absent one: the SDK would otherwise build an exporter from
+  // the OTEL_* environment variables.
+  logRecordProcessors: exportEnabled
+    ? [
+        new BatchLogRecordProcessor({
+          exporter: new OTLPLogExporter(logExporterConfig),
+        }),
+      ]
+    : [],
 });
 
 // Start the SDK
@@ -234,14 +249,26 @@ logger.debug(
       : tracesSampleRate,
     verboseTracing,
     enableAutoInstrumentations,
+    otlpExportEnabled: exportEnabled,
     otlpFiltering: sentryTracingEnabled && !verboseTracing,
-    otlpTraceEndpoint: traceExporterConfig.url,
-    otlpLogEndpoint: logExporterConfig.url,
+    otlpTraceEndpoint: exportEnabled ? traceExporterConfig.url : null,
+    otlpLogEndpoint: exportEnabled ? logExporterConfig.url : null,
     spanProcessorCount: spanProcessors.length,
     processors: spanProcessors.map((p) => p.constructor.name),
   },
   "OpenTelemetry SDK initialized with trace and log pipelines",
 );
+
+// Audit records share this pipeline unless they have an endpoint of their own.
+if (
+  config.auditLog.otelEnabled &&
+  !config.auditLog.otelExporter &&
+  !exportEnabled
+) {
+  logger.warn(
+    "ARCHESTRA_AUDIT_LOG_OTEL_ENABLED is set but no OTLP endpoint is configured, so audit records are not exported. Set ARCHESTRA_OTEL_EXPORTER_OTLP_ENDPOINT or ARCHESTRA_AUDIT_LOG_OTEL_ENDPOINT.",
+  );
+}
 
 // Validate Sentry + OpenTelemetry integration if Sentry traces
 if (sentryTracingEnabled && sentryClient) {

@@ -29,7 +29,7 @@ export async function buildDesktopInstallerBundle(params: {
       server: {
         type: "node",
         entry_point: "server.cjs",
-        // biome-ignore lint/suspicious/noTemplateCurlyInString: MCPB substitutes the installation directory.
+        // oxlint-disable-next-line no-template-curly-in-string -- MCPB substitutes the installation directory.
         mcp_config: { command: "node", args: ["${__dirname}/server.cjs"] },
       },
       tools: [

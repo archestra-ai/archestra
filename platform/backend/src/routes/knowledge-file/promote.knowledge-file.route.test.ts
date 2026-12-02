@@ -23,9 +23,8 @@ describe("promote a chat attachment into the knowledge repository", () => {
       ).organizationId = orgId;
       (request as typeof request & { user: User }).user = actor;
     });
-    const { default: knowledgeFileRoutes } = await import(
-      "./knowledge-file.routes"
-    );
+    const { default: knowledgeFileRoutes } =
+      await import("./knowledge-file.routes");
     await app.register(knowledgeFileRoutes);
   }
 

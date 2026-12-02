@@ -4,7 +4,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useRouter, useSearchParams } from "next/navigation";
 import {
   afterAll,
   afterEach,
@@ -17,13 +16,14 @@ import {
 } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import type { AutoRouter, AutoRoutingState } from "@/lib/auto-routing.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useAppearanceSettings,
   useOrganization,
 } from "@/lib/organization.query";
 import AutoRoutersPage from "./page";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/auth/auth.query");
@@ -56,7 +56,10 @@ function makeRouter(overrides: Partial<AutoRouter>): AutoRouter {
       smart: tier("claude-opus", 3),
     },
     decisionModel: { apiKeyId: null, model: "jev-1.13.0" },
-    usesPastSessions: true,
+    learnFromPastSessions: true,
+    readsPastSessions: true,
+    expectedTrafficFactor: 1,
+    traffic: { volumeSource: "live", pastBaseline: null },
     virtualApiKeyIds: [],
     usage: { agentCount: 0, organizationDefault: false },
     generation: 1,
@@ -67,6 +70,7 @@ function makeRouter(overrides: Partial<AutoRouter>): AutoRouter {
         scorerVersionId: "00000000-0000-4000-8000-000000000009",
         sessions: 12,
         required: 100,
+        pastSessions: 0,
       },
       lastFitError: null,
       scorer: "ready",
@@ -89,6 +93,7 @@ const state: AutoRoutingState = {
   enabled: true,
   eligibleApiKeyIds: [KEY.id],
   decisionProviders: [],
+  defaultDecisionModel: "jev-1.13.0",
 };
 
 const deleted: string[] = [];

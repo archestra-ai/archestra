@@ -1,10 +1,10 @@
 "use client";
 
 import { ArrowUpRight, Plus } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 import { runHref } from "@/app/projects/[id]/schedules/[triggerId]/run-row.utils";
 import { ButtonWithTooltip } from "@/components/button-with-tooltip";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";

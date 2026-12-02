@@ -1,10 +1,7 @@
+import { useParams } from "@/lib/navigation";
 import { YellDetailPage } from "./page.client";
 
-export default async function YellDetailPageServer({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
+export default function YellDetailPageServer() {
+  const { id } = useParams<{ id: string }>();
   return <YellDetailPage id={id} />;
 }

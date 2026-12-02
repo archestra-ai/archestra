@@ -962,9 +962,7 @@ describe("recomputing past costs", () => {
     // Cheap in total, but what the cache saved overflows: $0.10 cost against
     // $1,999.90 saved at a $20,000 input price.
     const cached = (await ModelModel.update(
-      (
-        await makeAnthropicModel({ input: "20000", output: "1" })
-      ).id,
+      (await makeAnthropicModel({ input: "20000", output: "1" })).id,
       { customPricePerMillionCacheRead: "1" },
     )) as Model;
     await makeInteraction(agent.id, {

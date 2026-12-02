@@ -44,6 +44,7 @@ import {
   githubSkillSourceFromApiUrl,
 } from "@/skills/github-source";
 import { ApiError } from "@/types";
+import type { RuntimeCredentialDefinition } from "@/types/runtime-credential-definition";
 import { mapWithConcurrency } from "@/utils/concurrency";
 
 /**
@@ -148,6 +149,37 @@ export async function resolveOpenAppaGithubAccess(
   return { token: undefined, ...origins };
 }
 
+export async function githubAppPermissionGrants<
+  Name extends keyof GithubJobPermissions,
+>(params: {
+  organizationId: string;
+  githubAppConfigId: string;
+  repo: string;
+  permissions: readonly Name[];
+  fresh?: boolean;
+}) {
+  const definition = await RuntimeCredentialDefinitionModel.findById({
+    id: params.githubAppConfigId,
+    organizationId: params.organizationId,
+  });
+  return Promise.all(
+    params.permissions.map(async (name) => {
+      try {
+        await jobAccess({
+          ...params,
+          definition,
+          permissions: { [name]: "write" },
+        });
+        return { name, granted: true };
+      } catch (error) {
+        if (error instanceof MissingGithubPermission)
+          return { name, granted: false };
+        throw error;
+      }
+    }),
+  );
+}
+
 /** Job tokens by App, installation, repository and permissions. */
 const jobTokens = new LRUCacheManager<{ token: string; expiresAt: number }>({
   maxSize: 256,
@@ -163,12 +195,16 @@ async function jobAccess(params: {
   repo: string;
   permissions: GithubJobPermissions;
   fresh?: boolean;
+  definition?: RuntimeCredentialDefinition | null;
 }): Promise<OpenAppaGithubAccess> {
   const { organizationId, repo } = params;
-  const definition = await RuntimeCredentialDefinitionModel.findById({
-    id: params.githubAppConfigId,
-    organizationId,
-  });
+  const definition =
+    params.definition === undefined
+      ? await RuntimeCredentialDefinitionModel.findById({
+          id: params.githubAppConfigId,
+          organizationId,
+        })
+      : params.definition;
   if (
     definition?.kind !== "github_app" ||
     !definition.appId ||

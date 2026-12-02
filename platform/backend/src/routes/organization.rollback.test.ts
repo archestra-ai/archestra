@@ -27,7 +27,7 @@ import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
 
 const VALID_PNG_BASE64 =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/58BAwAI/AL+hc2rNAAAAABJRU5ErkJggg==";
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVQImWNwTe/8DwAEXwI1fV85JQAAAABJRU5ErkJggg==";
 
 describe("organization routes", () => {
   let app: FastifyInstanceWithZod;
@@ -56,9 +56,8 @@ describe("organization routes", () => {
     const { default: organizationRoutes } = await import("./organization");
     // The audit hook is part of the route contract here: the OCR settings
     // tests assert the organization.updated before/after diff.
-    const { registerAuditLogHook } = await import(
-      "@/middleware/audit-log-hook"
-    );
+    const { registerAuditLogHook } =
+      await import("@/middleware/audit-log-hook");
     registerAuditLogHook(app);
     await app.register(organizationRoutes);
   });
@@ -156,13 +155,11 @@ describe("organization routes", () => {
 
   test("re-brands the built-in skill rows when appName changes", async () => {
     vi.spyOn(ToolModel, "syncArchestraBuiltInCatalog").mockResolvedValue([]);
-    const { syncBuiltInSkillsForOrganization } = await import(
-      "@/services/seed"
-    );
+    const { syncBuiltInSkillsForOrganization } =
+      await import("@/services/seed");
     const { SkillModel } = await import("@/models");
-    const { getEnabledBuiltInSkills, builtInSkillSourceRef } = await import(
-      "@/skills/built-in-skills"
-    );
+    const { getEnabledBuiltInSkills, builtInSkillSourceRef } =
+      await import("@/skills/built-in-skills");
     const [base] = getEnabledBuiltInSkills();
     const sourceRef = builtInSkillSourceRef(base.builtInSkillId);
 
@@ -331,63 +328,66 @@ describe("organization routes", () => {
       ["subscription", 200],
       ["automatic", 200],
       ["provider", 409],
-    ] as const)("checks the default model against a Claude Code runtime using %s authentication", async ([
-      authentication,
-      expectedStatus,
-    ], { makeAgent, makeLlmProviderApiKey, makeSecret }) => {
-      const secret = await makeSecret({ secret: { apiKey: "test-key" } });
-      const key = await makeLlmProviderApiKey(organizationId, secret.id, {
-        provider: "openai",
-      });
-      const model = await ModelModel.create({
-        externalId: "openai/gateway-model",
-        provider: "openai",
-        modelId: "gateway-model",
-        inputModalities: ["text"],
-        outputModalities: ["text"],
-        supportsToolCalling: true,
-        lastSyncedAt: new Date(),
-      });
-      await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
-        model.id,
-      ]);
-      await makeAgent({
-        organizationId,
-        authorId: user.id,
-        agentType: "agent",
-        access: "personal",
-        runtime: {
-          image: "example.com/claude-code:latest",
-          command: ["archestra-claude-code"],
-          inferenceProtocol: "anthropic",
-          backend: "kubernetes",
-          steerMode: "pipe",
-          privileged: false,
-          environment: null,
-          credentials: null,
-          ttlHours: null,
-          maxCostUsd: null,
-          idleTimeoutMinutes: null,
-          ...(authentication !== "automatic" && {
-            claudeCode: { authentication },
-          }),
-        },
-      });
-
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/agent-settings",
-        payload: { defaultModelId: model.id, defaultLlmApiKeyId: key.id },
-      });
-
-      expect(response.statusCode).toBe(expectedStatus);
-      if (expectedStatus === 200) {
-        expect(response.json()).toMatchObject({
-          defaultModelId: model.id,
-          defaultLlmApiKeyId: key.id,
+    ] as const)(
+      "checks the default model against a Claude Code runtime using %s authentication",
+      async (
+        [authentication, expectedStatus],
+        { makeAgent, makeLlmProviderApiKey, makeSecret },
+      ) => {
+        const secret = await makeSecret({ secret: { apiKey: "test-key" } });
+        const key = await makeLlmProviderApiKey(organizationId, secret.id, {
+          provider: "openai",
         });
-      }
-    });
+        const model = await ModelModel.create({
+          externalId: "openai/gateway-model",
+          provider: "openai",
+          modelId: "gateway-model",
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          supportsToolCalling: true,
+          lastSyncedAt: new Date(),
+        });
+        await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
+          model.id,
+        ]);
+        await makeAgent({
+          organizationId,
+          authorId: user.id,
+          agentType: "agent",
+          access: "personal",
+          runtime: {
+            image: "example.com/claude-code:latest",
+            command: ["archestra-claude-code"],
+            inferenceProtocol: "anthropic",
+            backend: "kubernetes",
+            steerMode: "pipe",
+            privileged: false,
+            environment: null,
+            credentials: null,
+            ttlHours: null,
+            maxCostUsd: null,
+            idleTimeoutMinutes: null,
+            ...(authentication !== "automatic" && {
+              claudeCode: { authentication },
+            }),
+          },
+        });
+
+        const response = await app.inject({
+          method: "PATCH",
+          url: "/api/organization/agent-settings",
+          payload: { defaultModelId: model.id, defaultLlmApiKeyId: key.id },
+        });
+
+        expect(response.statusCode).toBe(expectedStatus);
+        if (expectedStatus === 200) {
+          expect(response.json()).toMatchObject({
+            defaultModelId: model.id,
+            defaultLlmApiKeyId: key.id,
+          });
+        }
+      },
+    );
 
     test("judges an inheriting agent by the account rule of its runtime, before what the agent stores", async ({
       makeAgent,
@@ -1230,6 +1230,34 @@ describe("organization routes", () => {
       expect(enable.json().onlineSkillCatalogEnabled).toBe(true);
     });
 
+    test("changes only the setting it names, so a page can save one without writing the other", async () => {
+      await app.inject({
+        method: "PATCH",
+        url: "/api/organization/skills-settings",
+        payload: { skillMarketplaceAnonymousAccess: true },
+      });
+
+      const catalogOnly = await app.inject({
+        method: "PATCH",
+        url: "/api/organization/skills-settings",
+        payload: { onlineSkillCatalogEnabled: false },
+      });
+      expect(catalogOnly.json()).toMatchObject({
+        onlineSkillCatalogEnabled: false,
+        skillMarketplaceAnonymousAccess: true,
+      });
+
+      const accessOnly = await app.inject({
+        method: "PATCH",
+        url: "/api/organization/skills-settings",
+        payload: { skillMarketplaceAnonymousAccess: false },
+      });
+      expect(accessOnly.json()).toMatchObject({
+        onlineSkillCatalogEnabled: false,
+        skillMarketplaceAnonymousAccess: false,
+      });
+    });
+
     test("captures the catalog toggle in the audit snapshot", async () => {
       await app.inject({
         method: "PATCH",
@@ -1290,18 +1318,17 @@ describe("organization routes", () => {
       });
     });
 
-    test.each([
-      "   ",
-      "x".repeat(20001),
-      "bad\u0000text",
-    ])("rejects invalid handoff instructions (%#)", async (instructions) => {
-      const response = await app.inject({
-        method: "PATCH",
-        url: "/api/organization/connection-settings",
-        payload: { connectionRuntimeHandoffInstructions: instructions },
-      });
-      expect(response.statusCode).toBe(400);
-    });
+    test.each(["   ", "x".repeat(20001), "bad\u0000text"])(
+      "rejects invalid handoff instructions (%#)",
+      async (instructions) => {
+        const response = await app.inject({
+          method: "PATCH",
+          url: "/api/organization/connection-settings",
+          payload: { connectionRuntimeHandoffInstructions: instructions },
+        });
+        expect(response.statusCode).toBe(400);
+      },
+    );
 
     test("rejects a per-user provider (GitHub Copilot) as a default key", async () => {
       const key = await LlmProviderApiKeyModel.create({
@@ -1474,6 +1501,23 @@ describe("organization routes", () => {
       expect(response.statusCode).toBe(400);
       const body = response.json();
       expect(body.error.message).toContain("PNG");
+    });
+
+    test("rejects a PNG with unreadable pixels before changing any settings", async () => {
+      const response = await app.inject({
+        method: "PATCH",
+        url: "/api/organization/appearance-settings",
+        payload: {
+          favicon:
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/58BAwAI/AL+hc2rNAAAAABJRU5ErkJggg==",
+          footerText: "Draft footer",
+        },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.message).toMatch(/favicon.*PNG/);
+      expect(
+        (await OrganizationModel.getById(organizationId))?.footerText,
+      ).not.toBe("Draft footer");
     });
 
     test("accepts valid PNG logo and returns correct response", async () => {
@@ -1715,6 +1759,26 @@ describe("organization routes", () => {
       expect(audit?.after).not.toHaveProperty("appsHackathonRecorderEnabled");
     });
 
+    test("changes only the app default it names", async () => {
+      await app.inject({
+        method: "PATCH",
+        url: "/api/organization/security-settings",
+        payload: { newAppsLockedByDefault: true },
+      });
+
+      const response = await app.inject({
+        method: "PATCH",
+        url: "/api/organization/security-settings",
+        payload: { newAppsDisabledByDefault: true },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        newAppsDisabledByDefault: true,
+        newAppsLockedByDefault: true,
+      });
+    });
+
     test("persists security settings across reads", async () => {
       await app.inject({
         method: "PATCH",
@@ -1835,6 +1899,39 @@ describe("organization routes", () => {
       expect(response.json().error.internal_code).toBe(
         "embedding_validation_failed",
       );
+    });
+
+    test("does not pair a key sent without a model with a stored model nobody chose", async ({
+      makeSecret,
+    }) => {
+      const secret = await makeSecret({ secret: { apiKey: "test-key" } });
+      const apiKey = await LlmProviderApiKeyModel.create({
+        organizationId,
+        secretId: secret.id,
+        name: "Embedding Key",
+        provider: "openai",
+        scope: "personal",
+        userId: user.id,
+      });
+      // The row of an organization that never configured embedding can still
+      // hold a model name and no key.
+      await OrganizationModel.patch(organizationId, {
+        embeddingModel: "text-embedding-3-small",
+      });
+
+      const response = await app.inject({
+        method: "PATCH",
+        url: "/api/organization/knowledge-settings",
+        payload: { embeddingChatApiKeyId: apiKey.id },
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.message).toBe(
+        "Both an embedding API key and model are required. To clear the embedding configuration, use Drop.",
+      );
+      expect(embeddingClients.callEmbedding).not.toHaveBeenCalled();
+      const stored = await OrganizationModel.getById(organizationId);
+      expect(stored?.embeddingChatApiKeyId).toBeNull();
     });
 
     test("allows a patch that does not touch embedding fields even when embedding is half-configured", async ({

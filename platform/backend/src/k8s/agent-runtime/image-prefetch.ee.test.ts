@@ -23,7 +23,6 @@ vi.mock("@/k8s/shared", async (original) => ({
     return { kubeConfig, namespace: "prefetch-tests" };
   },
 }));
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 const API =
   "https://kubernetes.example.test/apis/apps/v1/namespaces/prefetch-tests/daemonsets";

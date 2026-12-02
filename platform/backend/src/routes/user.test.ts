@@ -3,6 +3,7 @@ import { allAvailableActions } from "@archestra/shared/access-control";
 import config from "@/config";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
+import TeamModel from "@/models/team";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
 
@@ -203,6 +204,56 @@ describe("user routes", () => {
       expect(permissions.mcpRegistry).toBeDefined();
     });
   });
+
+  describe("GET /api/user/permission-sources", () => {
+    test("names each role as people read it, a custom role as its author typed it", async ({
+      makeCustomRole,
+      makeMember,
+      makeTeam,
+      makeTeamMember,
+      makeUser,
+    }) => {
+      await makeCustomRole(organizationId, {
+        role: "ios_devs",
+        name: "iOS devs",
+      });
+      const member = await makeUser();
+      await makeMember(member.id, organizationId, {
+        role: `${MEMBER_ROLE_NAME},ios_devs,deleted_role`,
+      });
+      const team = await makeTeam(organizationId, user.id, { name: "Mobile" });
+      await TeamModel.update(team.id, { roles: ["ios_devs"] });
+      await makeTeamMember(team.id, member.id);
+      user = member;
+
+      const response = await app.inject({
+        method: "GET",
+        url: "/api/user/permission-sources",
+      });
+
+      expect(response.statusCode).toBe(200);
+      const sources = response.json() as Array<{
+        role: string;
+        roleName: string;
+        team: { name: string } | null;
+      }>;
+      expect(
+        sources.map((source) => [
+          source.role,
+          source.roleName,
+          source.team?.name ?? null,
+        ]),
+      ).toEqual([
+        [MEMBER_ROLE_NAME, "Member", null],
+        // Not "Ios Devs", rebuilt from the identifier.
+        ["ios_devs", "iOS devs", null],
+        // A role that no longer exists still reads as words.
+        ["deleted_role", "deleted role", null],
+        ["ios_devs", "iOS devs", "Mobile"],
+      ]);
+    });
+  });
+
   describe("GET /api/user/impersonable", () => {
     type Page = {
       data: Array<{ id: string; name: string; role: string | null }>;

@@ -36,16 +36,19 @@ describe("explicit Bedrock caller caching", () => {
     { input: [{ type: "reasoning", summary: [] }] },
     { input: [{ role: "user", content: [null, { type: "input_audio" }] }] },
     { input: "question", tools: [{ type: "web_search" }] },
-  ])("keeps legacy handling of unmarked unsupported Responses fields: %j", (body) => {
-    const { chatBody } = responsesToOpenaiChat(
-      { model, ...body } as unknown as OpenAi.Types.ResponsesRequest,
-      { preserveContentParts: true },
-    );
-    expect(() => openaiToConverse(chatBody)).not.toThrow();
-    expect(JSON.stringify(openaiToConverse(chatBody))).not.toContain(
-      "cachePoint",
-    );
-  });
+  ])(
+    "keeps legacy handling of unmarked unsupported Responses fields: %j",
+    (body) => {
+      const { chatBody } = responsesToOpenaiChat(
+        { model, ...body } as unknown as OpenAi.Types.ResponsesRequest,
+        { preserveContentParts: true },
+      );
+      expect(() => openaiToConverse(chatBody)).not.toThrow();
+      expect(JSON.stringify(openaiToConverse(chatBody))).not.toContain(
+        "cachePoint",
+      );
+    },
+  );
 
   test.each([
     { input: [{ type: "reasoning", summary: [], cache_control: marker }] },
@@ -68,46 +71,47 @@ describe("explicit Bedrock caller caching", () => {
     ).toThrow(/cache_control/);
   });
 
-  test.each([
-    { content: "" },
-    { content: [{ type: "text", text: "" }] },
-  ])("unmarked empty assistant content $content produces only toolUse", ({
-    content,
-  }) => {
-    const body = translate([
-      { role: "user", content: "question" },
-      {
-        role: "assistant",
-        content,
-        tool_calls: [
-          {
-            type: "function",
-            id: "call_1",
-            function: { name: "read", arguments: "{}" },
-          },
-        ],
-      },
-      { role: "tool", tool_call_id: "call_1", content: "result" },
-    ]);
-    expect(body.messages).toEqual([
-      { role: "user", content: [{ text: "question" }] },
-      {
-        role: "assistant",
-        content: [
-          { toolUse: { toolUseId: "call_1", name: "read", input: {} } },
-        ],
-      },
-      {
-        role: "user",
-        content: [
-          {
-            toolResult: { toolUseId: "call_1", content: [{ text: "result" }] },
-          },
-        ],
-      },
-    ]);
-    expect(JSON.stringify(body)).not.toContain("cachePoint");
-  });
+  test.each([{ content: "" }, { content: [{ type: "text", text: "" }] }])(
+    "unmarked empty assistant content $content produces only toolUse",
+    ({ content }) => {
+      const body = translate([
+        { role: "user", content: "question" },
+        {
+          role: "assistant",
+          content,
+          tool_calls: [
+            {
+              type: "function",
+              id: "call_1",
+              function: { name: "read", arguments: "{}" },
+            },
+          ],
+        },
+        { role: "tool", tool_call_id: "call_1", content: "result" },
+      ]);
+      expect(body.messages).toEqual([
+        { role: "user", content: [{ text: "question" }] },
+        {
+          role: "assistant",
+          content: [
+            { toolUse: { toolUseId: "call_1", name: "read", input: {} } },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              toolResult: {
+                toolUseId: "call_1",
+                content: [{ text: "result" }],
+              },
+            },
+          ],
+        },
+      ]);
+      expect(JSON.stringify(body)).not.toContain("cachePoint");
+    },
+  );
 
   test("canonical base64 file bytes use the supported filename extension", () => {
     expect(

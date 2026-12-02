@@ -1441,8 +1441,7 @@ shared mounts.
   (dict "name" "writable-tmp" "mountPath" "/tmp")
   (dict "name" "writable-run" "mountPath" "/run/archestra")
   (dict "name" "writable-data" "mountPath" "/app/data")
-  (dict "name" "writable-home" "mountPath" "/home/archestra")
-  (dict "name" "writable-next-cache" "mountPath" "/app/frontend/.next/cache") }}
+  (dict "name" "writable-home" "mountPath" "/home/archestra") }}
 {{- if not (has $dir.mountPath $normalized) }}
 {{- $dirs = append $dirs $dir }}
 {{- end }}
@@ -1535,7 +1534,7 @@ are covered by the pre-upgrade migration Job.
     - -c
     - |
       HOST={{ include "archestra-platform.fullname" . | quote }}
-      PORT=9000
+      PORT=3000
       echo "Waiting for migrations (platform web server at ${HOST}:${PORT})..."
       max_attempts={{ .Values.archestra.initContainers.waitForMigrations.timeoutSeconds | default 600 }}
       attempt=0

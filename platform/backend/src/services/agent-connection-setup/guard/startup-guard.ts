@@ -497,12 +497,12 @@ MCP_SERVER_NAME=${sh(ctx.mcp.serverName)}
 MCP_SERVER_URL=${sh(ctx.mcp.url)}`
     : ""
 }${
-  ctx.skills
-    ? `
+    ctx.skills
+      ? `
 SKILLS_MARKETPLACE_NAME=${sh(ctx.skills.marketplaceName)}
 PLUGIN_NAMES=${sh((ctx.skills.pluginNames ?? []).join("\n"))}`
-    : ""
-}
+      : ""
+  }
 
 # Proof that a removal landed. The vendor CLIs are delegated to with their
 # output silenced and their exit status is not a reliable signal, so the check

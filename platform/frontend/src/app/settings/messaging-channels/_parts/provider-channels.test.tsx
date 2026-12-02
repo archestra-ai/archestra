@@ -171,16 +171,26 @@ describe("ProviderChannels", () => {
     expect(screen.getByText(/pat@example.com/)).toBeVisible();
   });
 
-  it("searches channels by name", async () => {
+  it("searches channels by name and clears search and empty-state filters", async () => {
     setup([binding("general"), binding("escalations")]);
 
-    await userEvent.type(
-      screen.getByRole("textbox", { name: "Search channels" }),
-      "escal",
-    );
+    const searchBox = screen.getByRole("textbox", { name: "Search channels" });
+    await userEvent.type(searchBox, "escal");
 
     expect(screen.getByRole("cell", { name: /escalations/ })).toBeVisible();
     expect(screen.queryByRole("cell", { name: /general/ })).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(searchBox).toHaveValue("");
+    expect(screen.getByRole("cell", { name: /general/ })).toBeVisible();
+
+    await userEvent.type(searchBox, "no-such-channel");
+    expect(screen.getByText("No channels match these filters.")).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Clear filters" }),
+    );
+    expect(searchBox).toHaveValue("");
+    expect(screen.getByRole("cell", { name: /general/ })).toBeVisible();
   });
 
   it("warns when replying to all may not work yet in a team", () => {

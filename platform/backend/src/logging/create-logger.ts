@@ -85,7 +85,11 @@ export function createLogger({
     // formatter for children. Children inherit this override.
     const { child } = logger;
     logger.child = function (this: typeof logger, bindings, options) {
-      return child.call(this, withholdChildBindings(bindings), options);
+      // Not `child.call`: TypeScript 7.1 rejects this generic method's `this`.
+      return Reflect.apply(child, this, [
+        withholdChildBindings(bindings),
+        options,
+      ]);
     } as typeof child;
   }
   return logger;

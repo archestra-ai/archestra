@@ -48,7 +48,7 @@ type BlobProviderDefinition<C extends BlobProviderConfig, K> = {
 type BlobProviderRegistry = {
   [T in BlobProviderType]: BlobProviderDefinition<
     Extract<BlobProviderConfig, { type: T }>,
-    // biome-ignore lint/suspicious/noExplicitAny: each entry narrows its own credentials type.
+    // oxlint-disable-next-line typescript/no-explicit-any -- each entry narrows its own credentials type.
     any
   >;
 };

@@ -1,6 +1,13 @@
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
-import type * as React from "react";
+import {
+  Children,
+  cloneElement,
+  Fragment,
+  isValidElement,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 
 import { cn } from "@/lib/utils/tailwind";
 
@@ -23,8 +30,11 @@ const buttonVariants = cva(
         // A combobox trigger is a form field, so its edge takes the 3:1
         // `--input` boundary; a plain outline button is identified by its
         // label and keeps the soft decorative `--border`.
+        // The field edge and the dark edge are as specific as the base
+        // `aria-invalid` rule and come after it, so an invalid combobox
+        // trigger restates its red edge here to keep it.
         outline:
-          "border bg-background [&[role=combobox]]:border-input hover:bg-accent hover:text-accent-foreground dark:bg-input/30 dark:border-input dark:hover:bg-input/50 aria-disabled:hover:bg-background aria-disabled:hover:text-inherit dark:aria-disabled:hover:bg-input/30",
+          "border bg-background [&[role=combobox]]:border-input [&[role=combobox]]:aria-invalid:border-destructive dark:aria-invalid:border-destructive hover:bg-accent hover:text-accent-foreground dark:bg-input/30 dark:border-input dark:hover:bg-input/50 aria-disabled:hover:bg-background aria-disabled:hover:text-inherit dark:aria-disabled:hover:bg-input/30",
         "outline-transparent":
           "border bg-transparent hover:bg-accent/50 hover:text-accent-foreground aria-disabled:hover:bg-transparent aria-disabled:hover:text-inherit",
         secondary:
@@ -43,10 +53,11 @@ const buttonVariants = cva(
       //   list items, chat messages, code blocks, notices.
       // `lg` / `icon-lg` are for rare standalone hero actions (auth, wizards).
       size: {
-        default: "h-9 px-4 py-2 has-[>svg]:px-3",
-        sm: "h-8 rounded-md gap-1.5 px-3 has-[>svg]:px-2.5",
-        xs: "h-7 rounded-md gap-1 px-2 text-xs has-[>svg]:px-1.5",
-        lg: "h-10 rounded-md px-6 has-[>svg]:px-4",
+        default:
+          "h-9 px-4 py-2 has-[>svg]:gap-1.5 has-[>svg:first-child]:pl-3 has-[>svg:last-child,>svg+.sr-only:last-child]:pr-3",
+        sm: "h-8 rounded-md gap-1.5 px-3 has-[>svg]:gap-1.25 has-[>svg:first-child]:pl-2.25 has-[>svg:last-child,>svg+.sr-only:last-child]:pr-2.25",
+        xs: "h-7 rounded-md gap-1 px-2 text-xs has-[>svg:first-child]:pl-1.5 has-[>svg:last-child,>svg+.sr-only:last-child]:pr-1.5",
+        lg: "h-10 rounded-md px-6 has-[>svg:first-child]:pl-4.5 has-[>svg:last-child,>svg+.sr-only:last-child]:pr-4.5",
         icon: "size-9",
         "icon-sm": "size-8",
         "icon-xs": "size-7",
@@ -60,14 +71,82 @@ const buttonVariants = cva(
   },
 );
 
+/**
+ * Wraps bare string/number runs in a `<span data-slot="button-label">` so CSS
+ * `text-box: trim-both cap alphabetic` (`precise-text-alignment`) applies
+ * directly to the text box rather than failing to inherit into anonymous inline
+ * flex items alongside SVG icons.
+ */
+function wrapTextRuns(children: ReactNode): ReactNode {
+  const flat: ReactNode[] = [];
+  const pushNodes = (nodes: ReactNode) => {
+    Children.forEach(nodes, (child) => {
+      if (
+        isValidElement<{ children?: ReactNode }>(child) &&
+        child.type === Fragment
+      ) {
+        pushNodes(child.props.children);
+      } else {
+        flat.push(child);
+      }
+    });
+  };
+  pushNodes(children);
+
+  const hasRawText = flat.some(
+    (node) =>
+      (typeof node === "string" && node.trim().length > 0) ||
+      typeof node === "number",
+  );
+  if (!hasRawText) return children;
+
+  const result: ReactNode[] = [];
+  let textBuffer: Array<string | number> = [];
+  const flush = () => {
+    if (textBuffer.length === 0) return;
+    const text = textBuffer.join("");
+    textBuffer = [];
+    if (text.trim().length > 0) {
+      result.push(
+        <span key={`label-${result.length}`} data-slot="button-label">
+          {text}
+        </span>,
+      );
+    }
+  };
+
+  for (const node of flat) {
+    if (typeof node === "string" || typeof node === "number") {
+      textBuffer.push(node);
+    } else {
+      flush();
+      result.push(node);
+    }
+  }
+  flush();
+  return result;
+}
+
 function Button({
   className,
   variant = "default",
   size = "default",
   asChild = false,
+  children,
   ...props
 }: ButtonProps) {
   const Comp = asChild ? Slot : "button";
+  const resolvedChildren = asChild
+    ? isValidElement<{ children?: ReactNode }>(children) &&
+      children.props.children !== undefined
+      ? (() => {
+          const inner = wrapTextRuns(children.props.children);
+          return inner === children.props.children
+            ? children
+            : cloneElement(children, undefined, inner);
+        })()
+      : children
+    : wrapTextRuns(children);
 
   return (
     <Comp
@@ -76,11 +155,13 @@ function Button({
       data-size={size}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
-    />
+    >
+      {resolvedChildren}
+    </Comp>
   );
 }
 
-type ButtonProps = React.ComponentProps<"button"> &
+type ButtonProps = ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean;
   };

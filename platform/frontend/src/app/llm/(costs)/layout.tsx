@@ -2,14 +2,14 @@
 
 import { DocsPage, getDocsUrl } from "@archestra/shared";
 import { requiredPagePermissionsMap } from "@archestra/shared/access-control";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { createContext, useContext, useMemo, useState } from "react";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { usePermissionMap } from "@/lib/auth/auth.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useTeamLimitAccess } from "@/lib/limits-access";
+import { usePathname } from "@/lib/navigation";
 
 const TABS = [
   { label: "Costs", href: "/llm/costs" },

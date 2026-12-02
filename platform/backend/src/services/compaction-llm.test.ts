@@ -12,13 +12,13 @@ describe("compactionTranscriptToolOutput", () => {
   test.for([
     { enabled: true, expected: "withheld" },
     { enabled: false, expected: "included" },
-  ])("is $expected when the OpenAPPA switch is enabled=$enabled", async ({
-    enabled,
-    expected,
-  }) => {
-    config.openappa = parseOpenAppaConfig();
-    await GuardrailsDeploymentModel.setEnabled(enabled);
+  ])(
+    "is $expected when the OpenAPPA switch is enabled=$enabled",
+    async ({ enabled, expected }) => {
+      config.openappa = parseOpenAppaConfig();
+      await GuardrailsDeploymentModel.setEnabled(enabled);
 
-    expect(await compactionTranscriptToolOutput()).toBe(expected);
-  });
+      expect(await compactionTranscriptToolOutput()).toBe(expected);
+    },
+  );
 });

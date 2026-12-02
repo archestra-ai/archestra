@@ -1,11 +1,11 @@
 "use client";
 
 import { Circle, MessageSquarePlus, Settings, Square, X } from "lucide-react";
-import { useParams, usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { isToastTarget } from "@/components/ui/toast-layer";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import {
@@ -20,6 +20,7 @@ import {
   toRoutePattern,
 } from "@/lib/dev-feedback/element-anchor";
 import { screenRecorder } from "@/lib/dev-feedback/screen-recorder";
+import { useParams, usePathname } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import {
   CommentPopover,
@@ -88,7 +89,6 @@ export function DevFeedbackOverlay() {
   }, [recordingSince, stopClip]);
 
   // Navigating away drops whatever was being written for the old page.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on route change only
   useEffect(() => {
     setDraft(null);
     setOpenCommentId(null);
@@ -405,9 +405,9 @@ function usePickElement(params: {
     // Toasts count as overlay: the "Posted" toast's Open link must stay
     // clickable while comment mode is on.
     const isOverlay = (target: EventTarget | null) =>
-      target instanceof Element &&
-      target.closest("[data-dev-feedback-root], [data-sonner-toaster]") !==
-        null;
+      isToastTarget(target) ||
+      (target instanceof Element &&
+        target.closest("[data-dev-feedback-root]") !== null);
     const pageElementAt = (x: number, y: number) =>
       document.elementsFromPoint(x, y).find((element) => !isOverlay(element)) ??
       null;

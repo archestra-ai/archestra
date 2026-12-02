@@ -1,4 +1,4 @@
-import type { CostExportSchedule } from "@archestra/shared";
+import type { BlobProviderType, CostExportSchedule } from "@archestra/shared";
 import {
   type BlobProvider,
   describeBlobProviderError,
@@ -7,6 +7,7 @@ import logger from "@/logging";
 import BlobProviderModel from "@/models/blob-provider";
 import CostExportModel from "@/models/cost-export";
 import OrganizationModel from "@/models/organization";
+import { productAnalytics } from "@/observability/product-analytics";
 import { blobProviderService } from "@/services/blob-provider";
 import { taskQueueService } from "@/task-queue";
 import {
@@ -164,6 +165,14 @@ class CostExportService {
       return;
     }
     const result = await this.write(costExport, { rewriteLatest });
+    productAnalytics.capture("cost_export_run", {
+      properties: {
+        status: result.error ? "failed" : "success",
+        destination_type: result.destinationType,
+        schedule: costExport.schedule,
+        format: costExport.format,
+      },
+    });
     if (result.error) {
       logger.warn(
         { costExportId, error: result.error },
@@ -231,7 +240,13 @@ class CostExportService {
   private async write(
     costExport: CostExport,
     options: { rewriteLatest: boolean },
-  ): Promise<CostExportRunResult & { error: string | null }> {
+  ): Promise<
+    CostExportRunResult & {
+      error: string | null;
+      /** Unknown when the destination itself could not be resolved. */
+      destinationType: BlobProviderType | undefined;
+    }
+  > {
     const now = new Date();
     const due = duePeriods(costExport, now);
     const periods =
@@ -286,7 +301,7 @@ class CostExportService {
         exportedThrough,
         lastObjectKey,
       });
-      return { files, error: null };
+      return { files, error: null, destinationType: provider.type };
     } catch (error) {
       // The provider's own explanation, as its connection test shows it.
       const message = provider
@@ -299,7 +314,7 @@ class CostExportService {
         exportedThrough,
         lastObjectKey,
       });
-      return { files, error: message };
+      return { files, error: message, destinationType: provider?.type };
     }
   }
 

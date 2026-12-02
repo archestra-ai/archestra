@@ -112,43 +112,43 @@ afterEach(() => {
 });
 
 describe("SlackReplyStream", () => {
-  test.each([
-    "Hello",
-    "",
-  ])("a reply completed before the first flush posts once (%j)", async (preview) => {
-    const { stream, chat, postReply } = createStream();
-    if (preview) stream.push(text(preview));
-    const final = { text: "Hello there", footer: "🤖 Agent" };
-    await stream.finish(final);
-    stream.push(text("late chunk"));
-    await flush();
-    await stream.finish(final);
-    expect(postReply).toHaveBeenCalledExactlyOnceWith(final);
-    expect(chat.startStream).not.toHaveBeenCalled();
-  });
+  test.each(["Hello", ""])(
+    "a reply completed before the first flush posts once (%j)",
+    async (preview) => {
+      const { stream, chat, postReply } = createStream();
+      if (preview) stream.push(text(preview));
+      const final = { text: "Hello there", footer: "🤖 Agent" };
+      await stream.finish(final);
+      stream.push(text("late chunk"));
+      await flush();
+      await stream.finish(final);
+      expect(postReply).toHaveBeenCalledExactlyOnceWith(final);
+      expect(chat.startStream).not.toHaveBeenCalled();
+    },
+  );
 
-  test.each([
-    false,
-    true,
-  ])("cancellation during a pending start is not finalized afterward (keepContent=%s)", async (keepContent) => {
-    const { stream, chat, postReply } = createStream();
-    let releaseStart!: (result: { ok: boolean; ts: string }) => void;
-    chat.startStream.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          releaseStart = resolve;
-        }),
-    );
-    stream.push(text("Partial answer"));
-    await flush();
-    const finishing = stream.finish({ text: "Complete answer" });
-    const cancelling = stream.abandon({ keepContent });
-    releaseStart({ ok: true, ts: "STREAM.1" });
-    await Promise.all([finishing, cancelling]);
-    expect(postReply).not.toHaveBeenCalled();
-    expect(chat.stopStream).toHaveBeenCalledTimes(1);
-    expect(chat.delete).toHaveBeenCalledTimes(keepContent ? 0 : 1);
-  });
+  test.each([false, true])(
+    "cancellation during a pending start is not finalized afterward (keepContent=%s)",
+    async (keepContent) => {
+      const { stream, chat, postReply } = createStream();
+      let releaseStart!: (result: { ok: boolean; ts: string }) => void;
+      chat.startStream.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            releaseStart = resolve;
+          }),
+      );
+      stream.push(text("Partial answer"));
+      await flush();
+      const finishing = stream.finish({ text: "Complete answer" });
+      const cancelling = stream.abandon({ keepContent });
+      releaseStart({ ok: true, ts: "STREAM.1" });
+      await Promise.all([finishing, cancelling]);
+      expect(postReply).not.toHaveBeenCalled();
+      expect(chat.stopStream).toHaveBeenCalledTimes(1);
+      expect(chat.delete).toHaveBeenCalledTimes(keepContent ? 0 : 1);
+    },
+  );
 
   test("repeated input and approval updates cannot append the argument preview again", async () => {
     const { stream, chat } = createStream();

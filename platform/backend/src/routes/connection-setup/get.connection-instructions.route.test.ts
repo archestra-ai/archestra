@@ -23,7 +23,6 @@ vi.mock("@/cache-manager");
 
 import { userHasPermission } from "@/auth";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: registers Vitest route fixtures, not a React hook
 const ctx = useRouteTestApp(routes);
 afterEach(() => vi.useRealTimers());
 

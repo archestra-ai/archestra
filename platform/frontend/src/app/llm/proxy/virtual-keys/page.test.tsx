@@ -18,13 +18,13 @@ import {
 const API_ORIGIN = "http://localhost:9000";
 const PROVIDER_KEY_ID = "11111111-2222-4333-8444-555555555555";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
 vi.mock("sonner");
 vi.mock("@/lib/hooks/use-app-name");
 
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({
     alt,
     ...props
@@ -33,9 +33,9 @@ vi.mock("next/image", () => ({
   ),
 }));
 
-import { useRouter, useSearchParams } from "next/navigation";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import VirtualKeysPage from "./page";
 

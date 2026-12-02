@@ -283,14 +283,16 @@ export type K8sCapabilities = z.infer<typeof K8sCapabilitiesSchema>;
 // === Internal helpers ===
 
 // The entry rules and their sentences live in shared, so the forms name the
-// same entry in the same words before a save is sent.
+// same entry in the same words before a save is sent. A refine rather than a
+// regex: the pattern repeats a group, which OpenAI refuses in a tool schema,
+// and the environment tools take this schema.
 function createNetworkPolicyDomainSchema() {
   return z
     .string()
     .trim()
     .min(1)
     .max(253)
-    .regex(NETWORK_POLICY_DOMAIN_PATTERN, {
+    .refine((domain) => NETWORK_POLICY_DOMAIN_PATTERN.test(domain), {
       error: (issue) =>
         describeInvalidNetworkPolicyDomain(String(issue.input ?? "")),
     })

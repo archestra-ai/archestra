@@ -138,7 +138,7 @@ jobs:
   platform-e2e-build:
     needs: [platform-e2e-inputs]
     name: Build ${{ matrix.name }} Image
-    runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-16core-spot' || matrix.runner }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && matrix.gce-runner || matrix.runner }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     if: ${{ needs.platform-e2e-inputs.outputs.run == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'run-e2e')) }}
     permissions:
       contents: read # Required to checkout the repository and build images for E2E jobs.
@@ -150,6 +150,7 @@ jobs:
         include:
           - name: Platform
             runner: ubuntu-24.04-16core
+            gce-runner: archestra-gce-16core-spot
             context: ./platform
             dockerfile: ""
             artifact-name: platform-docker-image
@@ -158,6 +159,8 @@ jobs:
             use-build-action: true
           - name: MCP Server Base
             runner: ubuntu-24.04-16core
+            # A small image: its build keeps under a third of 16 vCPUs busy.
+            gce-runner: archestra-gce-8core-spot
             context: ./platform/docker_images/mcp_server
             dockerfile: ./platform/docker_images/mcp_server/Dockerfile
             artifact-name: mcp-server-base-docker-image

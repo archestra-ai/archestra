@@ -30,22 +30,20 @@ What to know:
 
 ## Agent Runtime Delegation
 
-When a parent agent delegates to several subagents with [dedicated runtimes](/docs/agents/runtime), you can spread runs across them instead of leaving the choice to the model on every call.
+When an agent delegates coding work to several [dedicated runtime](/docs/agents/runtime) subagents, leaving the pick to the model creates bottlenecks. The model favors one subagent and hits its limits while the others sit idle. A temporary error on that single runtime also fails the whole task.
 
-1. Open the parent agent and go to **Tools, Skills & Knowledge → Subagents**.
-2. Assign two or more subagents that run in an Agent Runtime (each shows its runtime icon on the badge).
-3. Under **Agent Runtime Delegation**, pick a routing mode:
-   - **Direct:** the model picks which subagent to call.
-   - **Round robin:** rotates runs through assigned Agent Runtime subagents in turn.
-   - **Weighted round robin:** splits runs by custom weights (`1` to `1000`). Available in **Manual** mode; click an assigned runtime subagent badge to set its **Load balancing weight** and see the share of runs it will receive. Each assigned runtime badge shows a thin progress bar along its top edge for its live share.
-   - **Random:** picks an assigned Agent Runtime subagent at random.
-4. Save your changes.
+**Agent Runtime Delegation** hands that routing decision to Archestra. Choose a routing strategy under **Subagents** on the parent agent, or under **Agents** on an [MCP Gateway](/docs/mcp/gateway#subagents):
 
-What to know:
+- **Direct:** The model picks which subagent to call.
+- **Round robin:** Archestra rotates runs evenly across your runtime subagents in turn.
+- **Weighted round robin:** Archestra splits runs by custom weights (`1` to `1000`) in **Manual** mode. Send most runs to a primary runtime while testing a new runtime on a smaller share.
+- **Random:** Archestra picks a runtime subagent at random for each run.
 
-- Subagents without a dedicated runtime are never load-balanced; they are always selected by the model.
-- When load balancing is on (**Round robin**, **Weighted round robin**, or **Random**), retriable failures automatically retry twice on the same subagent and then fail over to the remaining assigned runtime subagents.
-- **MCP Gateways** expose the same **Agent Runtime Delegation** setting under **Settings → Agents**. See [MCP Gateway](/docs/mcp/gateway#subagents).
+![Subagents configured with Weighted round robin across Claude Code, Codex, and OpenCode runtime subagents](/docs/automated_screenshots/agents-subagents_runtime-delegation.webp)
+
+Whenever **Round robin**, **Weighted round robin**, or **Random** is active, Archestra handles temporary failures automatically. On a retriable error, Archestra retries twice on the same subagent, then fails over to the remaining runtime subagents.
+
+Subagents without a dedicated runtime stay outside this pool, so the model always picks them directly.
 
 ## Fork the Agent
 

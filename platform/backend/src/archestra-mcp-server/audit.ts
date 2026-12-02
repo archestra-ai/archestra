@@ -21,6 +21,7 @@ import KnowledgeBaseModel from "@/models/knowledge-base";
 import KnowledgeBaseConnectorModel from "@/models/knowledge-base-connector";
 import LimitModel from "@/models/limit";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
+import ManagedOauthClientModel from "@/models/managed-oauth-client";
 import McpServerModel from "@/models/mcp-server";
 import ModelModel from "@/models/model";
 import ModelPoolModel from "@/models/model-pool";
@@ -600,6 +601,22 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
     action: "environment.deleted",
     idFromArgs: (a) => str(a.id),
     fetchById: (id, orgId) => EnvironmentModel.findByIdForAudit(id, orgId),
+  },
+
+  // OAuth clients
+  update_oauth_client: {
+    resourceType: "oauthClient",
+    action: "oauthClient.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) =>
+      ManagedOauthClientModel.findByIdForAudit(id, orgId),
+  },
+  delete_oauth_client: {
+    resourceType: "oauthClient",
+    action: "oauthClient.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) =>
+      ManagedOauthClientModel.findByIdForAudit(id, orgId),
   },
 
   // Members: one row for the batch, naming only the removed targets, as the

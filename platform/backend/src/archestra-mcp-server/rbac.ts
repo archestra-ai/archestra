@@ -179,6 +179,12 @@ export const TOOL_PERMISSIONS: Record<
   // then the grant on the object, as each route does.
   transfer_ownership: null,
   // Roles
+  // OAuth clients. The service checks the grant on each client, as the
+  // routes do.
+  list_oauth_clients: null,
+  get_oauth_client: null,
+  update_oauth_client: null,
+  delete_oauth_client: null,
   // Members
   list_members: { resource: "member", action: "read" },
   get_member: { resource: "member", action: "read" },

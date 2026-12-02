@@ -127,6 +127,10 @@ import {
   tools as modelPoolTools,
 } from "./model-pools";
 import {
+  toolEntries as oauthClientToolEntries,
+  tools as oauthClientTools,
+} from "./oauth-clients";
+import {
   isOpenappaTool,
   toolEntries as openappaToolEntries,
   tools as openappaTools,
@@ -247,6 +251,7 @@ function getToolEntries(): Partial<
       ...teamToolEntries,
       ...resourcePermissionToolEntries,
       ...ownershipToolEntries,
+      ...oauthClientToolEntries,
       ...memberToolEntries,
       ...roleToolEntries,
       ...serviceAccountToolEntries,
@@ -297,6 +302,7 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...teamTools,
       ...resourcePermissionTools,
       ...ownershipTools,
+      ...oauthClientTools,
       ...memberTools,
       ...roleTools,
       ...serviceAccountTools,

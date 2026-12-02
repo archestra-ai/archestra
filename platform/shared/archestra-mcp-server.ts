@@ -79,6 +79,11 @@ export const TOOL_GET_ROLE_SHORT_NAME = "get_role";
 export const TOOL_CREATE_ROLE_SHORT_NAME = "create_role";
 export const TOOL_UPDATE_ROLE_SHORT_NAME = "update_role";
 export const TOOL_DELETE_ROLE_SHORT_NAME = "delete_role";
+export const TOOL_LIST_SERVICE_ACCOUNTS_SHORT_NAME = "list_service_accounts";
+export const TOOL_GET_SERVICE_ACCOUNT_SHORT_NAME = "get_service_account";
+export const TOOL_CREATE_SERVICE_ACCOUNT_SHORT_NAME = "create_service_account";
+export const TOOL_UPDATE_SERVICE_ACCOUNT_SHORT_NAME = "update_service_account";
+export const TOOL_DELETE_SERVICE_ACCOUNT_SHORT_NAME = "delete_service_account";
 export const TOOL_CREATE_LIMIT_SHORT_NAME = "create_limit";
 export const TOOL_GET_LIMITS_SHORT_NAME = "get_limits";
 export const TOOL_UPDATE_LIMIT_SHORT_NAME = "update_limit";
@@ -337,6 +342,11 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_CREATE_ROLE_SHORT_NAME,
   TOOL_UPDATE_ROLE_SHORT_NAME,
   TOOL_DELETE_ROLE_SHORT_NAME,
+  TOOL_LIST_SERVICE_ACCOUNTS_SHORT_NAME,
+  TOOL_GET_SERVICE_ACCOUNT_SHORT_NAME,
+  TOOL_CREATE_SERVICE_ACCOUNT_SHORT_NAME,
+  TOOL_UPDATE_SERVICE_ACCOUNT_SHORT_NAME,
+  TOOL_DELETE_SERVICE_ACCOUNT_SHORT_NAME,
   TOOL_CREATE_LIMIT_SHORT_NAME,
   TOOL_GET_LIMITS_SHORT_NAME,
   TOOL_UPDATE_LIMIT_SHORT_NAME,
@@ -582,6 +592,11 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   create_role: "permissions",
   update_role: "permissions",
   delete_role: "permissions",
+  list_service_accounts: "permissions",
+  get_service_account: "permissions",
+  create_service_account: "permissions",
+  update_service_account: "permissions",
+  delete_service_account: "permissions",
   create_limit: "limits",
   get_limits: "limits",
   update_limit: "limits",

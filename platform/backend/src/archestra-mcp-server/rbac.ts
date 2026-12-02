@@ -176,6 +176,13 @@ export const TOOL_PERMISSIONS: Record<
   create_role: { resource: "ac", action: "create" },
   update_role: { resource: "ac", action: "update" },
   delete_role: { resource: "ac", action: "delete" },
+  // Service accounts. The service decides which accounts the caller reaches,
+  // from grants on each one, as the routes do.
+  list_service_accounts: null,
+  get_service_account: null,
+  create_service_account: { resource: "serviceAccount", action: "create" },
+  update_service_account: null,
+  delete_service_account: null,
   // Limits
   create_limit: { resource: "llmLimit", action: "create" },
   get_limits: { resource: "llmLimit", action: "read" },

@@ -28,6 +28,7 @@ import ProjectModel from "@/models/project";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import ScheduleTriggerModel from "@/models/schedule-trigger";
+import ServiceAccountModel from "@/models/service-account";
 import SkillModel from "@/models/skill";
 import TeamModel from "@/models/team";
 import UserModel from "@/models/user";
@@ -488,6 +489,26 @@ const TOOL_AUDIT_SPECS: Record<string, ArchestraToolAuditSpec> = {
     action: "role.deleted",
     idFromArgs: (a) => str(a.id),
     fetchById: (id, orgId) => OrganizationRoleModel.findByIdForAudit(id, orgId),
+  },
+
+  // Service accounts
+  create_service_account: {
+    resourceType: "serviceAccount",
+    action: "serviceAccount.created",
+    idFromResult: (s) => str(s?.id),
+    fetchById: (id, orgId) => ServiceAccountModel.findByIdForAudit(id, orgId),
+  },
+  update_service_account: {
+    resourceType: "serviceAccount",
+    action: "serviceAccount.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => ServiceAccountModel.findByIdForAudit(id, orgId),
+  },
+  delete_service_account: {
+    resourceType: "serviceAccount",
+    action: "serviceAccount.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => ServiceAccountModel.findByIdForAudit(id, orgId),
   },
 
   // Hooks

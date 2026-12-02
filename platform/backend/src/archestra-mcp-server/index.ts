@@ -138,6 +138,10 @@ import {
   toolEntries as searchToolEntries,
   tools as searchToolTools,
 } from "./search-tools";
+import {
+  toolEntries as serviceAccountToolEntries,
+  tools as serviceAccountTools,
+} from "./service-accounts";
 import { handleSkillDelegation } from "./skill-delegation";
 import { toolEntries as skillToolEntries, tools as skillTools } from "./skills";
 import { toolEntries as taskToolEntries, tools as taskTools } from "./tasks";
@@ -211,6 +215,7 @@ function getToolEntries(): Partial<
       ...teamToolEntries,
       ...resourcePermissionToolEntries,
       ...roleToolEntries,
+      ...serviceAccountToolEntries,
       ...limitToolEntries,
       ...logToolEntries,
       ...toolAssignmentToolEntries,
@@ -252,6 +257,7 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...teamTools,
       ...resourcePermissionTools,
       ...roleTools,
+      ...serviceAccountTools,
       ...limitTools,
       ...logTools,
       ...toolAssignmentTools,

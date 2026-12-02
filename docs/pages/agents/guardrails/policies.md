@@ -32,11 +32,13 @@ A change that cannot be applied never turns Guardrails off. The last working pol
 
 ## Batteries
 
-A [battery](https://www.openappa.com/batteries) is a ready-made set of rules for one MCP server, such as GitHub, Linear, or Google Workspace. Include one, and that server's tools are covered without writing rules.
+Writing guardrail rules for every tool on a new MCP server takes time. A [battery](https://www.openappa.com/batteries) gives you a ready-made rule set for a server such as GitHub, Linear, or Google Workspace. Attach a battery, and Archestra protects that server's tools automatically.
 
-Ask the APPA Keeper, for example "Cover my GitHub server with a battery". It proposes the batteries that fit your MCP servers, and you approve the change.
+On **Batteries**, inspect what a battery checks and read its source rules before attaching it to your servers. You can also ask the APPA Keeper in chat, such as "Cover my GitHub server with a battery." When [Git sync](/docs/agents/guardrails/git-sync) manages your policy, Archestra groups your battery changes into one pull request through the APPA Keeper.
 
-Some batteries call an API to decide, for example to check if a repository is public. Such a battery needs a token: the APPA Keeper asks you to set one up in the chat. You can also add it on the **Batteries** tab: open the battery and set its token under **Credentials**.
+![The GitHub battery dialog showing what the battery checks, source preview, server attachment, and credentials](/docs/automated_screenshots/agents-guardrails-policies_battery-dialog.webp)
+
+Some batteries query an external API to make a decision, such as checking whether a GitHub repository is public. Assign an organization credential for those batteries on **Batteries**, or add one when the APPA Keeper asks in chat.
 
 ![The Batteries tab listing the batteries that ship with Archestra, with their status and servers](/docs/automated_screenshots/platform-openappa_batteries.webp)
 

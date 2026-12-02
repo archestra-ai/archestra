@@ -53,7 +53,7 @@ Git sync also pulls at once, without waiting for the schedule, when:
 - you save a Git sync or self-service setting;
 - you open **Edit** or **Finish setup**, or close a Git sync wizard with **Done**;
 - the APPA Keeper finds that a pull request it opened for a policy, validation, or MCP server rules change has merged;
-- the GitHub App merges a self-service pull request (see [Auto-merge](#auto-merge));
+- the GitHub App auto-merges a pull request Archestra opened (see [Auto-merge](#auto-merge));
 - you turn Guardrails enforcement on again.
 
 ## Repository Checks
@@ -122,13 +122,20 @@ What to know:
 - Turning self-service off leaves the ruleset in place. Archestra keeps posting the check, so pull requests still merge once it passes. The Git sync card names the rule.
 - Moving Git sync to another repository or branch, or stopping it, is refused while the rule is still there. Remove the rule first.
 
-### Auto-merge
+### Server Batteries
 
-MCP owners need no access to the policy repository: the GitHub App merges their pull requests itself. Turn on **Auto-merge pull requests** in the Self-service step of Git sync setup, or by editing the source later. The Git sync card then says that admitted self-service pull requests merge automatically.
+Server owners should not wait on policy maintainers to add standard rules for a new MCP server. With self-service enabled, server editors can attach or detach built-in [batteries](/docs/agents/guardrails/policies#batteries) for their own servers without Guardrails write permissions.
 
-- A pull request merges within about a minute once every check on it passes, and Git sync then applies it. The APPA Keeper opens it without asking you to approve it first. The Keeper then follows it in the chat and reports when the change applies, or what holds it.
-- Only rules pull requests opened from Archestra for an MCP server merge this way. Pull requests people open on GitHub keep the repository's own review.
-- A conflict or a draft holds the pull request until someone resolves it on GitHub. If GitHub refuses a merge for another reason, the App tries again a minute later, then every 15 minutes.
-- If the branch ruleset takes the check from another GitHub App, **Finish setup** shows the fix. The App merges the pull request within a minute of that fix.
+Request battery changes through the APPA Keeper, or manage them on **Batteries** with [`guardrailsPolicy:read`](/docs/reference/permissions#guardrailsPolicy:read). Archestra groups changes across multiple servers into one pull request that updates only their battery entries in `appa.toml`. The policy check passes only when the author has edit access to every server in the pull request.
 
-The [`ARCHESTRA_OPENAPPA_SELF_SERVICE_AUTO_MERGE`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_SELF_SERVICE_AUTO_MERGE) env var sets it for the whole deployment.
+Organization-wide batteries apply to every tool call in your organization and still require [`guardrailsPolicy:update`](/docs/reference/permissions#guardrailsPolicy:update).
+
+## Auto-merge
+
+Storing your policy in Git gives you version history and automated checks, but manually merging every pull request slows teams down. With auto-merge enabled, the GitHub App merges each approved pull request as soon as all repository checks pass. Git sync then applies the updated policy automatically.
+
+Auto-merge covers every pull request Archestra opens for policy changes: APPA Keeper policy and validation updates, plus MCP server rules and batteries. Pull requests that people open directly on GitHub still require your repository's normal review.
+
+Most approved pull requests merge and apply within a minute of passing checks. The APPA Keeper tracks each pull request in chat and reports when the change is live or what blocks it. Merge conflicts and draft pull requests wait until someone resolves them on GitHub.
+
+Auto-merge requires a repository connected through a GitHub App. Enable auto-merge in Git sync settings under **Settings → Guardrails**, or set [`ARCHESTRA_OPENAPPA_SELF_SERVICE_AUTO_MERGE`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_SELF_SERVICE_AUTO_MERGE) to enforce it across your deployment.

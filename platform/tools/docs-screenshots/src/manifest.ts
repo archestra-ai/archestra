@@ -655,6 +655,19 @@ export const SHOTS: Shot[] = [
     route: () => "/openappa/batteries",
   },
   {
+    asset: "automated_screenshots/agents-guardrails-policies_battery-dialog",
+    route: () => "/openappa/batteries?battery=github",
+    viewport: { width: 1440, height: 1000 },
+    prepare: async (page) => {
+      await page.getByRole("button", { name: "Preview source" }).waitFor();
+      // Drop the dialog's initial focus ring on Preview source.
+      await page.evaluate(() =>
+        (document.activeElement as HTMLElement | null)?.blur(),
+      );
+    },
+    target: (page) => page.getByRole("dialog"),
+  },
+  {
     asset: "automated_screenshots/platform-openappa_policy",
     // The file workspace, which the Policy tab does not open yet.
     route: () => "/openappa/policy/workspace",

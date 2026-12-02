@@ -1622,7 +1622,7 @@ The backend does not start when a window is set without an Enterprise license. E
   - Default: unset.
   - Values: `enabled`, `disabled`.
 
-- **`ARCHESTRA_OPENAPPA_SELF_SERVICE_AUTO_MERGE`** - Sets [Auto-merge](/docs/agents/guardrails/git-sync#auto-merge) for MCP Guardrails Self-Service: the GitHub App merges each MCP server's rules pull request once its policy check passes. While it is set, it overrides the setting saved in Git sync setup, which cannot be edited there.
+- **`ARCHESTRA_OPENAPPA_SELF_SERVICE_AUTO_MERGE`** - Controls [Auto-merge](/docs/agents/guardrails/git-sync#auto-merge) for the whole deployment, whether self-service is on or off. When enabled, the GitHub App merges every policy pull request Archestra opens once all checks pass. Setting this variable overrides and locks the auto-merge option in Git sync settings.
   - Default: unset (the saved setting applies, off unless changed).
   - Values: `enabled`, `disabled`. Other values stop startup.
 

@@ -21,6 +21,7 @@ import {
 } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import SecretModel from "@/models/secret";
+import { createEnvironment } from "@/services/environments/environment";
 import { beforeEach, describe, expect, test } from "@/test";
 import { createRestrictedEnvironment } from "@/test/environments";
 import type { Agent } from "@/types";
@@ -706,8 +707,9 @@ spec:
       });
       const catalog = await makeInternalMcpCatalog({
         organizationId,
-
         serverType: "local",
+        // A valid local config, so the edit reaches the deployment gate.
+        localConfig: { command: "node" },
       });
       const result = await executeArchestraTool(
         operation === "create" ? CREATE_TOOL : EDIT_TOOL,
@@ -739,6 +741,55 @@ spec:
       ).toBeFalsy();
     },
   );
+
+  test("create_mcp_server holds static values to the environment's regex, as the route does", async ({
+    makeAgent,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const { context, organizationId } = await makeContext(ADMIN_ROLE_NAME, {
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+    });
+    const staging = await createEnvironment({
+      organizationId,
+      data: {
+        name: "staging",
+        validationRegex: "^(?!.*(prod|production)).*$",
+      },
+    });
+
+    const result = await executeArchestraTool(
+      CREATE_TOOL,
+      {
+        name: "Regex Checked Server",
+        serverType: "local",
+        command: "node",
+        environmentId: staging.id,
+        environment: [
+          {
+            key: "HOST",
+            type: "plain_text",
+            value: "prod-host",
+            promptOnInstallation: false,
+          },
+        ],
+      },
+      context,
+    );
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("staging");
+    expect(
+      await InternalMcpCatalogModel.findRootByNameInOrg({
+        name: "Regex Checked Server",
+        organizationId,
+      }),
+    ).toBeFalsy();
+  });
 
   test("an admin can set deployment YAML through edit_mcp_config", async ({
     makeAgent,

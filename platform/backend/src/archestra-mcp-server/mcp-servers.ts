@@ -43,22 +43,26 @@ import { openappaBatteriesService } from "@/openappa/batteries";
 import { isPredefinedAdmin } from "@/services/agent-tool-assignment";
 import {
   assertCanAssignEnvironment,
+  assertRemoteServerUrlAllowedByNetworkPolicy,
+  assertValuesMatchEnvironmentRegex,
+  collectStaticEnvValues,
+  collectStaticUserConfigValues,
   resolveDefaultEnvironmentForNewResource,
 } from "@/services/environments/environment";
 import { catalogVisibleInEnvironment } from "@/services/environments/environment-isolation";
-import {
-  assertCanChangeMcpRuntimeConfig,
-  assertCanWriteMcpDeploymentYaml,
-} from "@/services/mcp-advanced-settings";
+import { assertCanWriteMcpDeploymentYaml } from "@/services/mcp-advanced-settings";
 import { deleteMcpCatalogItem } from "@/services/mcp-catalog-deletion";
 import {
   assertCatalogCredentialRecovery,
-  enterpriseManagedOverrideRecoveryKeys,
   enterpriseManagedOverrideSecretValues,
   extractLocalConfigSecrets,
   moveEnterpriseManagedOverrideSecrets,
   upsertCatalogClientSecretValue,
 } from "@/services/mcp-catalog-secrets";
+import {
+  UpdateMcpCatalogItemBodySchema,
+  updateMcpCatalogItem,
+} from "@/services/mcp-catalog-update";
 import { assertInstallAllowedOrBlock } from "@/services/mcp-install-policy";
 import { recordInstallToolDescriptions } from "@/services/mcp-install-tool-descriptions";
 import { assertScopedLifecycleAuthorization } from "@/services/mcp-installation-access";
@@ -70,12 +74,9 @@ import { refreshMcpSkillMetadata } from "@/skills/mcp-external";
 import {
   ApiError,
   agentOwner,
-  awsIamConfigConflict,
   InsertInternalMcpCatalogSchema,
   type InternalMcpCatalog,
   type LocalConfig,
-  mergedAwsIamSettings,
-  PartialUpdateInternalMcpCatalogSchema,
   type ResourceVisibilityScope,
   ResourceVisibilityScopeSchema,
   UuidIdSchema,
@@ -901,24 +902,6 @@ async function handleEditMcpDescription(
       return errorResult("MCP server not found.");
     }
 
-    try {
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      await ResourcePermissions.require({
-        organizationId: organizationId,
-        userId: context.userId,
-        resource: "mcpRegistry",
-        scope: existing.id,
-        action: "update",
-      });
-      // SPDX-SnippetEnd
-    } catch (error) {
-      return errorResult(
-        error instanceof Error ? error.message : "Failed to update MCP server.",
-      );
-    }
-
     const descriptionFields = [
       "icon",
       "description",
@@ -942,15 +925,18 @@ async function handleEditMcpDescription(
       );
     }
 
-    const validatedUpdate =
-      PartialUpdateInternalMcpCatalogSchema.parse(updateData);
-    const updated = await InternalMcpCatalogModel.update(
-      existing.id,
-      validatedUpdate,
-    );
-
-    if (!updated) {
-      return errorResult("failed to update MCP server.");
+    let updated: Awaited<ReturnType<typeof updateMcpCatalogItem>>;
+    try {
+      updated = await updateMcpCatalogItem({
+        id: existing.id,
+        body: UpdateMcpCatalogItemBodySchema.parse(updateData),
+        userId: context.userId,
+        organizationId,
+        reportStatus: broadcastMcpInstallationStatus,
+      });
+    } catch (error) {
+      if (error instanceof ApiError) return errorResult(error.message);
+      throw error;
     }
 
     const lines = [
@@ -1031,45 +1017,6 @@ async function handleEditMcpConfig(
       );
     }
 
-    try {
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      await ResourcePermissions.require({
-        organizationId: organizationId,
-        userId: context.userId,
-        resource: "mcpRegistry",
-        scope: existing.id,
-        action: "update",
-      });
-      // SPDX-SnippetEnd
-    } catch (error) {
-      return errorResult(
-        error instanceof Error
-          ? error.message
-          : "You are not allowed to edit this MCP server.",
-      );
-    }
-
-    try {
-      await assertCanWriteMcpDeploymentYaml({
-        userId: context.userId,
-        organizationId,
-        catalogId: existing.id,
-        requested: args.deploymentSpecYaml,
-        requestedLocalConfig: {
-          envFrom: args.envFrom ?? existing.localConfig?.envFrom,
-          runtimeTier: existing.localConfig?.runtimeTier,
-          serviceAccount:
-            args.serviceAccount ?? existing.localConfig?.serviceAccount,
-        },
-        current: existing.deploymentSpecYaml,
-        currentLocalConfig: existing.localConfig,
-      });
-    } catch (error) {
-      return errorResult((error as Error).message);
-    }
-
     const updateData: Record<string, unknown> = {};
     if (args.serverType !== undefined) updateData.serverType = args.serverType;
     if (args.serverUrl !== undefined) updateData.serverUrl = args.serverUrl;
@@ -1131,50 +1078,21 @@ async function handleEditMcpConfig(
         "No fields to update. Provide at least one configuration field.",
       );
     }
+    // The update route's own path: the update grant, deployment YAML and
+    // runtime gates, the environment's value regex and egress policy, secret
+    // moves, the image hold and the reinstall cascade.
+    let updated: Awaited<ReturnType<typeof updateMcpCatalogItem>>;
     try {
-      await assertCanChangeMcpRuntimeConfig({
+      updated = await updateMcpCatalogItem({
+        id: existing.id,
+        body: UpdateMcpCatalogItemBodySchema.parse(updateData),
         userId: context.userId,
         organizationId,
-        catalogId: existing.id,
-        requested: updateData,
-        current: existing,
+        reportStatus: broadcastMcpInstallationStatus,
       });
     } catch (error) {
-      return errorResult((error as Error).message);
-    }
-
-    // Validate before touching the secret bag: rotating a live credential and
-    // then rejecting the edit would leave the bag ahead of the catalog row.
-    const validatedUpdate =
-      PartialUpdateInternalMcpCatalogSchema.parse(updateData);
-    const awsIamConflict = awsIamConfigConflict(
-      mergedAwsIamSettings({ update: validatedUpdate, current: existing }),
-    );
-    if (awsIamConflict) return errorResult(awsIamConflict);
-    await moveCatalogSecretsToBag({
-      updateData: validatedUpdate as Record<string, unknown>,
-      catalogName: existing.name,
-      existingLocalConfigSecretId: existing.localConfigSecretId,
-      existingClientSecretId: existing.clientSecretId,
-      existingLocalConfig: existing.localConfig,
-      existingClientSecretKeys: [
-        ...(existing.oauthConfig ? ["client_secret"] : []),
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        ...enterpriseManagedOverrideRecoveryKeys(
-          existing.enterpriseManagedConfig,
-        ),
-        // SPDX-SnippetEnd
-      ],
-    });
-    const updated = await InternalMcpCatalogModel.update(
-      existing.id,
-      validatedUpdate,
-    );
-
-    if (!updated) {
-      return errorResult("failed to update MCP server config.");
+      if (error instanceof ApiError) return errorResult(error.message);
+      throw error;
     }
 
     const lines = [
@@ -1377,6 +1295,27 @@ async function handleCreateMcpServer(
       // handler's own error path.
       if (error instanceof ApiError && error.statusCode === 409)
         return errorResult(error.message);
+      throw error;
+    }
+    // As on POST /api/internal_mcp_catalog: the environment's allowlist regex
+    // governs the static values stored, and its egress policy the remote URL.
+    try {
+      await assertValuesMatchEnvironmentRegex({
+        environmentId: targetEnvironmentId,
+        organizationId,
+        valueSets: [
+          collectStaticEnvValues(validatedParams.localConfig?.environment),
+          collectStaticUserConfigValues(validatedParams.userConfig),
+        ],
+      });
+      await assertRemoteServerUrlAllowedByNetworkPolicy({
+        serverType: validatedParams.serverType,
+        serverUrl: validatedParams.serverUrl ?? null,
+        environmentId: targetEnvironmentId,
+        organizationId,
+      });
+    } catch (error) {
+      if (error instanceof ApiError) return errorResult(error.message);
       throw error;
     }
     await moveCatalogSecretsToBag({

@@ -413,6 +413,8 @@ describe("agent tool execution", () => {
   }) => {
     const hidden = await makeAgent({
       organizationId: mockContext.organizationId,
+      authorId: mockContext.userId,
+      access: "personal",
       agentType: "agent",
     });
     const role = await makeCustomRole(mockContext.organizationId as string, {

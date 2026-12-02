@@ -1,11 +1,11 @@
 import { render, screen } from "@testing-library/react";
-import { usePathname, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { usePermissionMap } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { LogsSectionLayout } from "./logs-section-layout";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/hooks/use-app-name");

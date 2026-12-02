@@ -21,11 +21,11 @@ import {
   Plug,
   Waypoints,
 } from "lucide-react";
-import Link from "next/link";
 import { useId, useMemo, useState } from "react";
 import { PROVIDER_ORIGINAL_URLS } from "@/app/connection/proxy-client-instructions";
 import { AutoRoutingUnavailableHint } from "@/components/auto-routing-model-control";
 import { KeyAutoRouters } from "@/components/credential-billing/key-auto-routers";
+import Link from "@/components/link";
 import { ProviderGroupedModelSelect } from "@/components/provider-grouped-model-select";
 import { SecretCopyButton } from "@/components/secret-copy-button";
 import {
@@ -33,7 +33,11 @@ import {
   terminalCodeClass,
 } from "@/components/terminal-surface";
 import { Button } from "@/components/ui/button";
-import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import {
+  InlineNotice,
+  InlineNoticeBody,
+  InlineNoticeText,
+} from "@/components/ui/inline-notice";
 import { Label } from "@/components/ui/label";
 import {
   RadioGroup,
@@ -59,6 +63,7 @@ import {
   type RequestCredential,
   type RequestTarget,
 } from "@/components/virtual-key-request-example";
+import { useScopedCapabilities } from "@/lib/auth/auth.query";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
@@ -77,6 +82,11 @@ export function VirtualKeyConnectionGuide({
   keyType,
   mappedProviderKeys: explicitKeys,
   includeFutureProviders = false,
+  hasGrantedRoutes = false,
+  routesPending = false,
+  routesUnavailable = false,
+  editKeyHref,
+  onEditKeyNavigate,
   connectionBaseUrl,
   name,
   expiration,
@@ -92,6 +102,12 @@ export function VirtualKeyConnectionGuide({
   }>;
   /** The key also reaches each provider's shared primary key. */
   includeFutureProviders?: boolean;
+  /** The key was granted a model pool or auto router. */
+  hasGrantedRoutes?: boolean;
+  routesPending?: boolean;
+  routesUnavailable?: boolean;
+  editKeyHref?: string;
+  onEditKeyNavigate?: () => void;
   connectionBaseUrl: string;
   name: string;
   expiration: string;
@@ -103,9 +119,21 @@ export function VirtualKeyConnectionGuide({
   const appName = useAppName();
   const providerCatalog = useModelProviderCatalog();
   const isPassthrough = keyType === "passthrough";
-  const isPoolOnly =
-    !isPassthrough && !includeFutureProviders && explicitKeys.length === 0;
-  const { data: providerApiKeys = [] } = useLlmProviderApiKeys();
+  const { data: capabilities, isPending: capabilitiesPending } =
+    useScopedCapabilities(includeFutureProviders);
+  // Routing can use a shared primary key the current viewer cannot read.
+  // An empty list is conclusive only when the viewer can read all keys.
+  const canReadAllProviders = capabilities?.some(
+    (grant) =>
+      grant.resource === "llmProviderApiKey" &&
+      grant.action === "read" &&
+      grant.scope === "*",
+  );
+  const {
+    data: providerApiKeys = [],
+    isPending: providerKeysPending,
+    isError: providerKeysError,
+  } = useLlmProviderApiKeys({ enabled: includeFutureProviders });
   // As the proxy resolves it: a provider the key doesn't map falls back to
   // that provider's shared primary key, if that key is usable.
   const mappedProviderKeys = useMemo(() => {
@@ -141,12 +169,11 @@ export function VirtualKeyConnectionGuide({
   const routerProviders = isPassthrough
     ? []
     : providers.filter(isModelRouterSupportedProvider);
-  const routerAvailable = isPoolOnly || routerProviders.length > 0;
+  const routerAvailable =
+    !isPassthrough && (hasGrantedRoutes || routerProviders.length > 0);
+  const isRoutedOnly = hasGrantedRoutes && routerProviders.length === 0;
 
-  const [pickedEndpoint, setEndpoint] = useState<Endpoint>(
-    routerAvailable ? "model-router" : "provider",
-  );
-  const endpoint = isPoolOnly ? "model-router" : pickedEndpoint;
+  const [pickedEndpoint, setEndpoint] = useState<Endpoint | null>(null);
   const [pickedProvider, setPickedProvider] =
     useState<SupportedProvider | null>(null);
   const provider =
@@ -154,11 +181,101 @@ export function VirtualKeyConnectionGuide({
       ? pickedProvider
       : providers[0];
 
-  const target: RequestTarget =
-    endpoint === "model-router"
-      ? { kind: "model-router" }
-      : { kind: "provider", provider };
-  const baseUrl = getProxyBaseUrl(connectionBaseUrl, target);
+  const target: RequestTarget | null =
+    provider && (pickedEndpoint === "provider" || !routerAvailable)
+      ? { kind: "provider", provider }
+      : routerAvailable
+        ? { kind: "model-router" }
+        : null;
+  const endpoint = target?.kind;
+  const useRoutedGuide = endpoint === "model-router" && isRoutedOnly;
+
+  const keyDetails = (
+    <>
+      {target && (
+        <p className="text-sm text-muted-foreground">
+          {isPassthrough
+            ? "Send it alongside your own provider key so requests are attributed to you."
+            : "Use it anywhere you would use a provider API key."}
+        </p>
+      )}
+      {/* Same no-wrap layout as agent-form's notices: the icon stays beside
+            the text instead of wrapping onto its own line. */}
+      {keyValue ? (
+        <>
+          <InlineNotice className="flex-nowrap items-start">
+            <AlertTriangle className="mt-px" />
+            <InlineNoticeText>
+              Store it in a secret manager or your app&apos;s environment. Its
+              owner can copy it again from the virtual keys list.
+            </InlineNoticeText>
+          </InlineNotice>
+          <CopyField
+            value={keyValue}
+            copyLabel="Copy key"
+            primary
+            data-testid={E2eTestId.VirtualKeyValue}
+          />
+        </>
+      ) : (
+        target && (
+          <InlineNotice className="flex-nowrap items-start" variant="info">
+            <Info className="mt-px" />
+            <InlineNoticeText>
+              Set your saved key as{" "}
+              <InlineCode>ARCHESTRA_LLM_VIRTUAL_KEY</InlineCode> before running
+              the example below. Its owner can copy it again from the virtual
+              keys list.
+            </InlineNoticeText>
+          </InlineNotice>
+        )
+      )}
+      <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <KeyFact label="Name" value={name} />
+        <KeyFact label="Expires" value={expiration} />
+        {visibleTo && <KeyFact label="Visible to" value={visibleTo} />}
+      </dl>
+    </>
+  );
+
+  if (!target) {
+    const checkingAccess =
+      routesPending ||
+      (includeFutureProviders && (providerKeysPending || capabilitiesPending));
+    const accessUnavailable =
+      routesUnavailable ||
+      (includeFutureProviders && (providerKeysError || !canReadAllProviders));
+    return (
+      <div className="space-y-3">
+        {keyDetails}
+        <InlineNotice variant="info">
+          <Info />
+          <InlineNoticeBody>
+            <InlineNoticeText>
+              {checkingAccess
+                ? "Checking which endpoints this key can use…"
+                : accessUnavailable
+                  ? "Couldn't check which endpoints this key can use."
+                  : "No providers are available for this key yet. Add access before using it."}
+            </InlineNoticeText>
+          </InlineNoticeBody>
+          {!checkingAccess && editKeyHref && (
+            <Button
+              variant="outline"
+              size="xs"
+              className="ml-auto shrink-0"
+              data-slot="inline-notice-action"
+              asChild
+            >
+              <Link href={editKeyHref} onNavigate={onEditKeyNavigate}>
+                Edit key
+              </Link>
+            </Button>
+          )}
+        </InlineNotice>
+      </div>
+    );
+  }
 
   return (
     <ol>
@@ -166,44 +283,7 @@ export function VirtualKeyConnectionGuide({
         number={1}
         title={keyValue ? "Copy your key" : "Use your saved key"}
       >
-        <p className="text-sm text-muted-foreground">
-          {isPassthrough
-            ? "Send it alongside your own provider key so requests are attributed to you."
-            : "Use it anywhere you would use a provider API key."}
-        </p>
-        {/* Same no-wrap layout as agent-form's notices: the icon stays beside
-            the text instead of wrapping onto its own line. */}
-        {keyValue ? (
-          <>
-            <InlineNotice className="flex-nowrap items-start">
-              <AlertTriangle className="mt-px" />
-              <InlineNoticeText>
-                This is the only time the full key is shown. Store it in a
-                secret manager or your app&apos;s environment.
-              </InlineNoticeText>
-            </InlineNotice>
-            <CopyField
-              value={keyValue}
-              copyLabel="Copy key"
-              primary
-              data-testid={E2eTestId.VirtualKeyValue}
-            />
-          </>
-        ) : (
-          <InlineNotice className="flex-nowrap items-start" variant="info">
-            <Info className="mt-px" />
-            <InlineNoticeText>
-              The full key was shown only when it was created. Set your saved
-              key as <InlineCode>ARCHESTRA_LLM_VIRTUAL_KEY</InlineCode> before
-              running the example below.
-            </InlineNoticeText>
-          </InlineNotice>
-        )}
-        <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          <KeyFact label="Name" value={name} />
-          <KeyFact label="Expires" value={expiration} />
-          {visibleTo && <KeyFact label="Visible to" value={visibleTo} />}
-        </dl>
+        {keyDetails}
       </Step>
 
       <Step number={2} title={`Point your app at ${appName}`}>
@@ -213,10 +293,10 @@ export function VirtualKeyConnectionGuide({
             : `Choose how your app talks to ${appName}.`}
         </p>
         <EndpointPicker
-          value={endpoint}
+          value={target.kind}
           onChange={setEndpoint}
           routerAvailable={routerAvailable}
-          providerAvailable={!isPoolOnly}
+          providerAvailable={!!provider}
         />
         {endpoint === "provider" && providers.length > 1 && (
           <Select
@@ -237,49 +317,48 @@ export function VirtualKeyConnectionGuide({
             </SelectContent>
           </Select>
         )}
-        <CopyField label="Base URL" value={baseUrl} />
+        <CopyField
+          label="Base URL"
+          value={getProxyBaseUrl(connectionBaseUrl, target)}
+        />
         <EndpointDetails
           target={target}
           isPassthrough={isPassthrough}
-          isPoolOnly={isPoolOnly}
+          isPoolOnly={useRoutedGuide}
           providerLabel={provider ? providerCatalog.label(provider) : ""}
         />
       </Step>
 
       <Step number={3} title="Make your first request">
-        {isPoolOnly ? (
+        {virtualApiKeyId && endpoint === "model-router" && !isPassthrough && (
+          <KeyAutoRouters virtualApiKeyId={virtualApiKeyId} />
+        )}
+        {useRoutedGuide ? (
           <p className="text-sm text-muted-foreground">
-            Open{" "}
+            Send the name of a model pool or auto router assigned to this key as
+            the model. For pool request examples, open{" "}
             <Link
               href="/llm/model-pools"
               className="font-medium text-foreground underline underline-offset-2 hover:text-primary"
             >
               Model pools
             </Link>
-            , select a pool assigned to this key, then open its Connect section
-            for a request example. Send the pool&apos;s name as the model.
+            and select the pool's Connect section.
           </p>
         ) : (
-          <>
-            {virtualApiKeyId &&
-              endpoint === "model-router" &&
-              !isPassthrough && (
-                <KeyAutoRouters virtualApiKeyId={virtualApiKeyId} />
-              )}
-            <RequestExample
-              // Remount on target change so the model resets to that target's
-              // recommended model instead of keeping one it can't serve.
-              key={endpoint === "model-router" ? endpoint : provider}
-              connectionBaseUrl={connectionBaseUrl}
-              target={target}
-              keyType={keyType}
-              keyValue={keyValue}
-              routerProviders={routerProviders}
-              mappedProviderKeys={mappedProviderKeys}
-              offerAutoModel={!!virtualApiKeyId && !isPassthrough}
-              virtualApiKeyId={virtualApiKeyId}
-            />
-          </>
+          <RequestExample
+            // Remount on target change so the model resets to that target's
+            // recommended model instead of keeping one it can't serve.
+            key={endpoint === "model-router" ? endpoint : provider}
+            connectionBaseUrl={connectionBaseUrl}
+            target={target}
+            keyType={keyType}
+            keyValue={keyValue}
+            routerProviders={routerProviders}
+            mappedProviderKeys={mappedProviderKeys}
+            offerAutoModel={!!virtualApiKeyId && !isPassthrough}
+            virtualApiKeyId={virtualApiKeyId}
+          />
         )}
         {isPassthrough && (
           <p className="text-xs text-muted-foreground">
@@ -361,7 +440,10 @@ function EndpointPicker({
           key={option.value}
           htmlFor={`${id}-${option.value}`}
           className={cn(
-            "flex cursor-pointer flex-col items-start gap-1 rounded-md p-3 font-normal",
+            "flex flex-col items-start gap-1 rounded-md p-3 font-normal",
+            option.disabled
+              ? "cursor-not-allowed opacity-50"
+              : "cursor-pointer",
             radioCardClass({ checked: value === option.value }),
           )}
         >
@@ -400,8 +482,8 @@ function EndpointDetails({
       return (
         <p className="text-xs text-muted-foreground">
           Use an OpenAI-compatible client with your virtual key as the API key
-          and an assigned pool&apos;s exact name as the model. Do not add a
-          provider prefix.
+          and the exact name of an assigned pool or auto router as the model. Do
+          not add a provider prefix.
         </p>
       );
     }
@@ -476,6 +558,8 @@ export function RequestExample({
   offerAutoModel = false,
   virtualApiKeyId,
   grantedRouterIds,
+  fields,
+  compactCode = false,
 }: {
   connectionBaseUrl: string;
   target: RequestTarget;
@@ -520,6 +604,13 @@ export function RequestExample({
   virtualApiKeyId?: string;
   /** The auto routers given to the OAuth client the example is for, when it calls as the app. */
   grantedRouterIds?: string[];
+  /**
+   * Pickers laid out in one row before the model picker, as the LLM Proxy
+   * page's endpoint card does. The code then floats its own Copy button,
+   * which copies the real key when the reader may read it.
+   */
+  fields?: React.ReactNode;
+  compactCode?: boolean;
 }) {
   const providerCatalog = useModelProviderCatalog();
   const isPassthrough = keyType === "passthrough";
@@ -666,10 +757,15 @@ export function RequestExample({
     (option) => option.value === initialModel,
   )?.value;
   const [pickedModel, setPickedModel] = useState<string | null>(null);
+  // The LLM Proxy page leads with the names the organization set up, an auto
+  // router and then a pool, over a single provider's model.
+  const defaultOption =
+    (fields ? (routerOptions[0] ?? poolOptions[0]) : undefined) ??
+    modelOptions[0];
   const model =
     pickedModel && allOptions.some((option) => option.value === pickedModel)
       ? pickedModel
-      : (initialOption ?? modelOptions[0]?.value ?? allOptions[0]?.value);
+      : (initialOption ?? defaultOption?.value ?? allOptions[0]?.value);
   const selectedModel:
     | ((typeof modelOptions)[number] & { pool?: string })
     | undefined = allOptions.find((option) => option.value === model);
@@ -696,31 +792,160 @@ export function RequestExample({
       routerEndpoint: selectedModel?.routerEndpoint,
       supportedEndpoints: selectedModel?.supportedEndpoints,
       imageOperation: selectedImageOperation,
+      compact: !!fields,
     });
   const providerLabel =
     target.kind === "provider" ? providerCatalog.label(target.provider) : null;
 
-  if (!isPending && allOptions.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        {target.kind === "model-router" &&
+  const modelField = (
+    <div className="min-w-0 space-y-1.5">
+      <Label
+        htmlFor="virtual-key-example-model"
+        className={fields ? "text-[12.5px]" : undefined}
+      >
+        Model
+      </Label>
+      <ProviderGroupedModelSelect
+        id="virtual-key-example-model"
+        value={model ?? ""}
+        onValueChange={(value) => {
+          setPickedModel(value);
+          onModelChange?.(value);
+        }}
+        models={modelOptions}
+        pools={pools.map((pool) => ({
+          value: POOL_VALUE_PREFIX + pool.name,
+          name: pool.name,
+          description: pool.description,
+        }))}
+        autoRouters={offeredRouters.map((router) => ({
+          value: router.name,
+          name: router.name,
+          description: (["fast", "normal", "smart"] as const)
+            .map((tier) => router.tiers[tier].modelId)
+            .join(" · "),
+        }))}
+        disabled={isPending || allOptions.length === 0}
+        placeholder={
+          isPending ? "Loading models…" : "No models found for this key"
+        }
+      />
+      {usesCatalog && !isAuto && (
+        <p className="text-xs text-muted-foreground">
+          From your organization&apos;s model catalog. Your own key may have
+          access to different models.
+        </p>
+      )}
+    </div>
+  );
+  const imageOperationField = (
+    <div className="space-y-1.5">
+      <Label htmlFor="virtual-key-image-operation">Image operation</Label>
+      <Select
+        value={selectedImageOperation}
+        onValueChange={(value) =>
+          setImageOperation(value as ImageExampleOperation)
+        }
+      >
+        <SelectTrigger id="virtual-key-image-operation" className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {imageOperations.map((operation) => (
+            <SelectItem key={operation} value={operation}>
+              {operation === "generate" ? "Generate an image" : "Edit an image"}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+  const imageNotes = (
+    <>
+      {selectedImageOperation === "edit" && (
+        <p className="text-xs text-muted-foreground">
+          Save your input image as <InlineCode>edit.png</InlineCode> in the
+          current directory. Use a deployment that supports image editing. cURL
+          sets the multipart boundary automatically.
+        </p>
+      )}
+      {selectedImageOperation &&
+        target.kind === "provider" &&
+        target.provider === "gemini" && (
+          <p className="text-xs text-muted-foreground">
+            The response includes base64 image data in{" "}
+            <InlineCode>inlineData</InlineCode>.
+          </p>
+        )}
+    </>
+  );
+
+  const unavailable =
+    !isPending && allOptions.length === 0
+      ? target.kind === "model-router" &&
         candidates.some(
           (candidate) =>
             candidate.isImage && routerProviders.includes(candidate.provider),
         )
-          ? "Choose the native provider API for image generation examples."
-          : "No runnable model example is available for this key and endpoint yet."}
-      </p>
+        ? "Choose the native provider API for image generation examples."
+        : "No runnable model example is available for this key and endpoint yet."
+      : !example
+        ? isPending
+          ? "Loading models…"
+          : `No example for ${providerLabel} yet. Point your ${providerLabel} SDK at the base URL above.`
+        : null;
+  const fieldRow = fields && (
+    <div className="grid gap-3 md:grid-cols-[minmax(0,1.5fr)_repeat(3,minmax(0,1fr))]">
+      {fields}
+      {modelField}
+    </div>
+  );
+
+  if (unavailable || !example) {
+    const message = (
+      <p className="text-sm text-muted-foreground">{unavailable}</p>
+    );
+    return fields ? (
+      <div className="space-y-3">
+        {fieldRow}
+        {message}
+      </div>
+    ) : (
+      message
     );
   }
 
-  if (!example) {
+  if (fields) {
     return (
-      <p className="text-sm text-muted-foreground">
-        {isPending
-          ? "Loading models…"
-          : `No example for ${providerLabel} yet. Point your ${providerLabel} SDK at the base URL above.`}
-      </p>
+      <div className="space-y-3">
+        {fieldRow}
+        {showImageOperationPicker && (
+          <div className="sm:max-w-80">{imageOperationField}</div>
+        )}
+        <AutoRoutingUnavailableHint offer={autoRouting} />
+        {imageNotes}
+        {target.kind === "provider" && isPassthrough && (
+          <p className="text-sm text-muted-foreground">
+            Send your own {providerLabel} key
+            {keyValue === "" ? (
+              <span>
+                . Your organization allows requests without a passthrough key.
+              </span>
+            ) : (
+              <>
+                , and this passthrough key in the{" "}
+                <InlineCode>{VIRTUAL_KEY_HEADER}</InlineCode> header.
+              </>
+            )}
+          </p>
+        )}
+        <FloatingCodeExample
+          code={example}
+          secret={secret}
+          placeholder={`$${credentialEnvVar}`}
+          compact={compactCode}
+        />
+      </div>
     );
   }
 
@@ -761,87 +986,12 @@ export function RequestExample({
             showImageOperationPicker ? "sm:grid-cols-2" : "sm:max-w-80",
           )}
         >
-          <div className="space-y-1.5">
-            <Label htmlFor="virtual-key-example-model">Model</Label>
-            <ProviderGroupedModelSelect
-              id="virtual-key-example-model"
-              value={model ?? ""}
-              onValueChange={(value) => {
-                setPickedModel(value);
-                onModelChange?.(value);
-              }}
-              models={modelOptions}
-              pools={pools.map((pool) => ({
-                value: POOL_VALUE_PREFIX + pool.name,
-                name: pool.name,
-                description: pool.description,
-              }))}
-              autoRouters={offeredRouters.map((router) => ({
-                value: router.name,
-                name: router.name,
-                description: (["fast", "normal", "smart"] as const)
-                  .map((tier) => router.tiers[tier].modelId)
-                  .join(" · "),
-              }))}
-              disabled={isPending || allOptions.length === 0}
-              placeholder={
-                isPending ? "Loading models…" : "No models found for this key"
-              }
-            />
-            {usesCatalog && !isAuto && (
-              <p className="text-xs text-muted-foreground">
-                From your organization&apos;s model catalog. Your own key may
-                have access to different models.
-              </p>
-            )}
-          </div>
-          {showImageOperationPicker && (
-            <div className="space-y-1.5">
-              <Label htmlFor="virtual-key-image-operation">
-                Image operation
-              </Label>
-              <Select
-                value={selectedImageOperation}
-                onValueChange={(value) =>
-                  setImageOperation(value as ImageExampleOperation)
-                }
-              >
-                <SelectTrigger
-                  id="virtual-key-image-operation"
-                  className="w-full"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {imageOperations.map((operation) => (
-                    <SelectItem key={operation} value={operation}>
-                      {operation === "generate"
-                        ? "Generate an image"
-                        : "Edit an image"}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
+          {modelField}
+          {showImageOperationPicker && imageOperationField}
         </div>
       )}
       {!fixedModel && <AutoRoutingUnavailableHint offer={autoRouting} />}
-      {selectedImageOperation === "edit" && (
-        <p className="text-xs text-muted-foreground">
-          Save your input image as <InlineCode>edit.png</InlineCode> in the
-          current directory. Use a deployment that supports image editing. cURL
-          sets the multipart boundary automatically.
-        </p>
-      )}
-      {selectedImageOperation &&
-        target.kind === "provider" &&
-        target.provider === "gemini" && (
-          <p className="text-xs text-muted-foreground">
-            The response includes base64 image data in{" "}
-            <InlineCode>inlineData</InlineCode>.
-          </p>
-        )}
+      {imageNotes}
       {secret ? (
         <MaskedCodeExample
           language="cURL"
@@ -985,6 +1135,67 @@ export function MaskedCodeExample({
   );
 }
 
+/**
+ * The example as a dark block with Copy floating in its corner. Copy puts the
+ * real key in the command when the reader may read it (their own key, or one
+ * just created), and the env var otherwise; the block itself stays masked.
+ */
+export function FloatingCodeExample({
+  code,
+  secret,
+  placeholder = MASKED_KEY,
+  compact = false,
+}: {
+  code: string;
+  secret?: RevealableSecret;
+  placeholder?: string;
+  compact?: boolean;
+}) {
+  const [copied, setCopied] = useState(false);
+  const [copying, setCopying] = useState(false);
+  const onCopy = async () => {
+    setCopying(true);
+    try {
+      // Only a readable key is masked in the code; anyone else's is already
+      // the env var.
+      const value = secret ? await secret.resolve() : null;
+      await copyToClipboard(
+        secret ? code.replaceAll(MASKED_KEY, value ?? placeholder) : code,
+      );
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } finally {
+      setCopying(false);
+    }
+  };
+  return (
+    <div className="relative overflow-hidden rounded-xl border border-terminal-edge bg-terminal">
+      <pre
+        className={cn(
+          terminalCodeClass,
+          "m-0 max-h-[360px] overflow-auto px-4 py-3.5 pr-24 text-[12.5px]",
+          compact ? "leading-[22px]" : "leading-7",
+        )}
+      >
+        <HighlightedCurl code={code} />
+      </pre>
+      <UnstyledButton
+        type="button"
+        onClick={onCopy}
+        disabled={copying}
+        className="absolute top-2.5 right-2.5 inline-flex h-7 items-center gap-1.5 rounded-md border border-terminal-edge px-2.5 text-xs font-medium text-terminal-muted transition-colors hover:text-terminal-emphasis"
+      >
+        {copied ? (
+          <Check className="size-3.5" />
+        ) : (
+          <Copy className="size-3.5" />
+        )}
+        <span>{copied ? "Copied" : "Copy"}</span>
+      </UnstyledButton>
+    </div>
+  );
+}
+
 /** A multi-line example with a header bar naming the language. */
 export function CodeExample({
   language,
@@ -1060,18 +1271,18 @@ function HighlightedCurl({ code }: { code: string }) {
     const [, indent, command, rest] =
       line.match(/^(\s*)(curl|-H|-d)?(.*)$/) ?? [];
     return (
-      // biome-ignore lint/suspicious/noArrayIndexKey: lines are positional and never reorder
+      // oxlint-disable-next-line react/no-array-index-key -- lines are positional and never reorder
       <span key={lineIndex}>
         <span>{indent}</span>
         {command && <span className="text-primary">{command}</span>}
-        {rest.split(/("[^"]*")/).map((part, partIndex) =>
-          part.startsWith('"') ? (
-            // biome-ignore lint/suspicious/noArrayIndexKey: parts are positional and never reorder
+        {rest.split(/("[^"]*"|'[^']*')/).map((part, partIndex) =>
+          /^["']/.test(part) ? (
+            // oxlint-disable-next-line react/no-array-index-key -- parts are positional and never reorder
             <span key={partIndex} className="text-terminal-success">
               {part}
             </span>
           ) : (
-            // biome-ignore lint/suspicious/noArrayIndexKey: parts are positional and never reorder
+            // oxlint-disable-next-line react/no-array-index-key -- parts are positional and never reorder
             <span key={partIndex}>{part}</span>
           ),
         )}

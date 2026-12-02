@@ -32,7 +32,7 @@ export interface OpenaiToConverseResult {
   openaiContext: OpenaiContext;
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: translator touches fields Zod schemas don't yet describe
+// oxlint-disable-next-line typescript/no-explicit-any -- translator touches fields Zod schemas don't yet describe
 type Loose = any;
 
 /**

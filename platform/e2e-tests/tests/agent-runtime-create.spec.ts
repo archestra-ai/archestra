@@ -49,47 +49,32 @@ test("creates Claude Code from the catalog and explains the account connection a
       page.getByRole("radiogroup", { name: "Runtime", exact: true }),
     ).toHaveCount(0);
     const authenticationRow = page.getByRole("button", {
-      name: /^Whose Claude account runs it/,
+      name: /^Credentials to use/,
     });
     await expect(authenticationRow).toHaveAttribute("aria-expanded", "true");
-    await expect(authenticationRow.getByRole("img")).toHaveCount(0);
-    await page.getByRole("radio", { name: /A company API key/ }).click();
-    const attention = authenticationRow.getByRole("img", {
-      name: "Select a provider and Claude model",
+    // The runtime's own setting is each person's Claude subscription, so a
+    // new agent starts with that card alone, whatever connection its creator
+    // has.
+    const subscription = page.getByRole("checkbox", {
+      name: /Each person's Claude subscription/,
     });
-    await expect(attention).toBeVisible();
-    await attention.hover();
-    await expect(page.getByRole("tooltip")).toHaveText(
-      "Select a provider and Claude model",
-    );
-    const iconBounds = await attention.boundingBox();
-    await expect(async () => {
-      const tooltipBounds = await page
-        .locator('[data-slot="tooltip-content"]')
-        .boundingBox();
-      expect(iconBounds).not.toBeNull();
-      expect(tooltipBounds).not.toBeNull();
-      if (!iconBounds || !tooltipBounds)
-        throw new Error("Missing tooltip or icon bounds");
-      expect(
-        Math.abs(
-          tooltipBounds.x +
-            tooltipBounds.width / 2 -
-            (iconBounds.x + iconBounds.width / 2),
-        ),
-      ).toBeLessThan(4);
-      expect(tooltipBounds.y + tooltipBounds.height).toBeLessThanOrEqual(
-        iconBounds.y,
-      );
-    }).toPass();
-    await expect(
-      page.getByRole("button", {
-        name: /^(Select a Claude model|No models available)$/,
-      }),
-    ).toBeVisible();
-    await page
-      .getByRole("radio", { name: /Each person's Claude subscription/ })
-      .click();
+    const companyKey = page.getByRole("checkbox", {
+      name: /Provider API key/,
+    });
+    await expect(subscription).toBeChecked();
+    await expect(companyKey).not.toBeChecked();
+    await expect(authenticationRow.getByRole("img")).toHaveCount(0);
+    // With neither card ticked the form shows the inline validation alert and
+    // keeps the accordion header free of a duplicate warning icon.
+    await subscription.uncheck();
+    await expect(subscription).not.toBeChecked();
+    await expect(companyKey).not.toBeChecked();
+    await expect(authenticationRow.getByRole("img")).toHaveCount(0);
+    await expect(page.getByText("Select at least one option.")).toBeVisible();
+    await subscription.check();
+    await expect(subscription).toBeChecked();
+    await expect(companyKey).not.toBeChecked();
+    await expect(page.getByText("Select at least one option.")).toHaveCount(0);
     await expect(authenticationRow.getByRole("img")).toHaveCount(0);
 
     const submitButton = page.getByTestId(E2eTestId.AgentSetupSubmitButton);
@@ -112,17 +97,19 @@ test("creates Claude Code from the catalog and explains the account connection a
     expect(created.runtime).toMatchObject({
       command: ["archestra-claude-code"],
       claudeCode: { authentication: "subscription" },
+      accountLock: "subscription",
       inferenceProtocol: "anthropic",
     });
-    // Creating opens the agent's own page, which lists the missing Claude
-    // account before the agent can run.
+    // Creating opens the agent's own page. Its account card says the
+    // creator's runs use their own subscription, and offers the sign-in they
+    // still need before the agent can run.
     await expect(page).toHaveURL(new RegExp(`/agents/${agentId}$`));
-    const setup = page.getByRole("status", { name: "Agent setup" });
+    const work = page.getByRole("region", { name: "Give it work" });
     await expect(
-      setup.getByText("Claude subscription", { exact: true }),
+      work.getByText("Uses your personal subscription", { exact: true }),
     ).toBeVisible();
     await expect(
-      setup.getByRole("button", { name: "Sign in with Claude", exact: true }),
+      work.getByRole("button", { name: "Sign in", exact: true }),
     ).toBeVisible();
   } finally {
     if (agentId) await deleteAgent(request, agentId);
@@ -169,7 +156,9 @@ test("configures popular agent templates and preserves the creation wizard", asy
     await change();
     expect((await response).ok()).toBe(true);
     await expect(
-      page.getByRole("button", { name: "Add runtime", exact: true }),
+      page.getByRole("button", {
+        name: /^(Add runtime|Create custom runtime)$/,
+      }),
     ).toBeEnabled();
   };
   const remove = (name: string) =>

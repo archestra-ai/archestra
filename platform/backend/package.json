@@ -1,6 +1,6 @@
 {
   "name": "@backend",
-  "version": "1.5.0-rc.41",
+  "version": "1.5.0-rc.47",
   "description": "",
   "author": "",
   "private": true,
@@ -16,22 +16,23 @@
   ],
   "scripts": {
     "build": "tsdown && pnpm run sentry:sourcemaps",
-    "start": "NODE_ENV=production ./scripts/start-production.sh",
+    "start": "NODE_ENV=production node ./scripts/start-production.mjs",
     "dev": "tsdown --watch",
     "dev:debug": "DEBUG=1 tsdown --watch",
     "test": "node ../scripts/check-workspace.mjs test",
     "test:shutdown": "node scripts/request-shutdown.test.mjs",
     "test:shutdown:startup": "node --test scripts/shutdown-startup.test.mjs",
     "benchmark:queries": "vitest run --config vitest.queries.config.ts",
-    "test:migration-upgrades": "node --test scripts/migration-upgrades.test.mjs scripts/migration-tag-upgrades.test.mjs scripts/create-statistics-index.test.mjs scripts/concurrent-index-leftovers.test.mjs scripts/sre-role-permission-migration.test.mjs",
+    "test:migration-upgrades": "node --test scripts/migration-upgrades.test.mjs scripts/migration-tag-upgrades.test.mjs scripts/create-statistics-index.test.mjs scripts/concurrent-index-leftovers.test.mjs scripts/spinner-free-output.test.mjs scripts/sre-role-permission-migration.test.mjs",
     "test:migration-lock:postgres": "node --test scripts/migrate-with-lock.postgres.test.mjs",
     "test:permission-upgrade": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx --test scripts/resource-permissions-upgrade.test.mjs",
     "test:llm-limits:postgres": "tsx --tsconfig standalone-scripts.tsconfig.json src/test/llm-limits/postgres.integration.ts",
     "test:model-cleanup:postgres": "tsx --tsconfig standalone-scripts.tsconfig.json --test src/test/model-cleanup.postgres.ts",
+    "test:name-claims:postgres": "tsx --tsconfig standalone-scripts.tsconfig.json --test src/test/name-claims.postgres.ts",
     "test:agent-transcripts:postgres": "tsx --tsconfig standalone-scripts.tsconfig.json --test src/test/agent-transcripts.postgres.ts",
-    "lint": "biome check",
-    "lint:fix": "biome check --write",
-    "lint:fix:unsafe": "biome check --write --unsafe",
+    "lint": "oxlint && oxfmt --check",
+    "lint:fix": "oxlint --fix && oxfmt",
+    "lint:fix:unsafe": "oxlint --fix --fix-suggestions --fix-dangerously && oxfmt",
     "check:ci": "node ../scripts/check-workspace.mjs ci",
     "check:commit": "node ../scripts/check-workspace.mjs commit",
     "knip": "pnpm knip:dev && pnpm knip:production",
@@ -73,7 +74,7 @@
     "codegen:archestra-mcp-server-docs": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/codegen-archestra-mcp-server-docs.ts",
     "codegen:tool-search-texts": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/codegen-tool-search-texts.ts",
     "codegen:openapi": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/codegen-openapi.ts",
-    "codegen": "pnpm codegen:appa-guide && pnpm codegen:openapi && pnpm codegen:access-control-docs && pnpm codegen:archestra-mcp-server-docs",
+    "codegen": "pnpm codegen:appa-guide && TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/codegen-all.ts",
     "sentry:sourcemaps": "if [ -n \"$SENTRY_AUTH_TOKEN\" ]; then sentry-cli --url https://de.sentry.io/ sourcemaps inject --org archestra --project archestra-platform-backend ./dist && sentry-cli --url https://de.sentry.io/ sourcemaps upload --org archestra --project archestra-platform-backend --release \"${VERSION:-dev}\" ./dist; else echo 'Skipping Sentry source map upload (SENTRY_AUTH_TOKEN not set)'; fi"
   },
   "dependencies": {
@@ -115,6 +116,7 @@
     "@fastify/formbody": "^8.0.2",
     "@fastify/http-proxy": "^11.4.4",
     "@fastify/otel": "^0.17.1",
+    "@fastify/static": "^10.1.12",
     "@fastify/swagger": "^9.7.0",
     "@gitbeaker/rest": "^43.8.0",
     "@google/genai": "^1.44.0",
@@ -224,9 +226,9 @@
     "knip": "^6.43.0",
     "msw": "^2.14.6",
     "tsdown": "^0.21.0",
+    "tsrs": "catalog:",
     "tsx": "^4.21.0",
     "typescript": "catalog:",
-    "typescript-7": "catalog:",
-    "vitest": "^4.1.11"
+    "vitest": "^5.1.1"
   }
 }

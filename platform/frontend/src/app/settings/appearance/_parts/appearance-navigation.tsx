@@ -1,11 +1,19 @@
 "use client";
 
 import { MessageSquare, PanelTop, Type } from "lucide-react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+import Link from "@/components/link";
 import { SectionSubnavLink } from "@/components/section-nav";
+import { usePathname } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import { APPEARANCE_PAGES } from "./appearance-pages";
+
+export const APPEARANCE_PAGE_LABELS: Readonly<Record<string, string>> =
+  Object.fromEntries(
+    APPEARANCE_PAGES.map((page) => [
+      `/settings/appearance/${page.id}`,
+      page.label,
+    ]),
+  );
 
 export function AppearanceSubnav() {
   const pathname = usePathname();
@@ -35,7 +43,7 @@ export function AppearancePagesRow() {
   return (
     <nav
       aria-label="Appearance pages"
-      className="flex flex-wrap gap-1 lg:hidden"
+      className="mb-6 flex flex-wrap gap-1 lg:hidden"
     >
       {APPEARANCE_PAGES.map((page) => {
         const active =

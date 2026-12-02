@@ -74,11 +74,22 @@ crate-type = ["cdylib"]
 # shell routed through the file-tracker battery (#959), a subagent's return
 # that a host can defer to its parent's decision, declared on the spawn as
 # `DeclaredReturn` (#960), and the archestra battery ruling the four MCP
-# server rules tools (#965).
-appa-runtime = { package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "b8d63cdded690af45b87393d33de8e7c472f939a", features = ["archestra"] }
-appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "b8d63cdded690af45b87393d33de8e7c472f939a" }
-appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "b8d63cdded690af45b87393d33de8e7c472f939a", features = ["postgres"] }
-appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "b8d63cdded690af45b87393d33de8e7c472f939a" }
+# server rules tools (#965); then OpenAPPA 0.47, whose Rig 0.46 needs Rust 1.97.1
+# (#879), and a deferral notice that tells the parent what to say (#1016); then
+# refusals typed with their deciding outcome, prior-effect waivers, session
+# settings (`auto_apply`, `line_variant`) pinned when a family opens, retry hints
+# on refusals, and a child's return floor observed, not held, where a family
+# accepts narrowings (#1027); then v0.48.0, and Annotator pins that earlier logs
+# stored untagged read again (#1033); then the archestra battery ruling the
+# two resource permission tools (#1057).
+appa-runtime = { package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "f7c7f1bd9781ff5eb416b99022db4d54f9619b3c", features = ["archestra"] }
+appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "f7c7f1bd9781ff5eb416b99022db4d54f9619b3c" }
+# The composed policy as the engine reads it, from which the host's approvers are
+# computed (`src/fragments.rs`).
+appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "f7c7f1bd9781ff5eb416b99022db4d54f9619b3c" }
+appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "f7c7f1bd9781ff5eb416b99022db4d54f9619b3c" }
+appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "f7c7f1bd9781ff5eb416b99022db4d54f9619b3c", features = ["postgres"] }
+appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "f7c7f1bd9781ff5eb416b99022db4d54f9619b3c" }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "experimental_metrics_custom_reader", "spec_unstable_metrics_views"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

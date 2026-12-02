@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { vi } from "vitest";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
@@ -379,15 +380,15 @@ describe("Agent Runtime tiers: GET /api/organization/agent-runtime-tiers and PAT
     expect(await workspaceOf("Kind")).toBeNull();
   });
 
-  test("saves CPU bounds and memory and disk sizes above the former caps", async () => {
+  test("saves CPU bounds, memory up to its bound and a disk size above the former cap", async () => {
     for (const cpu of [0.1, 1.001, 256]) {
       const response = await patch({
         agentRuntimeTiers: {
           tiers: [
             tier("S", cpu, {
               cpuLimit: cpu,
-              memoryRequestMiB: 4194304,
-              memoryLimitMiB: 4194304,
+              memoryRequestMiB: 1048576,
+              memoryLimitMiB: 1048576,
               workspaceGiB: 2048,
             }),
           ],
@@ -398,11 +399,31 @@ describe("Agent Runtime tiers: GET /api/organization/agent-runtime-tiers and PAT
       expect((await read()).tiers[0]).toMatchObject({
         cpuRequest: cpu,
         cpuLimit: cpu,
-        memoryRequestMiB: 4194304,
-        memoryLimitMiB: 4194304,
+        memoryRequestMiB: 1048576,
+        memoryLimitMiB: 1048576,
         workspaceGiB: 2048,
       });
     }
+  });
+
+  test("refuses an explicit memory amount above 1024 GiB, naming the tier", async () => {
+    const response = await patch({
+      agentRuntimeTiers: {
+        tiers: [
+          tier("S", 1),
+          tier("Huge", 1, {
+            memoryRequestMiB: 99_999_999 * 1024,
+            memoryLimitMiB: null,
+          }),
+        ],
+        defaultTier: "S",
+      },
+    });
+
+    expect(response.statusCode, response.body).toBe(400);
+    expect(response.json().error.message).toBe(
+      "Tier Huge: the memory request is at most 1024 GiB",
+    );
   });
 
   test("refuses CPU outside 0.1–256, a limit below its request, a repeated name and a default that is not in the list", async () => {
@@ -625,12 +646,37 @@ describe("Agent Runtime tiers: GET /api/organization/agent-runtime-tiers and PAT
     ).toEqual(["Small", "Large"]);
   });
 
-  test("members who may update other agent settings cannot change the tiers", async ({
+  // The route's own permission (organizationSettings:update) is the whole
+  // gate: no built-in role is needed on top of it, so a custom role and a
+  // service account (Terraform) manage the tiers like any other setting.
+  test("whoever may update organization settings changes the tiers, a service account included", async ({
     makeUser,
     makeMember,
+    makeServiceAccount,
   }) => {
     user = await makeUser();
     await makeMember(user.id, organizationId, { role: "member" });
+    const asMember = await patch({
+      agentRuntimeTiers: { tiers: [tier("S", 1)], defaultTier: "S" },
+    });
+    expect(asMember.statusCode, asMember.body).toBe(200);
+
+    const serviceAccount = await makeServiceAccount(organizationId);
+    user = { ...user, id: serviceAccountUserId(serviceAccount.id) };
+    const asServiceAccount = await patch({
+      agentRuntimeTiers: { tiers: [tier("M", 2)], defaultTier: "M" },
+    });
+    expect(asServiceAccount.statusCode, asServiceAccount.body).toBe(200);
+    expect(
+      (await read()).tiers.map((entry: { name: string }) => entry.name),
+    ).toEqual(["M"]);
+  });
+
+  test("without that permission the tiers are refused", async () => {
+    vi.mocked(hasPermission).mockResolvedValue({
+      success: false,
+      error: new Error("Forbidden"),
+    });
     const response = await patch({
       agentRuntimeTiers: { tiers: [tier("S", 1)], defaultTier: "S" },
     });

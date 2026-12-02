@@ -1,7 +1,7 @@
 "use client";
 
-import { useParams } from "next/navigation";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
+import { useParams } from "@/lib/navigation";
 import { ServiceAccountDetailPage } from "../_parts/service-account-detail-page";
 
 export default function ServiceAccountPage() {

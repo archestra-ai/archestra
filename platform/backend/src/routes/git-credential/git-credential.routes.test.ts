@@ -1,4 +1,5 @@
 import { ADMIN_ROLE_NAME } from "@archestra/shared";
+import { http, passthrough } from "msw";
 import {
   createFastifyInstance,
   type FastifyInstanceWithZod,
@@ -11,7 +12,6 @@ import { useMswServer } from "@/test/msw";
 import { registerRoutePermissions } from "@/test/route-permissions";
 import routes from "./git-credential.routes";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle fixture, not a React hook
 const server = useMswServer();
 const GITLAB = "https://gitlab.example.test";
 const TOKEN = "glpat-credential-routes";
@@ -104,5 +104,33 @@ describe("Git credential routes", () => {
       url: "/api/git-credentials",
     });
     expect(listed.json()).toEqual([]);
+  });
+
+  test("says once, in plain words, that the GitLab host did not answer", async () => {
+    // A real connection to a closed local port, so the error is the one Node's
+    // fetch produces ("fetch failed" with ECONNREFUSED as its cause).
+    server.use(
+      http.get("http://127.0.0.1:1/api/v4/personal_access_tokens/self", () =>
+        passthrough(),
+      ),
+    );
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/git-credentials/gitlab",
+      payload: {
+        name: "Unreachable",
+        gitlabUrl: "http://127.0.0.1:1",
+        token: TOKEN,
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+    // One "could not" clause and a plain cause: not "Could not check the token
+    // with …: Could not reach …: fetch failed". Which plain cause depends on
+    // whether the interceptor keeps the system error, so both are accepted.
+    expect(response.json().error.message).toMatch(
+      /^Could not reach 127\.0\.0\.1:1: (nothing answered at that address|the server did not answer)\. Check the GitLab URL\.$/,
+    );
   });
 });

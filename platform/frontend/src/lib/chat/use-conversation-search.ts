@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   ENCRYPTED_CHAT_DRAFT_SHORTCUT_EVENT,
@@ -11,6 +10,7 @@ import {
 } from "@/consts";
 import { useFeature } from "@/lib/config/config.query";
 import { usePlatform } from "@/lib/hooks/use-platform";
+import { useRouter } from "@/lib/navigation";
 
 export function useConversationSearch() {
   const router = useRouter();

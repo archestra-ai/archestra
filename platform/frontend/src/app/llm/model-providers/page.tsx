@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  type archestraApiTypes,
   DEFAULT_CREDENTIAL_GRANTS,
   E2eTestId,
   formatSecretStorageType,
@@ -19,11 +18,9 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import Image from "next/image";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
+import { toast } from "sonner";
 import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
 import { CreateLlmProviderApiKeyDialog } from "@/components/create-llm-provider-api-key-dialog";
 import { CreatedByCell } from "@/components/created-by-cell";
@@ -36,6 +33,7 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import Image from "@/components/image";
 import { LabelTags } from "@/components/label-tags";
 import {
   deserializeExtraHeaders,
@@ -46,6 +44,11 @@ import {
   PROVIDER_CONFIG,
   serializeExtraHeaders,
 } from "@/components/llm-provider-api-key-form";
+import {
+  DeleteApiKeyDescription,
+  knowledgeBaseUsagesOf,
+  PROVIDER_KEY_CONFIRM_DELAY_MS,
+} from "@/components/llm-provider-key-delete";
 import { LlmProviderSelectItems } from "@/components/llm-provider-select-items";
 import { PageLayout } from "@/components/page-layout";
 import {
@@ -56,7 +59,6 @@ import { ResourceAccessSection } from "@/components/resource-access-section";
 import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import { SearchInput } from "@/components/search-input";
-import { SettingsLink } from "@/components/settings-link";
 import { StandardFormDialog } from "@/components/standard-dialog";
 import { TableRowActions } from "@/components/table-row-actions";
 import { BulkActions } from "@/components/ui/bulk-actions-bar";
@@ -86,6 +88,7 @@ import {
 } from "@/lib/auth/auth.query";
 import { holdsItemGrant } from "@/lib/auth/auth.utils";
 import { reportBulkOutcome } from "@/lib/bulk-action";
+import { useMyClaudeCodeAccount } from "@/lib/claude-code-account.query";
 import { useFeature } from "@/lib/config/config.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import {
@@ -103,11 +106,17 @@ import {
   useLlmProviderApiKeys,
   useUpdateLlmProviderApiKey,
 } from "@/lib/llm-provider-api-keys.query";
+import { useRouter } from "@/lib/navigation";
 import { useOauthClients } from "@/lib/oauth-clients.query";
-import { useOrganization } from "@/lib/organization.query";
 import { githubOrganizationLabel } from "@/lib/organization-subscription";
+import { useOrganization } from "@/lib/organization.query";
 import { useAllVirtualApiKeys } from "@/lib/virtual-api-keys.query";
+import { ClaudeCodeSubscriptionCard } from "./_parts/claude-code-subscription-card";
 import { CopilotOrganizationConnectDialog } from "./_parts/copilot-organization-connect-dialog";
+import {
+  MODEL_PROVIDERS_TITLE,
+  useModelProvidersTabs,
+} from "./_parts/model-providers-tabs";
 import { OrganizationSubscriptionCards } from "./_parts/organization-subscription-cards";
 import {
   buildSubscriptionOffers,
@@ -140,7 +149,9 @@ const DEFAULT_FORM_VALUES: LlmProviderApiKeyFormValues = {
 export default function ApiKeysPage() {
   const router = useRouter();
   const docsUrl = getFrontendDocsUrl("llm-proxy/providers");
-  const { searchParams, updateQueryParams } = useDataTableQueryParams();
+  const tabs = useModelProvidersTabs();
+  const { searchParams, updateQueryParams, setFilters } =
+    useDataTableQueryParams();
   const search = searchParams.get("search") || "";
   const providerFilter = searchParams.get("provider") || "all";
   // Label filtering is server-side, so the value rides the list query.
@@ -162,7 +173,7 @@ export default function ApiKeysPage() {
     search || providerFilter !== "all" || labelsFilter || hasActiveScopeFilters,
   );
   const clearFilters = () =>
-    updateQueryParams({
+    setFilters({
       search: null,
       provider: null,
       labels: null,
@@ -202,6 +213,18 @@ export default function ApiKeysPage() {
 
   const azureOpenAiEntraIdEnabled = useFeature("azureOpenAiEntraIdEnabled");
   const anthropicKeylessAuthEnabled = useFeature("anthropicKeylessAuthEnabled");
+  const agentRuntimeEnabled = useFeature("agentRuntime") === true;
+  const canConnectClaudeCode =
+    providerCatalog.canAddPersonalSubscription("anthropic");
+  const myClaudeCodeAccount = useMyClaudeCodeAccount(
+    agentRuntimeEnabled,
+    false,
+  );
+  const showClaudeCodeCard =
+    agentRuntimeEnabled &&
+    (canConnectClaudeCode ||
+      myClaudeCodeAccount.data?.state === "connected" ||
+      myClaudeCodeAccount.data?.state === "expired");
 
   // Dialog states
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
@@ -211,7 +234,7 @@ export default function ApiKeysPage() {
   const linkedCreate = useMemo(
     (): Partial<LlmProviderApiKeyFormValues> | undefined =>
       isSupportedProvider(createProvider) &&
-      providerCatalog.canAddKey(createProvider)
+      providerCatalog.canAddApiKey(createProvider)
         ? {
             provider: createProvider,
             initialGrants: createShared
@@ -232,9 +255,11 @@ export default function ApiKeysPage() {
     useState<LlmProviderApiKeyResponse | null>(null);
 
   const editId = searchParams.get("edit");
-  const { data: editingApiKeyFromUrl } = useLlmProviderApiKey(
-    editId ?? undefined,
-  );
+  const {
+    data: editingApiKeyFromUrl,
+    isSuccess: editLookupAnswered,
+    isError: editLookupFailed,
+  } = useLlmProviderApiKey(editId ?? undefined);
   const {
     entity: editingApiKey,
     open: openEditDialog,
@@ -243,6 +268,25 @@ export default function ApiKeysPage() {
     paramName: "edit",
     entityFromUrl: editingApiKeyFromUrl ?? null,
   });
+  // A link to a key that was deleted since, or was never shared with this
+  // person, used to open the page with nothing on it to say so and the id
+  // still in the address. Say it once and drop the id. Only an answer counts:
+  // a lookup that failed (server error, no network) says nothing about the key.
+  const editIdNotFound =
+    editId !== null && editLookupAnswered && !editingApiKeyFromUrl;
+  useEffect(() => {
+    if (!editIdNotFound) return;
+    toast.error("This API key does not exist or is not shared with you");
+    closeEditDialog();
+  }, [editIdNotFound, closeEditDialog]);
+
+  useEffect(() => {
+    if (editId && editLookupFailed && !editingApiKeyFromUrl) {
+      toast.error(
+        "Could not load this API key. Refresh the page to try again.",
+      );
+    }
+  }, [editId, editLookupFailed, editingApiKeyFromUrl]);
 
   const selectedApiKeyId = selectedApiKey?.id ?? null;
   const { data: blockingVirtualKeys, isPending: isLoadingVirtualKeys } =
@@ -284,7 +328,7 @@ export default function ApiKeysPage() {
   });
   const [editLabels, setEditLabels] = useState<ProfileLabel[]>([]);
   // The permissions section keeps its edits in its own form. This dialog's
-  // Test & Save is the only Save on screen, so it commits them too.
+  // Test & save is the only Save on screen, so it commits them too.
   const permissionsSave = useRef<(() => Promise<void>) | null>(null);
   const registerPermissionsSave = useCallback(
     (save: (() => Promise<void>) | null) => {
@@ -356,7 +400,15 @@ export default function ApiKeysPage() {
       await updateMutation.mutateAsync({
         id: editingApiKey.id,
         data: {
-          name: values.name.trim() || undefined,
+          // A cleared name falls back to the name the field shows as its
+          // placeholder, as it does when a key is created. Leaving it out
+          // would keep the old name while the toast reports a save.
+          name:
+            values.name.trim() ||
+            (values.authMethod === "subscription" &&
+            editingApiKey.subscriptionKind
+              ? SUBSCRIPTION_CREDENTIALS[editingApiKey.subscriptionKind].label
+              : providerCatalog.label(editingApiKey.provider)),
           apiKey:
             !isBedrockSigV4 && apiKeyChanged
               ? (values.apiKey ?? undefined)
@@ -428,7 +480,7 @@ export default function ApiKeysPage() {
         data-testid={E2eTestId.AddChatApiKeyButton}
       >
         <Plus className="h-4 w-4" />
-        <span>Add API Key</span>
+        <span>Add API key</span>
       </Button>
       <ResourceListActions resource="llmProviderApiKey" />
     </div>
@@ -437,15 +489,18 @@ export default function ApiKeysPage() {
   const apiKeys = queriedApiKeys;
 
   /**
-   * Subscription offers shown as cards above the table. A provider the admins
-   * turned off is not offered at all, and neither is GitHub Copilot when only
-   * its personal subscriptions are off. A key that already connects it keeps
-   * its table row instead, so an admin can still see and delete it.
+   * Subscription offers shown as cards above the table, under the names the
+   * organization gave them. A personal subscription the admins turned off,
+   * alone or with its provider, is not offered at all. A key that already
+   * connects it keeps its table row instead, so an admin can still see and
+   * delete it.
    */
   const subscriptionOffers = useMemo(
     () =>
-      buildSubscriptionOffers(allApiKeys).filter(({ provider }) =>
-        providerCatalog.canAddKey(provider),
+      buildSubscriptionOffers(allApiKeys, {
+        label: providerCatalog.personalSubscriptionLabel,
+      }).filter(({ provider }) =>
+        providerCatalog.canAddPersonalSubscription(provider),
       ),
     [allApiKeys, providerCatalog],
   );
@@ -501,9 +556,11 @@ export default function ApiKeysPage() {
     return (
       buildSubscriptionOffers(
         allApiKeys.filter((key) => key.userId === currentUserId),
+        { label: providerCatalog.personalSubscriptionLabel },
       ).find(
         ({ kind, provider }) =>
-          kind === reconnectKind && providerCatalog.canAddKey(provider),
+          kind === reconnectKind &&
+          providerCatalog.canAddPersonalSubscription(provider),
       ) ?? null
     );
   }, [
@@ -680,11 +737,9 @@ export default function ApiKeysPage() {
                 className="rounded dark:invert"
               />
               <span className="truncate">{label}</span>
-              {(providerCatalog.isHidden(provider) ||
-                (provider === "github-copilot" &&
-                  providerCatalog.isCopilotPlanHidden(
-                    row.original.isGithubAppKey ? "enterprise" : "personal",
-                  ))) && <InlineTag className="shrink-0">Turned off</InlineTag>}
+              {providerCatalog.isKeyHidden(row.original) && (
+                <InlineTag className="shrink-0">Turned off</InlineTag>
+              )}
             </div>
           );
         },
@@ -799,13 +854,22 @@ export default function ApiKeysPage() {
 
   return (
     <PageLayout
-      title="Model Providers"
+      title={MODEL_PROVIDERS_TITLE}
+      tabs={tabs}
       description="Connect credentials for the LLM providers used in Chat and the LLM Proxy."
       actionButton={addApiKeyButton}
     >
       <div className="space-y-4">
         <SubscriptionProviderCards
           offers={subscriptionOffers}
+          leadingCards={
+            showClaudeCodeCard ? (
+              <ClaudeCodeSubscriptionCard
+                canConnect={canConnectClaudeCode}
+                name={providerCatalog.personalSubscriptionLabel("anthropic")}
+              />
+            ) : undefined
+          }
           currentUserId={currentUserId}
           // A viewer without key-read permission never gets a list, so their
           // cards state the offer rather than waiting forever on a query that
@@ -825,7 +889,7 @@ export default function ApiKeysPage() {
         />
 
         {/* Turned off by an admin, alone or with GitHub Copilot itself. */}
-        {enterprisePlansHidden ? null : (
+        {!apiKeyQueriesEnabled || enterprisePlansHidden ? null : (
           <OrganizationSubscriptionCards
             name={providerCatalog.enterprisePlanName}
             credentials={organizationSubscriptions}
@@ -864,107 +928,112 @@ export default function ApiKeysPage() {
           />
         )}
 
-        <div className="space-y-1 pt-1">
-          <h2 className="text-sm font-medium">Provider API keys</h2>
-          <p className="text-sm text-muted-foreground">
-            Keys for the providers that authenticate with an API key, shared
-            across the organization or kept to a team or person.
-          </p>
-        </div>
+        {apiKeyQueriesEnabled ? (
+          <>
+            <div className="space-y-1 pt-1">
+              <h2 className="text-sm font-medium">Provider API keys</h2>
+              <p className="text-sm text-muted-foreground">
+                Keys for the providers that authenticate with an API key, shared
+                across the organization or kept to a team or person.
+              </p>
+            </div>
 
-        <BulkActionsScope>
-          <CollectionFilters>
-            <FilterBar
-              onClearFilters={
-                hasActiveFilters ? () => clearFilters() : undefined
-              }
-              search={
-                <SearchInput
-                  isLoading={isFetching}
-                  objectNamePlural="credentials"
-                  searchFields={["name"]}
-                  paramName="search"
-                  className={filterSearchClass}
-                />
-              }
-            >
-              <ResourceAccessFilter
-                resource="llmProviderApiKey"
-                noun="credentials"
-              />
-              <Select
-                value={providerFilter}
-                onValueChange={(value) =>
-                  updateQueryParams({
-                    provider: value === "all" ? null : value,
-                  })
-                }
-              >
-                <SelectTrigger
-                  size="sm"
-                  aria-label="Filter by provider"
-                  className={filterControlClass({
-                    active: providerFilter !== "all",
-                  })}
+            <BulkActionsScope>
+              <CollectionFilters>
+                <FilterBar
+                  onClearFilters={
+                    hasActiveFilters ? () => clearFilters() : undefined
+                  }
+                  search={
+                    <SearchInput
+                      isLoading={isFetching}
+                      objectNamePlural="credentials"
+                      searchFields={["name"]}
+                      paramName="search"
+                      className={filterSearchClass}
+                    />
+                  }
                 >
-                  <SelectValue placeholder="All providers" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All providers</SelectItem>
-                  <LlmProviderSelectItems options={providerOptions} />
-                </SelectContent>
-              </Select>
-              <EntityLabelFilter
-                useLabelKeys={useLlmProviderApiKeyLabelKeys}
-                useLabelValues={useLlmProviderApiKeyLabelValues}
-                className={filterControlClass({
-                  active: Boolean(labelsFilter),
-                })}
-              />
-            </FilterBar>
-          </CollectionFilters>
+                  <ResourceAccessFilter
+                    resource="llmProviderApiKey"
+                    noun="credentials"
+                  />
+                  <Select
+                    value={providerFilter}
+                    onValueChange={(value) =>
+                      setFilters({
+                        provider: value === "all" ? null : value,
+                      })
+                    }
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      aria-label="Filter by provider"
+                      className={filterControlClass({
+                        active: providerFilter !== "all",
+                      })}
+                    >
+                      <SelectValue placeholder="All providers" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All providers</SelectItem>
+                      <LlmProviderSelectItems options={providerOptions} />
+                    </SelectContent>
+                  </Select>
+                  <EntityLabelFilter
+                    useLabelKeys={useLlmProviderApiKeyLabelKeys}
+                    useLabelValues={useLlmProviderApiKeyLabelValues}
+                    className={filterControlClass({
+                      active: Boolean(labelsFilter),
+                    })}
+                  />
+                </FilterBar>
+              </CollectionFilters>
 
-          <div data-testid={E2eTestId.ChatApiKeysTable}>
-            <BulkActions
-              count={selectedApiKeys.length}
-              noun="API key"
-              onClear={clearSelection}
-              busy={bulkDeleteMutation.isPending}
-              selectAllMatching={selectAllMatching}
-            >
-              <PermissionButton
-                permissions={{}}
-                disabled={!canDeleteSelected}
-                tooltip={
-                  canDeleteSelected
-                    ? undefined
-                    : "You can't delete every selected API key"
-                }
-                variant="destructive"
-                size="sm"
-                onClick={() => setIsBulkDeleteDialogOpen(true)}
-              >
-                <Trash2 className="h-4 w-4" />
-                <span>Delete</span>
-              </PermissionButton>
-            </BulkActions>
-            <DataTable
-              columns={columns}
-              data={rows}
-              getRowId={(row) => row.id}
-              rowSelection={rowSelection}
-              onRowSelectionChange={setRowSelection}
-              onPageRowIdsChange={onPageRowIdsChange}
-              hideSelectedCount
-              isLoading={permissionsPending || isFetching}
-              emptyIcon={Boxes}
-              emptyMessage="No credentials configured"
-              hasActiveFilters={hasActiveFilters}
-              filteredEmptyMessage="No LLM provider credentials match your filters"
-              onClearFilters={clearFilters}
-            />
-          </div>
-        </BulkActionsScope>
+              <div data-testid={E2eTestId.ChatApiKeysTable}>
+                <BulkActions
+                  count={selectedApiKeys.length}
+                  noun="API key"
+                  onClear={clearSelection}
+                  busy={bulkDeleteMutation.isPending}
+                  selectAllMatching={selectAllMatching}
+                >
+                  <PermissionButton
+                    permissions={{}}
+                    disabled={!canDeleteSelected}
+                    tooltip={
+                      canDeleteSelected
+                        ? undefined
+                        : "You can't delete every selected API key"
+                    }
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => setIsBulkDeleteDialogOpen(true)}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    <span>Delete</span>
+                  </PermissionButton>
+                </BulkActions>
+                <DataTable
+                  urlPagination
+                  columns={columns}
+                  data={rows}
+                  getRowId={(row) => row.id}
+                  rowSelection={rowSelection}
+                  onRowSelectionChange={setRowSelection}
+                  onPageRowIdsChange={onPageRowIdsChange}
+                  hideSelectedCount
+                  isLoading={permissionsPending || isFetching}
+                  emptyIcon={Boxes}
+                  emptyMessage="No credentials configured"
+                  hasActiveFilters={hasActiveFilters}
+                  filteredEmptyMessage="No LLM provider credentials match your filters"
+                  onClearFilters={clearFilters}
+                />
+              </div>
+            </BulkActionsScope>
+          </>
+        ) : null}
 
         {/* Create Dialog */}
         <CreateLlmProviderApiKeyDialog
@@ -974,7 +1043,7 @@ export default function ApiKeysPage() {
             if (!open) clearSetupParams(["create", "access"]);
           }}
           defaultValues={linkedCreate}
-          title="Add API Key"
+          title="Add API key"
           description="Add a new LLM provider API key for use in Chat and LLM Proxy"
         />
         {activeSubscription && (
@@ -1024,7 +1093,7 @@ export default function ApiKeysPage() {
           onOpenChange={(open) => {
             if (!open) closeEditDialog();
           }}
-          title="Edit API Key"
+          title="Edit API key"
           description={
             editingApiKey?.isSystem
               ? "Update who can reach this key"
@@ -1041,7 +1110,7 @@ export default function ApiKeysPage() {
                 {updateMutation.isPending && (
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                 )}
-                <span>{editingApiKey?.isSystem ? "Save" : "Test & Save"}</span>
+                <span>{editingApiKey?.isSystem ? "Save" : "Test & save"}</span>
               </Button>
             </>
           }
@@ -1106,7 +1175,7 @@ export default function ApiKeysPage() {
           open={isDeleteDialogOpen}
           onOpenChange={setIsDeleteDialogOpen}
           title={
-            deletingSubscription ? "Disconnect subscription" : "Delete API Key"
+            deletingSubscription ? "Disconnect subscription" : "Delete API key"
           }
           description={
             <DeleteApiKeyDescription
@@ -1131,8 +1200,8 @@ export default function ApiKeysPage() {
           isPending={deleteMutation.isPending}
           onConfirm={handleDelete}
           confirmDisabled={deleteBlocked}
-          confirmDelayMs={CONFIRM_DELAY_MS}
-          confirmLabel={deletingSubscription ? "Disconnect" : "Delete API Key"}
+          confirmDelayMs={PROVIDER_KEY_CONFIRM_DELAY_MS}
+          confirmLabel={deletingSubscription ? "Disconnect" : "Delete API key"}
           pendingLabel={
             deletingSubscription ? "Disconnecting..." : "Deleting..."
           }
@@ -1145,7 +1214,7 @@ export default function ApiKeysPage() {
             selectedApiKeys.length === 1 ? "API key" : "API keys"
           }? This cannot be undone. Virtual keys and OAuth clients that use only these keys will be deleted too. Knowledge base jobs that use them stop until you choose another key.`}
           isPending={bulkDeleteMutation.isPending}
-          confirmDelayMs={CONFIRM_DELAY_MS}
+          confirmDelayMs={PROVIDER_KEY_CONFIRM_DELAY_MS}
           onConfirm={() => {
             bulkDeleteMutation.mutate(selectedApiKeys, {
               onSuccess: (outcome) => {
@@ -1166,210 +1235,4 @@ export default function ApiKeysPage() {
       </div>
     </PageLayout>
   );
-}
-
-function DeleteApiKeyDescription({
-  apiKey,
-  isSubscription,
-  githubAppOrganization,
-  knowledgeBaseUsages,
-  virtualKeys,
-  oauthClients,
-  isLoading,
-}: {
-  apiKey: LlmProviderApiKeyResponse | null;
-  isSubscription: boolean;
-  /** For an organization subscription: where its GitHub App stays installed. */
-  githubAppOrganization: string | null;
-  /** Knowledge base jobs ("embedding", "OCR") configured with this key. */
-  knowledgeBaseUsages: string[];
-  virtualKeys: MappedVirtualKey[];
-  oauthClients: MappedOauthClient[];
-  isLoading: boolean;
-}) {
-  if (!apiKey) {
-    return null;
-  }
-
-  // Credentials that mapped only this key are deleted with it; the rest keep
-  // their other providers and need no notice. The lists come from what the
-  // dialog fetched, which covers what a key maps in practice.
-  const deletedVirtualKeys = virtualKeys.filter(virtualKeyGoesWithProviderKey);
-  const deletedOauthClients = oauthClients.filter(
-    oauthClientGoesWithProviderKey,
-  );
-  const sentences = [
-    deletionSentence({
-      virtualKeys: deletedVirtualKeys.length,
-      oauthClients: deletedOauthClients.length,
-    }),
-    knowledgeBaseSentence(knowledgeBaseUsages),
-  ].filter((sentence) => sentence !== "");
-  const appSentence = githubAppOrganization
-    ? ` The GitHub App stays installed on ${githubAppOrganization}. Uninstall it on GitHub if you no longer need it.`
-    : "";
-
-  if (sentences.length === 0 && !isLoading) {
-    // Distinct keys: the two branches share a tag, so without them React would
-    // reconcile the element in place and remove its bare text nodes, which
-    // crashes a machine-translated page.
-    return isSubscription ? (
-      <span key="disconnect">
-        Disconnect "{apiKey.name}"? Anything using it stops working until you
-        sign in again.{appSentence}
-      </span>
-    ) : (
-      <span key="delete">
-        Are you sure you want to delete "{apiKey.name}"? This action cannot be
-        undone.
-      </span>
-    );
-  }
-
-  const lead = [
-    ...sentences,
-    isSubscription ? "" : "This cannot be undone.",
-    appSentence.trim(),
-  ]
-    .filter((sentence) => sentence !== "")
-    .join(" ");
-  const shownVirtualKeys = deletedVirtualKeys.slice(0, 5);
-  const moreVirtualKeys = deletedVirtualKeys.length - shownVirtualKeys.length;
-  const shownOauthClients = deletedOauthClients.slice(0, 5);
-  const moreOauthClients =
-    deletedOauthClients.length - shownOauthClients.length;
-
-  return (
-    <div className="space-y-4 text-sm">
-      <p>
-        <span>{lead}</span>
-      </p>
-
-      {isLoading && (
-        <p className="text-muted-foreground">Checking credential mappings...</p>
-      )}
-
-      {shownVirtualKeys.length > 0 && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-3">
-            <p className="font-medium">Virtual API keys</p>
-            <Link
-              className="text-primary underline-offset-4 hover:underline"
-              href={`/llm/proxy/virtual-keys?providerApiKeyId=${apiKey.id}`}
-            >
-              View all
-            </Link>
-          </div>
-          <ul className="space-y-2">
-            {shownVirtualKeys.map((key) => (
-              <li
-                key={key.id}
-                className="rounded-md border bg-muted/30 px-3 py-2"
-              >
-                <div className="font-medium">{key.name}</div>
-                <div className="text-muted-foreground">
-                  Token starts with {key.tokenStart}...
-                </div>
-              </li>
-            ))}
-          </ul>
-          {moreVirtualKeys > 0 && (
-            <p className="text-muted-foreground">
-              <span>{`${moreVirtualKeys} more will be deleted.`}</span>
-            </p>
-          )}
-        </div>
-      )}
-      {shownOauthClients.length > 0 && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-3">
-            <p className="font-medium">OAuth clients</p>
-            <SettingsLink
-              className="text-primary underline-offset-4 hover:underline"
-              href={`/settings/oauth-clients?type=llm&providerApiKeyId=${apiKey.id}`}
-              fallback={null}
-            >
-              View all
-            </SettingsLink>
-          </div>
-          <ul className="space-y-2">
-            {shownOauthClients.map((client) => (
-              <li
-                key={client.id}
-                className="rounded-md border bg-muted/30 px-3 py-2"
-              >
-                <div className="font-medium">{client.name}</div>
-                <div className="break-all text-muted-foreground">
-                  {client.clientId}
-                </div>
-              </li>
-            ))}
-          </ul>
-          {moreOauthClients > 0 && (
-            <p className="text-muted-foreground">
-              <span>{`${moreOauthClients} more will be deleted.`}</span>
-            </p>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Time a delete or disconnect dialog stays unconfirmable, so its notice gets read. */
-const CONFIRM_DELAY_MS = 3000;
-
-type MappedVirtualKey =
-  archestraApiTypes.GetAllVirtualApiKeysResponses["200"]["data"][number];
-type MappedOauthClient =
-  archestraApiTypes.GetOauthClientsResponses["200"]["data"][number];
-
-/** True when nothing is left to route to once this provider key is gone. */
-function virtualKeyGoesWithProviderKey(key: MappedVirtualKey): boolean {
-  return !key.includeFutureProviders && key.providerApiKeys.length <= 1;
-}
-
-function oauthClientGoesWithProviderKey(client: MappedOauthClient): boolean {
-  return !client.includeFutureProviders && client.providerApiKeys.length <= 1;
-}
-
-function deletionSentence(params: {
-  virtualKeys: number;
-  oauthClients: number;
-}): string {
-  const parts: string[] = [];
-  if (params.virtualKeys === 1) parts.push("virtual key");
-  if (params.virtualKeys > 1) parts.push(`${params.virtualKeys} virtual keys`);
-  if (params.oauthClients === 1) parts.push("OAuth client");
-  if (params.oauthClients > 1) {
-    parts.push(`${params.oauthClients} OAuth clients`);
-  }
-  if (parts.length === 0) return "";
-  return `The ${parts.join(" and ")} below will be deleted too.`;
-}
-
-function knowledgeBaseSentence(usages: string[]): string {
-  if (usages.length === 0) return "";
-  const jobs = usages.join(" and ");
-  const label = jobs.charAt(0).toUpperCase() + jobs.slice(1);
-  return `${label} for knowledge bases ${usages.length === 1 ? "stops" : "stop"} until you choose another key in Settings → Knowledge.`;
-}
-
-function knowledgeBaseUsagesOf(
-  organization:
-    | {
-        embeddingChatApiKeyId?: string | null;
-        rerankerChatApiKeyId?: string | null;
-        ocrChatApiKeyId?: string | null;
-      }
-    | null
-    | undefined,
-  keyId: string,
-): string[] {
-  if (!organization) return [];
-  const usages: string[] = [];
-  if (organization.embeddingChatApiKeyId === keyId) usages.push("embedding");
-  if (organization.rerankerChatApiKeyId === keyId) usages.push("reranking");
-  if (organization.ocrChatApiKeyId === keyId) usages.push("OCR");
-  return usages;
 }

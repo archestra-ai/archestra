@@ -11,7 +11,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { delay, HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import {
   afterAll,
@@ -22,7 +21,14 @@ import {
   it,
   vi,
 } from "vitest";
+import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
+import {
+  useParams,
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from "@/lib/navigation";
 import {
   makeInteraction,
   makeSessionSummary,
@@ -30,7 +36,7 @@ import {
 } from "@/mocks/data/interactions";
 import SessionDetailPage from "./page.client";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/hooks/use-app-name");
 vi.mock("sonner");
 // Signed out here, so the config never loads and every flag reads as unset;
@@ -39,6 +45,15 @@ vi.mock("@/lib/config/config.query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/config/config.query")>()),
   useFeature: vi.fn(),
 }));
+// Signed out, every permission check fails; a test that turns OpenAPPA on
+// also grants what Guardrails recorded (`guardrailsLog:read`).
+vi.mock("@/lib/auth/auth.query", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/auth/auth.query")>();
+  return { ...actual, useHasPermissions: vi.fn(actual.useHasPermissions) };
+});
+const { useHasPermissions: realUseHasPermissions } = await vi.importActual<
+  typeof import("@/lib/auth/auth.query")
+>("@/lib/auth/auth.query");
 
 const origin = "http://localhost:9000";
 const sessionsUrl = `${origin}/api/llm-proxy-logs/sessions`;
@@ -56,6 +71,7 @@ beforeEach(() => {
   );
   vi.mocked(usePathname).mockReturnValue("/llm/logs/test-session");
   vi.mocked(useFeature).mockReturnValue(undefined);
+  vi.mocked(useHasPermissions).mockImplementation(realUseHasPermissions);
   push.mockReset();
   vi.mocked(useRouter).mockReturnValue({ push } as unknown as ReturnType<
     typeof useRouter
@@ -1224,10 +1240,11 @@ async function renderPage(id = "test-session") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  vi.mocked(useParams).mockReturnValue({ id });
   const tree = () => (
     <QueryClientProvider client={client}>
       <Suspense>
-        <SessionDetailPage paramsPromise={Promise.resolve({ id })} />
+        <SessionDetailPage />
       </Suspense>
     </QueryClientProvider>
   );
@@ -1461,6 +1478,13 @@ function serveOffPageCause() {
   );
   vi.mocked(useFeature).mockImplementation(((flag: string) =>
     flag === "openappaEnabled" ? true : undefined) as typeof useFeature);
+  vi.mocked(useHasPermissions).mockImplementation((permissions, scope) =>
+    permissions.guardrailsLog
+      ? ({ data: true, isPending: false } as ReturnType<
+          typeof useHasPermissions
+        >)
+      : realUseHasPermissions(permissions, scope),
+  );
 }
 
 /** A session of `requests` half-second requests, one a second, and a linked tool call. */

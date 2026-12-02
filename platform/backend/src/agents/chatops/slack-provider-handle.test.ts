@@ -7,7 +7,6 @@ import SlackProvider from "./slack-provider";
 
 setupTestCacheManager();
 
-// biome-ignore lint/correctness/useHookAtTopLevel: registers test lifecycle hooks, not a React hook
 const server = useMswServer();
 
 describe("bot handle", () => {

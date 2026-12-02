@@ -97,13 +97,12 @@ describe("ruleTargetWarning", () => {
     );
   });
 
-  test.each([
-    "github__get_issue",
-    "mcp/github/get_issue",
-    "Bash",
-  ])("%s needs no missing-tool warning", (name) => {
-    expect(ruleTargetWarning(classifyRuleTarget(name, INVENTORY))).toBeNull();
-  });
+  test.each(["github__get_issue", "mcp/github/get_issue", "Bash"])(
+    "%s needs no missing-tool warning",
+    (name) => {
+      expect(ruleTargetWarning(classifyRuleTarget(name, INVENTORY))).toBeNull();
+    },
+  );
 });
 
 describe("touchedRuleNames", () => {

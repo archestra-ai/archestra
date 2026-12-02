@@ -2,10 +2,11 @@
 title: Observability
 description: Connect your monitoring stack and install dashboards
 order: 9
-lastUpdated: 2026-11-03
 ---
 
-Monitor your instance in your existing stack. For individual requests and conversations inside Archestra, use [Logs](/docs/admin/logs).
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
+
+Monitor your instance in your existing stack. For individual requests and conversations inside Archestra, use [Logs](/docs/insights/logs).
 
 | Need | Set up |
 | --- | --- |
@@ -74,7 +75,7 @@ Each dashboard scopes its optional data sources and aggregates multi-replica met
 
 ## Real User Monitoring (RUM)
 
-Frontend monitoring requires an [Enterprise license](/pricing).
+:::enterprise-only frontend monitoring:::
 
 1. Set the collector endpoint in your environment:
    ```bash

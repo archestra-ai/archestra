@@ -5,6 +5,7 @@ import {
   DocsPage,
   findMcpRuntimeTier,
   getDefaultMcpImagePullPolicy,
+  getRequiredOAuthAppCredentialState,
   isBuiltInCatalogId,
   summarizeAgentRuntimeTier,
 } from "@archestra/shared";
@@ -24,14 +25,9 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import dynamic from "next/dynamic";
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type UseFormReturn, useFieldArray, useForm } from "react-hook-form";
-import type { Components } from "react-markdown";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
   type ProfileLabel,
   ProfileLabels,
@@ -56,6 +52,7 @@ import { HeadersReadOnlyTable } from "@/components/headers-read-only-table";
 import { IdentityFields } from "@/components/identity-fields";
 import { IdentityProviderSelect } from "@/components/identity-provider-select";
 import { InitialResourcePermissions } from "@/components/initial-resource-permissions";
+import Link from "@/components/link";
 import { ReinstallConfirmBar } from "@/components/reinstall-confirm-bar";
 import {
   SettingsSection,
@@ -103,6 +100,7 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useIdentityProviders } from "@/lib/auth/identity-provider-read.query";
 import { useEnterpriseFeature, useFeature } from "@/lib/config/config.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
+import dynamic from "@/lib/dynamic";
 import { useEnvironments } from "@/lib/environment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useDefaultEnvironmentSeed } from "@/lib/hooks/use-default-environment-seed";
@@ -118,6 +116,7 @@ import {
   type CascadeSnapshot,
   computeCascadeOutcome,
 } from "./cascade-decision";
+import { CatalogInstructions } from "./catalog-instructions";
 import {
   compileValidationRegex,
   validateFieldAgainstRegex,
@@ -133,55 +132,11 @@ import {
 } from "./mcp-catalog-form.utils";
 
 const AwsIamAuthFields = dynamic(() =>
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
+  // oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
   import("./aws-iam-auth-fields.ee").then((m) => ({
     default: m.AwsIamAuthFields,
   })),
 );
-
-// Markdown renderer for catalog-supplied setup instructions shown atop the form.
-const INSTRUCTIONS_MARKDOWN_COMPONENTS: Components = {
-  p: ({ node, ...props }) => (
-    <p className="mb-2 text-muted-foreground" {...props} />
-  ),
-  strong: ({ node, ...props }) => (
-    <strong className="font-semibold text-foreground" {...props} />
-  ),
-  ol: ({ node, ...props }) => (
-    <ol
-      className="mb-2 list-decimal space-y-1 pl-5 text-muted-foreground"
-      {...props}
-    />
-  ),
-  ul: ({ node, ...props }) => (
-    <ul
-      className="mb-2 list-disc space-y-1 pl-5 text-muted-foreground"
-      {...props}
-    />
-  ),
-  a: ({ node, children, ...props }) => (
-    <a
-      className="text-primary underline"
-      target="_blank"
-      rel="noreferrer"
-      {...props}
-    >
-      {children}
-    </a>
-  ),
-  pre: ({ node, ...props }) => (
-    <pre
-      className="my-2 overflow-x-auto rounded-md bg-muted p-3 text-xs"
-      {...props}
-    />
-  ),
-  code: ({ node, ...props }) => (
-    <code
-      className="rounded bg-muted px-1 py-0.5 font-mono text-xs"
-      {...props}
-    />
-  ),
-};
 
 interface McpCatalogFormProps {
   mode: "create" | "edit";
@@ -288,9 +243,41 @@ export function McpCatalogForm({
   const defaultIdentityProviderId =
     oidcIdentityProviders.length === 1 ? oidcIdentityProviders[0]?.id : null;
 
+  const hasSavedClientSecret = Boolean(
+    initialValues?.clientSecretId ||
+    initialValues?.oauthConfig?.client_secret?.trim(),
+  );
+  const schema = useMemo(
+    () =>
+      formSchema.superRefine((values, ctx) => {
+        if (detailsOnly || values.authMethod !== "oauth") return;
+
+        const { missingClientId, missingClientSecret } =
+          getRequiredOAuthAppCredentialState({
+            serverType: values.serverType,
+            oauthConfig: values.oauthConfig,
+            hasSavedSecret: hasSavedClientSecret,
+          });
+        if (missingClientId) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["oauthConfig", "client_id"],
+            message: "Enter the Client ID.",
+          });
+        }
+        if (missingClientSecret) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["oauthConfig", "client_secret"],
+            message: "Enter the Client Secret.",
+          });
+        }
+      }),
+    [detailsOnly, hasSavedClientSecret],
+  );
   const form = useForm<McpCatalogFormValues>({
-    // biome-ignore lint/suspicious/noExplicitAny: Version mismatch between @hookform/resolvers and Zod
-    resolver: zodResolver(formSchema as any),
+    // oxlint-disable-next-line typescript/no-explicit-any -- Version mismatch between @hookform/resolvers and Zod
+    resolver: zodResolver(schema as any),
     defaultValues: withCreationAccess(
       initialValues
         ? transformCatalogItemToFormValues(initialValues)
@@ -342,7 +329,6 @@ export function McpCatalogForm({
 
   const authMethod = form.watch("authMethod");
   const { isSubmitted } = form.formState;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: changing auth method changes which retained fields are validated
   useEffect(() => {
     // Recompute errors against the active auth method after a failed submit.
     // Keep validation errors on shared fields and restore errors if the user
@@ -360,6 +346,16 @@ export function McpCatalogForm({
 
   const instructions = form.watch("instructions");
   const currentServerType = form.watch("serverType");
+  const requiresOAuthClientCredentials =
+    authMethod === "oauth" &&
+    getRequiredOAuthAppCredentialState({
+      serverType: currentServerType,
+      oauthConfig: {
+        requires_client_credentials: form.watch(
+          "oauthConfig.requires_client_credentials",
+        ),
+      },
+    }).required;
   // A desktop MCP server runs on each user's own computer: none of the
   // connection, deployment or authentication sections apply to it.
   const isDesktopMcp = currentServerType === "desktop_mcp";
@@ -970,14 +966,7 @@ export function McpCatalogForm({
           >
             {notice}
             {instructions ? (
-              <div className="rounded-md border border-border bg-muted/40 px-4 py-3 text-sm">
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
-                  components={INSTRUCTIONS_MARKDOWN_COMPONENTS}
-                >
-                  {instructions}
-                </ReactMarkdown>
-              </div>
+              <CatalogInstructions markdown={instructions} />
             ) : null}
             {catalogButton}
 
@@ -1451,12 +1440,12 @@ export function McpCatalogForm({
                       {imagePullSecretFields.map((field, index) => {
                         const watchField = (key: string) =>
                           form.watch(
-                            // biome-ignore lint/suspicious/noExplicitAny: discriminated union paths need cast
+                            // oxlint-disable-next-line typescript/no-explicit-any -- discriminated union paths need cast
                             `localConfig.imagePullSecrets.${index}.${key}` as any,
                           ) ?? "";
                         const setField = (key: string, value: string) =>
                           form.setValue(
-                            // biome-ignore lint/suspicious/noExplicitAny: discriminated union paths need cast
+                            // oxlint-disable-next-line typescript/no-explicit-any -- discriminated union paths need cast
                             `localConfig.imagePullSecrets.${index}.${key}` as any,
                             value,
                           );
@@ -1783,14 +1772,29 @@ export function McpCatalogForm({
                                     name="oauthConfig.client_id"
                                     render={({ field }) => (
                                       <FormItem>
-                                        <FormLabel>Client ID</FormLabel>
+                                        <FormLabel>
+                                          Client ID
+                                          {requiresOAuthClientCredentials && (
+                                            <span className="text-destructive">
+                                              {" "}
+                                              *
+                                            </span>
+                                          )}
+                                        </FormLabel>
                                         <FormDescription>
-                                          Leave empty if the server supports
-                                          dynamic client registration
+                                          <span>
+                                            {requiresOAuthClientCredentials
+                                              ? "Use the Client ID from the OAuth app you registered."
+                                              : "Leave empty if the server supports dynamic client registration"}
+                                          </span>
                                         </FormDescription>
                                         <FormControl>
                                           <Input
-                                            placeholder="your-client-id (optional for dynamic registration)"
+                                            placeholder={
+                                              requiresOAuthClientCredentials
+                                                ? "your-client-id"
+                                                : "your-client-id (optional for dynamic registration)"
+                                            }
                                             className="font-mono"
                                             {...field}
                                           />
@@ -1805,10 +1809,24 @@ export function McpCatalogForm({
                                       name="oauthConfig.client_secret"
                                       render={({ field }) => (
                                         <FormItem>
-                                          <FormLabel>Client Secret</FormLabel>
+                                          <FormLabel>
+                                            Client Secret
+                                            {requiresOAuthClientCredentials && (
+                                              <span className="text-destructive">
+                                                {" "}
+                                                *
+                                              </span>
+                                            )}
+                                          </FormLabel>
                                           <FormControl>
                                             <SecretInput
-                                              placeholder="your-client-secret (optional)"
+                                              placeholder={
+                                                requiresOAuthClientCredentials
+                                                  ? hasSavedClientSecret
+                                                    ? "Saved; enter a new secret to replace it"
+                                                    : "your-client-secret"
+                                                  : "your-client-secret (optional)"
+                                              }
                                               className="font-mono"
                                               {...field}
                                             />
@@ -1881,27 +1899,23 @@ export function McpCatalogForm({
                                     hasErrors={Boolean(
                                       form.formState.errors.oauthConfig
                                         ?.authServerUrl ||
-                                        form.formState.errors.oauthConfig
-                                          ?.authorizationEndpoint ||
-                                        form.formState.errors.oauthConfig
-                                          ?.tokenEndpoint ||
-                                        form.formState.errors.oauthConfig
-                                          ?.wellKnownUrl ||
-                                        form.formState.errors.oauthConfig
-                                          ?.resource,
+                                      form.formState.errors.oauthConfig
+                                        ?.authorizationEndpoint ||
+                                      form.formState.errors.oauthConfig
+                                        ?.tokenEndpoint ||
+                                      form.formState.errors.oauthConfig
+                                        ?.wellKnownUrl ||
+                                      form.formState.errors.oauthConfig
+                                        ?.resource,
                                     )}
                                     hasValues={Boolean(
                                       form.watch("oauthConfig.authServerUrl") ||
-                                        form.watch(
-                                          "oauthConfig.authorizationEndpoint",
-                                        ) ||
-                                        form.watch(
-                                          "oauthConfig.tokenEndpoint",
-                                        ) ||
-                                        form.watch(
-                                          "oauthConfig.wellKnownUrl",
-                                        ) ||
-                                        form.watch("oauthConfig.resource"),
+                                      form.watch(
+                                        "oauthConfig.authorizationEndpoint",
+                                      ) ||
+                                      form.watch("oauthConfig.tokenEndpoint") ||
+                                      form.watch("oauthConfig.wellKnownUrl") ||
+                                      form.watch("oauthConfig.resource"),
                                     )}
                                   >
                                     <FormField
@@ -2910,7 +2924,7 @@ function applyHeaderDraftToRow(
 ) {
   const set = (name: string, value: unknown) =>
     form.setValue(
-      // biome-ignore lint/suspicious/noExplicitAny: dynamic field path
+      // oxlint-disable-next-line typescript/no-explicit-any -- dynamic field path
       `additionalHeaders.${index}.${name}` as any,
       value,
       { shouldDirty: true },

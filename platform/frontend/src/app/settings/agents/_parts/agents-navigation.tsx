@@ -1,9 +1,9 @@
 "use client";
 
 import { Container, SlidersHorizontal } from "lucide-react";
-import { usePathname } from "next/navigation";
 import { SectionSubnavLink } from "@/components/section-nav";
 import { Badge } from "@/components/ui/badge";
+import { usePathname } from "@/lib/navigation";
 
 /** The Agents settings pages, under its entry in the settings list. */
 export function AgentsSubnav() {

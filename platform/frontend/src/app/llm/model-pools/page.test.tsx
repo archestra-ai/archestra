@@ -17,13 +17,13 @@ import {
 
 const API_ORIGIN = "http://localhost:9000";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/organization.query");
 vi.mock("sonner");
 
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({
     alt,
     ...props
@@ -32,8 +32,8 @@ vi.mock("next/image", () => ({
   ),
 }));
 
-import { useRouter, useSearchParams } from "next/navigation";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useAppearanceSettings,
   useOrganization,
@@ -134,57 +134,123 @@ describe("ModelPoolsPage", () => {
     ];
     renderPage();
     expect(
-      await screen.findByText("Connect your first model provider"),
+      await screen.findByRole("button", { name: "Add model provider" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Create pool" }),
+      screen.queryByRole("button", { name: "Create a pool" }),
     ).not.toBeInTheDocument();
   });
 
-  it.each([
-    "Gemini API key",
-    "Vertex AI (Gemini)",
-  ])("allows pool creation with the existing shared %s credential", async (name) => {
-    providerKeys = [
-      {
-        id: "gemini-key",
-        name,
-        provider: "gemini",
-        userId: null,
-        secretId: name.startsWith("Vertex") ? null : "secret",
-        isSystem: name.startsWith("Vertex"),
-      },
-    ];
+  it("waits for the provider check before offering to create a pool", async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    server.use(
+      http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, async () => {
+        await promise;
+        return HttpResponse.json([]);
+      }),
+    );
+
+    renderPage();
+    try {
+      expect(
+        await screen.findByText(
+          "Keep your models answering when a provider fails",
+        ),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: /^Create (a )?pool$/ }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByText("A pool serves one model from several provider keys."),
+      ).toBeVisible();
+    } finally {
+      resolve();
+    }
+    expect(
+      await screen.findByRole("button", { name: "Add model provider" }),
+    ).toBeEnabled();
+  });
+
+  it("explains pools on a page with none, under the usual header", async () => {
     renderPage();
     expect(
-      await screen.findByRole("button", { name: "Create pool" }),
-    ).toBeEnabled();
+      await screen.findByText(
+        "Keep your models answering when a provider fails",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Create a pool" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Create pool" })).toBeEnabled();
+    expect(screen.getByText("Read more in the docs")).toBeInTheDocument();
+  });
+
+  it("tells a reader without permission who creates pools", async () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: false,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    renderPage();
     expect(
-      screen.queryByText("Connect your first model provider"),
+      await screen.findByText("Your admins haven't created a model pool yet."),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Create a pool" }),
     ).not.toBeInTheDocument();
   });
 
-  it.each([
-    "github-copilot",
-    "openai",
-    "xai",
-  ])("allows pool creation with an owned %s subscription", async (provider) => {
-    providerKeys = [
-      {
-        id: "subscription-key",
-        name: "Subscription",
-        provider,
-        userId: "owner",
-      },
-    ];
+  it("keeps the list and the header once a pool exists", async () => {
+    pools = [pool("glm-4.6", [{ enabled: true }])];
     renderPage();
+    expect(await screen.findAllByText("glm-4.6")).not.toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Create pool" })).toBeEnabled();
+    expect(screen.getByText("Read more in the docs")).toBeInTheDocument();
     expect(
-      await screen.findByRole("button", { name: "Create pool" }),
-    ).toBeEnabled();
-    expect(
-      screen.queryByText("Connect your first model provider"),
+      screen.queryByText("Keep your models answering when a provider fails"),
     ).not.toBeInTheDocument();
   });
+
+  it.each(["Gemini API key", "Vertex AI (Gemini)"])(
+    "allows pool creation with the existing shared %s credential",
+    async (name) => {
+      providerKeys = [
+        {
+          id: "gemini-key",
+          name,
+          provider: "gemini",
+          userId: null,
+          secretId: name.startsWith("Vertex") ? null : "secret",
+          isSystem: name.startsWith("Vertex"),
+        },
+      ];
+      renderPage();
+      expect(
+        await screen.findByRole("button", { name: "Create a pool" }),
+      ).toBeEnabled();
+      expect(
+        screen.queryByRole("button", { name: "Add model provider" }),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(["github-copilot", "openai", "xai"])(
+    "allows pool creation with an owned %s subscription",
+    async (provider) => {
+      providerKeys = [
+        {
+          id: "subscription-key",
+          name: "Subscription",
+          provider,
+          userId: "owner",
+        },
+      ];
+      renderPage();
+      expect(
+        await screen.findByRole("button", { name: "Create a pool" }),
+      ).toBeEnabled();
+      expect(
+        screen.queryByRole("button", { name: "Add model provider" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("does not offer another user's subscription as the first pool connection", async () => {
     providerKeys = [
@@ -197,7 +263,7 @@ describe("ModelPoolsPage", () => {
     ];
     renderPage();
     expect(
-      await screen.findByText("Connect your first model provider"),
+      await screen.findByRole("button", { name: "Add model provider" }),
     ).toBeInTheDocument();
   });
 
@@ -219,19 +285,20 @@ describe("ModelPoolsPage", () => {
     const user = userEvent.setup();
     renderPage();
     await user.click(
-      await screen.findByRole("button", { name: "Create pool" }),
+      await screen.findByRole("button", { name: "Create a pool" }),
     );
     const dialog = await screen.findByRole("dialog");
     await user.click(
       within(dialog).getByRole("button", { name: "Add member" }),
     );
-    expect(await within(dialog).findByText("My Copilot")).toBeInTheDocument();
+    const providerPicker = await within(dialog).findByRole("button", {
+      name: "Provider key",
+    });
+    expect(providerPicker).toHaveTextContent("My Copilot");
     expect(
       within(dialog).getByText("Personal connections stay private"),
     ).toBeInTheDocument();
-    await user.click(
-      within(dialog).getByRole("button", { name: "Provider key" }),
-    );
+    await user.click(providerPicker);
     expect(screen.queryByText("Other Copilot")).not.toBeInTheDocument();
   });
 
@@ -243,5 +310,13 @@ describe("ModelPoolsPage", () => {
     renderPage("status=healthy");
     expect(await screen.findByText("glm-5")).toBeInTheDocument();
     expect(screen.queryByText("glm-4.6")).not.toBeInTheDocument();
+  });
+
+  it("opens the pool a link names with ?edit=", async () => {
+    pools = [pool("glm-5", [{ enabled: true }])];
+    renderPage("search=glm-5&edit=pool-glm-5");
+    expect(
+      await screen.findByRole("dialog", { name: "glm-5" }),
+    ).toBeInTheDocument();
   });
 });

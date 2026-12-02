@@ -427,13 +427,12 @@ describe("isThreadMuteCommand", () => {
 });
 
 describe("mightBeAddressedMuteCommand", () => {
-  test.each([
-    "Archestra shut up",
-    "acme mute",
-    "potato-claw stop replying",
-  ])("flags %j as possibly an addressed mute (ends with a command)", (text) => {
-    expect(mightBeAddressedMuteCommand(text)).toBe(true);
-  });
+  test.each(["Archestra shut up", "acme mute", "potato-claw stop replying"])(
+    "flags %j as possibly an addressed mute (ends with a command)",
+    (text) => {
+      expect(mightBeAddressedMuteCommand(text)).toBe(true);
+    },
+  );
 
   test.each([
     "shut up", // bare — handled without resolving a name
@@ -456,11 +455,14 @@ describe("resolveChannelGateAction", () => {
     [false, false, true, "process"], // un-mentioned reply in active thread -> reply
     [false, true, false, "ignore"], // "mute" but thread inactive + not addressed
     [false, false, false, "ignore"], // un-mentioned, inactive -> stay quiet
-  ] as const)("botMentioned=%s wantsMute=%s isActive=%s -> %s", (botMentioned, wantsMute, isActive, expected) => {
-    expect(
-      resolveChannelGateAction({ botMentioned, wantsMute, isActive }),
-    ).toBe(expected);
-  });
+  ] as const)(
+    "botMentioned=%s wantsMute=%s isActive=%s -> %s",
+    (botMentioned, wantsMute, isActive, expected) => {
+      expect(
+        resolveChannelGateAction({ botMentioned, wantsMute, isActive }),
+      ).toBe(expected);
+    },
+  );
 
   describe('with a per-channel "answer all messages" setting', () => {
     test("an un-mentioned, inactive message is processed instead of ignored", () => {
@@ -707,194 +709,194 @@ describe("un-mentioned channel traffic markers", () => {
   });
 });
 
-describe.each([
-  "slack",
-  "ms-teams",
-] as const)("applyChannelGate (%s)", (provider) => {
-  const activation = { ...TEAMS, provider };
-  let postMutedNotice: Mock<() => Promise<void>>;
-  let resolveAnswerAllWorkspaceId: Mock<() => Promise<string | null>>;
+describe.each(["slack", "ms-teams"] as const)(
+  "applyChannelGate (%s)",
+  (provider) => {
+    const activation = { ...TEAMS, provider };
+    let postMutedNotice: Mock<() => Promise<void>>;
+    let resolveAnswerAllWorkspaceId: Mock<() => Promise<string | null>>;
 
-  const gate = (overrides: Record<string, unknown> = {}) =>
-    applyChannelGate({
-      ...activation,
-      botMentioned: false,
-      text: "how do I deploy this?",
-      postMutedNotice,
-      resolveAnswerAllWorkspaceId,
-      ...overrides,
+    const gate = (overrides: Record<string, unknown> = {}) =>
+      applyChannelGate({
+        ...activation,
+        botMentioned: false,
+        text: "how do I deploy this?",
+        postMutedNotice,
+        resolveAnswerAllWorkspaceId,
+        ...overrides,
+      });
+
+    const enableAnswerAll = (enabled: boolean) =>
+      vi
+        .mocked(ChatOpsChannelBindingModel.findByChannel)
+        .mockResolvedValue(
+          enabled ? ({ answerAllMessages: true } as never) : null,
+        );
+
+    beforeEach(() => {
+      vi.clearAllMocks();
+      postMutedNotice = vi.fn(async () => {});
+      resolveAnswerAllWorkspaceId = vi.fn(async () => "T123");
+      enableAnswerAll(false);
     });
 
-  const enableAnswerAll = (enabled: boolean) =>
-    vi
-      .mocked(ChatOpsChannelBindingModel.findByChannel)
-      .mockResolvedValue(
-        enabled ? ({ answerAllMessages: true } as never) : null,
+    test("a mention activates the thread and is treated as addressed", async () => {
+      expect(await gate({ botMentioned: true })).toEqual({
+        proceed: true,
+        addressed: true,
+      });
+      expect(await isChannelThreadActive(activation)).toBe(true);
+    });
+
+    test("an un-mentioned message in an inactive mentions-only channel is ignored", async () => {
+      expect(await gate()).toEqual({ proceed: false, addressed: false });
+    });
+
+    test("an un-mentioned message in an active thread is processed as addressed", async () => {
+      await markChannelThreadActive(activation);
+
+      expect(await gate()).toEqual({ proceed: true, addressed: true });
+    });
+
+    test("an un-mentioned message in an answer-all channel is processed but NOT addressed", async () => {
+      enableAnswerAll(true);
+
+      // `addressed: false` is what keeps the bot from announcing itself to
+      // someone who never spoke to it (see the Teams webhook route).
+      expect(await gate()).toEqual({ proceed: true, addressed: false });
+    });
+
+    test("an answer-all thread that was muted stays ignored until re-mentioned", async () => {
+      enableAnswerAll(true);
+      await markChannelThreadMuted(activation);
+
+      expect(await gate()).toEqual({ proceed: false, addressed: false });
+
+      // A fresh mention lifts the mute, and the next un-mentioned message flows.
+      expect(await gate({ botMentioned: true })).toEqual({
+        proceed: true,
+        addressed: true,
+      });
+      expect(await isChannelThreadMuted(activation)).toBe(false);
+    });
+
+    test("a mute command silences the thread and confirms exactly once", async () => {
+      enableAnswerAll(true);
+
+      expect(await gate({ text: "mute" })).toEqual({
+        proceed: false,
+        addressed: false,
+      });
+      expect(postMutedNotice).toHaveBeenCalledTimes(1);
+      expect(await isChannelThreadMuted(activation)).toBe(true);
+
+      // A redelivered / repeated mute must not spam the thread.
+      await gate({ text: "mute" });
+      expect(postMutedNotice).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([":mute:", ":shushing_face:"])(
+      "a literal %j message silences the thread and confirms exactly once",
+      async (text) => {
+        enableAnswerAll(true);
+
+        expect(await gate({ text })).toEqual({
+          proceed: false,
+          addressed: false,
+        });
+        expect(postMutedNotice).toHaveBeenCalledTimes(1);
+        expect(await isChannelThreadMuted(activation)).toBe(true);
+
+        // A redelivered / repeated mute must not spam the thread.
+        await gate({ text });
+        expect(postMutedNotice).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    test("a mute command in an inactive mentions-only channel stays silent", async () => {
+      // The bot was not talking, so there is nothing to confirm.
+      expect(await gate({ text: "mute" })).toEqual({
+        proceed: false,
+        addressed: false,
+      });
+      expect(postMutedNotice).not.toHaveBeenCalled();
+    });
+
+    test("a mute addressed by the bot's display name is honored", async () => {
+      await markChannelThreadActive(activation);
+
+      // The org app name is white-labelled to something else entirely — people
+      // still address the bot by the name their chat client shows them.
+      expect(
+        await gate({ text: "SupportBot mute", botDisplayName: "SupportBot" }),
+      ).toEqual({ proceed: false, addressed: false });
+      expect(postMutedNotice).toHaveBeenCalledTimes(1);
+    });
+
+    test("an unrelated name before a mute command is not a mute", async () => {
+      await markChannelThreadActive(activation);
+
+      // Only the names the bot answers to are stripped — "everyone mute" is aimed
+      // at the room, and must reach the agent rather than silencing the thread.
+      expect(
+        await gate({ text: "everyone mute", botDisplayName: "SupportBot" }),
+      ).toEqual({ proceed: true, addressed: true });
+      expect(postMutedNotice).not.toHaveBeenCalled();
+    });
+
+    test("a mute addressed by app name rather than @mention is honored", async () => {
+      await markChannelThreadActive(activation);
+
+      expect(await gate({ text: "Archestra shut up" })).toEqual({
+        proceed: false,
+        addressed: false,
+      });
+      expect(postMutedNotice).toHaveBeenCalledTimes(1);
+    });
+
+    test("still mutes when the answer-all setting cannot be read", async () => {
+      resolveAnswerAllWorkspaceId.mockRejectedValue(
+        new Error("TeamsInfo unavailable"),
+      );
+      await markChannelThreadActive(activation);
+      const run = chatOpsRunRegistry.register(activation);
+
+      expect(await gate({ text: "mute" })).toEqual({
+        proceed: false,
+        addressed: false,
+      });
+
+      // Silencing the bot must survive a failed lookup — otherwise an in-flight
+      // reply lands after the user asked for quiet.
+      expect(run.signal.aborted).toBe(true);
+      expect(await isChannelThreadActive(activation)).toBe(false);
+      run.unregister();
+    });
+
+    test("falls back to mentions-only when the answer-all setting cannot be read", async () => {
+      vi.mocked(ChatOpsChannelBindingModel.findByChannel).mockRejectedValue(
+        new Error("database unavailable"),
       );
 
-  beforeEach(() => {
-    vi.clearAllMocks();
-    postMutedNotice = vi.fn(async () => {});
-    resolveAnswerAllWorkspaceId = vi.fn(async () => "T123");
-    enableAnswerAll(false);
-  });
-
-  test("a mention activates the thread and is treated as addressed", async () => {
-    expect(await gate({ botMentioned: true })).toEqual({
-      proceed: true,
-      addressed: true,
-    });
-    expect(await isChannelThreadActive(activation)).toBe(true);
-  });
-
-  test("an un-mentioned message in an inactive mentions-only channel is ignored", async () => {
-    expect(await gate()).toEqual({ proceed: false, addressed: false });
-  });
-
-  test("an un-mentioned message in an active thread is processed as addressed", async () => {
-    await markChannelThreadActive(activation);
-
-    expect(await gate()).toEqual({ proceed: true, addressed: true });
-  });
-
-  test("an un-mentioned message in an answer-all channel is processed but NOT addressed", async () => {
-    enableAnswerAll(true);
-
-    // `addressed: false` is what keeps the bot from announcing itself to
-    // someone who never spoke to it (see the Teams webhook route).
-    expect(await gate()).toEqual({ proceed: true, addressed: false });
-  });
-
-  test("an answer-all thread that was muted stays ignored until re-mentioned", async () => {
-    enableAnswerAll(true);
-    await markChannelThreadMuted(activation);
-
-    expect(await gate()).toEqual({ proceed: false, addressed: false });
-
-    // A fresh mention lifts the mute, and the next un-mentioned message flows.
-    expect(await gate({ botMentioned: true })).toEqual({
-      proceed: true,
-      addressed: true,
-    });
-    expect(await isChannelThreadMuted(activation)).toBe(false);
-  });
-
-  test("a mute command silences the thread and confirms exactly once", async () => {
-    enableAnswerAll(true);
-
-    expect(await gate({ text: "mute" })).toEqual({
-      proceed: false,
-      addressed: false,
-    });
-    expect(postMutedNotice).toHaveBeenCalledTimes(1);
-    expect(await isChannelThreadMuted(activation)).toBe(true);
-
-    // A redelivered / repeated mute must not spam the thread.
-    await gate({ text: "mute" });
-    expect(postMutedNotice).toHaveBeenCalledTimes(1);
-  });
-
-  test.each([
-    ":mute:",
-    ":shushing_face:",
-  ])("a literal %j message silences the thread and confirms exactly once", async (text) => {
-    enableAnswerAll(true);
-
-    expect(await gate({ text })).toEqual({
-      proceed: false,
-      addressed: false,
-    });
-    expect(postMutedNotice).toHaveBeenCalledTimes(1);
-    expect(await isChannelThreadMuted(activation)).toBe(true);
-
-    // A redelivered / repeated mute must not spam the thread.
-    await gate({ text });
-    expect(postMutedNotice).toHaveBeenCalledTimes(1);
-  });
-
-  test("a mute command in an inactive mentions-only channel stays silent", async () => {
-    // The bot was not talking, so there is nothing to confirm.
-    expect(await gate({ text: "mute" })).toEqual({
-      proceed: false,
-      addressed: false,
-    });
-    expect(postMutedNotice).not.toHaveBeenCalled();
-  });
-
-  test("a mute addressed by the bot's display name is honored", async () => {
-    await markChannelThreadActive(activation);
-
-    // The org app name is white-labelled to something else entirely — people
-    // still address the bot by the name their chat client shows them.
-    expect(
-      await gate({ text: "SupportBot mute", botDisplayName: "SupportBot" }),
-    ).toEqual({ proceed: false, addressed: false });
-    expect(postMutedNotice).toHaveBeenCalledTimes(1);
-  });
-
-  test("an unrelated name before a mute command is not a mute", async () => {
-    await markChannelThreadActive(activation);
-
-    // Only the names the bot answers to are stripped — "everyone mute" is aimed
-    // at the room, and must reach the agent rather than silencing the thread.
-    expect(
-      await gate({ text: "everyone mute", botDisplayName: "SupportBot" }),
-    ).toEqual({ proceed: true, addressed: true });
-    expect(postMutedNotice).not.toHaveBeenCalled();
-  });
-
-  test("a mute addressed by app name rather than @mention is honored", async () => {
-    await markChannelThreadActive(activation);
-
-    expect(await gate({ text: "Archestra shut up" })).toEqual({
-      proceed: false,
-      addressed: false,
-    });
-    expect(postMutedNotice).toHaveBeenCalledTimes(1);
-  });
-
-  test("still mutes when the answer-all setting cannot be read", async () => {
-    resolveAnswerAllWorkspaceId.mockRejectedValue(
-      new Error("TeamsInfo unavailable"),
-    );
-    await markChannelThreadActive(activation);
-    const run = chatOpsRunRegistry.register(activation);
-
-    expect(await gate({ text: "mute" })).toEqual({
-      proceed: false,
-      addressed: false,
+      // Quiet is the safe default: a failed read must not make the bot answer
+      // messages it would otherwise ignore.
+      expect(await gate()).toEqual({ proceed: false, addressed: false });
     });
 
-    // Silencing the bot must survive a failed lookup — otherwise an in-flight
-    // reply lands after the user asked for quiet.
-    expect(run.signal.aborted).toBe(true);
-    expect(await isChannelThreadActive(activation)).toBe(false);
-    run.unregister();
-  });
+    test("does not resolve the answer-all workspace id when the outcome cannot change", async () => {
+      // Mentioned: resolves to "activate" regardless of the setting.
+      await gate({ botMentioned: true });
+      expect(resolveAnswerAllWorkspaceId).not.toHaveBeenCalled();
 
-  test("falls back to mentions-only when the answer-all setting cannot be read", async () => {
-    vi.mocked(ChatOpsChannelBindingModel.findByChannel).mockRejectedValue(
-      new Error("database unavailable"),
-    );
+      // Already active: resolves to "process" regardless of the setting.
+      await gate();
+      expect(resolveAnswerAllWorkspaceId).not.toHaveBeenCalled();
 
-    // Quiet is the safe default: a failed read must not make the bot answer
-    // messages it would otherwise ignore.
-    expect(await gate()).toEqual({ proceed: false, addressed: false });
-  });
-
-  test("does not resolve the answer-all workspace id when the outcome cannot change", async () => {
-    // Mentioned: resolves to "activate" regardless of the setting.
-    await gate({ botMentioned: true });
-    expect(resolveAnswerAllWorkspaceId).not.toHaveBeenCalled();
-
-    // Already active: resolves to "process" regardless of the setting.
-    await gate();
-    expect(resolveAnswerAllWorkspaceId).not.toHaveBeenCalled();
-
-    // Un-mentioned and inactive is the only case the setting decides — and
-    // for Teams resolving it costs a Bot Framework round trip.
-    await clearChannelThreadActive(activation);
-    await gate();
-    expect(resolveAnswerAllWorkspaceId).toHaveBeenCalledTimes(1);
-  });
-});
+      // Un-mentioned and inactive is the only case the setting decides — and
+      // for Teams resolving it costs a Bot Framework round trip.
+      await clearChannelThreadActive(activation);
+      await gate();
+      expect(resolveAnswerAllWorkspaceId).toHaveBeenCalledTimes(1);
+    });
+  },
+);

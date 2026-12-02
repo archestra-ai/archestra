@@ -47,7 +47,7 @@ const externalSkill = {
 
 const server = setupServer();
 
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   usePathname: () => "/agents/agent-1",
   useRouter: () => ({ replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),

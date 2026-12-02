@@ -15,13 +15,15 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  Server,
   Trash2,
   UserRoundCheck,
   Users,
 } from "lucide-react";
-import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  MODEL_PROVIDERS_TITLE,
+  useModelProvidersTabs,
+} from "@/app/llm/model-providers/_parts/model-providers-tabs";
 import { CreateLlmProviderApiKeyDialog } from "@/components/create-llm-provider-api-key-dialog";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { EntityLabelFilter } from "@/components/entity-label-filter";
@@ -32,6 +34,7 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import Image from "@/components/image";
 import { useSelectedLabels } from "@/components/label-select";
 import { LabelTags } from "@/components/label-tags";
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
@@ -83,6 +86,7 @@ import {
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import {
   type ModelWithApiKeys,
   useBulkUpdateModelVisibility,
@@ -99,6 +103,7 @@ import {
 import { formatContextLength } from "@/lib/utils/format-context-length";
 import { formatThousands } from "@/lib/utils/format-thousands";
 import { EditModelDialog } from "./_parts/edit-model-dialog";
+import { ModelSourceKeys } from "./_parts/model-source-keys";
 import {
   canFilterFreeModelsForApiKey,
   filterModelsForPage,
@@ -110,8 +115,10 @@ import {
 } from "./models-page-utils";
 
 export default function ModelsPage() {
-  const { searchParams, updateQueryParams } = useDataTableQueryParams();
+  const { searchParams, setFilters } = useDataTableQueryParams();
+  const providerCatalog = useModelProviderCatalog();
   const apiKeyFilter = searchParams.get("apiKey") ?? "all";
+  const tabs = useModelProvidersTabs();
   const { hasActiveScopeFilters, access, sharedWith } = useScopeFilterParams();
   const {
     data: models = [],
@@ -184,9 +191,9 @@ export default function ModelsPage() {
     // cache `apiKeys` starts empty, so acting while it loads would strip a
     // `?freeOnly=true` deep link before an OpenRouter key had a chance to load.
     if (!isApiKeysLoading && !canFilterFreeModels && freeOnly) {
-      updateQueryParams({ freeOnly: null });
+      setFilters({ freeOnly: null });
     }
-  }, [isApiKeysLoading, canFilterFreeModels, freeOnly, updateQueryParams]);
+  }, [isApiKeysLoading, canFilterFreeModels, freeOnly, setFilters]);
 
   const bulkVisibility = useBulkUpdateModelVisibility();
 
@@ -252,14 +259,14 @@ export default function ModelsPage() {
 
   const hasActiveFilters = Boolean(
     search ||
-      apiKeyFilter !== "all" ||
-      modelTypeFilter !== "all" ||
-      (canFilterFreeModels && freeOnly) ||
-      labelsFilter ||
-      hasActiveScopeFilters,
+    apiKeyFilter !== "all" ||
+    modelTypeFilter !== "all" ||
+    (canFilterFreeModels && freeOnly) ||
+    labelsFilter ||
+    hasActiveScopeFilters,
   );
   const clearFilters = useCallback(() => {
-    updateQueryParams({
+    setFilters({
       search: null,
       apiKey: null,
       modelType: null,
@@ -269,7 +276,7 @@ export default function ModelsPage() {
         RESOURCE_ACCESS_FILTER_PARAMS.map((param) => [param, null]),
       ),
     });
-  }, [updateQueryParams]);
+  }, [setFilters]);
 
   // Hiding keeps a model out of the pickers without deleting anything, so the
   // bar offers both directions rather than a single toggle whose meaning would
@@ -302,7 +309,7 @@ export default function ModelsPage() {
         <RefreshCw
           className={`h-4 w-4 ${isRefreshingModels ? "animate-spin" : ""}`}
         />
-        {isRefreshingModels ? "Refreshing..." : "Refresh Models"}
+        {isRefreshingModels ? "Refreshing..." : "Refresh models"}
       </PermissionButton>
       <ResourceListActions resource="llmModel" />
     </div>
@@ -357,6 +364,16 @@ export default function ModelsPage() {
                     ) && <PerUserModelBadge />}
                   {row.original.embeddingDimensions !== null && (
                     <EmbeddingModelBadge />
+                  )}
+                  {providerCatalog.isHidden(provider) && (
+                    // The same mark the keys list puts on this provider's keys:
+                    // pickers no longer offer these models.
+                    <Badge
+                      variant="outline"
+                      className="text-xs text-muted-foreground"
+                    >
+                      Provider turned off
+                    </Badge>
                   )}
                   {row.original.teams.length > 0 && (
                     <TooltipProvider>
@@ -446,20 +463,7 @@ export default function ModelsPage() {
             }
             return <span className="text-sm text-muted-foreground">-</span>;
           }
-          return (
-            <div className="flex flex-wrap gap-1">
-              {apiKeys.map((apiKey) => (
-                <Badge
-                  key={apiKey.id}
-                  variant={apiKey.isSystem ? "secondary" : "outline"}
-                  className="text-xs gap-1 max-w-full"
-                >
-                  {apiKey.isSystem && <Server className="h-3 w-3 shrink-0" />}
-                  <span className="truncate">{apiKey.name}</span>
-                </Badge>
-              ))}
-            </div>
-          );
+          return <ModelSourceKeys apiKeys={apiKeys} />;
         },
       },
       {
@@ -645,14 +649,21 @@ export default function ModelsPage() {
         ),
       },
     ],
-    [updateModel, openEditDialog, canUpdateModel, baseCanUpdate],
+    [
+      updateModel,
+      openEditDialog,
+      canUpdateModel,
+      baseCanUpdate,
+      providerCatalog,
+    ],
   );
 
   if (isModelsLoadError) {
     return (
       <PageLayout
-        title="Models"
-        description='Models available from your configured providers. Use "Refresh Models" to re-fetch models and capabilities from providers.'
+        title={MODEL_PROVIDERS_TITLE}
+        tabs={tabs}
+        description='Models available from your configured providers. Use "Refresh models" to re-fetch models and capabilities from providers.'
         actionButton={refreshModelsButton}
       >
         <QueryLoadError
@@ -666,8 +677,9 @@ export default function ModelsPage() {
 
   return (
     <PageLayout
-      title="Models"
-      description='Models available from your configured providers. Use "Refresh Models" to re-fetch models and capabilities from providers.'
+      title={MODEL_PROVIDERS_TITLE}
+      tabs={tabs}
+      description='Models available from your configured providers. Use "Refresh models" to re-fetch models and capabilities from providers.'
       actionButton={refreshModelsButton}
     >
       {(apiKeys.some((key) => key.requiresReauthentication) ||
@@ -722,7 +734,7 @@ export default function ModelsPage() {
                 open={apiKeyFilterOpen}
                 onOpenChange={setApiKeyFilterOpen}
                 onSelectKey={(value) => {
-                  updateQueryParams({ apiKey: value });
+                  setFilters({ apiKey: value });
                   setApiKeyFilterOpen(false);
                 }}
                 triggerVariant="select"
@@ -733,14 +745,14 @@ export default function ModelsPage() {
                 allOptionLabel="All provider API keys"
                 allOptionSelected={apiKeyFilter === "all"}
                 onSelectAllOption={() => {
-                  updateQueryParams({ apiKey: null });
+                  setFilters({ apiKey: null });
                   setApiKeyFilterOpen(false);
                 }}
               />
               <FilterSelect
                 value={modelTypeFilter}
                 onValueChange={(v) =>
-                  updateQueryParams({ modelType: v === "all" ? null : v })
+                  setFilters({ modelType: v === "all" ? null : v })
                 }
                 placeholder="Model type"
                 items={[
@@ -800,7 +812,7 @@ export default function ModelsPage() {
                     id="models-free-only"
                     checked={freeOnly}
                     onCheckedChange={(checked) =>
-                      updateQueryParams({ freeOnly: checked ? "true" : null })
+                      setFilters({ freeOnly: checked ? "true" : null })
                     }
                   />
                   <Label
@@ -849,6 +861,7 @@ export default function ModelsPage() {
         </BulkActions>
 
         <DataTable
+          urlPagination
           columns={columns}
           flexibleColumnIds={["modelId"]}
           fixedWidthColumnIds={[
@@ -887,7 +900,7 @@ export default function ModelsPage() {
             apiKeys.length === 0 ? (
               <Button onClick={() => setIsCreateApiKeyDialogOpen(true)}>
                 <Plus className="h-4 w-4" />
-                <span>Add API Key</span>
+                <span>Add API key</span>
               </Button>
             ) : undefined
           }
@@ -897,7 +910,7 @@ export default function ModelsPage() {
       <CreateLlmProviderApiKeyDialog
         open={isCreateApiKeyDialogOpen}
         onOpenChange={setIsCreateApiKeyDialogOpen}
-        title="Add API Key"
+        title="Add API key"
         description="Add a new LLM provider API key to load its available models."
       />
 

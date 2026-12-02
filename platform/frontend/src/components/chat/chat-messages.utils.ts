@@ -12,25 +12,23 @@ import {
   SUBAGENT_TOOL_CALL_PART_TYPE,
   type SubagentToolCallPartData,
   TOOL_COPY_FILE_SHORT_NAME,
-  TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME,
   TOOL_GET_REMEDY_PLANS_SHORT_NAME,
   TOOL_RUN_TOOL_SHORT_NAME,
+  TURN_NOTICE_PART_TYPE,
 } from "@archestra/shared";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import {
   getToolErrorText,
   getToolNameFromPart,
+  hasToolAuthOrNoDevicePrompt,
   isCompactEligible,
 } from "@/lib/chat/chat-tools-display.utils";
 import type { PanelApp } from "./apps-context";
 import type { FileAttachment } from "./editable-user-message";
 import type { HookRunChipData } from "./hook-run-chip";
 import type { McpToolOutput } from "./mcp-app-container";
-import {
-  identifyRemedyChains,
-  type RemedyChain,
-  remedyChainPartIndices,
-} from "./openappa-remedy-chains";
+import { getBlockedAttempt } from "./openappa-blocked-attempt";
+import { runToolArguments } from "./openappa-policy-change.utils";
 
 export type OptimisticToolCall = {
   toolCallId: string;
@@ -54,8 +52,6 @@ export type CompactToolGroupEntry =
       part: DynamicToolUIPart | ToolUIPart;
       toolResultPart: DynamicToolUIPart | ToolUIPart | null;
       errorText: string | undefined;
-      /** Set when this entry stands for a whole guarded call (see `RemedyChain`). */
-      remedyChain?: RemedyChain;
     }
   | {
       /**
@@ -69,8 +65,6 @@ export type CompactToolGroupEntry =
       part: DynamicToolUIPart | ToolUIPart;
       toolResultPart: DynamicToolUIPart | ToolUIPart | null;
       errorText: string | undefined;
-      /** Set when the app call is the released attempt of a guarded call. */
-      remedyChain?: RemedyChain;
     }
   | {
       /** An inline `data-hook-run` debug entry rendered as a circle in the row. */
@@ -523,19 +517,8 @@ export function resolveAppEntryRender(params: {
 }
 
 /** A human title for tool cards whose raw name means nothing to the reader. */
-export function getToolCardTitle(
-  toolName: string,
-  shortName?: ArchestraToolShortName | null,
-): string | undefined {
-  if (toolName === SELF_FORK_TOOL_NAME) return "Subagent";
-  switch (shortName) {
-    case TOOL_GET_REMEDY_PLANS_SHORT_NAME:
-      return "Checked what's allowed";
-    case TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME:
-      return "Guardrails step";
-    default:
-      return undefined;
-  }
+export function getToolCardTitle(toolName: string): string | undefined {
+  return toolName === SELF_FORK_TOOL_NAME ? "Subagent" : undefined;
 }
 
 /** Unwrap a run_tool dispatch to the target tool name (no-op for other tools). */
@@ -553,6 +536,57 @@ export function resolveRunToolTargetName(
   return typeof target === "string" && target.length > 0
     ? target
     : fullToolName;
+}
+
+/**
+ * Unwrap a `run_tool` approval prompt so the card header and input display the
+ * target tool and its arguments instead of the `run_tool` envelope.
+ */
+export function getApprovalToolDisplay({
+  toolName,
+  input,
+  isApprovalRequested,
+  getToolShortName,
+}: {
+  toolName: string;
+  input: unknown;
+  isApprovalRequested: boolean;
+  getToolShortName: (toolName: string) => ArchestraToolShortName | null;
+}): {
+  toolName: string;
+  input: Record<string, unknown> | undefined;
+} {
+  const displayInput = isPlainRecord(input) ? input : undefined;
+  const shortToolName =
+    getToolShortName(toolName) ?? parseFullToolName(toolName).toolName;
+
+  if (!isApprovalRequested || shortToolName !== TOOL_RUN_TOOL_SHORT_NAME) {
+    return {
+      toolName,
+      input: displayInput,
+    };
+  }
+
+  if (!displayInput) {
+    return {
+      toolName,
+      input: undefined,
+    };
+  }
+
+  const targetToolName = displayInput.tool_name;
+  if (typeof targetToolName !== "string" || targetToolName.length === 0) {
+    return {
+      toolName,
+      input: displayInput,
+    };
+  }
+
+  return {
+    toolName: targetToolName,
+    // As run_tool reads them: an object, or the JSON text of one.
+    input: runToolArguments(displayInput.tool_args) ?? undefined,
+  };
 }
 
 function getMessageCreatedAt(message: UIMessage): number | null {
@@ -688,55 +722,35 @@ export function identifyCompactToolGroups(
     nonCompactToolNames?: Set<string>;
     getToolShortName?: (toolName: string) => ArchestraToolShortName | null;
     mcpAppToolCallIds?: Set<string>;
+    role?: UIMessage["role"];
   },
-): {
-  groupMap: Map<number, CompactToolGroup>;
-  consumedIndices: Set<number>;
-  /** Guarded calls that render as one full tool card at their anchor index. */
-  remedyChainCards: Map<number, RemedyChain>;
-} {
+): { groupMap: Map<number, CompactToolGroup>; consumedIndices: Set<number> } {
   const groupMap = new Map<number, CompactToolGroup>();
   const consumedIndices = new Set<number>();
-  const remedyChainCards = new Map<number, RemedyChain>();
 
-  if (!parts) return { groupMap, consumedIndices, remedyChainCards };
+  if (!parts) return { groupMap, consumedIndices };
 
-  // A guarded call's notices, remedies, and retries render as one entry at its
-  // first notice; every other member renders nothing on its own.
-  const remedyChainByAnchor = new Map<number, RemedyChain>();
-  for (const chain of identifyRemedyChains(parts, {
-    getToolShortName: options?.getToolShortName,
-  })) {
-    remedyChainByAnchor.set(chain.anchorIndex, chain);
-    for (const index of remedyChainPartIndices(chain)) {
-      if (index !== chain.anchorIndex) consumedIndices.add(index);
-    }
-  }
+  const role: UIMessage["role"] = options?.role ?? "assistant";
 
   // Collect toolCallIds from data-tool-ui-start parts (MCP Apps known before output arrives)
   const mcpAppCallIds = new Set(options?.mcpAppToolCallIds);
-  for (const part of parts) {
-    // biome-ignore lint/suspicious/noExplicitAny: data-tool-ui-start shape is dynamic
-    const earlyPart = part as any;
-    if (
-      typeof earlyPart?.type === "string" &&
-      earlyPart.type.startsWith("data-tool-ui-start") &&
-      earlyPart.data?.toolCallId
-    ) {
-      mcpAppCallIds.add(earlyPart.data.toolCallId as string);
-    }
-  }
-
+  const earlyUiStartIndicesByCallId = new Map<string, number[]>();
   const seenToolCallIds = new Set<string>();
-  const invocationIndices: number[] = [];
+  const invocationIndexByCallId = new Map<string, number>();
   const resultByCallId = new Map<string, number>();
+  const duplicateResultIndices = new Set<number>();
 
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
-    // Hook-run debug parts join the circle row alongside the tool calls they
-    // bracket (SessionStart at turn start, Pre/PostToolUse around their tool).
-    if (isHookRunPart(part)) {
-      invocationIndices.push(i);
+    const earlyUiStart = getEarlyToolUiStartInfo(part);
+    if (earlyUiStart) {
+      mcpAppCallIds.add(earlyUiStart.toolCallId);
+      const list = earlyUiStartIndicesByCallId.get(earlyUiStart.toolCallId);
+      if (list) {
+        list.push(i);
+      } else {
+        earlyUiStartIndicesByCallId.set(earlyUiStart.toolCallId, [i]);
+      }
       continue;
     }
     if (!isToolPart(part)) continue;
@@ -744,80 +758,116 @@ export function identifyCompactToolGroups(
     const callId = part.toolCallId;
     if (callId && seenToolCallIds.has(callId)) {
       resultByCallId.set(callId, i);
+      duplicateResultIndices.add(i);
       continue;
     }
 
     if (callId) {
       seenToolCallIds.add(callId);
+      invocationIndexByCallId.set(callId, i);
     }
-    invocationIndices.push(i);
   }
 
-  let currentGroup: CompactToolGroup | null = null;
+  const consumeEarlyStarts = (toolCallId: string | undefined) => {
+    if (!toolCallId) return;
+    for (const earlyIdx of earlyUiStartIndicesByCallId.get(toolCallId) ?? []) {
+      consumedIndices.add(earlyIdx);
+    }
+  };
 
-  for (const idx of invocationIndices) {
-    const rawPart = parts[idx];
+  let currentGroup: CompactToolGroup | null = null;
+  const flushGroup = () => {
+    finalizeCurrentGroup({ currentGroup, groupMap });
+    currentGroup = null;
+  };
+
+  // Walk parts in transcript order so circle rows stay chronological relative
+  // to visible narration, attachments, notices, and standalone widgets.
+  for (let i = 0; i < parts.length; i++) {
+    if (consumedIndices.has(i) || duplicateResultIndices.has(i)) {
+      continue;
+    }
+
+    const rawPart = parts[i];
+
     // Hook runs are always compact-eligible: join (or start) the current row.
     if (isHookRunPart(rawPart)) {
       if (!currentGroup) {
-        currentGroup = { startIndex: idx, entries: [] };
+        currentGroup = { startIndex: i, entries: [] };
       }
       currentGroup.entries.push({
         kind: "hook",
-        partIndex: idx,
+        partIndex: i,
         data: (rawPart.data ?? {}) as HookRunChipData,
       });
-      consumedIndices.add(idx);
+      consumedIndices.add(i);
       continue;
     }
+
+    // Early MCP App announcement (`data-tool-ui-start`): if a matching tool-*
+    // part exists in this message, wait for it so one entry covers both; if it
+    // arrived ahead of any tool-* part during streaming, surface an app entry
+    // in the circle row immediately.
+    const earlyUiStart = getEarlyToolUiStartInfo(rawPart);
+    if (earlyUiStart) {
+      if (invocationIndexByCallId.has(earlyUiStart.toolCallId)) {
+        continue;
+      }
+      if (!earlyUiStart.toolName) {
+        continue;
+      }
+      if (options?.nonCompactToolNames?.has(earlyUiStart.toolName)) {
+        flushGroup();
+        continue;
+      }
+      const syntheticPart = {
+        type: `tool-${earlyUiStart.toolName}` as `tool-${string}`,
+        toolCallId: earlyUiStart.toolCallId,
+        state: "input-streaming" as const,
+        input: {},
+      } as ToolUIPart;
+      if (!currentGroup) {
+        currentGroup = { startIndex: i, entries: [] };
+      }
+      currentGroup.entries.push({
+        kind: "app",
+        partIndex: i,
+        toolName: earlyUiStart.toolName,
+        part: syntheticPart,
+        toolResultPart: null,
+        errorText: undefined,
+      });
+      consumedIndices.add(i);
+      continue;
+    }
+
     if (!isToolPart(rawPart)) {
-      finalizeCurrentGroup({ currentGroup, groupMap });
-      currentGroup = null;
+      if (isVisibleBreakPart(rawPart, role)) {
+        flushGroup();
+      }
       continue;
     }
 
     const toolName = getToolName(rawPart);
     if (!toolName) {
-      finalizeCurrentGroup({ currentGroup, groupMap });
-      currentGroup = null;
+      flushGroup();
       continue;
     }
 
-    // Chain members render inside their chain's entry, so they neither join
-    // nor break the row.
-    if (consumedIndices.has(idx)) continue;
-
-    // A denial notice whose input has not named its target yet renders
-    // nothing, so the row never flashes a separate notice circle before the
-    // notice joins its chain.
+    // A denial notice shows under the name of the call it blocked. While its
+    // input streams in and has not named that call yet, it renders nothing,
+    // so the row never flashes a circle under the notice's own name.
     if (
       rawPart.state === "input-streaming" &&
-      options?.getToolShortName?.(toolName) ===
-        TOOL_GET_REMEDY_PLANS_SHORT_NAME &&
-      !remedyChainByAnchor.has(idx)
+      options?.getToolShortName &&
+      options.getToolShortName(toolName) === TOOL_GET_REMEDY_PLANS_SHORT_NAME &&
+      !getBlockedAttempt({
+        part: rawPart,
+        toolName,
+        getToolShortName: options.getToolShortName,
+      })
     ) {
-      consumedIndices.add(idx);
-      continue;
-    }
-
-    const remedyChain = remedyChainByAnchor.get(idx);
-    if (remedyChain) {
-      const entry = remedyChainEntry({
-        chain: remedyChain,
-        mcpAppCallIds,
-        options,
-      });
-      if (entry) {
-        if (!currentGroup) {
-          currentGroup = { startIndex: idx, entries: [] };
-        }
-        currentGroup.entries.push(entry);
-        consumedIndices.add(idx);
-      } else {
-        remedyChainCards.set(idx, remedyChain);
-        finalizeCurrentGroup({ currentGroup, groupMap });
-        currentGroup = null;
-      }
+      consumedIndices.add(i);
       continue;
     }
 
@@ -833,45 +883,6 @@ export function identifyCompactToolGroups(
       toolResultPart: toolResultPart as never,
     });
 
-    // MCP-App-rendering calls join the row as app pills (their app content
-    // renders below the row). Errors, approvals, and denials keep the full
-    // tool card, exactly like non-compact tools.
-    if (
-      isAppRenderPart({
-        part: rawPart,
-        toolResultPart,
-        mcpAppCallIds,
-        getToolShortName: options?.getToolShortName,
-      })
-    ) {
-      const state = (toolResultPart ?? rawPart).state;
-      const appEligible =
-        !errorText &&
-        state !== "approval-requested" &&
-        state !== "output-denied";
-      if (appEligible) {
-        if (!currentGroup) {
-          currentGroup = { startIndex: idx, entries: [] };
-        }
-        currentGroup.entries.push({
-          kind: "app",
-          partIndex: idx,
-          toolName,
-          part: rawPart,
-          toolResultPart,
-          errorText,
-        });
-        consumedIndices.add(idx);
-        if (resultIdx !== undefined) {
-          consumedIndices.add(resultIdx);
-        }
-      } else {
-        finalizeCurrentGroup({ currentGroup, groupMap });
-        currentGroup = null;
-      }
-      continue;
-    }
-
     const isEligible =
       !options?.nonCompactToolNames?.has(toolName) &&
       isCompactEligible({
@@ -881,30 +892,51 @@ export function identifyCompactToolGroups(
         getToolShortName: options?.getToolShortName,
       });
 
-    if (isEligible) {
-      if (!currentGroup) {
-        currentGroup = { startIndex: idx, entries: [] };
-      }
-      currentGroup.entries.push({
-        kind: "tool",
-        partIndex: idx,
-        toolName,
-        part: rawPart,
-        toolResultPart,
-        errorText,
-      });
-      consumedIndices.add(idx);
-      if (resultIdx !== undefined) {
-        consumedIndices.add(resultIdx);
-      }
-    } else {
-      finalizeCurrentGroup({ currentGroup, groupMap });
-      currentGroup = null;
+    if (!isEligible) {
+      flushGroup();
+      continue;
     }
+
+    // MCP-App-rendering calls join the row as app pills when healthy, or
+    // degrade to a regular tool circle when they fail, need approval, are
+    // denied, or need authentication / a linked device.
+    const isApp = isAppRenderPart({
+      part: rawPart,
+      toolResultPart,
+      mcpAppCallIds,
+      getToolShortName: options?.getToolShortName,
+    });
+    const state = (toolResultPart ?? rawPart).state;
+    const appEligible =
+      isApp &&
+      !errorText &&
+      state !== "approval-requested" &&
+      state !== "output-denied" &&
+      !hasToolAuthOrNoDevicePrompt({
+        part: rawPart as never,
+        toolResultPart: toolResultPart as never,
+      });
+
+    if (!currentGroup) {
+      currentGroup = { startIndex: i, entries: [] };
+    }
+    currentGroup.entries.push({
+      kind: appEligible ? "app" : "tool",
+      partIndex: i,
+      toolName,
+      part: rawPart,
+      toolResultPart,
+      errorText,
+    });
+    consumedIndices.add(i);
+    if (resultIdx !== undefined) {
+      consumedIndices.add(resultIdx);
+    }
+    consumeEarlyStarts(rawPart.toolCallId);
   }
 
-  finalizeCurrentGroup({ currentGroup, groupMap });
-  return { groupMap, consumedIndices, remedyChainCards };
+  flushGroup();
+  return { groupMap, consumedIndices };
 }
 
 /**
@@ -1035,7 +1067,7 @@ function isAppRenderPart(params: {
 }): boolean {
   const { part, toolResultPart, mcpAppCallIds, getToolShortName } = params;
   const output = toolResultPart?.output ?? part.output;
-  // biome-ignore lint/suspicious/noExplicitAny: checking nested _meta shape on unknown output
+  // oxlint-disable-next-line typescript/no-explicit-any -- checking nested _meta shape on unknown output
   if ((output as any)?._meta?.ui?.resourceUri) return true;
   if (part.toolCallId && mcpAppCallIds.has(part.toolCallId)) return true;
   if (!getToolShortName) return false;
@@ -1097,7 +1129,7 @@ function parseToolAppRender(
   mcpServerId: string | null;
   fullToolName: string;
 } {
-  // biome-ignore lint/suspicious/noExplicitAny: checking nested _meta shape on unknown output
+  // oxlint-disable-next-line typescript/no-explicit-any -- checking nested _meta shape on unknown output
   const ui = (part.output as any)?._meta?.ui as
     | { resourceUri?: string; mcpServerId?: string }
     | undefined;
@@ -1109,72 +1141,50 @@ function parseToolAppRender(
   return { outputUri, mcpServerId, fullToolName };
 }
 
-/**
- * The compact entry for a guarded call, or null when any member needs the full
- * card (an approval, an auth error, a non-compact tool). A released attempt
- * that renders an MCP App keeps its app pill, with the chain in its details.
- */
-function remedyChainEntry(params: {
-  chain: RemedyChain;
-  mcpAppCallIds: Set<string>;
-  options:
-    | {
-        nonCompactToolNames?: Set<string>;
-        getToolShortName?: (toolName: string) => ArchestraToolShortName | null;
-      }
-    | undefined;
-}): CompactToolGroupEntry | null {
-  const { chain, mcpAppCallIds, options } = params;
-  const { finalAttempt } = chain;
-  const members = finalAttempt ? [...chain.steps, finalAttempt] : chain.steps;
-  const finalIsApp =
-    finalAttempt !== null &&
-    isAppRenderPart({
-      part: finalAttempt.part,
-      toolResultPart: finalAttempt.toolResultPart,
-      mcpAppCallIds,
-      getToolShortName: options?.getToolShortName,
-    });
-  const eligible = members.every((member) => {
-    if (member === finalAttempt && finalIsApp) {
-      const state = (member.toolResultPart ?? member.part).state;
-      return (
-        !getToolErrorText({
-          part: member.part,
-          toolResultPart: member.toolResultPart,
-        }) &&
-        state !== "approval-requested" &&
-        state !== "output-denied"
-      );
-    }
-    return (
-      !options?.nonCompactToolNames?.has(member.toolName) &&
-      isCompactEligible({
-        part: member.part,
-        toolResultPart: member.toolResultPart,
-        toolName: member.toolName,
-        getToolShortName: options?.getToolShortName,
-      })
-    );
-  });
-  if (!eligible) return null;
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
-  const [anchor] = chain.steps;
-  const shown = finalIsApp && finalAttempt ? finalAttempt : anchor;
-  return {
-    kind: finalIsApp ? "app" : "tool",
-    partIndex: chain.anchorIndex,
-    toolName: shown.toolName,
-    part: shown.part,
-    toolResultPart: shown.toolResultPart,
-    errorText: finalAttempt
-      ? getToolErrorText({
-          part: finalAttempt.part,
-          toolResultPart: finalAttempt.toolResultPart,
-        })
-      : undefined,
-    remedyChain: chain,
-  };
+function getEarlyToolUiStartInfo(
+  part: unknown,
+): { toolCallId: string; toolName?: string } | null {
+  // oxlint-disable-next-line typescript/no-explicit-any -- data-tool-ui-start shape is dynamic
+  const earlyPart = part as any;
+  if (
+    typeof earlyPart?.type === "string" &&
+    earlyPart.type.startsWith("data-tool-ui-start") &&
+    typeof earlyPart.data?.toolCallId === "string" &&
+    earlyPart.data.toolCallId.length > 0
+  ) {
+    return {
+      toolCallId: earlyPart.data.toolCallId,
+      toolName:
+        typeof earlyPart.data?.toolName === "string" &&
+        earlyPart.data.toolName.length > 0
+          ? earlyPart.data.toolName
+          : undefined,
+    };
+  }
+  return null;
+}
+
+/**
+ * Visible non-tool parts that split compact circle rows so circles render in
+ * chronological order around assistant narration, files, and turn notices.
+ * Reasoning and blank assistant text do not split silent tool chains.
+ */
+function isVisibleBreakPart(
+  part: UIMessage["parts"][number],
+  role: UIMessage["role"],
+): boolean {
+  switch (part.type) {
+    case "text":
+      return !isBlankAssistantTextPart(part, role);
+    case "file":
+      return true;
+    default:
+      return part.type === TURN_NOTICE_PART_TYPE;
+  }
 }
 
 function finalizeCurrentGroup(params: {

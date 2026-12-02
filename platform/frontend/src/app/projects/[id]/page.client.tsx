@@ -17,10 +17,9 @@ import {
   TerminalSquare,
   Trash2,
 } from "lucide-react";
-import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
+import { buildCreateConversationInput } from "@/app/chat/chat-initial-state";
 import {
   collapseProjectChats,
   countRunsByTrigger,
@@ -43,6 +42,7 @@ import { SelectableFileList } from "@/components/chat/selectable-file-list";
 import { CreatedByCell } from "@/components/created-by-cell";
 import { FileDropZone } from "@/components/files/file-drop-zone";
 import { FormDialog } from "@/components/form-dialog";
+import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { EditProjectDialog } from "@/components/projects/edit-project-dialog";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -58,14 +58,15 @@ import {
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useStartAgentRun } from "@/lib/agent-runtime.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useCreateConversation } from "@/lib/chat/chat.query";
 import { conversationStorageKeys } from "@/lib/chat/chat-utils";
+import { useCreateConversation } from "@/lib/chat/chat.query";
 import { getFilePreviewKind } from "@/lib/chat/file-preview-kind";
 import { setPendingChatHandoffFiles } from "@/lib/chat/pending-chat-handoff-files";
 import { setPendingProjectChatHandoff } from "@/lib/chat/pending-project-chat-handoff";
 import { useFileDeletion } from "@/lib/chat/use-file-deletion";
 import { useDialogFlagUrlParam } from "@/lib/hooks/use-dialog-url-param";
 import { useIsMobile } from "@/lib/hooks/use-mobile";
+import { useParams, useRouter } from "@/lib/navigation";
 import {
   canDeleteProject,
   canManageProject,
@@ -326,7 +327,16 @@ function ProjectChatInput({
     <NewChatComposer
       projectDefaultAgentId={defaultAgentId}
       isSubmitting={createConversation.isPending || startRun.isPending}
-      onSubmit={({ text, agentId, modelId, apiKeyId, files, runtimeMode }) => {
+      onSubmit={({
+        text,
+        agentId,
+        modelId,
+        apiKeyId,
+        files,
+        runtimeMode,
+        followDefaults,
+        modelPoolId,
+      }) => {
         // Ignore a second submit while the first create is still in flight.
         if (createConversation.isPending || startRun.isPending) return;
         if (runtimeMode) {
@@ -342,35 +352,36 @@ function ProjectChatInput({
           );
           return;
         }
+        const input = buildCreateConversationInput({
+          agentId,
+          modelId,
+          chatApiKeyId: apiKeyId,
+          projectId,
+          followDefaults,
+          modelPoolId,
+        });
+        if (!input) return;
         setPendingChatHandoffFiles(files);
-        createConversation.mutate(
-          {
-            agentId,
-            modelId: modelId || undefined,
-            chatApiKeyId: apiKeyId ?? undefined,
-            projectId,
+        createConversation.mutate(input, {
+          onSuccess: (conversation) => {
+            if (!conversation) return;
+            // The opening prompt travels to /chat/<id>, which sends it (with
+            // any attachments the composer stashed) as the first message.
+            setPendingProjectChatHandoff({
+              conversationId: conversation.id,
+              prompt: text,
+            });
+            // Continuity with the project page: when the project already has
+            // files, open the new chat with its Files panel showing. Persisted
+            // per conversation, since /chat reads this on mount.
+            if (projectHasFiles) {
+              const keys = conversationStorageKeys(conversation.id);
+              localStorage.setItem(keys.rightPanelOpen, "true");
+              localStorage.setItem(keys.rightPanelTab, "files");
+            }
+            router.push(`/chat/${conversation.id}`);
           },
-          {
-            onSuccess: (conversation) => {
-              if (!conversation) return;
-              // The opening prompt travels to /chat/<id>, which sends it (with
-              // any attachments the composer stashed) as the first message.
-              setPendingProjectChatHandoff({
-                conversationId: conversation.id,
-                prompt: text,
-              });
-              // Continuity with the project page: when the project already has
-              // files, open the new chat with its Files panel showing. Persisted
-              // per conversation, since /chat reads this on mount.
-              if (projectHasFiles) {
-                const keys = conversationStorageKeys(conversation.id);
-                localStorage.setItem(keys.rightPanelOpen, "true");
-                localStorage.setItem(keys.rightPanelTab, "files");
-              }
-              router.push(`/chat/${conversation.id}`);
-            },
-          },
-        );
+        });
       }}
     />
   );

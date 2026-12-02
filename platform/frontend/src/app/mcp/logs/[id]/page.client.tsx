@@ -10,9 +10,9 @@ import { QueryLoadError } from "@/components/query-load-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
-import { useMcpToolCall } from "@/lib/mcp/mcp-tool-call.query";
 import { readMcpToolCall } from "@/lib/mcp-logs/tool-call-content";
 import { useMcpServerDisplayByName } from "@/lib/mcp-logs/use-mcp-server-display";
+import { useMcpToolCall } from "@/lib/mcp/mcp-tool-call.query";
 import { CallExcerpt } from "./_parts/call-excerpt";
 import { ToolCallFacts } from "./_parts/tool-call-facts";
 import {

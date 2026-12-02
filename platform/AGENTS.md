@@ -17,22 +17,19 @@
      restart it (about 20 s). The frontend dev server reloads on its own.
    - Without Docker or Kubernetes (a lite Agent Runtime image), run the
      stack as plain processes:
-     `scripts/dev-lite.sh up` (PostgreSQL 18, backend :9000, frontend :3000;
+     `scripts/dev-lite.sh up` (PostgreSQL 18, the app and the API on :3000;
      `status`, `logs <component>`, `up --e2e` then `e2e` for the Playwright
-     lite projects, `down`). Inside an Agent Runtime or an Amp orb both servers run builds,
-     not dev servers: nothing watches files, so after a change and before you
+     lite projects, `down`). Inside an Agent Runtime or an Amp orb the backend runs builds
+     of itself and of the frontend: nothing watches files, so after a change and before you
      run tests against the stack or share a preview, run
      `scripts/dev-lite.sh reload backend` (about 15 s) or
-     `scripts/dev-lite.sh reload frontend` (a production build, about 45 to
-     80 s). `ARCHESTRA_DEV_LITE_FRONTEND=dev` gives the Next dev server back
-     (about 3.5 GB once pages are open). A pod's bootstrap only runs
+     `scripts/dev-lite.sh reload frontend` (a production build, which the
+     backend then serves). `ARCHESTRA_DEV_LITE_FRONTEND=dev` runs the Vite dev
+     server behind the backend instead, with hot reload. A pod's bootstrap only runs
      `scripts/dev-lite.sh prepare` (dependencies, PostgreSQL, migrations):
      run `up` when you need the servers; it builds the backend and the
-     frontend one after the other, then starts them. On a clean checkout of
-     a main commit it installs the frontend CI built for that commit
-     instead, and a rebuild after edits starts from CI's build cache
-     (`scripts/frontend-prebuilt.mjs`). `pause` and `resume`
-     stop and restart the two servers, keeping PostgreSQL and the builds, to
+     frontend one after the other, then starts the backend. `pause` and `resume`
+     stop and restart the servers, keeping PostgreSQL and the builds, to
      give one memory-heavy command their memory. MCP server installs, nested Agent
      Runtime, the code runtime, Vault, Keycloak specs and the `api-k8s`,
      `hibernation` and `vault-k8s` Playwright projects need the Tilt stack.
@@ -45,6 +42,9 @@
 9. **NEVER MENTION REAL CUSTOMER NAMES OR IDENTIFIERS ANYWHERE IN CODE, COMMENTS, TESTS, DOCS, COMMITS, OR PR TEXT!!!!!!!!!!**
 10.  **Never copy anything from Sentry into code, comments, tests, docs, commits, or PR text — and do not mention Sentry itself.** Sentry is for diagnosing the problem; describe the bug in neutral terms and cite no IDs, environments, URLs, user info, or stack snippets from there.
 11. If you think there is an important bit of information worth remembering between sessions, suggest adding it to AGENTS.md instead of memorizing it yourself. AGENTS.md is the single source of truth for all important information about the platform, its architecture, and its development practices.
+12. **No Rollout Flags Unless Asked** - Ship a feature on by default, in one release. Add a feature flag, an env toggle, or a split across releases only when the user asks for one: only staging deploys every release, and customers skip several versions at once.
+13. **Renamed Exports Break Spies** - After you change or rename an exported function, grep the tests for `vi.spyOn` and `vi.mock` on the old name and run those test files locally (Vitest on a single file is fine). A spy on an export that no longer exists fails only in the merge queue otherwise.
+14. **Plain Product Text** - Text a person reads in the product (chat notices, UI strings, errors) stays calm and plain: say what happens next in everyday words. Leave out internal component names and alarming verbs ("holds", "discards", "blocked by policy") unless the person has to act on them.
 
 ## Docs
 
@@ -65,37 +65,37 @@ Load these project skills when the task matches their domain:
 - `archestra-dev-observability` - use for tracing, metrics, OpenTelemetry, Tempo, Grafana, Prometheus, LLM/MCP spans, or observability label changes.
 - `archestra-dev-rust-napi` - use for Rust core code, NAPI bindings, generated TypeScript bindings, Rust telemetry, and Rust checks.
 - `archestra-dev-override-sweep` - use for sweeping pnpm `overrides` and `minimumReleaseAge` exclusions in `pnpm-workspace.yaml` — unwinding matured CVE pins and removing overrides the dependency graph has made redundant.
-- `archestra-dev-resource-cleanup` - use for reclaiming unused local worktrees, branches, development processes, and OrbStack resources while preserving the active Tilt setup.
+- `archestra-dev-resource-cleanup` - use when your work is finished (PR merged) to tear down the worktree, dev stack and local branch you created for it, and for reclaiming unused local worktrees, branches, development processes, and OrbStack resources while preserving the active Tilt setup.
 - `archestra-docs-writer` - use for writing or editing docs pages under `../docs/pages`: new feature docs, page rewrites, tone/copy fixes, and screenshots.
-- `archestra-upgrade-guide` - use for writing the upgrade guide a new stable line ships (`docs/pages/admin/upgrade-vA-B-to-vX-Y.md`), or when a release PR fails for a missing one.
+- `archestra-upgrade-guide` - use for writing the upgrade guide a new stable line ships (`docs/pages/admin/upgrade-vA-B-to-vX-Y.md`), for adding an upgrade note to the next line's draft guide on `main` when a change alters what operators must do, or when a release PR fails for a missing one.
 
 ## Key URLs
 
 - **Frontend**: <http://localhost:3000/>
-- **Backend**: <http://localhost:9000/> (Fastify API server)
+- **Backend**: <http://localhost:3000/> (the Fastify server answers the app and the API on one port; it also answers on :9000, the API's former port, which is deprecated)
 - **Chat**: <http://localhost:3000/chat> (n8n expert chat with MCP tools, conversations in main sidebar)
 - **Tools**: <http://localhost:3000/tools> (Unified tools management with server-side pagination)
 - **Settings**: <http://localhost:3000/settings> (lands on the first permitted tab; tabs: Organization, Service Accounts, Chat, LLM, MCP, Security, Knowledge, Environments, Users, Teams, Roles, GitHub, Identity Providers, Secrets)
 - **Personal Settings**: <http://localhost:3000/account> (personal profile, API keys, gateway token, sessions; opened by clicking your name in the sidebar)
 - **MCP Registry**: <http://localhost:3000/mcp/registry> (Install and manage MCP servers)
-- **LLM Proxy Logs**: <http://localhost:3000/llm/logs> (View LLM proxy request logs)
-- **MCP Gateway Logs**: <http://localhost:3000/mcp/logs> (View MCP tool call logs)
+- **Logs**: <http://localhost:3000/logs> (One timeline of LLM proxy requests, MCP tool calls, guardrail decisions, client connections and audit events; each row opens its type's detail page)
+- **Adoption**: <http://localhost:3000/adoption> (Who has connected agents and client apps, and how much each is used)
 - **Roles**: <http://localhost:3000/settings/roles> (Admin-only: manage custom RBAC roles)
-- **Cost Statistics**: <http://localhost:3000/llm/cost/statistics> (Usage analytics with time series charts and custom date ranges)
-- **Cost Limits**: <http://localhost:3000/llm/cost/limits> (Token usage limits management with per-profile configuration)
-- **Token Price**: <http://localhost:3000/llm/cost/token-price> (Model pricing configuration)
+- **Costs**: <http://localhost:3000/llm/costs> (Spend, token and request analytics with time series charts and custom date ranges)
+- **Cost Controls**: <http://localhost:3000/llm/limits> (Spend and rate limits, plus scheduled cost exports at /llm/cost-exports)
+- **Token Price**: set per model under <http://localhost:3000/llm/models> (Pricing)
 - **Tilt UI**: <http://localhost:10350/>
 - **Drizzle Studio**: <https://local.drizzle.studio/> (on demand: `tilt trigger database-gui`)
-- **MCP Gateway**: <http://localhost:9000/v1/mcp/:profileId> (POST for JSON-RPC stateless mode; GET with Accept: text/event-stream opens the legacy HTTP+SSE stream, other GETs return 405; requires Bearer archestra_token auth)
-- **MCP Proxy**: <http://localhost:9000/mcp_proxy/:id> (POST for JSON-RPC requests to K8s pods)
-- **MCP Reinstall**: <http://localhost:9000/api/mcp_server/:id/reinstall> (POST to recreate the server's pod)
+- **MCP Gateway**: <http://localhost:3000/v1/mcp/:profileId> (POST for JSON-RPC stateless mode; GET with Accept: text/event-stream opens the legacy HTTP+SSE stream, other GETs return 405; requires Bearer archestra_token auth)
+- **MCP Proxy**: <http://localhost:3000/mcp_proxy/:id> (POST for JSON-RPC requests to K8s pods)
+- **MCP Reinstall**: <http://localhost:3000/api/mcp_server/:id/reinstall> (POST to recreate the server's pod)
 - **Tempo API**: <http://localhost:3200/> (Tempo HTTP API for distributed tracing)
 - **Grafana**: <http://localhost:3002/> (metrics and trace visualization, manual start via Tilt)
 - **Tempo API**: <http://localhost:3200/> (Tempo HTTP API for distributed tracing)
 - **Prometheus**: <http://localhost:9090/> (metrics storage, starts with Grafana)
 - **Backend Metrics**: <http://localhost:9050/metrics> (Prometheus metrics endpoint, separate from main API)
-- **MCP Tool Calls API**: <http://localhost:9000/api/mcp-tool-calls> (GET paginated MCP tool call logs)
-- **Profile Tools API**: <http://localhost:9000/api/profile-tools> (GET paginated profile-tool relationships with filtering/sorting)
+- **MCP Tool Calls API**: <http://localhost:3000/api/mcp-tool-calls> (GET paginated MCP tool call logs)
+- **Profile Tools API**: <http://localhost:3000/api/profile-tools> (GET paginated profile-tool relationships with filtering/sorting)
 
 ## Common Commands
 
@@ -109,8 +109,8 @@ pnpm run prepare                        # Install the husky pre-commit hook. `ti
 pnpm lint                               # Check lint
 pnpm lint:fix                           # Lint and auto-fix
 pnpm type-check                         # Check TypeScript types. Run it (or `pnpm --dir <pkg> type-check`), not bare
-                                        # `tsc --noEmit`: it sizes the compiler to the memory it has. backend/tsconfig.json
-                                        # is a solution of projects (one per layer or test shard), so bare tsc there
+                                        # `tsrs --noEmit`: it sizes the compiler to the memory it has. backend/tsconfig.json
+                                        # is a solution of projects (one per layer or test shard), so bare tsrs there
                                         # checks nothing; type-check builds the projects one at a time, each in its own
                                         # compiler, and keeps their declarations in .tsbuild/ for the next run.
 pnpm test                               # Run tests
@@ -163,7 +163,7 @@ The backend tests install the NAPI addons CI published for the checkout's `arche
 
 ## Architecture
 
-**Tech Stack**: pnpm monorepo, Fastify backend (port 9000), metrics server (port 9050), Next.js frontend (port 3000), PostgreSQL + Drizzle ORM, Biome linting, Tilt orchestration, Kubernetes for MCP server runtime
+**Tech Stack**: pnpm monorepo, Fastify backend (port 9000), metrics server (port 9050), Next.js frontend (port 3000), PostgreSQL + Drizzle ORM, oxlint linting and oxfmt formatting, Tilt orchestration, Kubernetes for MCP server runtime
 
 **Single-Tenant Organization Model**: Archestra currently provisions exactly one organization per deployment. Better Auth's organization plugin supplies the organization-scoped data model and RBAC primitives, but the product does not support creating or operating multiple organizations in one deployment today. Preserve organization scoping in code for consistency and possible future multi-organization support; do not design current runtime topology or user flows around multiple organizations unless that support is explicitly introduced.
 
@@ -461,7 +461,7 @@ pnpm rebuild <package-name>  # Enable scripts for specific package
 **Testing**:
 
 - **Backend**: Vitest with PGLite for in-memory PostgreSQL testing - never mock database interfaces, use real database operations via models for comprehensive integration testing. Read `archestra-dev-testing/references/backend-tests.md` for mocking/stub/isolation rules — files without `vi.mock` run in a faster shared-worker vitest project, so prefer boundary mocks over module mocks
-- **Database-free test imports**: `*.unit.test.ts` files must keep their runtime import graph free of database, config, model, server, and fixture modules. Import Vitest APIs from `vitest` and shared values/types from focused `@archestra/shared/*` exports, not the shared root barrel. `pnpm --dir backend check:test-imports` and Biome enforce these boundaries; inspect imports of the code under test before moving a file to the database-free project.
+- **Database-free test imports**: `*.unit.test.ts` files must keep their runtime import graph free of database, config, model, server, and fixture modules. Import Vitest APIs from `vitest` and shared values/types from focused `@archestra/shared/*` exports, not the shared root barrel. `pnpm --dir backend check:test-imports` and oxlint enforce these boundaries; inspect imports of the code under test before moving a file to the database-free project.
 - **Test What Matters**: Prefer behavior-focused tests over implementation-detail tests. Do not add tests that only assert class names, prop plumbing, or incidental markup unless that detail is itself the contract.
 - **E2E Tests**: Load the `archestra-dev-e2e` skill for Playwright tests, fixtures, WireMock setup, local/CI behavior, and locator guidance.
 - **Backend Test Fixtures**: Import from `@/test` to access Vitest context with fixture functions. Available fixtures: `makeUser`, `makeAdmin`, `makeOrganization`, `makeTeam`, `makeAgent`, `makeTool`, `makeAgentTool`, `makeCustomRole`, `makeMember`, `makeMcpServer`, `makeInternalMcpCatalog`, `makeInvitation`, `seedAndAssignArchestraTools`

@@ -22,92 +22,96 @@ import {
  */
 
 test.describe("MCP Install", () => {
-  test("Self-hosted from catalog", { tag: "@quickstart" }, async ({
-    adminPage,
-    extractCookieHeaders,
-  }) => {
-    // The pod for this install runs `npx @upstash/context7-mcp`, which
-    // downloads the package from npm at container start — the pod is Ready
-    // long before the MCP process can answer. The backend's discovery loop
-    // (6 connect attempts, each with a 30s initialize timeout) tolerates up
-    // to ~3.5 minutes of that; the default 60s test timeout does not, and
-    // cut discovery short whenever npm was merely slow rather than down.
-    test.setTimeout(240_000);
-    const CONTEXT7_CATALOG_ITEM_NAME = "context7";
+  test(
+    "Self-hosted from catalog",
+    { tag: "@quickstart" },
+    async ({ adminPage, extractCookieHeaders }) => {
+      // The pod for this install runs `npx @upstash/context7-mcp`, which
+      // downloads the package from npm at container start — the pod is Ready
+      // long before the MCP process can answer. The backend's discovery loop
+      // (6 connect attempts, each with a 30s initialize timeout) tolerates up
+      // to ~3.5 minutes of that; the default 60s test timeout does not, and
+      // cut discovery short whenever npm was merely slow rather than down.
+      test.setTimeout(240_000);
+      const CONTEXT7_CATALOG_ITEM_NAME = "context7";
 
-    await deleteCatalogItem(
-      adminPage,
-      extractCookieHeaders,
-      CONTEXT7_CATALOG_ITEM_NAME,
-    );
+      await deleteCatalogItem(
+        adminPage,
+        extractCookieHeaders,
+        CONTEXT7_CATALOG_ITEM_NAME,
+      );
 
-    await goToMcpRegistry(adminPage);
+      await goToMcpRegistry(adminPage);
 
-    // "Add MCP Server" navigates to the routed setup wizard
-    await goToAddMcpServerPage(adminPage);
+      // "Add MCP Server" navigates to the routed setup wizard
+      await goToAddMcpServerPage(adminPage);
 
-    // Browse online catalog to search for context7
-    await adminPage
-      .getByRole("button", { name: "Select from Online Catalog" })
-      .click();
-    await adminPage.waitForLoadState("domcontentloaded");
-    await adminPage
-      .getByRole("textbox", { name: "Search servers by name..." })
-      .fill("context7");
-    await adminPage.waitForLoadState("domcontentloaded");
-    // Timeout needed so filter is applied on UI
-    await adminPage.waitForTimeout(3_000);
+      // Browse online catalog to search for context7
+      await adminPage
+        .getByRole("button", { name: "Select from Online Catalog" })
+        .click();
+      await adminPage.waitForLoadState("domcontentloaded");
+      await adminPage
+        .getByRole("textbox", { name: "Search servers by name..." })
+        .fill("context7");
+      await adminPage.waitForLoadState("domcontentloaded");
+      // Timeout needed so filter is applied on UI
+      await adminPage.waitForTimeout(3_000);
 
-    // Click "Use as Template" to pre-fill the create form
-    await adminPage.getByTestId(E2eTestId.AddCatalogItemButton).first().click();
-    await adminPage.waitForLoadState("domcontentloaded");
+      // Click "Use as Template" to pre-fill the create form
+      await adminPage
+        .getByTestId(E2eTestId.AddCatalogItemButton)
+        .first()
+        .click();
+      await adminPage.waitForLoadState("domcontentloaded");
 
-    // Submit the pre-filled form to add server to registry
-    await submitAddServer(adminPage);
+      // Submit the pre-filled form to add server to registry
+      await submitAddServer(adminPage);
 
-    // Creating the item continues the setup wizard on its "Test connection"
-    // step — kick off the install from there, which opens the install dialog
-    // to collect the prompted credentials. Wait for the step's exact-named
-    // Install button: until the wizard navigation lands, the create form is
-    // still on screen and its auth/env labels substring-match "Install",
-    // tripping strict mode.
-    const stepInstallButton = adminPage.getByRole("button", {
-      name: "Install",
-      exact: true,
-    });
-    await stepInstallButton.waitFor({ state: "visible", timeout: 30_000 });
-    await stepInstallButton.click();
-    await waitForInstallDialog(adminPage, { titlePattern: /Install -/ });
+      // Creating the item continues the setup wizard on its "Test connection"
+      // step — kick off the install from there, which opens the install dialog
+      // to collect the prompted credentials. Wait for the step's exact-named
+      // Install button: until the wizard navigation lands, the create form is
+      // still on screen and its auth/env labels substring-match "Install",
+      // tripping strict mode.
+      const stepInstallButton = adminPage.getByRole("button", {
+        name: "Install",
+        exact: true,
+      });
+      await stepInstallButton.waitFor({ state: "visible", timeout: 30_000 });
+      await stepInstallButton.click();
+      await waitForInstallDialog(adminPage, { titlePattern: /Install -/ });
 
-    // fill the api key (just fake value)
-    await adminPage
-      .getByRole("textbox", { name: "context7_api_key *" })
-      .fill("fake-api-key");
+      // fill the api key (just fake value)
+      await adminPage
+        .getByRole("textbox", { name: "context7_api_key *" })
+        .fill("fake-api-key");
 
-    // install the server
-    await installMcpServer(adminPage);
+      // install the server
+      await installMcpServer(adminPage);
 
-    // Wait for the card to appear in the registry after installation
-    await goToMcpRegistry(adminPage);
-    await waitForMcpServerCard(adminPage, CONTEXT7_CATALOG_ITEM_NAME);
+      // Wait for the card to appear in the registry after installation
+      await goToMcpRegistry(adminPage);
+      await waitForMcpServerCard(adminPage, CONTEXT7_CATALOG_ITEM_NAME);
 
-    // Check that tools are discovered. The wait must cover the backend's full
-    // discovery budget (see the timeout note at the top of this test).
-    await waitForMcpServerToolsDiscovered(
-      adminPage,
-      CONTEXT7_CATALOG_ITEM_NAME,
-      {
-        timeoutMs: 200_000,
-      },
-    );
+      // Check that tools are discovered. The wait must cover the backend's full
+      // discovery budget (see the timeout note at the top of this test).
+      await waitForMcpServerToolsDiscovered(
+        adminPage,
+        CONTEXT7_CATALOG_ITEM_NAME,
+        {
+          timeoutMs: 200_000,
+        },
+      );
 
-    // cleanup
-    await deleteCatalogItem(
-      adminPage,
-      extractCookieHeaders,
-      CONTEXT7_CATALOG_ITEM_NAME,
-    );
-  });
+      // cleanup
+      await deleteCatalogItem(
+        adminPage,
+        extractCookieHeaders,
+        CONTEXT7_CATALOG_ITEM_NAME,
+      );
+    },
+  );
 
   test("Local server with bogus image shows error, logs, and can be fixed @quickstart @k8s-recovery", async ({
     adminPage,
@@ -253,7 +257,8 @@ rl.on("line", (line) => {
     );
     await viewLogsButton.click();
 
-    // Wait for logs content to appear inside the settings dialog
+    // The logs open on the server page's Logs tab.
+    await adminPage.waitForURL(/[?&]tab=logs/, { timeout: 30_000 });
     const logsContent = adminPage.getByTestId(E2eTestId.McpLogsContent);
     await logsContent.waitFor({ state: "visible", timeout: 30000 });
 
@@ -272,56 +277,38 @@ rl.on("line", (line) => {
       /(ErrImagePull|ImagePullBackOff|ErrImageNeverPull|Failed to pull|pull access denied|manifest unknown|repository does not exist|not found|denied)/i,
     );
 
-    // Close the settings dialog
-    await adminPage.keyboard.press("Escape");
-    await logsContent.waitFor({ state: "hidden", timeout: 5000 });
-
     // ========================================
     // STEP 4: Edit config to fix the image
     // ========================================
-    // Click "edit your config" link in the error banner (opens settings dialog to Configuration page)
-    const editConfigButton = adminPage.getByTestId(
-      `${E2eTestId.McpLogsEditConfigButton}-${CATALOG_ITEM_NAME}-issue`,
-    );
-    await editConfigButton.click();
-
-    // Wait for the settings dialog Configuration page to load
-    const settingsDialog = adminPage.getByRole("dialog", {
-      name: `${CATALOG_ITEM_NAME} Settings`,
+    // The server page's Edit action opens the configuration step.
+    await adminPage.getByRole("link", { name: "Edit", exact: true }).click();
+    await adminPage.waitForURL(/\/edit\?step=configuration/, {
+      timeout: 30_000,
     });
-    await settingsDialog.waitFor({ state: "visible", timeout: 10000 });
 
-    // Update the config to a valid MCP server that should start successfully
-    const dockerImageInput = settingsDialog.getByRole("textbox", {
+    // Update the config to a valid MCP server that should start successfully.
+    // The field holds the bogus image once the catalog item has loaded.
+    const dockerImageInput = adminPage.getByRole("textbox", {
       name: "Image (optional)",
     });
-    await dockerImageInput.clear();
+    await expect(dockerImageInput).toHaveValue(BOGUS_IMAGE, {
+      timeout: 30_000,
+    });
     await dockerImageInput.fill("");
 
-    const commandInput = settingsDialog.getByRole("textbox", {
-      name: "Command",
-    });
-    await commandInput.clear();
-    await commandInput.fill("node");
+    await adminPage.getByRole("textbox", { name: "Command" }).fill("node");
 
-    await settingsDialog
-      .getByRole("combobox", { name: "Transport Type" })
-      .click();
+    await adminPage.getByRole("combobox", { name: "Transport Type" }).click();
     await adminPage.getByRole("option", { name: "stdio", exact: true }).click();
 
-    const argumentsInput = settingsDialog.getByRole("textbox", {
-      name: "Arguments (one per line)",
-    });
-    await argumentsInput.clear();
-    await argumentsInput.fill(`-e\n${FIXED_MCP_SCRIPT}`);
+    await adminPage
+      .getByRole("textbox", { name: "Arguments (one per line)" })
+      .fill(`-e\n${FIXED_MCP_SCRIPT}`);
 
-    // Force manual reinstall by adding a prompted env var.
-    // Since #4696, the "Add Variable" button opens its own sub-dialog
-    // ("Add environment variable") and all env-var inputs scope to it.
-    // The new scope dropdown defaults to "Prompt at installation" — which
-    // is exactly what this test wants to force a manual reinstall — so we
-    // only need to fill the key and confirm; no scope toggle required.
-    await settingsDialog.getByRole("button", { name: "Add Variable" }).click();
+    // Force manual reinstall by adding a prompted env var. "Add Variable"
+    // opens its own sub-dialog, whose scope defaults to "Prompt at
+    // installation" — exactly what this test needs.
+    await adminPage.getByRole("button", { name: "Add Variable" }).click();
     const envVarDialog = adminPage.getByRole("dialog", {
       name: /Add environment variable/i,
     });
@@ -330,32 +317,26 @@ rl.on("line", (line) => {
     await envVarDialog.getByRole("button", { name: "Add variable" }).click();
     await envVarDialog.waitFor({ state: "hidden", timeout: 15_000 });
 
-    // Save changes (dialog stays open with keepOpenOnSave). The form's
-    // footer transforms into an inline confirm bar when the save would
-    // cascade — same surface, no stacked dialog. The CTA matches the
-    // backend path: this edit (command + prompted env var) takes the
-    // manual reinstall path, so the button is "Save change". An
-    // auto-path edit shows "Save and restart" and a pure rename "Save
-    // and rename" — match any to keep the test robust.
-    await clickButton({ page: adminPage, options: { name: "Save Changes" } });
-    const confirmReinstallButton = settingsDialog.getByRole("button", {
-      name: /Save (change|and (restart|rename))/,
+    // Save returns to the server page. When the save cascades to the install,
+    // the footer first turns into an inline confirm bar; this edit (command +
+    // prompted env var) takes the manual reinstall path ("Save change").
+    await adminPage.getByRole("button", { name: "Save", exact: true }).click();
+    const confirmReinstallButton = adminPage.getByRole("button", {
+      name: /^Save (change|and (restart|rename))$/,
     });
-    if (await confirmReinstallButton.isVisible().catch(() => false)) {
-      await confirmReinstallButton.click();
-      await confirmReinstallButton.waitFor({
-        state: "hidden",
-        timeout: 15_000,
-      });
-    }
-    await adminPage.waitForLoadState("domcontentloaded");
+    await expect(async () => {
+      if (await confirmReinstallButton.isVisible()) {
+        await confirmReinstallButton.click();
+      }
+      expect(adminPage.url()).not.toContain("/edit");
+    }).toPass({ timeout: 60_000, intervals: [500, 1000, 2000] });
 
     // ========================================
-    // STEP 5: Click install/reinstall and wait for tools discovery
+    // STEP 5: Reinstall with the prompted value and wait for tools discovery
     // ========================================
-    // Reinstall from the settings dialog. Failed local installations do not
-    // expose a card-level install action while the personal connection exists.
-    const reinstallActionButton = settingsDialog.getByRole("button", {
+    // The registry card offers Reinstall once the install is flagged.
+    await goToMcpRegistry(adminPage);
+    const reinstallActionButton = serverCard.getByRole("button", {
       name: "Reinstall",
     });
     await reinstallActionButton.waitFor({ state: "visible", timeout: 120_000 });
@@ -374,7 +355,6 @@ rl.on("line", (line) => {
       .click();
     await reinstallDialog.waitFor({ state: "hidden", timeout: 30_000 });
     await closeOpenDialogs(adminPage, { timeoutMs: 10_000 });
-    await expect(settingsDialog).not.toBeVisible({ timeout: 10_000 });
 
     await expect(async () => {
       await goToMcpRegistry(adminPage);

@@ -173,17 +173,16 @@ async function transcriptEntries(
   conversationId: string,
 ): Promise<TranscriptEntry[]> {
   const perPart = await Promise.all(
-    (message.parts ?? []).map(
-      async (part): Promise<TranscriptEntry[]> =>
-        part.type === "file"
-          ? [
-              {
-                kind: "text",
-                role: message.role,
-                text: await getFilePartTextForSummary(part, conversationId),
-              },
-            ]
-          : uiMessageTranscriptEntries({ role: message.role, parts: [part] }),
+    (message.parts ?? []).map(async (part): Promise<TranscriptEntry[]> =>
+      part.type === "file"
+        ? [
+            {
+              kind: "text",
+              role: message.role,
+              text: await getFilePartTextForSummary(part, conversationId),
+            },
+          ]
+        : uiMessageTranscriptEntries({ role: message.role, parts: [part] }),
     ),
   );
   return perPart.flat();

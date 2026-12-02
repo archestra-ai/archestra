@@ -2,9 +2,10 @@
 title: PostgreSQL
 description: Choose, size, and connect the PostgreSQL database that holds Archestra's state
 order: 4
-lastUpdated: 2026-11-14
 explore: false
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 <span id="large-log-histories"></span><span id="docker-persistence"></span>
 
@@ -84,6 +85,21 @@ On AWS, Google Cloud, and Azure, Archestra's pods sign in to the database with t
 On every cloud, keep the database on a private network with no public endpoint, connect as a user that owns only the Archestra database, and verify TLS.
 
 - **Changing the pod's identity:** when you change `roleArn`, an `iam.gke.io/gcp-service-account` annotation, or an Entra `clientId`, the migration Job runs before Helm updates the platform ServiceAccount, so that upgrade's Job still uses the old identity. Set `archestra.migrationJob.serviceAccount.create: true` to give the Job its own ServiceAccount with the current annotations, named after the platform ServiceAccount plus `-migrate`. Allow that name in the role's trust policy, Workload Identity binding, or federated credential first.
+
+## Bundled Database
+
+The Helm chart can run PostgreSQL for you. Use it to try Archestra out, not in production.
+
+The database sets its passwords once, when it is created. `helm uninstall` keeps the database disk, so after a reinstall the new passwords don't match and pods fail with `password authentication failed for user "postgres"`. Setting a password in `values.yaml` doesn't fix it, because the database ignores it after the first start.
+
+To start over, uninstall, delete the disk, and install again:
+
+```bash
+helm uninstall archestra-platform --namespace archestra
+kubectl delete pvc data-archestra-platform-postgresql-0 --namespace archestra
+```
+
+If your storage keeps volumes after their claim is deleted, delete the PersistentVolume and its data too.
 
 ## Connection Capacity
 

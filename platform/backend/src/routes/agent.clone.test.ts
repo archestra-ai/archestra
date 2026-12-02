@@ -949,9 +949,8 @@ describe("clone agent route", () => {
       name: "Excluding Agent",
       accessAllTools: true,
     });
-    const { agentToolExclusionsService } = await import(
-      "@/services/agent-tool-exclusions"
-    );
+    const { agentToolExclusionsService } =
+      await import("@/services/agent-tool-exclusions");
     await agentToolExclusionsService.replaceExclusions({
       agentId: sourceAgent.id,
       organizationId,
@@ -988,9 +987,8 @@ describe("clone agent route", () => {
       accessAllTools: true,
       knowledgeBaseIds: [knowledgeBase.id],
     });
-    const { agentKnowledgeSourceExclusionsService } = await import(
-      "@/services/agent-knowledge-source-exclusions"
-    );
+    const { agentKnowledgeSourceExclusionsService } =
+      await import("@/services/agent-knowledge-source-exclusions");
     await agentKnowledgeSourceExclusionsService.replaceExclusions({
       agentId: sourceAgent.id,
       organizationId,
@@ -1048,7 +1046,7 @@ describe("clone agent route", () => {
 
     expect(response.statusCode, response.body).toBe(200);
     const cloned = response.json() as Agent;
-    expect(cloned.runtime).toEqual(runtime);
+    expect(cloned.runtime).toEqual({ ...runtime, accountLock: null });
     const [clonedRow] = await db
       .select({ runtimeSecretId: schema.agentsTable.runtimeSecretId })
       .from(schema.agentsTable)

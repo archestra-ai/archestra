@@ -54,6 +54,20 @@ const organizationsTable = pgTable("organization", {
    * admins of an empty, unlicensed instance until submitted once.
    */
   onboardingSurveyCompletedAt: timestamp("onboarding_survey_completed_at"),
+  /**
+   * When an admin finished (or skipped through) the first-run setup dialog:
+   * mailing-list signup and the telemetry choice. Null = not yet, so the
+   * dialog keeps opening for admins of an unlicensed instance. Organizations
+   * that existed before the dialog shipped were backfilled, so only new
+   * installations see it.
+   */
+  firstRunSetupCompletedAt: timestamp("first_run_setup_completed_at"),
+  /**
+   * The admin's telemetry choice. Telemetry leaves the instance only while
+   * this is true and the deployment has not turned it off with
+   * ARCHESTRA_ANALYTICS (see observability/telemetry-preference.ts).
+   */
+  telemetryEnabled: boolean("telemetry_enabled").notNull().default(true),
   theme: text("theme").$type<OrganizationTheme>().notNull().default("caffeine"),
   customFont: text("custom_font")
     .$type<OrganizationCustomFont>()
@@ -251,6 +265,16 @@ const organizationsTable = pgTable("organization", {
   defaultMemberRole: text("default_member_role"),
 
   /**
+   * Receives what a departing member shared with others when nobody picks a
+   * new owner: SCIM deactivation, leaving or deleting one's own account.
+   * NULL falls back to the longest-standing active admin. An admin removing
+   * someone in the UI picks the new owner themselves.
+   * FK to user(id) ON DELETE SET NULL — enforced by migration only, like
+   * `defaultAgentId`.
+   */
+  departingMemberOwnerId: text("departing_member_owner_id"),
+
+  /**
    * Organization-wide default agent ID (fallback when member has no personal default).
    * FK to agents(id) ON DELETE SET NULL — enforced by migration only
    * (Drizzle .references() causes TS circular inference: organization → agent → ... → organization).
@@ -362,7 +386,7 @@ const organizationsTable = pgTable("organization", {
 
   /**
    * Per-URL metadata (description + default flag) for the externally configured
-   * proxy URLs (NEXT_PUBLIC_ARCHESTRA_API_BASE_URL). The URLs themselves are
+   * proxy URLs (ARCHESTRA_API_BASE_URL). The URLs themselves are
    * still env-driven — this table just augments them with admin context.
    */
   connectionBaseUrls: jsonb("connection_base_urls").$type<

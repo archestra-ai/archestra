@@ -8,7 +8,7 @@ describe("AgentProviderIndicator", () => {
     const navigate = vi.fn();
     const user = userEvent.setup();
     render(
-      // biome-ignore lint/a11y/noStaticElementInteractions: simulates the surrounding clickable table row
+      // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- simulates the surrounding clickable table row
       <div onClick={navigate} onKeyDown={navigate}>
         <AgentProviderIndicator
           provider="openai"
@@ -43,6 +43,24 @@ describe("AgentProviderIndicator", () => {
     expect(
       within(await screen.findByRole("tooltip")).getByText("gpt-5.4"),
     ).toBeInTheDocument();
+  });
+
+  it("names each person's subscription, not a key, for an agent that runs on it", async () => {
+    render(
+      <AgentProviderIndicator provider="anthropic" personalSubscription />,
+    );
+    await userEvent.setup().tab();
+    const tooltip = await screen.findByRole("tooltip");
+    expect(
+      within(tooltip).getByText("Each person's Claude subscription"),
+    ).toBeInTheDocument();
+    expect(within(tooltip).getByText("Each person picks")).toBeInTheDocument();
+    expect(
+      within(tooltip).queryByText("Organization default"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(tooltip).queryByText("No key configured"),
+    ).not.toBeInTheDocument();
   });
 
   it("identifies an unpinned agent as using the organization default", async () => {

@@ -5,13 +5,13 @@ import {
 } from "@archestra/shared";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentFormProps } from "@/components/agent-form";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useK8sCapabilities } from "@/lib/environment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { makeOrganization } from "@/mocks/data/organization";
 import { AgentCreatePage } from "./agent-create-page";
@@ -41,7 +41,7 @@ const runtimeAccess = vi.hoisted(() => ({
     refetch: () => void;
   },
 }));
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
@@ -145,17 +145,10 @@ describe("AgentCreatePage", () => {
     } as unknown as ReturnType<typeof useRouter>);
   });
 
-  it.each([
-    false,
-    true,
-  ])("lists only enabled messaging channels (Jira and email enabled: %s)", (enabled) => {
+  it("names the enabled messengers, and leaves Jira and email out even when they are enabled", () => {
     vi.mocked(useOrganization).mockReturnValue({
       data: makeOrganization({
-        messagingChannelOverrides: {
-          telegram: { hidden: true },
-          jira: { hidden: !enabled },
-          email: { hidden: !enabled },
-        },
+        messagingChannelOverrides: { telegram: { hidden: true } },
       }),
     } as ReturnType<typeof useOrganization>);
     vi.mocked(useK8sCapabilities).mockReturnValue({
@@ -163,13 +156,11 @@ describe("AgentCreatePage", () => {
     } as unknown as ReturnType<typeof useK8sCapabilities>);
     renderAgentCreatePage();
 
+    expect(screen.getByText("Your messenger")).toBeInTheDocument();
     expect(screen.getByText("Slack")).toBeInTheDocument();
     expect(screen.getByText("MS Teams")).toBeInTheDocument();
-    expect(screen.queryByText("Telegram")).not.toBeInTheDocument();
-    for (const label of ["Jira", "Email"]) {
-      if (enabled) expect(screen.getByText(label)).toBeInTheDocument();
-      else expect(screen.queryByText(label)).not.toBeInTheDocument();
-    }
+    for (const label of ["Telegram", "Jira", "Email"])
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
   });
 
   it("greys out Popular agents and explains how to enable them when the cluster lacks the Agent Sandbox controller", async () => {
@@ -255,35 +246,35 @@ describe("AgentCreatePage", () => {
     }
   });
 
-  it.each([
-    false,
-    undefined,
-  ])("hides runtime choices until a runtime may be used (%s)", (allowed) => {
-    runtimeAccess.current = {
-      ...runtimeAccess.current,
-      data:
-        allowed === undefined
-          ? undefined
-          : { runtimes: [], canConfigureAny: false },
-      isPending: allowed === undefined,
-    };
-    renderAgentCreatePage();
-    expect(
-      screen.getByRole("button", { name: /^archestra built into/i }),
-    ).toBeEnabled();
-    expect(
-      screen.getByRole("button", { name: /connect via a2a/i }),
-    ).toBeEnabled();
-    for (const name of [/claude code/i, /codex/i, /custom image/i]) {
-      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
-    }
-    expect(
-      screen.queryByText("Some agent options are unavailable."),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("status", { name: "Loading Agent Runtimes" }),
-    ).not.toBeInTheDocument();
-  });
+  it.each([false, undefined])(
+    "hides runtime choices until a runtime may be used (%s)",
+    (allowed) => {
+      runtimeAccess.current = {
+        ...runtimeAccess.current,
+        data:
+          allowed === undefined
+            ? undefined
+            : { runtimes: [], canConfigureAny: false },
+        isPending: allowed === undefined,
+      };
+      renderAgentCreatePage();
+      expect(
+        screen.getByRole("button", { name: /^archestra built into/i }),
+      ).toBeEnabled();
+      expect(
+        screen.getByRole("button", { name: /connect via a2a/i }),
+      ).toBeEnabled();
+      for (const name of [/claude code/i, /codex/i, /custom image/i]) {
+        expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+      }
+      expect(
+        screen.queryByText("Some agent options are unavailable."),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("status", { name: "Loading Agent Runtimes" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("offers maintained Agent templates and prefills the existing create wizard", async () => {
     const user = userEvent.setup();
@@ -744,7 +735,7 @@ describe("AgentCreatePage", () => {
       screen.queryByRole("button", { name: /connect via a2a/i }),
     ).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Discard changes" }));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
     expect(
       screen.getByRole("button", { name: /connect via a2a/i }),
     ).toBeInTheDocument();
@@ -761,7 +752,7 @@ describe("AgentCreatePage", () => {
     await user.click(screen.getByRole("link", { name: "Agents" }));
     expect(push).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole("button", { name: /discard changes/i }));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
     expect(push).not.toHaveBeenCalled();
     expect(
       screen.getByRole("button", { name: /connect via a2a/i }),

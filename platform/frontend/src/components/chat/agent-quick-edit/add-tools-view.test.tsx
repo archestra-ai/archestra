@@ -118,7 +118,7 @@ function renderView(handlers: { onChooseTools?: () => void } = {}) {
         <AddToolsView
           agentId="agent-1"
           agentName="Agent"
-          // biome-ignore lint/suspicious/noExplicitAny: the view only passes it on
+          // oxlint-disable-next-line typescript/no-explicit-any -- the view only passes it on
           installer={{} as any}
           onBack={vi.fn()}
           onChooseTools={handlers.onChooseTools ?? vi.fn()}

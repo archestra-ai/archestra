@@ -136,17 +136,20 @@ describe("TestConnectionStep failure", () => {
         api_key: { type: "string", title: "API key", sensitive: true },
       },
     },
-  ] as const)("reconnects the user's failed $serverType connection on Retry", async ({
-    serverType,
-    userConfig,
-  }) => {
-    renderFailedStep({ serverType, status: undefined, userConfig });
+  ] as const)(
+    "reconnects the user's failed $serverType connection on Retry",
+    async ({ serverType, userConfig }) => {
+      renderFailedStep({ serverType, status: undefined, userConfig });
 
-    await userEvent.click(screen.getByRole("button", { name: /retry/i }));
+      await userEvent.click(screen.getByRole("button", { name: /retry/i }));
 
-    expect(reinstall).toHaveBeenCalledWith({ id: "install-1", name: "Orbit" });
-    expect(install).not.toHaveBeenCalled();
-  });
+      expect(reinstall).toHaveBeenCalledWith({
+        id: "install-1",
+        name: "Orbit",
+      });
+      expect(install).not.toHaveBeenCalled();
+    },
+  );
 });
 
 function renderFailedStep({

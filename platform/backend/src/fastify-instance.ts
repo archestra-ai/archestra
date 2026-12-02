@@ -1,3 +1,4 @@
+import { OAUTH_ISSUER_ROOT_ALIASES } from "@archestra/shared/oauth";
 import Fastify, { type FastifyRequest, LogController } from "fastify";
 import {
   serializerCompiler,
@@ -46,7 +47,9 @@ export const createFastifyInstance = () => {
     trustProxy: config.api.trustProxy,
     bodyLimit: config.api.bodyLimit,
     rewriteUrl: (request) =>
-      rewriteAzureProxyUrl(request, rewriteConnectionProxySetupUrl(request)),
+      rewriteOAuthIssuerRootAlias(
+        rewriteAzureProxyUrl(request, rewriteConnectionProxySetupUrl(request)),
+      ),
     // Held above the keep-alive timeout of any proxy or load balancer in front
     // of us, so the proxy never reuses a socket we are closing at that instant
     // (which reaches the client as an intermittent dropped request). See
@@ -141,6 +144,23 @@ export const createFastifyInstance = () => {
   registerLlmProxyDrain(fastify, config.shutdown.drainSeconds * 1000);
   return fastify;
 };
+
+/**
+ * MCP clients that skip OAuth metadata discovery call the conventional
+ * issuer-relative paths (`/authorize`, `/token`, `/register`) on the public
+ * origin. The endpoints live under `/api/auth/oauth2/*`, so each alias is
+ * routed as its canonical path. A rewrite, not a redirect: the method, body
+ * and query stay as sent, so a POST to `/token` works in clients that do not
+ * follow redirects.
+ */
+function rewriteOAuthIssuerRootAlias(url: string): string {
+  const queryStart = url.indexOf("?");
+  const pathname = queryStart === -1 ? url : url.slice(0, queryStart);
+  const alias = OAUTH_ISSUER_ROOT_ALIASES.find(({ root }) => root === pathname);
+  return alias
+    ? `${alias.canonical}${queryStart === -1 ? "" : url.slice(queryStart)}`
+    : url;
+}
 
 /** Type for the Fastify instance with Zod type provider. */
 export type FastifyInstanceWithZod = ReturnType<typeof createFastifyInstance>;

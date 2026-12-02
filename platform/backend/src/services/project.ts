@@ -6,7 +6,6 @@ import {
 } from "@archestra/shared";
 import { sql } from "drizzle-orm";
 import { isGlobalAdmin } from "@/auth";
-import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import { withDbTransaction } from "@/database";
 import logger from "@/logging";
 import {
@@ -82,9 +81,6 @@ class ProjectService {
     /** Explicit starting audience; validated by the caller before it lands. */
     initialPermissionGrants?: ResourcePermissionGrant[];
   }): Promise<Project> {
-    if (isServiceAccountUserId(params.userId)) {
-      throw new ApiError(400, "Projects require a personal user account.");
-    }
     const name = params.name.trim();
     const invalid = validateProjectName(name);
     if (invalid) {

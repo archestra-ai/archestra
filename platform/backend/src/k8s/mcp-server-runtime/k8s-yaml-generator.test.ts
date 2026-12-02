@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noTemplateCurlyInString: Test file checks for placeholder strings in YAML output
+// oxlint-disable no-template-curly-in-string -- Test file checks for placeholder strings in YAML output
 
 import {
   type EnvironmentVariableSchema,
@@ -255,19 +255,19 @@ second: *values
       });
     });
 
-    test.each([
-      "invalid: yaml: {{",
-      "recursive: &values [*values]",
-    ])("fails closed for an invalid or recursive template: %s", (template) => {
-      const resolved = resolvePlaceholders(template, context, {});
-      expect(
-        customYamlToDeployment(resolved, {
-          ...context,
-          labels: { app: "mcp-server" },
-          selectorLabels: { app: "mcp-server" },
-        }),
-      ).toBeNull();
-    });
+    test.each(["invalid: yaml: {{", "recursive: &values [*values]"])(
+      "fails closed for an invalid or recursive template: %s",
+      (template) => {
+        const resolved = resolvePlaceholders(template, context, {});
+        expect(
+          customYamlToDeployment(resolved, {
+            ...context,
+            labels: { app: "mcp-server" },
+            selectorLabels: { app: "mcp-server" },
+          }),
+        ).toBeNull();
+      },
+    );
 
     test("resolves argument arrays and embedded placeholders without re-parsing their values", () => {
       const resolved = resolvePlaceholders(
@@ -763,11 +763,14 @@ spec:
         ),
         "spec.template.spec.containers must have at least one container",
       ],
-    ])("rejects a manifest missing required %s semantics", (_field, yaml, expectedError) => {
-      const result = validateDeploymentYaml(yaml);
-      expect(result.valid).toBe(false);
-      expect(result.errors).toContain(expectedError);
-    });
+    ])(
+      "rejects a manifest missing required %s semantics",
+      (_field, yaml, expectedError) => {
+        const result = validateDeploymentYaml(yaml);
+        expect(result.valid).toBe(false);
+        expect(result.errors).toContain(expectedError);
+      },
+    );
 
     test("returns error for invalid YAML syntax", () => {
       const result = validateDeploymentYaml("invalid: yaml: {{");
@@ -925,31 +928,30 @@ spec:
       expect(deployment).toBeNull();
     });
 
-    test.each([
-      undefined,
-      "default",
-      "approved-runtime",
-    ])("removes the deprecated serviceAccount alias for catalog identity %s", (serviceAccountName) => {
-      const userYaml = generateDeploymentYamlTemplate({
-        serverId: "alias-test",
-        serverName: "Alias test",
-        namespace: "default",
-        dockerImage: "example.invalid/runtime:latest",
-      }).replace(
-        "      serviceAccountName: ${archestra.service_account}",
-        "      serviceAccount: synthetic-control-plane",
-      );
-      const deployment = customYamlToDeployment(userYaml, {
-        ...systemValues,
-        serviceAccountName,
-      });
+    test.each([undefined, "default", "approved-runtime"])(
+      "removes the deprecated serviceAccount alias for catalog identity %s",
+      (serviceAccountName) => {
+        const userYaml = generateDeploymentYamlTemplate({
+          serverId: "alias-test",
+          serverName: "Alias test",
+          namespace: "default",
+          dockerImage: "example.invalid/runtime:latest",
+        }).replace(
+          "      serviceAccountName: ${archestra.service_account}",
+          "      serviceAccount: synthetic-control-plane",
+        );
+        const deployment = customYamlToDeployment(userYaml, {
+          ...systemValues,
+          serviceAccountName,
+        });
 
-      expect(deployment).not.toBeNull();
-      expect(deployment?.spec?.template.spec?.serviceAccount).toBeUndefined();
-      expect(deployment?.spec?.template.spec?.serviceAccountName).toBe(
-        serviceAccountName,
-      );
-    });
+        expect(deployment).not.toBeNull();
+        expect(deployment?.spec?.template.spec?.serviceAccount).toBeUndefined();
+        expect(deployment?.spec?.template.spec?.serviceAccountName).toBe(
+          serviceAccountName,
+        );
+      },
+    );
 
     test("removes a custom YAML service account when the catalog uses the default identity", () => {
       const userYaml = `apiVersion: apps/v1

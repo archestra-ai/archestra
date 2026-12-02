@@ -2,11 +2,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import type React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useDefaultMcpGateway } from "@/lib/agent.query";
 import {
   useAgentOptionsByIds,
   useAgentOptionsPage,
 } from "@/lib/agent-options.query";
+import { useDefaultMcpGateway } from "@/lib/agent.query";
 import { useClientConnection } from "@/lib/client-connection.query";
 import {
   CONNECTION_GATEWAY_FILTERS,

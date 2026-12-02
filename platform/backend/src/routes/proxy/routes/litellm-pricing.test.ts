@@ -11,7 +11,6 @@ import { useMswServer } from "@/test/msw";
 import routes from "./model-router";
 
 setupTestCacheManager();
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper
 const server = useMswServer();
 
 for (const stream of [false, true]) {

@@ -1,9 +1,5 @@
-import { createHash } from "node:crypto";
 import type { FastifyRequest } from "fastify";
-
-const DEFAULT_FAVICON_PATH = "/default-favicon.ico";
-const FAVICON_PATH = "/favicon.ico";
-const PNG_DATA_URI_PREFIX = "data:image/png;base64,";
+import { DEFAULT_FAVICON_PATH, parseFavicon } from "@/server/spa/document";
 
 /**
  * Raw JSON documents cannot declare their own favicon. Render a minimal HTML
@@ -76,15 +72,7 @@ export function isJsonContentType(contentType: unknown) {
 }
 
 export function getBrowserApiFaviconHref(favicon: string | null) {
-  if (!favicon?.startsWith(PNG_DATA_URI_PREFIX)) {
-    return DEFAULT_FAVICON_PATH;
-  }
-
-  const version = createHash("sha256")
-    .update(favicon)
-    .digest("hex")
-    .slice(0, 16);
-  return `${FAVICON_PATH}?v=${version}`;
+  return parseFavicon(favicon)?.href ?? DEFAULT_FAVICON_PATH;
 }
 
 export function renderBrowserApiDocument(payload: string, faviconHref: string) {

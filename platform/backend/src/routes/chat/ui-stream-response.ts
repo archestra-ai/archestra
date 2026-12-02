@@ -104,7 +104,7 @@ export async function sendGatedUiMessageStreamResponse(params: {
   if (!response.body) {
     throw new ApiError(400, "No response body");
   }
-  // biome-ignore lint/suspicious/noExplicitAny: Fastify reply.send accepts ReadableStream but TypeScript requires explicit cast
+  // oxlint-disable-next-line typescript/no-explicit-any -- Fastify reply.send accepts ReadableStream but TypeScript requires explicit cast
   return reply.send(response.body as any);
 }
 

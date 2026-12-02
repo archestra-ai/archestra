@@ -142,7 +142,7 @@ export const KEYWORD_QUERY_HYBRID_ALPHA_WEIGHT = 4.0;
 // ===== Internal helpers =====
 
 interface RerankerConfig {
-  // biome-ignore lint/suspicious/noExplicitAny: LLM model type from Vercel AI SDK
+  // oxlint-disable-next-line typescript/no-explicit-any -- LLM model type from Vercel AI SDK
   llmModel: any;
   modelName: string;
   provider: string;
@@ -250,7 +250,7 @@ async function keywordExpansion(params: {
 function buildQueryExpansionInteraction(
   config: { modelName: string; provider: string },
   prompt: string,
-  // biome-ignore lint/suspicious/noExplicitAny: Vercel AI SDK result type is complex
+  // oxlint-disable-next-line typescript/no-explicit-any -- Vercel AI SDK result type is complex
   result: any,
 ) {
   const usage = result.usage as

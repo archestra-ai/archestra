@@ -2,8 +2,9 @@
 title: Cloud SQL and AlloyDB
 description: Connect Archestra to Google Cloud SQL or AlloyDB for PostgreSQL through Google's auth proxy and Workload Identity
 order: 2
-lastUpdated: 2026-11-14
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Run Google's auth proxy beside Archestra: the Cloud SQL Auth Proxy for Cloud SQL, or the AlloyDB Auth Proxy for AlloyDB. The chart adds it to the web, worker, and migration pods. It reaches the instance over private IP, encrypts the connection, and signs in as a Google service account through Workload Identity.
 

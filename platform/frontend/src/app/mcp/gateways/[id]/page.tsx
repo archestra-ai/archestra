@@ -1,12 +1,7 @@
 import { AgentDetailPage } from "@/components/agent-pages/agent-detail-page";
+import { useParams } from "@/lib/navigation";
 
-export const dynamic = "force-dynamic";
-
-export default async function McpGatewayDetailPageServer({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
-  return <AgentDetailPage kind="mcp_gateway" id={decodeURIComponent(id)} />;
+export default function McpGatewayDetailPageServer() {
+  const { id } = useParams<{ id: string }>();
+  return <AgentDetailPage kind="mcp_gateway" id={id} />;
 }

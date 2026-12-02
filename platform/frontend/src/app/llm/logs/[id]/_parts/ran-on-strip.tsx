@@ -1,9 +1,9 @@
 "use client";
 
 import { ArrowDownLeft, ArrowUpRight, Container, Laptop } from "lucide-react";
-import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 import { formatUsageCost } from "@/app/llm/logs/_parts/logs-table-format";
+import Link from "@/components/link";
 import {
   Tooltip,
   TooltipContent,
@@ -153,8 +153,8 @@ function RanOnStrip({
   layout: Layout;
 }) {
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a labelled strip, not a form group
     <div
+      // oxlint-disable-next-line archestra/use-semantic-elements -- a labelled strip, not a form group
       role="group"
       aria-label="Where this session ran"
       className={cn(

@@ -5,6 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 let mockOrganization: Record<string, unknown> | null = null;
 const mockUpdateSecurityMutateAsync = vi.fn();
 
+// The shared save bar asks before a link leaves unsaved edits; it reads the
+// router.
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/auth/auth.query");
 

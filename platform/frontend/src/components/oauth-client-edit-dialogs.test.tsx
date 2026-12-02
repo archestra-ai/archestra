@@ -322,7 +322,9 @@ describe("MCP OAuth client edit", () => {
     await user.click(screen.getByRole("button", { name: "Access" }));
     expect(screen.getByLabelText("Redirect URIs")).toBeVisible();
     expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
-    await user.click(screen.getByRole("combobox", { name: "" }));
+    await user.click(
+      screen.getByRole("combobox", { name: "Select agents and MCP gateways" }),
+    );
     await user.click(screen.getByRole("option", { name: /Prod Gateway/ }));
     await user.click(screen.getByRole("button", { name: "Save Changes" }));
 

@@ -24,6 +24,7 @@ import {
   RuntimeCredentialDefinitionModel,
 } from "@/models";
 import MemberModel from "@/models/member";
+import OrganizationModel from "@/models/organization";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import ServiceAccountModel from "@/models/service-account";
 import { claudeCodeAccountManager } from "@/services/agent-runtime/claude-code-account";
@@ -43,6 +44,7 @@ import { useMswServer } from "@/test/msw";
 import { shareForTest } from "@/test/sharing";
 import { grantRoleEverywhere } from "@/test/wildcard-grants";
 import type { Agent, User } from "@/types";
+import { makeKeyWithModel } from "./agent-runtime-account.test-helpers";
 
 vi.mock("@/observability");
 vi.mock("@/services/agent-runtime/start-task", () => ({
@@ -50,7 +52,6 @@ vi.mock("@/services/agent-runtime/start-task", () => ({
   startDetachedAgentTask: vi.fn(),
 }));
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const oauthServer = useMswServer();
 // Transfer tickets live in the shared cache so any replica can redeem them.
 setupTestCacheManager();
@@ -241,6 +242,34 @@ describe("Agent Runtime routes", () => {
         })
       ).json(),
     ).toMatchObject({ ready: true, configured: ["CLAUDE_CODE_ACCOUNT"] });
+    // A custom image that declares Claude Code uses the same connection,
+    // once its agent is saved with its accounts.
+    const customAgent = await makeAgent({
+      organizationId,
+      authorId: user.id,
+      agentType: "agent",
+      runtime: {
+        ...agent.runtime,
+        command: ["custom-claude-entrypoint"],
+        accountLock: null,
+      },
+    });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/agents/${customAgent.id}/runtime/claude-code/account`,
+        })
+      ).json(),
+    ).toMatchObject({ state: "connected" });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/agents/${customAgent.id}/runtime/preflight`,
+        })
+      ).json(),
+    ).toMatchObject({ ready: true, configured: ["CLAUDE_CODE_ACCOUNT"] });
     const owner = user;
     user = await makeUser();
     await makeMember(user.id, organizationId);
@@ -288,6 +317,213 @@ describe("Agent Runtime routes", () => {
     }
     expect(JSON.stringify(audits)).not.toContain("never-record-native-code");
     expect(JSON.stringify(audits)).not.toContain("sk-ant-oat");
+  });
+
+  test.for([
+    { anthropic: { hidden: true } },
+    { anthropic: { plans: { personal: { hidden: true } } } },
+  ])(
+    "refuses a new Claude Code sign-in when %j turns Claude Code off",
+    async (modelProviderOverrides, { makeAgent }) => {
+      assert(agent.runtime);
+      const claudeAgent = await makeAgent({
+        organizationId,
+        authorId: user.id,
+        agentType: "agent",
+        runtime: {
+          ...agent.runtime,
+          command: ["archestra-claude-code"],
+          inferenceProtocol: "anthropic",
+          credentials: [],
+          claudeCode: { authentication: "subscription" },
+        },
+      });
+      await OrganizationModel.patch(organizationId, { modelProviderOverrides });
+
+      for (const url of [
+        "/api/agent-runtime/claude-code/account",
+        `/api/agents/${claudeAgent.id}/runtime/claude-code/account`,
+      ]) {
+        const started = await app.inject({ method: "POST", url });
+        expect(started.statusCode, url).toBe(400);
+        expect(started.json().error.message).toContain("turned off");
+        // Disconnecting stays possible.
+        expect((await app.inject({ method: "DELETE", url })).statusCode).toBe(
+          200,
+        );
+      }
+    },
+  );
+
+  test("still starts a Claude Code sign-in when only Anthropic API keys are off", async () => {
+    await OrganizationModel.patch(organizationId, {
+      modelProviderOverrides: {
+        anthropic: { plans: { apiKey: { hidden: true } } },
+      },
+    });
+
+    const started = await app.inject({
+      method: "POST",
+      url: "/api/agent-runtime/claude-code/account",
+    });
+
+    expect(started.statusCode, started.body).toBe(200);
+    expect(started.json().state).toBe("awaiting_code");
+  });
+
+  test("manages the caller's personal Claude Code subscription without an agent and shares it with Claude Code agents", async ({
+    makeAgent,
+    makeUser,
+    makeMember,
+  }) => {
+    oauthServer.use(
+      http.post("https://platform.claude.com/v1/oauth/token", () =>
+        HttpResponse.json({
+          access_token: `sk-ant-oat01-${"example".repeat(8)}`,
+          token_type: "Bearer",
+          expires_in: 3600,
+          scope: "user:inference",
+        }),
+      ),
+    );
+    const url = "/api/agent-runtime/claude-code/account";
+    expect((await app.inject({ method: "GET", url })).json()).toEqual({
+      state: "disconnected",
+    });
+
+    const started = await app.inject({ method: "POST", url });
+    expect(started.statusCode, started.body).toBe(200);
+    const { flowId } = started.json();
+    expect(started.json().state).toBe("awaiting_code");
+    const state = new URL(started.json().authorizationUrl).searchParams.get(
+      "state",
+    );
+
+    const completed = await app.inject({
+      method: "POST",
+      url: `${url}/complete`,
+      payload: { flowId, code: `never-record-personal-code#${state}` },
+    });
+    expect(completed.statusCode, completed.body).toBe(200);
+    expect(completed.json()).toMatchObject({ state: "connected" });
+    expect((await app.inject({ method: "GET", url })).json()).toMatchObject({
+      state: "connected",
+    });
+
+    // A Claude Code agent created afterward immediately inherits the connection.
+    assert(agent.runtime);
+    const claudeAgent = await makeAgent({
+      organizationId,
+      authorId: user.id,
+      agentType: "agent",
+      runtime: {
+        ...agent.runtime,
+        command: ["archestra-claude-code"],
+        inferenceProtocol: "anthropic",
+        credentials: [],
+        claudeCode: { authentication: "subscription" },
+      },
+    });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/agents/${claudeAgent.id}/runtime/claude-code/account`,
+        })
+      ).json(),
+    ).toMatchObject({ state: "connected" });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/agents/${claudeAgent.id}/runtime/preflight`,
+        })
+      ).json(),
+    ).toMatchObject({ ready: true, configured: ["CLAUDE_CODE_ACCOUNT"] });
+
+    // Other users never see the caller's personal subscription.
+    const owner = user;
+    user = await makeUser();
+    await makeMember(user.id, organizationId);
+    expect((await app.inject({ method: "GET", url })).json()).toEqual({
+      state: "disconnected",
+    });
+
+    user = owner;
+    const disconnected = await app.inject({ method: "DELETE", url });
+    expect(disconnected.statusCode, disconnected.body).toBe(200);
+    expect(disconnected.json()).toEqual({ state: "disconnected" });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/agents/${claudeAgent.id}/runtime/claude-code/account`,
+        })
+      ).json(),
+    ).toEqual({ state: "disconnected" });
+
+    const audits = await db
+      .select()
+      .from(schema.auditLogsTable)
+      .where(
+        and(
+          eq(schema.auditLogsTable.organizationId, organizationId),
+          eq(schema.auditLogsTable.action, "credential.updated"),
+        ),
+      );
+    expect(audits).toHaveLength(3);
+    for (const audit of audits) {
+      expect(audit.before).not.toEqual(audit.after);
+    }
+    expect(JSON.stringify(audits)).not.toContain("never-record-personal-code");
+    expect(JSON.stringify(audits)).not.toContain("sk-ant-oat");
+  });
+
+  test("starts a run on a person's Claude subscription on a custom image that declares the Claude token, as its setup check says", async ({
+    makeAgent,
+  }) => {
+    assert(agent.runtime);
+    const custom = await makeAgent({
+      organizationId,
+      authorId: user.id,
+      agentType: "agent",
+      runtime: {
+        ...agent.runtime,
+        command: ["custom-claude-entrypoint"],
+        inferenceProtocol: "anthropic",
+        // The image asks each person for a token, and nobody stored one.
+        credentials: [
+          {
+            key: "CLAUDE_CODE_OAUTH_TOKEN",
+            scope: "per_user",
+            label: "Claude Code subscription token",
+            required: true,
+          },
+        ],
+        claudeCode: { authentication: "subscription" },
+        // Saved with its accounts: each person chooses.
+        accountLock: null,
+      },
+    });
+    vi.spyOn(claudeCodeAccountManager, "status").mockResolvedValue({
+      state: "connected",
+    });
+
+    // On their subscription the run sets the token itself: none is asked for.
+    const preflight = await app.inject({
+      method: "GET",
+      url: `/api/agents/${custom.id}/runtime/preflight`,
+    });
+    expect(preflight.json()).toMatchObject({ ready: true, missing: [] });
+    vi.mocked(startDetachedAgentTask).mockResolvedValue(
+      await createTask(custom.id),
+    );
+    const started = await app.inject({
+      method: "POST",
+      url: `/api/agents/${custom.id}/runs`,
+      payload: { message: "Hello" },
+    });
+    expect(started.statusCode, started.body).toBe(200);
   });
 
   test("does not expose another organization or private Agent's native account", async ({
@@ -670,6 +906,7 @@ describe("Agent Runtime routes", () => {
         message: "Implement the requested change.",
         systemParams: expect.objectContaining({
           projectId: project.id,
+          runtimeMode: "interactive",
           runtimeLimits: expect.objectContaining({
             tier: "S",
             maxDurationHours: 2,
@@ -714,6 +951,113 @@ describe("Agent Runtime routes", () => {
       "Implement the requested change",
     );
     expect(JSON.stringify(audit)).not.toContain("requirements.txt");
+  });
+
+  test("lists an Agent's failed turns since a time, earlier turns of a session included", async () => {
+    // A session whose first turn failed and whose current turn is running:
+    // the default listing shows the current turn only.
+    const earlier = await createTask(agent.id);
+    const earlierRun = await createRun({
+      taskId: earlier.id,
+      actorUserId: user.id,
+      workloadName: "agent-run-continued",
+    });
+    await settleFailedA2ATask({
+      taskId: earlier.id,
+      contextId: earlier.contextId,
+      statusReason: "The Agent Runtime pod failed.",
+      failure: { code: "pod.evicted", retriable: true },
+    });
+    const current = await createTask(agent.id);
+    const currentRun = await createRun({
+      taskId: current.id,
+      actorUserId: user.id,
+      workloadName: "agent-run-continued",
+    });
+    await createWorkspace({ run: currentRun, state: "active" });
+    const other = await createTask(agent.id);
+    await createRun({ taskId: other.id, actorUserId: user.id });
+    await settleFailedA2ATask({
+      taskId: other.id,
+      contextId: other.contextId,
+      statusReason: "The Agent Runtime turn exited with status 1",
+    });
+    expect(earlierRun.workloadName).toBe(currentRun.workloadName);
+
+    const list = async (query: string) => {
+      const response = await app.inject({
+        method: "GET",
+        url: `/api/agents/${agent.id}/runs${query}`,
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return (response.json() as Array<{ taskId: string }>).map(
+        (run) => run.taskId,
+      );
+    };
+
+    expect((await list("")).sort()).toEqual([current.id, other.id].sort());
+    const since = new Date(Date.now() - 60_000).toISOString();
+    expect(
+      (await list(`?failedSince=${encodeURIComponent(since)}`)).sort(),
+    ).toEqual([earlier.id, other.id].sort());
+    expect(
+      await list(`?failedSince=${encodeURIComponent(since)}&limit=1`),
+    ).toHaveLength(1);
+    const later = new Date(Date.now() + 60_000).toISOString();
+    expect(await list(`?failedSince=${encodeURIComponent(later)}`)).toEqual([]);
+    expect(await list("?limit=1")).toHaveLength(1);
+
+    const invalid = await app.inject({
+      method: "GET",
+      url: `/api/agents/${agent.id}/runs?failedSince=yesterday`,
+    });
+    expect(invalid.statusCode).toBe(400);
+  });
+
+  test("starts a service account's run in one-shot mode, so it ends with its turn", async ({
+    makeAgent,
+    makeServiceAccount,
+  }) => {
+    // Nobody attaches to a service account's run: an interactive session
+    // would stay working until its hard deadline.
+    const account = await makeServiceAccount(organizationId, {
+      role: "admin",
+    });
+    const unattended = await makeAgent({
+      organizationId,
+      authorId: user.id,
+      agentType: "agent",
+      runtime: {
+        image: "example.com/coding-agent:latest",
+        command: null,
+        inferenceProtocol: "openai_responses",
+        backend: "kubernetes",
+        steerMode: "pipe",
+        privileged: false,
+        environment: null,
+        credentials: [],
+        ttlHours: null,
+        idleTimeoutMinutes: null,
+      },
+    });
+    const task = await createTask(unattended.id);
+    vi.mocked(startDetachedAgentTask).mockResolvedValue(task);
+    user = { ...user, id: serviceAccountUserId(account.id) };
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/agents/${unattended.id}/runs`,
+      payload: { message: "Triage the issue." },
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(startDetachedAgentTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: { kind: "serviceAccount", id: account.id, organizationId },
+        agentId: unattended.id,
+        systemParams: expect.objectContaining({ runtimeMode: "one_shot" }),
+      }),
+    );
   });
 
   test("exposes a classified failure on run reads and leaves other runs without one", async () => {
@@ -1745,6 +2089,14 @@ describe("Agent Runtime routes", () => {
         }),
       ],
       incompatible: null,
+      // The organization has no model connection at all.
+      accountError:
+        "Choose a connection on the agent's page to run this agent.",
+      accountErrorFromChoice: false,
+      accountErrorFromModel: false,
+      accountErrorFromConnection: true,
+      companyAccountIsPlan: false,
+      missingSubscription: null,
     });
   });
 
@@ -1786,6 +2138,14 @@ describe("Agent Runtime routes", () => {
       ],
       misconfigured: [],
       incompatible: null,
+      // The organization has no model connection at all.
+      accountError:
+        "Choose a connection on the agent's page to run this agent.",
+      accountErrorFromChoice: false,
+      accountErrorFromModel: false,
+      accountErrorFromConnection: true,
+      companyAccountIsPlan: false,
+      missingSubscription: null,
     });
     // Running with it is still refused.
     const runtime = resolveAgentRuntime(agent);
@@ -1948,6 +2308,12 @@ describe("Agent Runtime routes", () => {
       payload: { value: "one-personal-value" },
     });
     expect(connected.statusCode).toBe(200);
+    // A model connection for the run itself: nothing else is missing.
+    await makeKeyWithModel({
+      organizationId,
+      provider: "openai",
+      modelId: "gpt-5.4",
+    });
 
     const otherPreflight = await app.inject({
       method: "GET",

@@ -1,11 +1,11 @@
 "use client";
 
 import { Plus } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
 import { PageLayout } from "@/components/page-layout";
 import { ResourceListActions } from "@/components/resource-list-actions";
 import { PermissionButton } from "@/components/ui/permission-button";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   ATTENTION_FACET_STATUS_VALUES,
   REGISTRY_STATUS_PARAM,

@@ -21,7 +21,6 @@ export function ExpandableText({
   const clampedRef = useRef<HTMLParagraphElement>(null);
 
   // Check truncation by comparing heights (only when collapsed)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally re-run when text/maxLines props change
   useEffect(() => {
     // Skip truncation check when expanded - both elements have same height when expanded
     if (isExpanded) return;

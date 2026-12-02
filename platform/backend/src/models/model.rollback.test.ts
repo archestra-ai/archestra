@@ -1,6 +1,7 @@
 import { azureModelEvidence } from "@archestra/shared/azure-models";
 import { describe, expect, test } from "@/test";
 import type { CreateModel } from "@/types";
+import AgentModel from "./agent";
 import LlmProviderApiKeyModel from "./llm-provider-api-key";
 import LlmProviderApiKeyModelLinkModel from "./llm-provider-api-key-model";
 import ModelModel from "./model";
@@ -1108,6 +1109,82 @@ describe("ModelModel", () => {
   });
 
   describe("deleteOrphanedModels", () => {
+    test("clears the models it deletes from the model each agent sets for a connection, and keeps the rest", async ({
+      makeOrganization,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    }) => {
+      const org = await makeOrganization();
+      const secret = await makeSecret({ secret: { apiKey: "test-key" } });
+      const [retired, kept] = await Promise.all(
+        ["retired-plan-model", "kept-plan-model"].map((modelId) =>
+          ModelModel.create({
+            externalId: `openai/${modelId}`,
+            provider: "openai",
+            modelId,
+            inputModalities: ["text"],
+            outputModalities: ["text"],
+            lastSyncedAt: new Date(),
+          }),
+        ),
+      );
+      const [retiring, staying] = await Promise.all(
+        [retired, kept].map(async (model) => {
+          const key = await makeLlmProviderApiKey(org.id, secret.id, {
+            provider: "openai",
+          });
+          await LlmProviderApiKeyModelLinkModel.syncModelsForApiKey(
+            key.id,
+            [{ id: model.id, modelId: model.modelId }],
+            "openai",
+          );
+          return key;
+        }),
+      );
+      const runtime = {
+        image: "example.com/coding-agent:latest",
+        command: null,
+        inferenceProtocol: "openai_chat" as const,
+        backend: "kubernetes" as const,
+        steerMode: "pipe" as const,
+        privileged: false,
+        environment: null,
+        credentials: [],
+        ttlHours: null,
+        idleTimeoutMinutes: null,
+      };
+      const both = await makeAgent({
+        organizationId: org.id,
+        agentType: "agent",
+        runtime: {
+          ...runtime,
+          connectionModels: {
+            [retiring.id]: retired.id,
+            [staying.id]: kept.id,
+          },
+        },
+      });
+      const onlyRetired = await makeAgent({
+        organizationId: org.id,
+        agentType: "agent",
+        runtime: {
+          ...runtime,
+          connectionModels: { [retiring.id]: retired.id },
+        },
+      });
+
+      await LlmProviderApiKeyModel.delete(retiring.id);
+      expect(await ModelModel.deleteOrphanedModels()).toBe(1);
+
+      expect((await AgentModel.findById(both.id))?.runtime).toMatchObject({
+        connectionModels: { [staying.id]: kept.id },
+      });
+      const cleared = (await AgentModel.findById(onlyRetired.id))?.runtime;
+      expect(cleared).toMatchObject({ image: runtime.image });
+      expect(cleared).not.toHaveProperty("connectionModels");
+    });
+
     test("deletes provider-synced models used by chat after their last API key is deleted", async ({
       makeOrganization,
       makeSecret,
@@ -1286,12 +1363,15 @@ describe("ModelModel", () => {
       ["gpt-4o-search-preview", ["/chat/completions"]],
       // Another vendor's catalog on the OpenAI-compatible provider.
       ["accounts/fireworks/models/llama-v3p1-8b", null],
-    ] as const)("derives OpenAI's endpoints for %s", async (modelId, expected) => {
-      const model = await createModel({ provider: "openai", modelId });
-      expect(ModelModel.toCapabilities(model).supportedEndpoints).toEqual(
-        expected,
-      );
-    });
+    ] as const)(
+      "derives OpenAI's endpoints for %s",
+      async (modelId, expected) => {
+        const model = await createModel({ provider: "openai", modelId });
+        expect(ModelModel.toCapabilities(model).supportedEndpoints).toEqual(
+          expected,
+        );
+      },
+    );
 
     test("keeps the endpoints a provider published for the model", async () => {
       const model = await createModel({
@@ -1426,13 +1506,16 @@ describe("ModelModel", () => {
         true,
       ],
       [{ provider: "openrouter", modelId: "vendor/unknown" }, null, null],
-    ] as const)("resolves reasoning levels for %o", async (row, levels, flag) => {
-      const model = await createModel({ ...row });
-      expect(ModelModel.toCapabilities(model)).toMatchObject({
-        supportedReasoningEfforts: levels,
-        supportsReasoningEffort: flag,
-      });
-    });
+    ] as const)(
+      "resolves reasoning levels for %o",
+      async (row, levels, flag) => {
+        const model = await createModel({ ...row });
+        expect(ModelModel.toCapabilities(model)).toMatchObject({
+          supportedReasoningEfforts: levels,
+          supportsReasoningEffort: flag,
+        });
+      },
+    );
   });
 
   describe.each([
@@ -1451,34 +1534,33 @@ describe("ModelModel", () => {
       input: ["text", "audio"] as const,
       output: ["text", "audio"] as const,
     },
-  ])("Azure media Chat capabilities: $modelId", ({
-    modelId,
-    input,
-    output,
-  }) => {
-    test("offers the media model in Chat without advertising agent tools", async () => {
-      const model = await ModelModel.create({
-        externalId: `azure/${modelId}`,
-        provider: "azure",
-        modelId,
-        inputModalities: [...input],
-        outputModalities: [...output],
-        supportsToolCalling: true,
-        lastSyncedAt: new Date(),
+  ])(
+    "Azure media Chat capabilities: $modelId",
+    ({ modelId, input, output }) => {
+      test("offers the media model in Chat without advertising agent tools", async () => {
+        const model = await ModelModel.create({
+          externalId: `azure/${modelId}`,
+          provider: "azure",
+          modelId,
+          inputModalities: [...input],
+          outputModalities: [...output],
+          supportsToolCalling: true,
+          lastSyncedAt: new Date(),
+        });
+        const scopedModel = {
+          ...model,
+          azureCapabilities: azureModelEvidence({
+            underlyingModelName: modelId,
+            source: "deployment",
+          }),
+        };
+        expect(ModelModel.supportsTextChat(scopedModel)).toBe(true);
+        expect(ModelModel.toCapabilities(scopedModel).supportsToolCalling).toBe(
+          false,
+        );
       });
-      const scopedModel = {
-        ...model,
-        azureCapabilities: azureModelEvidence({
-          underlyingModelName: modelId,
-          source: "deployment",
-        }),
-      };
-      expect(ModelModel.supportsTextChat(scopedModel)).toBe(true);
-      expect(ModelModel.toCapabilities(scopedModel).supportsToolCalling).toBe(
-        false,
-      );
-    });
-  });
+    },
+  );
 
   describe("supportsTextChat", () => {
     test("returns false when a model is marked as ignored", async () => {
@@ -1810,24 +1892,24 @@ describe("ModelModel", () => {
 
     // Ollama charges no per-token rate on either transport, so the generic
     // estimate would bill local inference at $50/M against a real rate of zero.
-    test.each([
-      "ollama",
-      "ollama-native",
-    ] as const)("prices an unpriced %s model at zero rather than the generic estimate", async (provider) => {
-      const model = await ModelModel.create({
-        externalId: `${provider}/qwen3:8b`,
-        provider,
-        modelId: "qwen3:8b",
-        inputModalities: ["text"],
-        outputModalities: ["text"],
-        lastSyncedAt: new Date(),
-      });
+    test.each(["ollama", "ollama-native"] as const)(
+      "prices an unpriced %s model at zero rather than the generic estimate",
+      async (provider) => {
+        const model = await ModelModel.create({
+          externalId: `${provider}/qwen3:8b`,
+          provider,
+          modelId: "qwen3:8b",
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          lastSyncedAt: new Date(),
+        });
 
-      const pricing = ModelModel.getEffectivePricing(model);
+        const pricing = ModelModel.getEffectivePricing(model);
 
-      expect(pricing.pricePerMillionInput).toBe("0.00");
-      expect(pricing.pricePerMillionOutput).toBe("0.00");
-    });
+        expect(pricing.pricePerMillionInput).toBe("0.00");
+        expect(pricing.pricePerMillionOutput).toBe("0.00");
+      },
+    );
 
     test("keeps an unknown vLLM price distinct from explicit zero", async () => {
       const model = await ModelModel.create({

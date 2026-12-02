@@ -18,78 +18,77 @@ const binDirectory = path.resolve(
   "../../../../docker_images/agent/bin",
 );
 
-test.each([
-  "codex",
-  "hermes",
-  "opencode",
-  "openclaw",
-  "grok",
-  "kimi",
-])("%s reports incompatible protocols before starting the client", async (image) => {
-  const root = await mkdtemp(path.join(tmpdir(), "image-protocol-"));
-  try {
-    const result = await exec(
-      "bash",
-      [path.join(binDirectory, `archestra-${image}`)],
-      {
-        env: {
-          ...process.env,
-          ARCHESTRA_LLM_PROXY_PROTOCOL: "unsupported",
-          ARCHESTRA_AGENT_RUNTIME_TURN_PREFIX: path.join(root, "turn"),
+test.each(["codex", "hermes", "opencode", "openclaw", "grok", "kimi"])(
+  "%s reports incompatible protocols before starting the client",
+  async (image) => {
+    const root = await mkdtemp(path.join(tmpdir(), "image-protocol-"));
+    try {
+      const result = await exec(
+        "bash",
+        [path.join(binDirectory, `archestra-${image}`)],
+        {
+          env: {
+            ...process.env,
+            ARCHESTRA_LLM_PROXY_PROTOCOL: "unsupported",
+            ARCHESTRA_AGENT_RUNTIME_TURN_PREFIX: path.join(root, "turn"),
+          },
         },
-      },
-    ).catch((error) => error);
-    expect(result.code).toBe(78);
-    const failure = JSON.parse(
-      await readFile(path.join(root, "turn.failure"), "utf8"),
-    );
-    expect(failure).toMatchObject({ version: 1, code: `${image}_protocol` });
-    expect(failure.message).toContain(
-      "requires an Agent configured for OpenAI",
-    );
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
+      ).catch((error) => error);
+      expect(result.code).toBe(78);
+      const failure = JSON.parse(
+        await readFile(path.join(root, "turn.failure"), "utf8"),
+      );
+      expect(failure).toMatchObject({ version: 1, code: `${image}_protocol` });
+      expect(failure.message).toContain(
+        "requires an Agent configured for OpenAI",
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
-test.each([
-  false,
-  true,
-])("proxy readiness failure preserves exit status with unavailable sidecar=%s", async (unavailable) => {
-  const root = await mkdtemp(path.join(tmpdir(), "image-proxy-"));
-  try {
-    for (const [name, body] of [
-      ["curl", "echo synthetic-secret >&2\nexit 22"],
-      ["sleep", "exit 0"],
-    ]) {
-      const file = path.join(root, name);
-      await writeFile(file, `#!/bin/sh\n${body}\n`);
-      await chmod(file, 0o755);
-    }
-    const prefix = path.join(root, unavailable ? "missing/turn" : "turn");
-    const result = await exec(
-      "sh",
-      [path.join(binDirectory, "archestra-agent-init")],
-      {
-        env: {
-          PATH: `${root}:${process.env.PATH}`,
-          OPENAI_BASE_URL: "http://unused.invalid",
-          OPENAI_API_KEY: "synthetic-secret",
-          ARCHESTRA_AGENT_RUNTIME_TURN_PREFIX: prefix,
+test.each([false, true])(
+  "proxy readiness failure preserves exit status with unavailable sidecar=%s",
+  async (unavailable) => {
+    const root = await mkdtemp(path.join(tmpdir(), "image-proxy-"));
+    try {
+      for (const [name, body] of [
+        ["curl", "echo synthetic-secret >&2\nexit 22"],
+        ["sleep", "exit 0"],
+      ]) {
+        const file = path.join(root, name);
+        await writeFile(file, `#!/bin/sh\n${body}\n`);
+        await chmod(file, 0o755);
+      }
+      const prefix = path.join(root, unavailable ? "missing/turn" : "turn");
+      const result = await exec(
+        "sh",
+        [path.join(binDirectory, "archestra-agent-init")],
+        {
+          env: {
+            PATH: `${root}:${process.env.PATH}`,
+            OPENAI_BASE_URL: "http://unused.invalid",
+            OPENAI_API_KEY: "synthetic-secret",
+            ARCHESTRA_AGENT_RUNTIME_TURN_PREFIX: prefix,
+          },
         },
-      },
-    ).catch((error) => error);
-    expect(result.code).toBe(69);
-    if (!unavailable) {
-      const failure = JSON.parse(await readFile(`${prefix}.failure`, "utf8"));
-      expect(failure).toMatchObject({ version: 1, code: "proxy_unavailable" });
-      expect(failure.message).not.toContain("synthetic-secret");
-      expect(failure.message).toContain("proxy");
+      ).catch((error) => error);
+      expect(result.code).toBe(69);
+      if (!unavailable) {
+        const failure = JSON.parse(await readFile(`${prefix}.failure`, "utf8"));
+        expect(failure).toMatchObject({
+          version: 1,
+          code: "proxy_unavailable",
+        });
+        expect(failure.message).not.toContain("synthetic-secret");
+        expect(failure.message).toContain("proxy");
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 test.each([
   ["opencode", "one_shot"],

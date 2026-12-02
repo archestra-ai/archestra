@@ -17,7 +17,6 @@ import { ManifestRow } from "@/components/github-app-setup/manifest-row";
 import { GitHubConnectButton } from "@/components/github-connect-button";
 import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { FieldDescription } from "@/components/ui/field-description";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
@@ -97,15 +96,6 @@ export function SelfServiceSetupDialog({
   const [folder, setFolder] = useState(directory || DEFAULT_FOLDER);
   const chosen = folder.trim().replace(/^\/+|\/+$/g, "");
   const folderValid = isSelfServiceFolder(chosen);
-  // Whether the App merges each server's rules pull request once its check
-  // passes: on unless unticked here, as in the Git sync setup. The
-  // environment variable, while set, decides instead.
-  const [chosenAutoMerge, setAutoMerge] = useState(true);
-  const autoMergeEnvironment =
-    useAppaGithubSync().data?.selfService?.autoMerge?.environment;
-  const autoMerge = autoMergeEnvironment
-    ? autoMergeEnvironment.value === "enabled"
-    : chosenAutoMerge;
   const grants = useAppaGithubAppGrants(open);
   const ready =
     !!grants.data && missingAppPermissions(grants.data).length === 0;
@@ -121,11 +111,26 @@ export function SelfServiceSetupDialog({
       title={header.title}
       description={header.description}
       size="medium"
+      className="h-[min(36rem,85dvh)]"
+      headerClassName="min-h-[5.25rem] justify-center"
+      beforeBody={
+        <div className="shrink-0 border-b px-4 py-3">
+          <SetupStepper
+            steps={STEPS.map((entry) => entry.label)}
+            current={STEPS.findIndex((entry) => entry.id === step)}
+            onSelect={(index) => {
+              const target = STEPS[index];
+              if (target && step !== "enable") setStep(target.id);
+            }}
+          />
+        </div>
+      }
       bodyClassName="space-y-5"
       footer={
         <>
           {step === "folder" ? (
             <Button
+              key="back"
               type="button"
               variant="ghost"
               className="mr-auto"
@@ -137,6 +142,7 @@ export function SelfServiceSetupDialog({
           ) : null}
           {step !== "enable" ? (
             <Button
+              key="cancel"
               type="button"
               variant="outline"
               onClick={() => onOpenChange(false)}
@@ -146,6 +152,7 @@ export function SelfServiceSetupDialog({
           ) : null}
           {step === "app" ? (
             <Button
+              key="continue"
               type="button"
               disabled={!ready}
               onClick={() => setStep(alreadyOn ? "enable" : "folder")}
@@ -155,6 +162,7 @@ export function SelfServiceSetupDialog({
           ) : null}
           {step === "folder" ? (
             <Button
+              key="turn-on"
               type="button"
               disabled={!folderValid}
               onClick={() => setStep("enable")}
@@ -168,14 +176,6 @@ export function SelfServiceSetupDialog({
         </>
       }
     >
-      <SetupStepper
-        steps={STEPS.map((entry) => entry.label)}
-        current={STEPS.findIndex((entry) => entry.id === step)}
-        onSelect={(index) => {
-          const target = STEPS[index];
-          if (target && step !== "enable") setStep(target.id);
-        }}
-      />
       {step === "app" ? (
         <GithubAppPermissionsStep
           grants={grants.data ?? null}
@@ -211,52 +211,20 @@ export function SelfServiceSetupDialog({
               </p>
             )}
           </div>
-          <div className="flex items-start gap-3">
-            <Checkbox
-              id="self-service-auto-merge"
-              className="mt-0.5"
-              checked={autoMerge}
-              disabled={!!autoMergeEnvironment}
-              onCheckedChange={(checked) => setAutoMerge(checked === true)}
-            />
-            <div className="space-y-1">
-              <Label htmlFor="self-service-auto-merge">
-                Auto-merge pull requests
-              </Label>
-              <FieldDescription>
-                MCP owners can manage their guardrails without GitHub access.
-              </FieldDescription>
-              {autoMergeEnvironment ? (
-                <FieldDescription>
-                  Set with{" "}
-                  <code className="font-mono">
-                    {autoMergeEnvironment.variable}={autoMergeEnvironment.value}
-                  </code>
-                  . Unset the environment variable to choose here.
-                </FieldDescription>
-              ) : null}
-            </div>
-          </div>
         </div>
       ) : null}
       {step === "enable" ? (
         <SetupChecklist
           selfService
-          run={async () => {
-            const turnedOn = await update.mutateAsync({
+          run={() =>
+            // Auto-merge is the repository's setting, chosen in Git sync's
+            // Repository step: turning self-service on leaves it as it is.
+            update.mutateAsync({
               action: "self_service",
               enabled: true,
               directory: alreadyOn ? directory : chosen,
-            });
-            // Auto-merge takes self-service in force, so it follows the
-            // switch. Already on, the saved choice stands: Edit changes it.
-            if (alreadyOn || autoMergeEnvironment || !chosenAutoMerge)
-              return turnedOn;
-            return update.mutateAsync({
-              action: "self_service_auto_merge",
-              enabled: true,
-            });
-          }}
+            })
+          }
           labels={{
             pending: "Turn MCP Guardrails Self-Service on",
             done: "MCP Guardrails Self-Service is on",
@@ -279,7 +247,7 @@ function headerFor(step: Step, appName: string, githubApp: string | null) {
   if (step === "folder")
     return {
       title: "MCP Guardrails Self-Service",
-      description: "Choose the folder and how pull requests merge.",
+      description: "Choose the folder for each MCP server's policy file.",
     };
   return {
     title: "Finish setup",
@@ -625,11 +593,11 @@ export function SetupChecklist({
     if (include.state === "waiting") await settleInclude(read);
   }
   // Runs once, when the step is shown.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one run per showing
   useEffect(() => {
     if (started.current) return;
     started.current = true;
     void run();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- one run per showing
   }, []);
 
   // What the repository holds now, read again after each pull: a merge or an
@@ -684,7 +652,7 @@ export function SetupChecklist({
     if (includeView.state === "done")
       return (
         <span>
-          {policyFile} includes <code>{directory}/*.toml</code>.
+          {policyFile} includes <code>{`${directory}/*.toml`}</code>.
         </span>
       );
     // Merged is the only done: a pull request that carries the include waits
@@ -704,7 +672,8 @@ export function SetupChecklist({
           (setupPull?.number ?? status?.source?.setupPullRequestNumber)
             ? "carries the initial policy with"
             : "adds"}{" "}
-          <code>{directory}/*.toml</code> to {policyFile}: waiting for merge.
+          <code>{`${directory}/*.toml`}</code> to {policyFile}: waiting for
+          merge.
         </span>
       );
     if (includeView.state === "failed")
@@ -717,7 +686,7 @@ export function SetupChecklist({
     return (
       <span>
         Opening the pull request that starts <code>{directory}/</code> and adds{" "}
-        <code>{directory}/*.toml</code> to {policyFile}
+        <code>{`${directory}/*.toml`}</code> to {policyFile}
       </span>
     );
   })();

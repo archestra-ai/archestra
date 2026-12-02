@@ -68,6 +68,12 @@ type BedrockCommandContext = {
      */
     additionalModelRequestFields: Record<string, unknown> | undefined;
     outputConfig: BedrockRequest["outputConfig"];
+    guardrailConfig: BedrockRequest["guardrailConfig"];
+    additionalModelResponseFieldPaths: BedrockRequest["additionalModelResponseFieldPaths"];
+    promptVariables: BedrockRequest["promptVariables"];
+    performanceConfig: BedrockRequest["performanceConfig"];
+    requestMetadata: BedrockRequest["requestMetadata"];
+    serviceTier: BedrockRequest["serviceTier"];
     toolConfig:
       | {
           tools:
@@ -621,9 +627,10 @@ function generateMessageId(): string {
 // REQUEST ADAPTER
 // =============================================================================
 
-class BedrockRequestAdapter
-  implements LLMRequestAdapter<BedrockRequest, BedrockMessages>
-{
+class BedrockRequestAdapter implements LLMRequestAdapter<
+  BedrockRequest,
+  BedrockMessages
+> {
   readonly provider = "bedrock" as const;
   private request: BedrockRequest;
   private modifiedModel: string | null = null;
@@ -1105,9 +1112,10 @@ class BedrockResponseAdapter implements LLMResponseAdapter<BedrockResponse> {
 // STREAM ADAPTER
 // =============================================================================
 
-class BedrockStreamAdapter
-  implements LLMStreamAdapter<BedrockStreamEvent, BedrockResponse>
-{
+class BedrockStreamAdapter implements LLMStreamAdapter<
+  BedrockStreamEvent,
+  BedrockResponse
+> {
   readonly provider = "bedrock" as const;
   readonly state: StreamAccumulatorState;
   private currentToolCallIndex = -1;
@@ -1777,6 +1785,15 @@ function buildBedrockCommandContext(
       inferenceConfig: request.inferenceConfig,
       additionalModelRequestFields: request.additionalModelRequestFields,
       outputConfig: request.outputConfig,
+      // These options are native to Converse and must still reach AWS when a
+      // pool keeps a request on Bedrock because cross-wire routing is unsafe.
+      guardrailConfig: request.guardrailConfig,
+      additionalModelResponseFieldPaths:
+        request.additionalModelResponseFieldPaths,
+      promptVariables: request.promptVariables,
+      performanceConfig: request.performanceConfig,
+      requestMetadata: request.requestMetadata,
+      serviceTier: request.serviceTier,
       toolConfig: request.toolConfig
         ? {
             tools: request.toolConfig.tools?.map((t) =>

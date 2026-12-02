@@ -186,7 +186,7 @@ interface ScrollRegion {
 const ALTERNATE_SCREEN_MODES = new Set([47, 1047, 1049]);
 const SIZE_EVENT_START = "\x1b]777;archestra-terminal-size=";
 const SCREEN_EVENTS =
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: size events and screen modes are terminal protocol bytes
+  // oxlint-disable-next-line no-control-regex -- size events and screen modes are terminal protocol bytes
   /\x1b\]777;(archestra-terminal-size=\d+x\d+)(?:\x07|\x1b\\)|\x1b\[\?([\d;]*)h/g;
 
 /** An empty parameter is 0 after `Number`, which names no mode. */
@@ -220,7 +220,7 @@ function unfinishedSequence(bytes: string): number {
     }
     return start;
   }
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: an unfinished CSI private mode is terminal protocol bytes
+  // oxlint-disable-next-line no-control-regex -- an unfinished CSI private mode is terminal protocol bytes
   if (/^\x1b\[(?:\?[\d;]*)?$/.test(candidate)) return start;
   if (SIZE_EVENT_START.startsWith(candidate)) return start;
   return candidate.startsWith(SIZE_EVENT_START) &&

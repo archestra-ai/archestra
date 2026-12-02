@@ -122,6 +122,11 @@ export const AUDIT_DECISIONS = {
     reason:
       "per-user pin on an agent; personal preference, not an access change",
   },
+  agentRuntimeUserAccountsTable: {
+    audited: false,
+    reason:
+      "a person's own account choice for their runs of an agent; writes are recorded by the agent runtime account route",
+  },
   a2aRemoteAgentsTable: { audited: true, model: A2aRemoteAgentModel },
   a2aRemoteAgentTeamsTable: {
     audited: false,
@@ -694,6 +699,14 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "child of plugin; parent (plugin) audited",
   },
+  pluginVersionsTable: {
+    audited: false,
+    reason: "child of plugin; immutable version snapshot, parent audited",
+  },
+  pluginVersionFilesTable: {
+    audited: false,
+    reason: "child of plugin version; immutable file snapshot",
+  },
   pluginTeamsTable: {
     audited: false,
     reason: "join: plugin × team; parent (plugin) audited",
@@ -1155,8 +1168,7 @@ export const AUDIT_DECISIONS = {
   },
   openappaUnenforcedSessionsTable: {
     audited: false,
-    reason:
-      "proxy record of sessions that started while enforcement was off or were superyelled",
+    reason: "proxy record of sessions that started while enforcement was off",
   },
   openappaThreadStatesTable: {
     audited: false,
@@ -1283,6 +1295,11 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "worker-written search vocabulary derived from tool definitions",
   },
+  resourceNameClaimsTable: {
+    audited: false,
+    reason:
+      "server-side uniqueness bookkeeping written alongside audited named resources",
+  },
 } satisfies Record<keyof typeof schema, AuditDecision>;
 
 /**
@@ -1297,7 +1314,7 @@ export const AUDIT_DECISIONS = {
  */
 export async function initAuditDecisions(): Promise<void> {
   if (!config.enterpriseFeatures.core) return;
-  // biome-ignore lint/style/noRestrictedImports: conditional EE import, never runs in OSS builds
+  // oxlint-disable-next-line no-restricted-imports -- conditional EE import, never runs in OSS builds
   const idpModule = await import("../models/identity-provider.ee");
   const IdentityProviderModel = idpModule.default;
   (AUDIT_DECISIONS as Record<string, AuditDecision>).identityProvidersTable = {

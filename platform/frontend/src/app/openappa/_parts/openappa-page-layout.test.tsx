@@ -3,9 +3,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useSearchParams } from "next/navigation";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import {
+  PageTitleProvider,
+  useCurrentPageTitle,
+} from "@/lib/hooks/use-page-title";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { OpenAppaPageLayout } from "./openappa-page-layout";
 
 vi.mock("@/lib/auth/auth.query");
@@ -44,11 +48,19 @@ function show(children: React.ReactNode) {
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      {children}
+      <PageTitleProvider>
+        <TabTitleProbe />
+        {children}
+      </PageTitleProvider>
     </QueryClientProvider>,
   );
 }
-vi.mock("next/navigation");
+
+/** Shows the title the page hands to the browser tab's one writer. */
+function TabTitleProbe() {
+  return <output data-testid="tab-title">{useCurrentPageTitle()}</output>;
+}
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/hooks/use-app-name", () => ({
   useAppName: () => "Archestra",
 }));
@@ -63,6 +75,9 @@ test.each([
   ["/openappa", "Overview", "Guardrails"],
   ["/openappa/batteries", "Batteries", "Batteries"],
   ["/openappa/policy", "Policy", "Policy"],
+  ["/openappa/validation", "Validations", "Validations"],
+  ["/openappa/validation/new", "Validations", "Add validation"],
+  ["/openappa/validation/history", "Validations", "Validation run history"],
 ])("selects %s as the %s tab", async (pathname, tabName, title) => {
   setupState.isFresh = false;
   vi.mocked(usePathname).mockReturnValue(pathname);
@@ -128,5 +143,5 @@ test("the header labels the feature as Beta on every tab", () => {
 
   expect(screen.getByText("Beta")).toBeInTheDocument();
   // The browser tab keeps the plain name; the badge is only for the page.
-  expect(document.title).toBe("Policy - Archestra");
+  expect(screen.getByTestId("tab-title")).toHaveTextContent(/^Policy$/);
 });

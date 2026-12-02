@@ -80,6 +80,7 @@ export {
   agentRunTranscriptChunksTable,
   agentRunTranscriptsTable,
 } from "./agent-run-transcript";
+export { default as agentRuntimeUserAccountsTable } from "./agent-runtime-user-account";
 export { default as agentSkillsTable } from "./agent-skill";
 export { default as agentSuggestedPromptsTable } from "./agent-suggested-prompt";
 export { default as agentTeamsTable } from "./agent-team";
@@ -118,7 +119,7 @@ export {
   default as connectionSetupsTable,
 } from "./connection-setup";
 export { default as connectorRunsTable } from "./connector-run";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed schema; inert without the feature
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed schema; inert without the feature
 export { default as contentEncryptionStateTable } from "./content-encryption-state.ee";
 export { default as conversationsTable } from "./conversation";
 export { default as conversationAttachmentsTable } from "./conversation-attachment";
@@ -168,10 +169,7 @@ export {
 } from "./jira-chatops-event";
 export { default as jiraChatOpsIdentitiesTable } from "./jira-chatops-identity";
 export { default as jwksTable } from "./jwks";
-export {
-  kbBm25CorpusStatsTable,
-  kbBm25TermStatsTable,
-} from "./kb-bm25-stats";
+export { kbBm25CorpusStatsTable, kbBm25TermStatsTable } from "./kb-bm25-stats";
 export { default as kbChunksTable } from "./kb-chunk";
 export { default as kbConnectorDocumentCountsTable } from "./kb-connector-document-count";
 export { default as kbContainerAclsTable } from "./kb-container-acl";
@@ -257,6 +255,8 @@ export { default as pluginLabelsTable } from "./plugin-label";
 export { default as pluginSkillUsageEventsTable } from "./plugin-skill-usage-event";
 export { default as pluginTeamsTable } from "./plugin-team";
 export { default as pluginUsersTable } from "./plugin-user";
+export { default as pluginVersionsTable } from "./plugin-version";
+export { default as pluginVersionFilesTable } from "./plugin-version-file";
 export { default as processedEmailsTable } from "./processed-email";
 export {
   default as projectsTable,
@@ -268,6 +268,7 @@ export { default as projectAppsTable } from "./project-app";
 export { default as projectLabelsTable } from "./project-label";
 export { default as projectPinsTable } from "./project-pin";
 export { default as proxyProviderFilesTable } from "./proxy-provider-file";
+export { default as resourceNameClaimsTable } from "./resource-name-claim";
 export { default as resourcePermissionPoliciesTable } from "./resource-permission-policy";
 export { default as routingBackfillsTable } from "./routing-backfill";
 export { default as routingDecisionsTable } from "./routing-decision";

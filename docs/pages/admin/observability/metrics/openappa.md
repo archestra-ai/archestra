@@ -2,8 +2,9 @@
 title: Guardrails and OpenAPPA Metrics
 description: Monitor OpenAPPA hooks and engine operations through Archestra's standard Prometheus endpoint.
 order: 9
-lastUpdated: 2026-11-19
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Track [Guardrails](/docs/agents/guardrails) hooks and OpenAPPA engine operations through Archestra's standard Prometheus `/metrics` endpoint.
 
@@ -17,7 +18,7 @@ Exercise a Guardrails-enabled request, then query `sum by (hook, decision) (open
 
 ## Embedded Hook Metrics
 
-Archestra exposes two metric families on its standard Prometheus scrape endpoint (`:9050/metrics` on web pods and `:9000/metrics` on worker pods; see [Scraping](/docs/admin/observability/metrics#scraping)).
+Archestra exposes two metric families on its standard Prometheus scrape endpoint (`:9050/metrics` on web pods and `:3000/metrics` on worker pods; see [Scraping](/docs/admin/observability/metrics#scraping)).
 
 | Metric | Type | Labels | Measures |
 | --- | --- | --- | --- |

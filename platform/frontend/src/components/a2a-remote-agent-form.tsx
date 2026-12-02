@@ -15,11 +15,11 @@ import {
   type InitialPermissionGrant,
   InitialResourcePermissions,
 } from "@/components/initial-resource-permissions";
-import { FloatingActionBar } from "@/components/settings/settings-block";
 import {
   SettingsSection,
   SettingsSectionGroup,
 } from "@/components/settings-section";
+import { FloatingActionBar } from "@/components/settings/settings-block";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FieldDescription } from "@/components/ui/field-description";
@@ -693,7 +693,7 @@ function AgentCardPreview({ inspection }: { inspection: Inspection }) {
             <ul aria-label="What this agent can do" className="space-y-1">
               {shownSkills.map((skill, index) => (
                 <li
-                  // biome-ignore lint/suspicious/noArrayIndexKey: card skills may repeat names
+                  // oxlint-disable-next-line react/no-array-index-key -- card skills may repeat names
                   key={index}
                   className="min-w-0"
                 >

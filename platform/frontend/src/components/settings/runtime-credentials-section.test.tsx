@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { RuntimeCredentialsSection } from "./runtime-credentials-section";
 
 global.ResizeObserver = class {
@@ -43,7 +43,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/app/settings/layout", () => ({
   useSetSettingsAction: () => mocks.setActionButton,
 }));
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/components/agent-icon-picker", () => ({
   AgentIconPicker: () => <button type="button">Choose icon</button>,
@@ -185,7 +185,7 @@ describe("RuntimeCredentialsSection", () => {
     });
   });
 
-  it("creates a reusable definition with a generated stable key and chosen availability", async () => {
+  it("creates a reusable definition with the chosen availability, leaving the stable key to the server", async () => {
     const user = userEvent.setup();
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -212,13 +212,14 @@ describe("RuntimeCredentialsSection", () => {
 
     expect(mocks.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        key: "credential-gitlab-pat",
         name: "GitLab PAT",
         allowPersonal: true,
         allowOrganization: false,
       }),
       expect.any(Object),
     );
+    // The server derives the key from the name, so the form sends none.
+    expect(mocks.create.mock.calls[0][0]).not.toHaveProperty("key");
   });
 
   it("opens the value dialog after adding an organization secret", async () => {

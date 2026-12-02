@@ -9,7 +9,6 @@ import {
   retiredWorkloadNamespaces,
 } from "./retired-namespaces";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper.
 const server = useMswServer();
 
 const ORIGIN = "https://kubernetes.example.test";

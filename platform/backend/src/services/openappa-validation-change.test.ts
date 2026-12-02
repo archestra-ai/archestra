@@ -365,37 +365,37 @@ describe("source-aware validation proposals", () => {
       }),
       expectedMessage: "ran longer than its time limit",
     },
-  ])("a post-save $name failure preserves the saved files and reports runError without fabricating a run", async ({
-    error,
-    expectedMessage,
-  }) => {
-    const native = await import("@archestra/openappa-rs");
-    const spy = vi
-      .spyOn(native, "replayOpenappaPolicy")
-      .mockRejectedValueOnce(error);
-    try {
-      const saved = await publishOpenAppaValidationChange(publish());
-      const savedVersion = (
-        await OpenAppaPolicyTestsModel.find(ctx.organizationId)
-      )?.version;
-      expect(saved).toMatchObject({
-        delivery: "revision",
-        revision: 1,
-        version: savedVersion,
-        run: null,
-        runError: expect.stringContaining(expectedMessage),
-        savedPaths: [added.path],
-      });
-    } finally {
-      spy.mockRestore();
-    }
-    expect(
-      (await OpenAppaPolicyTestsModel.find(ctx.organizationId))?.files,
-    ).toEqual([existing, added]);
-    expect(await OpenAppaPolicyTestsModel.listRuns(ctx.organizationId)).toEqual(
-      [],
-    );
-  });
+  ])(
+    "a post-save $name failure preserves the saved files and reports runError without fabricating a run",
+    async ({ error, expectedMessage }) => {
+      const native = await import("@archestra/openappa-rs");
+      const spy = vi
+        .spyOn(native, "replayOpenappaPolicy")
+        .mockRejectedValueOnce(error);
+      try {
+        const saved = await publishOpenAppaValidationChange(publish());
+        const savedVersion = (
+          await OpenAppaPolicyTestsModel.find(ctx.organizationId)
+        )?.version;
+        expect(saved).toMatchObject({
+          delivery: "revision",
+          revision: 1,
+          version: savedVersion,
+          run: null,
+          runError: expect.stringContaining(expectedMessage),
+          savedPaths: [added.path],
+        });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(
+        (await OpenAppaPolicyTestsModel.find(ctx.organizationId))?.files,
+      ).toEqual([existing, added]);
+      expect(
+        await OpenAppaPolicyTestsModel.listRuns(ctx.organizationId),
+      ).toEqual([]);
+    },
+  );
 
   test("an unexpected post-save run failure preserves the saved files without leaking raw error details", async () => {
     const spy = vi

@@ -5,7 +5,6 @@ import {
   PROVIDER_BASE_URL_HEADER,
   SESSION_ID_HEADER,
   type SupportedProviderEndpoint,
-  UNATTENDED_HEADER,
 } from "@archestra/shared";
 import { generateObject, generateText, streamText } from "ai";
 import { vi } from "vitest";
@@ -974,26 +973,26 @@ describe("createDirectLLMModel", () => {
       // A summary or title request sets no options of its own.
       { caller: "a request without options", configured: null, numCtx: 16384 },
       { caller: "a turn", configured: { num_ctx: 4096 }, numCtx: 4096 },
-    ])("sends the admin's num_ctx on $caller", async ({
-      configured,
-      numCtx,
-    }) => {
-      const row = await ModelModel.create({
-        externalId: "ollama-native/qwen3:4b",
-        provider: "ollama-native",
-        modelId: "qwen3:4b",
-        inputModalities: ["text"],
-        outputModalities: ["text"],
-        lastSyncedAt: new Date(),
-      });
-      await ModelModel.update(row.id, {
-        configuredParameters: { num_ctx: 16384 },
-      });
+    ])(
+      "sends the admin's num_ctx on $caller",
+      async ({ configured, numCtx }) => {
+        const row = await ModelModel.create({
+          externalId: "ollama-native/qwen3:4b",
+          provider: "ollama-native",
+          modelId: "qwen3:4b",
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          lastSyncedAt: new Date(),
+        });
+        await ModelModel.update(row.id, {
+          configuredParameters: { num_ctx: 16384 },
+        });
 
-      const body = await wireBodyFor(configured);
+        const body = await wireBodyFor(configured);
 
-      expect(body.options).toMatchObject({ num_ctx: numCtx });
-    });
+        expect(body.options).toMatchObject({ num_ctx: numCtx });
+      },
+    );
 
     it("passes a non-JSON body through untouched", async () => {
       const mockFetch = vi.fn().mockResolvedValue(new Response("{}"));
@@ -1266,38 +1265,17 @@ describe("createDirectLLMModel", () => {
 });
 
 describe("createLLMModel", () => {
-  test.each([
-    false,
-    true,
-  ])("gates every APPA identity header (enabled=%s)", (enabled) => {
-    config.llmProxy.plugins = enabled ? ["appa"] : [];
-    config.openappa = {
-      ...config.openappa,
-      enabled,
-      yellEnabled: false,
-      yellForwardingEnabled: false,
-      offerSigningSecret: "",
-    };
-    createLLMModel({
-      provider: "openai",
-      apiKey: "test",
-      agentId: "agent",
-      modelName: "gpt-4",
-      baseUrl: null,
-      source: "chat",
-      userId: "user",
-      sessionId: "session",
-      appaParentId: "parent",
-    });
-    const headers = capturedCreateOpenAIOptions.headers;
-    expect(headers?.[SESSION_ID_HEADER]).toBe("session");
-    for (const name of ["X-Appa-Session-ID", "X-Appa-Parent-ID"]) {
-      expect(new Headers(headers).has(name)).toBe(enabled);
-    }
-  });
-
-  test("says when no person answers for the session, as a Scheduled task run does", () => {
-    for (const unattended of [true, false]) {
+  test.each([false, true])(
+    "gates every APPA identity header (enabled=%s)",
+    (enabled) => {
+      config.llmProxy.plugins = enabled ? ["appa"] : [];
+      config.openappa = {
+        ...config.openappa,
+        enabled,
+        yellEnabled: false,
+        yellForwardingEnabled: false,
+        offerSigningSecret: "",
+      };
       createLLMModel({
         provider: "openai",
         apiKey: "test",
@@ -1307,13 +1285,15 @@ describe("createLLMModel", () => {
         source: "chat",
         userId: "user",
         sessionId: "session",
-        unattended,
+        appaParentId: "parent",
       });
-      expect(
-        new Headers(capturedCreateOpenAIOptions.headers).get(UNATTENDED_HEADER),
-      ).toBe(unattended ? "1" : null);
-    }
-  });
+      const headers = capturedCreateOpenAIOptions.headers;
+      expect(headers?.[SESSION_ID_HEADER]).toBe("session");
+      for (const name of ["X-Appa-Session-ID", "X-Appa-Parent-ID"]) {
+        expect(new Headers(headers).has(name)).toBe(enabled);
+      }
+    },
+  );
 
   test("keeps an internal call's session out of OpenAPPA", () => {
     config.llmProxy.plugins = ["appa"];

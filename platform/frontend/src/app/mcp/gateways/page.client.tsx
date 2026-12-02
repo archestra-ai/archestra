@@ -7,7 +7,6 @@ import type {
   SortingState,
 } from "@tanstack/react-table";
 import { ChevronDown, ChevronUp, Plus, Trash2, Waypoints } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
@@ -82,6 +81,7 @@ import { BulkRangeSelectionScope } from "@/lib/bulk-range-selection-context";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useRouter } from "@/lib/navigation";
 import { useMyTeams } from "@/lib/teams/team.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { ExposedSetCell, ExposedSetNames } from "./gateway-exposed-set-cell";
@@ -616,9 +616,9 @@ function McpGateways() {
 
   const hasActiveFilters = Boolean(
     nameFilter ||
-      scopeFilter.hasActiveScopeFilters ||
-      labelsFromUrl ||
-      isDeletedView,
+    scopeFilter.hasActiveScopeFilters ||
+    labelsFromUrl ||
+    isDeletedView,
   );
   const clearFilters = () =>
     updateQueryParams({
@@ -731,6 +731,7 @@ function McpGateways() {
         pageFullySelected:
           unpinnedAgents.length > 0 &&
           pageSelection.length === unpinnedAgents.length,
+        pageCount: pageSelection.length,
         active: allMatchingSelected,
         onSelectAll: () => setEscalatedFor(filterSignature),
         matchDescription: nameFilter

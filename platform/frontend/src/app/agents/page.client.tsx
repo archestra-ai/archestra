@@ -14,7 +14,6 @@ import type {
   SortingState,
 } from "@tanstack/react-table";
 import { Bot, Code, Plus, Trash2, Upload } from "lucide-react";
-import { useRouter } from "next/navigation";
 import {
   createContext,
   type ReactNode,
@@ -49,7 +48,7 @@ import { computeCanModifyAgent } from "@/components/agent-pages/use-agent-access
 import { AgentProviderIndicator } from "@/components/agent-provider-indicator";
 import { AgentScheduleIndicator } from "@/components/agent-schedules-indicator";
 import { AgentVersionHistoryDialog } from "@/components/agent-version-history-dialog";
-import { RuntimeCapableIndicator } from "@/components/chat/runtime-capable-indicator";
+import { AgentRuntimeBadge } from "@/components/chat/runtime-capable-indicator";
 import { CloneAgentDialog } from "@/components/clone-agent-dialog";
 import {
   DefaultAgentTag,
@@ -109,6 +108,10 @@ import {
   useExternalAgentCapabilities,
 } from "@/lib/a2a-remote-agents.query";
 import {
+  useAgentCatalog,
+  useAllMatchingAgentCatalog,
+} from "@/lib/agent-catalog.query";
+import {
   useBulkDeleteProfiles,
   useDefaultAgentId,
   useDeleteProfile,
@@ -119,10 +122,6 @@ import {
   useRestoreProfile,
   useUpdateDefaultAgentId,
 } from "@/lib/agent.query";
-import {
-  useAgentCatalog,
-  useAllMatchingAgentCatalog,
-} from "@/lib/agent-catalog.query";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -140,6 +139,7 @@ import { useAppIconLogo, useAppName } from "@/lib/hooks/use-app-name";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useQueryParamsAdapter } from "@/lib/hooks/use-query-params-adapter";
+import { useRouter } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
   useOrganization,
@@ -784,10 +784,9 @@ function Agents() {
             extraBadges={
               <>
                 {agent.runtime != null && (
-                  <RuntimeCapableIndicator
-                    variant="pill"
-                    runtime={agent.runtime}
-                  />
+                  // Named, and linked to its settings, for the people who
+                  // administer runtimes; the plain mark for everyone else.
+                  <AgentRuntimeBadge runtime={agent.runtime} fallback="pill" />
                 )}
                 {effectiveDefault?.agentId === agent.id ? (
                   <DefaultAgentTag source={effectiveDefault.source} />
@@ -860,7 +859,12 @@ function Agents() {
         ) : (
           <AgentProviderIndicator
             usesOrganizationDefault={
-              !row.original.value.llmApiKeyId && !row.original.value.modelId
+              !row.original.value.resolvedLlmPersonalSubscription &&
+              !row.original.value.llmApiKeyId &&
+              !row.original.value.modelId
+            }
+            personalSubscription={
+              row.original.value.resolvedLlmPersonalSubscription === true
             }
             provider={row.original.value.resolvedLlmProvider}
             keyName={row.original.value.resolvedLlmProviderKeyName}
@@ -917,6 +921,7 @@ function Agents() {
         pageFullySelected:
           selectablePageCount > 0 &&
           pageSelection.length === selectablePageCount,
+        pageCount: pageSelection.length,
         active: allMatchingSelected,
         onSelectAll: () => setEscalatedFor(filterSignature),
         matchDescription: nameFilter

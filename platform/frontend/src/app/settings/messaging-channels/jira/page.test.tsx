@@ -20,6 +20,7 @@ import JiraPage from "./page";
 
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/hooks/use-app-name");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 
 const ORIGIN = "http://localhost:9000";
@@ -73,86 +74,86 @@ afterAll(() => {
 });
 
 describe("Jira setup", () => {
-  it.each([
-    "scoped",
-    "classic",
-  ] as const)("sends the selected %s token type when verifying a Jira bot", async (tokenType) => {
-    const agentId = "00000000-0000-4000-8000-000000000002";
-    const agent = {
-      id: agentId,
-      name: "Jira Responder",
-      agentType: "agent",
-      scope: "org",
-      icon: null,
-      runtime: null,
-    };
-    let body: unknown;
-    server.use(
-      http.get(`${ORIGIN}/api/agents/options/page`, () =>
-        HttpResponse.json({
-          data: [agent],
-          pagination: { hasNext: false, nextCursor: null },
+  it.each(["scoped", "classic"] as const)(
+    "sends the selected %s token type when verifying a Jira bot",
+    async (tokenType) => {
+      const agentId = "00000000-0000-4000-8000-000000000002";
+      const agent = {
+        id: agentId,
+        name: "Jira Responder",
+        agentType: "agent",
+        scope: "org",
+        icon: null,
+        runtime: null,
+      };
+      let body: unknown;
+      server.use(
+        http.get(`${ORIGIN}/api/agents/options/page`, () =>
+          HttpResponse.json({
+            data: [agent],
+            pagination: { hasNext: false, nextCursor: null },
+          }),
+        ),
+        http.get(`${ORIGIN}/api/agents/options`, () =>
+          HttpResponse.json({
+            data: [agent],
+            pagination: { hasNext: false, nextCursor: null },
+          }),
+        ),
+        http.post(`${ORIGIN}/api/chatops/jira/bots`, async ({ request }) => {
+          body = await request.json();
+          return HttpResponse.json({
+            id: "00000000-0000-4000-8000-000000000003",
+            agentId,
+            accountId: "verified-jira-account",
+            displayName: "Jira Bot",
+            email: "bot@example.test",
+            enabled: true,
+            hasApiToken: true,
+            fallbackServiceAccountId: null,
+            fallbackReviewerUserId: null,
+          });
         }),
-      ),
-      http.get(`${ORIGIN}/api/agents/options`, () =>
-        HttpResponse.json({
-          data: [agent],
-          pagination: { hasNext: false, nextCursor: null },
-        }),
-      ),
-      http.post(`${ORIGIN}/api/chatops/jira/bots`, async ({ request }) => {
-        body = await request.json();
-        return HttpResponse.json({
-          id: "00000000-0000-4000-8000-000000000003",
-          agentId,
-          accountId: "verified-jira-account",
-          displayName: "Jira Bot",
-          email: "bot@example.test",
-          enabled: true,
-          hasApiToken: true,
-          fallbackServiceAccountId: null,
-          fallbackReviewerUserId: null,
-        });
-      }),
-    );
-    const user = userEvent.setup();
-    renderPage();
-    await user.click(
-      await screen.findByRole("button", { name: "Connect Jira bot" }),
-    );
-    expect(
-      screen.getByRole("combobox", { name: "Token type" }),
-    ).toHaveTextContent("Service account / scoped API token");
-    await user.click(screen.getByRole("combobox", { name: "" }));
-    await user.click(
-      await screen.findByRole("option", { name: /Jira Responder/ }),
-    );
-    await user.type(
-      screen.getByLabelText("Jira account email"),
-      "bot@example.test",
-    );
-    await user.type(
-      screen.getByLabelText("Jira API token"),
-      "example-api-token",
-    );
-    if (tokenType === "classic") {
-      await user.click(screen.getByRole("combobox", { name: "Token type" }));
-      await user.click(
-        screen.getByRole("option", { name: "Classic API token" }),
       );
-    }
-    await user.click(
-      screen.getByRole("button", { name: "Verify and connect" }),
-    );
-    await waitFor(() =>
-      expect(body).toEqual({
-        agentId,
-        email: "bot@example.test",
-        apiToken: "example-api-token",
-        tokenType,
-      }),
-    );
-  });
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(
+        await screen.findByRole("button", { name: "Connect Jira bot" }),
+      );
+      expect(
+        screen.getByRole("combobox", { name: "Token type" }),
+      ).toHaveTextContent("Service account / scoped API token");
+      await user.click(screen.getByRole("combobox", { name: "" }));
+      await user.click(
+        await screen.findByRole("option", { name: /Jira Responder/ }),
+      );
+      await user.type(
+        screen.getByLabelText("Jira account email"),
+        "bot@example.test",
+      );
+      await user.type(
+        screen.getByLabelText("Jira API token"),
+        "example-api-token",
+      );
+      if (tokenType === "classic") {
+        await user.click(screen.getByRole("combobox", { name: "Token type" }));
+        await user.click(
+          screen.getByRole("option", { name: "Classic API token" }),
+        );
+      }
+      await user.click(
+        screen.getByRole("button", { name: "Verify and connect" }),
+      );
+      await waitFor(() =>
+        expect(body).toEqual({
+          agentId,
+          email: "bot@example.test",
+          apiToken: "example-api-token",
+          tokenType,
+        }),
+      );
+    },
+  );
 
   it("preserves an existing secret when saving the redacted configuration", async () => {
     let body: unknown;
@@ -249,6 +250,75 @@ describe("Jira setup", () => {
         ingressMode: "poll",
       }),
     );
+  });
+
+  it("reports a malformed email and a missing agent under their fields, not in the browser's bubble", async () => {
+    let posted = false;
+    server.use(
+      http.post(`${ORIGIN}/api/chatops/jira/bots`, () => {
+        posted = true;
+        return HttpResponse.json({});
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("button", { name: "Connect Jira bot" }),
+    );
+    const email = screen.getByLabelText("Jira account email");
+    await user.type(email, "not-an-email");
+    await user.type(screen.getByLabelText("Jira API token"), "token");
+    await user.click(
+      screen.getByRole("button", { name: "Verify and connect" }),
+    );
+
+    expect(
+      await screen.findByText("Enter a valid email address"),
+    ).toBeInTheDocument();
+    expect(email).toHaveAttribute("aria-invalid", "true");
+    // The agent picker is marked the way the inputs are.
+    expect(screen.getByText("Choose an agent")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "" })).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    // The form checks itself; the browser's own validation would have
+    // stopped the submit before any of these messages showed.
+    expect(email.closest("form")).toHaveAttribute("novalidate");
+    expect(posted).toBe(false);
+  });
+
+  it("warns when the webhook address it shows is a local one", async () => {
+    server.use(
+      http.get(CONFIG_URL, () =>
+        HttpResponse.json({
+          ...config,
+          webhookUrl:
+            "http://127.0.0.1:3000/api/webhooks/chatops/jira/integration-id",
+        }),
+      ),
+    );
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        "This address is not reachable from the Internet",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/is a local address, so Jira Cloud cannot deliver/),
+    ).toHaveTextContent("http://127.0.0.1:3000");
+  });
+
+  it("says nothing more about a public HTTPS webhook address", async () => {
+    renderPage();
+
+    expect(await screen.findByLabelText("Webhook URL")).toHaveValue(
+      config.webhookUrl,
+    );
+    expect(
+      screen.queryByText("This address is not reachable from the Internet"),
+    ).not.toBeInTheDocument();
   });
 
   it("shows an initial configuration failure instead of an empty setup", async () => {

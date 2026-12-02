@@ -70,12 +70,7 @@ export function SiteNotificationBar({
   const handleDismiss = () => dismissSiteNotification(notificationId);
 
   return (
-    <div
-      // Matched by HIDE_DISMISSED_SITE_NOTIFICATIONS_SCRIPT, so a bar that
-      // cannot be dismissed leaves it out.
-      data-site-notification-id={dismissible ? notificationId : undefined}
-      className="sticky top-0 z-40 border-b border-primary bg-primary text-primary-foreground shadow-sm"
-    >
+    <div className="sticky top-0 z-40 border-b border-primary bg-primary text-primary-foreground shadow-sm">
       <div className="flex items-start gap-3 px-6 py-2">
         <div className="flex-1 text-sm [&_a]:font-medium [&_a]:underline [&_a]:underline-offset-2 [&_h1]:my-0 [&_h1]:text-sm [&_h1]:font-semibold [&_h1]:leading-5 [&_h2]:my-0 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:leading-5 [&_p]:my-0 [&_strong]:font-semibold">
           {/* The text shows at once, as plain text, while the markdown

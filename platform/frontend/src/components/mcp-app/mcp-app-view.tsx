@@ -412,7 +412,6 @@ export const McpAppRuntime = function McpAppRuntime({
   // handled by drain-at-send, newer-version reset, and conversation switch.
 
   // Create bridge + fetch HTML (once per endpoint/resourceUri — callbacks via refs)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: callbacks accessed via stable refs
   useEffect(() => {
     let cancelled = false;
     fetchCancelledRef.current = false;
@@ -423,7 +422,7 @@ export const McpAppRuntime = function McpAppRuntime({
       {
         // white-label-ok: wire identifier, not copy
         name: "Archestra",
-        version: process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0",
+        version: import.meta.env.VITE_APP_VERSION ?? "0.0.0",
       },
       { openLinks: {}, logging: {}, serverResources: {}, serverTools: {} },
       {
@@ -444,7 +443,7 @@ export const McpAppRuntime = function McpAppRuntime({
           locale: navigator.language,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           // white-label-ok: wire identifier, not copy
-          userAgent: `Archestra/${process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0"}`,
+          userAgent: `Archestra/${import.meta.env.VITE_APP_VERSION ?? "0.0.0"}`,
           styles: {
             variables: buildMcpUiStyleVariables(),
             css: { fonts: collectFontFacesCss() },
@@ -688,7 +687,7 @@ export const McpAppRuntime = function McpAppRuntime({
     }
 
     appBridge.onloggingmessage = (params) => {
-      // biome-ignore lint/suspicious/noConsole: intentional — surfaces MCP App logs from sandboxed iframe
+      // oxlint-disable-next-line no-console -- intentional — surfaces MCP App logs from sandboxed iframe
       console.debug("[MCP App]", params.level, params.data);
     };
 
@@ -817,6 +816,7 @@ export const McpAppRuntime = function McpAppRuntime({
     // The iframe reconnects automatically since SandboxIframe's connect effect
     // keys on the bridge identity — remounting only the iframe would instead
     // reconnect the already-connected bridge and throw.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- callbacks accessed via stable refs
   }, [endpointKey, toolResourceUri, reloadNonce]);
 
   // If preloadedResource arrives as a prop update after initial mount (race
@@ -844,38 +844,6 @@ export const McpAppRuntime = function McpAppRuntime({
     if (Object.keys(toolInput).length === 0) return;
     bridge.sendToolInputPartial({ arguments: toolInput })?.catch(() => {});
   }, [bridge, toolInput, toolResult]);
-
-  // Sync display mode changes → bridge
-  useEffect(() => {
-    if (bridge) {
-      bridge.setHostContext({
-        displayMode,
-        availableDisplayModes: AVAILABLE_DISPLAY_MODES,
-        containerDimensions: containerDimensionsHint(
-          displayMode,
-          containerMaxHeight,
-        ),
-      });
-    }
-  }, [bridge, displayMode, containerMaxHeight]);
-
-  // Sync theme/style changes → bridge via MutationObserver on html[class].
-  // Covers both light/dark toggling (adds/removes "dark" class) and color-theme
-  // changes (swaps "theme-xxx" class), both of which alter CSS custom properties.
-  useEffect(() => {
-    if (!bridge) return;
-    const observer = new MutationObserver(() => {
-      bridge.setHostContext({
-        theme: readDocumentTheme(),
-        styles: { variables: buildMcpUiStyleVariables() },
-      });
-    });
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class"],
-    });
-    return () => observer.disconnect();
-  }, [bridge]);
 
   // Keep latestBridgeRef in sync so the teardown cleanup has the current bridge.
   useEffect(() => {
@@ -959,6 +927,7 @@ export const McpAppRuntime = function McpAppRuntime({
           csp={appResource.csp}
           permissions={appResource.permissions}
           appBridge={bridge}
+          displayMode={displayMode}
           toolInput={toolInput}
           toolResult={toolResult}
           onError={onError}
@@ -1055,6 +1024,7 @@ function SandboxIframe({
   csp,
   permissions,
   appBridge,
+  displayMode,
   toolInput,
   toolResult,
   onError,
@@ -1080,6 +1050,7 @@ function SandboxIframe({
   csp?: McpUiResourceCsp;
   permissions?: McpUiResourcePermissions;
   appBridge: AppBridge;
+  displayMode: McpUiDisplayMode;
   toolInput?: Record<string, unknown>;
   toolResult?: McpCallToolResult;
   onError?: (error: Error) => void;
@@ -1186,9 +1157,9 @@ function SandboxIframe({
   );
   const cspSerialized = JSON.stringify(csp ?? null);
   const permissionsSerialized = JSON.stringify(permissions ?? null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: stabilize by serialized value so identical refreshes do not re-send sandbox-resource-ready
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- stabilize by serialized value so identical refreshes do not re-send sandbox-resource-ready
   const stableCsp = useMemo(() => csp, [cspSerialized]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: stabilize by serialized value so identical refreshes do not re-send sandbox-resource-ready
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- stabilize by serialized value so identical refreshes do not re-send sandbox-resource-ready
   const stablePermissions = useMemo(() => permissions, [permissionsSerialized]);
 
   useEffect(() => {
@@ -1590,6 +1561,36 @@ function SandboxIframe({
     ownedApp,
   ]);
 
+  useEffect(() => {
+    if (!ready || !initialized) return;
+    appBridge
+      .sendHostContextChange({
+        displayMode,
+        availableDisplayModes: AVAILABLE_DISPLAY_MODES,
+        containerDimensions: containerDimensionsHint(displayMode, maxHeight),
+      })
+      ?.catch(() => {});
+  }, [ready, initialized, appBridge, displayMode, maxHeight]);
+
+  useEffect(() => {
+    if (!ready || !initialized) return;
+    const syncTheme = () => {
+      appBridge
+        .sendHostContextChange({
+          theme: readDocumentTheme(),
+          styles: { variables: buildMcpUiStyleVariables() },
+        })
+        ?.catch(() => {});
+    };
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+    return () => observer.disconnect();
+  }, [ready, initialized, appBridge]);
+
   // Send tool input when available
   useEffect(() => {
     if (!ready || !initialized || !toolInput) return;
@@ -1611,7 +1612,7 @@ function SandboxIframe({
     if (!ready || !initialized || !toolResult) return;
     try {
       // Cast needed: our McpCallToolResult is looser than the SDK's strict union type
-      // biome-ignore lint/suspicious/noExplicitAny: McpCallToolResult is structurally compatible but TypeScript can't prove it
+      // oxlint-disable-next-line typescript/no-explicit-any -- McpCallToolResult is structurally compatible but TypeScript can't prove it
       appBridge.sendToolResult(toolResult as any);
     } catch (err) {
       console.warn(

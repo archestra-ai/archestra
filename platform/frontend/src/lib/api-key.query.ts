@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { toBulkOutcome } from "@/lib/bulk-action";
-import { handleApiError, throwOnApiError, toApiError } from "./utils";
+import { handleApiError, throwOnApiError, toApiError } from "./utils/api";
 
 export type UserApiKey = archestraApiTypes.GetApiKeysResponses["200"][number];
 

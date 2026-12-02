@@ -2,17 +2,17 @@
 
 import { DocsPage } from "@archestra/shared";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Pencil, Plus, Route, Trash2 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { Pencil, Plus, Route, Shuffle, Trash2 } from "lucide-react";
 import { useCallback, useState } from "react";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+import { EmptyState } from "@/components/empty-state";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import {
   CollectionFilters,
   FilterBar,
   filterSearchClass,
 } from "@/components/filter-bar";
+import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { SearchInput } from "@/components/search-input";
@@ -24,16 +24,20 @@ import {
   TableCardViewToggle,
 } from "@/components/table-card-view";
 import { TableRowActions } from "@/components/table-row-actions";
+import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { PermissionButton } from "@/components/ui/permission-button";
+import { useHasPermissions } from "@/lib/auth/auth.query";
 import {
   type AutoRouter,
   useAutoRouters,
+  useAutoRoutingState,
   useDeleteAutoRouter,
 } from "@/lib/auto-routing.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useRouter } from "@/lib/navigation";
 import { formatCurrency } from "@/lib/utils/format-currency";
 import { BUDGET_PRESET_LABELS } from "./_parts/budget-presets";
 import { ConfigureAutoRoutingDialog } from "./_parts/configure-dialog";
@@ -47,12 +51,12 @@ export default function AutoRoutersPage() {
   const query = useAutoRouters();
   const routers = query.data ?? [];
   const navigation = useRouter();
-  const { searchParams, updateQueryParams } = useDataTableQueryParams();
+  const { searchParams, setFilters } = useDataTableQueryParams();
   const search = (searchParams.get("search") ?? "").trim().toLowerCase();
 
   const clearFilters = useCallback(
-    () => updateQueryParams({ search: null }),
-    [updateQueryParams],
+    () => setFilters({ search: null }),
+    [setFilters],
   );
 
   const [creating, setCreating] = useState(false);
@@ -129,7 +133,30 @@ export default function AutoRoutersPage() {
     },
   ];
 
-  const organizationOff = routers.length > 0 && !routers[0].enabled;
+  const listedNone = query.isSuccess && routers.length === 0;
+  const { data: autoRoutingState } = useAutoRoutingState({
+    enabled: listedNone,
+  });
+  const organizationOff = listedNone
+    ? autoRoutingState?.enabled === false
+    : routers.length > 0 && !routers[0].enabled;
+  const offNotice = organizationOff && (
+    <InlineNotice variant="neutral">
+      <span className="font-medium">Auto routing is off</span>
+      <InlineNoticeText>
+        No router is offered or answers requests until it is turned on in{" "}
+        <Link href="/settings/llm" className="underline">
+          Settings
+        </Link>
+        .
+      </InlineNoticeText>
+    </InlineNotice>
+  );
+  const { data: canCreate, isPending: resolvingCreatePermission } =
+    useHasPermissions({ llmProxy: ["update"] });
+  // Nothing to list and nothing searched: the page explains auto routing
+  // instead of showing an empty table.
+  const isFirstUse = query.isSuccess && routers.length === 0 && !search;
 
   return (
     <PageLayout
@@ -167,21 +194,35 @@ export default function AutoRoutersPage() {
           error={query.error}
           onRetry={() => query.refetch()}
         />
+      ) : isFirstUse ? (
+        <div className="space-y-4">
+          {offNotice}
+          <EmptyState
+            variant="firstUse"
+            icon={Shuffle}
+            title="Send each session to the right model"
+            description="An auto router sends easy work to a cheap model and hard work to a smart one, within a daily budget."
+            canAct={resolvingCreatePermission ? undefined : canCreate}
+            readerMessage="Your admins haven't created an auto router yet."
+            action={
+              <Button size="sm" onClick={() => setCreating(true)}>
+                <Plus />
+                <span>Create an auto router</span>
+              </Button>
+            }
+            secondaryAction={
+              <ExternalDocsLink
+                href={getFrontendDocsUrl(DocsPage.PlatformLlmProxyAutoRouting)}
+                className="text-sm"
+              >
+                How auto routing works
+              </ExternalDocsLink>
+            }
+          />
+        </div>
       ) : (
         <div className="space-y-4">
-          {organizationOff && (
-            <InlineNotice variant="neutral">
-              <span className="font-medium">Auto routing is off</span>
-              <InlineNoticeText>
-                No router is offered or answers requests until it is turned on
-                in{" "}
-                <Link href="/settings/llm" className="underline">
-                  Settings
-                </Link>
-                .
-              </InlineNoticeText>
-            </InlineNotice>
-          )}
+          {offNotice}
           <TableCardView storageKey="archestra-llm-auto-routers-view">
             <CollectionFilters>
               <FilterBar
@@ -228,6 +269,7 @@ export default function AutoRoutersPage() {
               }
               table={
                 <DataTable
+                  urlPagination
                   columns={columns}
                   flexibleColumnIds={["name"]}
                   fixedWidthColumnIds={["budget", "status"]}

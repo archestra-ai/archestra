@@ -7,7 +7,10 @@ import {
 } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { environmentKeys } from "@/lib/environment.query";
-import { mcpRegistryQueryKey } from "@/lib/mcp/mcp-registry.query";
+import {
+  catalogItemQueryOptions,
+  mcpRegistryQueryKey,
+} from "@/lib/mcp/mcp-registry.query";
 import { externalMcpSkillsQueryKey } from "@/lib/skills/skill.query";
 import { throwOnApiError } from "@/lib/utils/api";
 
@@ -51,11 +54,10 @@ export const REMOTE_SERVER_URL_NOT_ALLOWED_CODE =
   "remote_server_url_not_allowed";
 
 /**
- * `internal_code` the backend sets when a rename targets a name already used
- * by another root catalog in the organization (tool names embed the catalog
- * name, so duplicates would route tool calls to the wrong server). Shown
- * inline on the Name field. Keep in sync with the backend constant of the
- * same value.
+ * `internal_code` the backend sets when a name is already used by another
+ * root catalog in the same environment (tool names embed the catalog name,
+ * so duplicates would route tool calls to the wrong server). Shown inline
+ * on the Name field. Keep in sync with the backend constant of the same value.
  */
 export const CATALOG_NAME_CONFLICT_CODE = "catalog_name_conflict";
 
@@ -167,14 +169,14 @@ export function useCreateInternalMcpCatalogItem() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
       queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey });
-      toast.success("Catalog item created successfully");
     },
     onError: (error) => {
-      // The network-policy error is shown inline on the Server URL field by the
-      // dialog; everything else falls back to a toast.
+      // The network-policy error is shown inline on the Server URL field, and
+      // a taken name on the Name field; everything else falls back to a toast.
+      const code = getCatalogMutationErrorCode(error);
       if (
-        getCatalogMutationErrorCode(error) ===
-        REMOTE_SERVER_URL_NOT_ALLOWED_CODE
+        code === REMOTE_SERVER_URL_NOT_ALLOWED_CODE ||
+        code === CATALOG_NAME_CONFLICT_CODE
       ) {
         return;
       }
@@ -220,7 +222,25 @@ export function useUpdateInternalMcpCatalogItem() {
       if (error) throw catalogMutationError(error.error);
       return updated;
     },
-    onSuccess: () => {
+    onSuccess: (updated, { id, data }) => {
+      if (updated && data.oauthConfig !== undefined) {
+        // The setup wizard may advance before the item refetch completes.
+        // Use the saved OAuth settings, leaving list-only metadata untouched.
+        const { queryKey } = catalogItemQueryOptions(id);
+        queryClient.setQueryData<
+          archestraApiTypes.GetInternalMcpCatalogItemResponses["200"] | null
+        >(
+          queryKey,
+          (item) =>
+            item && {
+              ...item,
+              oauthConfig: updated.oauthConfig,
+              clientSecretId: updated.clientSecretId,
+              awsIamConfig: updated.awsIamConfig,
+              enterpriseManagedConfig: updated.enterpriseManagedConfig,
+            },
+        );
+      }
       queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
       queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey });
       queryClient.invalidateQueries({ queryKey: ["mcp-servers"] });

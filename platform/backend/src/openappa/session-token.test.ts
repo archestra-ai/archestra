@@ -335,20 +335,19 @@ describe("session receipt restore", () => {
         output: Array<{ content: Array<{ text: string }> }>;
       }) => response.output[0].content.map((part) => part.text),
     },
-  ])("prepends one receipt to the first non-empty $family text part", ({
-    family,
-    response,
-    texts,
-  }) => {
-    const code = "XK7-Q2M9";
-    expect(appendSessionReceiptToResponse({ family, response, code })).toBe(
-      true,
-    );
-    expect(texts(response as never)).toEqual([
-      appendSessionReceipt("first", code),
-      "second",
-    ]);
-  });
+  ])(
+    "prepends one receipt to the first non-empty $family text part",
+    ({ family, response, texts }) => {
+      const code = "XK7-Q2M9";
+      expect(appendSessionReceiptToResponse({ family, response, code })).toBe(
+        true,
+      );
+      expect(texts(response as never)).toEqual([
+        appendSessionReceipt("first", code),
+        "second",
+      ]);
+    },
+  );
 });
 
 function legacyHmacReceiptCode(): string {

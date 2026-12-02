@@ -14,6 +14,9 @@ const config: KnipConfig = {
     // pass calls them redundant; the production pass needs them.
     // Container/Helm entrypoint; referenced outside the TypeScript module graph.
     "scripts/migrate-with-lock.mjs!",
+    // Starts the server in the image (package.json `start`, Helm, the
+    // container's start scripts).
+    "scripts/start-production.mjs!",
     // Operator-run concurrent DDL, also shipped in the production image.
     "scripts/create-statistics-index.mjs!",
     // GitHub Actions runs these CLIs to propose stable client version updates.
@@ -40,12 +43,13 @@ const config: KnipConfig = {
   // not part of the backend module graph.
   ignore: ["src/static/**"],
   ignoreDependencies: [
-    // Provides tsc, which scripts/type-check.ts runs for `pnpm type-check`.
-    "typescript-7",
+    // Provides tsrs, which scripts/type-check.ts runs for `pnpm type-check`.
+    "tsrs",
   ],
   ignoreBinaries: [
-    // biome is in root package.json
-    "biome",
+    // oxlint and oxfmt are in root package.json
+    "oxlint",
+    "oxfmt",
     // System tools that tests run where the machine has them.
     "kubectl",
     "unshare",

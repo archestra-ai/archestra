@@ -9,10 +9,12 @@ import {
   type SupportedProvider,
   TimeInMs,
 } from "@archestra/shared";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, isNull, sql } from "drizzle-orm";
 import { CacheKey, cacheManager, LRUCacheManager } from "@/cache-manager";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import logger from "@/logging";
+import { productAnalytics } from "@/observability/product-analytics";
+import { telemetryPreference } from "@/observability/telemetry-preference";
 import { registerProcessLocalCache } from "@/process-local-cache-registry";
 import type {
   AppearanceSettings,
@@ -223,6 +225,50 @@ class OrganizationModel {
   }
 
   /**
+   * The admin's telemetry choice for this installation (the default
+   * organization's `telemetry_enabled`). Callers go through
+   * observability/telemetry-preference.ts, which caches it and applies the
+   * deployment-level ARCHESTRA_ANALYTICS switch.
+   */
+  static async getTelemetryEnabled(): Promise<boolean> {
+    const organization =
+      await OrganizationModel.getOrCreateDefaultOrganization();
+    const [row] = await db
+      .select({ telemetryEnabled: schema.organizationsTable.telemetryEnabled })
+      .from(schema.organizationsTable)
+      .where(eq(schema.organizationsTable.id, organization.id))
+      .limit(1);
+    return row?.telemetryEnabled ?? true;
+  }
+
+  /**
+   * Atomically record that the first-run setup dialog was finished and store
+   * the telemetry choice made in it. Returns true only for the call that
+   * actually completed it (it was previously null), so two admins finishing
+   * concurrently cannot both subscribe an email or overwrite each other's
+   * telemetry choice.
+   */
+  static async completeFirstRunSetup(params: {
+    id: string;
+    telemetryEnabled: boolean;
+  }): Promise<boolean> {
+    const rows = await db
+      .update(schema.organizationsTable)
+      .set({
+        firstRunSetupCompletedAt: new Date(),
+        telemetryEnabled: params.telemetryEnabled,
+      })
+      .where(
+        and(
+          eq(schema.organizationsTable.id, params.id),
+          isNull(schema.organizationsTable.firstRunSetupCompletedAt),
+        ),
+      )
+      .returning({ id: schema.organizationsTable.id });
+    return rows.length > 0;
+  }
+
+  /**
    * Get persistent analytics identity and event timestamps for this installation.
    */
   static async getAnalyticsState(): Promise<OrganizationAnalyticsState> {
@@ -312,6 +358,33 @@ class OrganizationModel {
     return updatedOrganization || null;
   }
 
+  /**
+   * Patch the organization after `validate` has seen the stored row under a
+   * row lock. For settings whose validity depends on what is stored (names
+   * that must stay distinct): two saves cannot both pass on a copy the other
+   * is about to change. `validate` throws to refuse; reads it makes through
+   * `tx` see the locked state.
+   */
+  static async patchAfterLockedCheck(params: {
+    id: string;
+    data: Partial<Organization>;
+    validate: (stored: Organization, tx: Transaction) => void | Promise<void>;
+  }): Promise<Organization | null> {
+    const updated = await withDbTransaction(async (tx) => {
+      await OrganizationModel.lockRowForUpdate(params.id, tx);
+      const stored = await OrganizationModel.getById(params.id, tx);
+      if (!stored) return null;
+      await params.validate(stored, tx);
+      return OrganizationModel.patchInTransaction({
+        id: params.id,
+        data: params.data,
+        tx,
+      });
+    });
+    await OrganizationModel.invalidateSettingsCaches(params.id);
+    return updated;
+  }
+
   /** Used by the browser policy's cluster fence; cache invalidation follows commit. */
   static async patchInTransaction(params: {
     id: string;
@@ -324,6 +397,26 @@ class OrganizationModel {
       .where(eq(schema.organizationsTable.id, params.id))
       .returning();
     return row ?? null;
+  }
+
+  /**
+   * Stop naming an agent as an organization's default agent.
+   *
+   * Agents soft-delete, so the column's `ON DELETE SET NULL` never fires and
+   * the setting would keep the id of an agent nobody can pick or run: the
+   * settings page then shows an empty picker over a stored dead id. Mirrors
+   * {@link MemberModel.clearDefaultAgent}: restoring the agent does not bring
+   * the setting back.
+   */
+  static async clearDefaultAgent(agentId: string): Promise<void> {
+    const cleared = await db
+      .update(schema.organizationsTable)
+      .set({ defaultAgentId: null })
+      .where(eq(schema.organizationsTable.defaultAgentId, agentId))
+      .returning({ id: schema.organizationsTable.id });
+    for (const organization of cleared) {
+      await OrganizationModel.invalidateSettingsCaches(organization.id);
+    }
   }
 
   static async invalidateSettingsCaches(id: string): Promise<void> {
@@ -344,31 +437,6 @@ class OrganizationModel {
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
     OrganizationModel.mcpIdleHibernationCache.clear();
     // SPDX-SnippetEnd
-  }
-
-  /**
-   * Atomically record that the first-login onboarding survey was submitted for
-   * this organization. Returns true only for the call that actually flipped the
-   * flag (it was previously null), so the caller can forward the survey exactly
-   * once even when two admins submit concurrently. Never shown again once set.
-   */
-  static async markOnboardingSurveyCompleted(id: string): Promise<boolean> {
-    const rows = await db
-      .update(schema.organizationsTable)
-      .set({ onboardingSurveyCompletedAt: new Date() })
-      .where(
-        and(
-          eq(schema.organizationsTable.id, id),
-          isNull(schema.organizationsTable.onboardingSurveyCompletedAt),
-        ),
-      )
-      .returning({ id: schema.organizationsTable.id });
-    if (rows.length > 0) {
-      await cacheManager.delete(getOrganizationSettingsCacheKey(id));
-      await cacheManager.delete(getOrganizationAuthEnforcementCacheKey(id));
-      await cacheManager.delete(getOrganizationOnlineSkillCatalogCacheKey(id));
-    }
-    return rows.length > 0;
   }
 
   /**
@@ -550,6 +618,36 @@ class OrganizationModel {
       "OrganizationModel.getById: completed",
     );
     return organization || null;
+  }
+
+  /**
+   * The organization with its images (logos, favicon) left out as null. They
+   * are stored as text and can be megabytes; a caller that reads settings
+   * should not pull them out of the database or send them on.
+   */
+  static async getByIdWithoutImages(id: string): Promise<Organization | null> {
+    const {
+      logo: _logo,
+      logoDark: _logoDark,
+      favicon: _favicon,
+      iconLogo: _iconLogo,
+      iconLogoDark: _iconLogoDark,
+      ...settings
+    } = getTableColumns(schema.organizationsTable);
+    const [organization] = await db
+      .select(settings)
+      .from(schema.organizationsTable)
+      .where(eq(schema.organizationsTable.id, id))
+      .limit(1);
+    if (!organization) return null;
+    return {
+      ...organization,
+      logo: null,
+      logoDark: null,
+      favicon: null,
+      iconLogo: null,
+      iconLogoDark: null,
+    };
   }
 
   /**
@@ -989,6 +1087,11 @@ class OrganizationModel {
     };
   }
 }
+telemetryPreference.setReader(() => OrganizationModel.getTelemetryEnabled());
+productAnalytics.setInstanceIdReader(
+  async () => (await OrganizationModel.getAnalyticsState()).analyticsInstanceId,
+);
+
 export default OrganizationModel;
 
 /** Single-org table (`limit 1` read), so one fixed key is enough. */

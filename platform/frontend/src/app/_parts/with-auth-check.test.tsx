@@ -1,9 +1,9 @@
 import { render, screen, waitFor } from "@testing-library/react";
-import { usePathname, useRouter } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { usePublicConfig } from "@/lib/config/config.query";
 import { errorReporting } from "@/lib/error-reporting";
+import { usePathname, useRouter } from "@/lib/navigation";
 import { WithAuthCheck } from "./with-auth-check";
 
 vi.mock("@/lib/error-reporting", () => ({
@@ -11,7 +11,7 @@ vi.mock("@/lib/error-reporting", () => ({
 }));
 
 // Mock Next.js router and navigation
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 // Mock auth query
 vi.mock("@/lib/auth/auth.query");

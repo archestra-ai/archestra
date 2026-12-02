@@ -6,12 +6,12 @@ import {
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
 import config from "@/config";
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
 import {
   _resetContentKeys,
   isContentEnvelope,
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed code under test
 } from "@/content-encryption/index.ee";
-// biome-ignore lint/style/noRestrictedImports: dual-licensed code under test
+// oxlint-disable-next-line no-restricted-imports -- dual-licensed code under test
 import { decryptInteractionRow } from "@/content-encryption/rows.ee";
 import db, { schema } from "@/database";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -139,49 +139,49 @@ describe("InteractionDeltaManager", () => {
     return (request as { messages: unknown[] }).messages;
   }
 
-  test.for([
-    "anthropic:messages",
-    "github-copilot:messages",
-  ] as const)("%s stores deltas and reconstructs the full request", async (type) => {
-    const sessionId = "sess-happy";
-    const m0 = userMsg("first user message");
-    const msgs1 = [m0];
-    const msgs2 = [m0, assistantMsg("a0"), userMsg("m1")];
-    const msgs3 = [...msgs2, assistantMsg("a1"), userMsg("m2")];
+  test.for(["anthropic:messages", "github-copilot:messages"] as const)(
+    "%s stores deltas and reconstructs the full request",
+    async (type) => {
+      const sessionId = "sess-happy";
+      const m0 = userMsg("first user message");
+      const msgs1 = [m0];
+      const msgs2 = [m0, assistantMsg("a0"), userMsg("m1")];
+      const msgs3 = [...msgs2, assistantMsg("a1"), userMsg("m2")];
 
-    const r1 = await createClaude(msgs1, { sessionId, type });
-    const r2 = await createClaude(msgs2, { sessionId, type });
-    const r3 = await createClaude(msgs3, { sessionId, type });
+      const r1 = await createClaude(msgs1, { sessionId, type });
+      const r2 = await createClaude(msgs2, { sessionId, type });
+      const r3 = await createClaude(msgs3, { sessionId, type });
 
-    // Head row stores full messages, no parent.
-    expect(r1.parentId).toBeNull();
-    expect(r1.threadId).not.toBeNull();
-    expect(r1.requestSharedPrefix).toBe(0);
-    expect(r1.requestLastMessageIdx).toBe(0);
+      // Head row stores full messages, no parent.
+      expect(r1.parentId).toBeNull();
+      expect(r1.threadId).not.toBeNull();
+      expect(r1.requestSharedPrefix).toBe(0);
+      expect(r1.requestLastMessageIdx).toBe(0);
 
-    // Children chain to their predecessor and store only the suffix.
-    expect(r2.parentId).toBe(r1.id);
-    expect(r2.requestSharedPrefix).toBe(1);
-    expect(r3.parentId).toBe(r2.id);
-    expect(r3.requestSharedPrefix).toBe(3);
+      // Children chain to their predecessor and store only the suffix.
+      expect(r2.parentId).toBe(r1.id);
+      expect(r2.requestSharedPrefix).toBe(1);
+      expect(r3.parentId).toBe(r2.id);
+      expect(r3.requestSharedPrefix).toBe(3);
 
-    // All three share the same thread.
-    expect(r2.threadId).toBe(r1.threadId);
-    expect(r3.threadId).toBe(r1.threadId);
+      // All three share the same thread.
+      expect(r2.threadId).toBe(r1.threadId);
+      expect(r3.threadId).toBe(r1.threadId);
 
-    // Raw stored request is the delta (only the 2 new messages), not all 5.
-    const raw3 = await rawRow(r3.id);
-    expect(reconstructedMessages(raw3.request)).toHaveLength(2);
+      // Raw stored request is the delta (only the 2 new messages), not all 5.
+      const raw3 = await rawRow(r3.id);
+      expect(reconstructedMessages(raw3.request)).toHaveLength(2);
 
-    // findById reconstructs the full request.
-    InteractionDeltaManager.reset();
-    const full3 = await InteractionModel.findById(r3.id);
-    expect(reconstructedMessages(full3?.request)).toEqual(msgs3);
-    // Non-message envelope (system) is preserved.
-    expect((full3?.request as { system?: string }).system).toBe(
-      "You are a helpful assistant.",
-    );
-  });
+      // findById reconstructs the full request.
+      InteractionDeltaManager.reset();
+      const full3 = await InteractionModel.findById(r3.id);
+      expect(reconstructedMessages(full3?.request)).toEqual(msgs3);
+      // Non-message envelope (system) is preserved.
+      expect((full3?.request as { system?: string })?.system).toBe(
+        "You are a helpful assistant.",
+      );
+    },
+  );
 
   // Anthropic prompt caching marks the most recent message with a moving
   // `cache_control: ephemeral` breakpoint, and attaching it wraps a plain-string

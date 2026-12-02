@@ -5,6 +5,7 @@ import {
   CHAT_API_KEY_ID_HEADER,
   LLM_PROXY_OAUTH_SCOPE,
   MEMBER_ROLE_NAME,
+  OPENCODE_AGENT_HEADER,
   PROVIDER_BASE_URL_HEADER,
   type ResourcePermissionGrant,
   USER_ID_HEADER,
@@ -58,6 +59,7 @@ import {
   RoutingSessionKeySchema,
 } from "@/types/auto-routing";
 import { STREAM_KEEPALIVE_SSE_COMMENT } from "../stream-keepalive";
+import bedrockProxyRoutes from "./bedrock";
 import modelRouterProxyRoutes from "./model-router";
 import openAiProxyRoutes from "./openai";
 
@@ -997,6 +999,34 @@ describe("Model Router auto model", () => {
       expect(await listsAuto(org)).toBe(true);
     });
 
+    test("a gpt-6 tier is served on chat completions, as a direct call is", async ({
+      makeOrganization,
+      makeSecret,
+      makeLlmProviderApiKey,
+    }) => {
+      const org = await setupOrganization({
+        makeOrganization,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      const gpt6 = await createModel("openai", "gpt-6.1-sol");
+      await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(
+        org.providerApiKeyId,
+        [gpt6.id],
+      );
+      await setAutoRoutingTiers(org.organizationId, { normal: gpt6 });
+
+      const response = await send(org, {
+        ingress: "chat",
+        path: "chat/completions",
+        session: "s-gpt6",
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(upstreamModels).toEqual([gpt6.modelId]);
+      expect(await listsAuto(org)).toBe(true);
+    });
+
     test("a user grant admits that user's personal key but not a service account", async ({
       makeOrganization,
       makeSecret,
@@ -1470,6 +1500,82 @@ describe("Model Router auto model", () => {
       return user.id;
     }
 
+    test("a native Converse call does not auto-route across providers", async ({
+      makeOrganization,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeUser,
+      makeMember,
+    }) => {
+      const org = await setupOrganization({
+        makeOrganization,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      const bedrockModel = await createModel("bedrock", "converse-native");
+      await setAutoRoutingTiers(org.organizationId, { fast: bedrockModel });
+      const baseUrl = "https://bedrock.auto-routing.test";
+      const key = await makeLlmProviderApiKey(
+        org.organizationId,
+        (await makeSecret({ secret: { apiKey: "sk-bedrock" } })).id,
+        { provider: "bedrock", baseUrl },
+      );
+      await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
+        bedrockModel.id,
+      ]);
+      const userId = await member(org, makeUser, makeMember);
+      const previousIam = config.llm.bedrock.iamAuthEnabled;
+      config.llm.bedrock.iamAuthEnabled = false;
+      onTestFinished(() => {
+        config.llm.bedrock.iamAuthEnabled = previousIam;
+      });
+      const system = [
+        { text: "Be concise." },
+        { cachePoint: { type: "default" } },
+      ];
+      const aws = vi.fn();
+      server.use(
+        http.post(
+          `${baseUrl}/model/${bedrockModel.modelId}/converse`,
+          async ({ request }) => {
+            aws(await request.json());
+            return HttpResponse.json({
+              output: {
+                message: { role: "assistant", content: [{ text: "Native" }] },
+              },
+              stopReason: "end_turn",
+              usage: { inputTokens: 4, outputTokens: 1 },
+            });
+          },
+        ),
+      );
+      const app = createApp();
+      await app.register(bedrockProxyRoutes);
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/bedrock/${org.agentId}/model/${bedrockModel.modelId}/converse`,
+        remoteAddress: "127.0.0.1",
+        headers: {
+          ...internalCallHeader(),
+          authorization: "Bearer sk-bedrock",
+          [AUTO_ROUTER_ID_HEADER]: org.routerId,
+          [CHAT_API_KEY_ID_HEADER]: key.id,
+          [USER_ID_HEADER]: userId,
+          [PROVIDER_BASE_URL_HEADER]: baseUrl,
+        },
+        payload: {
+          system,
+          messages: [{ role: "user", content: [{ text: PROMPT }] }],
+        },
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(aws).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ system }),
+      );
+      expect(upstreamModels).toEqual([]);
+    });
+
     test("a call naming a Fireworks alias still routes and checks only the selected tier's budget", async ({
       makeOrganization,
       makeSecret,
@@ -1581,102 +1687,107 @@ describe("Model Router auto model", () => {
     });
 
     for (const fallback of ["routing-disabled"] as const) {
-      test.for([
-        "none",
-        "budget",
-        "access",
-      ] as const)(`an opaque Fireworks alias respects $0 controls after ${fallback} auto-routing fallback`, async (control, {
-        makeOrganization,
-        makeSecret,
-        makeLlmProviderApiKey,
-        makeUser,
-        makeMember,
-      }) => {
-        const org = await setupOrganization({
-          makeOrganization,
-          makeSecret,
-          makeLlmProviderApiKey,
-        });
-        const userId = await member(org, makeUser, makeMember);
-        const canonical = "accounts/fireworks/models/glm-5p3-flash";
-        const fireworks = "https://api.fireworks.ai/inference/v1";
-        const model = await createModel("openai", canonical);
-        const key = await makeLlmProviderApiKey(
-          org.organizationId,
-          (await makeSecret({ secret: { apiKey: "synthetic-fireworks" } })).id,
-          { provider: "openai", baseUrl: fireworks },
-        );
-        await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
-          model.id,
-        ]);
-        if (fallback === "routing-disabled") {
-          await setAutoRoutingEnabled(org.organizationId, false);
-        }
-        if (control === "budget") {
-          await LimitModel.create({
-            entityType: "organization",
-            entityId: org.organizationId,
-            limitType: "token_cost",
-            limitValue: 1,
-            model: [canonical],
+      test.for(["none", "budget", "access"] as const)(
+        `an opaque Fireworks alias respects $0 controls after ${fallback} auto-routing fallback`,
+        async (
+          control,
+          {
+            makeOrganization,
+            makeSecret,
+            makeLlmProviderApiKey,
+            makeUser,
+            makeMember,
+          },
+        ) => {
+          const org = await setupOrganization({
+            makeOrganization,
+            makeSecret,
+            makeLlmProviderApiKey,
           });
-        }
-        if (control === "access") await grantOnly(org, model, []);
-        modelsDevClient.clearFetchCache();
-        onTestFinished(() => modelsDevClient.clearFetchCache());
-        const fireworksModels: string[] = [];
-        server.use(
-          http.get("https://models.dev/api.json", () => HttpResponse.json({})),
-          http.post(`${fireworks}/chat/completions`, async ({ request }) => {
-            const body = (await request.json()) as { model: string };
-            fireworksModels.push(body.model);
-            return HttpResponse.json(chatCompletion(canonical));
-          }),
-        );
-
-        // Valid internal proof and a member establish an auto-routing user;
-        // with routing off the call runs on the alias it names.
-        const response = await sendPlatformCall(org, {
-          userId,
-          callKeyId: key.id,
-          baseUrl: fireworks,
-          model: "firerouter/auto",
-        });
-
-        expect(response.statusCode, response.body).toBe(
-          control === "none" ? 200 : 400,
-        );
-        expect(fireworksModels).toEqual(
-          control === "none" ? ["firerouter/auto"] : [],
-        );
-        expect(upstreamModels).toEqual([]);
-        expect(jevCalls).toBe(0);
-        expect(await decisions(org.organizationId)).toEqual([]);
-        if (control === "none") {
-          expect(response.json().model).toBe(canonical);
-          expect(await platformCalls(org.agentId)).toEqual([
-            { model: "firerouter/auto", providerApiKeyId: key.id },
-          ]);
-        } else {
-          expect(response.json().error.message).toContain(
-            "This Fireworks alias does not identify a fixed model",
+          const userId = await member(org, makeUser, makeMember);
+          const canonical = "accounts/fireworks/models/glm-5p3-flash";
+          const fireworks = "https://api.fireworks.ai/inference/v1";
+          const model = await createModel("openai", canonical);
+          const key = await makeLlmProviderApiKey(
+            org.organizationId,
+            (await makeSecret({ secret: { apiKey: "synthetic-fireworks" } }))
+              .id,
+            { provider: "openai", baseUrl: fireworks },
           );
-          const rows = await db
-            .select()
-            .from(schema.interactionsTable)
-            .where(eq(schema.interactionsTable.profileId, org.agentId));
-          expect(rows).toHaveLength(1);
-          expect(rows[0]).toMatchObject({
-            inputTokens: 0,
-            outputTokens: 0,
-            response: {
-              error: expect.stringContaining(
-                "This Fireworks alias does not identify a fixed model",
-              ),
-            },
+          await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
+            model.id,
+          ]);
+          if (fallback === "routing-disabled") {
+            await setAutoRoutingEnabled(org.organizationId, false);
+          }
+          if (control === "budget") {
+            await LimitModel.create({
+              entityType: "organization",
+              entityId: org.organizationId,
+              limitType: "token_cost",
+              limitValue: 1,
+              model: [canonical],
+            });
+          }
+          if (control === "access") await grantOnly(org, model, []);
+          modelsDevClient.clearFetchCache();
+          onTestFinished(() => modelsDevClient.clearFetchCache());
+          const fireworksModels: string[] = [];
+          server.use(
+            http.get("https://models.dev/api.json", () =>
+              HttpResponse.json({}),
+            ),
+            http.post(`${fireworks}/chat/completions`, async ({ request }) => {
+              const body = (await request.json()) as { model: string };
+              fireworksModels.push(body.model);
+              return HttpResponse.json(chatCompletion(canonical));
+            }),
+          );
+
+          // Valid internal proof and a member establish an auto-routing user;
+          // with routing off the call runs on the alias it names.
+          const response = await sendPlatformCall(org, {
+            userId,
+            callKeyId: key.id,
+            baseUrl: fireworks,
+            model: "firerouter/auto",
           });
-        }
-      });
+
+          expect(response.statusCode, response.body).toBe(
+            control === "none" ? 200 : 400,
+          );
+          expect(fireworksModels).toEqual(
+            control === "none" ? ["firerouter/auto"] : [],
+          );
+          expect(upstreamModels).toEqual([]);
+          expect(jevCalls).toBe(0);
+          expect(await decisions(org.organizationId)).toEqual([]);
+          if (control === "none") {
+            expect(response.json().model).toBe(canonical);
+            expect(await platformCalls(org.agentId)).toEqual([
+              { model: "firerouter/auto", providerApiKeyId: key.id },
+            ]);
+          } else {
+            expect(response.json().error.message).toContain(
+              "This Fireworks alias does not identify a fixed model",
+            );
+            const rows = await db
+              .select()
+              .from(schema.interactionsTable)
+              .where(eq(schema.interactionsTable.profileId, org.agentId));
+            expect(rows).toHaveLength(1);
+            expect(rows[0]).toMatchObject({
+              inputTokens: 0,
+              outputTokens: 0,
+              response: {
+                error: expect.stringContaining(
+                  "This Fireworks alias does not identify a fixed model",
+                ),
+              },
+            });
+          }
+        },
+      );
     }
 
     for (const stream of [false, true]) {
@@ -1765,71 +1876,74 @@ describe("Model Router auto model", () => {
       });
     }
 
-    test.for([
-      false,
-      true,
-    ])("uses the configured tier key with overlapping catalogs (planned=%s)", async (planned, {
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-      makeUser,
-      makeMember,
-    }) => {
-      const org = await setupOrganization({
-        makeOrganization,
-        makeSecret,
-        makeLlmProviderApiKey,
-      });
-      const keys = [];
-      for (const tier of ["fast", "normal", "smart"] as const) {
-        const key = await makeLlmProviderApiKey(
-          org.organizationId,
-          (await makeSecret({ secret: { apiKey: `synthetic-${tier}` } })).id,
-          { provider: "openai", baseUrl: UPSTREAM },
-        );
-        await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(
-          key.id,
-          org.trio.map((model) => model.id),
-        );
-        await db
-          .update(schema.autoRoutingTiersTable)
-          .set({ providerApiKeyId: key.id })
-          .where(
-            and(
-              eq(schema.autoRoutingTiersTable.routerId, org.routerId),
-              eq(schema.autoRoutingTiersTable.tier, tier),
-            ),
-          );
-        keys.push(key);
-      }
-      if (planned) await publishPlan(org);
-      const userId = await member(org, makeUser, makeMember);
-      const authorizations: (string | null)[] = [];
-      server.use(
-        http.post(`${UPSTREAM}/chat/completions`, async ({ request }) => {
-          authorizations.push(request.headers.get("authorization"));
-          const body = (await request.json()) as { model: string };
-          return HttpResponse.json(chatCompletion(body.model));
-        }),
-      );
-      for (let turn = 0; turn < 2; turn++) {
-        const response = await sendPlatformCall(org, {
-          userId,
-          callKeyId: keys[1].id,
+    test.for([false, true])(
+      "uses the configured tier key with overlapping catalogs (planned=%s)",
+      async (
+        planned,
+        {
+          makeOrganization,
+          makeSecret,
+          makeLlmProviderApiKey,
+          makeUser,
+          makeMember,
+        },
+      ) => {
+        const org = await setupOrganization({
+          makeOrganization,
+          makeSecret,
+          makeLlmProviderApiKey,
         });
-        expect(response.statusCode, response.body).toBe(200);
-      }
-      const tier = planned ? 2 : 1;
-      expect(authorizations).toEqual(
-        Array(2).fill(`Bearer synthetic-${planned ? "smart" : "normal"}`),
-      );
-      expect(await platformCalls(org.agentId)).toEqual(
-        Array(2).fill({
-          model: org.trio[tier].modelId,
-          providerApiKeyId: keys[tier].id,
-        }),
-      );
-    });
+        const keys = [];
+        for (const tier of ["fast", "normal", "smart"] as const) {
+          const key = await makeLlmProviderApiKey(
+            org.organizationId,
+            (await makeSecret({ secret: { apiKey: `synthetic-${tier}` } })).id,
+            { provider: "openai", baseUrl: UPSTREAM },
+          );
+          await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(
+            key.id,
+            org.trio.map((model) => model.id),
+          );
+          await db
+            .update(schema.autoRoutingTiersTable)
+            .set({ providerApiKeyId: key.id })
+            .where(
+              and(
+                eq(schema.autoRoutingTiersTable.routerId, org.routerId),
+                eq(schema.autoRoutingTiersTable.tier, tier),
+              ),
+            );
+          keys.push(key);
+        }
+        if (planned) await publishPlan(org);
+        const userId = await member(org, makeUser, makeMember);
+        const authorizations: (string | null)[] = [];
+        server.use(
+          http.post(`${UPSTREAM}/chat/completions`, async ({ request }) => {
+            authorizations.push(request.headers.get("authorization"));
+            const body = (await request.json()) as { model: string };
+            return HttpResponse.json(chatCompletion(body.model));
+          }),
+        );
+        for (let turn = 0; turn < 2; turn++) {
+          const response = await sendPlatformCall(org, {
+            userId,
+            callKeyId: keys[1].id,
+          });
+          expect(response.statusCode, response.body).toBe(200);
+        }
+        const tier = planned ? 2 : 1;
+        expect(authorizations).toEqual(
+          Array(2).fill(`Bearer synthetic-${planned ? "smart" : "normal"}`),
+        );
+        expect(await platformCalls(org.agentId)).toEqual(
+          Array(2).fill({
+            model: org.trio[tier].modelId,
+            providerApiKeyId: keys[tier].id,
+          }),
+        );
+      },
+    );
 
     test("an agent inheriting the default runs on the session's routed tier while routing is on", async ({
       makeOrganization,
@@ -2317,6 +2431,263 @@ describe("Model Router auto model", () => {
       });
     }
   });
+
+  describe("housekeeping bypass", () => {
+    for (const { ingress, path } of ENDPOINTS) {
+      test(`${ingress} bypasses housekeeping requests to the fast tier with 0 Jev calls and 0 routing_decisions rows`, async ({
+        makeOrganization,
+        makeSecret,
+        makeLlmProviderApiKey,
+      }) => {
+        const org = await setupOrganization({
+          makeOrganization,
+          makeSecret,
+          makeLlmProviderApiKey,
+        });
+        await publishPlan(org);
+
+        const response = await send(org, {
+          ingress,
+          path,
+          session: `hk-only-${ingress}`,
+          prompt: "Please write a 5-10 word title for this conversation.",
+          extra: ingress === "responses" ? { store: false } : undefined,
+        });
+
+        expect(response.statusCode, response.body).toBe(200);
+        expect(upstreamModels).toEqual([org.trio[0].modelId]);
+        expect(jevCalls).toBe(0);
+        expect(await decisions(org.organizationId)).toEqual([]);
+      });
+    }
+
+    test("housekeeping before first real turn on the same session_id does not pin the session", async ({
+      makeOrganization,
+      makeSecret,
+      makeLlmProviderApiKey,
+    }) => {
+      const org = await setupOrganization({
+        makeOrganization,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      await publishPlan(org);
+
+      const titleResponse = await send(org, {
+        ingress: "chat",
+        path: "chat/completions",
+        session: "s-hk-before",
+        headers: {
+          "user-agent": "opencode/1.2.3",
+          [OPENCODE_AGENT_HEADER]: "title",
+        },
+        prompt: "Generate a short title for this session",
+      });
+
+      expect(titleResponse.statusCode, titleResponse.body).toBe(200);
+      expect(upstreamModels).toEqual([org.trio[0].modelId]);
+      expect(jevCalls).toBe(0);
+      expect(await decisions(org.organizationId)).toEqual([]);
+
+      const mainTurn = await send(org, {
+        ingress: "chat",
+        path: "chat/completions",
+        session: "s-hk-before",
+        headers: { "user-agent": "opencode/1.2.3" },
+        prompt: PROMPT,
+      });
+
+      expect(mainTurn.statusCode, mainTurn.body).toBe(200);
+      expect(upstreamModels).toEqual([
+        org.trio[0].modelId,
+        org.trio[2].modelId,
+      ]);
+      expect(jevCalls).toBe(1);
+      const rows = await decisions(org.organizationId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        tierIndex: 2,
+        modelId: org.trio[2].id,
+      });
+    });
+
+    test("housekeeping after session pinned to smart routes to fast without mutating the smart decision", async ({
+      makeOrganization,
+      makeSecret,
+      makeLlmProviderApiKey,
+    }) => {
+      const org = await setupOrganization({
+        makeOrganization,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      await publishPlan(org);
+
+      const firstTurn = await send(org, {
+        ingress: "chat",
+        path: "chat/completions",
+        session: "s-hk-after",
+        headers: { "user-agent": "opencode/1.2.3" },
+        prompt: PROMPT,
+      });
+      expect(firstTurn.statusCode, firstTurn.body).toBe(200);
+      const [pinnedBefore] = await decisions(org.organizationId);
+      expect(pinnedBefore).toMatchObject({
+        tierIndex: 2,
+        modelId: org.trio[2].id,
+      });
+
+      const titleTurn = await send(org, {
+        ingress: "chat",
+        path: "chat/completions",
+        session: "s-hk-after",
+        headers: {
+          "user-agent": "opencode/1.2.3",
+          [OPENCODE_AGENT_HEADER]: "title",
+        },
+        prompt: "Write a title",
+      });
+      expect(titleTurn.statusCode, titleTurn.body).toBe(200);
+
+      const followUpTurn = await send(org, {
+        ingress: "chat",
+        path: "chat/completions",
+        session: "s-hk-after",
+        headers: { "user-agent": "opencode/1.2.3" },
+        prompt: "Continue refactoring the billing module",
+      });
+      expect(followUpTurn.statusCode, followUpTurn.body).toBe(200);
+
+      expect(upstreamModels).toEqual([
+        org.trio[2].modelId,
+        org.trio[0].modelId,
+        org.trio[2].modelId,
+      ]);
+      expect(jevCalls).toBe(1);
+      expect(await decisions(org.organizationId)).toEqual([pinnedBefore]);
+    });
+
+    test("compaction request with a positive housekeeping prompt follows the pinned smart tier instead of bypassing to fast", async ({
+      makeOrganization,
+      makeSecret,
+      makeLlmProviderApiKey,
+    }) => {
+      const org = await setupOrganization({
+        makeOrganization,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      await publishPlan(org);
+
+      const firstTurn = await send(org, {
+        ingress: "chat",
+        path: "chat/completions",
+        session: "s-compaction",
+        headers: { "user-agent": "opencode/1.2.3" },
+        prompt: PROMPT,
+      });
+      expect(firstTurn.statusCode, firstTurn.body).toBe(200);
+
+      const compactionTurn = await send(org, {
+        ingress: "chat",
+        path: "chat/completions",
+        session: "s-compaction",
+        headers: {
+          "user-agent": "opencode/1.2.3",
+          [OPENCODE_AGENT_HEADER]: "compaction",
+        },
+        // Carries a positive housekeeping signal so removing the compaction veto fails this test.
+        prompt: "Please write a 5-10 word title for this conversation.",
+      });
+      expect(compactionTurn.statusCode, compactionTurn.body).toBe(200);
+
+      expect(upstreamModels).toEqual([
+        org.trio[2].modelId,
+        org.trio[2].modelId,
+      ]);
+      expect(jevCalls).toBe(1);
+      const rows = await decisions(org.organizationId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        tierIndex: 2,
+        modelId: org.trio[2].id,
+      });
+    });
+
+    test("named Responses previous_response_id continuation with a positive housekeeping prompt stays on the pinned smart tier", async ({
+      makeOrganization,
+      makeSecret,
+      makeLlmProviderApiKey,
+    }) => {
+      const org = await setupOrganization({
+        makeOrganization,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      await publishPlan(org);
+
+      const firstTurn = await send(org, {
+        ingress: "responses",
+        path: "responses",
+        session: "s-resp-cont",
+        prompt: PROMPT,
+      });
+      expect(firstTurn.statusCode, firstTurn.body).toBe(200);
+
+      const continuation = await send(org, {
+        ingress: "responses",
+        path: "responses",
+        session: "s-resp-cont",
+        prompt: "Please write a 5-10 word title for this conversation.",
+        extra: { store: false, previous_response_id: "resp-auto" },
+      });
+      expect(continuation.statusCode, continuation.body).toBe(200);
+
+      expect(upstreamModels).toEqual([
+        org.trio[2].modelId,
+        org.trio[2].modelId,
+      ]);
+      expect(jevCalls).toBe(1);
+    });
+  });
+
+  test("live routing opens the Jev circuit breaker after 3 consecutive timeouts across distinct sessions", async ({
+    makeOrganization,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const org = await setupOrganization({
+      makeOrganization,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await publishPlan(org);
+    config.autoRouting.scorerTimeoutMs = 50;
+    server.use(
+      http.post(JEV, async () => {
+        jevCalls += 1;
+        await delay("infinite");
+        return HttpResponse.json(SMART_ANSWERS);
+      }),
+    );
+
+    for (const session of ["s-cb-1", "s-cb-2", "s-cb-3", "s-cb-4"]) {
+      const response = await send(org, {
+        ingress: "chat",
+        path: "chat/completions",
+        session,
+      });
+      expect(response.statusCode, response.body).toBe(200);
+    }
+
+    expect(jevCalls).toBe(3);
+    expect(upstreamModels).toEqual([
+      org.trio[1].modelId,
+      org.trio[1].modelId,
+      org.trio[1].modelId,
+      org.trio[1].modelId,
+    ]);
+  });
 });
 
 // === Helpers ===
@@ -2496,6 +2867,9 @@ async function publishPlan(
     scorerVersionId: scorer.id,
     coreVersion: "0.1.0",
     planFormatVersion: 1,
+    historyFrameId: null,
+    volumeFactor: 1,
+    volumeSource: "live",
     outcome: {
       status: "active",
       plan: edit(JSON.parse(planJson)),
@@ -2602,6 +2976,7 @@ async function send(
     prompt?: string;
     messages?: { role: string; content: string }[];
     extra?: Record<string, unknown>;
+    headers?: Record<string, string>;
     /** The requested model; `auto` by default. */
     model?: string;
   },
@@ -2617,6 +2992,7 @@ async function send(
     headers: {
       authorization: `Bearer ${org.credential}`,
       ...(params.session ? { "x-archestra-session-id": params.session } : {}),
+      ...params.headers,
     },
     payload: {
       model: params.model ?? "auto",

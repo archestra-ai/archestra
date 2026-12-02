@@ -40,6 +40,7 @@ function mockRole(role: string | undefined, isPending = false) {
 function mockSources(
   sources: Array<{
     role: string;
+    roleName?: string;
     team: { id: string; name: string } | null;
     permissions: Record<string, string[]>;
   }>,
@@ -82,10 +83,34 @@ describe("AccessSection", () => {
     const roles = screen.getByRole("list", { name: "Assigned roles" });
     expect(roles).toHaveTextContent("Admin");
     expect(roles).toHaveTextContent("Platform Admin");
-    expect(roles).toHaveTextContent("custom reviewer");
+    // Only the identifier is known here, so it is read as words.
+    expect(roles).toHaveTextContent("Custom Reviewer");
     expect(roles.querySelectorAll("li")).toHaveLength(3);
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("names a custom role as its author typed it, held directly or through a team", () => {
+    mockRole("member,ios_devs");
+    mockSources([
+      { role: "member", roleName: "Member", team: null, permissions: {} },
+      { role: "ios_devs", roleName: "iOS devs", team: null, permissions: {} },
+      {
+        role: "qa_leads",
+        roleName: "QA leads",
+        team: { id: "t1", name: "Mobile" },
+        permissions: {},
+      },
+    ]);
+
+    render(<AccessSection />);
+
+    const roles = screen.getByRole("list", { name: "Assigned roles" });
+    expect(within(roles).getByText("iOS devs")).toBeVisible();
+    expect(within(roles).getByText("QA leads")).toBeVisible();
+    // Not the identifier rebuilt into words.
+    expect(roles).not.toHaveTextContent("Ios Devs");
+    expect(roles).not.toHaveTextContent("Qa Leads");
   });
 
   it("waits for the role while there is an organization to have one in", () => {

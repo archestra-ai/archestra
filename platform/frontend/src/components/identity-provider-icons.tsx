@@ -3,7 +3,7 @@
 
 import { IDENTITY_PROVIDER_ID } from "@archestra/shared";
 import { Globe } from "lucide-react";
-import Image from "next/image";
+import Image from "@/components/image";
 
 interface IdentityProviderIconProps {
   providerId: string;

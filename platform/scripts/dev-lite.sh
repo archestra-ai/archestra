@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Run the Archestra dev stack as plain processes in this platform/ checkout:
-# PostgreSQL, the backend dev server and the frontend dev server. No Docker,
+# PostgreSQL, the backend and the frontend it serves. No Docker,
 # kind, Helm or Tilt. A lite Agent Runtime image runs this for previews,
 # manual QA, unit tests and the Playwright lite projects. Work that needs
 # Kubernetes (MCP server installs, nested Agent Runtime, the code runtime)
@@ -42,9 +42,6 @@
 #                              builds, without rebuilding
 #   scripts/dev-lite.sh down                   stop everything; data and caches stay
 #   scripts/dev-lite.sh reset                  down, then delete the database and state
-#   scripts/dev-lite.sh frontend-artifact key|pack <dir>  CI: the key of the
-#                              frontend build an Agent Runtime makes, or that
-#                              build and its cache, packed for publishing
 #
 # The database is the installed PostgreSQL (postgresql-18 with pgvector in the
 # agent image), initialised under the state dir with durability settings off.
@@ -73,17 +70,13 @@
 #   ARCHESTRA_DEV_LITE_SOURCE_MAPS
 #       true: the backend server (without the watcher) runs with
 #       --enable-source-maps, about 300 MB more at idle, and the frontend's
-#       production build writes source maps, about 1.1 GiB more at its peak.
-#       Default false inside an Agent Runtime, true elsewhere.
+#       production build writes source maps. Default false inside an Agent
+#       Runtime, true elsewhere.
 #   ARCHESTRA_DEV_LITE_FRONTEND
-#       dev: the Next dev server (about 3.5 GB once six pages are open); build:
-#       a production build served by its standalone server (about 0.24 GB;
-#       `reload frontend` rebuilds it after changes). Default build inside an
-#       Agent Runtime, dev elsewhere. --e2e always builds.
-#   ARCHESTRA_DEV_FRONTEND_PREBUILT
-#       false: always build the production frontend here. By default a clean
-#       checkout of a main commit installs the build CI published for it, and
-#       a build starts from CI's build cache (scripts/frontend-prebuilt.mjs)
+#       dev: the Vite dev server behind the backend, with hot reload; build: a
+#       production build the backend serves (`reload frontend` rebuilds it
+#       after changes). Default build inside an Agent Runtime, dev elsewhere.
+#       --e2e always builds.
 #   ARCHESTRA_DEV_LITE_KUBECONFIG
 #       kubeconfig for the MCP orchestrator (default: none, orchestrator disabled)
 #   ARCHESTRA_DEV_LITE_PUBLIC_FRONTEND_URL, ARCHESTRA_DEV_LITE_PUBLIC_API_URL
@@ -93,7 +86,8 @@
 #   ARCHESTRA_DEV_AUTO_LOGIN_EMAIL
 #       dev auto-login (default admin@example.com; empty disables)
 #   ARCHESTRA_FRONTEND_PORT
-#       frontend port (3000); the backend stays on 9000
+#       the port of the app and the API (3000). The API also answers on its
+#       former port, 9000, which is deprecated
 
 set -euo pipefail
 
@@ -102,12 +96,15 @@ PLATFORM_DIR="$(dirname "$SCRIPT_DIR")"
 STATE_DIR="${ARCHESTRA_DEV_LITE_STATE_DIR:-$HOME/.archestra-dev-lite}"
 LOG_DIR="$STATE_DIR/logs"
 ENV_FILE="$PLATFORM_DIR/.env"
-# The standalone server of a production frontend build (next.config.ts sets
-# output "standalone" with platform/ as the tracing root).
-STANDALONE_DIR="$PLATFORM_DIR/frontend/.next/standalone/frontend"
-# Which frontend is running, dev or e2e: recorded when it starts, so reload and
-# up --e2e keep or change it on purpose.
+# The frontend's production build, which the backend serves.
+FRONTEND_DIST_DIR="$PLATFORM_DIR/frontend/dist"
+# Which frontend is running (dev, build or e2e): recorded when it starts, so
+# reload and up --e2e keep or change it on purpose.
 FRONTEND_MODE_FILE="$STATE_DIR/frontend-mode"
+# How the running backend serves the frontend, recorded when it starts: `dev`
+# (it forwards to the Vite dev server) or `built` (it serves the build). A
+# backend serves one of them from start to exit.
+BACKEND_SERVES_FILE="$STATE_DIR/backend-serves"
 # Whether Keycloak is part of this stack: written by `up --keycloak` once it
 # starts, removed by `down`. Readiness and `e2e` fail when a requested Keycloak
 # is not running, instead of treating it as never asked for.
@@ -126,8 +123,12 @@ DB_PORT="${ARCHESTRA_DEV_LITE_DB_PORT:-5432}"
 DB_USER=archestra
 DB_NAME=archestra_dev
 DB_PASSWORD=archestra_dev_password
+# The API's former port, which the backend still answers on (deprecated).
 BACKEND_PORT=9000
+# The port of the app and the API.
 FRONTEND_PORT="${ARCHESTRA_FRONTEND_PORT:-3000}"
+# The Vite dev server's own port, in dev mode. Browsers use FRONTEND_PORT.
+VITE_PORT=$((FRONTEND_PORT + 2173))
 WIREMOCK_PORT=9092
 A2A_PORT=9191
 KEYCLOAK_PORT=30081
@@ -232,7 +233,6 @@ ensure_env() {
   fi
   if [ -n "${ARCHESTRA_DEV_LITE_PUBLIC_API_URL:-}" ]; then
     set_env_kv ARCHESTRA_API_BASE_URL "$ARCHESTRA_DEV_LITE_PUBLIC_API_URL"
-    set_env_kv NEXT_PUBLIC_ARCHESTRA_INTERNAL_API_BASE_URL "$ARCHESTRA_DEV_LITE_PUBLIC_API_URL"
   fi
   if [ -n "${ARCHESTRA_DEV_LITE_BANNER:-}" ]; then
     set_env_kv ARCHESTRA_SITE_NOTIFICATION_MESSAGE "\"$(printf '%s' "$ARCHESTRA_DEV_LITE_BANNER" | tr -d '"')\""
@@ -431,9 +431,8 @@ build_native_addons() {
 
 # --- application -----------------------------------------------------------
 
-# The builds run one after the other, and before the servers start: a cold
-# frontend build holds about 3.5 GiB, and the backend's build (about 0.8 GiB)
-# or a running server next to it took a 4 GiB pod over its limit.
+# The builds run one after the other, and before the servers start, so their
+# memory peaks never add up in a small pod.
 
 # A survivor from an earlier run keeps a port bound and the next server dies
 # with EADDRINUSE, so sweep the dev ports before starting (as
@@ -451,10 +450,10 @@ free_ports() {
   done
 }
 
-# The backend and frontend run their dev commands directly. Tilt goes through
-# `pnpm dev --filter`, which costs four extra Node processes per server (pnpm,
-# turbo, pnpm again, the pnpm shim) and about 1 GB of RSS in total. The turbo
-# `dev` task has no dependencies, so nothing is skipped.
+# The backend and the Vite dev server run their commands directly. Tilt goes
+# through `pnpm dev --filter`, which costs four extra Node processes per server
+# (pnpm, turbo, pnpm again, the pnpm shim) and about 1 GB of RSS in total. The
+# turbo `dev` task has no dependencies, so nothing is skipped.
 backend_watch() {
   local watch="${ARCHESTRA_DEV_BACKEND_WATCH:-}"
   if [ -z "$watch" ]; then
@@ -493,7 +492,15 @@ start_backend() {
     log "backend already running"
     return 0
   fi
-  free_ports "$BACKEND_PORT" 9050
+  free_ports "$FRONTEND_PORT" "$BACKEND_PORT" 9050
+  # It serves the frontend too: the build in build and e2e mode, the Vite dev
+  # server's pages in dev mode.
+  local serves=built frontend_env="ARCHESTRA_PORT=$FRONTEND_PORT ARCHESTRA_DEPRECATED_API_PORT=$BACKEND_PORT"
+  if [ "$(frontend_mode)" = dev ]; then
+    serves=dev
+    frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_URL=http://127.0.0.1:$VITE_PORT"
+  fi
+  echo "$serves" > "$BACKEND_SERVES_FILE"
   # The backend loads platform/.env itself. With the watcher on, tsdown rebuilds
   # on every save and restarts the server (backend/tsdown.config.ts); with it
   # off, the server runs the last build alone until `reload backend`.
@@ -510,59 +517,57 @@ start_backend() {
     run='quick_exits=0; while :; do started=$(date +%s); node'"$flags"' dist/server.mjs; status=$?; if [ $(( $(date +%s) - started )) -ge 60 ]; then quick_exits=0; else quick_exits=$((quick_exits + 1)); fi; if [ "$quick_exits" -ge 5 ]; then echo "backend exited ($status) five times right after starting; giving up" >&2; exit "$status"; fi; echo "backend exited ($status); restarting in 1 s" >&2; sleep 1; done'
   fi
   start_session backend "$PLATFORM_DIR/backend" \
-    "export ARCHESTRA_LOGGING_LEVEL=${ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL:-info} ARCHESTRA_ANALYTICS=disabled ARCHESTRA_AGENT_RUNTIME_WARM_POOL_SIZE=0; $run"
+    "export ARCHESTRA_LOGGING_LEVEL=${ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL:-info} ARCHESTRA_ANALYTICS=disabled ARCHESTRA_AGENT_RUNTIME_WARM_POOL_SIZE=0 $frontend_env; $run"
 }
 
-# Mirror Tilt's get_frontend_env(): browser-visible copies of the ARCHESTRA_*
-# values the Next bundle reads at start.
-frontend_env() {
-  local var value public
-  for var in ARCHESTRA_INTERNAL_API_BASE_URL ARCHESTRA_API_BASE_URL ARCHESTRA_SENTRY_ENVIRONMENT \
-    ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED ARCHESTRA_ENTERPRISE_LICENSE_KNOWLEDGE_BASE_ACTIVATED \
-    ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING ARCHESTRA_AUTH_DISABLE_BASIC_AUTH \
-    ARCHESTRA_AUTH_DISABLE_INVITATIONS; do
-    value="$(env_value "$var")"
-    public="$(env_value "NEXT_PUBLIC_$var")"
-    if [ -n "$value" ] && [ -z "$public" ]; then
-      printf 'NEXT_PUBLIC_%s=%q ' "$var" "$value"
-    fi
-  done
-}
-
-# The frontend runs in one of three modes. `dev` is the Next dev server: it
-# compiles each page on its first visit and then holds about 3.5 GB after six
-# pages. `build` is a production build served by its standalone server, as CI
-# and the released image serve it: about 240 MB after the same pages, at the
-# cost of a build before it starts (cold, about 75 s at 2 CPUs and 3.7 GiB
-# without source maps, 4.8 to 5.0 GiB with them) and again after every
-# frontend change (`reload frontend`, about 13 s and 1.2 GiB from the warm
-# build cache). `e2e` is `build` with the e2e environment, for the Playwright
-# suite. Inside an Agent Runtime the default is `build`, elsewhere `dev`;
-# ARCHESTRA_DEV_LITE_FRONTEND chooses.
+# The frontend runs in one of three modes, and the backend serves it in all of
+# them. `dev` is the Vite dev server behind the backend: pages reload as their
+# source changes. `build` is a production build, as CI and the released image
+# serve it: no second server, at the cost of a build before the backend starts
+# and again after every frontend change (`reload frontend`). `e2e` is `build`
+# with the e2e environment, for the Playwright suite. Inside an Agent Runtime
+# the default is `build`, elsewhere `dev`; ARCHESTRA_DEV_LITE_FRONTEND chooses.
+#
+# The backend reads the mode when it starts (start_backend), so the mode is
+# recorded before it does and a change of mode restarts it.
 start_frontend() {
   local mode="${1:-dev}" build="${2:-rebuild}"
+  echo "$mode" > "$FRONTEND_MODE_FILE"
+  if [ "$mode" != dev ]; then
+    # `keep` serves the build already on disk (just built, or paused); without
+    # one it builds anyway. The backend serves the build it started with.
+    if [ "$build" != keep ] || [ ! -f "$FRONTEND_DIST_DIR/index.html" ]; then
+      build_frontend
+    fi
+    return 0
+  fi
   if session_alive frontend; then
     log "frontend already running"
     return 0
   fi
-  free_ports "$FRONTEND_PORT"
-  if [ "$mode" != dev ]; then
-    # `keep` serves the build already on disk (just built, or paused); without
-    # one it builds anyway.
-    if [ "$build" != keep ] || [ ! -f "$STANDALONE_DIR/server.js" ]; then
-      build_frontend
-    fi
-    start_session frontend "$STANDALONE_DIR" \
-      "exec env PORT=$FRONTEND_PORT HOSTNAME=127.0.0.1 NODE_ENV=production $(frontend_env)node --env-file=$(printf '%q' "$ENV_FILE") server.js" \
-      || return 1
-    echo "$mode" > "$FRONTEND_MODE_FILE"
-    return 0
-  fi
-  echo dev > "$FRONTEND_MODE_FILE"
-  # Next reads ARCHESTRA_* from its environment (Tilt exports .env); Node's
-  # --env-file does the same here, and explicit variables take precedence.
+  free_ports "$VITE_PORT"
   start_session frontend "$PLATFORM_DIR/frontend" \
-    "exec env PORT=$FRONTEND_PORT ARCHESTRA_DEV_BUNDLER=${ARCHESTRA_DEV_BUNDLER:-turbopack} $(frontend_env)node --env-file=$(printf '%q' "$ENV_FILE") scripts/dev.mjs"
+    "exec env ARCHESTRA_FRONTEND_DEV_SERVER_PORT=$VITE_PORT ./node_modules/.bin/vite"
+}
+
+# Whether the frontend is being served: the Vite dev server in dev mode, else
+# a backend that started with the build.
+frontend_alive() {
+  if [ "$(frontend_mode)" = dev ]; then
+    session_alive frontend
+  else
+    session_alive backend && [ "$(backend_serves)" = built ] && [ -f "$FRONTEND_DIST_DIR/index.html" ]
+  fi
+}
+
+# `session_alive` for the two servers readiness and pause speak of.
+server_alive() {
+  if [ "$1" = frontend ]; then frontend_alive; else session_alive "$1"; fi
+}
+
+# How the running backend serves the frontend: dev or built.
+backend_serves() {
+  cat "$BACKEND_SERVES_FILE" 2>/dev/null || echo built
 }
 
 # The frontend mode `up` starts without --e2e: ARCHESTRA_DEV_LITE_FRONTEND
@@ -578,8 +583,7 @@ default_frontend_mode() {
 # Whether the stack carries source maps: off inside an Agent Runtime, on
 # elsewhere; ARCHESTRA_DEV_LITE_SOURCE_MAPS (true or false) chooses. They give
 # stack traces in TypeScript. The backend server holds about 300 MB more with
-# them (1.2 GB at idle), and a cold frontend build peaks about 1.1 GiB higher
-# (4.8 to 5.0 GiB against 3.7 GiB at 2 CPUs).
+# them (1.2 GB at idle).
 source_maps_on() {
   local maps="${ARCHESTRA_DEV_LITE_SOURCE_MAPS:-}"
   if [ -z "$maps" ]; then
@@ -597,12 +601,6 @@ backend_node_flags() {
   if source_maps_on; then printf ' --enable-source-maps'; fi
 }
 
-# Environment of the frontend's production build: next.config.ts writes no
-# source maps when it says so.
-frontend_build_env() {
-  if ! source_maps_on; then printf 'ARCHESTRA_DEV_LITE_SOURCE_MAPS=false '; fi
-}
-
 # Inside an Agent Runtime: the pod sets ARCHESTRA_AGENT_RUNTIME_TASK_ID. An Amp
 # orb (AMP_ORB=1) counts as one: it is as small, and its project snapshot drops
 # the variables .agents/setup could export instead.
@@ -610,164 +608,21 @@ in_agent_runtime() {
   [ -n "${ARCHESTRA_AGENT_RUNTIME_TASK_ID:-}" ] || [ "${AMP_ORB:-}" = 1 ]
 }
 
-# Node with the arguments given, in platform/frontend and in the frontend
-# build's environment: the .env file, the build's own variables and the
-# browser-visible copies.
-frontend_build_node() {
-  local build_env
-  build_env="$(frontend_build_env)" || exit 1
-  # frontend_env quotes its values for a shell, as the session commands do.
-  (
-    cd "$PLATFORM_DIR/frontend"
-    bash -c "exec env $build_env$(frontend_env)node --env-file=$(printf '%q' "$ENV_FILE") $(printf '%q ' "$@")"
-  )
-}
-
-# The frontend CI builds for main (scripts/frontend-prebuilt.mjs): `install`
-# its standalone server, `install-cache` its build cache. Run in the build's
-# environment, which the artifacts' key covers.
-frontend_prebuilt() {
-  frontend_build_node "$SCRIPT_DIR/frontend-prebuilt.mjs" "$@"
-}
-
-# The frontend's production build, with the static assets and public files
-# next to the standalone server, as the platform image lays them out. A clean
-# checkout of a main commit installs the build CI published for it (about
-# 40 MB, seconds) instead: a cold build takes minutes and about 3.5 GiB.
-# Otherwise the build starts from CI's build cache of a commit with the same
-# configuration, when this checkout has none: about 1 to 1.5 GiB after small
-# changes. ARCHESTRA_DEV_FRONTEND_PREBUILT=false builds without either.
-#
-# Node loads the env file for a small launcher that runs the build as a child,
-# as scripts/dev.mjs does for the dev server: Next passes its own Node flags to
-# its workers, and Node refuses --env-file there. Next sizes its workers from
-# CIRCLE_NODE_TOTAL, else from every CPU of the node; here they follow the
-# CPUs this stack can count on.
+# The frontend's production build. It is written beside the build being
+# served and swapped in once it succeeds, so a failed build leaves the last
+# one in place.
 build_frontend() {
-  local started=$SECONDS cpus launcher
-  if frontend_prebuilt install; then
-    log "frontend installed from CI's build in $((SECONDS - started)) s"
-    return 0
-  fi
-  frontend_prebuilt install-cache || true
-  cpus="$(available_cpus)"
-  # Release Turbopack's native heap before starting page-generation workers,
-  # including when reload rebuilds an edited frontend from CI's warm cache.
-  launcher='for (const mode of ["compile", "generate"]) { const { status, signal } = require("node:child_process").spawnSync(process.execPath, [require.resolve("next/dist/bin/next"), "build", "--turbopack", "--experimental-build-mode=" + mode], { stdio: "inherit" }); const code = status ?? (signal ? 128 + require("node:os").constants.signals[signal] : 1); if (code) process.exit(code); }'
+  local started=$SECONDS next="$FRONTEND_DIST_DIR.next" maps=true
+  source_maps_on || maps=false
   log "building the frontend (production build, as CI serves it); log in $LOG_DIR/frontend-build.log"
-  CIRCLE_NODE_TOTAL=$((cpus + 1)) frontend_build_node -e "$launcher" > "$LOG_DIR/frontend-build.log" 2>&1 \
-    || { tail -n 30 "$LOG_DIR/frontend-build.log" >&2; die "frontend build failed"; }
-  prepare_frontend_standalone
+  rm -rf "$next"
+  (cd "$PLATFORM_DIR/frontend" \
+    && ARCHESTRA_FRONTEND_SOURCE_MAPS="$maps" ./node_modules/.bin/vite build --outDir "$next" --emptyOutDir) \
+    > "$LOG_DIR/frontend-build.log" 2>&1 \
+    || { tail -n 30 "$LOG_DIR/frontend-build.log" >&2; rm -rf "$next"; die "frontend build failed"; }
+  rm -rf "$FRONTEND_DIST_DIR" && mv "$next" "$FRONTEND_DIST_DIR" \
+    || die "could not put the frontend build in place"
   log "frontend built in $((SECONDS - started)) s"
-}
-
-# Next's standalone output omits these assets. Refresh them after generation
-# so `resume` can serve the current build without rebuilding it.
-prepare_frontend_standalone() {
-  # Checked one by one: a caller's `if` switches errexit off in here.
-  rm -rf "$STANDALONE_DIR/.next/static" "$STANDALONE_DIR/public" \
-    && cp -R "$PLATFORM_DIR/frontend/.next/static" "$STANDALONE_DIR/.next/static" \
-    && cp -R "$PLATFORM_DIR/frontend/public" "$STANDALONE_DIR/public" \
-    || die "could not copy the frontend's static and public files next to its server"
-}
-
-# A subshell keeps these lifetime traps out of callers that source dev-lite.
-# Cancellation may terminate the whole build group, including this shell.
-run_frontend_artifact_build() (
-  local launcher="$1" split="$2" package_assets="$3"
-  shift 3
-  local standalone_root="$PLATFORM_DIR/frontend/.next/standalone" previous="" complete=0 build_started=0 mode
-  cleanup_frontend_artifact() {
-    local status=$?
-    trap - EXIT
-    trap '' HUP INT TERM
-    if [ "$complete" = 0 ]; then
-      if [ -n "$previous" ] && [ -d "$previous/tree" ]; then
-        rm -rf "$standalone_root" && mv "$previous/tree" "$standalone_root" \
-          || die "could not restore the frontend's previous standalone build"
-      elif [ "$build_started" = 1 ]; then
-        rm -rf "$standalone_root" || die "could not remove the incomplete standalone build"
-      fi
-    fi
-    if [ -n "$previous" ]; then
-      rm -rf "$previous" || die "could not remove the previous standalone build's backup"
-    fi
-    exit "$status"
-  }
-  trap cleanup_frontend_artifact EXIT
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  # Next can clear .next and replace server.js before failing. Keep the whole
-  # serving tree outside .next until generation and asset packaging succeed.
-  if [ -d "$standalone_root" ]; then
-    previous="$(mktemp -d "$PLATFORM_DIR/frontend/.standalone-previous.XXXXXX")" \
-      && mv "$standalone_root" "$previous/tree" \
-      || die "could not preserve the frontend's previous standalone build"
-  fi
-  build_started=1
-  if [ "$split" = 1 ]; then
-    # Release Turbopack's compiler heap before starting generation workers.
-    for mode in compile generate; do
-      frontend_build_node -e "$launcher" -- "$@" "--experimental-build-mode=$mode" || exit $?
-    done
-  else
-    frontend_build_node -e "$launcher" -- "$@" || exit $?
-  fi
-  if [ "$package_assets" = 1 ]; then
-    prepare_frontend_standalone
-    complete=1
-  fi
-  exit 0
-)
-
-# CI (.github/workflows/frontend-dev-cache.yml): `key` prints the key of this
-# checkout's frontend as an Agent Runtime's stack builds it, `pack <dir>`
-# builds it that way and collects the artifacts to publish. `build` uses the
-# same environment/cache for a root workspace build, always compiling so all
-# of Next's build output is present, including after source edits.
-cmd_frontend_artifact() {
-  require_platform_dir
-  mkdir -p "$STATE_DIR" "$LOG_DIR"
-  ensure_env 0 0
-  case "${1:-}" in
-    key) frontend_prebuilt --key --explain ;;
-    build)
-      shift
-      local arg mode explicit_mode=0 selected_mode="" mode_value_next=0 webpack=0
-      for arg in "$@"; do
-        if [ "$mode_value_next" = 1 ]; then
-          selected_mode="$arg"
-          mode_value_next=0
-          continue
-        fi
-        case "$arg" in
-          --experimental-build-mode) explicit_mode=1; mode_value_next=1 ;;
-          --experimental-build-mode=*) explicit_mode=1; selected_mode="${arg#*=}" ;;
-          --webpack) webpack=1 ;;
-        esac
-      done
-      # CI's cache and phase split are for Turbopack. An explicit Webpack
-      # build keeps its usual single phase, but still packages assets before
-      # the heavy lane resumes the standalone server.
-      local launcher='const { status, signal } = require("node:child_process").spawnSync(process.execPath, [require.resolve("next/dist/bin/next"), "build", ...process.argv.slice(1)], { stdio: "inherit" }); process.exit(status ?? (signal ? 128 + require("node:os").constants.signals[signal] : 1));'
-      local split=0 package_assets=0
-      if [ "$webpack" = 0 ]; then
-        frontend_prebuilt install-cache || true
-        if [ "$explicit_mode" = 0 ]; then split=1; fi
-      fi
-      if [ "$explicit_mode" = 0 ] || [ "$selected_mode" = generate ]; then
-        package_assets=1
-      fi
-      run_frontend_artifact_build "$launcher" "$split" "$package_assets" "$@"
-      ;;
-    pack)
-      [ -n "${2:-}" ] || die "frontend-artifact pack: expected an output directory"
-      ARCHESTRA_DEV_FRONTEND_PREBUILT=false build_frontend
-      frontend_prebuilt --pack "$(cd "$2" && pwd)"
-      ;;
-    *) die "frontend-artifact: expected key, build, or pack <dir>" ;;
-  esac
 }
 
 start_e2e_deps() {
@@ -888,11 +743,11 @@ require_sessions_alive() {
   local name servers="$WAIT_SERVERS"
   # Paused on purpose: the command that paused them resumes them.
   [ -f "$PAUSED_FILE" ] && [ "$RESUMING" = 0 ] && servers=""
-  if [ -n "$servers" ] && [ ! -f "$SERVERS_FILE" ] && ! session_alive backend && ! session_alive frontend; then
+  if [ -n "$servers" ] && [ ! -f "$SERVERS_FILE" ] && ! session_alive backend && ! frontend_alive; then
     die "the backend and frontend are not started (the stack is only prepared): run 'archestra-dev-lite up'"
   fi
   for name in $servers $(e2e_requested && echo "wiremock a2a") $(keycloak_requested && echo keycloak); do
-    session_alive "$name" || { tail -n 40 "$LOG_DIR/$name.log" >&2 2>/dev/null || true; die "$name exited; see $LOG_DIR/$name.log"; }
+    server_alive "$name" || { tail -n 40 "$LOG_DIR/$name.log" >&2 2>/dev/null || true; die "$name exited; see $LOG_DIR/$name.log"; }
   done
 }
 
@@ -903,9 +758,8 @@ wait_ready() {
   [ -f "$PAUSED_FILE" ] && [ "$RESUMING" = 0 ] && log "the backend and frontend are paused for a memory-heavy command; waiting until they resume ('archestra-dev-lite resume' resumes them now)"
   while (( SECONDS < deadline )); do
     require_sessions_alive
-    [ "$backend_ok" = 1 ] || { http_ok "http://127.0.0.1:$BACKEND_PORT/ready" && backend_ok=1 && log "backend answers on :$BACKEND_PORT"; }
-    # The first page request compiles the app; give it the time it needs.
-    [ "$frontend_ok" = 1 ] || { http_ok "http://127.0.0.1:$FRONTEND_PORT/" 180 && frontend_ok=1 && log "frontend answers on :$FRONTEND_PORT"; }
+    [ "$backend_ok" = 1 ] || { http_ok "http://127.0.0.1:$FRONTEND_PORT/ready" && backend_ok=1 && log "backend answers on :$FRONTEND_PORT"; }
+    [ "$frontend_ok" = 1 ] || { http_ok "http://127.0.0.1:$FRONTEND_PORT/chat" 180 && frontend_ok=1 && log "frontend answers on :$FRONTEND_PORT"; }
     if e2e_requested; then
       [ "$e2e_ok" = 1 ] || { http_ok "http://127.0.0.1:$WIREMOCK_PORT/__admin/health" && http_ok "http://127.0.0.1:$A2A_PORT/health" && e2e_ok=1 && log "WireMock on :$WIREMOCK_PORT, A2A fixture on :$A2A_PORT"; }
     else
@@ -922,8 +776,8 @@ wait_ready() {
       # Answers are cached from earlier polls; the processes are checked now.
       require_sessions_alive
       local ready=""
-      case " $WAIT_SERVERS " in *" frontend "*) ready="frontend :$FRONTEND_PORT" ;; esac
-      case " $WAIT_SERVERS " in *" backend "*) ready="${ready:+$ready, }backend :$BACKEND_PORT" ;; esac
+      case " $WAIT_SERVERS " in *" frontend "*) ready="app :$FRONTEND_PORT" ;; esac
+      case " $WAIT_SERVERS " in *" backend "*) ready="${ready:+$ready, }API :$FRONTEND_PORT and :$BACKEND_PORT (deprecated)" ;; esac
       echo "dev stack ready: $ready"
       [ -n "${ARCHESTRA_DEV_LITE_PUBLIC_FRONTEND_URL:-}" ] && echo "browser URL: $ARCHESTRA_DEV_LITE_PUBLIC_FRONTEND_URL"
       return 0
@@ -956,10 +810,11 @@ restore_servers() {
     if [ "$UP_RESTORE_BACKEND" = 1 ] && ! session_alive backend \
       && { backend_watch || [ -f "$PLATFORM_DIR/backend/dist/server.mjs" ]; }; then
       log "up failed: starting the backend again"
+      [ -z "$UP_RESTORE_FRONTEND" ] || echo "$UP_RESTORE_FRONTEND" > "$FRONTEND_MODE_FILE"
       start_backend || true
     fi
-    if [ -n "$UP_RESTORE_FRONTEND" ] && ! session_alive frontend \
-      && { [ "$UP_RESTORE_FRONTEND" = dev ] || [ -f "$STANDALONE_DIR/server.js" ]; }; then
+    if [ -n "$UP_RESTORE_FRONTEND" ] && ! frontend_alive \
+      && { [ "$UP_RESTORE_FRONTEND" = dev ] || [ -f "$FRONTEND_DIST_DIR/index.html" ]; }; then
       log "up failed: starting the frontend again"
       start_frontend "$UP_RESTORE_FRONTEND" keep || true
     fi
@@ -983,7 +838,7 @@ cmd_start() {
   frontend="$(default_frontend_mode)"
   mkdir -p "$STATE_DIR" "$LOG_DIR"
   # An Agent Runtime starts the stack on every turn: leave a running one alone.
-  if session_alive backend && session_alive frontend && db_ready \
+  if session_alive backend && frontend_alive && db_ready \
     && { [ "$e2e" = 0 ] || { e2e_enabled && [ "$(frontend_mode)" = e2e ]; }; } \
     && { [ "$keycloak" = 0 ] || session_alive keycloak; } \
     && [ "$mock_data" = 0 ]; then
@@ -995,7 +850,7 @@ cmd_start() {
   # ones running now come back (restore_servers).
   UP_RESTORE_BACKEND=0 UP_RESTORE_FRONTEND=""
   if session_alive backend; then UP_RESTORE_BACKEND=1; fi
-  if session_alive frontend; then UP_RESTORE_FRONTEND="$(frontend_mode)"; fi
+  if frontend_alive; then UP_RESTORE_FRONTEND="$(frontend_mode)"; fi
   trap 'restore_servers $?' EXIT
   # The servers read .env when they start: switching a running stack to the
   # e2e environment restarts them, and e2e needs the production frontend.
@@ -1004,9 +859,10 @@ cmd_start() {
       session_alive "$name" && { log "restarting $name with the e2e environment"; stop_session "$name"; }
     done
   fi
-  if [ "$e2e" = 1 ] && session_alive frontend && [ "$(frontend_mode)" != e2e ]; then
+  if [ "$e2e" = 1 ] && frontend_alive && [ "$(frontend_mode)" != e2e ]; then
     log "restarting the frontend as a production build for e2e"
     stop_session frontend
+    if [ "$(backend_serves)" = dev ] && session_alive backend; then stop_session backend; fi
   fi
   # The backend reads its trusted origins at startup: restart a running one
   # when Keycloak's origin is not among them yet.
@@ -1037,8 +893,8 @@ cmd_start() {
     [ "$(paused_value frontend)" = "$frontend" ] && keep_frontend=1
   fi
   if [ -n "$(missing_native_addons)" ]; then builds+=(native_addons); fi
-  if [ "$frontend" != dev ] && ! session_alive frontend \
-    && { [ "$keep_frontend" = 0 ] || [ ! -f "$STANDALONE_DIR/server.js" ]; }; then
+  if [ "$frontend" != dev ] && ! frontend_alive \
+    && { [ "$keep_frontend" = 0 ] || [ ! -f "$FRONTEND_DIST_DIR/index.html" ]; }; then
     builds+=(frontend)
   fi
   if ! backend_watch && ! session_alive backend \
@@ -1046,11 +902,19 @@ cmd_start() {
     builds+=(backend)
   fi
   # A running frontend keeps its mode.
-  if session_alive frontend; then frontend_start="$(frontend_mode)"; fi
+  if frontend_alive; then frontend_start="$(frontend_mode)"; fi
+  # A backend serves the frontend one way from start to exit: one that runs
+  # the other way restarts.
+  local serves=built
+  [ "$frontend_start" = dev ] && serves=dev
+  if session_alive backend && [ "$(backend_serves)" != "$serves" ]; then
+    log "restarting the backend to serve the frontend in $frontend_start mode"
+    stop_session backend
+  fi
   # The builds run one at a time and with no server beside them: a running one
   # stops first and starts again after them (see build_backend).
   if [ ${#builds[@]} -gt 0 ]; then
-    for name in backend frontend; do
+    for name in frontend backend; do
       if session_alive "$name"; then
         log "stopping the $name while the builds run (${builds[*]})"
         stop_session "$name"
@@ -1060,6 +924,7 @@ cmd_start() {
       "build_$name" || die "the $name build failed"
     done
   fi
+  echo "$frontend_start" > "$FRONTEND_MODE_FILE"
   start_backend || die "the backend did not start; see $LOG_DIR/backend.log"
   start_frontend "$frontend_start" keep || die "the frontend did not start; see $LOG_DIR/frontend.log"
   rm -f "$PAUSED_FILE"
@@ -1079,7 +944,7 @@ cmd_prepare() {
   require_platform_dir
   mkdir -p "$STATE_DIR" "$LOG_DIR"
   # Markers a killed container left behind: nothing runs yet.
-  if ! session_alive backend && ! session_alive frontend; then
+  if ! session_alive backend && ! frontend_alive; then
     rm -f "$PAUSED_FILE" "$SERVERS_FILE"
   fi
   ensure_env 0 0
@@ -1116,7 +981,7 @@ cmd_pause() {
   require_platform_dir
   delegate_to_stack_checkout pause
   mkdir -p "$STATE_DIR"
-  if session_alive frontend; then frontend="$(frontend_mode)"; fi
+  if frontend_alive; then frontend="$(frontend_mode)"; fi
   session_alive backend && backend=1
   for name in frontend backend; do
     if session_alive "$name"; then
@@ -1149,9 +1014,11 @@ cmd_resume() {
   backend="$(paused_value backend)"
   db_ready || start_postgres
   wait_for_db
-  if [ "$frontend" != none ] && [ "$frontend" != dev ] && [ ! -f "$STANDALONE_DIR/server.js" ]; then
+  if [ "$frontend" != none ] && [ "$frontend" != dev ] && [ ! -f "$FRONTEND_DIST_DIR/index.html" ]; then
     build_frontend
   fi
+  # The backend starts serving the frontend the way it did when paused.
+  [ "$frontend" = none ] || echo "$frontend" > "$FRONTEND_MODE_FILE"
   if [ "$backend" = 1 ] && ! backend_watch && [ ! -f "$PLATFORM_DIR/backend/dist/server.mjs" ]; then
     build_backend
   fi
@@ -1182,6 +1049,9 @@ cmd_status() {
       pid="$(session_pid "$name")"
       rss="$(tree_rss_mb "$pid")"
       printf '%-10s %-8s %-8s %s\n' "$name" up "$pid" "$rss"
+    elif [ "$name" = frontend ] && frontend_alive; then
+      # A production build has no process of its own: the backend serves it.
+      printf '%-10s %-8s %-8s %s\n' frontend up backend -
     elif [ "$name" = wiremock ] || [ "$name" = a2a ] || { [ "$name" = keycloak ] && ! keycloak_requested; }; then
       :
     else
@@ -1209,10 +1079,10 @@ cmd_status() {
     echo
     [ -r /sys/fs/cgroup/cpu.stat ] && printf 'cgroup cpu: %s s used\n' "$(( $(awk '/^usage_usec/ {print $2}' /sys/fs/cgroup/cpu.stat) / 1000000 ))"
   fi
-  printf 'disk: state %s, node_modules %s, frontend/.next %s\n' \
+  printf 'disk: state %s, node_modules %s, frontend/dist %s\n' \
     "$(du -sh "$STATE_DIR" 2>/dev/null | cut -f1)" \
     "$(du -sh "$PLATFORM_DIR/node_modules" 2>/dev/null | cut -f1)" \
-    "$(du -sh "$PLATFORM_DIR/frontend/.next" 2>/dev/null | cut -f1 || echo -)"
+    "$(du -sh "$FRONTEND_DIST_DIR" 2>/dev/null | cut -f1 || echo -)"
 }
 
 cmd_down() {
@@ -1356,8 +1226,8 @@ cmd_reload() {
       # A production build (build or e2e mode) is rebuilt first.
       log "reloading the frontend"
       stop_session frontend
-      # A production build runs alone: the backend stops for it and comes
-      # back from its own build before the frontend starts.
+      # A production build runs alone, and the backend serves the build it
+      # started with: it stops for the build and comes back to serve it.
       local mode restart_backend=0
       mode="$(frontend_mode)"
       if [ "$mode" != dev ] && session_alive backend; then
@@ -1370,7 +1240,6 @@ cmd_reload() {
         die "frontend build failed; see $LOG_DIR/frontend-build.log"
       fi
       if [ "$restart_backend" = 1 ] && ! start_backend; then
-        start_frontend "$mode" keep
         die "the backend did not start again; see $LOG_DIR/backend.log"
       fi
       start_frontend "$mode" keep
@@ -1398,7 +1267,6 @@ case "${1:-}" in
   status) cmd_status ;;
   logs) shift; cmd_logs "$@" ;;
   e2e) shift; cmd_e2e "$@" ;;
-  frontend-artifact) shift; cmd_frontend_artifact "$@" ;;
   down) cmd_down ;;
   reset) cmd_reset ;;
   -h|--help|help) usage 0 ;;

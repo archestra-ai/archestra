@@ -2,7 +2,7 @@
 {{- $workerPodAnnotations := mergeOverwrite (dict) (.Values.archestra.podAnnotations | default dict) }}
 {{- $workerResources := .Values.archestra.worker.resources | default .Values.archestra.resources }}
 {{- if hasKey $workerPodAnnotations "prometheus.io/scrape" }}
-{{- $workerPodAnnotations = mergeOverwrite $workerPodAnnotations (dict "prometheus.io/port" "9000" "prometheus.io/path" "/metrics") }}
+{{- $workerPodAnnotations = mergeOverwrite $workerPodAnnotations (dict "prometheus.io/port" "3000" "prometheus.io/path" "/metrics") }}
 {{- end }}
 {{- with include "archestra-platform.authSecretChecksum" . }}
 {{- $_ := set $workerPodAnnotations "checksum/auth-secret" . }}
@@ -43,9 +43,8 @@ spec:
     spec:
       terminationGracePeriodSeconds: {{ include "archestra-platform.shutdownPodGrace" . }}
       serviceAccountName: {{ include "archestra-platform.serviceAccountName" . }}
-      {{- with .Values.archestra.podSecurityContext }}
-      securityContext:
-        {{- toYaml . | nindent 8 }}
+      {{- with include "archestra-platform.podSecurityContext" . }}
+      {{- . | nindent 6 }}
       {{- end }}
       initContainers:
         {{- include "archestra-platform.initContainers" . | nindent 8 }}
@@ -57,12 +56,17 @@ spec:
           {{- include "archestra-platform.containerSecurityContext" . | nindent 10 }}
           workingDir: /app/backend
           {{- if .Values.archestra.initContainers.vaultSecrets.enabled }}
-          {{- include "archestra-platform.vaultSecretsCommand" "./scripts/start-production.sh" | nindent 10 }}
+          {{- include "archestra-platform.vaultSecretsCommand" "node ./scripts/start-production.mjs" | nindent 10 }}
           {{- else }}
-          command: ["./scripts/start-production.sh"]
+          command: ["node", "./scripts/start-production.mjs"]
           {{- end }}
           ports:
-            - name: backend
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+            # Deprecated: the same server on the former port. Collectors that
+            # find worker pods by this port number keep scraping /metrics.
+            - name: api-deprecated
               containerPort: 9000
               protocol: TCP
           env:
@@ -81,7 +85,7 @@ spec:
           startupProbe:
             httpGet:
               path: /health
-              port: backend
+              port: http
             initialDelaySeconds: {{ .Values.archestra.probes.startup.initialDelaySeconds }}
             periodSeconds: {{ .Values.archestra.probes.startup.periodSeconds }}
             timeoutSeconds: {{ .Values.archestra.probes.startup.timeoutSeconds }}
@@ -89,14 +93,14 @@ spec:
           livenessProbe:
             httpGet:
               path: /health
-              port: backend
+              port: http
             periodSeconds: {{ .Values.archestra.probes.liveness.periodSeconds }}
             timeoutSeconds: {{ .Values.archestra.probes.liveness.timeoutSeconds }}
             failureThreshold: {{ .Values.archestra.probes.liveness.failureThreshold }}
           readinessProbe:
             httpGet:
               path: /ready
-              port: backend
+              port: http
             periodSeconds: {{ .Values.archestra.probes.readiness.periodSeconds }}
             timeoutSeconds: {{ .Values.archestra.probes.readiness.timeoutSeconds }}
             failureThreshold: {{ .Values.archestra.probes.readiness.failureThreshold }}

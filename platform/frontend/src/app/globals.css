@@ -6,6 +6,7 @@
    Only adds sd-prefixed keyframes — no conflicts with Archestra themes. */
 @import "streamdown/styles.css";
 @import "./themes.css";
+@import "./fonts.css";
 
 /* Tell Tailwind v4 JIT to scan streamdown's minified JS for dynamic class names
    (e.g. the caret pseudo-element utility, animation classes). Without this,
@@ -35,6 +36,7 @@
   --color-sidebar-chip: var(--sidebar-chip);
   --color-sidebar-track: var(--sidebar-track);
   --color-sidebar-raised: var(--sidebar-raised);
+  --color-sidebar-raised-edge: var(--sidebar-raised-edge);
   --color-raised: var(--raised);
   --color-sidebar-attention: var(--sidebar-attention);
   --color-sidebar-attention-foreground: var(--sidebar-attention-foreground);
@@ -104,6 +106,7 @@
 
 /* Base styles and defaults - theme classes override --radius */
 :root {
+  color-scheme: light;
   /* Inter's latin subset first; the full file covers other scripts. */
   --font-inter: var(--font-inter-latin), var(--font-inter-full);
   --radius: 0.5rem;
@@ -176,10 +179,15 @@
   /* Track of the sidebar's segmented AI/Studio toggle: pulled toward the
      sidebar text so it never matches the sidebar, whatever --muted is. */
   --sidebar-track: color-mix(in oklab, var(--sidebar-foreground) 10%, var(--sidebar));
-  /* Fill for an outlined button on the sidebar (New chat). It must read as
-     raised: the page color does in light mode, but in dark mode the page is
-     darker than the sidebar, so dark mode uses the track fill instead. */
+  /* Fill and edge of an outlined button on the sidebar (New chat). In light
+     mode it reads as raised through the page color. Dark mode has no lighter
+     fill to give it: the page is darker than the sidebar, and a fill lifted
+     toward the sidebar text lands on --sidebar-accent in many themes, so the
+     button looked like the current page. There it keeps the sidebar's own
+     color and is set apart by its edge alone, mixed from the sidebar text so
+     it shows in every theme; terminal-surface.test.ts checks it. */
   --sidebar-raised: var(--background);
+  --sidebar-raised-edge: var(--border);
   /* Sidebar "needs action" signals (attention count, onboarding dot), drawn
      from the theme's --destructive hue instead of a fixed red. The ink is
      pushed toward the far end of the range so it clears 4.5:1 on the tinted
@@ -189,12 +197,14 @@
 }
 
 html.dark {
+  color-scheme: dark;
   --raised: var(--card);
   --terminal-anchor: white;
   --terminal: color-mix(in oklab, var(--card) 95%, var(--foreground));
   --terminal-edge: color-mix(in oklab, var(--terminal) 72%, var(--terminal-foreground));
   --sidebar-emphasis: color-mix(in oklab, var(--sidebar-foreground) 80%, white);
-  --sidebar-raised: var(--sidebar-track);
+  --sidebar-raised: var(--sidebar);
+  --sidebar-raised-edge: color-mix(in oklab, var(--sidebar-foreground) 26%, var(--sidebar));
   --sidebar-attention-foreground: color-mix(in oklab, var(--destructive) 55%, white);
 }
 
@@ -361,24 +371,57 @@ div:has(> [data-testid="emoji-picker-list-header"]) {
   }
 }
 
+/* Thin scrollbar for popovers, menus, and picker scrollports */
+@utility scrollbar-thin {
+  --picker-scrollbar-thumb: color-mix(
+    in oklab,
+    var(--muted-foreground) 72%,
+    var(--popover)
+  );
+  --picker-scrollbar-track: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--picker-scrollbar-thumb) var(--picker-scrollbar-track);
+
+  @supports not (scrollbar-color: auto) {
+    scrollbar-width: auto;
+
+    &::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    &::-webkit-scrollbar-track {
+      background: var(--picker-scrollbar-track);
+    }
+    &::-webkit-scrollbar-thumb {
+      background: var(--picker-scrollbar-thumb);
+      border-radius: 9999px;
+    }
+  }
+}
+
 /* Thin scrollbar for sidebar scroll regions */
 @utility scrollbar-sidebar {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) transparent;
   padding-inline-end: 2px;
 
-  &::-webkit-scrollbar {
-    width: 2px;
-  }
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  &::-webkit-scrollbar-thumb {
-    background-color: var(--scrollbar-thumb);
-    border-radius: 9999px;
-  }
-  &::-webkit-scrollbar-thumb:hover {
-    background-color: var(--scrollbar-thumb-hover);
+  @supports not (scrollbar-color: auto) {
+    scrollbar-width: auto;
+
+    &::-webkit-scrollbar {
+      width: 2px;
+      height: 2px;
+    }
+    &::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    &::-webkit-scrollbar-thumb {
+      background-color: var(--scrollbar-thumb);
+      border-radius: 9999px;
+    }
+    &::-webkit-scrollbar-thumb:hover {
+      background-color: var(--scrollbar-thumb-hover);
+    }
   }
 }
 
@@ -682,4 +725,15 @@ div:has(> [data-testid="emoji-picker-list-header"]) {
   .openappa-focus-line {
     animation: none;
   }
+}
+
+/* Trim internal font leading on button labels so flex centering aligns icons
+   against the visible cap-to-alphabetic glyph box rather than invisible font
+   leading (`precise-text-alignment`). `text-box` does not inherit into
+   anonymous flex items, so `Button` wraps bare label text in a child `<span>`.
+   Skipped on truncated or sr-only spans so `overflow: hidden` never clips
+   descenders. */
+[data-slot="button"]:not(.truncate):not(.overflow-hidden)
+  > span:not(.truncate):not(.overflow-hidden):not(.sr-only) {
+  text-box: trim-both cap alphabetic;
 }

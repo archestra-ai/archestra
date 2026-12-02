@@ -2,8 +2,8 @@
 
 import type { SupportedProvider } from "@archestra/shared";
 import { AlertCircle } from "lucide-react";
-import Link from "next/link";
 import { useEffect } from "react";
+import Link from "@/components/link";
 import { LlmModelSearchableSelect } from "@/components/llm-model-select";
 import { Badge } from "@/components/ui/badge";
 import {

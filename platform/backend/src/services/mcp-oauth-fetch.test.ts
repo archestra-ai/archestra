@@ -108,18 +108,19 @@ test.for([
   "https://10.0.0.1/token",
   "https://169.254.169.254/token",
   "https://[::ffff:127.0.0.1]/token",
-])("production rejects literal destination %s before HTTP", async (url, {
-  makeInternalMcpCatalog,
-}) => {
-  config.production = true;
-  const catalog = await makeInternalMcpCatalog();
-  const fetchMock = vi.fn();
-  vi.stubGlobal("fetch", fetchMock);
-  await expect(createMcpOAuthFetch({ catalog })(url)).rejects.toBeInstanceOf(
-    McpOAuthOutboundError,
-  );
-  expect(fetchMock).not.toHaveBeenCalled();
-});
+])(
+  "production rejects literal destination %s before HTTP",
+  async (url, { makeInternalMcpCatalog }) => {
+    config.production = true;
+    const catalog = await makeInternalMcpCatalog();
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(createMcpOAuthFetch({ catalog })(url)).rejects.toBeInstanceOf(
+      McpOAuthOutboundError,
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  },
+);
 
 test.for([
   "127.0.0.1",
@@ -130,22 +131,23 @@ test.for([
   "::",
   "::ffff:10.0.0.1",
   "fc00::1",
-])("rejects private/reserved DNS answer %s including mixed answers", async (address, {
-  makeInternalMcpCatalog,
-}) => {
-  config.production = true;
-  const catalog = await makeInternalMcpCatalog();
-  vi.mocked(lookup).mockResolvedValue([
-    { address: "8.8.8.8", family: 4 },
-    { address, family: address.includes(":") ? 6 : 4 },
-  ] as never);
-  const fetchMock = vi.fn();
-  vi.stubGlobal("fetch", fetchMock);
-  await expect(
-    createMcpOAuthFetch({ catalog })("https://public.example/token"),
-  ).rejects.toThrow("private_or_loopback_host");
-  expect(fetchMock).not.toHaveBeenCalled();
-});
+])(
+  "rejects private/reserved DNS answer %s including mixed answers",
+  async (address, { makeInternalMcpCatalog }) => {
+    config.production = true;
+    const catalog = await makeInternalMcpCatalog();
+    vi.mocked(lookup).mockResolvedValue([
+      { address: "8.8.8.8", family: 4 },
+      { address, family: address.includes(":") ? 6 : 4 },
+    ] as never);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      createMcpOAuthFetch({ catalog })("https://public.example/token"),
+    ).rejects.toThrow("private_or_loopback_host");
+    expect(fetchMock).not.toHaveBeenCalled();
+  },
+);
 
 test("pins one DNS answer for the real connection and preserves original Host", async ({
   makeInternalMcpCatalog,
@@ -165,39 +167,36 @@ test("pins one DNS answer for the real connection and preserves original Host", 
   expect(lookup).toHaveBeenCalledTimes(1);
 });
 
-test.for([
-  "remote",
-  "local",
-] as const)("denies a public HTTPS OAuth destination by %s catalog environment", async (serverType, {
-  makeOrganization,
-  makeInternalMcpCatalog,
-}) => {
-  config.production = true;
-  const org = await makeOrganization();
-  const environment = await EnvironmentModel.create({
-    organizationId: org.id,
-    name: "restricted",
-    networkPolicy: {
-      egressMode: "restricted",
-      domainPreset: "none",
-      allowedDomains: ["allowed.example"],
-      allowedCidrs: [],
-    },
-  });
-  const catalog = await makeInternalMcpCatalog({
-    organizationId: org.id,
-    environmentId: environment.id,
-    serverType,
-    serverUrl: "https://allowed.example/mcp",
-  });
-  await expect(
-    createMcpOAuthFetch({ catalog })("https://denied.example/token", {
-      method: "POST",
-      body: "synthetic-secret",
-    }),
-  ).rejects.toThrow("environment policy denies destination");
-  expect(lookup).not.toHaveBeenCalled();
-});
+test.for(["remote", "local"] as const)(
+  "denies a public HTTPS OAuth destination by %s catalog environment",
+  async (serverType, { makeOrganization, makeInternalMcpCatalog }) => {
+    config.production = true;
+    const org = await makeOrganization();
+    const environment = await EnvironmentModel.create({
+      organizationId: org.id,
+      name: "restricted",
+      networkPolicy: {
+        egressMode: "restricted",
+        domainPreset: "none",
+        allowedDomains: ["allowed.example"],
+        allowedCidrs: [],
+      },
+    });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
+      environmentId: environment.id,
+      serverType,
+      serverUrl: "https://allowed.example/mcp",
+    });
+    await expect(
+      createMcpOAuthFetch({ catalog })("https://denied.example/token", {
+        method: "POST",
+        body: "synthetic-secret",
+      }),
+    ).rejects.toThrow("environment policy denies destination");
+    expect(lookup).not.toHaveBeenCalled();
+  },
+);
 
 test("checks remote base policy before OAuth, even when OAuth host is allowed", async ({
   makeOrganization,
@@ -247,29 +246,28 @@ test("rejects missing and foreign context instead of inheriting unrestricted def
   expect(lookup).not.toHaveBeenCalled();
 });
 
-test.for([
-  301, 302, 303, 307, 308,
-])("rejects POST redirect %s without delivering secrets to canary", async (status, {
-  makeInternalMcpCatalog,
-}) => {
-  const catalog = await makeInternalMcpCatalog();
-  let canary = 0;
-  const base = await serve((req, res) => {
-    if (req.url === "/canary") {
-      canary++;
-      res.end("bad");
-    } else res.writeHead(status, { location: "/canary" }).end();
-  });
-  await expect(
-    createMcpOAuthFetch({ catalog })(`${base}/token`, {
-      method: "POST",
-      body: "client_secret=synthetic",
-      redirect: "follow",
-      dispatcher: {},
-    } as RequestInit),
-  ).rejects.toThrow("redirects are disabled");
-  expect(canary).toBe(0);
-});
+test.for([301, 302, 303, 307, 308])(
+  "rejects POST redirect %s without delivering secrets to canary",
+  async (status, { makeInternalMcpCatalog }) => {
+    const catalog = await makeInternalMcpCatalog();
+    let canary = 0;
+    const base = await serve((req, res) => {
+      if (req.url === "/canary") {
+        canary++;
+        res.end("bad");
+      } else res.writeHead(status, { location: "/canary" }).end();
+    });
+    await expect(
+      createMcpOAuthFetch({ catalog })(`${base}/token`, {
+        method: "POST",
+        body: "client_secret=synthetic",
+        redirect: "follow",
+        dispatcher: {},
+      } as RequestInit),
+    ).rejects.toThrow("redirects are disabled");
+    expect(canary).toBe(0);
+  },
+);
 
 test("metadata redirects revalidate each destination and never reach denied canary", async ({
   makeOrganization,
@@ -493,15 +491,16 @@ test("a security refusal poisons fallback attempts even when next URL is allowed
   expect(lookup).not.toHaveBeenCalled();
 });
 
-test.for([204, 205, 304])("preserves bodyless status %s", async (status, {
-  makeInternalMcpCatalog,
-}) => {
-  const catalog = await makeInternalMcpCatalog();
-  const base = await serve((_req, res) => res.writeHead(status).end());
-  const response = await createMcpOAuthFetch({ catalog })(base);
-  expect(response.status).toBe(status);
-  expect(await response.text()).toBe("");
-});
+test.for([204, 205, 304])(
+  "preserves bodyless status %s",
+  async (status, { makeInternalMcpCatalog }) => {
+    const catalog = await makeInternalMcpCatalog();
+    const base = await serve((_req, res) => res.writeHead(status).end());
+    const response = await createMcpOAuthFetch({ catalog })(base);
+    expect(response.status).toBe(status);
+    expect(await response.text()).toBe("");
+  },
+);
 
 test("deadline covers DNS and destroys late pinned dispatchers without making a request", async ({
   makeInternalMcpCatalog,

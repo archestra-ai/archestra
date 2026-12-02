@@ -2,8 +2,9 @@
 title: ServiceNow
 description: Connect ServiceNow documents to Knowledge and configure source access
 order: 6
-lastUpdated: 2026-10-05
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Let agents answer from your ServiceNow incidents, problems, and other ITSM records, so a new incident finds how the last one was solved.
 

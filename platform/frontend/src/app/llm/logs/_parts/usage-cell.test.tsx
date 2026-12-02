@@ -47,20 +47,20 @@ describe("UsageCell", () => {
       totalSubscriptionCost: "0.085",
       expected: "$0.04",
     },
-  ])("keeps subscription-covered cost out of billed spend ($expected)", ({
-    expected,
-    ...costs
-  }) => {
-    render(
-      <UsageCell session={{ ...session, totalCost: "0.125", ...costs }} />,
-    );
-    expect(screen.getByText(expected, { exact: true })).toBeVisible();
-    expect(screen.getByText("Plan")).toBeVisible();
-    expect(
-      screen.getByRole("button", { name: /includes subscription usage/ }),
-    ).toBeVisible();
-    expect(screen.queryByText("$0.13")).toBeNull();
-  });
+  ])(
+    "keeps subscription-covered cost out of billed spend ($expected)",
+    ({ expected, ...costs }) => {
+      render(
+        <UsageCell session={{ ...session, totalCost: "0.125", ...costs }} />,
+      );
+      expect(screen.getByText(expected, { exact: true })).toBeVisible();
+      expect(screen.getByText("Plan")).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: /includes subscription usage/ }),
+      ).toBeVisible();
+      expect(screen.queryByText("$0.13")).toBeNull();
+    },
+  );
 
   it("keeps sub-cent spend visible", async () => {
     const user = userEvent.setup();

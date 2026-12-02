@@ -2,7 +2,6 @@
 
 import { DocsPage, getDocsUrl } from "@archestra/shared";
 import { ChevronRight, X } from "lucide-react";
-import Link from "next/link";
 import { useId, useState } from "react";
 import { PoolProviderIcons } from "@/app/llm/model-pools/_parts/pool-providers";
 import {
@@ -10,6 +9,7 @@ import {
   poolServes,
 } from "@/components/credential-billing/model-pool-access";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import Link from "@/components/link";
 import { ProviderIcon } from "@/components/provider-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -114,7 +114,7 @@ export function ModelPoolsField({
 }
 
 /** Name, what it serves first, its providers and, if off, that it won't answer. */
-function PoolSummary({ pool }: { pool: ModelPool }) {
+export function PoolSummary({ pool }: { pool: ModelPool }) {
   const serves = poolServes(pool);
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2">

@@ -40,10 +40,10 @@ export const TOOL_PERMISSIONS: Record<
   get_remedy_plans: null,
   list_peer_messages: null,
   read_peer_message: null,
-  get_openappa_yell: { resource: "guardrailsYell", action: "read" },
-  resolve_openappa_yell: { resource: "guardrailsYell", action: "read" },
-  list_openappa_yells: { resource: "guardrailsYell", action: "read" },
-  list_openappa_consults: { resource: "log", action: "read" },
+  get_openappa_yell: { resource: "guardrailsLog", action: "read" },
+  resolve_openappa_yell: { resource: "guardrailsLog", action: "read" },
+  list_openappa_yells: { resource: "guardrailsLog", action: "read" },
+  list_openappa_consults: { resource: "guardrailsLog", action: "read" },
   get_guardrails_policy: { resource: "guardrailsPolicy", action: "read" },
   get_openappa_policy_tests: { resource: "guardrailsPolicy", action: "read" },
   run_openappa_policy_tests: { resource: "guardrailsPolicy", action: "update" },
@@ -165,6 +165,11 @@ export const TOOL_PERMISSIONS: Record<
   add_team_external_group: { resource: "team", action: "read" },
   remove_team_external_group: { resource: "team", action: "read" },
 
+  // Permissions. No role gate here, as on the REST routes: the service
+  // checks accessPolicies for an organization default and the caller's grants
+  // for one object.
+  get_resource_permissions: null,
+  update_resource_permissions: null,
   // Limits
   create_limit: { resource: "llmLimit", action: "create" },
   get_limits: { resource: "llmLimit", action: "read" },

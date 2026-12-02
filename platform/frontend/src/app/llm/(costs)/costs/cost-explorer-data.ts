@@ -329,7 +329,13 @@ export function formatCell(metric: MetricId, v: number) {
   if (v === 0) return "·";
   if (METRICS[metric].money) {
     if (v >= 1000) return formatCost(v);
-    return v >= 10 ? `$${Math.round(v)}` : `$${v.toFixed(2)}`;
+    if (v >= 10) return `$${Math.round(v)}`;
+    // Two significant digits below a cent, so sub-cent ticks stay apart; the
+    // exponent form keeps tiny ones within the chart's axis gutter.
+    if (v > 0 && v < 0.0001) return `$${v.toExponential(1)}`;
+    return v > 0 && v < 0.01
+      ? `$${v.toFixed(1 - Math.floor(Math.log10(v)))}`
+      : `$${v.toFixed(2)}`;
   }
   return formatCompact(v);
 }
@@ -554,7 +560,6 @@ export function usePivotCube(
   }, [proxyBy, proxyQ.data, labelQ.data, q.labelKey, providerCatalog]);
 
   const tf = String(timeframe);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: lists the query fields the cube reads; the query objects themselves change on every render
   return useMemo(() => {
     const metric = q.metric;
     const primary =
@@ -1029,6 +1034,7 @@ export function usePivotCube(
         };
       }
     }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- lists the query fields the cube reads; the query objects themselves change on every render
   }, [
     q.metric,
     q.group,

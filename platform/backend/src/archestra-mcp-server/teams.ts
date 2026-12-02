@@ -18,6 +18,7 @@ import { userHasPermission } from "@/auth/utils";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
 import { MemberModel, TeamLabelModel, TeamModel } from "@/models";
+import type { NameClaim } from "@/models/_shared/name-claim";
 import {
   validateInheritedTeamRoles,
   validateNewTeamMembership,
@@ -27,8 +28,12 @@ import {
   canManageTeamMembers,
   canReadTeam,
   checkLastAdminInvariant,
+  checkTeamName,
   cleanupCredentialSourcesAfterMemberRemoval,
   getTeamForOrg,
+  saveTeamWithCheckedName,
+  TeamNameTakenError,
+  teamNameTakenMessage,
   validateTeamParent,
 } from "@/services/team-authorization";
 import type {
@@ -37,7 +42,7 @@ import type {
   TeamMember,
   TeamMemberListItem,
 } from "@/types";
-import { TeamMemberRoleSchema, UuidIdSchema } from "@/types";
+import { TeamMemberRoleSchema, TeamNameSchema, UuidIdSchema } from "@/types";
 import { AgentLabelOutputSchema, LabelInputSchema } from "./agent-resources";
 import {
   catchError,
@@ -104,11 +109,7 @@ const TeamMemberOutputItemSchema = z.object({
 
 const CreateTeamToolArgsSchema = z
   .object({
-    name: z
-      .string()
-      .min(1, "Team name is required")
-      .max(256, "Team name must be at most 256 characters")
-      .describe("The name of the team."),
+    name: TeamNameSchema.describe("The name of the team."),
     description: z
       .string()
       .optional()
@@ -154,12 +155,7 @@ const GetTeamToolArgsSchema = z
 const EditTeamToolArgsSchema = z
   .object({
     id: UuidIdSchema.describe("The ID of the team to update."),
-    name: z
-      .string()
-      .min(1)
-      .max(256, "Team name must be at most 256 characters")
-      .optional()
-      .describe("Optional new team name."),
+    name: TeamNameSchema.optional().describe("Optional new team name."),
     description: z
       .string()
       .nullable()
@@ -656,6 +652,13 @@ async function handleCreateTeam(params: {
         "You can only create a child under a team you can manage.",
       );
     }
+    const { conflict: nameConflict, nameClaim } = await checkTeamName({
+      name: args.name,
+      organizationId: context.organizationId,
+    });
+    if (nameConflict) {
+      return errorResult(`${teamNameTakenMessage(nameConflict.name)}.`);
+    }
     await validateTeamRoles({
       roles: args.roles,
       organizationId: context.organizationId,
@@ -666,14 +669,22 @@ async function handleCreateTeam(params: {
       organizationId: context.organizationId,
       userId: context.userId,
     });
-    const team = await TeamModel.create({
+    const { userId, organizationId } = context;
+    const team = await saveTeamWithCheckedName({
       name: args.name,
-      roles: args.roles,
-      description: args.description,
-      organizationId: context.organizationId,
-      createdBy: context.userId,
-      parentId: args.parent_id,
-      labels: args.labels ? deduplicateLabels(args.labels) : undefined,
+      organizationId,
+      nameClaim,
+      write: (nameClaim) =>
+        TeamModel.create({
+          name: args.name,
+          roles: args.roles,
+          description: args.description,
+          organizationId,
+          createdBy: userId,
+          parentId: args.parent_id,
+          labels: args.labels ? deduplicateLabels(args.labels) : undefined,
+          nameClaim,
+        }),
     });
 
     // A freshly created team has exactly one member: its creator, added as a
@@ -686,6 +697,9 @@ async function handleCreateTeam(params: {
       }${formatLabelsLine(serialized.labels)}`,
     );
   } catch (error) {
+    if (error instanceof TeamNameTakenError) {
+      return errorResult(`${error.message}.`);
+    }
     return catchError(error, "creating team");
   }
 }
@@ -851,6 +865,19 @@ async function handleEditTeam(params: {
       }
     }
 
+    let nameClaim: NameClaim | undefined;
+    if (args.name !== undefined) {
+      const check = await checkTeamName({
+        name: args.name,
+        organizationId: context.organizationId,
+        teamId: existing.id,
+      });
+      if (check.conflict) {
+        return errorResult(`${teamNameTakenMessage(check.conflict.name)}.`);
+      }
+      nameClaim = check.nameClaim;
+    }
+
     if (!context.userId) return errorResult("User context not available.");
     await validateTeamRoles({
       roles: args.roles,
@@ -862,16 +889,24 @@ async function handleEditTeam(params: {
       organizationId: context.organizationId,
       userId: context.userId,
     });
-    const updated = await TeamModel.update(args.id, {
-      ...(args.roles !== undefined ? { roles: args.roles } : {}),
-      ...(args.name !== undefined ? { name: args.name } : {}),
-      ...(args.description !== undefined
-        ? { description: args.description }
-        : {}),
-      ...(args.parent_id !== undefined ? { parentId: args.parent_id } : {}),
-      ...(args.labels !== undefined
-        ? { labels: deduplicateLabels(args.labels) }
-        : {}),
+    const updated = await saveTeamWithCheckedName({
+      name: args.name,
+      organizationId: context.organizationId,
+      teamId: existing.id,
+      nameClaim,
+      write: (nameClaim) =>
+        TeamModel.update(args.id, {
+          ...(args.roles !== undefined ? { roles: args.roles } : {}),
+          ...(args.name !== undefined ? { name: args.name } : {}),
+          ...(args.description !== undefined
+            ? { description: args.description }
+            : {}),
+          ...(args.parent_id !== undefined ? { parentId: args.parent_id } : {}),
+          ...(args.labels !== undefined
+            ? { labels: deduplicateLabels(args.labels) }
+            : {}),
+          nameClaim,
+        }),
     });
 
     if (!updated) {
@@ -886,6 +921,9 @@ async function handleEditTeam(params: {
       }${formatLabelsLine(serialized.labels)}`,
     );
   } catch (error) {
+    if (error instanceof TeamNameTakenError) {
+      return errorResult(`${error.message}.`);
+    }
     return catchError(error, "updating team");
   }
 }

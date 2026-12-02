@@ -165,6 +165,11 @@ export const TOOL_PERMISSIONS: Record<
   add_team_external_group: { resource: "team", action: "read" },
   remove_team_external_group: { resource: "team", action: "read" },
 
+  // Permissions. No role gate here, as on the REST routes: the service
+  // checks accessPolicies for an organization default and the caller's grants
+  // for one object.
+  get_resource_permissions: null,
+  update_resource_permissions: null,
   // Limits
   create_limit: { resource: "llmLimit", action: "create" },
   get_limits: { resource: "llmLimit", action: "read" },

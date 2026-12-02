@@ -10,7 +10,7 @@ const routes = pageRoutes(
       "./app/page.tsx",
       "./app/llm/page.tsx",
       "./app/llm/(costs)/layout.tsx",
-      "./app/llm/(costs)/costs/page.tsx",
+      "./app/llm/(costs)/limits/page.tsx",
       "./app/llm/logs/[id]/page.tsx",
       "./app/chat/page.tsx",
       "./app/chat/preview/layout.tsx",
@@ -36,7 +36,7 @@ describe("pageRoutes", () => {
 
   it("wraps a page in the layouts of the folders above it", () => {
     expect(depthOf("/settings")).toBe(2);
-    expect(depthOf("/llm/costs")).toBe(2);
+    expect(depthOf("/llm/limits")).toBe(2);
   });
 
   it("does not let a group's layout shadow the page beside the group", () => {

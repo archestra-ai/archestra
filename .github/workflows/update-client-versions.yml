@@ -3,8 +3,7 @@ name: Update Client Versions
 # Client and browser version updates:
 # - identity: the client and editor versions the backend sends upstream when it
 #   emulates a first-party client. Hourly, for main and every supported
-#   release line in .github/backport-targets.json: auto-merged on main, left
-#   for review on a release line.
+#   release line in .github/backport-targets.json, auto-merged on each.
 # - agent-runtime: the agent CLIs installed in the agent catalog images. Daily,
 #   held back by a cooldown, and left for review because the image validation
 #   builds are not required checks.
@@ -322,8 +321,8 @@ jobs:
           echo "pushed=true" >> "$GITHUB_OUTPUT"
 
       # Also recovers a branch pushed by an earlier run whose PR creation failed.
-      # Main's pull request auto-merges. A release line's waits for review, as
-      # every change to a release line does.
+      # Every pull request auto-merges, a release line's included: the update
+      # only moves version constants and the required checks gate the merge.
       - name: Open or update pull requests
         id: pr
         env:
@@ -363,11 +362,9 @@ jobs:
               gh pr edit "$pr" --title "$pr_title" --body "$pr_body"
             fi
 
-            if [[ "$base" == "main" ]]; then
-              auto_merge_enabled="$(gh pr view "$pr" --repo "$GH_REPO" --json autoMergeRequest --jq '.autoMergeRequest != null')"
-              if [[ "$auto_merge_enabled" == "false" ]]; then
-                gh pr merge "$pr" --repo "$GH_REPO" --auto
-              fi
+            auto_merge_enabled="$(gh pr view "$pr" --repo "$GH_REPO" --json autoMergeRequest --jq '.autoMergeRequest != null')"
+            if [[ "$auto_merge_enabled" == "false" ]]; then
+              gh pr merge "$pr" --repo "$GH_REPO" --auto
             fi
             url="$(gh pr view "$pr" --repo "$GH_REPO" --json url --jq .url)"
             links+=("<$url|$base>")

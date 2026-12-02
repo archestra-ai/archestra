@@ -34,20 +34,6 @@ type Yell = archestraApiTypes.GetOpenAppaYellResponses["200"];
 type YellsPage = archestraApiTypes.GetOpenAppaYellsResponses["200"];
 type AuditLog = archestraApiTypes.GetAuditLogResponses["200"];
 type AuditLogsPage = archestraApiTypes.GetAuditLogsResponses["200"];
-type ConnectionLogPage =
-  archestraApiTypes.GetConnectedClientLogResponses["200"];
-/**
- * prototype: the backend records only connected/disconnected (plus `via`).
- * The feed's finer action and the client's version ride along as extra
- * fields so the connection detail page can show them.
- */
-type ConnectionEvent = ConnectionLogPage["data"][number] & {
-  feedAction?: NonNullable<LogEvent["connection"]>["action"];
-  clientVersion?: string;
-};
-type Adoption = archestraApiTypes.GetAgentAdoptionResponses["200"];
-type AdoptionMember = Adoption["members"][number];
-type AdoptionUsage = archestraApiTypes.GetAgentAdoptionUsageResponses["200"];
 type AgentOption =
   archestraApiTypes.GetAgentOptionsResponses["200"]["data"][number];
 
@@ -257,46 +243,6 @@ export const unifiedLogsDetailHandlers: HttpHandler[] = [
     if (!event || event.source !== "audit") return;
     return HttpResponse.json(auditRecord(event));
   }),
-
-  // ===== Agent connections =====
-  http.get("/api/connected-clients/log", ({ request }) => {
-    const p = new URL(request.url).searchParams;
-    let rows = index().connections.map((e) => connectionRecord(e));
-    const startDate = time(p.get("startDate"));
-    const endDate = time(p.get("endDate"));
-    if (startDate !== null)
-      rows = rows.filter((r) => Date.parse(r.occurredAt) >= startDate);
-    if (endDate !== null)
-      rows = rows.filter((r) => Date.parse(r.occurredAt) <= endDate);
-    const action = p.get("action");
-    if (action) rows = rows.filter((r) => r.action === action);
-    const userId = p.get("userId");
-    if (userId) rows = rows.filter((r) => r.userId === userId);
-    const limit = Number(p.get("limit") ?? 50);
-    const offset = Number(p.get("cursor") ?? 0);
-    const body: ConnectionLogPage = {
-      data: rows.slice(offset, offset + limit),
-      pagination: {
-        limit,
-        nextCursor:
-          offset + limit < rows.length ? String(offset + limit) : null,
-        hasNext: offset + limit < rows.length,
-      },
-    };
-    return HttpResponse.json(body);
-  }),
-  http.get("/api/connected-clients/adoption/usage", ({ request }) => {
-    const p = new URL(request.url).searchParams;
-    return HttpResponse.json(adoptionUsage(p));
-  }),
-  http.get("/api/connected-clients/adoption/members", ({ request }) => {
-    const p = new URL(request.url).searchParams;
-    return HttpResponse.json(adoptionMembers(p));
-  }),
-  http.get("/api/connected-clients/adoption", ({ request }) => {
-    const p = new URL(request.url).searchParams;
-    return HttpResponse.json(adoption(p));
-  }),
 ];
 
 // ============================================================================
@@ -336,7 +282,6 @@ type Index = {
   useByConsultId: Map<string, ToolUse>;
   mcp: LogEvent[];
   audit: LogEvent[];
-  connections: LogEvent[];
   agentIds: Map<string, NonNullable<LogEvent["agent"]>>;
 };
 
@@ -432,7 +377,6 @@ function buildIndex(feed: LogEvent[]): Index {
     useByConsultId,
     mcp: feed.filter((e) => e.source === "mcp"),
     audit: feed.filter((e) => e.source === "audit"),
-    connections: feed.filter((e) => e.source === "connections"),
     agentIds,
   };
 }
@@ -1203,212 +1147,6 @@ function auditRecord(e: LogEvent): AuditLog {
         : "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0 Safari/537.36",
     impersonatedByEmail: null,
   };
-}
-
-// ============================================================================
-// Connection records
-// ============================================================================
-
-function connectionRecord(e: LogEvent): ConnectionEvent {
-  const c = e.connection;
-  const client = clientOf(c?.client);
-  const gateway = e.agent;
-  const disconnected = c?.action === "disconnected";
-  const platform = (["macos", "macos", "linux", "windows"] as const)[
-    Number.parseInt(shortHash(e.id).slice(0, 2), 16) % 4
-  ];
-  return {
-    id: e.id,
-    action: disconnected ? "disconnected" : "connected",
-    occurredAt: e.timestamp,
-    userId: actorId(e.actor),
-    userName: e.actor.name,
-    userEmail: e.actor.email ?? "",
-    clientId: client.id ?? slug(c?.client ?? "client"),
-    agentName: c?.client ?? "Client",
-    via:
-      c?.action === "authorized" || c?.action === "token_refreshed"
-        ? "oauthSignIn"
-        : "setup",
-    platform,
-    deviceName: `${slug(e.actor.name.split(" ")[0])}-${platform === "macos" ? "mbp" : platform === "linux" ? "ws" : "pc"}`,
-    mcpGateway:
-      gateway && gateway.kind !== "llm_proxy"
-        ? { id: gateway.id, name: gateway.name }
-        : null,
-    llmProxy: { id: "px-default", name: "Default LLM Proxy" },
-    includeSkills: c?.client === "Claude Code",
-    skillCount: c?.client === "Claude Code" ? 6 : 0,
-    disconnectedBy:
-      disconnected && e.status === "warning"
-        ? { id: "user-priya-raman", name: "Priya Raman" }
-        : null,
-    feedAction: c?.action,
-    clientVersion: c?.clientVersion,
-  };
-}
-
-function adoption(p: URLSearchParams): Adoption {
-  const { since, until, events } = windowEvents(p);
-  const users = new Map<string, LogActor>();
-  for (const e of getAllLogEvents())
-    if (e.actor.kind === "user" && e.actor.email)
-      users.set(actorId(e.actor), e.actor);
-  const members: AdoptionMember[] = [...users.entries()].map(
-    ([userId, user]) => {
-      const mine = events.filter((e) => actorId(e.actor) === userId);
-      const conns = getAllLogEvents().filter(
-        (e) => e.source === "connections" && actorId(e.actor) === userId,
-      );
-      const agents = new Map<string, AdoptionMember["agents"][number]>();
-      for (const c of conns) {
-        const name = c.connection?.client ?? "Client";
-        if (agents.has(name)) continue;
-        const lastGateway = mine.find(
-          (e) => e.source === "mcp" && e.client === name,
-        );
-        const lastLlm = mine.find(
-          (e) => e.source === "llm" && e.client === name,
-        );
-        agents.set(name, {
-          clientId: clientOf(name).id,
-          name,
-          status: lastGateway || lastLlm ? "active" : "inactive",
-          setupAt: c.timestamp,
-          signedIn: c.connection?.action !== "disconnected",
-          viaToken: false,
-          lastGatewayCallAt: lastGateway?.timestamp ?? null,
-          lastLlmCallAt: lastLlm?.timestamp ?? null,
-        });
-      }
-      const uses = (source: "mcp" | "llm") => {
-        const groups = new Map<
-          string,
-          {
-            via: { id: string | null; name: string };
-            agent: { clientId: string | null; name: string };
-            calls: number;
-            lastSeenAt: string;
-          }
-        >();
-        for (const e of mine) {
-          if (e.source !== source) continue;
-          const key = `${e.agent?.id}|${e.client}`;
-          const g = groups.get(key);
-          if (g) g.calls += 1;
-          else
-            groups.set(key, {
-              via: {
-                id: e.agent?.id ?? null,
-                name: e.agent?.name ?? "Unknown",
-              },
-              agent: {
-                clientId: clientOf(e.client).id,
-                name: e.client ?? "Unknown",
-              },
-              calls: 1,
-              lastSeenAt: e.timestamp,
-            });
-        }
-        return [...groups.values()];
-      };
-      const gatewayUses = uses("mcp");
-      const llmUses = uses("llm");
-      return {
-        userId,
-        name: user.name,
-        email: user.email ?? "",
-        status:
-          gatewayUses.length + llmUses.length > 0
-            ? "active"
-            : agents.size > 0
-              ? "inactive"
-              : "notConnected",
-        gatewayLastSeenAt: gatewayUses[0]?.lastSeenAt ?? null,
-        llmLastSeenAt: llmUses[0]?.lastSeenAt ?? null,
-        agents: [...agents.values()],
-        gatewayUses,
-        llmUses,
-      };
-    },
-  );
-  return { since, until, memberCount: members.length, members };
-}
-
-/** The members list over the mock's adoption: filtered, sorted and paged. */
-function adoptionMembers(p: URLSearchParams) {
-  const state = p.get("state");
-  const search = (p.get("search") ?? "").toLowerCase();
-  const limit = Number(p.get("limit") ?? 25);
-  const offset = Number(p.get("offset") ?? 0);
-  const order = ["notConnected", "inactive", "active"];
-  const sortBy = p.get("sortBy") ?? "state";
-  const dir = p.get("sortDirection") === "desc" ? -1 : 1;
-  const key = (m: AdoptionMember): string | number =>
-    sortBy === "state"
-      ? order.indexOf(m.status)
-      : sortBy === "gateway"
-        ? (m.gatewayLastSeenAt ?? "")
-        : sortBy === "llm"
-          ? (m.llmLastSeenAt ?? "")
-          : m.name || m.email;
-  const rows = adoption(p)
-    .members.filter(
-      (m) =>
-        (!state || m.status === state) &&
-        (!search ||
-          [m.name, m.email, ...m.agents.map((a) => a.name)]
-            .join(" ")
-            .toLowerCase()
-            .includes(search)),
-    )
-    .sort((a, b) => (key(a) < key(b) ? -dir : key(a) > key(b) ? dir : 0));
-  const totalPages = Math.ceil(rows.length / limit);
-  const currentPage = Math.floor(offset / limit) + 1;
-  return {
-    data: rows.slice(offset, offset + limit),
-    pagination: {
-      currentPage,
-      limit,
-      total: rows.length,
-      totalPages,
-      hasNext: currentPage < totalPages,
-      hasPrev: currentPage > 1,
-    },
-  };
-}
-
-function adoptionUsage(p: URLSearchParams): AdoptionUsage {
-  const { since, until, events } = windowEvents(p);
-  const days = new Map<
-    string,
-    { date: string; gatewayCalls: number; llmCalls: number }
-  >();
-  for (let t = Date.parse(since); t <= Date.parse(until); t += 86_400_000) {
-    const date = new Date(t).toISOString().slice(0, 10);
-    days.set(date, { date, gatewayCalls: 0, llmCalls: 0 });
-  }
-  for (const e of events) {
-    const day = days.get(e.timestamp.slice(0, 10));
-    if (!day) continue;
-    if (e.source === "mcp") day.gatewayCalls += 1;
-    if (e.source === "llm") day.llmCalls += 1;
-  }
-  return { since, until, days: [...days.values()] };
-}
-
-function windowEvents(p: URLSearchParams) {
-  const until = p.get("endDate") ?? new Date().toISOString();
-  const since =
-    p.get("startDate") ??
-    new Date(Date.parse(until) - 30 * 86_400_000).toISOString();
-  const from = Date.parse(since);
-  const to = Date.parse(until);
-  const events = getAllLogEvents().filter((e) => {
-    const t = Date.parse(e.timestamp);
-    return t >= from && t <= to;
-  });
-  return { since, until, events };
 }
 
 // ============================================================================

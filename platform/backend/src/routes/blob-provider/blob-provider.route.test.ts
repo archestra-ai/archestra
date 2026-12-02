@@ -663,7 +663,7 @@ describe("blob provider routes", () => {
       config: s3Config({ authMethod: "default_chain" }),
     });
     const role = await makeCustomRole(organizationId, {
-      permission: { costExport: ["read", "create"], llmCost: ["read"] },
+      permission: { costExport: ["read", "create"], usage: ["read"] },
     });
     user = await makeUser();
     await makeMember(user.id, organizationId, { role: role.role });

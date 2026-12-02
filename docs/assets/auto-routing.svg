@@ -1,0 +1,218 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" width="800" height="420" role="img" aria-label="Before Archestra, every task goes to the most expensive frontier model. With Archestra Auto Routing, easy tasks go to a fast model, medium tasks to a normal model, and hard tasks to the smart model.">
+  <title>Auto Routing: before and after Archestra</title>
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+
+      /* 11s loop: 0-44% Before, 48-96% With Archestra, 96-100% reset */
+      .phase-before { animation: showBefore 11s ease-in-out infinite; }
+      .phase-after  { animation: showAfter  11s ease-in-out infinite; }
+
+      @keyframes showBefore {
+        0%, 42%  { opacity: 1; }
+        47%, 96% { opacity: 0; }
+        100%     { opacity: 1; }
+      }
+      @keyframes showAfter {
+        0%, 44%  { opacity: 0; }
+        49%, 94% { opacity: 1; }
+        99%, 100%{ opacity: 0; }
+      }
+
+      /* Animated dashed flow along paths */
+      .flow-gray {
+        stroke-dasharray: 6 6;
+        animation: dashMove 1.2s linear infinite;
+      }
+      .flow-orange {
+        stroke-dasharray: 7 7;
+        animation: dashMove 1s linear infinite;
+      }
+      @keyframes dashMove {
+        from { stroke-dashoffset: 28; }
+        to   { stroke-dashoffset: 0; }
+      }
+
+      /* Dimmed Fast/Normal tiles in Before phase, lit up in After phase */
+      .tier-idle-dim { animation: tierDim 11s ease-in-out infinite; }
+      @keyframes tierDim {
+        0%, 42%  { opacity: 0.42; }
+        49%, 94% { opacity: 1; }
+        99%, 100%{ opacity: 0.42; }
+      }
+
+      /* Subtle pulse on Archestra hub in After phase */
+      .hub-ring {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: hubPulse 2.4s ease-in-out infinite;
+      }
+      @keyframes hubPulse {
+        0%, 100% { transform: scale(1); opacity: 0.35; }
+        50%      { transform: scale(1.06); opacity: 0.12; }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .phase-before { animation: none; opacity: 0; }
+        .phase-after  { animation: none; opacity: 1; }
+        .tier-idle-dim { animation: none; opacity: 1; }
+        .flow-gray, .flow-orange, .hub-ring { animation: none; }
+      }
+    </style>
+
+    <!-- Soft card shadow -->
+    <filter id="cardShadow" x="-8%" y="-8%" width="116%" height="124%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#1e1c1a" flood-opacity="0.06"/>
+    </filter>
+    <filter id="orangeGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#d97757" flood-opacity="0.22"/>
+    </filter>
+
+    <!-- Reusable vendor logos -->
+    <g id="logo-archestra">
+      <path d="M13.8357 1.67009C13.3507 0.643397 12.3441 0 11.2049 0C10.0656 0 9.05908 0.638834 8.5741 1.67009L7.02765 4.96463C6.6113 5.84987 6.6113 6.86288 7.02307 7.74812L8.39566 10.6822C8.51919 10.9514 8.50089 11.248 8.34076 11.4944C8.18062 11.7454 7.91983 11.8868 7.62243 11.8868H5.86552C4.58902 11.8868 3.41774 12.6306 2.87786 13.7805L0 19.8951H2.6857L5.07857 14.8118C5.22041 14.5106 5.53153 14.3144 5.86552 14.3144H7.62243C8.74796 14.3144 9.78197 13.7486 10.3905 12.7995C10.9944 11.8503 11.0722 10.6776 10.5964 9.66005L9.22379 6.72599C9.11398 6.49327 9.11398 6.22404 9.22379 5.99132L10.7702 2.69679C10.8755 2.4732 11.0631 2.423 11.2003 2.423C11.3376 2.423 11.5252 2.46863 11.6304 2.69679L18.26 16.7967C18.3606 17.0112 18.2737 17.1846 18.2325 17.253C18.1914 17.3169 18.0678 17.4721 17.8299 17.4721H10.1754V19.8996H17.8299C18.8319 19.8996 19.747 19.3977 20.2823 18.5535C20.8176 17.7094 20.8862 16.669 20.4607 15.7655L13.8311 1.66552L13.8357 1.67009Z"/>
+    </g>
+    <g id="logo-google">
+      <path d="M37 20.034C27.8809 20.5837 20.5808 27.8809 20.0326 37H19.966C19.4163 27.8809 12.1177 20.5837 3 20.034V19.9674C12.1191 19.4163 19.4163 12.1191 19.966 3H20.0326C20.5822 12.1191 27.8809 19.4163 37 19.9674V20.034Z"/>
+    </g>
+    <g id="logo-openai">
+      <path d="M32.8377 17.282C33.2127 16.25 33.3072 15.218 33.2127 14.1875C33.1197 13.1571 32.7447 12.1251 32.2752 11.1876C31.4322 9.78209 30.2127 8.6571 28.8072 8.0001C27.3072 7.34461 25.7127 7.15711 24.1197 7.53211C23.3698 6.78212 22.5253 6.12512 21.5878 5.65713C20.6503 5.18913 19.5253 5.00013 18.4948 5.00013C16.8851 4.99074 15.3125 5.48246 13.9948 6.40712C12.6824 7.34311 11.7449 8.6571 11.2754 10.1571C10.1504 10.4376 9.21289 10.9071 8.27539 11.4696C7.4324 12.1251 6.77541 12.9696 6.21291 13.8126C5.36992 15.2195 5.08792 16.8125 5.27542 18.407C5.46399 19.9968 6.11605 21.496 7.1504 22.718C6.79608 23.7086 6.66795 24.7659 6.77541 25.8124C6.86991 26.8444 7.2449 27.8749 7.7129 28.8124C8.55739 30.2194 9.77538 31.3444 11.1824 31.9999C12.6824 32.6569 14.2753 32.8444 15.8698 32.4694C16.6198 33.2194 17.4628 33.8749 18.4003 34.3444C19.3378 34.8139 20.4628 34.9999 21.4948 34.9999C23.1043 35.0097 24.6769 34.5185 25.9947 33.5944C27.3072 32.6569 28.2447 31.3444 28.7127 29.8444C29.7719 29.6432 30.7682 29.1934 31.6197 28.5319C32.4627 27.8749 33.2127 27.1249 33.6822 26.1874C34.5251 24.7819 34.8071 23.1875 34.6196 21.5945C34.4322 20 33.8697 18.5015 32.8377 17.282ZM21.5878 33.0304C20.0878 33.0304 18.9628 32.5609 17.9323 31.7179C17.9323 31.7179 18.0253 31.6234 18.1198 31.6234L24.1197 28.1554C24.2862 28.0803 24.4196 27.9469 24.4947 27.7804C24.5698 27.636 24.6021 27.4731 24.5877 27.3109V18.875L27.1197 20.375V27.3124C27.1455 28.0547 27.0215 28.7945 26.755 29.4878C26.4885 30.181 26.085 30.8134 25.5687 31.3473C25.0523 31.8811 24.4337 32.3054 23.7497 32.5949C23.0658 32.8843 22.3305 33.0314 21.5878 33.0304ZM9.49488 27.8749C8.83789 26.7499 8.55739 25.4374 8.83789 24.125C8.83789 24.125 8.93239 24.2195 9.02539 24.2195L15.0253 27.6874C15.1693 27.7638 15.3325 27.7966 15.4948 27.7819C15.6823 27.7819 15.8698 27.7819 15.9628 27.6874L23.2753 23.4695V26.3749L17.1823 29.9374C16.5506 30.3042 15.8527 30.5427 15.1287 30.6393C14.4046 30.7358 13.6686 30.6884 12.9629 30.4999C11.4629 30.1249 10.2449 29.1874 9.49488 27.8749ZM7.9004 14.8445C8.56239 13.7234 9.58826 12.8627 10.8074 12.4056V19.532C10.8074 19.718 10.8074 19.907 10.9004 20C10.9755 20.1665 11.1089 20.2998 11.2754 20.375L18.5878 24.5944L16.0573 26.0944L10.0574 22.625C9.41842 22.2639 8.85742 21.7797 8.40684 21.2004C7.95627 20.6211 7.62506 19.9582 7.4324 19.25C7.05741 17.8445 7.1504 16.157 7.9004 14.8445ZM28.6197 19.625L21.3073 15.407L23.8377 13.9071L29.8377 17.375C30.7752 17.9375 31.5252 18.6875 31.9947 19.625C32.4642 20.5625 32.7447 21.5945 32.6502 22.7195C32.5603 23.7755 32.1699 24.7837 31.5252 25.6249C30.8697 26.4694 30.0252 27.1249 28.9947 27.4999V20.375C28.9947 20.1875 28.9947 20 28.9002 19.907C28.9002 19.907 28.8072 19.718 28.6197 19.625ZM31.1502 15.875C31.1502 15.875 31.0572 15.782 30.9627 15.782L24.9627 12.3126C24.7752 12.2196 24.6822 12.2196 24.4947 12.2196C24.3072 12.2196 24.1197 12.2196 24.0252 12.3126L16.7128 16.532V13.6251L22.8073 10.0626C23.7448 9.50009 24.7752 9.31259 25.9002 9.31259C26.9322 9.31259 27.9627 9.68759 28.9002 10.3446C29.7447 11.0001 30.4947 11.8446 30.8697 12.7821C31.2447 13.7196 31.3377 14.8445 31.1502 15.875ZM15.4003 21.125L12.8699 19.625V12.5946C12.8699 11.5626 13.1503 10.4376 13.7128 9.59459C14.2753 8.6571 15.1198 8.0001 16.0573 7.53211C17.0127 7.05249 18.0956 6.88812 19.1503 7.06261C20.1823 7.15711 21.2128 7.62511 22.0573 8.2821C22.0573 8.2821 21.9628 8.3751 21.8698 8.3751L15.8698 11.8446C15.7033 11.9197 15.57 12.0531 15.4948 12.2196C15.4003 12.4071 15.4003 12.5001 15.4003 12.6876V21.125ZM16.7128 18.125L19.9948 16.25L23.2753 18.125V21.875L19.9948 23.75L16.7128 21.875V18.125Z"/>
+    </g>
+    <g id="logo-anthropic">
+      <path d="M26.9568 9.88184H22.1265L30.7753 31.7848H35.4917L26.9568 9.88184ZM13.028 9.88184L4.4917 31.7848H9.32203L11.2305 27.1793H20.2166L22.0126 31.6724H26.8444L18.0832 9.88184H13.028ZM12.5783 23.1361L15.4987 15.3853L18.5315 23.1361H12.5783Z"/>
+    </g>
+  </defs>
+
+  <!-- Canvas background matching site docs surface -->
+  <rect x="0" y="0" width="800" height="420" rx="16" fill="#fbf3ec"/>
+  <rect x="0.5" y="0.5" width="799" height="419" rx="15.5" fill="none" stroke="#e8d1c4"/>
+
+  <!-- Top status pill: BEFORE -->
+  <g class="phase-before">
+    <rect x="28" y="22" width="184" height="28" rx="14" fill="#f0e6dc" stroke="#e8d1c4"/>
+    <circle cx="44" cy="36" r="4" fill="#877a72"/>
+    <text x="56" y="40" font-size="11.5" font-weight="600" fill="#574f4a" letter-spacing="0.03em">WITHOUT AUTO ROUTING</text>
+  </g>
+
+  <!-- Top status pill: AFTER -->
+  <g class="phase-after">
+    <rect x="28" y="22" width="228" height="28" rx="14" fill="#ffffff" stroke="#d97757" stroke-width="1.2"/>
+    <circle cx="44" cy="36" r="4" fill="#d97757"/>
+    <text x="56" y="40" font-size="11.5" font-weight="600" fill="#d97757" letter-spacing="0.03em">WITH ARCHESTRA AUTO ROUTING</text>
+  </g>
+
+  <!-- Column headers -->
+  <text x="32" y="76" font-size="11" font-weight="600" fill="#877a72" letter-spacing="0.06em">INCOMING SESSIONS</text>
+  <text x="566" y="76" font-size="11" font-weight="600" fill="#877a72" letter-spacing="0.06em">MODELS</text>
+
+  <!-- ================= PHASE 1 WIRES: BEFORE (all gray → Smart) ================= -->
+  <g class="phase-before" fill="none">
+    <!-- Easy → Smart -->
+    <path d="M 244 128 C 360 128, 430 310, 562 310" stroke="#c8b4a9" stroke-width="2" class="flow-gray"/>
+    <!-- Medium → Smart -->
+    <path d="M 244 218 C 370 218, 440 318, 562 318" stroke="#c8b4a9" stroke-width="2" class="flow-gray"/>
+    <!-- Hard → Smart -->
+    <path d="M 244 316 C 370 316, 440 326, 562 326" stroke="#c8b4a9" stroke-width="2" class="flow-gray"/>
+
+    <!-- Subtle label in the middle explaining the problem -->
+    <rect x="330" y="188" width="166" height="44" rx="10" fill="#f4e8e0" stroke="#e8d1c4"/>
+    <text x="413" y="207" text-anchor="middle" font-size="12" font-weight="600" fill="#574f4a">Every session hardcoded</text>
+    <text x="413" y="223" text-anchor="middle" font-size="11" fill="#877a72">to the frontier model</text>
+  </g>
+
+  <!-- ================= PHASE 2 WIRES & HUB: WITH ARCHESTRA ================= -->
+  <g class="phase-after" fill="none">
+    <!-- Sessions → Archestra hub -->
+    <path d="M 244 128 C 296 128, 304 202, 344 208" stroke="#d97757" stroke-width="2.2" class="flow-orange"/>
+    <path d="M 244 218 L 344 218" stroke="#d97757" stroke-width="2.2" class="flow-orange"/>
+    <path d="M 244 316 C 296 316, 304 234, 344 228" stroke="#d97757" stroke-width="2.2" class="flow-orange"/>
+
+    <!-- Archestra hub → Fast / Normal / Smart -->
+    <path d="M 468 206 C 510 200, 518 128, 562 128" stroke="#d97757" stroke-width="2.2" class="flow-orange"/>
+    <path d="M 468 218 L 562 218" stroke="#d97757" stroke-width="2.2" class="flow-orange"/>
+    <path d="M 468 230 C 510 236, 518 316, 562 316" stroke="#d97757" stroke-width="2.2" class="flow-orange"/>
+
+    <!-- Archestra Auto Router Hub -->
+    <rect x="342" y="158" width="128" height="120" rx="18" fill="none" stroke="#d97757" stroke-width="2" class="hub-ring"/>
+    <rect x="346" y="162" width="120" height="112" rx="16" fill="#ffffff" stroke="#d97757" stroke-width="1.8" filter="url(#orangeGlow)"/>
+    <rect x="385" y="176" width="42" height="42" rx="11" fill="#d97757"/>
+    <use href="#logo-archestra" transform="translate(394, 186) scale(1.1)" fill="#ffffff"/>
+    <text x="406" y="236" text-anchor="middle" font-size="13" font-weight="700" fill="#1e1c1a">Auto Router</text>
+    <rect x="372" y="245" width="68" height="19" rx="6" fill="#fbf3ec" stroke="#e8d1c4"/>
+    <text x="406" y="258" text-anchor="middle" font-size="10.5" font-weight="600" fill="#d97757" class="mono">auto</text>
+  </g>
+
+  <!-- ================= LEFT COLUMN: 3 SESSION CARDS ================= -->
+  <!-- Card 1: Easy -->
+  <g filter="url(#cardShadow)">
+    <rect x="28" y="92" width="216" height="72" rx="12" fill="#ffffff" stroke="#e8d1c4"/>
+    <rect x="42" y="106" width="44" height="18" rx="9" fill="#f0e6dc"/>
+    <text x="64" y="118.5" text-anchor="middle" font-size="10" font-weight="600" fill="#574f4a">SIMPLE</text>
+    <text x="42" y="140" font-size="13" font-weight="600" fill="#1e1c1a">"Fix a typo in README"</text>
+    <text x="42" y="155" font-size="11" fill="#877a72">Quick edit · short session</text>
+  </g>
+
+  <!-- Card 2: Normal -->
+  <g filter="url(#cardShadow)">
+    <rect x="28" y="182" width="216" height="72" rx="12" fill="#ffffff" stroke="#e8d1c4"/>
+    <rect x="42" y="196" width="62" height="18" rx="9" fill="#f0e6dc"/>
+    <text x="73" y="208.5" text-anchor="middle" font-size="10" font-weight="600" fill="#574f4a">STANDARD</text>
+    <text x="42" y="230" font-size="13" font-weight="600" fill="#1e1c1a">"Summarize Slack thread"</text>
+    <text x="42" y="245" font-size="11" fill="#877a72">Everyday work · multi-turn</text>
+  </g>
+
+  <!-- Card 3: Smart -->
+  <g filter="url(#cardShadow)">
+    <rect x="28" y="280" width="216" height="72" rx="12" fill="#ffffff" stroke="#e8d1c4"/>
+    <rect x="42" y="294" width="54" height="18" rx="9" fill="#f0e6dc"/>
+    <text x="69" y="306.5" text-anchor="middle" font-size="10" font-weight="600" fill="#574f4a">COMPLEX</text>
+    <text x="42" y="328" font-size="13" font-weight="600" fill="#1e1c1a">"Refactor auth middleware"</text>
+    <text x="42" y="343" font-size="11" fill="#877a72">Deep reasoning · heavy tools</text>
+  </g>
+
+  <!-- ================= RIGHT COLUMN: 3 MODEL TILES ================= -->
+  <!-- Fast tier: Google -->
+  <g class="tier-idle-dim" filter="url(#cardShadow)">
+    <rect x="564" y="92" width="208" height="72" rx="12" fill="#ffffff" stroke="#e8d1c4"/>
+    <rect x="578" y="108" width="40" height="40" rx="10" fill="#f4e8e0"/>
+    <use href="#logo-google" transform="translate(586, 116) scale(0.6)" fill="#1e1c1a"/>
+    <text x="630" y="122" font-size="13.5" font-weight="700" fill="#1e1c1a">Fast</text>
+    <text x="630" y="140" font-size="11.5" fill="#675d57">e.g. Gemini Flash</text>
+    <text x="756" y="122" text-anchor="end" font-size="12" font-weight="700" fill="#3f8f5a">$</text>
+  </g>
+
+  <!-- Normal tier: OpenAI -->
+  <g class="tier-idle-dim" filter="url(#cardShadow)">
+    <rect x="564" y="182" width="208" height="72" rx="12" fill="#ffffff" stroke="#e8d1c4"/>
+    <rect x="578" y="198" width="40" height="40" rx="10" fill="#f4e8e0"/>
+    <use href="#logo-openai" transform="translate(586, 206) scale(0.6)" fill="#1e1c1a"/>
+    <text x="630" y="212" font-size="13.5" font-weight="700" fill="#1e1c1a">Normal</text>
+    <text x="630" y="230" font-size="11.5" fill="#675d57">e.g. GPT-5</text>
+    <text x="756" y="212" text-anchor="end" font-size="12" font-weight="700" fill="#675d57">$$</text>
+  </g>
+
+  <!-- Smart tier: Anthropic -->
+  <g filter="url(#cardShadow)">
+    <rect x="564" y="280" width="208" height="72" rx="12" fill="#ffffff" stroke="#e8d1c4"/>
+    <rect x="578" y="296" width="40" height="40" rx="10" fill="#f4e8e0"/>
+    <use href="#logo-anthropic" transform="translate(586, 304) scale(0.6)" fill="#1e1c1a"/>
+    <text x="630" y="310" font-size="13.5" font-weight="700" fill="#1e1c1a">Smart</text>
+    <text x="630" y="328" font-size="11.5" fill="#675d57">e.g. Claude Opus</text>
+    <text x="756" y="310" text-anchor="end" font-size="12" font-weight="700" fill="#877a72">$$$$</text>
+  </g>
+
+  <!-- ================= BOTTOM SUMMARY BAR ================= -->
+  <g class="phase-before">
+    <rect x="28" y="372" width="744" height="30" rx="8" fill="#f0e6dc"/>
+    <text x="400" y="391" text-anchor="middle" font-size="12" font-weight="600" fill="#574f4a">
+      Simple, standard, and complex sessions all pay frontier prices ($$$$)
+    </text>
+  </g>
+  <g class="phase-after">
+    <rect x="28" y="372" width="744" height="30" rx="8" fill="#ffffff" stroke="#e8d1c4"/>
+    <text x="400" y="391" text-anchor="middle" font-size="12" font-weight="600" fill="#1e1c1a">
+      Each session is routed once on its first message and stays pinned · <tspan fill="#3f8f5a">stays within your daily budget</tspan>
+    </text>
+  </g>
+</svg>

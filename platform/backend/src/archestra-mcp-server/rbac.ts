@@ -96,10 +96,12 @@ export const TOOL_PERMISSIONS: Record<
   propose_guardrails_server_rules_change: null,
   get_guardrails_server_rules_change_status: null,
   list_runtime_credentials: { resource: "credential", action: "read" },
-  get_runtime_credential: { resource: "credential", action: "read" },
-  create_runtime_credential: { resource: "credential", action: "create" },
-  update_runtime_credential: { resource: "credential", action: "update" },
-  delete_runtime_credential: { resource: "credential", action: "delete" },
+  // As on the REST routes, the credential service decides: a credential just
+  // for the caller is self-service, and the rest are checked per credential.
+  get_runtime_credential: null,
+  create_runtime_credential: null,
+  update_runtime_credential: null,
+  delete_runtime_credential: null,
   request_runtime_credential_setup: {
     resource: "credential",
     action: "create",
@@ -776,8 +778,6 @@ const SCOPED_RESOURCE_TOOLS: Partial<
   patch_agent_skill_policy: { resource: "agent", action: "update" },
   get_mcp_gateway: { resource: "mcpGateway", action: "read" },
   edit_mcp_gateway: { resource: "mcpGateway", action: "update" },
-  update_runtime_credential: { resource: "credential", action: "update" },
-  delete_runtime_credential: { resource: "credential", action: "delete" },
 };
 
 /** Actions only a stored grant confers: no role holds them. */

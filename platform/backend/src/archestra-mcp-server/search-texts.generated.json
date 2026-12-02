@@ -72,7 +72,7 @@
     "searchText": "create new AI agent assistant, set name description system prompt, model API key, assign MCP tools, knowledge bases connectors, sub-agent delegation, progressive subagent loading, labels emoji icon, suggested prompts, container runtime Claude Code Codex custom image, network egress policy, sharing permissions grants users teams"
   },
   "create_environment": {
-    "definitionHash": "f1de591f855bfb50ca2727245676d3949c9c85a4e616eb4cbfac85e2a0c8b914",
+    "definitionHash": "dd769b39d2f06517e4ce903ef27ffe9f75191136b5f91f71ccfb59b096eeaa5b",
     "searchText": "create deployment environment for MCP servers, Kubernetes namespace, network policy, trusted image registries"
   },
   "create_guardrails_repository": {
@@ -120,8 +120,8 @@
     "searchText": "create custom role with permissions, RBAC access control, define new role"
   },
   "create_runtime_credential": {
-    "definitionHash": "37e8d3dbf25c45c4edd1696640e4b4b45573a244987456becae4f114206198e3",
-    "searchText": "create runtime credential metadata definition, add secret, GitHub App credential with app ID, installation ID, client ID, GitHub App user, GitLab token, configure integration authentication, personal or organization credential, set up access token, connect private key"
+    "definitionHash": "6028e61bbdb0bd50c724ff0fc33e9c68e2e9498ac913f69e85212cd0f864ee44",
+    "searchText": "create credential definition metadata, personal credential just for me, organization or shared credential, GitHub App, token, API key placeholder, derive key from name, initial grants"
   },
   "create_schedule_trigger": {
     "definitionHash": "bc13a85a8f81502410ff405de6f23bb7b15b34c3a0cc4674caab103580498be1",
@@ -812,11 +812,11 @@
     "searchText": "change Connect page settings, default MCP gateway, shown clients, client provider keys, offer skills and LLM proxy, onboarding connection options"
   },
   "update_default_environment": {
-    "definitionHash": "689da0707dfccdb57e8ee6a0e1264cef41a1c910c2510421294f6a037e8b97ae",
+    "definitionHash": "ab807fa5258be4987e1f96ec3cb5c17a21a81a3e2c4c3a575116206a315fc394",
     "searchText": "change default environment for MCP deployments, name, description, Kubernetes namespace, network policy, image validation, trusted registries"
   },
   "update_environment": {
-    "definitionHash": "f62bcd2cd09488ab86800e0acad0bb96529819adeb9ff37c4e63ccc6434e7e3a",
+    "definitionHash": "c20f0e5f043159b0ab8482f2d7d66f1b2ba65fe3d49b52128f53fa09a477d1d1",
     "searchText": "edit deployment environment, rename, namespace, network policy, image validation, resource defaults"
   },
   "update_guardrails_policy": {

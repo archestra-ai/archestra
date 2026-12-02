@@ -85,6 +85,51 @@ test("credential tools create, list, update, and delete definitions without expo
 
 // Two saves can both pass the name check before either writes. The second is
 // then refused by the database, and the tool answers as the check does.
+test("a member without credential:create adds a credential just for them, but not an organization one, as on the route", async ({
+  makeAgent,
+  makeMember,
+  makeOrganization,
+  makeUser,
+  seedAndAssignArchestraTools,
+}) => {
+  const organization = await makeOrganization();
+  const user = await makeUser();
+  await makeMember(user.id, organization.id, { role: "member" });
+  const agent = await makeAgent({
+    organizationId: organization.id,
+    authorId: user.id,
+  });
+  await seedAndAssignArchestraTools(agent.id);
+  const context: ArchestraContext = {
+    agent: { id: agent.id, name: agent.name },
+    agentId: agent.id,
+    organizationId: organization.id,
+    userId: user.id,
+  };
+  const create = (args: Record<string, unknown>) =>
+    executeArchestraTool(
+      getArchestraToolFullName("create_runtime_credential"),
+      { kind: "secret", ...args },
+      context,
+    );
+
+  const personal = await create({
+    name: "My token",
+    allowPersonal: true,
+    allowOrganization: false,
+  });
+  const shared = await create({
+    name: "Team token",
+    allowPersonal: false,
+    allowOrganization: true,
+  });
+
+  expect(personal.isError, JSON.stringify(personal.content)).toBeFalsy();
+  expect(personal.structuredContent).toMatchObject({ name: "My token" });
+  expect(shared.isError).toBe(true);
+  expect(JSON.stringify(shared.content)).toContain("credential:create");
+});
+
 test("create_runtime_credential that loses a race for the name answers with the name sentence", async ({
   makeMember,
   makeOrganization,

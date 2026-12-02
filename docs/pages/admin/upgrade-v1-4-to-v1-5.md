@@ -9,12 +9,6 @@ draft: true
 
 <!-- Draft: `draft: true` keeps this page off the docs site. Add each operator-facing v1.5 change here as it lands on main. Before 1.5.0, finish the page with the archestra-upgrade-guide skill and remove `draft: true`. Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 
-## What Changes for Your Deployment
-
-### Behavior Changes
-
-- **Agent Runtime accounts (upgrading from before v1.4.39):** a runtime's previous **Claude account** setting now serves only as a starting default for new agents and no longer restricts what agents on that runtime can use. Existing agents keep running on the account they already had. To lock every agent on a runtime to one account kind, set an [account rule](/docs/agents/runtime#choose-the-account-a-run-uses) on the runtime in **Settings → Agents → Runtimes**.
-
 ## Helm Values
 
 A v1.4 values file renders with the v1.5 chart, but these keys need changes:

@@ -516,6 +516,19 @@ export const SHOTS: Shot[] = [
     viewport: { width: 1440, height: 1040 },
   },
   {
+    asset: "automated_screenshots/agents-runtime_runtime-picker",
+    route: () => "/agents/new",
+    prepare: async (page) => {
+      await page.getByText("Claude Code", { exact: true }).first().click();
+      await page.locator(".monaco-editor").first().waitFor();
+      await page.waitForLoadState("networkidle");
+      await page.locator("input").first().blur();
+      await page
+        .getByRole("heading", { name: "Runtime", exact: true })
+        .scrollIntoViewIfNeeded();
+    },
+  },
+  {
     asset: "automated_screenshots/agents-runtime-setup_runtime-tiers",
     route: () => "/settings/agents/runtimes",
     beforeNavigate: showRuntimeTierSettings,

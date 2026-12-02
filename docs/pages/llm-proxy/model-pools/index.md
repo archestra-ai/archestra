@@ -112,29 +112,18 @@ Some members can't take a request because their model doesn't support what it ne
 
 An app uses a pool once you add the pool to its [standard virtual key](/docs/llm-proxy/authentication#standard-virtual-keys) or [OAuth client](/docs/llm-proxy/authentication#oauth-clients). People signed in through [Connect](/docs/get-started/connect) or an identity provider use it when they can already use one of its members' keys.
 
-To add a pool, edit the virtual key or OAuth client and pick the pool under **Model pools**. Setting **Model pools** needs [`llmModel:update`](/docs/reference/permissions#llmModel:update).
-
 ## Use a Pool
 
 Clients ask for the pool's name as the model, the same way they ask for any model on the [LLM Proxy](/docs/llm-proxy#start-using-it). A pool named after a model needs no client change.
 
-```bash
-curl "https://<archestra-host>/v1/unified-model/chat/completions" \
-  -H "Authorization: Bearer $ARCHESTRA_VIRTUAL_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"Hello"}]}'
-```
-
-- **Claude Code:** for a pool not named after a Claude model, pick it with `claude --model gpt-6.1-sol`. Set `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to the smallest context window among the pool's members, since Claude Code assumes 200k for a model name it doesn't know.
-- **Chat:** open the model menu, go to **Key**, and pick the pool under **Model pools**.
-- **Agents:** in the agent's form, pick the pool under **Model pools** in the key picker. An agent on an [Agent Runtime](/docs/agents/runtime) can't pick a pool. Its requests go through a pool when the agent's model has the pool's name and its provider key is one of the pool's members.
+- For a pool not named after a Claude model, set `CLAUDE_CODE_MAX_CONTEXT_TOKENS` in Claude Code to the smallest context window among the pool's members, since Claude Code assumes 200k for a model name it doesn't know.
+- An agent on an [Agent Runtime](/docs/agents/runtime) can't pick a pool directly.
 
 ## See Which Member Answered
 
 Open a request in [Logs](/docs/insights/logs) under **Logs → LLM Proxy** to see which member answered it. Under **Model pool**, the request lists every member it tried, in order: the one that answered, any that failed and why, such as **429 · rate limited**, and the ones it didn't need.
 
 - Each try is billed at its member's [token price](/docs/llm-proxy/cost-controls#where-token-prices-come-from). A refused try costs $0.
-- To see a failover before a real outage, change the order 1 member's model to an ID that doesn't exist and send a request. The log shows the failed try and the answer from order 2. Then put the model back.
 
 ## Mixing Providers
 

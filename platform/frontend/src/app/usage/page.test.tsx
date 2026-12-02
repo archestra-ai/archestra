@@ -170,6 +170,8 @@ beforeEach(() => {
     toJSON: () => ({}),
   });
   server.use(
+    // Model rows look up their provider's logo here.
+    http.get(`${origin}/api/llm-models/available`, () => HttpResponse.json([])),
     http.get(`${origin}/api/statistics/:kind`, async ({ request, params }) => {
       requests.push(new URL(request.url));
       if (pending) await delay("infinite");
@@ -329,7 +331,7 @@ describe("OrganizationCostsPage", () => {
       expect(await screen.findByRole("option", { name })).toBeVisible();
     expect(screen.queryByTestId("my-usage-summary")).not.toBeInTheDocument();
   });
-  it("summarizes metered, subscription, request, token and active-person totals", async () => {
+  it("summarizes metered spend, request, token, agent and active-person totals", async () => {
     users = [
       {
         userId: "one",
@@ -340,11 +342,13 @@ describe("OrganizationCostsPage", () => {
     ];
     show();
     await screen.findAllByText("$8.25");
-    expect(screen.getByText("$14.50")).toBeInTheDocument();
     expect(screen.getByText("5.2K")).toBeInTheDocument();
+    expect(screen.getByText("Agent sessions")).toBeInTheDocument();
+    expect(screen.getByText("Tool calls")).toBeInTheDocument();
+    // The subscription estimate stays in the explorer, not the tiles.
     expect(
-      screen.getByText("Usage at API rates, not a bill"),
-    ).toBeInTheDocument();
+      screen.queryByText("Usage at API rates, not a bill"),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByText("Active people").parentElement?.parentElement,
     ).toHaveTextContent(/^Active people1/);
@@ -1059,7 +1063,7 @@ describe("OrganizationCostsPage", () => {
       name: /^Show /,
     });
     expect(metricButton).toHaveTextContent("Billed spend");
-    fireEvent.keyDown(metricButton, { key: "Enter" });
+    fireEvent.click(metricButton);
     const options = (await screen.findAllByRole("option")).map(
       (item) => item.textContent,
     );

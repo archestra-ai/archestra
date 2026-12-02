@@ -53,9 +53,10 @@ const NO_PERSON = new Set(["?", "none", "unattributed", "__unattributed__"]);
 export function useRowMarks(
   group: string | undefined,
 ): (row: { key: string; label: string }) => RowMark | undefined {
-  const { data: session } = useSession();
-  const canReadModels = useHasPermissions({ llmModel: ["read"] }).data;
-  const canReadAgents = useHasPermissions({ agent: ["read"] }).data;
+  // Optional chaining: these load lazily and may have nothing yet.
+  const session = useSession()?.data;
+  const canReadModels = useHasPermissions({ llmModel: ["read"] })?.data;
+  const canReadAgents = useHasPermissions({ agent: ["read"] })?.data;
   const models = useLlmModels({ enabled: group === "model" && canReadModels });
   const agents = useAllMatchingProfiles(
     { agentTypes: ["agent", "profile", "mcp_gateway"] },

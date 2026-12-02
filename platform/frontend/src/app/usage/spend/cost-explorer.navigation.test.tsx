@@ -81,6 +81,24 @@ beforeEach(() => {
   vi.mocked(useHasPermissions).mockReturnValue({ data: true } as ReturnType<
     typeof useHasPermissions
   >);
+  // The agent tiles and the row logos read these.
+  server.use(
+    http.get(`${origin}/api/statistics/agent-usage`, () =>
+      HttpResponse.json({
+        data: [],
+        totals: {
+          requests: 0,
+          failedRequests: 0,
+          toolCalls: 0,
+          sessions: 0,
+          totalTokens: 0,
+          billedCost: 0,
+          subscriptionCost: 0,
+        },
+      }),
+    ),
+    http.get(`${origin}/api/llm-models/available`, () => HttpResponse.json([])),
+  );
 });
 
 it("opens Limits with the selected model and clears only the context when selection is cleared", () => {
@@ -114,14 +132,16 @@ it("does not offer a Limits action without llmLimit read permission", () => {
   ).not.toBeInTheDocument();
 });
 
-it("distinguishes API and billed spend from subscription estimates and explains token reporting", () => {
+it("shows API spend beside agent usage and explains token reporting", async () => {
   renderExplorer();
   expect(screen.getByText("API spend")).toBeInTheDocument();
-  expect(screen.getByText("Subscription usage estimate")).toBeInTheDocument();
-  fireEvent.keyDown(screen.getByRole("button", { name: "Show Billed spend" }), {
-    key: "Enter",
-  });
-  fireEvent.click(screen.getByRole("menuitem", { name: /^Tokens$/ }));
+  expect(screen.getByText("Agent sessions")).toBeInTheDocument();
+  // The organization-wide tiles leave the subscription estimate to the chart.
+  expect(
+    screen.queryByText("Subscription usage estimate"),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("combobox", { name: /^Show / }));
+  fireEvent.click(await screen.findByRole("option", { name: /^Tokens$/ }));
   expect(screen.getByText(/Counts newly processed input/)).toHaveTextContent(
     "Reused cached input is shown separately and is not included.",
   );
@@ -134,13 +154,10 @@ it("shows no selected label when the window contains no captured labels", async 
     ),
   );
   const { client } = renderExplorer();
-  fireEvent.keyDown(
-    screen.getByRole("button", { name: "View Spend by model" }),
-    {
-      key: "Enter",
-    },
+  fireEvent.click(screen.getByRole("combobox", { name: /^View / }));
+  fireEvent.click(
+    await screen.findByRole("option", { name: "Spend by label" }),
   );
-  fireEvent.click(screen.getByRole("menuitem", { name: "Spend by label" }));
   await waitFor(() => expect(client.isFetching()).toBe(0));
   await waitFor(() =>
     expect(
@@ -164,13 +181,10 @@ it("selects only keys returned for the window and resets invalid selections on r
     }),
   );
   const { rerenderExplorer, client } = renderExplorer();
-  fireEvent.keyDown(
-    screen.getByRole("button", { name: "View Spend by model" }),
-    {
-      key: "Enter",
-    },
+  fireEvent.click(screen.getByRole("combobox", { name: /^View / }));
+  fireEvent.click(
+    await screen.findByRole("option", { name: "Spend by label" }),
   );
-  fireEvent.click(screen.getByRole("menuitem", { name: "Spend by label" }));
   await screen.findByRole("combobox", { name: "Label key" });
   const select = () => screen.getByRole("combobox", { name: "Label key" });
   await waitFor(() => expect(select()).toHaveTextContent("application"));
@@ -238,11 +252,10 @@ it("offers retry after label discovery fails and discovers keys on recovery", as
     ),
   );
   renderExplorer();
-  fireEvent.keyDown(
-    screen.getByRole("button", { name: "View Spend by model" }),
-    { key: "Enter" },
+  fireEvent.click(screen.getByRole("combobox", { name: /^View / }));
+  fireEvent.click(
+    await screen.findByRole("option", { name: "Spend by label" }),
   );
-  fireEvent.click(screen.getByRole("menuitem", { name: "Spend by label" }));
   expect(
     await screen.findByText("Could not load usage statistics"),
   ).toBeInTheDocument();

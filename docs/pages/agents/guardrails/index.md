@@ -85,5 +85,3 @@ You don't have to start with full blocking on day one. Under **Settings → Guar
 - **Enforce:** Calls that break your policy wait until a person approves them or the agent works around the restriction. Saving your first policy turns on Enforce unless you already picked a mode.
 
 If you run background agents with [Agent Runtime](/docs/agents/runtime) where no one is watching the screen, set **Approvals** to **Automatic in Agent Runtime** so they don't pause waiting for a click. For sensitive actions that should always require a human sign-off, even in Observe, add them under **Approvals that need a person**.
-
-Mode changes apply to new sessions.

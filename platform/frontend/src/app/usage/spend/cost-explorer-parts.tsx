@@ -958,7 +958,7 @@ export function SummaryTable({
                 {isOpen &&
                   r.children.slice(0, 12).map((c) => (
                     <tr key={c.key} className="border-b bg-muted/20 text-xs">
-                      <td className="max-w-0 py-1.5 pr-3 pl-12 max-sm:sticky max-sm:left-0 max-sm:z-10 max-sm:bg-card">
+                      <td className="max-w-0 py-1 pr-3 pl-12 max-sm:sticky max-sm:left-0 max-sm:z-10 max-sm:bg-card">
                         <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
                           {splitMarked && <SplitMark mark={splitMarkOf(c)} />}
                           <span className="truncate">{c.label}</span>
@@ -967,10 +967,13 @@ export function SummaryTable({
                       {cube.extraCols.map((x) => (
                         <td key={x.id} />
                       ))}
-                      <td className="px-3 py-1.5 text-right font-mono tabular-nums">
+                      <td className="px-3 py-1 text-right font-mono tabular-nums">
                         {formatValue(metric, c.total)}
                       </td>
-                      <td className="px-3 py-1.5 font-mono text-muted-foreground tabular-nums">
+                      <td
+                        title={`${r.total ? ((c.total / r.total) * 100).toFixed(0) : 0}% of ${r.label}`}
+                        className="whitespace-nowrap px-3 py-1 font-mono text-muted-foreground tabular-nums"
+                      >
                         {r.total ? ((c.total / r.total) * 100).toFixed(0) : 0}%
                         of{" "}
                         {r.label.length > 16
@@ -979,11 +982,11 @@ export function SummaryTable({
                       </td>
                       {showTimeline && (
                         <>
-                          <td className="px-3 py-1">
+                          <td className="px-3 py-0.5">
                             <Sparkline
                               values={c.series}
                               color="var(--muted-foreground)"
-                              height={16}
+                              height={14}
                             />
                           </td>
                           <td />

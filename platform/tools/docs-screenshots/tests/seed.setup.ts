@@ -8,12 +8,7 @@ import {
   PERSONA_AUTH_FILE,
 } from "../src/env";
 import { ensurePersona, PERSONA } from "../src/persona";
-import {
-  planAutoRouter,
-  seedDemoData,
-  seedKnowledgeFiles,
-  seedSubagentDelegation,
-} from "../src/seed";
+import { planAutoRouter, seedDemoData, seedKnowledgeFiles } from "../src/seed";
 
 setup("seed the demo organization", async () => {
   const adminContext = await request.newContext({ baseURL: ARCHESTRA_URL });
@@ -36,7 +31,6 @@ setup("seed the demo organization", async () => {
   }
   const state = await seedDemoData(persona);
   await seedDatabaseRows(state);
-  await seedSubagentDelegation(persona, state);
   await planAutoRouter(persona, state);
   await seedKnowledgeFiles(persona, state);
   backdateKnowledgeFiles(state);

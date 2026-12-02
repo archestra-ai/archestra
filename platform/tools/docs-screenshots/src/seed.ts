@@ -3,7 +3,6 @@ import path from "node:path";
 import { type ArchestraApi, items } from "./api";
 import {
   AGENT_HOOKS,
-  AGENT_RUNTIME_DELEGATION,
   AGENTS,
   ENVIRONMENTS,
   GUARDRAILS_POLICY_RULES,
@@ -394,37 +393,6 @@ export async function seedKnowledgeFiles(api: ArchestraApi, state: SeedState): P
     );
     return [...(await stored()), ...lists.flat()];
   }
-}
-
-/**
- * Assigns subagents and Agent Runtime Delegation settings after environment
- * placement and runtime configs are seeded.
- */
-export async function seedSubagentDelegation(
-  api: ArchestraApi,
-  state: SeedState,
-): Promise<void> {
-  const routerId = state.agents?.[AGENT_RUNTIME_DELEGATION.agent];
-  if (!routerId) return;
-  const targetAgentIds = AGENT_RUNTIME_DELEGATION.subagents
-    .map((entry) => state.agents?.[entry.name])
-    .filter((id): id is string => Boolean(id));
-  await api.post(`/api/agents/${routerId}/delegations`, { targetAgentIds });
-  const weights: Record<string, number> = {};
-  for (const entry of AGENT_RUNTIME_DELEGATION.subagents) {
-    const id = state.agents?.[entry.name];
-    if (id && "weight" in entry) {
-      weights[id] = entry.weight;
-    }
-  }
-  await api.put(`/api/agents/${routerId}`, {
-    accessAllSubagents: false,
-    subagentLoadBalancing: {
-      enabled: true,
-      algorithm: AGENT_RUNTIME_DELEGATION.algorithm,
-      weights,
-    },
-  });
 }
 
 export function readSeedState(): SeedState {

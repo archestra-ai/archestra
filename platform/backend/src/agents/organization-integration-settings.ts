@@ -4,7 +4,6 @@ import {
   modelProviderNameClashMessage,
 } from "@archestra/shared";
 import type { z } from "zod";
-import { chatOpsManager } from "@/agents/chatops/chatops-manager";
 import { OrganizationModel } from "@/models";
 import AgentRuntimeTemplateModel from "@/models/agent-runtime-template";
 import type { UpdateIntegrationSettingsSchema } from "@/types";
@@ -74,6 +73,10 @@ export async function updateIntegrationSettings(params: {
   // bot left listening would keep answering after the admin switched the
   // channel off. The manager re-reads the overrides on initialize.
   if (body.messagingChannelOverrides !== undefined) {
+    // Loaded here: the chat channel manager builds an A2A manager when it
+    // loads, and a top-level import puts it in a cycle with the A2A manager
+    // through the built-in tools.
+    const { chatOpsManager } = await import("@/agents/chatops/chatops-manager");
     await chatOpsManager.reinitialize();
   }
 

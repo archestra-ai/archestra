@@ -6,7 +6,9 @@ order: 9
 
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-Track [Guardrails](/docs/agents/guardrails) hooks and OpenAPPA engine operations through Archestra's standard Prometheus `/metrics` endpoint.
+When you roll out [Guardrails](/docs/agents/guardrails) to a team, two questions come up almost right away: is our policy blocking people from getting work done, and is it slowing agents down?
+
+Archestra exports Guardrails metrics on its standard Prometheus `/metrics` endpoint so you can answer both in Grafana and set up alerts. You can track how many tool calls are allowed vs. denied, how much latency policy checks and annotator models add, and get alerted right away when agents file a [yell](/docs/agents/guardrails/policies#yells) because a rule got in their way. Everything is already on the same `/metrics` endpoint you scrape for the rest of Archestra, with no extra exporter to run.
 
 ## Collection Setup
 
@@ -82,9 +84,6 @@ Repeats of the same tool and kind merge into one row in the Yells log. The count
 ```promql
 # Any yell in the last 15 minutes
 sum(increase(openappa_yells_total[15m])) > 0
-
-# A session had Guardrails turned off
-sum by (kind) (increase(openappa_yells_total{superyell="true"}[15m])) > 0
 ```
 
 ## Engine Metrics

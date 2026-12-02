@@ -16,6 +16,12 @@ on: # zizmor: ignore[dangerous-triggers] see above: no code runs, and only sched
 
 permissions: {}
 
+# One retry per nightly run; a second event for the same run waits and then
+# finds nothing left to do.
+concurrency:
+  group: retry-nightly-platform-e2e-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
 jobs:
   retry:
     name: Re-run the failed jobs once

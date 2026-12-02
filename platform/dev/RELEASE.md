@@ -1,5 +1,15 @@
 # Release Checklist
 
+> **TL;DR**
+> - **Two tracks.** `main` ships release candidates (`1.5.0-rc.N`). `release/X.Y` ships stable patches (`1.4.Z`).
+> - **To release:** merge the Release Please PR on that branch, then a second Engineering member approves the publisher run (`stable-release` environment) within 6 hours. Publication is automatic after that.
+> - **Merging the release PR is the go button.** Test and qualify before you merge, not after.
+> - **One release at a time per branch.** The next release PR waits until the previous one publishes.
+> - **Stable fix:** land it on `main`, add the `backport release/X.Y` label, then review and queue the generated backport PR. Bug fixes only: no features, refactors, or migrations.
+> - **CVEs block releases.** Fixable critical/high findings stop publication. The nightly scan posts to #alerts; fix on `main` and backport before you release.
+> - **New stable line:** a repo admin runs `.github/scripts/stable-line.py` (`plan`, `cut`, `handoff`). See [Cut A New Stable Feature Line](#cut-a-new-stable-feature-line).
+> - **Something failed?** See [Troubleshooting](#troubleshooting). Use **Re-run all jobs**, not **Re-run failed jobs**. Never reuse a version number.
+
 Archestra uses two release pipelines:
 - **Release candidate (RC):** Automatic prereleases from `main` (for example, `1.4.0-rc.14`).
 - **Stable:** Automatic releases from `release/X.Y` (for example, `1.3.52` or `1.4.0`).

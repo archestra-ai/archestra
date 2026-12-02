@@ -35,6 +35,7 @@ import ServiceAccountModel from "@/models/service-account";
 import SkillModel from "@/models/skill";
 import TeamModel from "@/models/team";
 import UserModel from "@/models/user";
+import VirtualApiKeyModel from "@/models/virtual-api-key";
 import { reportAuditWriteFailure } from "@/observability/metrics/audit";
 import { parseSkillManifest, SkillParseError } from "@/skills/parser";
 import type { AuditEventName } from "@/types/audit-log";
@@ -578,6 +579,26 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
     action: "environment.deleted",
     idFromArgs: (a) => str(a.id),
     fetchById: (id, orgId) => EnvironmentModel.findByIdForAudit(id, orgId),
+  },
+
+  // Virtual keys
+  create_virtual_key: {
+    resourceType: "virtualApiKey",
+    action: "virtualApiKey.created",
+    idFromResult: (s) => str(s?.id),
+    fetchById: (id, orgId) => VirtualApiKeyModel.findByIdForAudit(id, orgId),
+  },
+  update_virtual_key: {
+    resourceType: "virtualApiKey",
+    action: "virtualApiKey.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => VirtualApiKeyModel.findByIdForAudit(id, orgId),
+  },
+  delete_virtual_key: {
+    resourceType: "virtualApiKey",
+    action: "virtualApiKey.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => VirtualApiKeyModel.findByIdForAudit(id, orgId),
   },
 
   // Model pools

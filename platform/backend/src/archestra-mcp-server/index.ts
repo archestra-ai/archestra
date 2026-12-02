@@ -170,6 +170,10 @@ import {
 } from "./tool-assignment";
 import { toolDiscoverySteer } from "./tool-recovery-messages";
 import type { ArchestraContext } from "./types";
+import {
+  toolEntries as virtualKeyToolEntries,
+  tools as virtualKeyTools,
+} from "./virtual-keys";
 
 export { archestraMcpBranding } from "./branding";
 export {
@@ -237,6 +241,7 @@ function getToolEntries(): Partial<
       ...auditLogToolEntries,
       ...environmentToolEntries,
       ...logToolEntries,
+      ...virtualKeyToolEntries,
       ...modelPoolToolEntries,
       ...toolAssignmentToolEntries,
       ...knowledgeManagementToolEntries,
@@ -283,6 +288,7 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...auditLogTools,
       ...environmentTools,
       ...logTools,
+      ...virtualKeyTools,
       ...modelPoolTools,
       ...toolAssignmentTools,
       ...knowledgeManagementTools,

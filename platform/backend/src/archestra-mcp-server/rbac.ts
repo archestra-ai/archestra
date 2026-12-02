@@ -199,6 +199,13 @@ export const TOOL_PERMISSIONS: Record<
   create_environment: { resource: "environment", action: "create" },
   update_environment: { resource: "environment", action: "update" },
   delete_environment: { resource: "environment", action: "delete" },
+  // Virtual keys. The service decides which keys the caller sees and may
+  // change, from grants on each one, as the routes do.
+  list_virtual_keys: null,
+  get_virtual_key: null,
+  create_virtual_key: { resource: "llmVirtualKey", action: "create" },
+  update_virtual_key: null,
+  delete_virtual_key: null,
   // Model pools
   list_model_pools: { resource: "llmModel", action: "read" },
   create_model_pool: { resource: "llmModel", action: "update" },

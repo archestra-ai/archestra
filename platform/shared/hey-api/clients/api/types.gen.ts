@@ -35624,9 +35624,14 @@ export type GetAutoRoutingStateResponses = {
                 id: string;
                 displayName: string;
             }>;
+            requiresKey: boolean;
             apiKeys: Array<{
                 id: string;
                 name: string;
+                models?: Array<{
+                    id: string;
+                    displayName: string;
+                }>;
             }>;
         }>;
         defaultDecisionModel: string;
@@ -35725,9 +35730,14 @@ export type UpdateAutoRoutingStateResponses = {
                 id: string;
                 displayName: string;
             }>;
+            requiresKey: boolean;
             apiKeys: Array<{
                 id: string;
                 name: string;
+                models?: Array<{
+                    id: string;
+                    displayName: string;
+                }>;
             }>;
         }>;
         defaultDecisionModel: string;

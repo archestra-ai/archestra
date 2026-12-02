@@ -184,9 +184,11 @@ function ConfigureForm({
       ? `Choose a ${missingTier} model and key.`
       : unsharedKey && tiersEdited
         ? `Share "${unsharedKey.name}" with the whole organization, or pick another key.`
-        : !values.decision.model
-          ? "Choose a decision model."
-          : (budgetError ?? factorError));
+        : decisionKeyMissing(values.decision, state)
+          ? "Choose a key for the decision model."
+          : !values.decision.model
+            ? "Choose a decision model."
+            : (budgetError ?? factorError));
   const isDirty = form.formState.isDirty;
 
   const onSubmit = form.handleSubmit((submitted) => {
@@ -374,6 +376,7 @@ function DecisionSection({
   const set = (next: DecisionValue) =>
     form.setValue("decision", next, { shouldDirty: true });
   const pickProvider = state.decisionProviders.length > 1;
+  const models = decisionModels(provider, decision.apiKeyId);
   return (
     <section className="space-y-3">
       <div className="space-y-1">
@@ -398,10 +401,13 @@ function DecisionSection({
               const next = state.decisionProviders.find(
                 (candidate) => candidate.provider === value,
               );
+              const apiKeyId = next?.requiresKey
+                ? (next.apiKeys[0]?.id ?? "")
+                : DEFAULT_DECISION_KEY;
               set({
                 provider: value,
-                apiKeyId: DEFAULT_DECISION_KEY,
-                model: next?.models[0]?.id ?? "",
+                apiKeyId,
+                model: decisionModels(next, apiKeyId)[0]?.id ?? "",
               });
             }}
           >
@@ -421,15 +427,26 @@ function DecisionSection({
         <Select
           value={decision.apiKeyId}
           disabled={disabled}
-          onValueChange={(value) => set({ ...decision, apiKeyId: value })}
+          onValueChange={(value) => {
+            const keyModels = decisionModels(provider, value);
+            set({
+              ...decision,
+              apiKeyId: value,
+              model: keyModels.some((model) => model.id === decision.model)
+                ? decision.model
+                : (keyModels[0]?.id ?? ""),
+            });
+          }}
         >
           <SelectTrigger className="w-full" aria-label="Decision provider key">
             <SelectValue placeholder="Provider key" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={DEFAULT_DECISION_KEY}>
-              Organization default key
-            </SelectItem>
+            {!provider?.requiresKey && (
+              <SelectItem value={DEFAULT_DECISION_KEY}>
+                Organization default key
+              </SelectItem>
+            )}
             {(provider?.apiKeys ?? []).map((key) => (
               <SelectItem key={key.id} value={key.id}>
                 {key.name}
@@ -446,7 +463,7 @@ function DecisionSection({
             <SelectValue placeholder="Model" />
           </SelectTrigger>
           <SelectContent>
-            {(provider?.models ?? []).map((model) => (
+            {models.map((model) => (
               <SelectItem key={model.id} value={model.id}>
                 {model.displayName}
               </SelectItem>
@@ -459,9 +476,17 @@ function DecisionSection({
           <span>
             No key for this provider is shared with the organization.{" "}
           </span>
-          <AddJevKeyLink />
+          <AddDecisionKeyLink provider={provider.provider} />
         </p>
       )}
+      {provider?.provider === "azure" &&
+        decision.apiKeyId &&
+        models.length === 0 && (
+          <p className="text-xs text-muted-foreground">
+            This key&apos;s Azure resource has no Microsoft-Decision deployment.
+            Deploy Microsoft-Decision-1.1 on it in Microsoft Foundry.
+          </p>
+        )}
       {savedModel !== null && decision.model !== savedModel && (
         <InlineNotice data-testid="auto-routing-decision-model-change">
           <TriangleAlert />
@@ -476,7 +501,52 @@ function DecisionSection({
   );
 }
 
-const DECISION_PROVIDER_LABELS: Record<string, string> = { jev: "Jev" };
+const DECISION_PROVIDER_LABELS: Record<string, string> = {
+  jev: "Jev",
+  openrouter: "OpenRouter",
+  azure: "Azure Foundry",
+  openai: "OpenAI",
+  gemini: "Gemini",
+};
+
+type DecisionProviderOption = AutoRoutingState["decisionProviders"][number];
+
+/** The models a key offers: its own (an Azure key's deployments), else its provider's. */
+function decisionModels(
+  provider: DecisionProviderOption | undefined,
+  apiKeyId: string,
+) {
+  const key = provider?.apiKeys.find((candidate) => candidate.id === apiKeyId);
+  return key?.models ?? provider?.models ?? [];
+}
+
+function decisionKeyMissing(
+  decision: DecisionValue,
+  state: AutoRoutingState,
+): boolean {
+  const provider = state.decisionProviders.find(
+    (candidate) => candidate.provider === decision.provider,
+  );
+  return Boolean(
+    provider?.requiresKey &&
+    (!decision.apiKeyId || decision.apiKeyId === DEFAULT_DECISION_KEY),
+  );
+}
+
+/** Jev's link keeps its wording; every other provider names itself. */
+function AddDecisionKeyLink({ provider }: { provider: string }) {
+  if (provider === "jev") return <AddJevKeyLink />;
+  return (
+    <Link
+      href={`/llm/model-providers?create=${provider}&access=organization`}
+      className="text-sm text-primary underline-offset-4 hover:underline"
+      data-testid="auto-routing-add-decision-key"
+    >
+      Add an organization-wide {DECISION_PROVIDER_LABELS[provider] ?? provider}{" "}
+      key
+    </Link>
+  );
+}
 
 /**
  * A preset the router re-derives from usage on every plan, or a custom daily budget:
@@ -985,7 +1055,8 @@ function toDecisionValue(
       (candidate) =>
         saved &&
         (candidate.apiKeys.some((key) => key.id === saved.apiKeyId) ||
-          candidate.models.some((model) => model.id === saved.model)),
+          (saved.apiKeyId === null &&
+            candidate.models.some((model) => model.id === saved.model))),
     ) ?? state.decisionProviders[0];
   return {
     provider: provider?.provider ?? "",

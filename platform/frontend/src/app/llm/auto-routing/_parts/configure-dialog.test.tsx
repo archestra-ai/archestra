@@ -54,6 +54,7 @@ const state: AutoRoutingState = {
         { id: "jev-1.13.0", displayName: "Jev 1.13" },
         { id: "jev-1.14.0", displayName: "Jev 1.14" },
       ],
+      requiresKey: false,
       apiKeys: [],
     },
   ],

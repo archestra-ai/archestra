@@ -9,7 +9,6 @@ import {
 } from "@/models";
 import AutoRouterModel, { mergeRouter } from "@/models/auto-router";
 import RoutingPlanModel from "@/models/routing-plan";
-import { JEV_MODELS } from "@/routes/chat/model-fetchers/jev";
 import { ApiError } from "@/types";
 import type {
   AutoRouter,
@@ -41,6 +40,14 @@ import {
   readsPastSessions,
 } from "./fit";
 import { activeSourceVersion, DEFAULT_SCORER_MODEL } from "./signals";
+import {
+  azureDecisionDeployments,
+  DECISION_MODELS,
+  DECISION_PROVIDERS,
+  DEFAULT_DECISION_PROVIDER,
+  type DecisionModelOption,
+  isDecisionProvider,
+} from "./signals/decision-providers";
 import { scorerState } from "./signals/jev-session";
 import { sharedLongContextThreshold, TIER_NAMES } from "./tiers";
 
@@ -56,9 +63,6 @@ const TIER_KEY_FIELDS = {
   smart: "smartApiKeyId",
 } as const;
 
-/** The provider whose models score sessions today; a router's decision key is one of its keys. */
-const DECISIONS_PROVIDER = "jev";
-
 /** The organization's switch and what its routers may be built from. */
 export async function getAutoRoutingState(
   organizationId: string,
@@ -71,15 +75,31 @@ export async function getAutoRoutingState(
   return {
     enabled: organization?.autoRoutingEnabled ?? false,
     eligibleApiKeyIds,
-    decisionProviders: [
-      {
-        provider: DECISIONS_PROVIDER,
-        models: JEV_MODELS,
-        apiKeys: keys
-          .filter((key) => key.provider === DECISIONS_PROVIDER)
-          .map((key) => ({ id: key.id, name: key.name })),
-      },
-    ],
+    decisionProviders: await Promise.all(
+      DECISION_PROVIDERS.map(async (provider) => ({
+        provider,
+        models: DECISION_MODELS[provider],
+        // Only the default provider has an organization primary key a router
+        // may ask with implicitly; any other is asked with a key it names.
+        requiresKey: provider !== DEFAULT_DECISION_PROVIDER,
+        apiKeys: await Promise.all(
+          keys
+            .filter((key) => key.provider === provider)
+            .map(async (key) => ({
+              id: key.id,
+              name: key.name,
+              ...(provider === "azure"
+                ? {
+                    models: await azureDecisionDeployments(
+                      organizationId,
+                      key.id,
+                    ),
+                  }
+                : {}),
+            })),
+        ),
+      })),
+    ),
     defaultDecisionModel: DEFAULT_SCORER_MODEL,
   };
 }
@@ -401,21 +421,19 @@ async function assertValidTiers(
 }
 
 /**
- * A router's decision model is one the decisions provider offers, and its own
- * key is that provider's, shared with the whole organization. An unknown
- * model would be stored and then fail every session's scoring.
+ * A router's decision model is one its key's provider offers (for Azure, a
+ * Microsoft-Decision deployment of the key's resource), and the key is shared
+ * with the whole organization; without a key, the default provider's model.
+ * An unknown model would be stored and then fail every session's scoring.
  */
 async function assertValidDecisionModel(
   organizationId: string,
   { apiKeyId, model }: { apiKeyId: string | null; model: string },
 ): Promise<void> {
-  if (!JEV_MODELS.some((offered) => offered.id === model)) {
-    throw new ApiError(
-      400,
-      `"${model}" is not a decision model. Pick one of: ${JEV_MODELS.map((offered) => offered.id).join(", ")}.`,
-    );
+  if (apiKeyId === null) {
+    assertOffered(model, DECISION_MODELS[DEFAULT_DECISION_PROVIDER]);
+    return;
   }
-  if (apiKeyId === null) return;
   const [key, organizationWide] = await Promise.all([
     LlmProviderApiKeyModel.findById(apiKeyId),
     LlmProviderApiKeyModel.findOrganizationWideKeyIds(organizationId),
@@ -423,7 +441,7 @@ async function assertValidDecisionModel(
   if (!key || key.organizationId !== organizationId) {
     throw new ApiError(400, "The decision model's key was not found.");
   }
-  if (key.provider !== DECISIONS_PROVIDER) {
+  if (!isDecisionProvider(key.provider)) {
     throw new ApiError(
       400,
       `The key "${key.name}" is not a decision-model key. Pick a key of a provider that offers decision models.`,
@@ -433,6 +451,27 @@ async function assertValidDecisionModel(
     throw new ApiError(
       400,
       `The decision model's key "${key.name}" is not shared with the whole organization.`,
+    );
+  }
+  if (key.provider === "azure") {
+    const deployments = await azureDecisionDeployments(organizationId, key.id);
+    if (deployments.length === 0) {
+      throw new ApiError(
+        400,
+        `The Azure key "${key.name}" has no Microsoft-Decision deployment. Deploy one on its resource, or pick another key.`,
+      );
+    }
+    assertOffered(model, deployments);
+    return;
+  }
+  assertOffered(model, DECISION_MODELS[key.provider]);
+}
+
+function assertOffered(model: string, offered: DecisionModelOption[]): void {
+  if (!offered.some((option) => option.id === model)) {
+    throw new ApiError(
+      400,
+      `"${model}" is not a decision model. Pick one of: ${offered.map((option) => option.id).join(", ")}.`,
     );
   }
 }
@@ -505,7 +544,7 @@ async function describeContext(
       AutoRouterModel.findVirtualApiKeyIds(routers.map((router) => router.id)),
       LlmProviderApiKeyModel.findOrganizationWideKey(
         organizationId,
-        DECISIONS_PROVIDER,
+        DEFAULT_DECISION_PROVIDER,
       ),
     ]);
   return {

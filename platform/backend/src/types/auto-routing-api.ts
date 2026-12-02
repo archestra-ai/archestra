@@ -51,6 +51,11 @@ export type AutoRoutingScorerState = z.infer<
   typeof AutoRoutingScorerStateSchema
 >;
 
+const DecisionModelOptionSchema = z.object({
+  id: z.string(),
+  displayName: z.string(),
+});
+
 const AutoRoutingApiKeyRefSchema = z.object({
   id: z.string().uuid(),
   name: z.string(),
@@ -144,8 +149,15 @@ export const AutoRoutingStateResponseSchema = z.object({
   decisionProviders: z.array(
     z.object({
       provider: SupportedProvidersSchema,
-      models: z.array(z.object({ id: z.string(), displayName: z.string() })),
-      apiKeys: z.array(AutoRoutingApiKeyRefSchema),
+      models: z.array(DecisionModelOptionSchema),
+      /** A router must name one of its keys: the provider has no organization default to fall back on. */
+      requiresKey: z.boolean(),
+      apiKeys: z.array(
+        AutoRoutingApiKeyRefSchema.extend({
+          /** The key's own decision models, in place of the provider's (an Azure key's Microsoft-Decision deployments). */
+          models: z.array(DecisionModelOptionSchema).optional(),
+        }),
+      ),
     }),
   ),
   /** The decision model past sessions are scored with, so the only one that reads them. */

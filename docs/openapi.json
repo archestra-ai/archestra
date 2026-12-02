@@ -131125,6 +131125,9 @@
                               "additionalProperties": false
                             }
                           },
+                          "requiresKey": {
+                            "type": "boolean"
+                          },
                           "apiKeys": {
                             "type": "array",
                             "items": {
@@ -131137,6 +131140,25 @@
                                 },
                                 "name": {
                                   "type": "string"
+                                },
+                                "models": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "displayName": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "displayName"
+                                    ],
+                                    "additionalProperties": false
+                                  }
                                 }
                               },
                               "required": [
@@ -131150,6 +131172,7 @@
                         "required": [
                           "provider",
                           "models",
+                          "requiresKey",
                           "apiKeys"
                         ],
                         "additionalProperties": false
@@ -131508,6 +131531,9 @@
                               "additionalProperties": false
                             }
                           },
+                          "requiresKey": {
+                            "type": "boolean"
+                          },
                           "apiKeys": {
                             "type": "array",
                             "items": {
@@ -131520,6 +131546,25 @@
                                 },
                                 "name": {
                                   "type": "string"
+                                },
+                                "models": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "displayName": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "displayName"
+                                    ],
+                                    "additionalProperties": false
+                                  }
                                 }
                               },
                               "required": [
@@ -131533,6 +131578,7 @@
                         "required": [
                           "provider",
                           "models",
+                          "requiresKey",
                           "apiKeys"
                         ],
                         "additionalProperties": false

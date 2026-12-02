@@ -20,6 +20,7 @@ import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import KnowledgeBaseModel from "@/models/knowledge-base";
 import KnowledgeBaseConnectorModel from "@/models/knowledge-base-connector";
 import LimitModel from "@/models/limit";
+import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
 import McpServerModel from "@/models/mcp-server";
 import ModelPoolModel from "@/models/model-pool";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
@@ -612,6 +613,22 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
       result.structuredContent.succeeded.length > 0,
     beforeFromResult: (result) => ({ members: result.succeeded }),
     afterFromResult: () => ({ members: [] }),
+  },
+
+  // Provider keys
+  update_llm_provider_key: {
+    resourceType: "llmProviderApiKey",
+    action: "llmProviderApiKey.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) =>
+      LlmProviderApiKeyModel.findByIdForAudit(id, orgId),
+  },
+  delete_llm_provider_key: {
+    resourceType: "llmProviderApiKey",
+    action: "llmProviderApiKey.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) =>
+      LlmProviderApiKeyModel.findByIdForAudit(id, orgId),
   },
 
   // Virtual keys

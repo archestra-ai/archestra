@@ -209,6 +209,12 @@ export const TOOL_PERMISSIONS: Record<
   create_environment: { resource: "environment", action: "create" },
   update_environment: { resource: "environment", action: "update" },
   delete_environment: { resource: "environment", action: "delete" },
+  // Provider keys. The service decides which keys the caller sees and may
+  // change, from scope and grants, as the routes do.
+  list_llm_provider_keys: null,
+  get_llm_provider_key: null,
+  update_llm_provider_key: null,
+  delete_llm_provider_key: null,
   // Virtual keys. The service decides which keys the caller sees and may
   // change, from grants on each one, as the routes do.
   list_virtual_keys: null,

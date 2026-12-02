@@ -14,6 +14,7 @@ import type {
   AgentRunAttentionState,
   AgentRunCompletionTarget,
   AgentRunLimits,
+  AgentRunStartedVia,
   AgentRuntimeBackend,
 } from "@/types/agent-runtime";
 import a2aTasksTable from "./a2a-task";
@@ -97,6 +98,8 @@ const agentRunsTable = pgTable(
      * session trace to the run's own session, keyed by its workload name.
      */
     originLlmSessionId: text("origin_llm_session_id"),
+    /** How the start request arrived, when it carried more than its account. */
+    startedVia: jsonb("started_via").$type<AgentRunStartedVia>(),
     /** Bounded tail of runtime output retained after the run is removed. */
     logs: text("logs"),
     startedAt: timestamp("started_at", { mode: "date" }).notNull().defaultNow(),

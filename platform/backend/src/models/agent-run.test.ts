@@ -518,3 +518,101 @@ test("countFailedTurns counts a workspace's turns that failed with the given cod
     }),
   ).toBe(2);
 });
+
+test("the run list names the Agent run whose session started each run, and what the start recorded", async ({
+  makeOrganization,
+  makeUser,
+  makeAgent,
+}) => {
+  const organization = await makeOrganization();
+  const owner = await makeUser();
+  const caller = await makeAgent({
+    organizationId: organization.id,
+    name: "Issue Triage",
+  });
+  const callee = await makeAgent({ organizationId: organization.id });
+  const context = await A2AContextModel.create({
+    actorKind: "user",
+    actorId: owner.id,
+  });
+  const startRun = async (params: {
+    agentId: string;
+    workloadName: string;
+    title: string;
+    originLlmSessionId?: string;
+  }) => {
+    const task = await A2ATaskModel.create({
+      contextId: context.id,
+      agentId: params.agentId,
+      state: "TASK_STATE_WORKING",
+    });
+    await AgentRunModel.create({
+      organizationId: organization.id,
+      taskId: task.id,
+      agentId: params.agentId,
+      actorKind: "user",
+      actorId: owner.id,
+      actorUserId: owner.id,
+      workloadName: params.workloadName,
+      backend: "kubernetes",
+      runtimeScope: "test",
+      title: params.title,
+      originLlmSessionId: params.originLlmSessionId,
+    });
+    return task.id;
+  };
+
+  const callerRunId = await startRun({
+    agentId: caller.id,
+    workloadName: "agent-run-issue-triage-1",
+    title: "Triage GitHub Issue #1",
+  });
+  const handedOff = await startRun({
+    agentId: callee.id,
+    workloadName: "agent-run-fixer-1",
+    title: "Fix #1",
+    originLlmSessionId: "agent-run-issue-triage-1",
+  });
+  const fromLaptop = await startRun({
+    agentId: callee.id,
+    workloadName: "agent-run-fixer-2",
+    title: "Fix #2",
+    originLlmSessionId: "claude-code-laptop-session",
+  });
+  await AgentRunModel.setStartedVia({
+    taskId: fromLaptop,
+    startedVia: {
+      kind: "githubWorkflow",
+      workflowRef: "acme/app/.github/workflows/triage.yml@refs/heads/main",
+    },
+  });
+
+  const rows = await AgentRunModel.listForAgent({
+    agentId: callee.id,
+    organizationId: organization.id,
+  });
+  const byTask = new Map(rows.map((row) => [row.taskId, row]));
+  expect(byTask.get(handedOff)?.callerRun).toEqual({
+    agentId: caller.id,
+    agentName: "Issue Triage",
+    runId: callerRunId,
+    runTitle: "Triage GitHub Issue #1",
+  });
+  expect(byTask.get(handedOff)?.startedVia).toBeNull();
+  // A session no Agent run owns is not an Agent caller.
+  expect(byTask.get(fromLaptop)?.callerRun).toBeNull();
+  expect(byTask.get(fromLaptop)?.startedVia).toEqual({
+    kind: "githubWorkflow",
+    workflowRef: "acme/app/.github/workflows/triage.yml@refs/heads/main",
+  });
+  // One run's facts, read without the list's joins, name the same caller.
+  await expect(
+    AgentRunModel.findCallerFacts({
+      taskId: handedOff,
+      organizationId: organization.id,
+    }),
+  ).resolves.toEqual({
+    callerRun: byTask.get(handedOff)?.callerRun,
+    startedVia: null,
+  });
+});

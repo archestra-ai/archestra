@@ -64,6 +64,11 @@ import {
   mayReadAgentRunOutput,
 } from "@/services/agent-runtime/run-access";
 import {
+  resolveRunCaller,
+  resolveRunCallers,
+  startedViaForToken,
+} from "@/services/agent-runtime/run-caller";
+import {
   organizationAgentRuntimeTiers,
   resolveAgentRunLimits,
 } from "@/services/agent-runtime/runtime-tiers";
@@ -861,13 +866,17 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request, reply) => {
       await requireReadableAgent(request);
-      const runs = await AgentRunModel.listForAgent({
-        agentId: request.params.id,
+      const runs = await resolveRunCallers({
+        runs: await AgentRunModel.listForAgent({
+          agentId: request.params.id,
+          organizationId: request.organizationId,
+          failedSince: request.query.failedSince
+            ? new Date(request.query.failedSince)
+            : undefined,
+          limit: request.query.limit,
+        }),
+        userId: request.user.id,
         organizationId: request.organizationId,
-        failedSince: request.query.failedSince
-          ? new Date(request.query.failedSince)
-          : undefined,
-        limit: request.query.limit,
       });
       const canAttach = createAgentRunAccessChecker({
         userId: request.user.id,
@@ -992,6 +1001,10 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
         requested: request.body.limits,
         tiers: await organizationAgentRuntimeTiers(request.organizationId),
       });
+      const startedVia = await startedViaForToken({
+        token: request.serviceAccountAuthResult?.token,
+        organizationId: request.organizationId,
+      });
       const task = await startDetachedAgentTask({
         actor: {
           ...actorFromUserId(request.user.id),
@@ -1010,6 +1023,12 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
             ? "one_shot"
             : "interactive",
           runtimeLimits: limits,
+          ...(startedVia
+            ? {
+                onRuntimeSessionCreated: ({ taskId }) =>
+                  AgentRunModel.setStartedVia({ taskId, startedVia }),
+              }
+            : {}),
         },
       });
       request.auditResourceId = { value: task.id };
@@ -1137,6 +1156,11 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
             : null,
           viewerRole: "owner" as const,
           canAttach: true,
+          caller: await resolveRunCaller({
+            taskId: owned.taskId,
+            userId: request.user.id,
+            organizationId: request.organizationId,
+          }),
           startupProgress: await inspectStartupProgress(owned),
         });
       }
@@ -1174,6 +1198,11 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
             ),
             viewerRole: "shared" as const,
             canAttach,
+            caller: await resolveRunCaller({
+              taskId: shared.taskId,
+              userId: request.user.id,
+              organizationId: request.organizationId,
+            }),
             startupProgress: null,
           });
         }

@@ -99458,6 +99458,71 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "caller": {
+                        "nullable": true,
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "agent"
+                                ]
+                              },
+                              "agentId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "agentName": {
+                                "type": "string"
+                              },
+                              "runId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "runTitle": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "agentId",
+                              "agentName",
+                              "runId",
+                              "runTitle"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "githubWorkflow"
+                                ]
+                              },
+                              "workflowRef": {
+                                "type": "string"
+                              },
+                              "url": {
+                                "nullable": true,
+                                "type": "string",
+                                "format": "uri"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "workflowRef",
+                              "url"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
                       "workspace": {
                         "nullable": true,
                         "type": "object",
@@ -99552,6 +99617,7 @@
                       "lastModelActivityAt",
                       "sessionId",
                       "initiatorName",
+                      "caller",
                       "workspace",
                       "shareVisibility",
                       "shareTeamNames",
@@ -101236,6 +101302,71 @@
                     },
                     "canAttach": {
                       "type": "boolean"
+                    },
+                    "caller": {
+                      "nullable": true,
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "agent"
+                              ]
+                            },
+                            "agentId": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "agentName": {
+                              "type": "string"
+                            },
+                            "runId": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "runTitle": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "agentId",
+                            "agentName",
+                            "runId",
+                            "runTitle"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "githubWorkflow"
+                              ]
+                            },
+                            "workflowRef": {
+                              "type": "string"
+                            },
+                            "url": {
+                              "nullable": true,
+                              "type": "string",
+                              "format": "uri"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "workflowRef",
+                            "url"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
                     },
                     "startupProgress": {
                       "nullable": true,
@@ -556070,6 +556201,71 @@
                       },
                       "canAttach": {
                         "type": "boolean"
+                      },
+                      "caller": {
+                        "nullable": true,
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "agent"
+                                ]
+                              },
+                              "agentId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "agentName": {
+                                "type": "string"
+                              },
+                              "runId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "runTitle": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "agentId",
+                              "agentName",
+                              "runId",
+                              "runTitle"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "githubWorkflow"
+                                ]
+                              },
+                              "workflowRef": {
+                                "type": "string"
+                              },
+                              "url": {
+                                "nullable": true,
+                                "type": "string",
+                                "format": "uri"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "workflowRef",
+                              "url"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
                       },
                       "startupProgress": {
                         "nullable": true,

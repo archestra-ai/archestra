@@ -170,6 +170,44 @@ export type AgentRunCompletionTarget = z.infer<
   typeof AgentRunCompletionTargetSchema
 >;
 
+/**
+ * How a run's start request reached the platform, when it carried more than
+ * the account behind it. Recorded once, when the run starts.
+ */
+export const AgentRunStartedViaSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("githubWorkflow"),
+    /**
+     * The `job_workflow_ref` the run's federated credential requires, such as
+     * `owner/repo/.github/workflows/triage.yml@refs/heads/main`.
+     */
+    workflowRef: z.string().min(1),
+  }),
+]);
+export type AgentRunStartedVia = z.infer<typeof AgentRunStartedViaSchema>;
+
+/**
+ * The most specific caller a run stored, ready to link to. Null when the run
+ * stored nothing beyond the account that started it.
+ */
+export const AgentRunCallerSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("agent"),
+    agentId: z.string().uuid(),
+    agentName: z.string(),
+    /** The calling run's session id, as its Agent's Runs tab opens it. */
+    runId: z.string().uuid(),
+    runTitle: z.string(),
+  }),
+  z.object({
+    kind: z.literal("githubWorkflow"),
+    workflowRef: z.string(),
+    /** The workflow file on github.com; null when the ref is not one. */
+    url: z.string().url().nullable(),
+  }),
+]);
+export type AgentRunCaller = z.infer<typeof AgentRunCallerSchema>;
+
 // ===================== Credential declarations =====================
 
 /**
@@ -423,6 +461,7 @@ export const SelectAgentRunRecordSchema = createSelectSchema(
   actorKind: AgentRunActorKindSchema,
   attentionState: z.union([AgentRunAttentionStateSchema, z.null()]),
   completionTarget: AgentRunCompletionTargetSchema.nullable(),
+  startedVia: AgentRunStartedViaSchema.nullable(),
   /** Null on runs that started before limits were recorded. */
   runtimeLimits: AgentRunLimitsSchema.nullable(),
 });
@@ -436,6 +475,7 @@ export const InsertAgentRunRecordSchema = createInsertSchema(
       .union([AgentRunAttentionStateSchema, z.null()])
       .optional(),
     completionTarget: AgentRunCompletionTargetSchema.nullable().optional(),
+    startedVia: AgentRunStartedViaSchema.nullable().optional(),
     runtimeLimits: AgentRunLimitsSchema.nullable().optional(),
   })
   .omit({ id: true, startedAt: true, endedAt: true });
@@ -455,6 +495,8 @@ export const SelectAgentRunSchema = SelectAgentRunRecordSchema.omit({
   logs: true,
   // Read through the session-handoffs route, which checks log access.
   originLlmSessionId: true,
+  // Read as the list's resolved `caller`.
+  startedVia: true,
   completionTarget: true,
   completionNotificationClaimedAt: true,
   completionNotifiedAt: true,
@@ -476,6 +518,7 @@ export const SelectAgentRunListItemSchema = SelectAgentRunSchema.extend({
   /** The run's stable id across turns: its workspace, or its only task. */
   sessionId: z.string().uuid(),
   initiatorName: z.string().nullable(),
+  caller: AgentRunCallerSchema.nullable(),
   /** The run's saved files; null for a run that never had a workspace. */
   workspace: z
     .object({ state: AgentWorkspaceStateSchema, expiresAt: z.date() })
@@ -553,6 +596,8 @@ export const GetAgentRunResponseSchema = AgentRunSessionResponseSchema.extend({
     .optional(),
   viewerRole: AgentRunViewerRoleSchema,
   canAttach: z.boolean().optional(),
+  /** The run's most specific stored caller; null leaves it to its account. */
+  caller: AgentRunCallerSchema.nullable().optional(),
   /** Present on the detail endpoint while an owned run is starting. */
   startupProgress: AgentRunStartupProgressSchema.nullable().optional(),
 });

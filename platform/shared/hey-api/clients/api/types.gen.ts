@@ -26552,6 +26552,17 @@ export type GetAgentRunsResponses = {
         lastModelActivityAt: string | null;
         sessionId: string;
         initiatorName: string | null;
+        caller: {
+            kind: 'agent';
+            agentId: string;
+            agentName: string;
+            runId: string;
+            runTitle: string;
+        } | {
+            kind: 'githubWorkflow';
+            workflowRef: string;
+            url: string | null;
+        } | null;
         workspace: {
             state: 'active' | 'idle' | 'suspending' | 'suspended' | 'resuming' | 'deleting' | 'deleted';
             expiresAt: string;
@@ -27079,6 +27090,17 @@ export type GetMyAgentRunResponses = {
         } | null;
         viewerRole: 'owner' | 'shared';
         canAttach?: boolean;
+        caller?: {
+            kind: 'agent';
+            agentId: string;
+            agentName: string;
+            runId: string;
+            runTitle: string;
+        } | {
+            kind: 'githubWorkflow';
+            workflowRef: string;
+            url: string | null;
+        } | null;
         startupProgress?: {
             phase: 'queued' | 'scheduling' | 'pulling' | 'starting' | 'attaching';
             message: string;
@@ -142770,6 +142792,17 @@ export type GetProjectRunsResponses = {
         } | null;
         viewerRole: 'owner' | 'shared';
         canAttach?: boolean;
+        caller?: {
+            kind: 'agent';
+            agentId: string;
+            agentName: string;
+            runId: string;
+            runTitle: string;
+        } | {
+            kind: 'githubWorkflow';
+            workflowRef: string;
+            url: string | null;
+        } | null;
         startupProgress?: {
             phase: 'queued' | 'scheduling' | 'pulling' | 'starting' | 'attaching';
             message: string;

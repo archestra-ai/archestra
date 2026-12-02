@@ -249,6 +249,7 @@ function makeRun(overrides: Partial<AgentRunListItem>): AgentRunListItem {
     failure: null,
     stateChangedAt: "2026-10-29T12:20:00.000Z",
     initiatorName: "Admin User",
+    caller: null,
     workspace: null,
     shareVisibility: null,
     shareTeamNames: null,

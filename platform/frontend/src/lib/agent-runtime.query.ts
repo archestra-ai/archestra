@@ -53,6 +53,7 @@ export type AgentRunListItem =
 export type AgentRun = Omit<
   AgentRunListItem,
   | "initiatorName"
+  | "caller"
   | "shareVisibility"
   | "shareTeamNames"
   | "shareUserNames"

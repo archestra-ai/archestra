@@ -33,6 +33,7 @@ import {
   openRowOnPlainClick,
   RowClickShield,
 } from "@/components/agent-pages/row-click-shield";
+import { RunCallerBadge } from "@/components/agent-pages/run-caller-badge";
 import { AgentRunState } from "@/components/agent-run-state";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import {
@@ -516,16 +517,16 @@ function useRunList() {
 function RunTitleCell({ row, table }: CellContext<AgentRunListItem, unknown>) {
   const { isOwn, runHref } = useRunList();
   const run = row.original;
-  const startedBy = `Started by ${isOwn(run) ? "you" : initiatorLabel(run)}`;
   // A narrow table drops the Started and then the Status column. Their facts
-  // move into the row: its age into the subline, and its status into the
-  // subline and the icon, which turns into the run's state icon.
+  // move into the row: its age and status into the subline after what
+  // started it, and its status into the icon, which turns into its state icon.
   const hidden = (id: string) => table.getColumn(id)?.getIsVisible() === false;
   const narrow = hidden("status");
   const marks = runStatusMarks(run);
-  const subline = hidden("startedAt")
-    ? `${startedBy}, ${startedAgo(run)}`
-    : startedBy;
+  const facts = [
+    ...(narrow ? [marks.chip?.label ?? marks.label] : []),
+    ...(hidden("startedAt") ? [startedAgo(run)] : []),
+  ].join(" · ");
   return (
     <AgentNameCell
       name={run.title}
@@ -538,7 +539,11 @@ function RunTitleCell({ row, table }: CellContext<AgentRunListItem, unknown>) {
         )
       }
       description={
-        narrow ? `${marks.chip?.label ?? marks.label} · ${subline}` : subline
+        <span className="flex min-w-0 items-center gap-1.5">
+          {/* A linked badge keeps its own click; a plain one opens the row. */}
+          <RunCallerBadge run={run} isOwn={isOwn(run)} />
+          {facts && <span className="min-w-0 truncate">{facts}</span>}
+        </span>
       }
     />
   );

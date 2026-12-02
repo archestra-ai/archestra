@@ -27,6 +27,7 @@ import type {
   AgentRunListItem,
   AgentRunRecord,
   AgentRunSession,
+  AgentRunStartedVia,
   AgentRuntimeTier,
   InsertAgentRunRecord,
 } from "@/types";
@@ -146,6 +147,45 @@ class AgentRunModel {
    * wins: a retried launch replaces the row and records it again, and nothing
    * later may re-point a run at another session.
    */
+  /** What a run stored about its caller, for `resolveRunCallers`. */
+  static async findCallerFacts(params: {
+    taskId: string;
+    organizationId: string;
+  }): Promise<{
+    callerRun: AgentRunCallerRun | null;
+    startedVia: AgentRunStartedVia | null;
+  } | null> {
+    const [row] = await db
+      .select({
+        callerRun: callerRunExpression(),
+        startedVia: schema.agentRunsTable.startedVia,
+      })
+      .from(schema.agentRunsTable)
+      .where(
+        and(
+          eq(schema.agentRunsTable.taskId, params.taskId),
+          eq(schema.agentRunsTable.organizationId, params.organizationId),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
+  }
+
+  static async setStartedVia(params: {
+    taskId: string;
+    startedVia: AgentRunStartedVia;
+  }): Promise<void> {
+    await db
+      .update(schema.agentRunsTable)
+      .set({ startedVia: params.startedVia })
+      .where(
+        and(
+          eq(schema.agentRunsTable.taskId, params.taskId),
+          isNull(schema.agentRunsTable.startedVia),
+        ),
+      );
+  }
+
   static async setOriginLlmSessionId(params: {
     taskId: string;
     originLlmSessionId: string;
@@ -792,7 +832,12 @@ class AgentRunModel {
      */
     failedSince?: Date;
     limit?: number;
-  }): Promise<AgentRunListItem[]> {
+  }): Promise<
+    (Omit<AgentRunListItem, "caller"> & {
+      callerRun: AgentRunCallerRun | null;
+      startedVia: AgentRunStartedVia | null;
+    })[]
+  > {
     const {
       logs: _logs,
       completionTarget: _completionTarget,
@@ -822,6 +867,7 @@ class AgentRunModel {
         initiatorName: sql<
           string | null
         >`coalesce(${schema.usersTable.name}, ${schema.serviceAccountsTable.name})`,
+        callerRun: callerRunExpression(),
         // SPDX-SnippetBegin
         // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
         // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -1411,6 +1457,41 @@ class AgentRunModel {
       .limit(2)
       .prepare("archestra_agent_run_by_virtual_key"),
   );
+}
+
+/** The Agent run whose session started a run, as the run list names it. */
+type AgentRunCallerRun = {
+  agentId: string;
+  agentName: string;
+  runId: string;
+  runTitle: string;
+};
+
+/**
+ * The run whose LLM session started this one: the latest turn of that session
+ * to begin before this run did. Null when the origin was no Agent run, such as
+ * a laptop client's session.
+ */
+function callerRunExpression() {
+  // Outer columns are spelled out with their table: in a query without joins
+  // Drizzle leaves `${column}` bare, which would bind to `caller` here.
+  return sql<AgentRunCallerRun | null>`(
+    SELECT json_build_object(
+      'agentId', caller.agent_id,
+      'agentName', caller_agent.name,
+      'runId', coalesce(caller_workspace.id, caller.task_id),
+      'runTitle', caller.title
+    )
+    FROM agent_runs caller
+    JOIN agents caller_agent ON caller_agent.id = caller.agent_id
+    LEFT JOIN agent_workspaces caller_workspace
+      ON caller_workspace.workload_name = caller.workload_name
+    WHERE caller.organization_id = agent_runs.organization_id
+      AND caller.workload_name = agent_runs.origin_llm_session_id
+      AND caller.started_at <= agent_runs.started_at
+    ORDER BY caller.started_at DESC
+    LIMIT 1
+  )`;
 }
 
 export default AgentRunModel;

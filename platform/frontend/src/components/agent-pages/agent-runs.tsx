@@ -207,9 +207,10 @@ function AgentRunDetail({
         taskId={selected.taskId}
         embedded
         onDeleted={onDeleted}
-        initiatorName={
-          selected.actorUserId === viewerId ? "You" : initiatorLabel(selected)
-        }
+        startedBy={{
+          run: selected,
+          isOwn: selected.actorUserId === viewerId,
+        }}
         headerLeading={
           <div className="flex w-full items-center gap-1.5 @3xl:w-auto">
             <Button variant="ghost" size="sm" onClick={onBack}>

@@ -23,6 +23,10 @@ import { type ReactNode, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AgentIcon } from "@/components/agent-icon";
 import { runActionConfirmCopy } from "@/components/agent-pages/agent-run-actions-copy";
+import {
+  RunCallerBadge,
+  type RunCallerFields,
+} from "@/components/agent-pages/run-caller-badge";
 import { AgentRunHeader } from "@/components/agent-run-header";
 import { AgentRunLiveness } from "@/components/agent-run-liveness";
 import {
@@ -72,7 +76,7 @@ export function AgentRunChatSession({
   embedded = false,
   headerLeading,
   drawerFooter,
-  initiatorName,
+  startedBy,
   detailsOpen = false,
   onDetailsOpenChange,
   onDeleted,
@@ -81,7 +85,8 @@ export function AgentRunChatSession({
   embedded?: boolean;
   headerLeading?: ReactNode;
   drawerFooter?: ReactNode;
-  initiatorName?: string;
+  /** The run's list row, which names what started it for the details panel. */
+  startedBy?: { run: RunCallerFields; isOwn: boolean };
   detailsOpen?: boolean;
   onDetailsOpenChange?: (open: boolean) => void;
   /** Where to go once the run is deleted; a new chat when omitted. */
@@ -123,6 +128,18 @@ export function AgentRunChatSession({
   const [portCommandCopied, setPortCommandCopied] = useState(false);
   const run = query.data;
   const now = useRuntimeClock(true);
+  // What called the run, when it stored more than its account.
+  const callerBadge = run?.caller ? (
+    <RunCallerBadge
+      run={{
+        caller: run.caller,
+        actorKind: run.actorKind,
+        actorId: run.actorId,
+        initiatorName: null,
+      }}
+      compact
+    />
+  ) : null;
 
   // The trace link opens the run's LLM session (`llmSessionId`). It is shown
   // to the owner only, and `log:read` lets them open it. `sessionId` stays
@@ -458,6 +475,7 @@ export function AgentRunChatSession({
                       compact
                     />
                   </span>
+                  {callerBadge}
                 </div>
               </div>
               {headerActions}
@@ -484,6 +502,7 @@ export function AgentRunChatSession({
               agentImage={<AgentIcon icon={run.agent.icon} size={20} />}
               started={`Started ${formatDistance(new Date(run.startedAt), now, { addSuffix: true })}`}
               startedTitle={new Date(run.startedAt).toLocaleString()}
+              caller={callerBadge}
               actions={headerActions}
             />
           )
@@ -556,10 +575,14 @@ export function AgentRunChatSession({
           >
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
               <dl className="grid grid-cols-2 gap-x-3 gap-y-4 text-sm">
-                <div>
+                <div className="col-span-2 min-w-0">
                   <dt className="text-xs text-muted-foreground">Started by</dt>
-                  <dd className="mt-1">
-                    {initiatorName ?? (isOwner ? "You" : "Run owner")}
+                  <dd className="mt-1 flex min-w-0">
+                    {startedBy ? (
+                      <RunCallerBadge {...startedBy} />
+                    ) : (
+                      <span>{isOwner ? "You" : "Run owner"}</span>
+                    )}
                   </dd>
                 </div>
                 <div>

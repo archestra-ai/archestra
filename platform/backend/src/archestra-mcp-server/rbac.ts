@@ -368,11 +368,12 @@ export const TOOL_PERMISSIONS: Record<
   // Skill authoring — creating needs skill:create and always makes a personal
   // skill; changing one is checked on the skill itself.
   create_skill: { resource: "skill", action: "create" },
-  // The service checks the delete grant on the skill it names.
-  delete_skill: null,
-  // As on PUT /api/skills/:id, the check is on the skill named.
-  update_skill: null,
-  edit_skill: null,
+  // As on the skill routes, the service checks the skill named. A grant on
+  // any skill also opens these (SCOPED_RESOURCE_TOOLS), so a caller who can
+  // change no skill is not offered them.
+  delete_skill: { resource: "skill", action: "delete" },
+  update_skill: { resource: "skill", action: "update" },
+  edit_skill: { resource: "skill", action: "update" },
   // Plugins — as on the REST routes, only creating one is a role action; the
   // plugin service checks the grant on each plugin a call names.
   list_plugins: null,
@@ -389,17 +390,19 @@ export const TOOL_PERMISSIONS: Record<
   download_file: { resource: "agent", action: "read" },
   upload_file: { resource: "agent", action: "read" },
 
-  // As on the agent run routes, which any member may call: the handlers
-  // decide, from access to the Agent and ownership of the run.
-  start_agent_run: null,
-  get_agent_run: null,
-  list_agent_runs: null,
-  steer_agent_run: null,
-  cancel_agent_run: null,
-  read_workspace_file: null,
-  write_workspace_file: null,
-  transfer_workspace_file: null,
-  delete_workspace: null,
+  // The agent run routes are open to any member and the handlers decide,
+  // from access to the Agent and ownership of the run. A grant to use any
+  // Agent also opens these (SCOPED_RESOURCE_TOOLS), so a caller who can run
+  // no Agent is not offered them.
+  start_agent_run: { resource: "agent", action: "read" },
+  get_agent_run: { resource: "agent", action: "read" },
+  list_agent_runs: { resource: "agent", action: "read" },
+  steer_agent_run: { resource: "agent", action: "read" },
+  cancel_agent_run: { resource: "agent", action: "read" },
+  read_workspace_file: { resource: "agent", action: "read" },
+  write_workspace_file: { resource: "agent", action: "read" },
+  transfer_workspace_file: { resource: "agent", action: "read" },
+  delete_workspace: { resource: "agent", action: "read" },
   // No route posts into a run's chat thread. Runs are an Agent capability.
   post_agent_run_file: { resource: "agent", action: "read" },
   post_agent_run_message: { resource: "agent", action: "read" },
@@ -762,6 +765,18 @@ const SCOPED_RESOURCE_TOOLS: Partial<
   delete_app: { resource: "app", action: "delete" },
   list_skills: { resource: "skill", action: "read" },
   load_skill: { resource: "skill", action: "use" },
+  delete_skill: { resource: "skill", action: "delete" },
+  update_skill: { resource: "skill", action: "update" },
+  edit_skill: { resource: "skill", action: "update" },
+  start_agent_run: { resource: "agent", action: "use" },
+  get_agent_run: { resource: "agent", action: "use" },
+  list_agent_runs: { resource: "agent", action: "use" },
+  steer_agent_run: { resource: "agent", action: "use" },
+  cancel_agent_run: { resource: "agent", action: "use" },
+  read_workspace_file: { resource: "agent", action: "use" },
+  write_workspace_file: { resource: "agent", action: "use" },
+  transfer_workspace_file: { resource: "agent", action: "use" },
+  delete_workspace: { resource: "agent", action: "use" },
 };
 
 /** Actions only a stored grant confers: no role holds them. */

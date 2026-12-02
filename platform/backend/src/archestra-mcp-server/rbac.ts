@@ -232,10 +232,12 @@ export const TOOL_PERMISSIONS: Record<
   update_service_account: null,
   delete_service_account: null,
   // Limits
-  create_limit: { resource: "llmLimit", action: "create" },
-  get_limits: { resource: "llmLimit", action: "read" },
-  update_limit: { resource: "llmLimit", action: "update" },
-  delete_limit: { resource: "llmLimit", action: "delete" },
+  // The routes are open to any member: the limit service checks llmLimit, or
+  // team administration from a signed-in session, which a tool call is not.
+  create_limit: null,
+  get_limits: null,
+  update_limit: null,
+  delete_limit: null,
   get_agent_token_usage: { resource: "llmLimit", action: "read" },
   get_llm_proxy_token_usage: { resource: "llmLimit", action: "read" },
   // Environments

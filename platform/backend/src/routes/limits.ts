@@ -2,9 +2,18 @@ import { MAX_BULK_IDS, parseLabelsParam, RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { LimitLabelModel, LimitModel } from "@/models";
-import LlmThroughputModel from "@/models/llm-throughput";
-import { createLimit, limitReadCleanup } from "@/services/limit";
-import { assertLimitTarget, getLimitAccess } from "@/services/limit-access";
+import {
+  createLimitForCaller,
+  deleteLimitForCaller,
+  getLimitWithUsage,
+  listLimitsWithUsage,
+  updateLimitForCaller,
+} from "@/services/limit";
+import {
+  assertLimitTarget,
+  getLimitAccess,
+  limitCallerFromRequest,
+} from "@/services/limit-access";
 import {
   ApiError,
   CreateLimitSchema,
@@ -43,7 +52,10 @@ const limitsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         },
       },
       async (request, reply) => {
-        const teamIds = await getLimitAccess(request, "read");
+        const teamIds = await getLimitAccess(
+          limitCallerFromRequest(request),
+          "read",
+        );
         if (!teamIds) {
           return reply.send(
             suffix === "keys"
@@ -106,42 +118,15 @@ const limitsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const {
-        query: { entityType, entityId, limitType, labels },
-        organizationId,
-      } = request;
-      const teamIds = await getLimitAccess(request, "read");
-      // Reset elapsed windows before reporting usage.
-      await limitReadCleanup.run({
-        organizationId,
-        entityType,
-        entityId,
-        limitType,
-      });
-
-      const limits = await LimitModel.findAll(
-        entityType,
-        entityId,
-        limitType,
-        organizationId,
-        parseLabelsParam(labels),
-        teamIds,
-      );
-
-      // Add per-model usage breakdown for token_cost limits
-      const spend = await LimitModel.getSpendUsage(
-        limits
-          .filter((limit) => limit.limitType === "token_cost")
-          .map((limit) => limit.id),
-      );
-
-      const throughput = await LlmThroughputModel.usage(limits);
+      const { entityType, entityId, limitType, labels } = request.query;
       return reply.send(
-        limits.map((limit) => ({
-          ...limit,
-          ...spend.get(limit.id),
-          throughputUsage: throughput.get(limit.id),
-        })),
+        await listLimitsWithUsage({
+          caller: limitCallerFromRequest(request),
+          entityType,
+          entityId,
+          limitType,
+          labels: parseLabelsParam(labels),
+        }),
       );
     },
   );
@@ -158,22 +143,12 @@ const limitsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const { body, organizationId } = request;
-      const teamIds = await getLimitAccess(request, "create");
-      assertLimitTarget(teamIds, body);
-      // Org-scoping: the limit's target entity must belong to the caller's
-      // organization (limitsTable has no org column, so this is the tenancy
-      // guard for cross-tenant entity IDs).
-      const inOrg = await LimitModel.isEntityInOrganization(
-        body.entityType,
-        body.entityId,
-        organizationId,
+      return reply.send(
+        await createLimitForCaller({
+          caller: limitCallerFromRequest(request),
+          body: request.body,
+        }),
       );
-      if (!inOrg) {
-        throw new ApiError(404, `${body.entityType} not found`);
-      }
-
-      return reply.send(await createLimit({ ...body, teamManaged: !!teamIds }));
     },
   );
 
@@ -191,35 +166,12 @@ const limitsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const {
-        params: { id },
-        organizationId,
-      } = request;
-      const teamIds = await getLimitAccess(request, "read");
-      // Same cleanup the list read performs, so an elapsed reset window is
-      // applied before the usage counters are reported either way.
-      await limitReadCleanup.run({ organizationId });
-
-      const limit = await LimitModel.findByIdInOrganization(id, organizationId);
-
-      if (!limit) {
-        throw new ApiError(404, "Limit not found");
-      }
-
-      assertLimitTarget(teamIds, limit);
-      if (
-        limit.limitType !== "token_cost" ||
-        limit.cleanupInterval === "minute"
-      ) {
-        const throughput = await LlmThroughputModel.usage([limit]);
-        return reply.send({
-          ...limit,
-          throughputUsage: throughput.get(limit.id),
-        });
-      }
-
-      const spend = await LimitModel.getSpendUsage([limit.id]);
-      return reply.send({ ...limit, ...spend.get(limit.id) });
+      return reply.send(
+        await getLimitWithUsage({
+          caller: limitCallerFromRequest(request),
+          id: request.params.id,
+        }),
+      );
     },
   );
 
@@ -256,29 +208,14 @@ const limitsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const {
-        params: { id },
-        body,
-        organizationId,
-      } = request;
-      const teamIds = await getLimitAccess(request, "update");
-      const existing = await LimitModel.findByIdInOrganization(
-        id,
-        organizationId,
+      const { lastCleanup: _resetOwned, ...changes } = request.body;
+      return reply.send(
+        await updateLimitForCaller({
+          caller: limitCallerFromRequest(request),
+          id: request.params.id,
+          changes,
+        }),
       );
-      if (!existing) {
-        throw new ApiError(404, "Limit not found");
-      }
-
-      assertLimitTarget(teamIds, existing);
-      const { lastCleanup: _resetOwned, ...changes } = body;
-      const limit = await LimitModel.patch(id, changes);
-
-      if (!limit) {
-        throw new ApiError(404, "Limit not found");
-      }
-
-      return reply.send(limit);
     },
   );
 
@@ -302,7 +239,10 @@ const limitsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         organizationId,
       } = request;
       // A reset changes the limit, so it takes the same access as an update.
-      const teamIds = await getLimitAccess(request, "update");
+      const teamIds = await getLimitAccess(
+        limitCallerFromRequest(request),
+        "update",
+      );
       const existing = await LimitModel.findByIdInOrganization(
         id,
         organizationId,
@@ -344,7 +284,10 @@ const limitsRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request, reply) => {
       const { organizationId } = request;
-      const teamIds = await getLimitAccess(request, "delete");
+      const teamIds = await getLimitAccess(
+        limitCallerFromRequest(request),
+        "delete",
+      );
       const visible = (limit: {
         entityType: string;
         entityId: string;
@@ -409,26 +352,10 @@ const limitsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const {
-        params: { id },
-        organizationId,
-      } = request;
-      const teamIds = await getLimitAccess(request, "delete");
-      const existing = await LimitModel.findByIdInOrganization(
-        id,
-        organizationId,
-      );
-      if (!existing) {
-        throw new ApiError(404, "Limit not found");
-      }
-
-      assertLimitTarget(teamIds, existing);
-      const deleted = await LimitModel.delete(id);
-
-      if (!deleted) {
-        throw new ApiError(404, "Limit not found");
-      }
-
+      await deleteLimitForCaller({
+        caller: limitCallerFromRequest(request),
+        id: request.params.id,
+      });
       return reply.send({ success: true });
     },
   );

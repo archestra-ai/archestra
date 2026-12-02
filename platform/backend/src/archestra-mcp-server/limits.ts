@@ -10,8 +10,14 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import logger from "@/logging";
 import { AgentModel, LimitModel } from "@/models";
-import LlmThroughputModel from "@/models/llm-throughput";
-import { createLimit } from "@/services/limit";
+import {
+  createLimitForCaller,
+  deleteLimitForCaller,
+  type LimitChanges,
+  listLimitsWithUsage,
+  updateLimitForCaller,
+} from "@/services/limit";
+import type { LimitCaller } from "@/services/limit-access";
 import {
   ApiError,
   LimitBehaviorSchema,
@@ -29,9 +35,20 @@ import {
   errorResult,
   structuredSuccessResult,
 } from "./helpers";
+import { NO_CALLER_MESSAGE, toolCaller } from "./service-call";
 import type { ArchestraContext } from "./types";
 
 // === Constants ===
+
+/**
+ * The limit caller behind a tool call. A tool call is not a signed-in
+ * session, so only the llmLimit permission reaches limits here, as with an
+ * API key on the routes.
+ */
+function limitCaller(context: ArchestraContext): LimitCaller | null {
+  const caller = toolCaller(context);
+  return caller && { ...caller, signedIn: false };
+}
 
 const ReasonArgSchema = z
   .string()
@@ -155,31 +172,26 @@ const registry = defineArchestraTools([
         "create_limit tool called",
       );
 
+      const caller = limitCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
       try {
-        if (
-          !context.organizationId ||
-          !(await LimitModel.isEntityInOrganization(
-            args.entity_type,
-            args.entity_id,
-            context.organizationId,
-          ))
-        ) {
-          return errorResult("Limit entity not found.");
-        }
-        const limit = await createLimit({
-          entityType: args.entity_type,
-          entityId: args.entity_id,
-          limitType: args.limit_type,
-          behavior: args.behavior ?? "hard",
-          limitValue: args.limit_value,
-          model:
-            args.model && Array.isArray(args.model) && args.model.length > 0
-              ? args.model
-              : null,
-          cleanupInterval: args.cleanup_interval,
-          mcpServerName: args.mcp_server_name,
-          toolName: args.tool_name,
-          reason: args.reason?.trim() || null,
+        const limit = await createLimitForCaller({
+          caller,
+          body: {
+            entityType: args.entity_type,
+            entityId: args.entity_id,
+            limitType: args.limit_type,
+            behavior: args.behavior ?? "hard",
+            limitValue: args.limit_value,
+            model:
+              args.model && Array.isArray(args.model) && args.model.length > 0
+                ? args.model
+                : null,
+            cleanupInterval: args.cleanup_interval,
+            mcpServerName: args.mcp_server_name,
+            toolName: args.tool_name,
+            reason: args.reason?.trim() || null,
+          },
         });
 
         return structuredSuccessResult(
@@ -231,16 +243,15 @@ const registry = defineArchestraTools([
         "get_limits tool called",
       );
 
+      const caller = limitCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
       try {
-        if (!context.organizationId) {
-          return errorResult("Organization context is required.");
-        }
-        const limits = await LimitModel.findAll(
-          args.entity_type,
-          args.entity_id,
-          args.limit_type,
-          context.organizationId,
-        );
+        const limits = await listLimitsWithUsage({
+          caller,
+          entityType: args.entity_type,
+          entityId: args.entity_id,
+          limitType: args.limit_type,
+        });
 
         if (limits.length === 0) {
           return structuredSuccessResult(
@@ -276,17 +287,12 @@ const registry = defineArchestraTools([
           })
           .join("\n\n");
 
-        const throughput = await LlmThroughputModel.usage(limits);
         return structuredSuccessResult(
-          {
-            limits: limits.map((limit) => ({
-              ...limit,
-              throughputUsage: throughput.get(limit.id),
-            })),
-          },
+          { limits },
           `Found ${limits.length} limit(s):\n\n${formattedLimits}`,
         );
       } catch (error) {
+        if (error instanceof ApiError) return errorResult(error.message);
         return catchError(error, "getting limits");
       }
     },
@@ -332,7 +338,7 @@ const registry = defineArchestraTools([
       );
 
       try {
-        const updateData: Record<string, unknown> = {};
+        const updateData: LimitChanges = {};
         if (args.limit_type !== undefined)
           updateData.limitType = args.limit_type;
         if (args.model !== undefined) updateData.model = args.model;
@@ -350,20 +356,13 @@ const registry = defineArchestraTools([
         if (Object.keys(updateData).length === 0) {
           return errorResult("No fields provided to update.");
         }
-        if (
-          !context.organizationId ||
-          !(await LimitModel.findByIdInOrganization(
-            args.id,
-            context.organizationId,
-          ))
-        )
-          return errorResult("Limit not found.");
-
-        const limit = await LimitModel.patch(args.id, updateData);
-
-        if (!limit) {
-          return errorResult(`Limit with ID ${args.id} not found.`);
-        }
+        const caller = limitCaller(context);
+        if (!caller) return errorResult(NO_CALLER_MESSAGE);
+        const limit = await updateLimitForCaller({
+          caller,
+          id: args.id,
+          changes: updateData,
+        });
 
         return structuredSuccessResult(
           { limit },
@@ -374,6 +373,7 @@ const registry = defineArchestraTools([
           }`,
         );
       } catch (error) {
+        if (error instanceof ApiError) return errorResult(error.message);
         return catchError(error, "updating limit");
       }
     },
@@ -399,26 +399,17 @@ const registry = defineArchestraTools([
         "delete_limit tool called",
       );
 
+      const caller = limitCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
       try {
-        if (
-          !context.organizationId ||
-          !(await LimitModel.findByIdInOrganization(
-            args.id,
-            context.organizationId,
-          ))
-        )
-          return errorResult("Limit not found.");
-        const deleted = await LimitModel.delete(args.id);
-
-        if (!deleted) {
-          return errorResult(`Limit with ID ${args.id} not found.`);
-        }
+        await deleteLimitForCaller({ caller, id: args.id });
 
         return structuredSuccessResult(
           { success: true, id: args.id },
           `Successfully deleted limit with ID: ${args.id}`,
         );
       } catch (error) {
+        if (error instanceof ApiError) return errorResult(error.message);
         return catchError(error, "deleting limit");
       }
     },

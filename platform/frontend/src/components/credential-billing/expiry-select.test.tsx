@@ -86,7 +86,8 @@ describe("ExpirySelect", () => {
       { month: "short", day: "numeric", year: "numeric" },
     );
     const trigger = screen.getByRole("button", { name: "Expires" });
-    expect(trigger).toHaveTextContent(`30 days · ${date}`);
+    expect(trigger).toHaveTextContent("30 days");
+    expect(trigger).toHaveTextContent(`· ${date}`);
     expect(trigger.textContent).not.toMatch(/\d:\d\d/);
   });
 

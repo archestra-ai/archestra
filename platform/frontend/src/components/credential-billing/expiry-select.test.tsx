@@ -79,6 +79,18 @@ describe("ExpirySelect", () => {
     expect(saved - before).toBe(7 * 86400000);
   });
 
+  it("names a preset with its date but no time, so the trigger stays short", () => {
+    render(<Harness />);
+    const date = new Date(Date.now() + 30 * 86400000).toLocaleDateString(
+      undefined,
+      { month: "short", day: "numeric", year: "numeric" },
+    );
+    const trigger = screen.getByRole("button", { name: "Expires" });
+    expect(trigger).toHaveTextContent("30 days");
+    expect(trigger).toHaveTextContent(`· ${date}`);
+    expect(trigger.textContent).not.toMatch(/\d:\d\d/);
+  });
+
   it("starts a first picked day at a time that is still ahead", async () => {
     const user = userEvent.setup();
     // Half past the hour: the current hour's start is already behind.

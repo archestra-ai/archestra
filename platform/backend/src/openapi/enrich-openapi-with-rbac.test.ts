@@ -350,7 +350,7 @@ describe("enrichOpenApiWithRbac", () => {
     expect(operation["x-required-permissions"]).toEqual({
       kind: "static",
       note: expect.stringContaining("`member:read` includes"),
-      permissions: ["llmCost:read"],
+      permissions: ["usage:read"],
     });
     expect(operation.description).toContain(
       "[`member:read`](/docs/reference/permissions#member:read) includes identified users across the active organization.",

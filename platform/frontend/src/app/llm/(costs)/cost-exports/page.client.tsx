@@ -28,7 +28,7 @@ import { CostExportsTable } from "./_parts/cost-exports-table";
 
 const EDIT: Permissions = {
   costExport: ["create"],
-  llmCost: ["read"],
+  usage: ["read"],
 };
 const ADD_PROVIDER: Permissions = { organizationSettings: ["update"] };
 

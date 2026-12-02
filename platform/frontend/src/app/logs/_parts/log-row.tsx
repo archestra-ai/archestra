@@ -6,7 +6,6 @@ import {
   Clock,
   Laptop,
   type LucideIcon,
-  Plug,
   ScrollText,
   Shield,
   Sparkles,
@@ -245,21 +244,6 @@ function What({ event }: { event: LogEvent }) {
       </>
     );
   }
-  if (event.connection) {
-    const c = event.connection;
-    return (
-      <>
-        <span className="truncate font-medium">{c.client}</span>
-        <span className="shrink-0 text-muted-foreground">
-          {/* A disconnect names no gateway: "Codex disconnected". */}
-          {c.gateway
-            ? CONNECTION_VERB[c.action]
-            : CONNECTION_VERB[c.action].replace(/ \S+$/, "")}
-        </span>
-        {c.gateway && <span className="truncate font-medium">{c.gateway}</span>}
-      </>
-    );
-  }
   if (event.audit) {
     return (
       <>
@@ -279,7 +263,7 @@ function What({ event }: { event: LogEvent }) {
 function Meta({ event, className }: { event: LogEvent; className?: string }) {
   const showAgent =
     event.agent && event.actor.kind !== "agent" && event.source !== "audit";
-  const client = event.connection ? undefined : event.client;
+  const client = event.client;
   return (
     <span
       className={cn(
@@ -347,10 +331,6 @@ function Metrics({ event, compact }: { event: LogEvent; compact?: boolean }) {
         </span>
       </>
     );
-  } else if (event.connection) {
-    content = event.connection.clientVersion ? (
-      <span>v{event.connection.clientVersion}</span>
-    ) : null;
   } else if (event.durationMs != null) {
     content = (
       <Metric icon={Clock} title="Duration">
@@ -497,7 +477,6 @@ const SOURCE_ICON: Record<LogSource, LucideIcon> = {
   llm: Sparkles,
   mcp: Wrench,
   guardrails: Shield,
-  connections: Plug,
   audit: ScrollText,
 };
 
@@ -505,7 +484,6 @@ const SHORT_SOURCE: Record<LogSource, string> = {
   llm: "LLM",
   mcp: "MCP",
   guardrails: "Guardrail",
-  connections: "Connection",
   audit: "Audit",
 };
 
@@ -513,7 +491,6 @@ const SOURCE_TEXT: Record<LogSource, string> = {
   llm: "text-violet-600 dark:text-violet-400",
   mcp: "text-sky-600 dark:text-sky-400",
   guardrails: "text-amber-600 dark:text-amber-400",
-  connections: "text-emerald-600 dark:text-emerald-400",
   audit: "text-slate-600 dark:text-slate-400",
 };
 
@@ -569,14 +546,3 @@ const DECISION = {
     className: "bg-fuchsia-500/10 text-fuchsia-700 dark:text-fuchsia-300",
   },
 } as const;
-
-const CONNECTION_VERB: Record<
-  NonNullable<LogEvent["connection"]>["action"],
-  string
-> = {
-  connected: "connected to",
-  first_seen: "first seen on",
-  authorized: "authorized on",
-  token_refreshed: "refreshed token on",
-  disconnected: "disconnected from",
-};

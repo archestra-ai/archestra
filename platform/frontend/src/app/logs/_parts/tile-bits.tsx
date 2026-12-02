@@ -2,7 +2,6 @@
 
 import {
   type LucideIcon,
-  Plug,
   ScrollText,
   Shield,
   Sparkles,
@@ -81,7 +80,6 @@ export const SHORT_LABEL: Record<LogSource, string> = {
   llm: "LLM",
   mcp: "MCP",
   guardrails: "Guardrails",
-  connections: "Connections",
   audit: "Audit",
 };
 
@@ -89,7 +87,6 @@ const SPARK_FILL: Record<LogSource, string> = {
   llm: "fill-violet-500/60",
   mcp: "fill-sky-500/60",
   guardrails: "fill-amber-500/60",
-  connections: "fill-emerald-500/60",
   audit: "fill-slate-500/60",
 };
 
@@ -127,6 +124,5 @@ const SOURCE_ICON: Record<LogSource, LucideIcon> = {
   llm: Sparkles,
   mcp: Wrench,
   guardrails: Shield,
-  connections: Plug,
   audit: ScrollText,
 };

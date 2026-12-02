@@ -107,6 +107,10 @@ import {
   tools as mcpServerTools,
 } from "./mcp-servers";
 import {
+  toolEntries as modelPoolToolEntries,
+  tools as modelPoolTools,
+} from "./model-pools";
+import {
   isOpenappaTool,
   toolEntries as openappaToolEntries,
   tools as openappaTools,
@@ -223,6 +227,7 @@ function getToolEntries(): Partial<
       ...limitToolEntries,
       ...auditLogToolEntries,
       ...logToolEntries,
+      ...modelPoolToolEntries,
       ...toolAssignmentToolEntries,
       ...knowledgeManagementToolEntries,
       ...chatToolEntries,
@@ -266,6 +271,7 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...limitTools,
       ...auditLogTools,
       ...logTools,
+      ...modelPoolTools,
       ...toolAssignmentTools,
       ...knowledgeManagementTools,
       ...chatTools,

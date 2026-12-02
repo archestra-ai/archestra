@@ -91,6 +91,10 @@ export const TOOL_DELETE_LIMIT_SHORT_NAME = "delete_limit";
 export const TOOL_GET_AGENT_TOKEN_USAGE_SHORT_NAME = "get_agent_token_usage";
 export const TOOL_GET_LLM_PROXY_TOKEN_USAGE_SHORT_NAME =
   "get_llm_proxy_token_usage";
+export const TOOL_LIST_MODEL_POOLS_SHORT_NAME = "list_model_pools";
+export const TOOL_CREATE_MODEL_POOL_SHORT_NAME = "create_model_pool";
+export const TOOL_UPDATE_MODEL_POOL_SHORT_NAME = "update_model_pool";
+export const TOOL_DELETE_MODEL_POOL_SHORT_NAME = "delete_model_pool";
 export const TOOL_LIST_AUDIT_LOGS_SHORT_NAME = "list_audit_logs";
 export const TOOL_GET_AUDIT_LOG_SHORT_NAME = "get_audit_log";
 export const TOOL_LIST_LLM_INTERACTIONS_SHORT_NAME = "list_llm_interactions";
@@ -355,6 +359,10 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_DELETE_LIMIT_SHORT_NAME,
   TOOL_GET_AGENT_TOKEN_USAGE_SHORT_NAME,
   TOOL_GET_LLM_PROXY_TOKEN_USAGE_SHORT_NAME,
+  TOOL_LIST_MODEL_POOLS_SHORT_NAME,
+  TOOL_CREATE_MODEL_POOL_SHORT_NAME,
+  TOOL_UPDATE_MODEL_POOL_SHORT_NAME,
+  TOOL_DELETE_MODEL_POOL_SHORT_NAME,
   TOOL_LIST_AUDIT_LOGS_SHORT_NAME,
   TOOL_GET_AUDIT_LOG_SHORT_NAME,
   TOOL_LIST_LLM_INTERACTIONS_SHORT_NAME,
@@ -479,6 +487,7 @@ export const ARCHESTRA_TOOL_GROUPS = [
   { id: "mcp_servers", label: "MCP Servers" },
   { id: "teams", label: "Teams" },
   { id: "permissions", label: "Permissions" },
+  { id: "llm", label: "LLM Configuration" },
   { id: "limits", label: "Limits" },
   { id: "logs", label: "Logs" },
   { id: "tool_assignment", label: "Tool Assignment" },
@@ -607,6 +616,10 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   delete_limit: "limits",
   get_agent_token_usage: "limits",
   get_llm_proxy_token_usage: "limits",
+  list_model_pools: "llm",
+  create_model_pool: "llm",
+  update_model_pool: "llm",
+  delete_model_pool: "llm",
   list_audit_logs: "logs",
   get_audit_log: "logs",
   list_llm_interactions: "logs",

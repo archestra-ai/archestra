@@ -19,6 +19,7 @@ import KnowledgeBaseModel from "@/models/knowledge-base";
 import KnowledgeBaseConnectorModel from "@/models/knowledge-base-connector";
 import LimitModel from "@/models/limit";
 import McpServerModel from "@/models/mcp-server";
+import ModelPoolModel from "@/models/model-pool";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaYellModel from "@/models/openappa-yell";
@@ -509,6 +510,26 @@ const TOOL_AUDIT_SPECS: Record<string, ArchestraToolAuditSpec> = {
     action: "serviceAccount.deleted",
     idFromArgs: (a) => str(a.id),
     fetchById: (id, orgId) => ServiceAccountModel.findByIdForAudit(id, orgId),
+  },
+
+  // Model pools
+  create_model_pool: {
+    resourceType: "modelPool",
+    action: "modelPool.created",
+    idFromResult: (s) => str(s?.id),
+    fetchById: (id, orgId) => ModelPoolModel.findByIdForAudit(id, orgId),
+  },
+  update_model_pool: {
+    resourceType: "modelPool",
+    action: "modelPool.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => ModelPoolModel.findByIdForAudit(id, orgId),
+  },
+  delete_model_pool: {
+    resourceType: "modelPool",
+    action: "modelPool.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => ModelPoolModel.findByIdForAudit(id, orgId),
   },
 
   // Hooks

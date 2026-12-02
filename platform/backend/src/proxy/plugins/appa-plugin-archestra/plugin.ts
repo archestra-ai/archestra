@@ -2190,6 +2190,10 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         operationId: `runtime-return:${binding.runtimeTaskId}:${context.requestId}`,
         value: context.responseText,
       });
+      // A busy hold is not a ruling: a call is still open, so nothing crossed
+      // and the runtime's reply stays its own, as a native child's does.
+      if (outcome.kind === "held" && outcome.busy)
+        return { decision: "release" };
       if (outcome.kind === "held") {
         refuseSoftBlock(outcome.reason);
         return { decision: "replace", responseText: outcome.reason };

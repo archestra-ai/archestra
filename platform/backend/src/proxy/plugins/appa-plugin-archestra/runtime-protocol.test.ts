@@ -660,6 +660,42 @@ describe("protected runtime protocol", () => {
     expect(ended).not.toHaveBeenCalled();
   });
 
+  test("keeps a runtime's own reply when its return is held only because a call is open", async ({
+    makeOrganization,
+  }) => {
+    const org = await makeOrganization();
+    const context = request(org.id, true);
+    const plugin = new AppaPluginArchestra([]);
+    vi.spyOn(service, "startRuntimeChild").mockResolvedValue({});
+    const returned = vi.spyOn(service, "returnRuntimeValue");
+    await plugin.onSessionInit(context);
+    await plugin.onBeforeModel({
+      ...context,
+      request: { messages: [{ role: "user", content: "Do the work" }] },
+    });
+    const reason =
+      "the child has a call still open; report its outcome before the child ends";
+
+    returned.mockResolvedValueOnce({ kind: "held", reason, busy: true });
+    await expect(
+      plugin.onBufferedModelResponse({
+        ...context,
+        response: {},
+        responseText: "Still working on it",
+      }),
+    ).resolves.toEqual({ decision: "release" });
+
+    // A ruling still replaces the reply with its reason.
+    returned.mockResolvedValueOnce({ kind: "held", reason: "ruled out" });
+    await expect(
+      plugin.onBufferedModelResponse({
+        ...context,
+        response: {},
+        responseText: "Private report",
+      }),
+    ).resolves.toEqual({ decision: "replace", responseText: "ruled out" });
+  });
+
   test("releases files pinned for a runtime on the runtime's own request, and only there", async ({
     makeOrganization,
   }) => {

@@ -4,8 +4,6 @@ import {
   CreatedByNullableSchema,
   calculatePaginationMeta,
   createPaginatedResponseSchema,
-  MAX_PERMISSION_SYNC_INTERVAL_SECONDS,
-  MIN_PERMISSION_SYNC_INTERVAL_SECONDS,
   PaginationQuerySchema,
   PERMISSION_SYNC_FOLLOW_DOCUMENTS_SCHEDULE,
   parseLabelsParam,
@@ -18,7 +16,6 @@ import {
 } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { RuntimeCredentialDefinitionModel } from "@/models";
 import ResourcePermissionSubjectModel, {
   resourceAccessSelection,
 } from "@/models/resource-permission-subject";
@@ -26,23 +23,15 @@ import {
   canAccessKnowledgeBase,
   findAccessibleKnowledgeBase,
 } from "@/services/knowledge-base-access";
+import {
+  assertEnvironmentAssignable,
+  CreateConnectorBodySchema,
+  createConnector,
+  PermissionSyncIntervalSchema,
+  resolveGithubAppConfigReference,
+  withConnectorDetails,
+} from "@/services/knowledge-connector";
 import { ResourcePermissions } from "@/services/resource-permissions";
-
-// 0 = follow the documents sync schedule (no interval-scheduled passes);
-// anything else must clear the interval floor.
-const PermissionSyncIntervalSchema = z
-  .number()
-  .int()
-  .min(PERMISSION_SYNC_FOLLOW_DOCUMENTS_SCHEDULE)
-  .refine(
-    (value) =>
-      value === PERMISSION_SYNC_FOLLOW_DOCUMENTS_SCHEDULE ||
-      (value >= MIN_PERMISSION_SYNC_INTERVAL_SECONDS &&
-        value <= MAX_PERMISSION_SYNC_INTERVAL_SECONDS),
-    {
-      message: `Permission sync interval must be ${PERMISSION_SYNC_FOLLOW_DOCUMENTS_SCHEDULE} (follow the documents sync schedule) or between ${MIN_PERMISSION_SYNC_INTERVAL_SECONDS} and ${MAX_PERMISSION_SYNC_INTERVAL_SECONDS} seconds`,
-    },
-  );
 
 import { isGlobalAdmin, userHasPermission } from "@/auth/utils";
 import { enterpriseTier } from "@/enterprise-tier";
@@ -66,7 +55,6 @@ import { extractErrorMessage } from "@/knowledge-base/connectors/base-connector"
 import {
   buildGoogleDriveAuthorizationUrl,
   exchangeGoogleDriveAuthorizationCode,
-  getGoogleDriveOAuthClient,
   isGoogleDriveOAuthConfigured,
   resolveGoogleDriveOAuthReturnTo,
   verifyGoogleDriveOAuthState,
@@ -87,10 +75,7 @@ import {
   restoreConnector,
   restoreKnowledgeBase,
 } from "@/knowledge-base/knowledge-source-deletion";
-import {
-  mfilesAuthMethodGateViolation,
-  mfilesConnectorGateViolation,
-} from "@/knowledge-base/mfiles-gates";
+import { mfilesAuthMethodGateViolation } from "@/knowledge-base/mfiles-gates";
 import { nextPermissionSyncDueAt } from "@/knowledge-base/permission-sync-schedule";
 import { salesforceAuthPolicyViolation } from "@/knowledge-base/salesforce-auth-policy";
 import logger from "@/logging";
@@ -99,7 +84,6 @@ import {
   AgentModel,
   ConnectorRunModel,
   CreatedByModel,
-  GithubAppConfigModel,
   KbConnectorDocumentCountModel,
   KbContainerAclModel,
   KbDocumentModel,
@@ -116,15 +100,9 @@ import {
 } from "@/models";
 import { GOOGLE_DRIVE_OAUTH_CALLBACK_PATH } from "@/routes/route-paths";
 import { secretManager } from "@/secrets-manager";
-import {
-  assertCanAssignEnvironment,
-  resolveDefaultEnvironmentForNewResource,
-} from "@/services/environments/environment";
-import { hiddenKnowledgeConnectorViolation } from "@/services/integration-overrides";
 import { taskQueueService } from "@/task-queue";
 import {
   ApiError,
-  type ConnectorConfig,
   ConnectorConfigSchema,
   ConnectorCredentialsSchema,
   ConnectorRunTypeSchema,
@@ -140,7 +118,6 @@ import {
   SelectKbDocumentSchema,
   SelectKnowledgeBaseConnectorSchema,
   SelectKnowledgeBaseSchema,
-  UserSelectableConnectorTypeSchema,
 } from "@/types";
 import {
   BulkDeleteBodySchema,
@@ -1133,287 +1110,17 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.CreateConnector,
         description: "Create a new connector",
         tags: ["Connectors"],
-        body: z
-          .object({
-            name: z.string().min(1),
-            description: z.string().nullable().optional(),
-            syncPermissionsFromSource: z
-              .boolean()
-              .optional()
-              .describe(
-                "Mirror each document's access control from the source, so a " +
-                  "query only returns what the caller could open there. Needs " +
-                  "an enterprise license and a connector type that supports it.",
-              ),
-            connectorType: UserSelectableConnectorTypeSchema,
-            config: ConnectorConfigSchema,
-            // optional: GitHub App connectors authenticate via a referenced
-            // github_app_configs row instead of an inline secret
-            credentials: ConnectorCredentialsSchema.optional(),
-            schedule: z.string().optional(),
-            ftsLanguage: TextSearchLanguageSchema.optional(),
-            permissionSyncIntervalSeconds:
-              PermissionSyncIntervalSchema.optional(),
-            enabled: z.boolean().optional(),
-            knowledgeBaseIds: z.array(z.string()).optional(),
-            environmentId: z.string().uuid().nullable().optional(),
-            labels: z
-              .array(LabelWithDetailsSchema)
-              .optional()
-              .describe(
-                "Key/value labels. Omit to leave existing labels untouched; pass [] " +
-                  "to clear them.",
-              ),
-            initialGrants: z
-              .array(ResourcePermissionGrantSchema)
-              .max(200)
-              .optional(),
-          })
-          // Strict: the retired visibility/teamIds fields are refused, not
-          // silently dropped. Access is set with initialGrants, permission
-          // sync with syncPermissionsFromSource.
-          .strict(),
+        body: CreateConnectorBodySchema,
         response: constructResponseSchema(KnowledgeBaseConnectorResponseSchema),
       },
     },
     async ({ body, organizationId, user }, reply) => {
-      const environmentId = await resolveNewConnectorEnvironmentId({
-        userId: user.id,
-        organizationId,
-        requested: body.environmentId,
-      });
-      await assertEnvironmentAssignable({
-        userId: user.id,
-        organizationId,
-        environmentId,
-      });
-
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      if (body.syncPermissionsFromSource) {
-        // Enterprise license and connector-type support. The route already
-        // requires the ordinary connector create permission.
-        const violation = await checkCanSetAutoSyncPermissionsVisibility({
-          connectorType: body.connectorType,
-        });
-        if (violation) {
-          throw violation;
-        }
-      }
-      // SPDX-SnippetEnd
-
-      const mfilesViolation =
-        mfilesConnectorGateViolation(body.connectorType) ??
-        mfilesAuthMethodGateViolation({ nextConfig: body.config });
-      if (mfilesViolation) {
-        throw new ApiError(403, mfilesViolation);
-      }
-
-      const hiddenTypeViolation = await hiddenKnowledgeConnectorViolation({
-        organizationId,
-        connectorType: body.connectorType,
-      });
-      if (hiddenTypeViolation) {
-        throw new ApiError(403, hiddenTypeViolation);
-      }
-
-      if (body.initialGrants?.length) {
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        await ResourcePermissions.validateInitialGrants({
-          organizationId,
-          userId: user.id,
-          resource: "knowledgeConnector",
-          grants: body.initialGrants,
-          target: {
-            id: randomUUID(),
-            name: body.name,
-            authorId: null,
-          },
-        });
-        // SPDX-SnippetEnd
-      }
-
-      const salesforceViolation = salesforceAuthPolicyViolation({
-        connectorType: body.connectorType,
-        nextConfig: body.config,
-      });
-      if (salesforceViolation) throw new ApiError(400, salesforceViolation);
-      // Validate connector config
-      const connectorImpl = await getConnector(body.connectorType);
-      const validation = await connectorImpl.validateConfig(body.config);
-      if (!validation.valid) {
-        throw new ApiError(
-          400,
-          `Invalid connector configuration: ${validation.error}`,
-        );
-      }
-
-      if (
-        body.connectorType === "salesforce" &&
-        !body.credentials?.apiToken.trim()
-      ) {
-        throw new ApiError(400, "Salesforce OAuth consumer secret is required");
-      }
-
-      // Validate knowledge base IDs if provided
-      if (body.knowledgeBaseIds && body.knowledgeBaseIds.length > 0) {
-        for (const kbId of body.knowledgeBaseIds) {
-          await findKnowledgeBaseOrThrow({
-            id: kbId,
-            organizationId,
-            userId: user.id,
-          });
-        }
-      }
-
-      // GitHub App connectors reference a github_app_configs row for their
-      // credentials; everything else stores an inline secret.
-      const appConfigRef = await resolveGithubAppConfigReference({
-        config: body.config,
+      const { connector } = await createConnector({
+        body,
         organizationId,
         userId: user.id,
       });
-      const usesGithubAppConfig = appConfigRef !== null;
-      const requiresCredentials = body.connectorType !== "web_crawler";
-      if (appConfigRef && body.config.type === "github") {
-        // the App config owns the host the installation token is minted against,
-        // so it is the single source of truth for the connector's API host
-        body.config.githubUrl = appConfigRef.githubUrl;
-      }
-
-      // A Google Drive connector in individual mode is authorized through
-      // Google after it exists — there is nothing to paste, and the refresh
-      // token arrives on the OAuth callback.
-      const awaitsGoogleDriveOAuth =
-        body.config.type === "gdrive" && body.config.authMode === "oauth";
-
-      let secretId: string | null = null;
-      if (usesGithubAppConfig || !requiresCredentials) {
-        if (body.credentials) {
-          throw new ApiError(
-            400,
-            usesGithubAppConfig
-              ? "GitHub App connectors must not include inline credentials"
-              : "Web Crawler connectors must not include inline credentials",
-          );
-        }
-      } else if (awaitsGoogleDriveOAuth) {
-        if (body.credentials) {
-          throw new ApiError(
-            400,
-            "Google Drive connectors in individual mode are authorized through Google, not with a pasted credential",
-          );
-        }
-        const oauthClient = getGoogleDriveOAuthClient();
-        if (!oauthClient) {
-          throw new ApiError(
-            400,
-            "This deployment has no Google OAuth client configured. Set ARCHESTRA_KNOWLEDGE_BASE_GOOGLE_DRIVE_OAUTH_CLIENT_ID and ARCHESTRA_KNOWLEDGE_BASE_GOOGLE_DRIVE_OAUTH_CLIENT_SECRET.",
-          );
-        }
-        // The secret exists from the start, holding only the client the
-        // connector will be authorized against; the callback adds the token.
-        const secret = await secretManager().createSecret(
-          { apiToken: "", googleOAuth: { clientId: oauthClient.clientId } },
-          `connector-${body.name}`,
-        );
-        secretId = secret.id;
-      } else {
-        if (!body.credentials) {
-          throw new ApiError(
-            400,
-            "Credentials are required for this connector",
-          );
-        }
-        const secret = await secretManager().createSecret(
-          body.credentials,
-          `connector-${body.name}`,
-        );
-        secretId = secret.id;
-      }
-
-      // Create the connector
-      const connector = await KnowledgeBaseConnectorModel.create(
-        {
-          organizationId,
-          createdBy: user.id,
-          name: body.name,
-          description: body.description ?? null,
-          syncPermissionsFromSource: body.syncPermissionsFromSource ?? false,
-          connectorType: body.connectorType,
-          config: body.config,
-          secretId,
-          environmentId,
-          schedule: body.schedule,
-          ftsLanguage: body.ftsLanguage,
-          permissionSyncIntervalSeconds: body.permissionSyncIntervalSeconds,
-          enabled: body.enabled,
-        },
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        {
-          initialPermissionGrants: body.initialGrants ?? [],
-        },
-        // SPDX-SnippetEnd
-      );
-
-      if (body.labels?.length) {
-        await KnowledgeBaseConnectorLabelModel.syncLabels(
-          connector.id,
-          body.labels,
-        );
-      }
-
-      // Assign to knowledge bases if provided. The ids were validated above;
-      // a false here means one was deleted in between.
-      if (body.knowledgeBaseIds && body.knowledgeBaseIds.length > 0) {
-        for (const kbId of body.knowledgeBaseIds) {
-          const assigned =
-            await KnowledgeBaseConnectorModel.assignToKnowledgeBase(
-              connector.id,
-              kbId,
-            );
-          if (!assigned) {
-            throw new ApiError(404, "Knowledge base not found");
-          }
-        }
-      }
-
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      // A Perforce connector created to sync permissions gets its shim now
-      // rather than on its first pass, so the pod is scheduled and its image
-      // pulled before anything needs it.
-      await reconcileP4ShimForConnector(connector.id);
-      // SPDX-SnippetEnd
-
-      // A connector still waiting on its Google authorization has no
-      // credential to sync with, so the first run would only produce a
-      // failure to explain something the UI already says. The OAuth callback
-      // enqueues it the moment there is a token.
-      if (awaitsGoogleDriveOAuth) {
-        return reply.send(await withConnectorDetails(connector));
-      }
-
-      // Auto-trigger initial sync. "queued" (not "running"): the worker
-      // stamps "running" when it actually claims the task.
-      await taskQueueService.enqueue({
-        taskType: "connector_sync",
-        payload: { connectorId: connector.id },
-      });
-      const updatedConnector = await KnowledgeBaseConnectorModel.update(
-        connector.id,
-        { lastSyncStatus: "queued" },
-      );
-
-      return reply.send(
-        await withConnectorDetails(updatedConnector ?? connector),
-      );
+      return reply.send(connector);
     },
   );
 
@@ -3509,47 +3216,6 @@ async function expandContainerAcls<
 }
 
 /**
- * Gate assigning a knowledge base / connector to an environment. Mirrors the
- * agent + MCP-catalog write paths: a restricted environment (or a restricted
- * org default when environmentId is null/omitted) requires
- * knowledgeSource:deploy-to-restricted. Also validates the environment belongs
- * to the org, preventing cross-tenant binding.
- */
-async function assertEnvironmentAssignable(params: {
-  userId: string;
-  organizationId: string;
-  environmentId: string | null;
-}): Promise<void> {
-  const { userId, organizationId, environmentId } = params;
-  await assertCanAssignEnvironment({
-    environmentId,
-    organizationId,
-    userId,
-    resource: "knowledgeSource",
-  });
-}
-
-/**
- * The environment a new connector binds to. An explicit value in the body wins
- * (including a deliberate null, which means the default environment); omitting
- * the field defers to the org's configured landing environment for new
- * knowledge connectors.
- */
-async function resolveNewConnectorEnvironmentId(params: {
-  userId: string;
-  organizationId: string;
-  requested: string | null | undefined;
-}): Promise<string | null> {
-  const { userId, organizationId, requested } = params;
-  if (requested !== undefined) return requested;
-  return resolveDefaultEnvironmentForNewResource({
-    organizationId,
-    resource: "knowledgeSource",
-    userId,
-  });
-}
-
-/**
  * BETA gate for everything auto-sync-permissions: selecting the visibility on
  * create/update and the permission-family endpoints (trigger, coverage,
  * user-groups, member overrides). Off by default; staging enables it
@@ -3717,100 +3383,6 @@ async function findDeletedConnectorOrThrow(params: {
     throw new ApiError(404, "Connector not found");
   }
   return connector;
-}
-
-/**
- * Validate a connector's GitHub App reference. Returns the referenced
- * github_app_configs id when the connector uses GitHub App auth (after
- * confirming it belongs to the organization), or null otherwise.
- */
-async function resolveGithubAppConfigReference(params: {
-  config: ConnectorConfig;
-  organizationId: string;
-  userId: string;
-}): Promise<{ id: string; githubUrl: string } | null> {
-  const { config, organizationId, userId } = params;
-  if (config.type === "github" && config.credentialId) {
-    if (
-      !(await userHasPermission(userId, organizationId, "credential", "read"))
-    )
-      throw new ApiError(403, "You do not have permission to use credentials");
-    const credential = await RuntimeCredentialDefinitionModel.find({
-      organizationId,
-      key: config.credentialId,
-    });
-    if (
-      !credential ||
-      !credential.allowOrganization ||
-      !["secret", "github_app"].includes(credential.kind)
-    )
-      throw new ApiError(400, "Select an organization GitHub credential");
-    if (credential.kind === "github_app") {
-      config.authMethod = "github_app";
-      config.githubAppConfigId = credential.id;
-    } else {
-      config.authMethod = "credential";
-      config.githubAppConfigId = undefined;
-    }
-    return {
-      id: credential.id,
-      githubUrl: credential.githubUrl ?? config.githubUrl,
-    };
-  }
-  if (config.type === "github" && config.authMethod === "credential")
-    throw new ApiError(400, "Select a credential");
-  if (config.type !== "github" || config.authMethod !== "github_app") {
-    return null;
-  }
-  if (!config.githubAppConfigId) {
-    throw new ApiError(
-      400,
-      "GitHub App authentication requires githubAppConfigId",
-    );
-  }
-  // referencing a stored App credential lets the connector mint installation
-  // tokens, so it requires the dedicated githubAppConfig:read permission on top
-  // of the connector permission the route already enforces
-  const canUseAppConfig = await userHasPermission(
-    userId,
-    organizationId,
-    "credential",
-    "read",
-  );
-  if (!canUseAppConfig) {
-    throw new ApiError(
-      403,
-      "You do not have permission to use GitHub App configurations",
-    );
-  }
-  const appConfig = await GithubAppConfigModel.findByIdForOrganization({
-    id: config.githubAppConfigId,
-    organizationId,
-  });
-  if (!appConfig) {
-    throw new ApiError(
-      400,
-      "Referenced GitHub App configuration was not found",
-    );
-  }
-  return { id: appConfig.id, githubUrl: appConfig.githubUrl };
-}
-
-/**
- * Attach a connector's labels and resolved creator to a single-connector
- * response. The list endpoint batches both instead; these are the one-row
- * paths.
- */
-async function withConnectorDetails<
-  T extends { id: string; createdBy?: string | null },
->(connector: T) {
-  const [labels, createdBy] = await Promise.all([
-    KnowledgeBaseConnectorLabelModel.getLabelsFor(connector.id),
-    CreatedByModel.resolveOne(
-      CreatedByModel.id(connector, connector.createdBy),
-    ),
-  ]);
-  return { ...connector, labels, createdBy };
 }
 
 type AssignedAgentSummary = z.infer<typeof AssignedAgentSummarySchema>;

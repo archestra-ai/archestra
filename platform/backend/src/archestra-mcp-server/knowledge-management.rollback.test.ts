@@ -24,6 +24,7 @@ import {
 } from "@/models";
 import { createEnvironment } from "@/services/environments/environment";
 import { beforeEach, describe, expect, test } from "@/test";
+import { createRestrictedEnvironment } from "@/test/environments";
 import {
   configureKnowledgeSearch,
   indexKnowledgeFile,
@@ -1425,6 +1426,58 @@ describe("knowledge-management tool execution", () => {
       expect((result.content[0] as any).text).toContain(
         "Knowledge connector created successfully",
       );
+      // Tools take no secret: the connector waits for credentials, unsynced.
+      expect((result.content[0] as any).text).toContain(
+        "It has no credentials yet",
+      );
+      const { id } = (result.structuredContent as any).knowledgeConnector;
+      const stored = await KnowledgeBaseConnectorModel.findById(id);
+      expect(stored?.secretId).toBeNull();
+      expect(stored?.lastSyncStatus).not.toBe("queued");
+    });
+
+    test("create_knowledge_connector refuses a restricted environment the caller may not assign, as the route does", async ({
+      makeAgent,
+      makeCustomRole,
+      makeMember,
+      makeUser,
+    }) => {
+      const restricted = await createRestrictedEnvironment({
+        organizationId: mockContext.organizationId as string,
+        data: { name: "Restricted" },
+      });
+      const envAgent = await makeAgent({
+        organizationId: mockContext.organizationId,
+        environmentId: restricted.id,
+      });
+      // may create connectors, but not deploy to a restricted environment
+      const role = await makeCustomRole(mockContext.organizationId as string, {
+        permission: { knowledgeSource: ["create", "read"] },
+      });
+      const member = await makeUser();
+      await makeMember(member.id, mockContext.organizationId as string, {
+        role: role.role,
+      });
+
+      const result = await executeArchestraTool(
+        t("create_knowledge_connector"),
+        {
+          name: "Restricted Connector",
+          connector_type: "jira",
+          config: {
+            jiraBaseUrl: "https://test.atlassian.net",
+            isCloud: true,
+            projectKey: "TEST",
+          },
+        },
+        {
+          ...mockContext,
+          userId: member.id,
+          agent: { id: envAgent.id, name: envAgent.name },
+        },
+      );
+      expect(result.isError).toBe(true);
+      expect((result.content[0] as any).text).toContain("to this environment");
     });
 
     test("create_knowledge_connector refuses the retired visibility and team_ids arguments", async () => {

@@ -44,10 +44,7 @@ import {
   deleteConnector,
   deleteKnowledgeBase,
 } from "@/knowledge-base/knowledge-source-deletion";
-import {
-  mfilesAuthMethodGateViolation,
-  mfilesConnectorGateViolation,
-} from "@/knowledge-base/mfiles-gates";
+import { mfilesAuthMethodGateViolation } from "@/knowledge-base/mfiles-gates";
 import { salesforceAuthPolicyViolation } from "@/knowledge-base/salesforce-auth-policy";
 import logger from "@/logging";
 import {
@@ -63,12 +60,15 @@ import {
 import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
 import * as metrics from "@/observability/metrics";
 import { assertCanAssignEnvironment } from "@/services/environments/environment";
-import { hiddenKnowledgeConnectorViolation } from "@/services/integration-overrides";
 import { canAccessKnowledgeBase } from "@/services/knowledge-base-access";
+import {
+  CreateConnectorBodySchema,
+  createConnector,
+} from "@/services/knowledge-connector";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
+  ApiError,
   type AclEntry,
-  ConnectorTypeSchema,
   InsertKnowledgeBaseConnectorSchema,
   InsertKnowledgeBaseSchema,
   type KbDocumentMetadataFilter,
@@ -98,6 +98,7 @@ import {
   resourceSharedWithToolArg,
   toolAccessSelection,
 } from "./resource-access-tool-arg";
+import { NO_CALLER_MESSAGE } from "./service-call";
 import type { ArchestraContext } from "./types";
 
 // === Constants ===
@@ -1161,120 +1162,39 @@ async function handleCreateKnowledgeConnector(params: {
   const { args, context } = params;
 
   try {
-    if (!context.organizationId) {
-      return errorResult("Organization context not available");
+    if (!context.organizationId || !context.userId) {
+      return errorResult(NO_CALLER_MESSAGE);
     }
-
-    if (args.sync_permissions_from_source) {
-      // connector_type is a free-form string arg; the gate needs a known type
-      const parsedConnectorType = ConnectorTypeSchema.safeParse(
-        args.connector_type,
-      );
-      if (!parsedConnectorType.success) {
-        return errorResult(`Unknown connector type: ${args.connector_type}`);
-      }
-      // The tool already requires connector create; permission sync adds the
-      // enterprise and connector capability checks.
-      const violation = await checkCanSetAutoSyncPermissionsVisibility({
-        connectorType: parsedConnectorType.data,
-      });
-      if (violation) {
-        return errorResult(violation.message);
-      }
-    }
-
-    // Same M-Files beta gates as the REST create route — this tool is a second
-    // shipped creation path, so a gate skipped here is no gate at all.
-    const mfilesViolation =
-      mfilesConnectorGateViolation(args.connector_type) ??
-      mfilesAuthMethodGateViolation({
-        nextConfig: { type: args.connector_type, ...args.config },
-      });
-    if (mfilesViolation) {
-      return errorResult(mfilesViolation);
-    }
-
-    // Same reason: connector types the organization's admins switched off
-    // must not be creatable through the gateway either.
-    const hiddenTypeViolation = await hiddenKnowledgeConnectorViolation({
-      organizationId: context.organizationId,
-      connectorType: args.connector_type,
-    });
-    if (hiddenTypeViolation) {
-      return errorResult(hiddenTypeViolation);
-    }
-
-    const salesforceViolation = salesforceAuthPolicyViolation({
-      connectorType: args.connector_type,
-      nextConfig: { type: args.connector_type, ...args.config },
-    });
-    if (salesforceViolation) return errorResult(salesforceViolation);
-    if (
-      args.connector_type === "salesforce" ||
-      args.connector_type === "github"
-    ) {
-      const connectorImpl = await getConnector(args.connector_type);
-      const validation = await connectorImpl.validateConfig({
-        type: args.connector_type,
-        ...args.config,
-      });
-      if (!validation.valid)
-        return errorResult(
-          `Invalid connector configuration: ${validation.error}`,
-        );
-    }
-
-    // Environment isolation: a connector created through a gateway belongs to the
-    // gateway's environment, so the creator can actually use it afterwards.
+    // A connector created through a gateway belongs to the gateway's
+    // environment, so the creator can use it afterwards; the route's
+    // environment check still applies.
     const agentEnvironmentId = await AgentModel.findEnvironmentId(
       context.agent.id,
     );
-
-    if (args.initialGrants?.length && context.userId) {
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      await ResourcePermissions.validateInitialGrants({
-        organizationId: context.organizationId,
-        userId: context.userId,
-        resource: "knowledgeConnector",
-        grants: args.initialGrants,
-        target: {
-          id: randomUUID(),
-          name: args.name,
-          authorId: null,
-        },
-      });
-      // SPDX-SnippetEnd
-    }
-    const connector = await KnowledgeBaseConnectorModel.create(
-      InsertKnowledgeBaseConnectorSchema.parse({
-        organizationId: context.organizationId,
+    const { connector, awaitsCredentials } = await createConnector({
+      body: CreateConnectorBodySchema.parse({
         name: args.name,
+        description: args.description ?? null,
+        syncPermissionsFromSource: args.sync_permissions_from_source,
         connectorType: args.connector_type,
         config: { type: args.connector_type, ...args.config },
-        description: args.description ?? null,
-        syncPermissionsFromSource: args.sync_permissions_from_source ?? false,
         environmentId: agentEnvironmentId,
-        // The creator gets full access to the new connector.
-        createdBy: context.userId ?? null,
+        initialGrants: args.initialGrants,
       }),
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      {
-        initialPermissionGrants: args.initialGrants ?? [],
-      },
-      // SPDX-SnippetEnd
-    );
-    // Same lifecycle rule as the REST create route: a Perforce connector that
-    // syncs permissions gets its shim now, not on its first pass.
-    await reconcileP4ShimForConnector(connector.id);
+      organizationId: context.organizationId,
+      userId: context.userId,
+      // Tools never take secret values.
+      credentialsLater: true,
+    });
+    const next = awaitsCredentials
+      ? " It has no credentials yet: add them in the connector's settings, and its first sync starts then."
+      : "";
     return structuredSuccessResult(
       { knowledgeConnector: connector },
-      `Knowledge connector created successfully.\n\n${JSON.stringify(connector, null, 2)}`,
+      `Knowledge connector created successfully.${next}\n\n${JSON.stringify(connector, null, 2)}`,
     );
   } catch (error) {
+    if (error instanceof ApiError) return errorResult(error.message);
     return catchError(error, "creating knowledge connector");
   }
 }

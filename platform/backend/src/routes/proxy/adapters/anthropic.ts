@@ -4,6 +4,7 @@ import {
   ArchestraInternalErrorCode,
   PROVIDER_BILLING_BLOCK_BODY,
   PROVIDER_BILLING_BLOCK_TITLE,
+  type SupportedProvider,
 } from "@archestra/shared";
 import { get } from "lodash-es";
 import { anthropicVertexClient } from "@/clients/anthropic-vertex";

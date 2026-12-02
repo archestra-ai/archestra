@@ -3,8 +3,8 @@
   "@id": "https://github.com/archestra-ai/archestra/blob/main/vex/openvex.json",
   "author": "Archestra (https://archestra.ai)",
   "role": "Document Creator",
-  "timestamp": "2026-12-01T22:36:26Z",
-  "version": 137,
+  "timestamp": "2026-12-02T12:14:38Z",
+  "version": 227,
   "statements": [
     {
       "vulnerability": {
@@ -7253,6 +7253,1716 @@
       "timestamp": "2026-11-30T17:30:37Z",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "The vulnerable dynaudnorm filter is compiled into libavfilter (libavfilter/af_dynaudnorm.c), not into this package; libavfilter's status is stated separately. Of the image's files, only libavfilter.so contains the dynaudnorm filter."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140239"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:35Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The advisory affects code that takes entry.linkpath from tar.Parser or tar.list() and acts on it; tar's own extraction rejects the injected value. Outside the tar package itself, no file in npm or in node-gyp reads linkpath: npm lists archives for entry paths, sizes and modes, and extracts with tar.x(). A package tarball whose global PAX header sets linkpath to ../../../etc/passwd installs with this npm with each such file skipped (TAR_ENTRY_ERROR: linkpath escapes extraction directory) and nothing written outside the package directory."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140239"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:35Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The advisory affects code that takes entry.linkpath from tar.Parser or tar.list() and acts on it; tar's own extraction rejects the injected value. Outside the tar package itself, no file in npm or in node-gyp reads linkpath: npm lists archives for entry paths, sizes and modes, and extracts with tar.x(). A package tarball whose global PAX header sets linkpath to ../../../etc/passwd installs with this npm with each such file skipped (TAR_ENTRY_ERROR: linkpath escapes extraction directory) and nothing written outside the package directory."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140239"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:35Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The advisory affects code that takes entry.linkpath from tar.Parser or tar.list() and acts on it; tar's own extraction rejects the injected value. Outside the tar package itself, no file in npm or in node-gyp reads linkpath: npm lists archives for entry paths, sizes and modes, and extracts with tar.x(). A package tarball whose global PAX header sets linkpath to ../../../etc/passwd installs with this npm with each such file skipped (TAR_ENTRY_ERROR: linkpath escapes extraction directory) and nothing written outside the package directory."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140239"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:35Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The advisory affects code that takes entry.linkpath from tar.Parser or tar.list() and acts on it; tar's own extraction rejects the injected value. Outside the tar package itself, no file in npm or in node-gyp reads linkpath: npm lists archives for entry paths, sizes and modes, and extracts with tar.x(). A package tarball whose global PAX header sets linkpath to ../../../etc/passwd installs with this npm with each such file skipped (TAR_ENTRY_ERROR: linkpath escapes extraction directory) and nothing written outside the package directory."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140239"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:35Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The advisory affects code that takes entry.linkpath from tar.Parser or tar.list() and acts on it; tar's own extraction rejects the injected value. Outside the tar package itself, no file in npm or in node-gyp reads linkpath: npm lists archives for entry paths, sizes and modes, and extracts with tar.x(). A package tarball whose global PAX header sets linkpath to ../../../etc/passwd installs with this npm with each such file skipped (TAR_ENTRY_ERROR: linkpath escapes extraction directory) and nothing written outside the package directory."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140239"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:35Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The advisory affects code that takes entry.linkpath from tar.Parser or tar.list() and acts on it; tar's own extraction rejects the injected value. Outside the tar package itself, no file in npm or in node-gyp reads linkpath: npm lists archives for entry paths, sizes and modes, and extracts with tar.x(). A package tarball whose global PAX header sets linkpath to ../../../etc/passwd installs with this npm with each such file skipped (TAR_ENTRY_ERROR: linkpath escapes extraction directory) and nothing written outside the package directory."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140239"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:35Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. The advisory affects code that takes entry.linkpath from tar.Parser or tar.list() and acts on it; tar's own extraction rejects the injected value. Outside the tar package itself, no file in npm or in node-gyp reads linkpath: npm lists archives for entry paths, sizes and modes, and extracts with tar.x(). A package tarball whose global PAX header sets linkpath to ../../../etc/passwd installs with this npm with each such file skipped (TAR_ENTRY_ERROR: linkpath escapes extraction directory) and nothing written outside the package directory."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140239"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:35Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The advisory affects code that takes entry.linkpath from tar.Parser or tar.list() and acts on it; tar's own extraction rejects the injected value. Outside the tar package itself, no file in npm or in node-gyp reads linkpath: npm lists archives for entry paths, sizes and modes, and extracts with tar.x(). A package tarball whose global PAX header sets linkpath to ../../../etc/passwd installs with this npm with each such file skipped (TAR_ENTRY_ERROR: linkpath escapes extraction directory) and nothing written outside the package directory."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140239"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/mcp-server-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:35Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.18.0, whose bundled tar the image replaces with it. The advisory affects code that takes entry.linkpath from tar.Parser or tar.list() and acts on it; tar's own extraction rejects the injected value. Outside the tar package itself, no file in npm or in node-gyp reads linkpath: npm lists archives for entry paths, sizes and modes, and extracts with tar.x(). A package tarball whose global PAX header sets linkpath to ../../../etc/passwd installs with this npm with each such file skipped (TAR_ENTRY_ERROR: linkpath escapes extraction directory) and nothing written outside the package directory."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140239"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:35Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1. The advisory affects code that takes entry.linkpath from tar.Parser or tar.list() and acts on it; tar's own extraction rejects the injected value. Outside the tar package itself, no file in npm or in node-gyp reads linkpath: npm lists archives for entry paths, sizes and modes, and extracts with tar.x(). A package tarball whose global PAX header sets linkpath to ../../../etc/passwd installs with this npm with each such file skipped (TAR_ENTRY_ERROR: linkpath escapes extraction directory) and nothing written outside the package directory."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140241"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:35Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The crash needs a Node.js whose node:zlib has no zstd support (before 22.15.0 and 23.8.0): there tar's ZstdDecompress constructor throws outside any error handler. The image runs npm on Node.js 24, where the constructor succeeds and the four bytes of zstd magic end in an ordinary error: npm install of that file exits with ZSTD_error_dictionary_wrong."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140241"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The crash needs a Node.js whose node:zlib has no zstd support (before 22.15.0 and 23.8.0): there tar's ZstdDecompress constructor throws outside any error handler. The image runs npm on Node.js 24, where the constructor succeeds and the four bytes of zstd magic end in an ordinary error: npm install of that file exits with ZSTD_error_dictionary_wrong."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140241"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The crash needs a Node.js whose node:zlib has no zstd support (before 22.15.0 and 23.8.0): there tar's ZstdDecompress constructor throws outside any error handler. The image runs npm on Node.js 24, where the constructor succeeds and the four bytes of zstd magic end in an ordinary error: npm install of that file exits with ZSTD_error_dictionary_wrong."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140241"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The crash needs a Node.js whose node:zlib has no zstd support (before 22.15.0 and 23.8.0): there tar's ZstdDecompress constructor throws outside any error handler. The image runs npm on Node.js 24, where the constructor succeeds and the four bytes of zstd magic end in an ordinary error: npm install of that file exits with ZSTD_error_dictionary_wrong."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140241"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The crash needs a Node.js whose node:zlib has no zstd support (before 22.15.0 and 23.8.0): there tar's ZstdDecompress constructor throws outside any error handler. The image runs npm on Node.js 24, where the constructor succeeds and the four bytes of zstd magic end in an ordinary error: npm install of that file exits with ZSTD_error_dictionary_wrong."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140241"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The crash needs a Node.js whose node:zlib has no zstd support (before 22.15.0 and 23.8.0): there tar's ZstdDecompress constructor throws outside any error handler. The image runs npm on Node.js 24, where the constructor succeeds and the four bytes of zstd magic end in an ordinary error: npm install of that file exits with ZSTD_error_dictionary_wrong."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140241"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. The crash needs a Node.js whose node:zlib has no zstd support (before 22.15.0 and 23.8.0): there tar's ZstdDecompress constructor throws outside any error handler. The image runs npm on Node.js 24, where the constructor succeeds and the four bytes of zstd magic end in an ordinary error: npm install of that file exits with ZSTD_error_dictionary_wrong."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140241"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The crash needs a Node.js whose node:zlib has no zstd support (before 22.15.0 and 23.8.0): there tar's ZstdDecompress constructor throws outside any error handler. The image runs npm on Node.js 24, where the constructor succeeds and the four bytes of zstd magic end in an ordinary error: npm install of that file exits with ZSTD_error_dictionary_wrong."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140241"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/mcp-server-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.18.0, whose bundled tar the image replaces with it. The crash needs a Node.js whose node:zlib has no zstd support (before 22.15.0 and 23.8.0): there tar's ZstdDecompress constructor throws outside any error handler. The image runs npm on Node.js 24, where the constructor succeeds and the four bytes of zstd magic end in an ordinary error: npm install of that file exits with ZSTD_error_dictionary_wrong."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140241"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1. The crash needs a Node.js whose node:zlib has no zstd support (before 22.15.0 and 23.8.0): there tar's ZstdDecompress constructor throws outside any error handler. The image runs npm on Node.js 24, where the constructor succeeds and the four bytes of zstd magic end in an ordinary error: npm install of that file exits with ZSTD_error_dictionary_wrong."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140244"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target passes through an earlier symlink of the same archive and then `..` (s1 -> ., s2 -> s1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140244"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target passes through an earlier symlink of the same archive and then `..` (s1 -> ., s2 -> s1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140244"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target passes through an earlier symlink of the same archive and then `..` (s1 -> ., s2 -> s1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140244"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target passes through an earlier symlink of the same archive and then `..` (s1 -> ., s2 -> s1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140244"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target passes through an earlier symlink of the same archive and then `..` (s1 -> ., s2 -> s1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140244"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target passes through an earlier symlink of the same archive and then `..` (s1 -> ., s2 -> s1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140244"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. The vulnerable code creates a SymbolicLink whose target passes through an earlier symlink of the same archive and then `..` (s1 -> ., s2 -> s1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140244"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target passes through an earlier symlink of the same archive and then `..` (s1 -> ., s2 -> s1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140244"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/mcp-server-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.18.0, whose bundled tar the image replaces with it. The vulnerable code creates a SymbolicLink whose target passes through an earlier symlink of the same archive and then `..` (s1 -> ., s2 -> s1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140244"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1. The vulnerable code creates a SymbolicLink whose target passes through an earlier symlink of the same archive and then `..` (s1 -> ., s2 -> s1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140245"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink for an entry whose path ends in `/.`, where the check and the link use different base directories. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140245"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink for an entry whose path ends in `/.`, where the check and the link use different base directories. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140245"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink for an entry whose path ends in `/.`, where the check and the link use different base directories. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140245"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink for an entry whose path ends in `/.`, where the check and the link use different base directories. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140245"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink for an entry whose path ends in `/.`, where the check and the link use different base directories. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140245"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink for an entry whose path ends in `/.`, where the check and the link use different base directories. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140245"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. The vulnerable code creates a SymbolicLink for an entry whose path ends in `/.`, where the check and the link use different base directories. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140245"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink for an entry whose path ends in `/.`, where the check and the link use different base directories. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140245"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/mcp-server-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.18.0, whose bundled tar the image replaces with it. The vulnerable code creates a SymbolicLink for an entry whose path ends in `/.`, where the check and the link use different base directories. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140245"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1. The vulnerable code creates a SymbolicLink for an entry whose path ends in `/.`, where the check and the link use different base directories. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140246"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target contains a backslash, which the check counts as a path separator and Linux does not (A\\B/../../x). npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140246"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target contains a backslash, which the check counts as a path separator and Linux does not (A\\B/../../x). npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140246"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target contains a backslash, which the check counts as a path separator and Linux does not (A\\B/../../x). npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140246"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target contains a backslash, which the check counts as a path separator and Linux does not (A\\B/../../x). npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140246"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:36Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target contains a backslash, which the check counts as a path separator and Linux does not (A\\B/../../x). npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140246"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target contains a backslash, which the check counts as a path separator and Linux does not (A\\B/../../x). npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140246"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. The vulnerable code creates a SymbolicLink whose target contains a backslash, which the check counts as a path separator and Linux does not (A\\B/../../x). npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140246"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target contains a backslash, which the check counts as a path separator and Linux does not (A\\B/../../x). npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140246"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/mcp-server-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.18.0, whose bundled tar the image replaces with it. The vulnerable code creates a SymbolicLink whose target contains a backslash, which the check counts as a path separator and Linux does not (A\\B/../../x). npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140246"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1. The vulnerable code creates a SymbolicLink whose target contains a backslash, which the check counts as a path separator and Linux does not (A\\B/../../x). npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140247"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target has `..` after a symlink the same archive created (l1 -> ., esc -> l1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140247"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target has `..` after a symlink the same archive created (l1 -> ., esc -> l1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140247"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target has `..` after a symlink the same archive created (l1 -> ., esc -> l1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140247"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target has `..` after a symlink the same archive created (l1 -> ., esc -> l1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140247"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target has `..` after a symlink the same archive created (l1 -> ., esc -> l1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140247"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target has `..` after a symlink the same archive created (l1 -> ., esc -> l1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140247"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. The vulnerable code creates a SymbolicLink whose target has `..` after a symlink the same archive created (l1 -> ., esc -> l1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140247"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target has `..` after a symlink the same archive created (l1 -> ., esc -> l1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140247"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/mcp-server-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.18.0, whose bundled tar the image replaces with it. The vulnerable code creates a SymbolicLink whose target has `..` after a symlink the same archive created (l1 -> ., esc -> l1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140247"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1. The vulnerable code creates a SymbolicLink whose target has `..` after a symlink the same archive created (l1 -> ., esc -> l1/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140248"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through a nested symlink of the same archive (a/b -> ../x, a/c -> b/../..), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140248"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through a nested symlink of the same archive (a/b -> ../x, a/c -> b/../..), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140248"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through a nested symlink of the same archive (a/b -> ../x, a/c -> b/../..), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140248"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through a nested symlink of the same archive (a/b -> ../x, a/c -> b/../..), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140248"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through a nested symlink of the same archive (a/b -> ../x, a/c -> b/../..), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140248"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through a nested symlink of the same archive (a/b -> ../x, a/c -> b/../..), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140248"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. The vulnerable code creates a SymbolicLink whose target goes through a nested symlink of the same archive (a/b -> ../x, a/c -> b/../..), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140248"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through a nested symlink of the same archive (a/b -> ../x, a/c -> b/../..), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140248"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/mcp-server-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.18.0, whose bundled tar the image replaces with it. The vulnerable code creates a SymbolicLink whose target goes through a nested symlink of the same archive (a/b -> ../x, a/c -> b/../..), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140248"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1. The vulnerable code creates a SymbolicLink whose target goes through a nested symlink of the same archive (a/b -> ../x, a/c -> b/../..), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140249"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through a chain of symlinks of the same archive (x/y -> .., l -> x/y/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140249"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through a chain of symlinks of the same archive (x/y -> .., l -> x/y/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140249"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through a chain of symlinks of the same archive (x/y -> .., l -> x/y/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140249"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through a chain of symlinks of the same archive (x/y -> .., l -> x/y/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140249"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through a chain of symlinks of the same archive (x/y -> .., l -> x/y/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140249"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through a chain of symlinks of the same archive (x/y -> .., l -> x/y/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140249"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. The vulnerable code creates a SymbolicLink whose target goes through a chain of symlinks of the same archive (x/y -> .., l -> x/y/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140249"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through a chain of symlinks of the same archive (x/y -> .., l -> x/y/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140249"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/mcp-server-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.18.0, whose bundled tar the image replaces with it. The vulnerable code creates a SymbolicLink whose target goes through a chain of symlinks of the same archive (x/y -> .., l -> x/y/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140249"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:37Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1. The vulnerable code creates a SymbolicLink whose target goes through a chain of symlinks of the same archive (x/y -> .., l -> x/y/../x), which the lexical check accepts. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140250"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:38Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through chained symlinks of the same archive (sub/up -> .., esc -> sub/up/..), which both symlink checks accept. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140250"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:38Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through chained symlinks of the same archive (sub/up -> .., esc -> sub/up/..), which both symlink checks accept. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140250"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:38Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through chained symlinks of the same archive (sub/up -> .., esc -> sub/up/..), which both symlink checks accept. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140250"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:38Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through chained symlinks of the same archive (sub/up -> .., esc -> sub/up/..), which both symlink checks accept. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140250"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:38Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through chained symlinks of the same archive (sub/up -> .., esc -> sub/up/..), which both symlink checks accept. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140250"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:38Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through chained symlinks of the same archive (sub/up -> .., esc -> sub/up/..), which both symlink checks accept. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140250"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:38Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. The vulnerable code creates a SymbolicLink whose target goes through chained symlinks of the same archive (sub/up -> .., esc -> sub/up/..), which both symlink checks accept. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140250"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:38Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. The vulnerable code creates a SymbolicLink whose target goes through chained symlinks of the same archive (sub/up -> .., esc -> sub/up/..), which both symlink checks accept. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140250"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/mcp-server-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:38Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.18.0, whose bundled tar the image replaces with it. The vulnerable code creates a SymbolicLink whose target goes through chained symlinks of the same archive (sub/up -> .., esc -> sub/up/..), which both symlink checks accept. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140250"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T12:14:38Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1. The vulnerable code creates a SymbolicLink whose target goes through chained symlinks of the same archive (sub/up -> .., esc -> sub/up/..), which both symlink checks accept. npm extracts package tarballs through pacote, whose filter drops every Link and SymbolicLink entry before tar unpacks it, so no package creates a link. node-gyp extracts only the Node.js headers archive, which comes from nodejs.org or the mirror the operator configures, not from a package. A package tarball with these entries creates the escaping link under tar.x() with default options and installs with this npm without creating any link."
     },
     {
       "vulnerability": {

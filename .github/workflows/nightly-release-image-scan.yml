@@ -96,10 +96,17 @@ jobs:
         with:
           username: archestra
           dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
+      # The VEX document lives on main only, and this job checked out the
+      # line's head, so a release line has no copy of it.
+      - name: Read our VEX document from main
+        run: |
+          git fetch --no-tags --depth 1 origin main
+          git show FETCH_HEAD:vex/openvex.json > "${RUNNER_TEMP}/openvex.json"
       - name: Scan image
         uses: $/.github/actions/scan-docker-image
         with:
           image: local://${{ env.IMAGE_REFERENCE }}
+          vex-document: ${{ runner.temp }}/openvex.json
           vex-image: ${{ matrix.image == 'platform-slim' && 'platform' || matrix.image }}
           exit-code: "true"
 

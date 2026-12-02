@@ -153,7 +153,9 @@ export const TOOL_PERMISSIONS: Record<
   create_team: { resource: "team", action: "create" },
   get_team: { resource: "team", action: "read" },
   list_teams: { resource: "team", action: "read" },
-  edit_team: { resource: "team", action: "update" },
+  // As on the REST route: team managers and the team's own admins; the team
+  // service decides.
+  edit_team: null,
   delete_team: { resource: "team", action: "delete" },
   list_team_members: { resource: "team", action: "read" },
   // Membership mutations use team:read as the coarse gate and then enforce a

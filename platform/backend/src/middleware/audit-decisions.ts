@@ -1238,6 +1238,18 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "derived daily totals of interactions for cost statistics",
   },
+  llmSessionHourlyTable: {
+    audited: false,
+    reason: "derived hourly session starts of interactions for agent usage",
+  },
+  mcpToolCallHourlyTable: {
+    audited: false,
+    reason: "derived hourly tool call counts for agent usage",
+  },
+  agentUsageRollupDirtyTable: {
+    audited: false,
+    reason: "internal queue of agent usage rollup hours to recompute",
+  },
   llmUsageRollupStateTable: {
     audited: false,
     reason: "internal rollup progress marker",

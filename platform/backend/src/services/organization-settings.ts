@@ -1,3 +1,4 @@
+// This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 import {
   providerHasEndpointLocalModels,
   providerRequiresPerUserCredential,
@@ -10,20 +11,42 @@ import {
   isConnectPageClientId,
 } from "@archestra/shared/connection-setup";
 import type { z } from "zod";
+import {
+  enterpriseTier,
+  MCP_IDLE_HIBERNATION_ENTERPRISE_MESSAGE,
+} from "@/enterprise-tier";
+import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
+import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import logger from "@/logging";
 import {
   AgentModel,
   KnowledgeBaseConnectorModel,
   LlmProviderApiKeyModel,
   OrganizationModel,
+  InternalMcpCatalogModel,
+  McpServerModel,
 } from "@/models";
+import { reconcileCatalogDeployments } from "@/services/environments/deployment-reconciliation";
+import {
+  assertEnvironmentNameIsFree,
+  DEFAULT_ENVIRONMENT_LABEL,
+  saveDefaultEnvironmentWithName,
+} from "@/services/environments/environment";
 import { knowledgeSettingsService } from "@/services/knowledge-settings";
 import type {
   UpdateConnectionSettingsSchema,
   UpdateKnowledgeSettingsSchema,
   UpdateSkillsSettingsSchema,
+  UpdateDefaultEnvironmentSchema,
+  UpdateMcpSettingsSchema,
 } from "@/types";
-import { ApiError, type ConnectionClientProviderKeys } from "@/types";
+import {
+  ApiError,
+  type ConnectionClientProviderKeys,
+  type NetworkPolicy,
+  type TrustedImageRegistries,
+} from "@/types";
+import { trackBackgroundWork } from "@/utils/background-work";
 
 /**
  * Organization settings, for the organization routes and the built-in tools
@@ -447,6 +470,215 @@ export async function updateKnowledgeSettings(params: {
 
   if (!organization) {
     throw new ApiError(404, "Organization not found");
+  }
+
+  return organization;
+}
+
+function sameNetworkPolicy(
+  a: NetworkPolicy | null,
+  b: NetworkPolicy | null,
+): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** The MCP settings group: online catalog availability, idle hibernation. */
+export async function updateMcpSettings(params: {
+  organizationId: string;
+  body: z.infer<typeof UpdateMcpSettingsSchema>;
+}) {
+  const { organizationId, body } = params;
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  // Scaling idle MCP servers to zero is enterprise-licensed. Refuse the
+  // field outright rather than silently dropping it, so an unlicensed
+  // deployment can't believe it turned the feature off either.
+  if ("mcpIdleHibernationEnabled" in body && !enterpriseTier.isCoreActive()) {
+    throw new ApiError(403, MCP_IDLE_HIBERNATION_ENTERPRISE_MESSAGE);
+  }
+  // Stamp before committing the toggle. Another replica may observe the
+  // enabled setting immediately after that commit; every deployment must
+  // already have a full idle window when its first sweep starts.
+  if (body.mcpIdleHibernationEnabled === true) {
+    await McpServerModel.grantIdleWindowToAll();
+  }
+  // SPDX-SnippetEnd
+
+  const organization = await OrganizationModel.patch(organizationId, body);
+
+  if (!organization) {
+    throw new ApiError(404, "Organization not found");
+  }
+
+  return organization;
+}
+
+/** The implicit default environment; a namespace or network policy change reconciles its MCP servers. */
+export async function updateDefaultEnvironment(params: {
+  organizationId: string;
+  body: z.infer<typeof UpdateDefaultEnvironmentSchema>;
+}) {
+  const { organizationId, body } = params;
+  // Null resets the name to the built-in label, which is a name too.
+  if (body.name !== undefined) {
+    await assertEnvironmentNameIsFree({
+      organizationId,
+      name: body.name ?? DEFAULT_ENVIRONMENT_LABEL,
+      editing: "default",
+    });
+  }
+  const namespaceChanging = "namespace" in body;
+  const networkPolicyChanging = "networkPolicy" in body;
+
+  // Validate that the new namespace actually exists in the cluster before
+  // touching the DB — mirrors the environment PATCH route, avoiding a
+  // state where the DB names a namespace pods can never start in.
+  if (
+    namespaceChanging &&
+    body.namespace != null &&
+    mcpServerRuntimeManager.isEnabled
+  ) {
+    try {
+      await mcpServerRuntimeManager.validateNamespace(body.namespace);
+    } catch (err) {
+      throw new ApiError(
+        400,
+        err instanceof Error ? err.message : "Namespace validation failed",
+      );
+    }
+  }
+
+  const currentOrganization =
+    namespaceChanging || networkPolicyChanging
+      ? await OrganizationModel.getById(organizationId)
+      : null;
+  const namespaceActuallyChanging =
+    namespaceChanging &&
+    currentOrganization !== null &&
+    (body.namespace ?? null) !==
+      (currentOrganization?.defaultEnvironmentNamespace ?? null);
+  const networkPolicyActuallyChanging =
+    networkPolicyChanging &&
+    currentOrganization !== null &&
+    !sameNetworkPolicy(
+      body.networkPolicy ?? null,
+      currentOrganization?.defaultNetworkPolicy ?? null,
+    );
+
+  // Pre-load deployments while the OLD namespace is still in the DB, so
+  // the in-memory K8sDeployment objects point at the old namespace and
+  // the restart's teardown targets the right place (mirrors the
+  // environment PATCH route).
+  let catalogsToReconcile: { id: string; multitenant: boolean }[] = [];
+  if (namespaceActuallyChanging && mcpServerRuntimeManager.isEnabled) {
+    catalogsToReconcile =
+      await InternalMcpCatalogModel.findDefaultEnvironmentLocalCatalogs(
+        organizationId,
+      );
+    const servers = await McpServerModel.findByCatalogIds(
+      catalogsToReconcile.map((catalog) => catalog.id),
+    );
+    await Promise.all(
+      servers.map((server) =>
+        mcpServerRuntimeManager.getOrLoadDeployment(server.id),
+      ),
+    );
+  }
+
+  // Map the clean API shape to DB columns, including only keys that are
+  // present in the body so omitting a field leaves it unchanged (an
+  // explicit null clears the column).
+  const data: Partial<{
+    defaultEnvironmentName: string | null;
+    defaultEnvironmentDescription: string | null;
+    defaultEnvironmentNamespace: string | null;
+    defaultNetworkPolicy: typeof body.networkPolicy;
+    defaultEnvironmentValidationRegex: string | null;
+    defaultEnvironmentTrustedImageRegistries: TrustedImageRegistries | null;
+  }> = {};
+  if ("name" in body) {
+    data.defaultEnvironmentName = body.name ?? null;
+  }
+  if ("description" in body) {
+    data.defaultEnvironmentDescription = body.description ?? null;
+  }
+  if ("namespace" in body) {
+    data.defaultEnvironmentNamespace = body.namespace ?? null;
+  }
+  if ("networkPolicy" in body) {
+    data.defaultNetworkPolicy = body.networkPolicy ?? null;
+  }
+  if ("validationRegex" in body) {
+    data.defaultEnvironmentValidationRegex = body.validationRegex ?? null;
+  }
+  if ("trustedImageRegistries" in body) {
+    data.defaultEnvironmentTrustedImageRegistries =
+      body.trustedImageRegistries ?? null;
+  }
+
+  // A name is checked again under the lock environment saves take, so an
+  // environment created meanwhile under the same name is seen.
+  const organization =
+    body.name !== undefined
+      ? await saveDefaultEnvironmentWithName({
+          organizationId,
+          name: body.name ?? DEFAULT_ENVIRONMENT_LABEL,
+          data,
+        })
+      : await OrganizationModel.patch(organizationId, data);
+
+  if (!organization) {
+    throw new ApiError(404, "Organization not found");
+  }
+
+  if (
+    (namespaceActuallyChanging || networkPolicyActuallyChanging) &&
+    mcpServerRuntimeManager.isEnabled
+  ) {
+    const catalogs =
+      catalogsToReconcile.length > 0
+        ? catalogsToReconcile
+        : await InternalMcpCatalogModel.findDefaultEnvironmentLocalCatalogs(
+            organizationId,
+          );
+    await reconcileCatalogDeployments({
+      catalogs,
+      reason: namespaceActuallyChanging
+        ? "default environment namespace change"
+        : "default environment network policy change",
+    });
+  }
+
+  // The default engine carries the org's default egress policy and lives in
+  // the org's default namespace, so re-provision it when either changes.
+  // Awaited (like the MCP reconcile above) so the response reflects the
+  // applied egress policy rather than returning 200 while the engine still
+  // runs the old, looser policy; the manager no-ops when code-runtime/k8s is
+  // off. Runs after the DB patch, so a failure surfaces a retryable error.
+  if ("networkPolicy" in body || "namespace" in body) {
+    await daggerEnvironmentRuntimeManager.reconcileOrganizationDefault(
+      organization,
+    );
+  }
+
+  // A namespace change provisions the engine in the new namespace above but
+  // leaves the old one running with its retained cache PVC; tear it down.
+  // currentOrganization holds the pre-patch namespace (loaded before the
+  // patch when the namespace was changing).
+  if (namespaceActuallyChanging) {
+    await daggerEnvironmentRuntimeManager.teardownOrganizationDefaultEngine(
+      organization,
+      currentOrganization?.defaultEnvironmentNamespace ?? null,
+    );
+    // Unbound agents with their own network policy run their engine in
+    // the default namespace too; move them along in the background, as a
+    // move waits for each old engine to stop.
+    trackBackgroundWork(
+      daggerEnvironmentRuntimeManager.reconcileAgentEngines({
+        organizationId,
+      }),
+    );
   }
 
   return organization;

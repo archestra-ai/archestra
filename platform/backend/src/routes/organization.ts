@@ -4,52 +4,37 @@ import {
   AUTO_PROVISIONED_INVITATION_STATUS,
   CursorQuerySchema,
   createCursorPaginatedResponseSchema,
-  findModelProviderNameClashes,
   getArchestraMcpServerName,
-  isModelSelectionComplete,
   MAX_LOGO_PIXELS,
   McpRuntimeTierSettingsSchema,
-  type ModelProviderOverrides,
-  modelProviderNameClashMessage,
   PNG_DATA_URI_PREFIX,
   ResolvedMcpRuntimeTiersSchema,
   RouteId,
   resolveMcpRuntimeTiers,
-  type StoredAgentRuntimeTierSettings,
 } from "@archestra/shared";
 import { and, desc, eq, inArray, like, notExists, sql } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import sharp from "sharp";
 import { z } from "zod";
-import { chatOpsManager } from "@/agents/chatops/chatops-manager";
-import { assertModelTrioTiers } from "@/agents/subagent-tiers";
+import { updateAgentSettings } from "@/agents/organization-agent-settings";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { hasPermission } from "@/auth";
 import { getPermissionsForUserContext, isGlobalAdmin } from "@/auth/utils";
 import { describeOrganizationDefaultModel } from "@/auto-routing/organization-default";
 import config from "@/config";
-import db, { schema, type Transaction, withDbTransaction } from "@/database";
-import {
-  enterpriseTier,
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  MCP_IDLE_HIBERNATION_ENTERPRISE_MESSAGE,
-  // SPDX-SnippetEnd
-} from "@/enterprise-tier";
-import { daggerEnvironmentRuntimeManager } from "@/k8s/dagger-environment-runtime/manager";
-import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
+import db, { schema, withDbTransaction } from "@/database";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { enterpriseTier } from "@/enterprise-tier";
+// SPDX-SnippetEnd
 import logger from "@/logging";
 import {
-  AgentModel,
   InteractionModel,
   InternalMcpCatalogModel,
   KbConnectorDocumentCountModel,
   KbDocumentModel,
   KnowledgeBaseConnectorModel,
-  LlmProviderApiKeyModel,
-  LlmProviderApiKeyModelLinkModel,
-  McpServerModel,
   McpToolCallModel,
   MemberModel,
   OrganizationModel,
@@ -57,22 +42,12 @@ import {
   SessionModel,
   ToolModel,
 } from "@/models";
-import AgentRuntimeTemplateModel from "@/models/agent-runtime-template";
-import AutoRouterModel from "@/models/auto-router";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import {
-  assertRuntimeAgentsSupportOrganizationDefault,
   countHiddenAgentsBlockingDefault,
   listRuntimeAgentsInheritingOrganizationDefault,
 } from "@/services/agent-runtime/model-compatibility";
-import { prepareAgentRuntimeTierChange } from "@/services/agent-runtime/runtime-tier-settings";
 import { organizationAgentRuntimeTiers } from "@/services/agent-runtime/runtime-tiers";
-import { reconcileCatalogDeployments } from "@/services/environments/deployment-reconciliation";
-import {
-  assertEnvironmentNameIsFree,
-  DEFAULT_ENVIRONMENT_LABEL,
-  saveDefaultEnvironmentWithName,
-} from "@/services/environments/environment";
 import { knowledgeSettingsService } from "@/services/knowledge-settings";
 import {
   organizationMcpRuntimeTiers,
@@ -91,12 +66,9 @@ import {
   CompleteOnboardingSchema,
   constructResponseSchema,
   KeywordRankingStatusSchema,
-  type NetworkPolicy,
-  type Organization,
   OrganizationDefaultModelSchema,
   type OrganizationRole,
   SelectOrganizationSchema,
-  type TrustedImageRegistries,
   UpdateAgentSettingsSchema,
   UpdateAppearanceSettingsSchema,
   UpdateAuthSettingsSchema,
@@ -108,14 +80,17 @@ import {
   UpdateSecuritySettingsSchema,
   UpdateSkillsSettingsSchema,
 } from "@/types";
-import { trackBackgroundWork } from "@/utils/background-work";
 
 import {
   getOrganizationSettings,
   updateConnectionSettings,
   updateKnowledgeSettings,
   updateSkillsSettings,
+  updateDefaultEnvironment,
+  updateMcpSettings,
 } from "@/services/organization-settings";
+
+import { updateIntegrationSettings } from "@/agents/organization-integration-settings";
 const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.get(
     "/api/organization",
@@ -343,33 +318,7 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, body }, reply) => {
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      // Scaling idle MCP servers to zero is enterprise-licensed. Refuse the
-      // field outright rather than silently dropping it, so an unlicensed
-      // deployment can't believe it turned the feature off either.
-      if (
-        "mcpIdleHibernationEnabled" in body &&
-        !enterpriseTier.isCoreActive()
-      ) {
-        throw new ApiError(403, MCP_IDLE_HIBERNATION_ENTERPRISE_MESSAGE);
-      }
-      // Stamp before committing the toggle. Another replica may observe the
-      // enabled setting immediately after that commit; every deployment must
-      // already have a full idle window when its first sweep starts.
-      if (body.mcpIdleHibernationEnabled === true) {
-        await McpServerModel.grantIdleWindowToAll();
-      }
-      // SPDX-SnippetEnd
-
-      const organization = await OrganizationModel.patch(organizationId, body);
-
-      if (!organization) {
-        throw new ApiError(404, "Organization not found");
-      }
-
-      return reply.send(organization);
+      return reply.send(await updateMcpSettings({ organizationId, body }));
     },
   );
 
@@ -517,127 +466,9 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, body, user }, reply) => {
-      // Tier changes are checked here and written with the patch below, in
-      // its transaction: renamed tiers are followed by the agents that name
-      // them, and a tier still in use cannot go.
-      let writeTierChanges: ((tx: Transaction) => Promise<void>) | null = null;
-      // What the organization stores for its tiers differs from the request
-      // (a pooled flag becomes a spare count), so it travels apart from body.
-      let storedTiers: StoredAgentRuntimeTierSettings | null | undefined;
-      if (body.agentRuntimeTiers !== undefined) {
-        // A reset (null) restores the defaults and is checked like any other
-        // change: a custom tier still in use cannot vanish from under its
-        // agents.
-        const prepared = await prepareAgentRuntimeTierChange({
-          organizationId,
-          input: body.agentRuntimeTiers,
-        });
-        storedTiers = prepared.settings;
-        writeTierChanges = prepared.write;
-      }
-      const { agentRuntimeTiers: _requestedTiers, ...rest } = body;
-      const data =
-        storedTiers === undefined
-          ? rest
-          : { ...rest, agentRuntimeTiers: storedTiers };
-      // The default model and its API key are a pair: persist both or neither.
-      const currentOrg =
-        body.defaultModelId !== undefined ||
-        body.defaultLlmApiKeyId !== undefined ||
-        body.defaultFastModelId !== undefined ||
-        body.defaultSmartModelId !== undefined
-          ? await OrganizationModel.getById(organizationId)
-          : null;
-      const merged = {
-        modelId:
-          body.defaultModelId !== undefined
-            ? body.defaultModelId
-            : (currentOrg?.defaultModelId ?? null),
-        apiKeyId:
-          body.defaultLlmApiKeyId !== undefined
-            ? body.defaultLlmApiKeyId
-            : (currentOrg?.defaultLlmApiKeyId ?? null),
-        fastModelId:
-          body.defaultFastModelId !== undefined
-            ? body.defaultFastModelId
-            : (currentOrg?.defaultFastModelId ?? null),
-        smartModelId:
-          body.defaultSmartModelId !== undefined
-            ? body.defaultSmartModelId
-            : (currentOrg?.defaultSmartModelId ?? null),
-      };
-
-      // Validate the merged result only when this update touches either field.
-      if (
-        body.defaultModelId !== undefined ||
-        body.defaultLlmApiKeyId !== undefined
-      ) {
-        if (
-          !isModelSelectionComplete({
-            modelId: merged.modelId,
-            apiKeyId: merged.apiKeyId,
-          })
-        ) {
-          throw new ApiError(
-            400,
-            "The default model and API key must be set together",
-          );
-        }
-        await assertOrganizationDefaultModelSelection({
-          organizationId,
-          modelId: merged.modelId,
-          apiKeyId: merged.apiKeyId,
-        });
-        await assertRuntimeAgentsSupportOrganizationDefault({
-          organizationId,
-          userId: user.id,
-          modelId: merged.modelId,
-        });
-      }
-
-      if (
-        body.defaultFastModelId !== undefined ||
-        body.defaultSmartModelId !== undefined
-      ) {
-        await assertModelTrioTiers(merged);
-      }
-
-      if (
-        body.defaultAutoRouterId &&
-        !(await AutoRouterModel.findInOrganization(
-          organizationId,
-          body.defaultAutoRouterId,
-        ))
-      ) {
-        throw new ApiError(400, "The selected auto router no longer exists.");
-      }
-
-      if (body.defaultAgentId) {
-        const agent = await AgentModel.findById(body.defaultAgentId);
-        if (!agent || agent.organizationId !== organizationId) {
-          throw new ApiError(404, "Agent not found");
-        }
-      }
-
-      const write = async (tx: Transaction) => {
-        await writeTierChanges?.(tx);
-        return OrganizationModel.patchInTransaction({
-          id: organizationId,
-          data,
-          tx,
-        });
-      };
-      const organization = writeTierChanges
-        ? await withDbTransaction(write).finally(() =>
-            OrganizationModel.invalidateSettingsCaches(organizationId),
-          )
-        : await OrganizationModel.patch(organizationId, data);
-
-      if (!organization) {
-        throw new ApiError(404, "Organization not found");
-      }
-
-      return reply.send(organization);
+      return reply.send(
+        await updateAgentSettings({ organizationId, userId: user.id, body }),
+      );
     },
   );
 
@@ -673,46 +504,9 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, body }, reply) => {
-      // Provider names live in one settings document, so no index can keep
-      // them distinct. They are checked here, and once more against the
-      // stored document while its row is locked: a name counts as "already
-      // stored" only if it still is when this save writes.
-      const { modelProviderOverrides } = body;
-      const validate = modelProviderOverrides
-        ? (stored: Organization | null) =>
-            assertModelProviderNamesAreDistinct({
-              overrides: modelProviderOverrides,
-              stored,
-            })
-        : undefined;
-      validate?.(await OrganizationModel.getById(organizationId));
-      const organization =
-        body.popularAgentOverrides !== undefined
-          ? await AgentRuntimeTemplateModel.updateIntegrationSettings({
-              organizationId,
-              data: body,
-              validate,
-            })
-          : validate
-            ? await OrganizationModel.patchAfterLockedCheck({
-                id: organizationId,
-                data: body,
-                validate,
-              })
-            : await OrganizationModel.patch(organizationId, body);
-
-      if (!organization) {
-        throw new ApiError(404, "Organization not found");
-      }
-
-      // Hiding a messaging channel has to actually stop it: a Slack or Teams
-      // bot left listening would keep answering after the admin switched the
-      // channel off. The manager re-reads the overrides on initialize.
-      if (body.messagingChannelOverrides !== undefined) {
-        await chatOpsManager.reinitialize();
-      }
-
-      return reply.send(organization);
+      return reply.send(
+        await updateIntegrationSettings({ organizationId, body }),
+      );
     },
   );
 
@@ -729,168 +523,9 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId, body }, reply) => {
-      // Null resets the name to the built-in label, which is a name too.
-      if (body.name !== undefined) {
-        await assertEnvironmentNameIsFree({
-          organizationId,
-          name: body.name ?? DEFAULT_ENVIRONMENT_LABEL,
-          editing: "default",
-        });
-      }
-      const namespaceChanging = "namespace" in body;
-      const networkPolicyChanging = "networkPolicy" in body;
-
-      // Validate that the new namespace actually exists in the cluster before
-      // touching the DB — mirrors the environment PATCH route, avoiding a
-      // state where the DB names a namespace pods can never start in.
-      if (
-        namespaceChanging &&
-        body.namespace != null &&
-        mcpServerRuntimeManager.isEnabled
-      ) {
-        try {
-          await mcpServerRuntimeManager.validateNamespace(body.namespace);
-        } catch (err) {
-          throw new ApiError(
-            400,
-            err instanceof Error ? err.message : "Namespace validation failed",
-          );
-        }
-      }
-
-      const currentOrganization =
-        namespaceChanging || networkPolicyChanging
-          ? await OrganizationModel.getById(organizationId)
-          : null;
-      const namespaceActuallyChanging =
-        namespaceChanging &&
-        currentOrganization !== null &&
-        (body.namespace ?? null) !==
-          (currentOrganization?.defaultEnvironmentNamespace ?? null);
-      const networkPolicyActuallyChanging =
-        networkPolicyChanging &&
-        currentOrganization !== null &&
-        !sameNetworkPolicy(
-          body.networkPolicy ?? null,
-          currentOrganization?.defaultNetworkPolicy ?? null,
-        );
-
-      // Pre-load deployments while the OLD namespace is still in the DB, so
-      // the in-memory K8sDeployment objects point at the old namespace and
-      // the restart's teardown targets the right place (mirrors the
-      // environment PATCH route).
-      let catalogsToReconcile: { id: string; multitenant: boolean }[] = [];
-      if (namespaceActuallyChanging && mcpServerRuntimeManager.isEnabled) {
-        catalogsToReconcile =
-          await InternalMcpCatalogModel.findDefaultEnvironmentLocalCatalogs(
-            organizationId,
-          );
-        const servers = await McpServerModel.findByCatalogIds(
-          catalogsToReconcile.map((catalog) => catalog.id),
-        );
-        await Promise.all(
-          servers.map((server) =>
-            mcpServerRuntimeManager.getOrLoadDeployment(server.id),
-          ),
-        );
-      }
-
-      // Map the clean API shape to DB columns, including only keys that are
-      // present in the body so omitting a field leaves it unchanged (an
-      // explicit null clears the column).
-      const data: Partial<{
-        defaultEnvironmentName: string | null;
-        defaultEnvironmentDescription: string | null;
-        defaultEnvironmentNamespace: string | null;
-        defaultNetworkPolicy: typeof body.networkPolicy;
-        defaultEnvironmentValidationRegex: string | null;
-        defaultEnvironmentTrustedImageRegistries: TrustedImageRegistries | null;
-      }> = {};
-      if ("name" in body) {
-        data.defaultEnvironmentName = body.name ?? null;
-      }
-      if ("description" in body) {
-        data.defaultEnvironmentDescription = body.description ?? null;
-      }
-      if ("namespace" in body) {
-        data.defaultEnvironmentNamespace = body.namespace ?? null;
-      }
-      if ("networkPolicy" in body) {
-        data.defaultNetworkPolicy = body.networkPolicy ?? null;
-      }
-      if ("validationRegex" in body) {
-        data.defaultEnvironmentValidationRegex = body.validationRegex ?? null;
-      }
-      if ("trustedImageRegistries" in body) {
-        data.defaultEnvironmentTrustedImageRegistries =
-          body.trustedImageRegistries ?? null;
-      }
-
-      // A name is checked again under the lock environment saves take, so an
-      // environment created meanwhile under the same name is seen.
-      const organization =
-        body.name !== undefined
-          ? await saveDefaultEnvironmentWithName({
-              organizationId,
-              name: body.name ?? DEFAULT_ENVIRONMENT_LABEL,
-              data,
-            })
-          : await OrganizationModel.patch(organizationId, data);
-
-      if (!organization) {
-        throw new ApiError(404, "Organization not found");
-      }
-
-      if (
-        (namespaceActuallyChanging || networkPolicyActuallyChanging) &&
-        mcpServerRuntimeManager.isEnabled
-      ) {
-        const catalogs =
-          catalogsToReconcile.length > 0
-            ? catalogsToReconcile
-            : await InternalMcpCatalogModel.findDefaultEnvironmentLocalCatalogs(
-                organizationId,
-              );
-        await reconcileCatalogDeployments({
-          catalogs,
-          reason: namespaceActuallyChanging
-            ? "default environment namespace change"
-            : "default environment network policy change",
-        });
-      }
-
-      // The default engine carries the org's default egress policy and lives in
-      // the org's default namespace, so re-provision it when either changes.
-      // Awaited (like the MCP reconcile above) so the response reflects the
-      // applied egress policy rather than returning 200 while the engine still
-      // runs the old, looser policy; the manager no-ops when code-runtime/k8s is
-      // off. Runs after the DB patch, so a failure surfaces a retryable error.
-      if ("networkPolicy" in body || "namespace" in body) {
-        await daggerEnvironmentRuntimeManager.reconcileOrganizationDefault(
-          organization,
-        );
-      }
-
-      // A namespace change provisions the engine in the new namespace above but
-      // leaves the old one running with its retained cache PVC; tear it down.
-      // currentOrganization holds the pre-patch namespace (loaded before the
-      // patch when the namespace was changing).
-      if (namespaceActuallyChanging) {
-        await daggerEnvironmentRuntimeManager.teardownOrganizationDefaultEngine(
-          organization,
-          currentOrganization?.defaultEnvironmentNamespace ?? null,
-        );
-        // Unbound agents with their own network policy run their engine in
-        // the default namespace too; move them along in the background, as a
-        // move waits for each old engine to stop.
-        trackBackgroundWork(
-          daggerEnvironmentRuntimeManager.reconcileAgentEngines({
-            organizationId,
-          }),
-        );
-      }
-
-      return reply.send(organization);
+      return reply.send(
+        await updateDefaultEnvironment({ organizationId, body }),
+      );
     },
   );
 
@@ -1525,50 +1160,9 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
   );
 };
 
-async function assertOrganizationDefaultModelSelection(params: {
-  organizationId: string;
-  modelId: string | null;
-  apiKeyId: string | null;
-}): Promise<void> {
-  if (!params.modelId && !params.apiKeyId) return;
-  if (!params.modelId || !params.apiKeyId) {
-    throw new ApiError(
-      400,
-      "The default model and API key must be set together",
-    );
-  }
-  const apiKey = await LlmProviderApiKeyModel.findById(params.apiKeyId);
-  if (!apiKey || apiKey.organizationId !== params.organizationId) {
-    throw new ApiError(404, "API key not found");
-  }
-  const modelIsLinked = (
-    await LlmProviderApiKeyModelLinkModel.getModelsForApiKeyIds([apiKey.id])
-  ).some(({ model }) => model.id === params.modelId);
-  if (!modelIsLinked) {
-    throw new ApiError(400, "The default model and API key must be linked");
-  }
-}
-
 export default organizationRoutes;
 
 // === Internal helpers ===
-
-/**
- * Two providers shown under one name cannot be told apart in a picker. A name
- * the organization already stores is left alone, so a clash saved before this
- * rule does not stop an unrelated change to the provider settings.
- */
-function assertModelProviderNamesAreDistinct(params: {
-  overrides: ModelProviderOverrides;
-  /** The organization as stored when the check runs. */
-  stored: Organization | null;
-}): void {
-  const [clash] = findModelProviderNameClashes(
-    params.overrides,
-    params.stored?.modelProviderOverrides ?? null,
-  );
-  if (clash) throw new ApiError(400, modelProviderNameClashMessage(clash));
-}
 
 /** An inheriting Agent Runtime agent's runtime, as far as a default model goes. */
 const RuntimeDependentSchema = z.object({
@@ -1607,11 +1201,4 @@ async function assertCallerCanGrantRole(params: {
       `You cannot grant permissions you don't have: ${missingPermissions.join(", ")}`,
     );
   }
-}
-
-function sameNetworkPolicy(
-  a: NetworkPolicy | null,
-  b: NetworkPolicy | null,
-): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
 }

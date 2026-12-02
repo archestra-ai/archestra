@@ -193,6 +193,13 @@ export const TOOL_PERMISSIONS: Record<
     resource: "organizationSettings",
     action: "update",
   },
+  update_mcp_settings: { resource: "organizationSettings", action: "update" },
+  update_agent_settings: { resource: "organizationSettings", action: "update" },
+  update_integration_settings: {
+    resource: "organizationSettings",
+    action: "update",
+  },
+  update_default_environment: { resource: "environment", action: "update" },
   // Identity providers (read only; secrets removed)
   list_identity_providers: { resource: "identityProvider", action: "read" },
   get_identity_provider: { resource: "identityProvider", action: "read" },

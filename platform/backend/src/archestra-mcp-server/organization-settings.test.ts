@@ -68,6 +68,29 @@ describe("organization settings tools", () => {
     await expect.poll(rows).toHaveLength(1);
   });
 
+  test("an admin renames the default environment", async () => {
+    const result = await call(
+      "update_default_environment",
+      { name: "Production" },
+      adminContext,
+    );
+
+    expect(result.isError, JSON.stringify(result.content)).toBe(false);
+    expect(await OrganizationModel.getById(organizationId)).toMatchObject({
+      defaultEnvironmentName: "Production",
+    });
+  });
+
+  test("an admin hides a model provider", async () => {
+    const result = await call(
+      "update_integration_settings",
+      { modelProviderOverrides: { gemini: { hidden: true } } },
+      adminContext,
+    );
+
+    expect(result.isError, JSON.stringify(result.content)).toBe(false);
+  });
+
   test("a default gateway of another organization is refused", async ({
     makeAgent,
     makeOrganization,
@@ -95,6 +118,10 @@ describe("organization settings tools", () => {
       "update_skills_settings",
       "update_connection_settings",
       "update_knowledge_settings",
+      "update_mcp_settings",
+      "update_agent_settings",
+      "update_integration_settings",
+      "update_default_environment",
     ]) {
       expect((await call(tool, {}, memberContext)).isError, tool).toBe(true);
     }

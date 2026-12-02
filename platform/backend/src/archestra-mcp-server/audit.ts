@@ -616,6 +616,10 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
   update_skills_settings: organizationSettingsSpec,
   update_connection_settings: organizationSettingsSpec,
   update_knowledge_settings: organizationSettingsSpec,
+  update_mcp_settings: organizationSettingsSpec,
+  update_agent_settings: organizationSettingsSpec,
+  update_integration_settings: organizationSettingsSpec,
+  update_default_environment: organizationSettingsSpec,
 
   // OAuth clients
   update_oauth_client: {

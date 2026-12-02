@@ -1,19 +1,31 @@
 import {
   TOOL_GET_ORGANIZATION_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_AGENT_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_CONNECTION_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_DEFAULT_ENVIRONMENT_SHORT_NAME,
+  TOOL_UPDATE_INTEGRATION_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_KNOWLEDGE_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_MCP_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_SKILLS_SETTINGS_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
+import { updateAgentSettings } from "@/agents/organization-agent-settings";
+import { updateIntegrationSettings } from "@/agents/organization-integration-settings";
 import {
   getOrganizationSettings,
   updateConnectionSettings,
+  updateDefaultEnvironment,
   updateKnowledgeSettings,
+  updateMcpSettings,
   updateSkillsSettings,
 } from "@/services/organization-settings";
 import {
+  UpdateAgentSettingsSchema,
   UpdateConnectionSettingsSchema,
+  UpdateDefaultEnvironmentSchema,
+  UpdateIntegrationSettingsSchema,
   UpdateKnowledgeSettingsSchema,
+  UpdateMcpSettingsSchema,
   UpdateSkillsSettingsSchema,
 } from "@/types";
 import {
@@ -97,6 +109,79 @@ const registry = defineArchestraTools([
       return callService("updating Knowledge settings", async () =>
         structuredSuccessResult(
           await updateKnowledgeSettings({
+            organizationId: caller.organizationId,
+            body: args,
+          }),
+        ),
+      );
+    },
+  }),
+  defineArchestraTool({
+    shortName: TOOL_UPDATE_MCP_SETTINGS_SHORT_NAME,
+    title: "Update MCP Settings",
+    description: `Change the MCP settings: whether the online MCP catalog is available, and whether idle MCP servers scale to zero (enterprise). ${PATCH_NOTE}`,
+    schema: UpdateMcpSettingsSchema,
+    async handler({ args, context }) {
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
+      return callService("updating MCP settings", async () =>
+        structuredSuccessResult(
+          await updateMcpSettings({
+            organizationId: caller.organizationId,
+            body: args,
+          }),
+        ),
+      );
+    },
+  }),
+  defineArchestraTool({
+    shortName: TOOL_UPDATE_AGENT_SETTINGS_SHORT_NAME,
+    title: "Update Agent Settings",
+    description: `Change the agent settings: the default model with its provider key, or auto routing; the fast and smart models; the default agent; skill slash commands; and the Agent Runtime tiers. A tier still used by agents cannot be removed. ${PATCH_NOTE}`,
+    schema: UpdateAgentSettingsSchema,
+    async handler({ args, context }) {
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
+      return callService("updating agent settings", async () =>
+        structuredSuccessResult(
+          await updateAgentSettings({
+            organizationId: caller.organizationId,
+            userId: caller.userId,
+            body: args,
+          }),
+        ),
+      );
+    },
+  }),
+  defineArchestraTool({
+    shortName: TOOL_UPDATE_INTEGRATION_SETTINGS_SHORT_NAME,
+    title: "Update Integration Settings",
+    description: `Hide or relabel built-in integrations: model providers, messaging channels (a hidden channel stops answering), knowledge connectors and coding agent templates. A catalog left out is unchanged; null clears its overrides. ${PATCH_NOTE}`,
+    schema: UpdateIntegrationSettingsSchema,
+    async handler({ args, context }) {
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
+      return callService("updating integration settings", async () =>
+        structuredSuccessResult(
+          await updateIntegrationSettings({
+            organizationId: caller.organizationId,
+            body: args,
+          }),
+        ),
+      );
+    },
+  }),
+  defineArchestraTool({
+    shortName: TOOL_UPDATE_DEFAULT_ENVIRONMENT_SHORT_NAME,
+    title: "Update Default Environment",
+    description: `Change the implicit default environment MCP servers deploy to: name, description, namespace, network policy, image validation and trusted registries. A namespace or network policy change restarts its MCP servers. Fields left out keep their value. Requires the environment:update permission.`,
+    schema: UpdateDefaultEnvironmentSchema,
+    async handler({ args, context }) {
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
+      return callService("updating the default environment", async () =>
+        structuredSuccessResult(
+          await updateDefaultEnvironment({
             organizationId: caller.organizationId,
             body: args,
           }),

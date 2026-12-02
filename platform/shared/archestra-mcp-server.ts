@@ -86,6 +86,12 @@ export const TOOL_UPDATE_CONNECTION_SETTINGS_SHORT_NAME =
   "update_connection_settings";
 export const TOOL_UPDATE_KNOWLEDGE_SETTINGS_SHORT_NAME =
   "update_knowledge_settings";
+export const TOOL_UPDATE_MCP_SETTINGS_SHORT_NAME = "update_mcp_settings";
+export const TOOL_UPDATE_AGENT_SETTINGS_SHORT_NAME = "update_agent_settings";
+export const TOOL_UPDATE_INTEGRATION_SETTINGS_SHORT_NAME =
+  "update_integration_settings";
+export const TOOL_UPDATE_DEFAULT_ENVIRONMENT_SHORT_NAME =
+  "update_default_environment";
 export const TOOL_LIST_IDENTITY_PROVIDERS_SHORT_NAME =
   "list_identity_providers";
 export const TOOL_GET_IDENTITY_PROVIDER_SHORT_NAME = "get_identity_provider";
@@ -394,6 +400,10 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_UPDATE_SKILLS_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_CONNECTION_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_KNOWLEDGE_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_MCP_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_AGENT_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_INTEGRATION_SETTINGS_SHORT_NAME,
+  TOOL_UPDATE_DEFAULT_ENVIRONMENT_SHORT_NAME,
   TOOL_LIST_IDENTITY_PROVIDERS_SHORT_NAME,
   TOOL_GET_IDENTITY_PROVIDER_SHORT_NAME,
   TOOL_LIST_OAUTH_CLIENTS_SHORT_NAME,
@@ -687,6 +697,10 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   update_skills_settings: "organization",
   update_connection_settings: "organization",
   update_knowledge_settings: "organization",
+  update_mcp_settings: "organization",
+  update_agent_settings: "organization",
+  update_integration_settings: "organization",
+  update_default_environment: "organization",
   list_identity_providers: "organization",
   get_identity_provider: "organization",
   list_oauth_clients: "organization",

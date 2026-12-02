@@ -135,6 +135,9 @@ export const TOOL_PERMISSIONS: Record<
   edit_mcp_description: { resource: "mcpRegistry", action: "update" },
   edit_mcp_config: { resource: "mcpRegistry", action: "update" },
   create_mcp_server: { resource: "mcpRegistry", action: "create" },
+  uninstall_mcp_server: { resource: "mcpServerInstallation", action: "delete" },
+  // The service checks the delete grant on the entry it names.
+  delete_mcp_registry_entry: null,
   deploy_mcp_server: { resource: "mcpRegistry", action: "update" },
   list_mcp_server_deployments: { resource: "mcpRegistry", action: "read" },
   get_mcp_server_logs: { resource: "mcpRegistry", action: "read" },

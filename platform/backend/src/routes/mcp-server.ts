@@ -75,6 +75,11 @@ import {
 } from "@/services/mcp-reinstall";
 import { filterMcpServersAssignableToTarget } from "@/services/mcp-server-assignability";
 import { decorateMcpServerListEntries } from "@/services/mcp-server-list";
+import {
+  assertNotManagedPlaywrightRuntime,
+  syncDeviceAfterDesktopInstallChange,
+  uninstallMcpServer,
+} from "@/services/mcp-server-uninstall";
 import { mintCatalogToolNames } from "@/services/mcp-tool-names";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { refreshMcpSkillMetadata } from "@/skills/mcp-external";
@@ -247,7 +252,6 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
               mcpServer: server,
               userId: user.id,
               organizationId,
-              headers,
               action: "restore",
               authorization,
             });
@@ -1449,7 +1453,6 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         mcpServer,
         userId: user.id,
         organizationId,
-        headers,
         action: "re-authenticate",
       });
       const catalogItem = mcpServer.catalogId
@@ -1701,7 +1704,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const { organizationId, user, headers } = request;
+      const { organizationId, user } = request;
       const snapshot = async (ids: string[]) => {
         const rows = await McpServerModel.findByIdsBasic(ids);
         return {
@@ -1754,7 +1757,6 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
             mcpServer: server,
             userId: user.id,
             organizationId,
-            headers,
             action: "revoke",
           });
         },
@@ -1799,70 +1801,13 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(DeleteObjectResponseSchema),
       },
     },
-    async (
-      { params: { id: mcpServerId }, user, headers, organizationId },
-      reply,
-    ) => {
-      // The server table has no organization id; resolve it through the same
-      // owner/team organization fence used by bulk uninstall.
-      const mcpServer = await findMcpServerInOrganization(
-        mcpServerId,
+    async ({ params: { id: mcpServerId }, user, organizationId }, reply) => {
+      const success = await uninstallMcpServer({
+        id: mcpServerId,
         organizationId,
-      );
-
-      if (!mcpServer) {
-        throw new ApiError(404, "MCP server not found");
-      }
-      await assertNotManagedPlaywrightRuntime(mcpServer);
-
-      // Prevent deletion of built-in MCP servers
-      if (mcpServer.serverType === "builtin") {
-        throw new ApiError(400, "Cannot delete built-in MCP servers");
-      }
-
-      // App backing servers are owned by the Apps lifecycle. Deleting one here
-      // would orphan the app (FK set null) and strip its launch-tool surface — the
-      // app must be deleted via the Apps API instead.
-      if (mcpServer.serverType === "app") {
-        throw new ApiError(
-          400,
-          "App servers are managed via the Apps API; delete the app instead.",
-        );
-      }
-
-      await assertScopedLifecycleAuthorization({
-        mcpServer,
         userId: user.id,
-        organizationId,
-        headers,
-        action: "revoke",
       });
-
-      // For local servers, stop the server (this will delete the K8s Secret)
-      if (mcpServer.serverType === "local") {
-        try {
-          await McpServerRuntimeManager.stopServer(mcpServerId);
-          logger.info(
-            { mcpServerId },
-            "Stopped K8s deployment and deleted K8s Secret for local MCP server",
-          );
-        } catch (error) {
-          logger.error(
-            { err: error, mcpServerId },
-            "Failed to stop local MCP server deployment",
-          );
-          // Continue with deletion even if pod stop fails
-        }
-      }
-
-      // Soft-delete RETAINS the DB secret row so restore recovers stored
-      // credentials — only the live K8s Secret was torn down by stopServer above.
-      // (A future purge is responsible for deleting retained secret rows.)
-
-      // Soft-delete the MCP server record (uninstall = recoverable delete).
-      const success = await McpServerModel.delete(mcpServerId);
       if (success) {
-        await syncDeviceAfterDesktopInstallChange(mcpServer);
         broadcastMcpServersChanged({
           organizationId,
           serverIds: [mcpServerId],
@@ -1887,10 +1832,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(SelectMcpServerSchema),
       },
     },
-    async (
-      { params: { id: mcpServerId }, organizationId, user, headers },
-      reply,
-    ) => {
+    async ({ params: { id: mcpServerId }, organizationId, user }, reply) => {
       const mcpServer = await McpServerModel.findDeletedByIdForOrganization(
         mcpServerId,
         organizationId,
@@ -1916,7 +1858,6 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         mcpServer,
         userId: user.id,
         organizationId,
-        headers,
         action: "restore",
       });
 
@@ -2364,7 +2305,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(SelectMcpServerSchema),
       },
     },
-    async ({ params: { id }, body, user, headers, organizationId }, reply) => {
+    async ({ params: { id }, body, user, organizationId }, reply) => {
       const {
         environmentValues,
         userConfigValues,
@@ -2406,7 +2347,6 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         mcpServer,
         userId: user.id,
         organizationId,
-        headers,
         action: "reinstall",
       });
 
@@ -3030,7 +2970,6 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const {
         params: { id },
         user,
-        headers,
       } = request;
       const mcpServer = await McpServerModel.findById(id);
 
@@ -3055,7 +2994,6 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         mcpServer,
         userId: user.id,
         organizationId: request.organizationId,
-        headers,
         action: "reload tools for",
       });
 
@@ -3141,17 +3079,6 @@ async function findAccessibleMcpServer(params: {
     params.userId,
     isMcpServerAdmin,
   );
-}
-
-async function assertNotManagedPlaywrightRuntime(
-  server: McpServer,
-): Promise<void> {
-  if (await PlaywrightRuntimeModel.isManagedCatalog(server.catalogId)) {
-    throw new ApiError(
-      400,
-      "The Playwright browser runtime is managed automatically.",
-    );
-  }
 }
 
 function assertCurrentServerAlertFingerprint(params: {
@@ -3353,18 +3280,6 @@ async function failHardReset(
     "Hard reset of an MCP server deployment failed",
   );
   return message;
-}
-
-/**
- * A desktop MCP installation was removed or restored: the owner's device gets
- * its config again, so the MCP server stops or starts there.
- */
-async function syncDeviceAfterDesktopInstallChange(mcpServer: {
-  serverType: InternalMcpCatalogServerType;
-  ownerId: string | null;
-}): Promise<void> {
-  if (mcpServer.serverType !== "desktop_mcp") return;
-  await desktopMcpInstallService.notifyDeviceOfUser(mcpServer.ownerId);
 }
 
 async function connectAndGetToolsForInstallation(params: {

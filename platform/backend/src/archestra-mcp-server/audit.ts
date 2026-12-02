@@ -789,6 +789,19 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
     lookupIdAfter: createdSkillId,
     fetchById: skillFetch,
   },
+  uninstall_mcp_server: {
+    resourceType: "mcpServer",
+    action: "mcpServer.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => McpServerModel.findByIdForAudit(id, orgId),
+  },
+  delete_mcp_registry_entry: {
+    resourceType: "internalMcpCatalog",
+    action: "internalMcpCatalog.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) =>
+      InternalMcpCatalogModel.findByIdForAudit(id, orgId),
+  },
   delete_skill: {
     resourceType: "skill",
     action: "skill.deleted",

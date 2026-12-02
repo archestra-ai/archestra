@@ -84,6 +84,10 @@ import {
   assertCanWriteMcpDeploymentYaml,
 } from "@/services/mcp-advanced-settings";
 import {
+  deleteMcpCatalogItem,
+  deleteMcpCatalogItemByName,
+} from "@/services/mcp-catalog-deletion";
+import {
   assertCatalogCredentialRecovery,
   enterpriseManagedOverrideRecoveryKeys,
   enterpriseManagedOverrideSecretValues,
@@ -2373,69 +2377,13 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const { id } = request.params;
-      if (isBuiltInCatalogId(id)) {
-        throw new ApiError(403, "Built-in catalog items cannot be deleted");
-      }
-
-      const isAdmin = await isMcpInstallationAdmin({
-        userId: request.user.id,
-        organizationId: request.organizationId,
-      });
-
-      // Get the catalog item to check if it has secrets - don't expand secrets, just need IDs
-      const catalogItem = await InternalMcpCatalogModel.findById(id, {
-        accessAction: "delete",
-        userId: request.user.id,
-        isAdmin,
-        organizationId: request.organizationId,
-        expandSecrets: false,
-      });
-
-      if (!catalogItem) {
-        throw new ApiError(404, "Catalog item not found");
-      }
-
-      // App-backed catalogs are created and removed through the Apps lifecycle;
-      // deleting one here would orphan its app. (Mirrors the install/create guards.)
-      if (catalogItem.serverType === "app") {
-        throw new ApiError(
-          400,
-          "App-backed catalog items are managed through the Apps API and cannot be deleted here.",
-        );
-      }
-
-      // Deletion cascades to every install and secret bag: reserved for admins
-      // and a personal item's author, never conferred by a team `write` level.
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      await ResourcePermissions.require({
+      const change = await deleteMcpCatalogItem({
+        id: request.params.id,
         organizationId: request.organizationId,
         userId: request.user.id,
-        resource: "mcpRegistry",
-        scope: catalogItem.id,
-        action: "delete",
       });
-      // SPDX-SnippetEnd
-
-      const affectedSources =
-        await InternalMcpCatalogModel.findDeleteCascadeSourceIds(id);
-      const success = await InternalMcpCatalogModel.delete(id);
-      if (success) {
-        await desktopBridgeControlService.notifyCatalogItemChanged(catalogItem);
-        await openappaBatteriesService.recompileForCatalog(
-          catalogItem.organizationId,
-        );
-        broadcastMcpServersChanged({
-          organizationId: catalogItem.organizationId,
-          catalogIds: affectedSources.catalogIds,
-          serverIds:
-            catalogItem.organizationId === null
-              ? []
-              : affectedSources.serverIds,
-        });
-      }
+      if (change) broadcastMcpServersChanged(change);
+      const success = change !== null;
       return reply.send({ success });
     },
   );
@@ -2454,59 +2402,13 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const { name } = request.params;
-      const catalogItem = await InternalMcpCatalogModel.findByName(name, {
-        organizationId: request.organizationId,
-      });
-
-      if (!catalogItem) {
-        throw new ApiError(404, `Catalog item with name "${name}" not found`);
-      }
-
-      if (isBuiltInCatalogId(catalogItem.id)) {
-        throw new ApiError(403, "Built-in catalog items cannot be deleted");
-      }
-
-      // App-backed catalogs are managed through the Apps lifecycle (see above).
-      if (catalogItem.serverType === "app") {
-        throw new ApiError(
-          400,
-          "App-backed catalog items are managed through the Apps API and cannot be deleted here.",
-        );
-      }
-
-      // Deleting the definition also deletes its installs and secret bags.
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      await ResourcePermissions.require({
+      const change = await deleteMcpCatalogItemByName({
+        name: request.params.name,
         organizationId: request.organizationId,
         userId: request.user.id,
-        resource: "mcpRegistry",
-        scope: catalogItem.id,
-        action: "delete",
       });
-      // SPDX-SnippetEnd
-
-      const affectedSources =
-        await InternalMcpCatalogModel.findDeleteCascadeSourceIds(
-          catalogItem.id,
-        );
-      const success = await InternalMcpCatalogModel.delete(catalogItem.id);
-      if (success) {
-        await desktopBridgeControlService.notifyCatalogItemChanged(catalogItem);
-        await openappaBatteriesService.recompileForCatalog(
-          catalogItem.organizationId,
-        );
-        broadcastMcpServersChanged({
-          organizationId: catalogItem.organizationId,
-          catalogIds: affectedSources.catalogIds,
-          serverIds:
-            catalogItem.organizationId === null
-              ? []
-              : affectedSources.serverIds,
-        });
-      }
+      if (change) broadcastMcpServersChanged(change);
+      const success = change !== null;
       return reply.send({ success });
     },
   );

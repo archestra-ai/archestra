@@ -6,7 +6,9 @@ import {
   redactLocalConfigSecrets,
   TOOL_CREATE_AGENT_SHORT_NAME,
   TOOL_CREATE_MCP_SERVER_SHORT_NAME,
+  TOOL_DELETE_MCP_REGISTRY_ENTRY_SHORT_NAME,
   TOOL_DEPLOY_MCP_SERVER_SHORT_NAME,
+  TOOL_UNINSTALL_MCP_SERVER_SHORT_NAME,
   TOOL_EDIT_AGENT_SHORT_NAME,
   TOOL_EDIT_MCP_CONFIG_SHORT_NAME,
   TOOL_EDIT_MCP_DESCRIPTION_SHORT_NAME,
@@ -47,6 +49,7 @@ import {
   assertCanChangeMcpRuntimeConfig,
   assertCanWriteMcpDeploymentYaml,
 } from "@/services/mcp-advanced-settings";
+import { deleteMcpCatalogItem } from "@/services/mcp-catalog-deletion";
 import {
   assertCatalogCredentialRecovery,
   enterpriseManagedOverrideRecoveryKeys,
@@ -58,6 +61,7 @@ import {
 import { assertInstallAllowedOrBlock } from "@/services/mcp-install-policy";
 import { recordInstallToolDescriptions } from "@/services/mcp-install-tool-descriptions";
 import { reloadToolsForServer } from "@/services/mcp-reinstall";
+import { uninstallMcpServer } from "@/services/mcp-server-uninstall";
 import { mintCatalogToolNames } from "@/services/mcp-tool-names";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { refreshMcpSkillMetadata } from "@/skills/mcp-external";
@@ -76,7 +80,10 @@ import {
 } from "@/types";
 import type { EnterpriseManagedCredentialConfig } from "@/types/enterprise-managed-credentials";
 import { trackBackgroundWork } from "@/utils/background-work";
-import { broadcastMcpInstallationStatus } from "@/websocket";
+import {
+  broadcastMcpInstallationStatus,
+  broadcastMcpServersChanged,
+} from "@/websocket";
 import { archestraMcpBranding } from "./branding";
 import { resolveCallerScope } from "./caller-scope";
 import { EmptyToolArgsSchema } from "./empty-tool-args-schema";
@@ -95,6 +102,7 @@ import {
   resourceSharedWithToolArg,
   toolAccessSelection,
 } from "./resource-access-tool-arg";
+import { callService, NO_CALLER_MESSAGE, toolCaller } from "./service-call";
 import type { ArchestraContext } from "./types";
 
 // === Constants ===
@@ -525,6 +533,46 @@ const registry = defineArchestraTools([
       "Create a new MCP server in the private registry. Specify serverType to choose between local (K8s pod) or remote (HTTP URL). For local servers, provide command/arguments/environment. For remote servers, provide serverUrl and auth configuration. Pass initialGrants to share it; otherwise only you can reach it.",
     schema: CreateMcpServerToolArgsSchema,
     handler: ({ args, context }) => handleCreateMcpServer(args, context),
+  }),
+  defineArchestraTool({
+    shortName: TOOL_UNINSTALL_MCP_SERVER_SHORT_NAME,
+    title: "Uninstall MCP Server",
+    description:
+      "Uninstall an installed MCP server (a connection to a registry entry) by its ID. It moves to the trash with its stored credentials, where it can be restored; a local server's deployment stops. You may uninstall your own personal connections, and team or organization connections when your role allows. Built-in and app servers cannot be uninstalled here.",
+    schema: z.object({ id: z.string().uuid() }).strict(),
+    async handler({ args, context }) {
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
+      return callService("uninstalling the MCP server", async () => {
+        const success = await uninstallMcpServer({ id: args.id, ...caller });
+        if (success) {
+          broadcastMcpServersChanged({
+            organizationId: caller.organizationId,
+            serverIds: [args.id],
+          });
+        }
+        return structuredSuccessResult({ success, id: args.id });
+      });
+    },
+  }),
+  defineArchestraTool({
+    shortName: TOOL_DELETE_MCP_REGISTRY_ENTRY_SHORT_NAME,
+    title: "Delete MCP Registry Entry",
+    description:
+      "Delete a private MCP registry entry by its ID. Every installation of it, and the credentials they store, go with it. Built-in and app-backed entries cannot be deleted. Requires delete access to the entry.",
+    schema: z.object({ id: z.string().uuid() }).strict(),
+    async handler({ args, context }) {
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
+      return callService("deleting the registry entry", async () => {
+        const change = await deleteMcpCatalogItem({ id: args.id, ...caller });
+        if (change) broadcastMcpServersChanged(change);
+        return structuredSuccessResult({
+          success: change !== null,
+          id: args.id,
+        });
+      });
+    },
   }),
   defineArchestraTool({
     shortName: TOOL_DEPLOY_MCP_SERVER_SHORT_NAME,

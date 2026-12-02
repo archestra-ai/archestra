@@ -50,6 +50,9 @@ export const TOOL_EDIT_MCP_DESCRIPTION_SHORT_NAME = "edit_mcp_description";
 export const TOOL_EDIT_MCP_CONFIG_SHORT_NAME = "edit_mcp_config";
 export const TOOL_CREATE_MCP_SERVER_SHORT_NAME = "create_mcp_server";
 export const TOOL_DEPLOY_MCP_SERVER_SHORT_NAME = "deploy_mcp_server";
+export const TOOL_UNINSTALL_MCP_SERVER_SHORT_NAME = "uninstall_mcp_server";
+export const TOOL_DELETE_MCP_REGISTRY_ENTRY_SHORT_NAME =
+  "delete_mcp_registry_entry";
 export const TOOL_LIST_MCP_SERVER_DEPLOYMENTS_SHORT_NAME =
   "list_mcp_server_deployments";
 export const TOOL_GET_MCP_SERVER_LOGS_SHORT_NAME = "get_mcp_server_logs";
@@ -344,6 +347,8 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_EDIT_MCP_DESCRIPTION_SHORT_NAME,
   TOOL_EDIT_MCP_CONFIG_SHORT_NAME,
   TOOL_CREATE_MCP_SERVER_SHORT_NAME,
+  TOOL_UNINSTALL_MCP_SERVER_SHORT_NAME,
+  TOOL_DELETE_MCP_REGISTRY_ENTRY_SHORT_NAME,
   TOOL_DEPLOY_MCP_SERVER_SHORT_NAME,
   TOOL_LIST_MCP_SERVER_DEPLOYMENTS_SHORT_NAME,
   TOOL_GET_MCP_SERVER_LOGS_SHORT_NAME,
@@ -618,6 +623,8 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   edit_mcp_config: "mcp_servers",
   create_mcp_server: "mcp_servers",
   deploy_mcp_server: "mcp_servers",
+  uninstall_mcp_server: "mcp_servers",
+  delete_mcp_registry_entry: "mcp_servers",
   list_mcp_server_deployments: "mcp_servers",
   get_mcp_server_logs: "mcp_servers",
   reload_mcp_server_tools: "mcp_servers",

@@ -18,6 +18,8 @@ export const TOOL_ROUTE_TWINS: Partial<
   get_resource_permissions: [RouteId.GetResourcePermissions],
   delete_agent: [RouteId.DeleteAgent],
   delete_skill: [RouteId.DeleteSkill],
+  uninstall_mcp_server: [RouteId.DeleteMcpServer],
+  delete_mcp_registry_entry: [RouteId.DeleteInternalMcpCatalogItem],
   update_resource_permissions: [RouteId.UpdateResourcePermissions],
   transfer_ownership: [
     RouteId.TransferAgentOwnership,

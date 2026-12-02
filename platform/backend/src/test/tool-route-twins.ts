@@ -17,6 +17,15 @@ export const TOOL_ROUTE_TWINS: Partial<
 > = {
   get_resource_permissions: [RouteId.GetResourcePermissions],
   update_resource_permissions: [RouteId.UpdateResourcePermissions],
+  transfer_ownership: [
+    RouteId.TransferAgentOwnership,
+    RouteId.TransferSkillOwnership,
+    RouteId.TransferPluginOwnership,
+    RouteId.TransferProjectOwnership,
+    RouteId.TransferAppOwnership,
+    RouteId.TransferMcpCatalogOwnership,
+    RouteId.TransferRemoteAgentOwnership,
+  ],
   list_roles: [RouteId.GetRoles],
   get_role: [RouteId.GetRole],
   create_role: [RouteId.CreateRole],
@@ -43,6 +52,14 @@ export const TOOL_ROUTE_TWINS: Partial<
   update_hook: [RouteId.UpdateHook],
   delete_hook: [RouteId.DeleteHook],
 };
+
+/**
+ * Tools that serve routes with different permission entries and check the
+ * entry of the route each call stands for, through `requireRoutePermissions`.
+ * Their `TOOL_PERMISSIONS` gate is null, and the parity test leaves them out.
+ */
+export const CHECKS_ROUTE_PERMISSION_PER_CALL: ReadonlySet<ArchestraToolShortName> =
+  new Set<ArchestraToolShortName>(["transfer_ownership"]);
 
 /**
  * Tools with no REST route, and why.

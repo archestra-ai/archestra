@@ -170,6 +170,9 @@ export const TOOL_PERMISSIONS: Record<
   // for one object.
   get_resource_permissions: null,
   update_resource_permissions: null,
+  // The service checks the permission of the transfer route for the kind,
+  // then the grant on the object, as each route does.
+  transfer_ownership: null,
   // Roles
   list_roles: { resource: "ac", action: "read" },
   get_role: { resource: "ac", action: "read" },

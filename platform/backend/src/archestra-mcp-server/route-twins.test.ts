@@ -9,6 +9,7 @@ import {
 import { describe, expect, test } from "vitest";
 import {
   AUDIT_NOT_YET_REVIEWED,
+  CHECKS_ROUTE_PERMISSION_PER_CALL,
   NOT_YET_MAPPED,
   TOOL_ONLY,
   TOOL_ROUTE_TWINS,
@@ -41,6 +42,7 @@ describe("tools and their REST routes", () => {
     const disagreements: string[] = [];
     for (const [tool, routes] of Object.entries(TOOL_ROUTE_TWINS)) {
       const shortName = tool as ArchestraToolShortName;
+      if (CHECKS_ROUTE_PERMISSION_PER_CALL.has(shortName)) continue;
       const permission = TOOL_PERMISSIONS[shortName];
       for (const routeId of routes) {
         const route = requiredEndpointPermissionsMap[routeId];

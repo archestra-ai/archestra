@@ -5,6 +5,7 @@ import {
   extractAuditResourceName,
   sanitizeAuditSnapshot,
 } from "@/middleware/audit-log-hook";
+import A2aRemoteAgentModel from "@/models/a2a-remote-agent";
 import A2ATaskModel from "@/models/a2a/task";
 import AgentModel from "@/models/agent";
 import AgentRunModel from "@/models/agent-run";
@@ -114,11 +115,18 @@ export function isToolAudited(toolName: string): boolean {
  * a reason. Each spec carries the event and snapshot of the tool's route in
  * `AUDITABLE_ROUTES`.
  */
-function getToolAuditSpec(
-  toolName: string,
-): ArchestraToolAuditSpec | undefined {
+function getToolAuditSpec(toolName: string): ToolAuditSpecEntry | undefined {
   return TOOL_AUDIT_SPECS[toolName.replace(/^archestra__/, "")];
 }
+
+/**
+ * A spec, or a choice of spec by the call's arguments: one tool over several
+ * kinds of resource records the event each kind's route records. Null means
+ * this call writes no row.
+ */
+type ToolAuditSpecEntry =
+  | ArchestraToolAuditSpec
+  | ((args: Record<string, unknown>) => ArchestraToolAuditSpec | null);
 
 /**
  * Resolve the audited target id and `before` snapshot ahead of the tool's
@@ -131,7 +139,8 @@ export async function captureToolAuditBefore(params: {
   organizationId: string | undefined;
   userId: string | undefined;
 }): Promise<ArchestraToolAuditCapture | null> {
-  const spec = getToolAuditSpec(params.toolName);
+  const entry = getToolAuditSpec(params.toolName);
+  const spec = typeof entry === "function" ? entry(params.args) : entry;
   if (!spec || !params.organizationId || !params.userId) return null;
 
   const ctx: ArchestraToolAuditContext = {
@@ -329,7 +338,7 @@ const agentEditSpec: ArchestraToolAuditSpec = {
   fetchById: agentFetch,
 };
 
-const TOOL_AUDIT_SPECS: Record<string, ArchestraToolAuditSpec> = {
+const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
   create_schedule_trigger: {
     resourceType: "scheduleTrigger",
     action: "scheduleTrigger.created",
@@ -472,6 +481,44 @@ const TOOL_AUDIT_SPECS: Record<string, ArchestraToolAuditSpec> = {
   edit_agent: agentEditSpec,
   edit_mcp_gateway: agentEditSpec,
   patch_agent_skill_policy: { ...agentEditSpec, skipUnchanged: true },
+
+  // One tool over several kinds: each call records its route's event.
+  transfer_ownership: (args) => {
+    const fetchers: Record<
+      string,
+      [
+        string,
+        AuditEventName,
+        (id: string, orgId: string) => Promise<Record<string, unknown> | null>,
+      ]
+    > = {
+      agent: ["agent", "agent.updated", AgentModel.findByIdForAudit],
+      skill: ["skill", "skill.updated", SkillModel.findByIdForAudit],
+      plugin: ["plugin", "plugin.updated", PluginModel.findByIdForAudit],
+      project: ["project", "project.updated", ProjectModel.findByIdForAudit],
+      app: ["app", "app.updated", AppModel.findByIdForAudit],
+      mcp_registry_entry: [
+        "internalMcpCatalog",
+        "internalMcpCatalog.updated",
+        InternalMcpCatalogModel.findByIdForAudit,
+      ],
+      remote_agent: [
+        "agent",
+        "agent.updated",
+        A2aRemoteAgentModel.findByIdForAudit,
+      ],
+    };
+    const chosen = fetchers[str(args.kind) ?? ""];
+    if (!chosen) return null;
+    const [resourceType, action, fetch] = chosen;
+    return {
+      resourceType,
+      action,
+      idFromArgs: (a) => str(a.id),
+      fetchById: (id, orgId) => fetch(id, orgId),
+      skipUnchanged: true,
+    };
+  },
 
   // Roles
   create_role: {

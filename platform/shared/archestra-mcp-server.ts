@@ -74,6 +74,7 @@ export const TOOL_GET_RESOURCE_PERMISSIONS_SHORT_NAME =
   "get_resource_permissions";
 export const TOOL_UPDATE_RESOURCE_PERMISSIONS_SHORT_NAME =
   "update_resource_permissions";
+export const TOOL_TRANSFER_OWNERSHIP_SHORT_NAME = "transfer_ownership";
 export const TOOL_LIST_ROLES_SHORT_NAME = "list_roles";
 export const TOOL_GET_ROLE_SHORT_NAME = "get_role";
 export const TOOL_CREATE_ROLE_SHORT_NAME = "create_role";
@@ -348,6 +349,7 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_REMOVE_TEAM_EXTERNAL_GROUP_SHORT_NAME,
   TOOL_GET_RESOURCE_PERMISSIONS_SHORT_NAME,
   TOOL_UPDATE_RESOURCE_PERMISSIONS_SHORT_NAME,
+  TOOL_TRANSFER_OWNERSHIP_SHORT_NAME,
   TOOL_LIST_ROLES_SHORT_NAME,
   TOOL_GET_ROLE_SHORT_NAME,
   TOOL_CREATE_ROLE_SHORT_NAME,
@@ -611,6 +613,7 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
 
   get_resource_permissions: "permissions",
   update_resource_permissions: "permissions",
+  transfer_ownership: "permissions",
   list_roles: "permissions",
   get_role: "permissions",
   create_role: "permissions",

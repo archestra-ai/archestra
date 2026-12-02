@@ -39,6 +39,8 @@ When an agent delegates coding work to several [dedicated runtime](/docs/agents/
 - **Weighted round robin:** Archestra splits runs by custom weights (`1` to `1000`) in **Manual** mode.
 - **Random:** Archestra picks a runtime subagent at random.
 
+![Subagents configured with Weighted round robin across Claude Code, Codex, and OpenCode runtime subagents](/docs/automated_screenshots/agents-subagents_runtime-delegation.webp)
+
 Whenever routing is active, Archestra retries retriable failures twice on the same subagent before failing over to the remaining runtime subagents. Subagents without a dedicated runtime stay outside this pool, so the model always picks them directly.
 
 ## Fork the Agent

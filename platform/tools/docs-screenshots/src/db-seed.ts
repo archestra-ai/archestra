@@ -1,6 +1,7 @@
 import { execSync } from "node:child_process";
 import {
   AGENT_PLACEMENT,
+  AGENT_RUNTIMES,
   AUTO_ROUTER,
   CHANNEL_BINDINGS,
   COLLEAGUES,
@@ -53,6 +54,7 @@ VALUES
 ON CONFLICT DO NOTHING;`);
 
   placeAgents(state);
+  seedAgentRuntimes(state);
   seedColleagues(state);
   seedUsage(state);
   seedLimitUsage();
@@ -333,6 +335,14 @@ function placeAgents(state: SeedState): void {
     const agentId = sql(state.agents[placement.agent]);
     return `INSERT INTO agent_team (agent_id, team_id) VALUES (${agentId}, ${sql(state.teams[placement.team])}) ON CONFLICT DO NOTHING;
 UPDATE agents SET environment_id = ${sql(state.environments[placement.environment])} WHERE id = ${agentId};`;
+  });
+  runSql(statements.join("\n"));
+}
+
+function seedAgentRuntimes(state: SeedState): void {
+  const statements = AGENT_RUNTIMES.map((entry) => {
+    const agentId = sql(state.agents[entry.agent]);
+    return `UPDATE agents SET runtime = ${sql(JSON.stringify(entry.runtime))}::jsonb WHERE id = ${agentId};`;
   });
   runSql(statements.join("\n"));
 }

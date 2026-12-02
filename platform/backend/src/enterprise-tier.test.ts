@@ -87,12 +87,13 @@ describe("enterpriseTier", () => {
     expect(state.communicate).toBe(false);
   });
 
-  test("small team with env flag still communicates the tier", () => {
+  test("small team with env flag enables enterprise silently", () => {
     setEnvFlag(true);
     enterpriseTier.setUserCountForTesting(5);
 
     const state = enterpriseTier.getState();
-    expect(state.communicate).toBe(true);
+    expect(state.smallTeam).toBe(true);
+    expect(state.communicate).toBe(false);
     expect(state.coreActive).toBe(true);
   });
 

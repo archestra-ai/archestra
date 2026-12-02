@@ -97,6 +97,8 @@ When a team shares a coding agent, people rarely want the same billing setup: on
 - **Agent:** when the runtime leaves the choice open, the person configuring an agent chooses whether it allows personal subscriptions, a provider API key, or both, and can optionally fix the key and model.
 - **Person:** when an agent allows both, each person switches their own runs between their personal subscription and the company API key on the agent's page, without changing the agent for anyone else. Changes take effect on the next turn; unattended runs use the agent's own setting.
 
+![Credentials to use in Claude Code runtime settings, showing personal Claude subscriptions and a provider API key](/docs/automated_screenshots/agents-runtime_account-settings.webp)
+
 ### Clone a Private GitHub Repository
 
 Give a built-in coding agent a `GITHUB_TOKEN`, and it can clone, commit, push, and open pull requests as that token's GitHub account.

@@ -529,6 +529,29 @@ export const SHOTS: Shot[] = [
     },
   },
   {
+    asset: "automated_screenshots/agents-runtime_account-settings",
+    route: () => "/settings/agents/runtimes",
+    beforeNavigate: showRuntimeTierSettings,
+    viewport: { width: 1440, height: 1000 },
+    prepare: async (page) => {
+      await page
+        .getByRole("button", { name: "Actions for Claude Code", exact: true })
+        .click();
+      await page
+        .getByRole("menuitem", { name: "Edit runtime", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: /Runtime settings/ }).click();
+      await dialog
+        .getByRole("heading", { name: "Credentials to use", exact: true })
+        .waitFor();
+      await dialog
+        .getByRole("checkbox", { name: /Each person's Claude subscription/ })
+        .waitFor();
+    },
+    target: (page) => page.getByRole("dialog"),
+  },
+  {
     asset: "automated_screenshots/agents-runtime-setup_runtime-tiers",
     route: () => "/settings/agents/runtimes",
     beforeNavigate: showRuntimeTierSettings,

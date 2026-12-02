@@ -28,20 +28,23 @@ What to know:
 - Automated runs, with no signed-in person, use only the agents you selected.
 - For long coding tasks, pick a subagent with a [dedicated runtime](/docs/agents/runtime).
 
-## Agent Runtime Delegation
-
-When an agent delegates coding work to several [dedicated runtime](/docs/agents/runtime) subagents, leaving the choice to the model sends traffic to one subagent while others sit idle.
-
-**Agent Runtime Delegation** hands that routing decision to Archestra on both parent agents and [MCP Gateways](/docs/mcp/gateway#subagents):
-
-- **Direct:** The model picks which subagent to call.
-- **Round robin:** Archestra rotates runs evenly across your runtime subagents.
-- **Weighted round robin:** Archestra splits runs by custom weights (`1` to `1000`) in **Manual** mode.
-- **Random:** Archestra picks a runtime subagent at random.
 
 ![Subagents configured with Weighted round robin across Claude Code, Codex, and OpenCode runtime subagents](/docs/automated_screenshots/agents-subagents_runtime-delegation.webp)
 
-Whenever routing is active, Archestra retries retriable failures twice on the same subagent before failing over to the remaining runtime subagents. Subagents without a dedicated runtime stay outside this pool, so the model always picks them directly.
+## Agent Runtime Routing
+
+When several [dedicated runtime](/docs/agents/runtime) subagents are assigned to an agent, by default the model chooses the subagent to delegate work to.
+
+**Agent Runtime Delegation** setting allows to configure routing to subagent runtimes on both parent agents and [MCP Gateways](/docs/mcp/gateway#subagents):
+
+- **Direct:** (default) the model picks which subagent to call.
+- **Round robin:** rotates runs evenly.
+- **Weighted round robin:** distributes runs by custom weights.
+- **Random:** picks a runtime subagent at random.
+
+Whenever routing is active, Archestra retries retriable failures twice on the same subagent before failing over to the remaining runtime subagents.
+
+Subagents without a dedicated runtime stay outside this pool, so the model always picks them directly.
 
 ## Fork the Agent
 

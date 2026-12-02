@@ -71,6 +71,8 @@ type OpenAiStreamChunk = OpenAi.Types.ChatCompletionChunk;
 type OpenAiAdapterOptions = {
   provider?: SupportedProvider;
   reasoningOutsideCompletion?: boolean;
+  /** The model the client asked for, for a response that names none. */
+  requestedModel?: string;
 };
 type OpenAiEmbeddingRequest = OpenAi.Types.EmbeddingRequest;
 type OpenAiEmbeddingResponse = OpenAi.Types.EmbeddingResponse;
@@ -888,16 +890,24 @@ export class OpenAIResponseAdapter
     {
       provider = "openai",
       reasoningOutsideCompletion = false,
+      requestedModel,
     }: OpenAiAdapterOptions = {},
   ) {
     assertResponseHasChoices(response, provider);
-    // Some OpenAI-compatible servers leave `created` out. The route's
-    // response schema requires it, so the client would get a 500 for a
-    // completion that succeeded.
-    this.response =
-      typeof response.created === "number"
-        ? response
-        : { ...response, created: Math.floor(Date.now() / 1000) };
+    // Some OpenAI-compatible servers leave `created` or `model` out. The
+    // route's response schema requires both and pricing reads the model, so
+    // the client would get a 500 for a completion that succeeded.
+    this.response = {
+      ...response,
+      created:
+        typeof response.created === "number"
+          ? response.created
+          : Math.floor(Date.now() / 1000),
+      model:
+        typeof response.model === "string"
+          ? response.model
+          : (requestedModel ?? ""),
+    };
     this.provider = provider;
     this.reasoningOutsideCompletion = reasoningOutsideCompletion;
   }
@@ -1563,8 +1573,11 @@ export const openaiAdapterFactory: LLMProvider<
 
   createResponseAdapter(
     response: OpenAiResponse,
+    request?: OpenAiRequest,
   ): LLMResponseAdapter<OpenAiResponse> {
-    return new OpenAIResponseAdapter(response);
+    return new OpenAIResponseAdapter(response, {
+      requestedModel: request?.model,
+    });
   },
 
   createStreamAdapter(): LLMStreamAdapter<OpenAiStreamChunk, OpenAiResponse> {

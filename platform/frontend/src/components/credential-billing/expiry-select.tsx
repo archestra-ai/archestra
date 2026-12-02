@@ -44,7 +44,8 @@ export function ExpirySelect({
         >
           <span className="flex min-w-0 items-center gap-2">
             <CalendarIcon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="truncate">
+            {/* A preset's name never shrinks; the date beside it gives way. */}
+            <span className={preset ? "shrink-0" : "truncate"}>
               {!value
                 ? "Never"
                 : preset
@@ -53,7 +54,7 @@ export function ExpirySelect({
             </span>
             {preset && value && (
               <span className="truncate text-muted-foreground">
-                · {formatExpiry(value)}
+                · {formatExpiryDate(value)}
               </span>
             )}
           </span>
@@ -123,16 +124,21 @@ function nextFullHour(): [number, number] {
  * written two ways on one page.
  */
 export function formatExpiry(value: Date, locale?: string): string {
-  const date = value.toLocaleDateString(locale, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+  const date = formatExpiryDate(value, locale);
   const time = value.toLocaleTimeString(locale, {
     hour: "2-digit",
     minute: "2-digit",
   });
   return `${date} · ${time}`;
+}
+
+/** The day part of {@link formatExpiry}, for where the time is noise. */
+function formatExpiryDate(value: Date, locale?: string): string {
+  return value.toLocaleDateString(locale, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;

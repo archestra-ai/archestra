@@ -75,6 +75,7 @@ import {
 } from "./data/skills";
 import {
   agentStatisticsFor,
+  agentUsageFor,
   appStatisticsFor,
   appUsageFor,
   costStatisticsFor,
@@ -1130,6 +1131,7 @@ export const handlers: HttpHandler[] = [
   ...statisticsJson("/api/statistics/users", userStatisticsFor),
   ...statisticsJson("/api/statistics/teams", teamStatisticsFor),
   ...statisticsJson("/api/statistics/agents", agentStatisticsFor),
+  ...statisticsJson("/api/statistics/agent-usage", agentUsageFor),
   ...statisticsJson("/api/statistics/app-usage", appUsageFor),
   ...statisticsJson("/api/statistics/skill-usage", skillUsageFor),
   ...statisticsJson("/api/statistics/mcp-tool-calls", toolCallUsageFor),

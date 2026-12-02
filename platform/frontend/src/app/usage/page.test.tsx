@@ -97,21 +97,31 @@ function show() {
     </QueryClientProvider>,
   );
 }
-async function view(name: string) {
-  fireEvent.click(screen.getByRole("combobox", { name: /^View / }));
+/**
+ * Waits for a closed menu to hand focus back to its chip. The menu does that
+ * on a zero-delay timer, and the focus move closes any menu opened before it
+ * runs, so the next menu has to wait for it.
+ */
+async function menuClosed(chip: HTMLElement) {
+  await waitFor(() => expect(chip).toHaveFocus());
+}
+async function choose(chipName: RegExp, name: string) {
+  const chip = screen.getByRole("combobox", { name: chipName });
+  fireEvent.click(chip);
   fireEvent.click(await screen.findByRole("option", { name }));
+  await menuClosed(chip);
+}
+async function view(name: string) {
+  await choose(/^View /, name);
 }
 async function group(name: string) {
-  fireEvent.click(screen.getByRole("combobox", { name: /^by / }));
-  fireEvent.click(await screen.findByRole("option", { name }));
+  await choose(/^by /, name);
 }
 async function metric(name: string) {
-  fireEvent.click(screen.getByRole("combobox", { name: /^Show / }));
-  fireEvent.click(await screen.findByRole("option", { name }));
+  await choose(/^Show /, name);
 }
 async function split(name: string) {
-  fireEvent.click(screen.getByRole("combobox", { name: /^split by / }));
-  fireEvent.click(await screen.findByRole("option", { name }));
+  await choose(/^split by /, name);
 }
 beforeAll(() => {
   server.listen({ onUnhandledRequest: "error" });
@@ -170,9 +180,10 @@ beforeEach(() => {
     toJSON: () => ({}),
   });
   server.use(
-    http.get(`${origin}/api/agents`, () => HttpResponse.json(paginated([]))),
     // Model rows look up their provider's logo here.
     http.get(`${origin}/api/llm-models/available`, () => HttpResponse.json([])),
+    // Agent rows look up their agent's icon here.
+    http.get(`${origin}/api/agents`, () => HttpResponse.json(paginated([]))),
     http.get(`${origin}/api/statistics/:kind`, async ({ request, params }) => {
       requests.push(new URL(request.url));
       if (pending) await delay("infinite");
@@ -951,7 +962,8 @@ describe("OrganizationCostsPage", () => {
       ),
     ).toBe(true);
     // The drill-down cannot split, so presets with a split are not offered.
-    await userEvent.click(screen.getByRole("combobox", { name: /^View / }));
+    const viewChip = screen.getByRole("combobox", { name: /^View / });
+    fireEvent.click(viewChip);
     expect(
       await screen.findByRole("option", { name: "Tokens by person" }),
     ).toBeInTheDocument();
@@ -959,6 +971,7 @@ describe("OrganizationCostsPage", () => {
       screen.queryByRole("option", { name: "Tokens by agent and person" }),
     ).not.toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    await menuClosed(viewChip);
     fireEvent.click(screen.getByRole("button", { name: "Clear model filter" }));
     expect(
       await screen.findByRole("button", { name: "Explore example/model+a" }),
@@ -1196,15 +1209,17 @@ describe("OrganizationCostsPage", () => {
     expect(
       await screen.findByRole("combobox", { name: "by Model" }),
     ).toBeVisible();
-    await userEvent.click(screen.getByRole("combobox", { name: /^by / }));
+    const groupChip = screen.getByRole("combobox", { name: /^by / });
+    fireEvent.click(groupChip);
     expect(
       (await screen.findAllByRole("option")).map((item) => item.textContent),
     ).toEqual(["Time", "Team", "Model"]);
-    await userEvent.keyboard("{Escape}");
-    await userEvent.click(
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    await menuClosed(groupChip);
+    fireEvent.click(
       screen.getByRole("combobox", { name: "Team All my teams" }),
     );
-    await userEvent.click(
+    fireEvent.click(
       await screen.findByRole("option", { name: "Platform Search" }),
     );
     await waitFor(() =>

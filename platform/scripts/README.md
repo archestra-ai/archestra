@@ -120,7 +120,7 @@ its identities are defined in `archestra/automation` of archestra-ai/infra.
   ([workload identity federation](../../docs/pages/admin/identity/workload-identity.md)).
   Only this workflow file on `main` is trusted.
 - The staging API is private. The job reaches it through an IAP tunnel
-  (`.github/scripts/staging-api-tunnel.sh`), as a Google service account that
+  (archestra-ai/.github's `start-staging-agent-run` action), as a Google service account that
   can do nothing else.
 - A failed start fails the workflow run with the reason. A refused sign-in is
   explained in the **Audit** tab of staging's logs, in the **Service account

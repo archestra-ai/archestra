@@ -392,7 +392,6 @@ const PER_TYPE_KEYS = [
   "mcpServer",
   "record",
   "decision",
-  "connectionAction",
   "auditAction",
   "auditCategory",
   "resourceType",
@@ -435,9 +434,6 @@ function buildQuery({
     else if (decision) query.decision = [decision];
     else if (record === "consult")
       query.decision = ["consult", "allow", "deny", "review"];
-  } else if (type === "connections") {
-    query.actor = get("actor");
-    query.connectionAction = get("connectionAction");
   } else if (type === "audit") {
     query.auditAction = get("auditAction");
     query.auditCategory = get("auditCategory");
@@ -507,7 +503,7 @@ function groupByDay(rows: LogEvent[]) {
 }
 
 const DESCRIPTION =
-  "Every request, tool call, guardrail decision, connection and admin change in one place.";
+  "Every request, tool call, guardrail decision and admin change in one place.";
 
 // Only fields the search really matches, so the hint is a promise.
 const SEARCH_PLACEHOLDER: Record<LogSource | "all", string> = {
@@ -515,6 +511,5 @@ const SEARCH_PLACEHOLDER: Record<LogSource | "all", string> = {
   llm: "Search models, people, session IDs…",
   mcp: "Search tools, servers, people…",
   guardrails: "Search tools, policies, reasons…",
-  connections: "Search people, apps, gateways…",
   audit: "Search actions, resources, people…",
 };

@@ -52,7 +52,7 @@ export function useNavPermissionMap(): Record<string, boolean> | null {
   if (needsCredentials && credentials.isPending) return null;
   return {
     ...pageMap,
-    "/llm/costs": !!pageMap["/llm/costs"] || limitsAccess.isTeamAdmin,
+    "/usage": !!pageMap["/usage"] || limitsAccess.isTeamAdmin,
     "/llm/limits": !!pageMap["/llm/limits"] || !!limitsAccess.canRead,
     // Personal Claude Code subscription management is self-service when Agent
     // Runtime is enabled, so Model Providers stays reachable without key-read.

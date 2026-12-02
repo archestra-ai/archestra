@@ -75,7 +75,7 @@ export function SummaryTiles() {
         title="Budgets and limits"
         text="Spend and rate limits per org, team, user or key"
         href="/llm/limits"
-        linkLabel="Cost Controls"
+        linkLabel="Cost Management"
       />
     </div>
   );

@@ -1119,7 +1119,7 @@ describe("service account API authentication", () => {
       agentType: "llm_proxy",
     });
     const role = await makeCustomRole(organization.id, {
-      permission: { llmCost: ["read"] },
+      permission: { usage: ["read"] },
     });
     const account = await ServiceAccountModel.create({
       organizationId: organization.id,
@@ -1195,7 +1195,7 @@ describe("service account API authentication", () => {
     });
 
     const ownDataRole = await makeCustomRole(organization.id, {
-      permission: { llmCost: ["read"], log: ["read"] },
+      permission: { usage: ["read"], log: ["read"] },
     });
     const ownDataAccount = await ServiceAccountModel.create({
       organizationId: organization.id,
@@ -1211,7 +1211,7 @@ describe("service account API authentication", () => {
 
     const organizationDataRole = await makeCustomRole(organization.id, {
       permission: {
-        llmCost: ["read"],
+        usage: ["read"],
         log: ["read", "admin"],
         member: ["read"],
       },

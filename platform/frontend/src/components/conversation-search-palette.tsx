@@ -129,7 +129,7 @@ const NAVIGATION_KEYWORDS: Record<string, string> = {
   "/llm/proxy": "proxy llm network",
   "/llm/proxy/virtual-keys": "virtual keys credentials",
   "/llm/model-providers": "provider api keys subscriptions models catalog llm",
-  "/llm/costs": "usage cost dashboard limits budget spend",
+  "/usage": "usage cost dashboard limits budget spend",
   "/knowledge/connectors": "knowledge connectors sources sync",
   "/knowledge/files": "knowledge files documents uploads",
   "/knowledge/knowledge-bases": "knowledge bases embeddings retrieval rag",

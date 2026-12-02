@@ -1115,9 +1115,13 @@ function sumUsage(points: Usage[]): Usage {
   return points.reduce(addUsage, emptyUsage());
 }
 
-function roundUsage(u: Usage): Usage & { totalTokens: number } {
+function roundUsage(
+  u: Usage,
+): Usage & { totalTokens: number; failedRequests: number } {
   return {
     ...u,
+    // The mock data has no failed requests.
+    failedRequests: 0,
     totalTokens: reportedTokens(u),
     billedCost: money(u.billedCost),
     subscriptionCost: money(u.subscriptionCost),
@@ -1355,6 +1359,14 @@ function userRow(
     totalTokens,
     billedCost: money(total.billedCost),
     subscriptionCost: money(total.subscriptionCost),
+    // The mock keeps no per-request billing mode; split by cost share.
+    subscriptionRequests:
+      total.billedCost + total.subscriptionCost > 0
+        ? Math.round(
+            (total.requests * total.subscriptionCost) /
+              (total.billedCost + total.subscriptionCost),
+          )
+        : 0,
     activeDays: activeDays.size,
     lastActiveAt: lastBucket
       ? iso(

@@ -513,6 +513,7 @@ class UsageStatisticsModel {
       },
       provider: { provider },
       model: { model },
+      source: { source: i.source },
     };
     const selected = selectDimensions(dimensionColumns, groupBy);
     const aggregates = llmUsageAggregates(i, byModel);
@@ -597,6 +598,7 @@ class UsageStatisticsModel {
 
     const numbers = (row: Record<keyof typeof aggregates, unknown>) => ({
       requests: Number(row.requests) || 0,
+      failedRequests: Number(row.failedRequests) || 0,
       inputTokens: Number(row.inputTokens) || 0,
       outputTokens: Number(row.outputTokens) || 0,
       cacheReadTokens: Number(row.cacheReadTokens) || 0,

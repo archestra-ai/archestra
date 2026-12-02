@@ -7,7 +7,7 @@ order: 2
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-Without a shared setup, every developer configures their own coding agent. One pastes a personal API key into Claude Code; another adds an unreviewed MCP server to Cursor. That creates data-leak risks, unapproved local tools, and unmanaged token spend.
+Without a shared setup, every developer in organization setups up their coding agent on their own. One pastes a personal API key into Claude Code. Another adds an MCP server they found on GitHub to Cursor.
 
 **Connect** gives your team one self-serve page to connect their coding agents in a couple of minutes.
 
@@ -22,4 +22,4 @@ Connecting an agent sets up four things automatically:
 - **Shared skills:** Installs [skills](/docs/agents/skills) from your catalog.
 - **System prompt:** Adds organization instructions to guide how agents run tools and skills.
 
-Developers can disconnect an agent anytime from **Connect** to remove Archestra's hooks, gateway entries, and skills without touching their own setup. Admins can customize the Connect page under **Settings → Connect Page**.
+If you want to castomise the page look, admins do it under **Settings → Connect Page**.

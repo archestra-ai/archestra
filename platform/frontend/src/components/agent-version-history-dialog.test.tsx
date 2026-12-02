@@ -1,13 +1,13 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useProfile } from "@/lib/agent.query";
 import {
   type AgentConfigSnapshot,
   useAgentVersion,
   useAgentVersions,
   useRestoreAgentVersion,
 } from "@/lib/agent-version.query";
+import { useProfile } from "@/lib/agent.query";
 import { AgentVersionHistoryDialog } from "./agent-version-history-dialog";
 
 vi.mock("@/lib/auth/auth.query");
@@ -67,6 +67,7 @@ const snapshot = (
   missingCredentialBehavior: "allow",
   accessAllTools: false,
   accessAllSubagents: false,
+  progressiveSubagentLoading: false,
   activationSkillMode: "all",
   activationSkillRuleCounts: { allowed: 0, excluded: 0 },
   activationSkillRuleDigest: "0".repeat(64),
@@ -123,7 +124,7 @@ function mockAgent(overrides: Record<string, unknown> = {}) {
     },
     isPending: false,
     refetch: vi.fn(),
-    // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
   } as any);
 }
 
@@ -144,7 +145,7 @@ function mockVersions(
     hasNextPage: false,
     isFetchingNextPage: false,
     fetchNextPage: vi.fn(),
-    // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+    // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
   } as any);
 }
 
@@ -227,13 +228,13 @@ describe("AgentVersionHistoryDialog", () => {
     mutateAsync.mockResolvedValue(null);
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
-      // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
     } as any);
     vi.mocked(useMissingPermissions).mockReturnValue({});
     vi.mocked(useRestoreAgentVersion).mockReturnValue({
       mutateAsync,
       isPending: false,
-      // biome-ignore lint/suspicious/noExplicitAny: partial mutation is enough
+      // oxlint-disable-next-line typescript/no-explicit-any -- partial mutation is enough
     } as any);
     mockAgent();
     mockVersions();
@@ -394,7 +395,7 @@ describe("AgentVersionHistoryDialog", () => {
           mutateAsync,
           isPending: false,
           data: result,
-          // biome-ignore lint/suspicious/noExplicitAny: partial mutation is enough
+          // oxlint-disable-next-line typescript/no-explicit-any -- partial mutation is enough
         } as any);
         return result;
       },
@@ -645,7 +646,7 @@ describe("AgentVersionHistoryDialog", () => {
         hasNextPage: true,
         isFetchingNextPage: false,
         fetchNextPage,
-        // biome-ignore lint/suspicious/noExplicitAny: partial query result is enough
+        // oxlint-disable-next-line typescript/no-explicit-any -- partial query result is enough
       } as any);
       renderDialog();
       await user.click(railRow(3));

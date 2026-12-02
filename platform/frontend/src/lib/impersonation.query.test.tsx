@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authQueryKeys } from "@/lib/auth/auth.query";
 import { authClient } from "@/lib/clients/auth/auth-client";
@@ -111,6 +112,11 @@ describe("impersonation cache boundaries", () => {
     });
 
     expect(assign).toHaveBeenCalledWith("/");
+    // Stays pending after settling to `success` until `location.assign`
+    // unloads the page, with no pre-unload toast flashing in the outgoing doc.
+    await waitFor(() => expect(result.current.status).toBe("success"));
+    expect(result.current.isPending).toBe(true);
+    expect(toast.success).not.toHaveBeenCalled();
     expect(authClient.$fetch).toHaveBeenCalledWith("/admin/impersonate-user", {
       method: "POST",
       body: { userId: "member-1" },
@@ -132,6 +138,8 @@ describe("impersonation cache boundaries", () => {
       );
     });
 
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.isPending).toBe(false);
     expectRestoredAuthSnapshot(persistedSession, persistedPermissions);
   });
 
@@ -151,6 +159,15 @@ describe("impersonation cache boundaries", () => {
     });
 
     expect(assign).toHaveBeenCalledWith("/");
+    await waitFor(() => expect(result.current.status).toBe("success"));
+    expect(result.current.isPending).toBe(true);
+    expect(toast.success).not.toHaveBeenCalled();
+    // With a JSON body: a body-less POST from a page whose address has a
+    // query string is refused (see useStopImpersonating).
+    expect(authClient.$fetch).toHaveBeenCalledWith(
+      "/admin/stop-impersonating",
+      { method: "POST", body: {} },
+    );
   });
 
   it("keeps persisted auth when returning to the admin session fails", async () => {
@@ -168,6 +185,8 @@ describe("impersonation cache boundaries", () => {
       );
     });
 
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.isPending).toBe(false);
     expectRestoredAuthSnapshot(persistedSession, persistedPermissions);
   });
 });

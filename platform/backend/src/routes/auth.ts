@@ -6,6 +6,7 @@ import {
   OFFLINE_ACCESS_OAUTH_SCOPE,
   RouteId,
 } from "@archestra/shared";
+import { getRedirectUriProblem } from "@archestra/shared/oauth";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { RateLimiterRes } from "rate-limiter-flexible";
@@ -63,7 +64,7 @@ import {
   isLoopbackRedirectUri,
   loopbackRedirectUriMatchesIgnoringPort,
 } from "@/utils/network";
-import { isPublicOAuthCorsPath } from "./oauth-cors";
+import { isPublicOAuthCorsPath, isSamlAssertionPost } from "./oauth-cors";
 import { getPublicRequestOrigin } from "./request-origin";
 
 /**
@@ -328,6 +329,26 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
         "[auth:oauth2/authorize] Authorization request received",
       );
 
+      // A redirect_uri that could never be registered now is no place to send
+      // a browser, even for a client that saved it before the rule: the
+      // provider would answer with a redirect to that very URI, which a
+      // browser drops without a word. Show the error page instead.
+      const redirectUriProblem = query.redirect_uri
+        ? getRedirectUriProblem(query.redirect_uri)
+        : null;
+      if (redirectUriProblem) {
+        logger.info(
+          { clientId, redirectUri: query.redirect_uri },
+          "[auth:oauth2/authorize] Refused redirect_uri, showing the error page",
+        );
+        return reply.redirect(
+          oauthErrorPageUrl({
+            error: "invalid_request",
+            description: `redirect_uri: ${redirectUriProblem}`,
+          }),
+        );
+      }
+
       if (
         clientId &&
         isCimdClientId(clientId) &&
@@ -370,6 +391,13 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       // Forward to better-auth
       const url = new URL(request.url, `http://${request.headers.host}`);
+
+      // Strip `resource` (RFC 8707) here too, as the token route does. MCP
+      // clients send their per-gateway URL (`/v1/mcp/{profileId}`), and the
+      // OAuth provider rejects any resource that is not a registered
+      // `oauth_resource` row by redirecting back with `invalid_target`, which
+      // ends the sign-in. The token route binds audiences itself after mint.
+      url.searchParams.delete("resource");
 
       // Per OAuth 2.1, scopes must be declared at Dynamic Client Registration
       // (DCR) and re-validated at authorize. The OAuth provider checks the
@@ -432,10 +460,10 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
   // OAuth 2.1 Token — strip the `resource` parameter before forwarding to
   // better-auth. MCP clients (e.g. Cursor, Claude Code) include `resource`
-  // with dynamic per-profile URLs like `/v1/mcp/{profileId}`. better-auth's
-  // `validAudiences` only supports exact-match strings so there is no way to
-  // whitelist a dynamic path. Stripping `resource` causes better-auth to
-  // issue opaque tokens instead of JWTs, which our MCP Gateway token
+  // with dynamic per-profile URLs like `/v1/mcp/{profileId}`. better-auth
+  // accepts only resources registered as exact `oauth_resource` rows, so there
+  // is no way to allow a dynamic path. Stripping `resource` causes better-auth
+  // to issue opaque tokens instead of JWTs, which our MCP Gateway token
   // validator already handles.
   //
   // Also handles CIMD: if the client_id is a URL, auto-register the client
@@ -1023,6 +1051,19 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // Override any client-provided value — see route comment above
       body.token_endpoint_auth_method = "none";
 
+      // OIDC, and the OAuth provider with it, treats an omitted
+      // application_type as "web", which accepts only https redirect URIs on
+      // non-loopback hosts. Every client registered here is public, so one
+      // that omits it and lists a loopback or custom-scheme redirect URI (e.g.
+      // Claude Code, MCP Inspector, Cursor) is a native app (RFC 8252).
+      if (
+        body.application_type === undefined &&
+        Array.isArray(body.redirect_uris) &&
+        body.redirect_uris.some((uri) => !isWebRedirectUri(uri))
+      ) {
+        body.application_type = "native";
+      }
+
       // Native MCP clients (e.g. Claude Desktop) register the refresh_token
       // grant but list only "mcp" in their requested scope, then ask for
       // offline_access at the authorize step to obtain a refresh token. The
@@ -1295,10 +1336,9 @@ async function getGoogleHostedDomainHint(): Promise<string | undefined> {
     return undefined;
   }
 
-  const { default: IdentityProviderModel } = await import(
-    // biome-ignore lint/style/noRestrictedImports: runtime-gated EE model import
-    "@/models/identity-provider.ee"
-  );
+  const { default: IdentityProviderModel } =
+    // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
+    await import("@/models/identity-provider.ee");
   const provider = await IdentityProviderModel.findByProviderId(
     IDENTITY_PROVIDER_ID.GOOGLE,
   );
@@ -1409,6 +1449,20 @@ type BetterAuthRelayReply = {
   header: (name: string, value: string) => unknown;
   send: (payload?: string) => unknown;
 };
+
+/**
+ * The provider's own error page: where it sends a sign-in that it cannot
+ * hand back to the application.
+ */
+function oauthErrorPageUrl(params: {
+  error: string;
+  description: string;
+}): string {
+  const url = new URL("/api/auth/error", config.frontendBaseUrl);
+  url.searchParams.set("error", params.error);
+  url.searchParams.set("error_description", params.description);
+  return url.toString();
+}
 
 /**
  * Copy a better-auth `Response` onto a Fastify reply.
@@ -1545,8 +1599,6 @@ function shouldSkipForwardedAuthHeader(headerName: string): boolean {
  *   server-to-server, with no Origin. Better Auth's CSRF check rejects any
  *   state-changing request that lacks an Origin with `MISSING_OR_NULL_ORIGIN`
  *   before it ever consults `trustedOrigins`, so without this those flows 403.
- *   This mirrors what the frontend proxy already does for the browser path
- *   (`frontend/src/app/api/auth/[...path]/route.ts`, `frontend/src/proxy.ts`).
  *   Scoped to the same public OAuth paths as the permissive CORS policy so the
  *   carve-out is visible and symmetric: the credentialed browser routes (sign-in,
  *   consent, authorize) keep Better Auth's full origin-based CSRF protection.
@@ -1558,6 +1610,7 @@ function buildBetterAuthForwardedHeaders(
     headers: Record<string, unknown>;
     ip?: string | null;
     url: string;
+    method?: string;
   },
   skipHeader?: (headerName: string) => boolean,
 ): Headers {
@@ -1577,7 +1630,10 @@ function buildBetterAuthForwardedHeaders(
   // on Better Auth's full origin-based CSRF protection — a missing Origin on
   // those must stay missing rather than be back-filled with the frontend origin.
   const origin = headers.get("origin");
-  if ((!origin || origin === "null") && isPublicOAuthCorsPath(request.url)) {
+  if (
+    (!origin || origin === "null") &&
+    (isPublicOAuthCorsPath(request.url) || isSamlAssertionPost(request))
+  ) {
     headers.set("origin", config.frontendBaseUrl);
   }
   return headers;
@@ -1778,6 +1834,18 @@ function resolveConnectorAppId(params: {
     return appIdFromConnectorPath(new URL(canonicalUri).pathname);
   } catch {
     return null;
+  }
+}
+
+/** An https redirect URI on a non-loopback host, which a "web" client may use. */
+function isWebRedirectUri(uri: unknown): boolean {
+  if (typeof uri !== "string") {
+    return false;
+  }
+  try {
+    return new URL(uri).protocol === "https:" && !isLoopbackRedirectUri(uri);
+  } catch {
+    return false;
   }
 }
 

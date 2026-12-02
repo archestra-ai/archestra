@@ -159,7 +159,10 @@ export function AddToolsView({
     }
     return listed;
   }, [page.data, filter, builtInRow]);
-  const pageInstalls = page.data?.installs ?? [];
+  const pageInstalls = useMemo(
+    () => page.data?.installs ?? [],
+    [page.data?.installs],
+  );
 
   const assignedCatalogIds = useMemo(() => {
     const ids = new Set<string>();

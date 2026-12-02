@@ -42,27 +42,30 @@ describe("createCachedOpenApiRouteHandler", () => {
     await app.close();
   });
 
-  it.each([
-    "strong",
-    "weak",
-    "wildcard",
-  ])("returns 304 for a matching %s validator", async (validator) => {
-    const app = createApp(() => ({ openapi: "3.1.0" }));
-    const first = await app.inject("/openapi.json");
-    const etag = first.headers.etag as string;
-    const ifNoneMatch =
-      validator === "strong" ? etag : validator === "weak" ? `W/${etag}` : "*";
+  it.each(["strong", "weak", "wildcard"])(
+    "returns 304 for a matching %s validator",
+    async (validator) => {
+      const app = createApp(() => ({ openapi: "3.1.0" }));
+      const first = await app.inject("/openapi.json");
+      const etag = first.headers.etag as string;
+      const ifNoneMatch =
+        validator === "strong"
+          ? etag
+          : validator === "weak"
+            ? `W/${etag}`
+            : "*";
 
-    const response = await app.inject({
-      method: "GET",
-      url: "/openapi.json",
-      headers: { "if-none-match": ifNoneMatch },
-    });
+      const response = await app.inject({
+        method: "GET",
+        url: "/openapi.json",
+        headers: { "if-none-match": ifNoneMatch },
+      });
 
-    expect(response.statusCode).toBe(304);
-    expect(response.body).toBe("");
-    await app.close();
-  });
+      expect(response.statusCode).toBe(304);
+      expect(response.body).toBe("");
+      await app.close();
+    },
+  );
 
   it("rebuilds when the branding cache key changes", async () => {
     let key = "Archestra:false";

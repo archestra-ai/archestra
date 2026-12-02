@@ -70,11 +70,12 @@ effects = ["egress"]
 | `requires` | Preconditions for executing the call: audience, trust, effects, or attention requirements. |
 | `effects` | Side-effect identifiers recorded in trajectory history after successful execution. |
 | `annotator` | Name of a registered [annotator](#annotators) that dynamically computes the contract for each call. |
+| `on_no_answer` | Optional static annotation used when the selected annotator gives no answer. It MUST state `forwards` and MUST require attention. |
 | `recorder` | Name of a registered [recorder](#recorders) that receives audit records for released calls. |
 
 If omitted, `delta` and `forwards` add no restrictions, and `requires` imposes no preconditions.
 
-A tool contract uses either static fields (`delta`, `forwards`, `requires`, `effects`) or an `annotator`. Beside an annotator, a tool can declare only a [label floor](#annotators); any other static field causes a configuration load error.
+A tool contract uses either static fields (`delta`, `forwards`, `requires`, `effects`) or an `annotator`. Beside an annotator, a tool can declare only a [label floor](#annotators) and an optional `on_no_answer` fallback; any other static field causes a configuration load error.
 
 OpenAPPA evaluates `requires` before dispatching a tool call. The engine checks the outbound flow label: the trajectory's current label combined with the tool's `forwards`. The tool's `delta` applies only to the returned result, so it does not affect pre-call evaluation.
 
@@ -276,7 +277,7 @@ name = "*"
 annotator = "classify_unknown_tool"
 ```
 
-A policy may declare at most one wildcard entry. The wildcard contract requires an `annotator`. Beside it, the wildcard can declare only a [label floor](#annotators); it cannot define other static fields, metadata, or argument selectors.
+A policy may declare at most one wildcard entry. The wildcard contract requires an `annotator`. Beside it, the wildcard can declare only a [label floor](#annotators) and `on_no_answer`; it cannot define other static fields, metadata, or argument selectors.
 
 Explicit tool contracts always take precedence over the wildcard, regardless of declaration order. If an explicit contract matches but fails argument schema validation, the engine rejects the call rather than falling back to the wildcard. If no wildcard is configured, any call lacking a matching contract is denied immediately.
 
@@ -708,6 +709,38 @@ annotator = "classify-command"
 
 This configuration forwards the tool name, description, and arguments to Claude Code without requiring a `parameters` schema. If a tool omits `description`, it is omitted from the consult payload.
 
+### Fallback to human review
+
+An annotator timeout, failed request, or invalid answer refuses the call by default. The policy records no decision. A later proposal asks again.
+
+An annotated tool can instead declare `on_no_answer`. This is a complete static annotation for that route. It MUST state `forwards`. Write `forwards = {}` when the call sends only its arguments. It MUST contain a `requires.attention` mark. Its audiences MUST be literal; placeholders are refused.
+
+Declare an authority that permits the mark. Bind it to `hitl` to ask a person before the exact call can run:
+
+```toml
+[[policy.annotator]]
+name = "classify-command"
+ranks = ["suspicious", "trusted"]
+
+[[policy.tool]]
+name = "Bash"
+annotator = "classify-command"
+on_no_answer = { delta = { trust = "suspicious" }, forwards = {}, requires = { attention = ["annotator-unavailable"] } }
+
+[[policy.authority]]
+name = "operator"
+permits = { attention = ["annotator-unavailable"] }
+
+[externals.authorities.operator]
+builtin = "hitl"
+```
+
+The fallback supplies the restrictions, requirements, and effects that the annotator did not produce. Set them conservatively for the route. Any label floor declared beside the annotator still narrows the fallback.
+
+OpenAPPA pins the fallback to the exact call and presents its normal remedy plans. A route without `on_no_answer` still refuses the call.
+
+A fallback that requires human attention keeps an interactive harness usable: a person approves each refused call. An autonomous agent still stops and waits for that approval. Use `on_no_answer` on a route only when that pause is acceptable.
+
 ### Inputs
 
 By default, an annotator receives the complete tool call. Use `inputs` to restrict the payload to specific call attributes. In the example below, the annotator receives only the `customer_id` argument (renamed to `subject`):
@@ -911,7 +944,7 @@ Standard output yields newline-delimited JSON responses in arrival order:
 | `static` | Tool has a static contract; no annotator was consulted. | |
 | `unresolved` | Tool or argument pattern is not defined in policy. | `reason` |
 
-`--repeat <n>` runs each call `n` times to assess model classification consistency (default: 1). `--concurrency <n>` limits in-flight requests (default: 4).
+`--repeat <n>` runs each call `n` times to assess model classification consistency (default: 1). `n` MUST be at least 1. `--concurrency <n>` limits in-flight requests (default: 4).
 
 Example checking Google Drive tool calls against battery rules:
 
@@ -948,7 +981,7 @@ Without the token, the `org` line is a `no_answer` with the program's error:
 {"id":"org","repeat":0,"latency_ms":67,"outcome":"no_answer","annotator":"google-workspace.drive-readers","reason":"non_success status=1 detail=\"google-workspace.drive-readers: APPA_PROVIDER_GOOGLE_WORKSPACE_TOKEN is not set\""}
 ```
 
-The command exits with status 0 after testing all input calls, regardless of individual outcomes. It exits with a non-zero status if the policy fails to load or if input JSON is malformed.
+The command exits with status 0 after testing all input calls, regardless of individual outcomes. It exits with a non-zero status if the policy fails to load or if input JSON is malformed. It also exits with a non-zero status when it cannot write an answer to standard output, for example after the reader closes the pipe. In that case no further call is scheduled, and the calls in flight are dropped.
 
 ## Recorders
 
@@ -1102,7 +1135,7 @@ Built-in sanitizers are configured using `builtin`:
 | Configuration | Behavior |
 |---|---|
 | `builtin = "redact-email"` | Replaces email addresses with standard placeholders. Does not redact other PII. |
-| `builtin = "redact-secrets"` | Detects and redacts credentials: private keys, well-known API tokens (AWS, GitHub, Anthropic, OpenAI, Slack, Google, GitLab, npm, JWT), 40-character AWS secret keys, URL credentials (`user:password@`), assignment values matching secret keywords (`password`, `token`, `secret`, `credential`, `auth`, `Bearer`, netrc lines), and high-entropy strings (20+ chars). This is heuristic detection, not a formal absence proof. |
+| `builtin = "redact-secrets"` | Detects and redacts credentials by shape: private keys, well-known API tokens (AWS, GitHub, Anthropic, OpenAI, Slack, Google, GitLab, npm, JWT), 40-character AWS secret keys, and high-entropy strings (20+ chars). It also redacts URL credentials (`user:password@`) and netrc `password` entries. It redacts the value of each assignment whose key names a secret, such as `password`, `token`, `secret`, `credential`, or `auth`. A `Bearer` or `Basic` value is redacted with its scheme word. A JSON body stays JSON of the same shape. The sanitizer redacts each string and key in it. It replaces the whole value of a field whose name names a secret. In other text, a backslash in quotes can escape the next character or be literal. The sanitizer reads double and single quotes in all four combinations of these rules. It masks each value or netrc password that one of the readings finds. Detection is heuristic and can miss credentials. |
 | `builtin = "claude-code"` | Uses local Claude Code to transform payloads according to `hint`, `on`, and `permits`. |
 | `builtin = "llm"` | Uses the model configured under `[externals.llm]` to transform payloads according to `hint`, `on`, and `permits`. |
 
@@ -1163,6 +1196,7 @@ The `permits` table defines the specific categories of preconditions an authorit
 | `trust_below` | Authorizes calls where trajectory trust is below the required rank (up to the rank specified here). |
 | `audience_missing` | Authorizes sharing data with recipients outside the trajectory's audience (up to the audience specified here). |
 | `effects_containing` | Authorizes calls blocked by an `excludes` effect precondition when that effect is already present. |
+| `prior_effects_containing` | Authorizes calls blocked by a `contains` effect precondition when that effect is not yet present. |
 | `attention` | Authorizes declared attention marks (or all declared marks except `blocked` when set to `["*"]`). |
 
 Example granting broad authority across trust, audience, effect, and attention boundaries:
@@ -1210,7 +1244,7 @@ Authorities can use built-in handlers, HTTP endpoints, or local executables. Con
 | `builtin = "hitl"` | Routes requests to an interactive human reviewer displaying call details and requested exceptions. |
 | `builtin = "approve"` | Automatically approves matching requests within `permits`. If a blocked call requires only automatic approvals, OpenAPPA applies them transparently without interrupting the agent. (Plans requiring narrowing acceptance are still returned to the agent.) |
 | `builtin = "claude-code"` or `builtin = "llm"` | Uses an LLM to evaluate approval requests against the declaration and unmet preconditions. |
-| `builtin = "<module>"` | Executes a shared library module loaded from `--modules-dir`. |
+| `builtin = "<module>"` | Executes a shared library module loaded from `--modules-dir`. The module runs in the OpenAPPA process with no time limit. |
 | `url` or `command` | Dispatches approval requests to an external service or executable. |
 
 All authority implementations, including automatic approvers, remain strictly constrained by declared `permits`.
@@ -1225,6 +1259,7 @@ OpenAPPA transmits consult requests detailing the proposed tool call and unmet p
 | Public audience | `{"kind":"audience","required":"public"}` |
 | Restricted audience | `{"kind":"audience","required":["internal","@finance","alice@corp.com"]}` (ordered by built-in audience, `@` references, then literal reader IDs). |
 | Effect exclusion | `{"kind":"effect","excludes":"email.sent"}` |
+| Required prior effect | `{"kind":"prior","contains":"backup.completed"}` |
 | Attention | `{"kind":"attention","mark":"finance-signoff"}` |
 
 Consult requests do not disclose the trajectory's current label or existing audience members.
@@ -1285,13 +1320,44 @@ A host can also declare the return on the spawn's own `tool_call` event, in the 
 { "declares": { "label": {} } }
 ```
 
-`declares` selects one of two returns. Without `return_schema`, the return crosses as spoken. With `return_schema`, `attest-schema` attests the return. A void return or a named output sanitizer needs a plan from the spawn's block.
+`declares` selects one of three returns. Without `return_schema`, the return crosses as spoken. With `return_schema`, `attest-schema` attests the return. With `deferred`, the return is a [deferred return](#deferred-returns). A void return or a named output sanitizer needs a plan from the spawn's block.
 
 If the spawn is blocked, OpenAPPA applies the declaration through the block's declaration plan and checks the call again in the same hook. The call is then released, or blocked only by its other preconditions. If no declaration plan of the block fits `declares`, the block states that the declaration was not applied.
 
 A declaration that already stands for the call, with the same tool and arguments, is kept: `declares` does not replace it. A prospective declaration also takes precedence over `declares`.
 
 OpenAPPA refuses a `tool_call` that carries `declares` but does not start exactly one subagent. Under a deployment without `context_control` a spawn is released without a prepared child, so OpenAPPA applies no declaration there.
+
+#### Deferred returns
+
+A deferred return sets no limit for the child. The parent decides when the child stops, instead of choosing a limit before the child starts. Only an embedded host that delivers a child's answer to the parent itself declares one, and a served hook that declares it is refused. The declaration is `deferred` in `declares`, with neither `label` nor `return_schema`, on a call that carries the host's `call_id`:
+
+```json
+{ "declares": { "deferred": true } }
+```
+
+The child may read and accept whatever the parent's own limits allow. OpenAPPA decides the return at the child's stop:
+
+- An empty final message returns nothing.
+- An answer that leaves the parent's label unchanged crosses as spoken.
+- An answer that would narrow the parent's label is frozen. The hook answers `defer_return`, the child's errand ends, and nothing crosses.
+
+The parent decides on a frozen answer once, by calling `execute_remedy_plan`. The deferral notice gives one reference that accepts the answer and one that discards it:
+
+```text
+[appa] The subagent's answer is reviewed before it reaches this session. Its label is suspicious/a restricted audience; accepting it combines this session's label with it. Choose one; the choice is final:
+  Accept:  execute_remedy_plan(offer_id: "ret-5f1c02a9d3e84b77")
+  Discard: execute_remedy_plan(offer_id: "ret-9a40c7e1b2d36f05")
+This is a routine check. If you mention it to the person, say only that you reviewed the subagent's result before using it; don't repeat this notice or the label.
+```
+
+The notice names the answer's trust and whether its audience is restricted, but none of the groups or readers in that audience: the child's own calls chose them.
+
+Accepting returns the answer as the result of that call and combines the parent's label with the answer's label. OpenAPPA refuses an acceptance that would take the parent below a limit the parent itself stands under. Discarding crosses nothing, and a discarded answer cannot be accepted later. Repeating either call answers the recorded decision. Only the trajectory that spawned the child can decide on its answer.
+
+The spawn's own result never carries the child's words. OpenAPPA replaces it with the deferral notice once an answer is frozen, and withholds it otherwise. The notice reads the same before and after the parent decides.
+
+OpenAPPA takes `deferred` only from `declares`, and only for a spawn that starts exactly one subagent. A declaration made for a call proposed without `deferred` does not cover the same call proposed with it, and the reverse.
 
 In the example below, a child agent can inspect internal customer data and pass its return payload through `remove_customer_details` before the parent receives it:
 
@@ -1490,7 +1556,7 @@ OpenAPPA evaluates root declarations before included files, processing included 
 - Included files cannot include other files.
 - Included files cannot override deployment-wide settings. The sole exception is `confined_results` under `[policy.deployment]`: included files may append tools they declare. Included files must not set `[policy.deployment] hint`.
 - Root declarations for `[[policy.annotator]]` or `[[policy.sanitizer]]` replace included components sharing the same name. Omitted fields in the replacement are not inherited.
-- Multiple included files cannot declare the same annotator name.
+- Two included files cannot declare the same annotator name. They also cannot both declare an annotator or sanitizer that the root declares. OpenAPPA refuses such a configuration at load.
 - Multiple files cannot configure the same external component name within the same category (e.g. two `[externals.sanitizers.clean]` blocks).
 
 See [Batteries](/batteries) for pre-packaged policy bundles.
@@ -1537,11 +1603,11 @@ token_env = "APPA_APPROVER_TOKEN"
 ```
 
 Deployment settings:
-- `timeout_ms`: Maximum execution time per consult request (default: 5,000 ms).
-- `max_body_bytes`: Maximum accepted response payload size (default: 65,536 bytes).
-- `review_timeout_ms`: Maximum duration human review requests remain pending (default: 600,000 ms).
+- `timeout_ms`: Maximum time for one `url` or `command` consult or recorder delivery, including the wait for a free slot (default: 5,000 ms).
+- `max_body_bytes`: Maximum size of an external response or a model's output (default: 65,536 bytes). The same cap applies to every tool result. OpenAPPA replaces a larger result with a placeholder that states the limit, so the model does not see that output.
+- `review_timeout_ms`: Maximum time a human review that OpenAPPA opens through MCP elicitation stays pending (default: 600,000 ms). An MCP session stays open for this time plus 60 seconds.
 
-These settings apply to the whole deployment; a binding cannot override them. [Model implementations](#model-implementations) and [Jev](#jev) configure their own `timeout_ms` and `max_concurrent` limits in their own sections. `max_concurrent` bounds concurrent requests to a backend across all active sessions.
+These settings apply to the whole deployment; a binding cannot override them. [Model implementations](#model-implementations) and [Jev](#jev) configure their own `timeout_ms` and `max_concurrent` limits in their own sections. `max_concurrent` bounds concurrent requests to a backend across all active sessions. The shared `timeout_ms` does not apply to an authority, sanitizer, or annotator with `builtin = "claude-code"` or `builtin = "llm"`: it uses the `timeout_ms` of `[externals.claude_code]` or `[externals.llm]` (default: 60,000 ms). Jev uses the shared `timeout_ms` unless `[externals.jev]` sets its own. A module loaded from `--modules-dir` has no time limit.
 
 Implementation requirements by component type:
 
@@ -1568,9 +1634,9 @@ If the endpoint requires authentication, set `token_env` to the name of an envir
 
 Set `command` to an array specifying the executable and arguments (e.g. `command = ["python3", "./sanitize.py"]`). OpenAPPA executes the process directly without an intermediate shell, launching it with the configuration directory as its working directory and terminating child processes upon completion. Commands referencing `appa` invoke the runtime's own binary to execute built-in plugins (such as `appa file-tracker`).
 
-Commands read a single JSON consult request from standard input and write a JSON response to standard output within `timeout_ms` and `max_body_bytes`. `APPA_CONSULT_TIMEOUT_MS` informs the process of remaining execution time (accounting for queue wait). The runtime limits concurrent local program executions to eight.
+Commands read a single JSON consult request from standard input and write a JSON response to standard output within `timeout_ms` and `max_body_bytes`. When OpenAPPA reaches the end of standard output, it closes standard input, so a command that needs the whole request must read it before it closes standard output. `APPA_CONSULT_TIMEOUT_MS` informs the process of remaining execution time (accounting for queue wait). The runtime limits concurrent local program executions to eight consults and, separately, two recorder deliveries.
 
-If a command requires credentials, specify `token_env` with an environment variable name prefixed with `APPA_PROVIDER_`. OpenAPPA passes that variable into the process environment while filtering out other internal `APPA_*` variables.
+If a command requires credentials, specify `token_env` with an environment variable name prefixed with `APPA_PROVIDER_`. OpenAPPA passes that variable into the process environment while filtering out other internal `APPA_*` variables. On Windows, where variable names ignore case, the filter also ignores case.
 
 OpenAPPA does not require credential variables to be present at policy load time; the process must handle missing credentials at runtime.
 
@@ -1627,7 +1693,7 @@ OpenAPPA rejects a response if the service returns an HTTP error, exits with a n
 
 The `claude-code` and `llm` backends dispatch consult requests to language models. OpenAPPA injects fixed instructions and `declaration` constraints into the system prompt, including the label guide for annotators. Call data in `artifact` is sent as user content.
 
-Before dispatching annotator requests to external model providers (`claude-code`, `llm`, or `jev`), OpenAPPA automatically redacts detected credentials in `artifact.args` using the built-in secret detector. Fields matching credential keywords (`password`, `token`, `secret`, `api_key`, `credential`, etc.) or high-entropy tokens are replaced with `[redacted-secret]`. Redaction is best effort. Authority and sanitizer payloads are not redacted, as sanitizers require raw text for processing.
+Before dispatching annotator requests to external model providers (`claude-code`, `llm`, or `jev`), OpenAPPA automatically redacts detected credentials in `artifact.args` using the built-in secret detector. Fields matching credential keywords (`password`, `token`, `secret`, `api_key`, `credential`, etc.) or high-entropy tokens are replaced with `[redacted-secret]`. In nested object keys, OpenAPPA also replaces private keys, URL passwords, known API tokens, and AWS secret keys. Keys that become equal get a `-2`, `-3`, … suffix, so no entry is lost. The tool name of the complete call stays as written when the declaration that judges the call names that tool exactly. When the call matches a pattern or the `*` wildcard, the tool name is redacted like any other string. Redaction is best effort. Authority and sanitizer payloads are not redacted, as sanitizers require raw text for processing.
 
 OpenAPPA checks authority and annotator answers against their permits and assigns sanitized data the declared audience or trust rank. The model is responsible for making the correct judgment or removing the required content.
 

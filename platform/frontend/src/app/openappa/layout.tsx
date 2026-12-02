@@ -1,9 +1,9 @@
 "use client";
 
-import { notFound } from "next/navigation";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { useConfig } from "@/lib/config/config.query";
+import { notFound } from "@/lib/navigation";
 import { FinishSetupHost } from "./_parts/finish-setup-dialog";
 import { OpenAppaLicenceRequired } from "./_parts/openappa-licence-required";
 import { OpenAppaPageLayout } from "./_parts/openappa-page-layout";

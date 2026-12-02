@@ -2,8 +2,9 @@
 title: Guardrails and OpenAPPA Metrics
 description: Monitor OpenAPPA hooks and engine operations through Archestra's standard Prometheus endpoint.
 order: 9
-lastUpdated: 2026-11-19
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Track [Guardrails](/docs/agents/guardrails) hooks and OpenAPPA engine operations through Archestra's standard Prometheus `/metrics` endpoint.
 
@@ -17,7 +18,7 @@ Exercise a Guardrails-enabled request, then query `sum by (hook, decision) (open
 
 ## Embedded Hook Metrics
 
-Archestra exposes two metric families on its standard Prometheus scrape endpoint (`:9050/metrics` on web pods and `:9000/metrics` on worker pods; see [Scraping](/docs/admin/observability/metrics#scraping)).
+Archestra exposes two metric families on its standard Prometheus scrape endpoint (`:9050/metrics` on web pods and `:3000/metrics` on worker pods; see [Scraping](/docs/admin/observability/metrics#scraping)).
 
 | Metric | Type | Labels | Measures |
 | --- | --- | --- | --- |
@@ -37,7 +38,7 @@ Both families use closed label sets to keep cardinality bounded and never emit o
 | Label | Values |
 | --- | --- |
 | `hook` | `session_start`, `prompt`, `tool_call`, `tool_result`, `turn_end`, `cancel_call`, `child_address`, `child_end`, `child_return`, [`yell`](/docs/reference/archestra-mcp-server#yell), or `other` for an unrecognized hook |
-| `decision` | `ack`, `allow_call`, `pass_control`, `deny_call`, `block`, `replace_output`, `deliver_value`, `child_return`, `context`, `refuse`, `mcp_result`, `other` for an unrecognized decision, or `error` when the dispatch rejects |
+| `decision` | `ack`, `allow_call`, `pass_control`, `deny_call`, `block`, `replace_output`, `deliver_value`, `child_return`, `defer_return`, `context`, `refuse`, `mcp_result`, `other` for an unrecognized decision, or `error` when the dispatch rejects |
 
 Related boundary counters on other pages track downstream effects: [`llm_blocked_tools_total`](/docs/admin/observability/metrics/llm#llm_blocked_tools_total) counts tool calls blocked at the LLM Proxy, and [`agent_runtime_crossing_refusals_total`](/docs/admin/observability/metrics/agent-runtime#agent_runtime_crossing_refusals_total) counts runtime boundary refusals.
 

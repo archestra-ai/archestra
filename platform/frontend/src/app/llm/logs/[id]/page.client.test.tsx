@@ -6,7 +6,6 @@ import {
 } from "@archestra/shared";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useFeature } from "@/lib/config/config.query";
 import {
@@ -19,11 +18,17 @@ import {
   useMcpToolCall,
   useSessionMcpToolCalls,
 } from "@/lib/mcp/mcp-tool-call.query";
+import {
+  useParams,
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import type { SessionToolCall } from "./_parts/session-timeline";
 import SessionDetailPage from "./page.client";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 // The unattributed-user badge interpolates the white-label app name, and the
 // real hook reads it through TanStack Query — which this suite renders without.
@@ -740,9 +745,6 @@ function sessionToolCall(
 }
 
 function renderSessionDetailPage() {
-  return render(
-    <SessionDetailPage
-      paramsPromise={Promise.resolve({ id: "test-session" })}
-    />,
-  );
+  vi.mocked(useParams).mockReturnValue({ id: "test-session" });
+  return render(<SessionDetailPage />);
 }

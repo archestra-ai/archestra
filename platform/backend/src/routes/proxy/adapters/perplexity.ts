@@ -66,9 +66,10 @@ type PerplexityStreamChunk = Perplexity.Types.ChatCompletionChunk;
 // REQUEST ADAPTER
 // =============================================================================
 
-class PerplexityRequestAdapter
-  implements LLMRequestAdapter<PerplexityRequest, PerplexityMessages>
-{
+class PerplexityRequestAdapter implements LLMRequestAdapter<
+  PerplexityRequest,
+  PerplexityMessages
+> {
   readonly provider = "perplexity" as const;
   private request: PerplexityRequest;
   private modifiedModel: string | null = null;
@@ -194,9 +195,7 @@ class PerplexityRequestAdapter
 // RESPONSE ADAPTER
 // =============================================================================
 
-class PerplexityResponseAdapter
-  implements LLMResponseAdapter<PerplexityResponse>
-{
+class PerplexityResponseAdapter implements LLMResponseAdapter<PerplexityResponse> {
   readonly provider = "perplexity" as const;
   private response: PerplexityResponse;
 
@@ -269,9 +268,10 @@ class PerplexityResponseAdapter
 // STREAM ADAPTER
 // =============================================================================
 
-class PerplexityStreamAdapter
-  implements LLMStreamAdapter<PerplexityStreamChunk, PerplexityResponse>
-{
+class PerplexityStreamAdapter implements LLMStreamAdapter<
+  PerplexityStreamChunk,
+  PerplexityResponse
+> {
   readonly provider = "perplexity" as const;
   readonly state: StreamAccumulatorState;
   /** Whether a <think> block has been opened downstream but not yet closed. */

@@ -86,6 +86,12 @@ async function scrollBody(page: Page, dialog: Locator, lastField: Locator) {
   const footer = dialog.locator('[data-slot="dialog-footer"]');
   await expect(header).toBeInViewport({ ratio: 1 });
   await expect(footer).toBeInViewport({ ratio: 1 });
+  // The opening animation scales the dialog and changes both bounding boxes.
+  await dialog.evaluate(async (element) => {
+    await Promise.all(
+      element.getAnimations().map((animation) => animation.finished),
+    );
+  });
   const headerBefore = await header.boundingBox();
   const footerBefore = await footer.boundingBox();
   await body.hover();
@@ -124,6 +130,8 @@ for (const provider of providers) {
       if (mode === "add") {
         await page
           .getByRole("button", { name: "Add blob provider", exact: true })
+          // The page header's button; an empty table repeats the action.
+          .first()
           .click();
       } else {
         await page
@@ -189,9 +197,8 @@ test("cost export body scrolls while its schedule action stays visible", async (
     },
   ]);
   await page.goto("/llm/cost-exports");
-  await page
-    .getByRole("button", { name: "Schedule export", exact: true })
-    .click();
+  // With no export yet, Configure is the page's one way into the dialog.
+  await page.getByRole("button", { name: "Configure", exact: true }).click();
   const dialog = page.getByRole("dialog", {
     name: "Schedule cost export",
     exact: true,

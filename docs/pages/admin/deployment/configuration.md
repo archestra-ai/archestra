@@ -2,10 +2,10 @@
 title: Configuration
 description: Every environment variable that configures an Archestra deployment
 order: 8
-lastUpdated: 2026-11-16
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Archestra reads these environment variables at startup. Pass them with `-e` to `docker run`, or set them under `archestra.env` in the Helm values. The Docker quickstart and the Helm chart run with none set. See [Helm](/docs/admin/deployment/helm) for Kubernetes installation.
 
@@ -62,12 +62,19 @@ Helm cannot read timeout values inside a Secret or ConfigMap. When importing lon
 
 - **`ARCHESTRA_API_BASE_URL`** - Public URL of the Archestra API, shown in the connection instructions for the LLM Proxy, MCP Gateway, and A2A Gateway.
   - Default: unset (connection instructions show the URL the app is open on)
-  - Values: one URL, or a comma-separated list, for example `http://archestra.default.svc:9000,https://api.example.com`
+  - Values: one URL, or a comma-separated list, for example `http://archestra.default.svc:3000,https://api.example.com`
   - Set it when clients reach the API through an ingress or load balancer. List every public host you serve the gateways on.
 
-- **`ARCHESTRA_INTERNAL_API_BASE_URL`** - URL the backend listens on inside the container. In-cluster workloads use it to reach the backend.
-  - Default: `http://127.0.0.1:9000`
-  - The port in this URL sets the API listen port.
+- **`ARCHESTRA_PORT`** - Port that serves the web app, the API, and the gateways.
+  - Default: `3000`
+
+- **`ARCHESTRA_DEPRECATED_API_PORT`** - A second port that reaches the same server, for deployments set up when the API had a port of its own.
+  - Default: `9000` in the container image, unset elsewhere
+  - Deprecated. Move clients, ingress rules, and probes to [`ARCHESTRA_PORT`](/docs/admin/deployment/configuration#ARCHESTRA_PORT), then set this to an empty value to close the port.
+
+- **`ARCHESTRA_INTERNAL_API_BASE_URL`** - URL in-cluster workloads use to reach Archestra.
+  - Default: `http://127.0.0.1:3000`
+  - If the URL names a port other than [`ARCHESTRA_PORT`](/docs/admin/deployment/configuration#ARCHESTRA_PORT), the server also listens on that port. Earlier releases took the API port from this URL, so an existing value keeps working.
   - [Agent Runtime](#agent-runtime) pods use it to reach the API unless [`ARCHESTRA_AGENT_RUNTIME_PLATFORM_BASE_URL`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_PLATFORM_BASE_URL) is set.
 
 - **`ARCHESTRA_FRONTEND_URL`** - Public URL of the Archestra web app. Setting it restricts CORS and sign-in to the configured origins.
@@ -116,14 +123,14 @@ Helm cannot read timeout values inside a Secret or ConfigMap. When importing lon
   - Requires the Docker socket mounted into the container. For evaluation only. See [Run Archestra](/docs/get-started#run-archestra).
 
 - **`ARCHESTRA_NODE_SOURCE_MAPS`** - Shows TypeScript files and lines in the stack traces the backend logs.
-  - Default: `true`, or `false` with [`ARCHESTRA_QUICKSTART`](/docs/admin/deployment/configuration#ARCHESTRA_QUICKSTART)
+  - Default: `false`
   - Values: `true`, `false`
-  - Costs about 250 MB of backend memory. Error reports show source lines either way.
+  - Turn it on to debug from logs. Costs about 250 MB of memory per backend process. Error reports show source lines either way.
 
 - **`ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED`** - Activates the enterprise license.
   - Default: `false`
   - Values: `true`, `false`
-  - See [Pricing Model](/docs/get-started/pricing-model) for what it unlocks.
+  - See [Pricing](/pricing) for what it unlocks.
   - Instances with fewer than 30 users get most enterprise features without it. Content encryption, data retention, Vault, and Real User Monitoring always need it.
   - Turns [`ARCHESTRA_ANALYTICS`](/docs/admin/deployment/configuration#ARCHESTRA_ANALYTICS) off unless that variable is set.
 
@@ -152,6 +159,7 @@ Helm cannot read timeout values inside a Secret or ConfigMap. When importing lon
 - **`ARCHESTRA_ANALYTICS`** - Sends usage analytics and telemetry to Archestra. Guardrails diagnostic forwarding has a separate [opt-in](#ARCHESTRA_OPENAPPA_YELL_FORWARDING_ENABLED).
   - Default: on in production builds, including the released Docker images. Off in development, and off when [`ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED`](/docs/admin/deployment/configuration#ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED) is `true`.
   - Values: `disabled` turns it off. Any other value turns it on.
+  - On a new installation without a license, the first admin to sign in can also turn telemetry off. That choice keeps it off even when this variable turns it on.
 
 - **`ARCHESTRA_ANALYTICS_POSTHOG_KEY`** - PostHog project key for analytics.
   - Default: Archestra's PostHog project
@@ -192,6 +200,11 @@ Helm cannot read timeout values inside a Secret or ConfigMap. When importing lon
 - **`ARCHESTRA_AUTH_COOKIE_PREFIX`** - Prefix of the auth cookie names, for example `archestra.session_token`.
   - Default: `archestra`
   - Give each instance a unique prefix when two instances run on one host on different ports, or on sibling subdomains that share a [cookie domain](/docs/admin/deployment/configuration#ARCHESTRA_AUTH_COOKIE_DOMAIN). Otherwise their session cookies overwrite each other.
+
+- **`ARCHESTRA_AUTH_SERVICE_ACCOUNT_BOOTSTRAP`** - Service accounts and federated credentials to create on startup, as a JSON array. Requires an [Enterprise license](/docs/admin/identity/workload-identity).
+  - Default: unset (nothing is created)
+  - With the Helm chart, set `archestra.bootstrap.serviceAccounts` instead. See [Declare Accounts in the Helm Chart](/docs/admin/identity/workload-identity#declare-accounts-in-the-helm-chart).
+  - Only missing accounts and credentials are created, matched by name. A malformed value stops startup.
 
 - **`ARCHESTRA_AUTH_DISABLE_BASIC_AUTH`** - Turns off email and password sign-in. Users sign in only through SSO.
   - Default: `false`
@@ -262,7 +275,7 @@ To change any of these secrets, follow [Secret Rotation](/docs/admin/deployment/
   - Set the two dedicated secrets instead, so you can rotate them separately.
   - Once both are set, Archestra uses this secret only as [`ARCHESTRA_SECRETS_ENCRYPTION_SECRET_PREVIOUS`](/docs/admin/deployment/configuration#ARCHESTRA_SECRETS_ENCRYPTION_SECRET_PREVIOUS) when that is unset.
 
-- **`ARCHESTRA_CONTENT_ENCRYPTION_SECRET`** - Turns on encryption at rest for LLM Logs, chat messages, and MCP tool call arguments and results. Requires an enterprise license.
+- **`ARCHESTRA_CONTENT_ENCRYPTION_SECRET`** - Turns on encryption at rest for LLM Logs, chat messages, and MCP tool call arguments and results. Requires an [enterprise license](/docs/admin/content-encryption).
   - Default: unset (content encryption off)
   - Startup fails if you set it without an enterprise license. Once content is encrypted, startup also fails if the secret is missing or wrong. See [Content Encryption at Rest](/docs/admin/content-encryption).
 
@@ -277,7 +290,7 @@ To change any of these secrets, follow [Secret Rotation](/docs/admin/deployment/
 
 - **`ARCHESTRA_SECRETS_MANAGER`** - Where Archestra stores secrets such as API keys and tokens.
   - Default: `DB`
-  - Values: `DB`, `VAULT`. Vault requires an enterprise license.
+  - Values: `DB`, `VAULT`. Vault requires an [enterprise license](/docs/admin/deployment/secret-storage#hashicorp-vault).
   - With an invalid Vault configuration or no license, Archestra logs a warning and uses `DB`. See [Credentials and Secrets](/docs/admin/credentials#secrets-storage).
 
 - **`ARCHESTRA_HASHICORP_VAULT_ADDR`** - Address of the HashiCorp Vault server.
@@ -567,7 +580,7 @@ These variables set each provider's deployment-wide endpoint and authentication.
 - **`ARCHESTRA_AUTO_ROUTING_SCORER_TIMEOUT_MS`** - How long the session scorer may take before the router falls back to the normal model.
   - Default: `2000`
 
-- **`ARCHESTRA_AUTO_ROUTING_MIN_SESSIONS`** - Finished sessions needed before auto routing publishes a plan instead of using the normal model. Scored past sessions count toward it.
+- **`ARCHESTRA_AUTO_ROUTING_MIN_SESSIONS`** - Finished sessions needed before auto routing publishes a plan instead of using the normal model. Scored past sessions count toward it. A router with 200 finished sessions of its own gets a plan regardless, so only a lower value changes when that router starts routing.
   - Default: `1000`
 
 - **`ARCHESTRA_VLLM_BASE_URL`** - Base URL of your OpenAI-compatible server (vLLM, llama.cpp, LM Studio, SGLang, TGI, LocalAI).
@@ -640,7 +653,7 @@ These variables set each provider's deployment-wide endpoint and authentication.
 - **`ARCHESTRA_LLM_COST_SUBSCRIPTION_AUTODETECT`** - Records traffic sent with a subscription credential, such as a Claude Pro or Max login, as subscription usage with $0 billed spend.
   - Default: `true`
   - Values: `true`, `false` (all traffic is metered)
-  - Archestra records Anthropic requests paid from extra usage credits, after the subscription allowance runs out, as metered. See [Subscription vs Metered Cost](/docs/llm-proxy/costs-and-limits#subscription-vs-metered-cost).
+  - Archestra records Anthropic requests paid from extra usage credits, after the subscription allowance runs out, as metered. See [Subscription vs Metered Cost](/docs/llm-proxy/cost-controls#subscription-vs-metered-cost).
 
 ## Chat
 
@@ -795,7 +808,6 @@ Chat streams, A2A task streams and LLM proxy settings stay in sync across replic
 
 - **`ARCHESTRA_MCP_BRIDGE_AUTO_UPDATE_ENABLED`** - Lets the MCP bridge on a user's computer update by itself when Archestra serves another version. Set it to `false` to make each user run `archestra update`.
   - Default: `true`
-  - On macOS and Linux the MCP bridge does not update by itself. The user runs `archestra update`.
 
 - **`ARCHESTRA_CLI_DIR`** - Folder that holds the `archestra` programs that the Device tab of Personal Settings offers for download. Users run `archestra bridge start` to start the MCP bridge.
   - Default: `/app/archestra-cli`, where the platform image keeps the programs. If the folder does not exist, the download answers "not found".
@@ -896,7 +908,7 @@ Chat streams, A2A task streams and LLM proxy settings stay in sync across replic
   - Default: `1800` (30 minutes)
   - Values: `0`, or `120` and above. Lower values are raised to `120`.
   - `0` turns hibernation off for the whole deployment, whatever the organization setting.
-  - Hibernation also needs an enterprise license and the organization setting turned on.
+  - Hibernation also needs an [enterprise license](/docs/mcp/servers/self-hosted#idle-hibernation) and the organization setting turned on.
 
 - **`ARCHESTRA_ORCHESTRATOR_MCP_IMAGE_PREPULL_ENABLED`** - Caches MCP server images on every node with a DaemonSet, so hibernated servers wake without pulling from the registry.
   - Default: `true`
@@ -981,7 +993,7 @@ Archestra creates one Dagger engine per organization and per environment. Each e
   - Setting it enables the code sandbox. Agents bound to an [environment](/docs/admin/environments) still run on that environment's managed engine.
 
 - **`ARCHESTRA_DAGGER_RUNTIME_IMAGE`** - Base image for sandbox containers.
-  - Default: `ghcr.io/astral-sh/uv:0.13.4-python3.14-trixie-slim`
+  - Default: `ghcr.io/astral-sh/uv:0.13.8-python3.14-trixie-slim`
   - Values: a Debian-based image
 
 - **`ARCHESTRA_CODE_RUNTIME_BASE_PREBUILT`** - Skips the per-sandbox package install because [`ARCHESTRA_DAGGER_RUNTIME_IMAGE`](/docs/admin/deployment/configuration#ARCHESTRA_DAGGER_RUNTIME_IMAGE) is a pre-built sandbox base image.
@@ -1116,10 +1128,10 @@ Agent Runtime turns on when the orchestrator's cluster has the Agent Sandbox con
   - Values: comma-separated `key=value` pairs, for example `archestra-agent-runtime-privileged=true`. Each pair also adds a matching `NoSchedule` toleration, so taint the pool with the same pairs.
   - The [runtime image cache](/docs/agents/runtime/setup#runtime-image-cache) fills only the [`ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR) pool, so the first privileged run on a new node pulls its image.
 
-- **`ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME`** - RuntimeClass for unprivileged runtime pods, such as `gvisor`, so a run does not share the node's kernel.
+- **`ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME`** - RuntimeClass for runtime pods, such as `gvisor` or `kata-vm-isolation`, so a run does not share the node's kernel.
   - Default: unset (the cluster's default runtime)
-  - Privileged runtime pods ignore it, because gVisor cannot run privileged containers. The cluster needs nodes that serve the RuntimeClass. See [Sandboxed Runtime](/docs/agents/runtime/setup#sandboxed-runtime).
-  - If the RuntimeClass does not exist, unprivileged runs fail at once with a reason that names it. The platform checks with a dry-run pod create in the Agent Runtime namespace, so it needs no extra permissions.
+  - Privileged runtime pods use it too, except when its name contains `gvisor` or `runsc`: gVisor cannot run privileged containers, so those pods use the node's default runtime. The cluster needs nodes that serve the RuntimeClass. See [Sandboxed Runtime](/docs/agents/runtime/setup#sandboxed-runtime).
+  - If the RuntimeClass does not exist, runs that use it fail at once with a reason that names it. The platform checks with a dry-run pod create in the Agent Runtime namespace, so it needs no extra permissions.
 
 - **`ARCHESTRA_AGENT_RUNTIME_PLATFORM_POD_SELECTOR`** - Label selector for the platform's API pods. Runtime pods may send traffic only to pods that match.
   - Default: `archestra.io/platform-api=true` (set on API pods by the Helm chart)
@@ -1502,7 +1514,7 @@ See [Observability](/docs/admin/observability) for metrics, tracing, and dashboa
 
 - **`ARCHESTRA_RUM_EXPORTER_OTLP_ENDPOINT`** - OTLP/HTTP endpoint that receives [Real User Monitoring](/docs/admin/observability#real-user-monitoring) events from the web UI. Setting it turns RUM on.
   - Default: unset (RUM off)
-  - Requires an [Enterprise license](/docs/get-started/pricing-model). The backend does not start when this is set without one.
+  - Requires an [Enterprise license](/docs/admin/observability#real-user-monitoring-rum). The backend does not start when this is set without one.
 
 - **`ARCHESTRA_RUM_EXPORTER_OTLP_AUTH_USERNAME`** - Username for basic authentication to the RUM endpoint.
   - Default: unset. Used only together with [`ARCHESTRA_RUM_EXPORTER_OTLP_AUTH_PASSWORD`](/docs/admin/deployment/configuration#ARCHESTRA_RUM_EXPORTER_OTLP_AUTH_PASSWORD).
@@ -1556,7 +1568,9 @@ To disable captured prompt/response and tool argument/result fields on trace spa
 
 ## Data Retention
 
-Retention is an Enterprise feature: the backend does not start when a window is set without an [Enterprise license](/docs/get-started/pricing-model). Each value is a whole number of days; any other value turns that window off.
+:::enterprise-only data retention windows:::
+
+The backend does not start when a window is set without an Enterprise license. Each value is a whole number of days; any other value turns that window off.
 
 - **`ARCHESTRA_LLM_LOGS_RETENTION_DAYS`** - Days to keep LLM proxy logs and Guardrails consult records.
   - Default: `0` (keep forever)

@@ -1,3 +1,4 @@
+import { splitNetworkPolicyList } from "@archestra/shared";
 import type { EnvironmentWithAssignedCount } from "@/lib/environment.query";
 
 type NetworkPolicy = NonNullable<EnvironmentWithAssignedCount["networkPolicy"]>;
@@ -111,18 +112,11 @@ export function buildEditorNetworkPolicy(params: {
     egressMode: params.egressMode,
     domainPreset: restricted ? params.domainPreset : "none",
     allowedDomains: restricted
-      ? splitPolicyList(params.allowedDomainsText)
+      ? splitNetworkPolicyList(params.allowedDomainsText)
       : [],
     allowedCidrs:
       params.egressMode === "off"
         ? []
-        : splitPolicyList(params.allowedCidrsText),
+        : splitNetworkPolicyList(params.allowedCidrsText),
   };
-}
-
-function splitPolicyList(value: string): string[] {
-  return value
-    .split(/\r?\n|,/)
-    .map((item) => item.trim())
-    .filter(Boolean);
 }

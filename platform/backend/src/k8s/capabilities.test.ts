@@ -721,28 +721,31 @@ describe("enforcement decision matrix", () => {
     return graded;
   }
 
-  test.each(MATRIX)("$id: $cluster, probe=$probe", async ({
-    crd,
-    probe,
-    provider,
-    enforcementSource,
-    enforcementStatus,
-    supportsFqdn,
-  }) => {
-    const capabilities = await getK8sCapabilitiesFromApi(
-      discovery(crd) as never,
-      probeSource(probe),
-    );
-
-    expect(capabilities.networkPolicy).toMatchObject({
+  test.each(MATRIX)(
+    "$id: $cluster, probe=$probe",
+    async ({
+      crd,
+      probe,
       provider,
       enforcementSource,
       enforcementStatus,
       supportsFqdn,
-      probe,
-      kubernetesNetworkPolicy: provider !== "none",
-    });
-  });
+    }) => {
+      const capabilities = await getK8sCapabilitiesFromApi(
+        discovery(crd) as never,
+        probeSource(probe),
+      );
+
+      expect(capabilities.networkPolicy).toMatchObject({
+        provider,
+        enforcementSource,
+        enforcementStatus,
+        supportsFqdn,
+        probe,
+        kubernetesNetworkPolicy: provider !== "none",
+      });
+    },
+  );
 
   test("no cluster in the matrix is misreported in either direction", async () => {
     const wrong = (await gradeMatrix()).filter((row) => row.misreport !== null);

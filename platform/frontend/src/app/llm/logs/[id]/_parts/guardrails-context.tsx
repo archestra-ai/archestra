@@ -10,8 +10,6 @@ import {
   ShieldX,
   TriangleAlert,
 } from "lucide-react";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import {
   type ComponentProps,
   createContext,
@@ -24,6 +22,7 @@ import {
 } from "react";
 import { toConsultView } from "@/app/consults/logs/_parts/consult-details";
 import { CodeBlock } from "@/components/ai-elements/code-block";
+import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import {
@@ -36,9 +35,10 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useSessionToolCallAskers } from "@/lib/interactions/interaction.query";
 import { LLM_LOG_FOCUS_PARAM } from "@/lib/interactions/llm-log-links";
+import { useSearchParams } from "@/lib/navigation";
+import { useSessionYells } from "@/lib/openappa-yells.query";
 import { useSessionConsults } from "@/lib/openappa/external-consults.query";
 import { useSessionLabelChanges } from "@/lib/openappa/label-changes.query";
-import { useSessionYells } from "@/lib/openappa-yells.query";
 import { cn } from "@/lib/utils/tailwind";
 import { ConsultDetails } from "./consult-details";
 import {
@@ -95,23 +95,21 @@ export function GuardrailsProvider({
   onSelectSpan: (key: string | null) => void;
   children: ReactNode;
 }) {
-  const openappaEnabled = Boolean(useFeature("openappaEnabled"));
+  // What Guardrails recorded has its own permission, apart from the logs
+  // this page needs.
+  const { data: canReadGuardrails } = useHasPermissions({
+    guardrailsLog: ["read"],
+  });
+  const enabled = Boolean(useFeature("openappaEnabled") && canReadGuardrails);
   const { data: consults, isLoading: consultsLoading } = useSessionConsults({
     llmSessionId: sessionId,
-    enabled: openappaEnabled,
+    enabled,
   });
   const { data: labelChanges, isLoading: labelChangesLoading } =
-    useSessionLabelChanges({
-      llmSessionId: sessionId,
-      enabled: openappaEnabled,
-    });
-  // Yells have their own permission, apart from the logs this page needs.
-  const { data: canReadYells } = useHasPermissions({
-    guardrailsYell: ["read"],
-  });
+    useSessionLabelChanges({ llmSessionId: sessionId, enabled });
   const { data: yells, isLoading: yellsLoading } = useSessionYells({
     llmSessionId: sessionId,
-    enabled: openappaEnabled && canReadYells,
+    enabled,
   });
   // A label change a client-run tool caused, whose asking request sits on
   // another page: found by the call id its response recorded.

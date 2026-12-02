@@ -21,6 +21,7 @@ import {
   filterToolNamesByPermission,
   getArchestraMcpTools,
 } from "@/archestra-mcp-server";
+import { personUserId } from "@/auth/service-account-user-id";
 import mcpClient, { type TokenAuthContext } from "@/clients/mcp-client";
 import config from "@/config";
 import logger from "@/logging";
@@ -36,6 +37,7 @@ import {
   UserModel,
   UserTokenModel,
 } from "@/models";
+import { productAnalytics } from "@/observability/product-analytics";
 import { appConnectorAudienceRef } from "@/services/apps/app-connector-resource";
 import {
   appLaunchToolDescription,
@@ -53,6 +55,7 @@ import {
 } from "@/services/apps/app-tool-runtime-gate";
 import { APP_PLATFORM_CSP } from "@/services/apps/app-ui-policy";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import { softDeletedUsers } from "@/services/soft-deleted-users";
 import type { CommonToolCall } from "@/types";
 import { ApiError, appOwner } from "@/types";
 import { APP_LAUNCH_TOOL_NAME, type App } from "@/types/app";
@@ -112,7 +115,7 @@ export async function createAppServer(
         method: "tools/list",
         durationMs: Math.max(0, Date.now() - startedAt),
         toolCall: null,
-        // biome-ignore lint/suspicious/noExplicitAny: toolResult shape varies by method
+        // oxlint-disable-next-line typescript/no-explicit-any -- toolResult shape varies by method
         toolResult: { tools } as any,
         userId: tokenAuth.userId ?? null,
         authMethod: deriveAuthMethod(tokenAuth) ?? null,
@@ -270,6 +273,13 @@ export async function buildAppUiResource(
   const viewer = tokenAuth.userId
     ? await UserModel.getById(tokenAuth.userId)
     : null;
+  productAnalytics.capture("app_opened", {
+    userId: personUserId(tokenAuth.userId),
+    properties: {
+      host: tokenAuth.isSessionAuth ? "archestra" : "external",
+      is_author: current?.authorId === tokenAuth.userId,
+    },
+  });
   return {
     contents: [
       {
@@ -326,6 +336,10 @@ export async function validateAppGatewayToken(
 ): Promise<AppGatewayTokenAuth> {
   const userToken = await UserTokenModel.validateToken(token);
   if (userToken) {
+    // Deactivated in the identity provider (SCIM): the token no longer works.
+    if (await softDeletedUsers.isSoftDeleted(userToken.userId)) {
+      return { ok: false, reason: "invalid" };
+    }
     return {
       ok: true,
       userId: userToken.userId,
@@ -383,6 +397,9 @@ export async function validateAppConnectorOAuthToken(params: {
   // A token with no acting user (client credentials) carries no viewer.
   if (!accessToken.userId) {
     return { ok: false, reason: "no_viewer" };
+  }
+  if (await softDeletedUsers.isSoftDeleted(accessToken.userId)) {
+    return { ok: false, reason: "invalid" };
   }
   const app = await AppModel.findById(params.appId);
   if (!app) {

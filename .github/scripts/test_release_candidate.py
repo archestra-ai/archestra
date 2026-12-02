@@ -90,6 +90,31 @@ class EvidenceTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         CANDIDATE.inspect_image(image_id, image_id, "arm64")
 
+    def test_each_image_store_loads_the_archive_under_an_id_the_archive_proves(self):
+        proof = record()["oci"]
+        stores = {'[["driver-type","io.containerd.snapshotter.v1"]]': (proof["root"], [("docker", "load")]),
+                  '[["Backing Filesystem","extfs"]]': (proof["config"], [("skopeo", "copy"), ("docker", "load")])}
+        for status, (local_id, loads) in stores.items():
+            commands = [status, json.dumps([{"Id": local_id, "Os": "linux", "Architecture": "amd64"}])]
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as temp, patch.object(
+                CANDIDATE, "oci_module"
+            ) as oci, patch.object(CANDIDATE, "command", side_effect=commands) as command, patch.object(
+                CANDIDATE.subprocess, "run"
+            ) as run:
+                oci.return_value.inspect.return_value = proof
+                archive = Path(temp) / "image.oci.tar"
+                self.assertEqual(CANDIDATE.load_image(archive, "candidate:tag", "amd64"), (local_id, proof))
+                oci.return_value.inspect.assert_called_once_with(archive, None, "amd64")
+                self.assertEqual([call.args[0][:2] for call in run.call_args_list], loads)
+                self.assertEqual(command.call_args.args, ("docker", "image", "inspect", local_id))
+
+    def test_scanned_image_must_be_the_archives_config_or_root_index(self):
+        for local_id in (record()["image_id"], record()["oci"]["root"]):
+            self.assertEqual(CANDIDATE.scanned_image(record() | {"local_id": local_id}), local_id)
+        for local_id in (None, "", "sha256:" + "f" * 64, record()["oci"]["runtime_manifest"]):
+            with self.subTest(local_id=local_id), self.assertRaisesRegex(ValueError, "not the candidate archive"):
+                CANDIDATE.scanned_image(record() | {"local_id": local_id})
+
 
 class BuildInputsTests(unittest.TestCase):
     def inputs(self, manifests, image="platform", arch="arm64"):

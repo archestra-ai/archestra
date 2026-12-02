@@ -1,5 +1,5 @@
 import { AlertCircle } from "lucide-react";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { FormDialog } from "@/components/form-dialog";
 import {
   type RuntimeTierFormField,
@@ -49,38 +49,60 @@ export function RuntimeTierEditor({
 }) {
   const id = useId();
   const isEditing = originalName !== null;
-  const [values, setValues] = useState<RuntimeTierFormValues>(
-    () => initialValues,
-  );
+  // A new tier opens with a suggested name in the field: its real, editable
+  // value, so no tier is ever created under a name the person did not see.
+  const openingForm = () => {
+    const suggestedName = isEditing
+      ? ""
+      : suggestRuntimeTierName(existingNames);
+    return {
+      values: isEditing
+        ? initialValues
+        : { ...initialValues, name: suggestedName },
+      suggestedName,
+      // What the tier being edited stores, for the rules that leave a
+      // stored amount alone.
+      stored: isEditing ? initialValues : undefined,
+    };
+  };
+  const [form, setForm] = useState(openingForm);
+  const { values, suggestedName, stored } = form;
+  const setValues = (
+    next: (current: RuntimeTierFormValues) => RuntimeTierFormValues,
+  ) => setForm((current) => ({ ...current, values: next(current.values) }));
   const [touched, setTouched] = useState<Set<RuntimeTierFormField>>(
     () => new Set(),
   );
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [suggestedName, setSuggestedName] = useState(() =>
-    isEditing ? "" : suggestRuntimeTierName(existingNames),
-  );
 
   // A fresh form each time the dialog opens, for whichever tier it is for.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: initial values and names are captured when the dialog opens; refetches must not discard edits.
-  useEffect(() => {
-    if (!open) return;
-    setValues(initialValues);
-    setSuggestedName(isEditing ? "" : suggestRuntimeTierName(existingNames));
-    setTouched(new Set());
-    setSubmitted(false);
-    setFailure(null);
-  }, [open]);
+  // Initial values and names are captured at that moment, so a refetch does
+  // not discard edits. Done while rendering, not in an effect: the fields
+  // then mount with their opening text, which is what "nothing typed yet"
+  // is measured against when the dialog is closed.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setForm(openingForm());
+      setTouched(new Set());
+      setSubmitted(false);
+      setFailure(null);
+    }
+  }
 
   const otherNames = existingNames.filter((name) => name !== originalName);
   const effectiveValues = {
     ...values,
-    name: !isEditing && !values.name.trim() ? suggestedName : values.name,
     cpuRequest: values.cpuRequest.trim() || String(defaultCpuRequest),
   };
+  // Still the name the dialog suggested: typing replaces it in one go.
+  const nameIsSuggestion = !isEditing && values.name === suggestedName;
   const { errors, tier: valid } = validateRuntimeTierForm(effectiveValues, {
     otherNames,
+    stored,
   });
   const defaultMemory = runtimeTierFormMemory({
     cpuRequest: effectiveValues.cpuRequest,
@@ -138,11 +160,27 @@ export function RuntimeTierEditor({
               onChange={(event) => update({ name: event.target.value })}
               onBlur={() => touch("name")}
               aria-invalid={shown("name") ? true : undefined}
-              aria-describedby={shown("name") ? `${id}-name-error` : undefined}
-              placeholder={isEditing ? undefined : suggestedName}
+              aria-describedby={
+                shown("name")
+                  ? `${id}-name-error`
+                  : nameIsSuggestion
+                    ? `${id}-name-hint`
+                    : undefined
+              }
+              onFocus={(event) => {
+                if (nameIsSuggestion) event.target.select();
+              }}
               autoComplete="off"
               autoFocus
             />
+            {nameIsSuggestion && !shown("name") && (
+              <p
+                id={`${id}-name-hint`}
+                className="text-sm text-muted-foreground"
+              >
+                A suggested name. Type over it to choose your own.
+              </p>
+            )}
           </Field>
           <RuntimeTierResourceFields
             id={id}

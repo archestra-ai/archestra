@@ -2,7 +2,6 @@
 "use client";
 
 import { LINKED_IDP_SSO_MODE } from "@archestra/shared";
-import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AppLogo } from "@/components/app-logo";
@@ -18,6 +17,7 @@ import {
 import { createLinkedIdentityProviderIntent } from "@/lib/auth/linked-idp";
 import { recordSsoSignInAttempt } from "@/lib/auth/sso-sign-in-attempt";
 import { authClient } from "@/lib/clients/auth/auth-client";
+import { useParams, useSearchParams } from "@/lib/navigation";
 import {
   getValidatedCallbackURLWithDefault,
   getValidatedRedirectPath,

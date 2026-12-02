@@ -13,15 +13,19 @@ import {
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
+import { useSearchParams } from "@/lib/navigation";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/clipboard");
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import {
+  useHasPermissions,
+  useScopedCapabilities,
+  useSession,
+} from "@/lib/auth/auth.query";
 import appConfig from "@/lib/config/config";
 import { useConfig, useFeature } from "@/lib/config/config.query";
 import {
@@ -30,7 +34,6 @@ import {
 } from "@/lib/connection-approval-query-keys";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useOrganization } from "@/lib/organization.query";
-import { originFromHeaders } from "@/lib/request-origin";
 import { markShellSeeded } from "@/lib/shell-deferral";
 import { CONNECT_CLIENTS } from "./clients";
 import { ConnectCommandPanel } from "./connect-command-panel";
@@ -51,6 +54,7 @@ const {
   setupHookOptions,
   skillNamesMock,
   pluginsMock,
+  everyUsablePluginMock,
   skillsMarketplaceVisibleMock,
 } = vi.hoisted(() => ({
   createSetupMock: vi.fn(),
@@ -59,6 +63,9 @@ const {
   },
   skillNamesMock: vi.fn(),
   pluginsMock: vi.fn(),
+  // The same list asked without the default audience: every plugin the
+  // viewer may use, where a plugin named in a request is looked up.
+  everyUsablePluginMock: vi.fn(),
   skillsMarketplaceVisibleMock: vi.fn(() => true),
 }));
 
@@ -94,7 +101,10 @@ vi.mock("@/lib/plugins/plugin.query", async (importOriginal) => ({
   isDeliverablePlugin: (
     await importOriginal<typeof import("@/lib/plugins/plugin.query")>()
   ).isDeliverablePlugin,
-  usePlugins: (enabled?: boolean) => pluginsMock(enabled),
+  usePlugins: (enabled?: boolean, filters?: { access?: string[] }) =>
+    filters?.access?.includes("others")
+      ? everyUsablePluginMock(enabled)
+      : pluginsMock(enabled),
 }));
 
 // The per-gateway server list fetches its own data; its behavior is pinned in
@@ -171,7 +181,7 @@ vi.mock("@/components/create-llm-provider-api-key-dialog", () => ({
     open ? <div data-testid="add-provider-key-dialog" /> : null,
 }));
 
-// Stubbed so the gate's provider logo doesn't pull next/image into jsdom; the
+// Stubbed so the gate's provider logo stays out of jsdom; the
 // branded-CTA test asserts on the provider it's told to render.
 vi.mock("@/components/provider-icon", () => ({
   ProviderIcon: ({ provider }: { provider: string }) => (
@@ -294,6 +304,7 @@ beforeEach(() => {
   vi.mocked(useSession).mockReturnValue({
     data: { user: { id: "user-1" } },
   } as ReturnType<typeof useSession>);
+  pluginGrants(["*"]);
   availableKeysMock.mockReturnValue({
     data: [{ provider: "anthropic" }, { provider: "bedrock" }],
   });
@@ -324,6 +335,7 @@ beforeEach(() => {
       : undefined,
     isPending: false,
   }));
+  everyUsablePluginMock.mockReturnValue({ data: [], isPending: false });
   createSetupMock.mockResolvedValue({
     id: "setup-1",
     command: COMMAND,
@@ -1105,65 +1117,62 @@ describe("ConnectCommandPanel", () => {
     otherClientMapped?: boolean;
     canAttribute: boolean;
     expected: { proxyAuth: string; provider: string };
-  }[])("derives proxy auth: $case", async ({
-    clientId,
-    mapped,
-    otherClientMapped,
-    canAttribute,
-    expected,
-  }) => {
-    mapClientProviderKeys({
-      [clientId]: mapped,
-      ...(otherClientMapped ? { codex: ["openai"] } : {}),
-    });
-    vi.mocked(useHasPermissions).mockImplementation(
-      (permissions) =>
-        ({
-          data: "llmVirtualKey" in permissions ? canAttribute : true,
-        }) as ReturnType<typeof useHasPermissions>,
-    );
-    renderPanel({ client: findClient(clientId) });
-
-    await waitFor(() =>
-      expect(createSetupMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ clientId, llmProxyId: "p1", ...expected }),
-      ),
-    );
-  });
-
-  it.each([
-    false,
-    true,
-  ])("keeps Desktop return guidance available with white-labeling=%s", async (whiteLabeling) => {
-    const branding = vi
-      .spyOn(appConfig.enterpriseFeatures, "fullWhiteLabeling", "get")
-      .mockReturnValue(whiteLabeling);
-    try {
-      renderPanel({ client: findClient("claude-desktop") });
-      await screen.findByText(COMMAND);
-      const docsLink = screen.queryByRole("link", {
-        name: /How to return to standard Claude Desktop/,
+  }[])(
+    "derives proxy auth: $case",
+    async ({ clientId, mapped, otherClientMapped, canAttribute, expected }) => {
+      mapClientProviderKeys({
+        [clientId]: mapped,
+        ...(otherClientMapped ? { codex: ["openai"] } : {}),
       });
-      const inlineInstructions = screen.queryByText(
-        /choose Anthropic sign-in on Desktop/,
+      vi.mocked(useHasPermissions).mockImplementation(
+        (permissions) =>
+          ({
+            data: "llmVirtualKey" in permissions ? canAttribute : true,
+          }) as ReturnType<typeof useHasPermissions>,
       );
-      if (whiteLabeling) {
-        expect(docsLink).not.toBeInTheDocument();
-        expect(inlineInstructions).toBeVisible();
-        expect(
-          screen.getByRole("link", { name: /Claude's setup instructions/ }),
-        ).toHaveAttribute(
-          "href",
-          "https://claude.com/docs/third-party/claude-desktop/installation#single-machine-setup",
+      renderPanel({ client: findClient(clientId) });
+
+      await waitFor(() =>
+        expect(createSetupMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({ clientId, llmProxyId: "p1", ...expected }),
+        ),
+      );
+    },
+  );
+
+  it.each([false, true])(
+    "keeps Desktop return guidance available with white-labeling=%s",
+    async (whiteLabeling) => {
+      const branding = vi
+        .spyOn(appConfig.enterpriseFeatures, "fullWhiteLabeling", "get")
+        .mockReturnValue(whiteLabeling);
+      try {
+        renderPanel({ client: findClient("claude-desktop") });
+        await screen.findByText(COMMAND);
+        const docsLink = screen.queryByRole("link", {
+          name: /How to return to standard Claude Desktop/,
+        });
+        const inlineInstructions = screen.queryByText(
+          /choose Anthropic sign-in on Desktop/,
         );
-      } else {
-        expect(docsLink).toBeVisible();
-        expect(inlineInstructions).not.toBeInTheDocument();
+        if (whiteLabeling) {
+          expect(docsLink).not.toBeInTheDocument();
+          expect(inlineInstructions).toBeVisible();
+          expect(
+            screen.getByRole("link", { name: /Claude's setup instructions/ }),
+          ).toHaveAttribute(
+            "href",
+            "https://claude.com/docs/third-party/claude-desktop/installation#single-machine-setup",
+          );
+        } else {
+          expect(docsLink).toBeVisible();
+          expect(inlineInstructions).not.toBeInTheDocument();
+        }
+      } finally {
+        branding.mockRestore();
       }
-    } finally {
-      branding.mockRestore();
-    }
-  });
+    },
+  );
 
   it.each([
     { clientId: "claude-desktop", proxy: true, gateway: true },
@@ -1171,49 +1180,48 @@ describe("ConnectCommandPanel", () => {
     { clientId: "claude-desktop", proxy: true, gateway: false },
     { clientId: "claude-desktop", proxy: false, gateway: false },
     { clientId: "claude-code", proxy: true, gateway: true },
-  ])("shows only applicable Desktop guidance for $clientId (proxy=$proxy, gateway=$gateway)", async ({
-    clientId,
-    proxy,
-    gateway,
-  }) => {
-    renderPanel({
-      client: findClient(clientId),
-      llmProxyId: proxy ? "p1" : null,
-      mcpGatewayId: gateway ? "g1" : null,
-      mcpGateways: gateway
-        ? [{ id: "g1", name: "My Gateway", agentType: "mcp_gateway" }]
-        : [],
-    });
-    await screen.findByText(COMMAND);
+  ])(
+    "shows only applicable Desktop guidance for $clientId (proxy=$proxy, gateway=$gateway)",
+    async ({ clientId, proxy, gateway }) => {
+      renderPanel({
+        client: findClient(clientId),
+        llmProxyId: proxy ? "p1" : null,
+        mcpGatewayId: gateway ? "g1" : null,
+        mcpGateways: gateway
+          ? [{ id: "g1", name: "My Gateway", agentType: "mcp_gateway" }]
+          : [],
+      });
+      await screen.findByText(COMMAND);
 
-    const revertLink = screen.queryByRole("link", {
-      name: /How to return to standard Claude Desktop/,
-    });
-    const importGuidance = screen.queryByText(/open Settings → Import/);
-    if (clientId === "claude-desktop" && proxy) {
-      expect(importGuidance).toBeVisible();
-      expect(revertLink).toBeVisible();
-      expect(revertLink).toHaveAttribute(
-        "href",
-        expect.stringContaining(
-          "integrations/ai-clients/claude-desktop#revert",
-        ),
-      );
-    } else {
-      expect(revertLink).not.toBeInTheDocument();
-      expect(importGuidance).not.toBeInTheDocument();
-    }
+      const revertLink = screen.queryByRole("link", {
+        name: /How to return to standard Claude Desktop/,
+      });
+      const importGuidance = screen.queryByText(/open Settings → Import/);
+      if (clientId === "claude-desktop" && proxy) {
+        expect(importGuidance).toBeVisible();
+        expect(revertLink).toBeVisible();
+        expect(revertLink).toHaveAttribute(
+          "href",
+          expect.stringContaining(
+            "integrations/ai-clients/claude-desktop#revert",
+          ),
+        );
+      } else {
+        expect(revertLink).not.toBeInTheDocument();
+        expect(importGuidance).not.toBeInTheDocument();
+      }
 
-    const gatewayStep = screen.queryByRole("heading", {
-      name: "Enable your gateway in Claude Desktop",
-    });
-    if (clientId === "claude-desktop" && gateway) {
-      expect(gatewayStep).toBeVisible();
-      expect(screen.getByText("+ → Connectors")).toBeVisible();
-    } else {
-      expect(gatewayStep).not.toBeInTheDocument();
-    }
-  });
+      const gatewayStep = screen.queryByRole("heading", {
+        name: "Enable your gateway in Claude Desktop",
+      });
+      if (clientId === "claude-desktop" && gateway) {
+        expect(gatewayStep).toBeVisible();
+        expect(screen.getByText("+ → Connectors")).toBeVisible();
+      } else {
+        expect(gatewayStep).not.toBeInTheDocument();
+      }
+    },
+  );
 
   it("keeps approval compact while customized choices reach the approved setup", async () => {
     const decisions: unknown[] = [];
@@ -1559,6 +1567,52 @@ describe("ConnectCommandPanel", () => {
     expect(screen.getByTestId("connect-change-plugins")).toBeVisible();
   });
 
+  it("installs a plugin the request names even when the default list leaves it out, and bundles none unasked", async () => {
+    const plugin = (id: string) => ({
+      id,
+      pluginSlug: id,
+      displayName: id,
+      clientType: "claude-code",
+      enabled: true,
+      contentHash: `hash-${id}`,
+      approvedContentHash: `hash-${id}`,
+      supportedPlatforms: ["posix"],
+    });
+    skillNamesMock.mockReturnValue(skillNames([]));
+    // The viewer's own and shared plugins, and one reached only through
+    // admin access.
+    pluginsMock.mockImplementation((enabled: boolean | undefined) => ({
+      data: enabled ? [plugin("shared-plugin")] : undefined,
+      isPending: false,
+    }));
+    everyUsablePluginMock.mockImplementation(
+      (enabled: boolean | undefined) => ({
+        data: enabled
+          ? [plugin("shared-plugin"), plugin("unshared-plugin")]
+          : undefined,
+        isPending: false,
+      }),
+    );
+    const noGateway = { mcpGateways: [], mcpGatewayId: null, llmProxyId: null };
+
+    const unasked = renderPanel(noGateway);
+    await waitFor(() =>
+      expect(createSetupMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ pluginIds: ["shared-plugin"] }),
+      ),
+    );
+    // Nothing was named, so every usable plugin was not asked for.
+    expect(everyUsablePluginMock).not.toHaveBeenCalledWith(true);
+    unasked.unmount();
+
+    renderPanel({ ...noGateway, pluginSlugs: ["unshared-plugin"] });
+    await waitFor(() =>
+      expect(createSetupMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ pluginIds: ["unshared-plugin"] }),
+      ),
+    );
+  });
+
   it("changes the exact plugin snapshot from the review row", async () => {
     const user = userEvent.setup();
     skillNamesMock.mockReturnValue(skillNames([]));
@@ -1799,13 +1853,10 @@ describe("ConnectCommandPanel", () => {
   });
 
   it("waits for plugin permissions before generating the command", async () => {
-    vi.mocked(useHasPermissions).mockImplementation((permissions) => {
-      const pluginCheck = "plugin" in permissions;
-      return {
-        data: !pluginCheck,
-        isPending: pluginCheck,
-      } as ReturnType<typeof useHasPermissions>;
-    });
+    vi.mocked(useScopedCapabilities).mockReturnValue({
+      data: undefined,
+      isPending: true,
+    } as unknown as ReturnType<typeof useScopedCapabilities>);
     const { rerender } = renderPanel();
 
     // The debounce runs at 0 ms here (see beforeEach), so a short wait is
@@ -1813,16 +1864,50 @@ describe("ConnectCommandPanel", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(createSetupMock).not.toHaveBeenCalled();
 
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-      isPending: false,
-    } as ReturnType<typeof useHasPermissions>);
+    pluginGrants(["*"]);
     rerender(<ConnectCommandPanel {...renderPanelProps()} />);
 
     await waitFor(() =>
       expect(createSetupMock).toHaveBeenCalledWith(
         expect.objectContaining({ pluginIds: ["b1"] }),
       ),
+    );
+  });
+
+  it("offers only the plugins the user may use", async () => {
+    pluginsMock.mockImplementation((enabled: boolean | undefined) => ({
+      data: enabled
+        ? ["b1", "b2"].map((id) => ({
+            id,
+            displayName: `Plugin ${id}`,
+            clientType: "claude-code",
+            enabled: true,
+            contentHash: "hash-1",
+            approvedContentHash: "hash-1",
+            supportedPlatforms: ["posix"],
+          }))
+        : undefined,
+      isPending: false,
+    }));
+    // A read grant on b1 alone does not let the user install it.
+    pluginGrants(["b2"], { readOnly: ["b1"] });
+    renderPanel();
+
+    await waitFor(() =>
+      expect(createSetupMock).toHaveBeenCalledWith(
+        expect.objectContaining({ pluginIds: ["b2"] }),
+      ),
+    );
+  });
+
+  it("leaves plugins out without a use grant on any of them", async () => {
+    pluginGrants([], { readOnly: ["b1"] });
+    renderPanel();
+
+    await waitFor(() => expect(createSetupMock).toHaveBeenCalled());
+    expect(pluginsMock).not.toHaveBeenCalledWith(true);
+    expect(createSetupMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pluginIds: [] }),
     );
   });
 
@@ -1846,41 +1931,46 @@ describe("ConnectCommandPanel", () => {
     ["codex", "Install 1 plugin", "After setup, open /hooks"],
     ["copilot-cli", "Install 1 plugin", null],
     ["cursor", "Install 1 plugin manually", null],
-  ] as const)("reviews %s plugin installation", async (clientId, summaryCopy, detailCopy) => {
-    pluginsMock.mockImplementation((enabled: boolean | undefined) => ({
-      data: enabled
-        ? [
-            {
-              id: "plugin-for-client",
-              displayName: `${clientId} plugin`,
-              clientType: clientId,
-              enabled: true,
-              contentHash: "hash-client",
-              approvedContentHash: "hash-client",
-              supportedPlatforms: ["posix", "windows"],
-            },
-          ]
-        : undefined,
-      isPending: false,
-    }));
-    // Copilot CLI starts on GitHub Copilot, which needs an account first.
-    renderPanel({ client: findClient(clientId), urlProvider: "openai" });
+  ] as const)(
+    "reviews %s plugin installation",
+    async (clientId, summaryCopy, detailCopy) => {
+      pluginsMock.mockImplementation((enabled: boolean | undefined) => ({
+        data: enabled
+          ? [
+              {
+                id: "plugin-for-client",
+                displayName: `${clientId} plugin`,
+                clientType: clientId,
+                enabled: true,
+                contentHash: "hash-client",
+                approvedContentHash: "hash-client",
+                supportedPlatforms: ["posix", "windows"],
+              },
+            ]
+          : undefined,
+        isPending: false,
+      }));
+      // Copilot CLI starts on GitHub Copilot, which needs an account first.
+      renderPanel({ client: findClient(clientId), urlProvider: "openai" });
 
-    await waitFor(() =>
-      expect(createSetupMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          clientId,
-          pluginIds: ["plugin-for-client"],
-        }),
-      ),
-    );
-    expect(
-      screen.getByRole("link", { name: "1 plugin" }).closest("li"),
-    ).toHaveTextContent(summaryCopy);
-    if (detailCopy) {
-      expect(screen.getByText(new RegExp(detailCopy, "i"))).toBeInTheDocument();
-    }
-  });
+      await waitFor(() =>
+        expect(createSetupMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            clientId,
+            pluginIds: ["plugin-for-client"],
+          }),
+        ),
+      );
+      expect(
+        screen.getByRole("link", { name: "1 plugin" }).closest("li"),
+      ).toHaveTextContent(summaryCopy);
+      if (detailCopy) {
+        expect(
+          screen.getByText(new RegExp(detailCopy, "i")),
+        ).toBeInTheDocument();
+      }
+    },
+  );
 
   it("shows the auto-detected platform in the review step", async () => {
     renderPanel();
@@ -2253,32 +2343,32 @@ describe("ConnectCommandPanel", () => {
       keys: [{ provider: "anthropic", isPrimary: true }],
       canAttribute: false,
     },
-  ])("still connects OpenCode's tools without model routing with $case", async ({
-    keys,
-    canAttribute,
-  }) => {
-    availableKeysMock.mockReturnValue({ data: keys });
-    vi.mocked(useHasPermissions).mockImplementation(
-      (permissions) =>
-        ({
-          data: "llmVirtualKey" in permissions ? canAttribute : true,
-        }) as ReturnType<typeof useHasPermissions>,
-    );
-    renderPanel({ client: findClient("opencode") });
+  ])(
+    "still connects OpenCode's tools without model routing with $case",
+    async ({ keys, canAttribute }) => {
+      availableKeysMock.mockReturnValue({ data: keys });
+      vi.mocked(useHasPermissions).mockImplementation(
+        (permissions) =>
+          ({
+            data: "llmVirtualKey" in permissions ? canAttribute : true,
+          }) as ReturnType<typeof useHasPermissions>,
+      );
+      renderPanel({ client: findClient("opencode") });
 
-    await screen.findByText(COMMAND);
-    expect(createSetupMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        clientId: "opencode",
-        mcpGatewayId: "g1",
-        llmProxyId: undefined,
-        proxyAuth: undefined,
-      }),
-    );
-    expect(
-      screen.getByText(/OpenCode.* connects without model routing/),
-    ).toBeVisible();
-  });
+      await screen.findByText(COMMAND);
+      expect(createSetupMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          clientId: "opencode",
+          mcpGatewayId: "g1",
+          llmProxyId: undefined,
+          proxyAuth: undefined,
+        }),
+      );
+      expect(
+        screen.getByText(/OpenCode.* connects without model routing/),
+      ).toBeVisible();
+    },
+  );
 
   it("opens the add-provider-key dialog from the step-3 gate", async () => {
     mapClientProviderKeys({ "claude-code": ["anthropic"] });
@@ -2332,6 +2422,7 @@ describe("ConnectCommandPanel", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: false,
     } as ReturnType<typeof useHasPermissions>);
+    pluginGrants([]);
     renderPanel({
       mcpGateways: null,
       mcpGatewayId: null,
@@ -2613,37 +2704,151 @@ describe("ConnectCommandPanel", () => {
       );
     });
 
-    it.each([
-      "pi",
-      "copilot-cli",
-    ])("defaults %s to available GPT-6.1 and preserves an explicit older choice", async (clientId) => {
-      modelsByProviderMock.mockReturnValue({
-        openai: [
-          { id: "gpt-5.5" },
-          { id: "openai:gpt-6-sol" },
-          { id: "openai:gpt-6.1-sol" },
-        ],
+    it("Grok omits native SuperGrok login and defaults to API-key passthrough when SuperGrok is turned off", async () => {
+      vi.mocked(useOrganization).mockReturnValue({
+        data: {
+          modelProviderOverrides: {
+            xai: { plans: { personal: { hidden: true } } },
+          },
+        },
+      } as unknown as ReturnType<typeof useOrganization>);
+      availableKeysMock.mockReturnValue({
+        data: [{ id: "xai-key", provider: "xai" }],
       });
-      if (clientId === "pi")
-        availableKeysMock.mockReturnValue({
-          data: [{ id: "primary-openai", provider: "openai", isPrimary: true }],
-        });
+      modelsByProviderMock.mockReturnValue({
+        xai: [{ id: "grok-test-model" }],
+      });
       const user = userEvent.setup();
-      renderPanel({ client: findClient(clientId), urlProvider: "openai" });
+      renderPanel({ client: findClient("grok-build") });
       await waitFor(() =>
         expect(createSetupMock).toHaveBeenLastCalledWith(
-          expect.objectContaining({ model: "openai:gpt-6.1-sol" }),
+          expect.objectContaining({
+            provider: "xai",
+            proxyAuth: "provider-key",
+          }),
         ),
       );
-      await user.click(screen.getByTestId("connect-change-model"));
-      await user.click(screen.getByRole("combobox", { name: "Model" }));
-      await user.click(screen.getByRole("option", { name: "gpt-5.5" }));
+      await user.click(screen.getByTestId("connect-change-proxy"));
+      expect(screen.getByText(/XAI_API_KEY/)).toBeVisible();
+      expect(screen.queryByText(/Choose native login instead/)).toBeNull();
+      fireEvent.keyDown(
+        screen.getByRole("combobox", { name: "Grok credentials" }),
+        { key: "ArrowDown" },
+      );
+      expect(
+        screen.queryByRole("option", { name: /native login/i }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("option", { name: "Your own API key (passthrough)" }),
+      ).toBeInTheDocument();
+    });
+
+    it("Grok uses the admin-renamed SuperGrok label in native-session copy", async () => {
+      vi.mocked(useOrganization).mockReturnValue({
+        data: {
+          modelProviderOverrides: {
+            xai: { plans: { personal: { displayName: "Company Grok" } } },
+          },
+        },
+      } as unknown as ReturnType<typeof useOrganization>);
+      availableKeysMock.mockReturnValue({ data: [] });
+      modelsByProviderMock.mockReturnValue({});
+      const user = userEvent.setup();
+      renderPanel({ client: findClient("grok-build") });
       await waitFor(() =>
         expect(createSetupMock).toHaveBeenLastCalledWith(
-          expect.objectContaining({ model: "gpt-5.5" }),
+          expect.objectContaining({
+            provider: "xai",
+            proxyAuth: "native-session",
+          }),
+        ),
+      );
+      await user.click(screen.getByTestId("connect-change-proxy"));
+      expect(
+        screen.getByText(/Reuses your native Company Grok login/),
+      ).toBeVisible();
+    });
+
+    it("Claude Desktop omits Claude subscription passthrough when Claude Code is turned off, while keeping admin-mapped virtual keys", async () => {
+      vi.mocked(useOrganization).mockReturnValue({
+        data: {
+          modelProviderOverrides: {
+            anthropic: { plans: { personal: { hidden: true } } },
+          },
+        },
+      } as unknown as ReturnType<typeof useOrganization>);
+      availableKeysMock.mockReturnValue({ data: [] });
+      renderPanel({ client: findClient("claude-desktop") });
+      await waitFor(() => expect(createSetupMock).toHaveBeenCalled());
+      expect(createSetupMock).toHaveBeenLastCalledWith(
+        expect.not.objectContaining({ provider: "anthropic" }),
+      );
+      expect(
+        screen.getByText(/Claude Code is turned off for this organization/),
+      ).toBeVisible();
+
+      createSetupMock.mockClear();
+      vi.mocked(useOrganization).mockReturnValue({
+        data: {
+          modelProviderOverrides: {
+            anthropic: { plans: { personal: { hidden: true } } },
+          },
+          connectionClientProviderKeys: {
+            "claude-desktop": [
+              { provider: "anthropic", providerApiKeyId: "anthropic-org-key" },
+            ],
+          },
+        },
+      } as unknown as ReturnType<typeof useOrganization>);
+      availableKeysMock.mockReturnValue({
+        data: [
+          { id: "anthropic-org-key", provider: "anthropic", plan: "apiKey" },
+        ],
+      });
+      renderPanel({ client: findClient("claude-desktop") });
+      await waitFor(() =>
+        expect(createSetupMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            provider: "anthropic",
+            proxyAuth: "virtual-key",
+          }),
         ),
       );
     });
+
+    it.each(["pi", "copilot-cli"])(
+      "defaults %s to available GPT-6.1 and preserves an explicit older choice",
+      async (clientId) => {
+        modelsByProviderMock.mockReturnValue({
+          openai: [
+            { id: "gpt-5.5" },
+            { id: "openai:gpt-6-sol" },
+            { id: "openai:gpt-6.1-sol" },
+          ],
+        });
+        if (clientId === "pi")
+          availableKeysMock.mockReturnValue({
+            data: [
+              { id: "primary-openai", provider: "openai", isPrimary: true },
+            ],
+          });
+        const user = userEvent.setup();
+        renderPanel({ client: findClient(clientId), urlProvider: "openai" });
+        await waitFor(() =>
+          expect(createSetupMock).toHaveBeenLastCalledWith(
+            expect.objectContaining({ model: "openai:gpt-6.1-sol" }),
+          ),
+        );
+        await user.click(screen.getByTestId("connect-change-model"));
+        await user.click(screen.getByRole("combobox", { name: "Model" }));
+        await user.click(screen.getByRole("option", { name: "gpt-5.5" }));
+        await waitFor(() =>
+          expect(createSetupMock).toHaveBeenLastCalledWith(
+            expect.objectContaining({ model: "gpt-5.5" }),
+          ),
+        );
+      },
+    );
 
     it("waits for the bound catalog and rejects an unavailable explicit model", async () => {
       modelsByProviderMock.mockReturnValue({});
@@ -3935,9 +4140,11 @@ describe("first approval setup, as the server seed prepares it", () => {
       },
       scoped: [
         { resource: "plugin", action: "read", scope: "*" },
+        { resource: "plugin", action: "use", scope: "*" },
         { resource: "plugin", action: "update", scope: "*" },
       ],
     },
+    // Reads both plugins, and may install only one of them.
     member: {
       permissions: {
         mcpGateway: ["read"],
@@ -3945,7 +4152,11 @@ describe("first approval setup, as the server seed prepares it", () => {
         skill: ["read"],
         llmVirtualKey: ["create"],
       },
-      scoped: [],
+      scoped: [
+        { resource: "plugin", action: "read", scope: "pl-1" },
+        { resource: "plugin", action: "read", scope: "pl-2" },
+        { resource: "plugin", action: "use", scope: "pl-1" },
+      ],
     },
   } as const;
   const organization = {
@@ -4010,136 +4221,139 @@ describe("first approval setup, as the server seed prepares it", () => {
           })),
         ),
     ),
-  )("prepares a valid first payload: $clientId, $role, configured base URLs $configuredBaseUrls", async ({
-    clientId,
-    role,
-    configuredBaseUrls,
-  }) => {
-    const grants = roles[role];
-    vi.mocked(useHasPermissions).mockImplementation(
-      (wanted, scope) =>
-        ({
-          data: Object.entries(wanted).every(([resource, actions]) =>
-            (actions ?? []).every((action) =>
-              scope !== undefined && resource === "plugin"
-                ? grants.scoped.some(
-                    (g) => g.resource === resource && g.action === action,
-                  )
-                : (
-                    (grants.permissions as Record<string, readonly string[]>)[
-                      resource
-                    ] ?? []
-                  ).includes(action),
+  )(
+    "prepares a valid first payload: $clientId, $role, configured base URLs $configuredBaseUrls",
+    async ({ clientId, role, configuredBaseUrls }) => {
+      const grants = roles[role];
+      vi.mocked(useScopedCapabilities).mockReturnValue({
+        data: grants.scoped,
+        isPending: false,
+      } as unknown as ReturnType<typeof useScopedCapabilities>);
+      vi.mocked(useHasPermissions).mockImplementation(
+        (wanted, scope) =>
+          ({
+            data: Object.entries(wanted).every(([resource, actions]) =>
+              (actions ?? []).every((action) =>
+                scope !== undefined && resource === "plugin"
+                  ? grants.scoped.some(
+                      (g) => g.resource === resource && g.action === action,
+                    )
+                  : (
+                      (grants.permissions as Record<string, readonly string[]>)[
+                        resource
+                      ] ?? []
+                    ).includes(action),
+              ),
             ),
-          ),
-          isPending: false,
-        }) as ReturnType<typeof useHasPermissions>,
-    );
-    vi.mocked(useOrganization).mockReturnValue({
-      data: organization,
-    } as unknown as ReturnType<typeof useOrganization>);
-    availableKeysMock.mockReturnValue({ data: keys, isPending: false });
-    skillNamesMock.mockReturnValue(skillNames(skills));
-    pluginsMock.mockImplementation((enabled?: boolean) => ({
-      data: enabled ? plugins : undefined,
-      isPending: false,
-    }));
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams(
-        `clientId=${clientId}&platform=linux&connectRequest=${REQUEST_ID}`,
-      ) as ReturnType<typeof useSearchParams>,
-    );
-    // An admin-curated entry for the page's own URL, marked as the default.
-    const metadata = configuredBaseUrls
-      ? [
-          {
-            url: `${window.location.origin}/v1`,
-            description: "This deployment",
-            isDefault: true,
-            visible: true,
-          },
-        ]
-      : null;
-    // The browser's base URL (useConnectionBaseUrl), and the server's from
-    // the document's Host header, where the browser has window.location.
-    const browserBaseUrl = resolveConnectionBaseUrl({
-      externalProxyUrls: appConfig.api.externalProxyUrls,
-      internalProxyUrl: appConfig.api.internalProxyUrl,
-      metadata,
-    });
-    const origin = originFromHeaders({
-      get: (name) => (name === "host" ? window.location.host : null),
-    });
-    const serverBaseUrl = resolveConnectionBaseUrl({
-      externalProxyUrls: [`${origin}/v1`],
-      internalProxyUrl: appConfig.api.internalProxyUrl,
-      metadata,
-    });
-    expect(serverBaseUrl).toBe(browserBaseUrl);
-
-    const models = [{ provider: "openai" as const, id: "openai:gpt-6.1-sol" }];
-    modelsByProviderMock.mockReturnValue({ openai: models });
-    const client = findClient(clientId);
-    const serverInputs = firstConnectionSetupInputs({
-      client,
-      requestedPlatform: "linux",
-      baseUrl: serverBaseUrl,
-      urlGatewayId: null,
-      urlProviderId: null,
-      organization,
-      shownProviders: getConnectableProviders(organization),
-      permissions: grants.permissions as never,
-      scopedCapabilities: [...grants.scoped],
-      request: { exclude: null, gateway: null, plugins: null },
-      defaultGatewayId: DEFAULT_GATEWAY,
-      gateways: [...gateways],
-      llmProxyId: "p1",
-      skillNames: { data: skills, total: skills.length },
-      plugins: plugins as never,
-      availableKeys: keys,
-      models,
-    });
-    if (clientId === "pi") expect(serverInputs).toBeNull();
-    else expect(serverInputs).not.toBeNull();
-
-    renderPanel({
-      client,
-      mcpGateways: [...gateways],
-      // ConnectionFlow's choice: the admin default before the member's own.
-      mcpGatewayId: ADMIN_GATEWAY,
-      llmProxyId: "p1",
-      shownProviders: getConnectableProviders(organization),
-      baseUrl: browserBaseUrl,
-      skillsEnabled: true,
-      pluginsEnabled: clientId !== "pi",
-    });
-
-    await waitFor(() => expect(createSetupMock).toHaveBeenCalledTimes(1));
-    if (clientId === "pi") {
-      expect(createSetupMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          provider: "openai",
-          model: "openai:gpt-6.1-sol",
-        }),
+            isPending: false,
+          }) as ReturnType<typeof useHasPermissions>,
       );
-      return;
-    }
-    const serverKey = connectionSetupInputsKey(
-      serverInputs as ConnectionSetupInputs,
-    );
-    expect(createSetupMock.mock.calls[0][0]).toEqual(
-      connectionSetupBody(serverKey),
-    );
-    // The page matches the seeded setup by the key's digest: the digest of
-    // the payload it sent equals the server's.
-    const browserKey = connectionSetupInputsKey({
-      ...(serverInputs as ConnectionSetupInputs),
-      ...keyFields(createSetupMock.mock.calls[0][0]),
-    });
-    expect(connectionSetupKeyDigest(browserKey)).toBe(
-      connectionSetupKeyDigest(serverKey),
-    );
-  });
+      vi.mocked(useOrganization).mockReturnValue({
+        data: organization,
+      } as unknown as ReturnType<typeof useOrganization>);
+      availableKeysMock.mockReturnValue({ data: keys, isPending: false });
+      skillNamesMock.mockReturnValue(skillNames(skills));
+      pluginsMock.mockImplementation((enabled?: boolean) => ({
+        data: enabled ? plugins : undefined,
+        isPending: false,
+      }));
+      vi.mocked(useSearchParams).mockReturnValue(
+        new URLSearchParams(
+          `clientId=${clientId}&platform=linux&connectRequest=${REQUEST_ID}`,
+        ) as ReturnType<typeof useSearchParams>,
+      );
+      // An admin-curated entry for the page's own URL, marked as the default.
+      const metadata = configuredBaseUrls
+        ? [
+            {
+              url: `${window.location.origin}/v1`,
+              description: "This deployment",
+              isDefault: true,
+              visible: true,
+            },
+          ]
+        : null;
+      // The browser's base URL (useConnectionBaseUrl), and the one the server's
+      // setup documents use: the origin the request arrived on.
+      const browserBaseUrl = resolveConnectionBaseUrl({
+        externalProxyUrls: appConfig.api.externalProxyUrls,
+        internalProxyUrl: appConfig.api.internalProxyUrl,
+        metadata,
+      });
+      const origin = window.location.origin;
+      const serverBaseUrl = resolveConnectionBaseUrl({
+        externalProxyUrls: [`${origin}/v1`],
+        internalProxyUrl: appConfig.api.internalProxyUrl,
+        metadata,
+      });
+      expect(serverBaseUrl).toBe(browserBaseUrl);
+
+      const models = [
+        { provider: "openai" as const, id: "openai:gpt-6.1-sol" },
+      ];
+      modelsByProviderMock.mockReturnValue({ openai: models });
+      const client = findClient(clientId);
+      const serverInputs = firstConnectionSetupInputs({
+        client,
+        requestedPlatform: "linux",
+        baseUrl: serverBaseUrl,
+        urlGatewayId: null,
+        urlProviderId: null,
+        organization,
+        shownProviders: getConnectableProviders(organization),
+        permissions: grants.permissions as never,
+        scopedCapabilities: [...grants.scoped],
+        request: { exclude: null, gateway: null, plugins: null },
+        defaultGatewayId: DEFAULT_GATEWAY,
+        gateways: [...gateways],
+        llmProxyId: "p1",
+        skillNames: { data: skills, total: skills.length },
+        plugins: plugins as never,
+        availableKeys: keys,
+        models,
+      });
+      if (clientId === "pi") expect(serverInputs).toBeNull();
+      else expect(serverInputs).not.toBeNull();
+
+      renderPanel({
+        client,
+        mcpGateways: [...gateways],
+        // ConnectionFlow's choice: the admin default before the member's own.
+        mcpGatewayId: ADMIN_GATEWAY,
+        llmProxyId: "p1",
+        shownProviders: getConnectableProviders(organization),
+        baseUrl: browserBaseUrl,
+        skillsEnabled: true,
+        pluginsEnabled: clientId !== "pi",
+      });
+
+      await waitFor(() => expect(createSetupMock).toHaveBeenCalledTimes(1));
+      if (clientId === "pi") {
+        expect(createSetupMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            provider: "openai",
+            model: "openai:gpt-6.1-sol",
+          }),
+        );
+        return;
+      }
+      const serverKey = connectionSetupInputsKey(
+        serverInputs as ConnectionSetupInputs,
+      );
+      expect(createSetupMock.mock.calls[0][0]).toEqual(
+        connectionSetupBody(serverKey),
+      );
+      // The page matches the seeded setup by the key's digest: the digest of
+      // the payload it sent equals the server's.
+      const browserKey = connectionSetupInputsKey({
+        ...(serverInputs as ConnectionSetupInputs),
+        ...keyFields(createSetupMock.mock.calls[0][0]),
+      });
+      expect(connectionSetupKeyDigest(browserKey)).toBe(
+        connectionSetupKeyDigest(serverKey),
+      );
+    },
+  );
 
   it("takes a setup the server prepared for its first payload, and prepares none", async () => {
     vi.mocked(useSearchParams).mockReturnValue(
@@ -4265,3 +4479,23 @@ describe("connectionSetupKeyDigest", () => {
     ).not.toBe(connectionSetupKeyDigest(key));
   });
 });
+
+/** The user's plugin grants: `use` on `usable`, `read` alone on `readOnly`. */
+function pluginGrants(
+  usable: string[],
+  { readOnly = [] }: { readOnly?: string[] } = {},
+) {
+  const grant = (scope: string, action: "read" | "use") => ({
+    organizationId: "org-1",
+    resource: "plugin" as const,
+    scope,
+    action,
+  });
+  vi.mocked(useScopedCapabilities).mockReturnValue({
+    data: [
+      ...usable.flatMap((scope) => [grant(scope, "read"), grant(scope, "use")]),
+      ...readOnly.map((scope) => grant(scope, "read")),
+    ],
+    isPending: false,
+  } as unknown as ReturnType<typeof useScopedCapabilities>);
+}

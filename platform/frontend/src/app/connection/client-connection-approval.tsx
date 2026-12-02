@@ -21,7 +21,6 @@ import { ApprovedHandoff } from "./approved-handoff";
 import { ClaudeDesktopGatewaySteps } from "./claude-desktop-gateway-steps";
 import { ClientIcon } from "./client-icon";
 import { CONNECT_CLIENTS, type ConnectClient } from "./clients";
-import { GatewayLink } from "./gateway-link";
 import { platformLabels, toPlatformOption } from "./platform.utils";
 
 export function ClientConnectionApproval({
@@ -220,6 +219,7 @@ export function ClientConnectionApproval({
                 Approve keeps its identity and focus when it turns on. */}
             <span
               className="inline-flex"
+              // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a tab stop only while the button inside is disabled, so its reason stays reachable
               tabIndex={approveDisabledReason ? 0 : undefined}
             >
               <Button

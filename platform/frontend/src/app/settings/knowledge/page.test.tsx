@@ -58,6 +58,9 @@ let mockOrganization: Record<string, unknown> | null = null;
 let mockOrgPending = false;
 let mockUpdateKnowledgeSettings = vi.fn();
 
+// The shared save bar asks before a link leaves unsaved edits; it reads the
+// router.
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/organization.query");
 // The provider key form brands its copy with the deployment's app name, which
 // reads appearance settings from the (auto-mocked) organization query above.
@@ -75,6 +78,7 @@ import {
   useUpdateKnowledgeSettings,
 } from "@/lib/organization.query";
 
+let mockCreateApiKey = vi.fn();
 let mockApiKeys: Array<{
   id: string;
   name: string;
@@ -107,7 +111,7 @@ vi.mock("@/lib/llm-provider-api-keys.query", () => ({
     isPending: false,
   }),
   useCreateLlmProviderApiKey: () => ({
-    mutateAsync: vi.fn(),
+    mutateAsync: mockCreateApiKey,
     isPending: false,
   }),
 }));
@@ -227,6 +231,8 @@ function makeCapabilities(
     outputModalities: ["text"],
     supportsToolCalling: true,
     supportsReasoningEffort: null,
+    outputLength: null,
+    supportedReasoningEfforts: null,
     recommendedForAgents: true,
     pricePerMillionInput: null,
     pricePerMillionOutput: null,
@@ -249,6 +255,7 @@ beforeEach(() => {
   localStorage.clear();
   vi.mocked(useAppName).mockReturnValue("Archestra");
   mockUpdateKnowledgeSettings = vi.fn();
+  mockCreateApiKey = vi.fn();
   mockOrganization = null;
   mockOrgPending = false;
   mockApiKeys = [];
@@ -379,6 +386,45 @@ describe("KnowledgeSettingsPage", () => {
       ).toBeGreaterThan(0);
     });
 
+    it("does not pick a key by itself when the keys that can embed arrive after the keys", () => {
+      mockOrganization = {
+        embeddingChatApiKeyId: null,
+        embeddingModel: "text-embedding-3-small",
+        rerankerChatApiKeyId: null,
+        rerankerModel: null,
+      };
+      mockApiKeys = [
+        { id: "key-1", name: "OpenAI Key", provider: "openai", scope: "org" },
+      ];
+      // The model catalog, which says which keys can embed, is still empty.
+      mockEmbeddingModels = [];
+      const queryClient = new QueryClient();
+      // A new element each time: React skips a rerender of the same one.
+      const page = () => (
+        <QueryClientProvider client={queryClient}>
+          <KnowledgeSettingsPage />
+        </QueryClientProvider>
+      );
+      const { rerender } = render(page());
+
+      mockEmbeddingModels = [
+        {
+          id: "text-embedding-3-small",
+          provider: "openai",
+          displayName: "text-embedding-3-small",
+          embeddingDimensions: 1536,
+        },
+      ];
+      rerender(page());
+
+      expect(
+        screen.getByText("Select embedding API key..."),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Save" }),
+      ).not.toBeInTheDocument();
+    });
+
     it("shows selected model when embedding key is configured", () => {
       mockOrganization = {
         embeddingChatApiKeyId: "key-1",
@@ -424,7 +470,55 @@ describe("KnowledgeSettingsPage", () => {
       ];
       renderPage();
 
+      // Stored below the model's native size: the chip says both, and the
+      // line under the model says what that means.
+      expect(screen.getByText("1536 of 3072 dims")).toBeInTheDocument();
+      expect(
+        screen.getByText(/its vectors are shortened to 1536/),
+      ).toBeInTheDocument();
+    });
+
+    it("does not describe an embedding model with chat-model badges", async () => {
+      const user = userEvent.setup();
+      mockOrganization = {
+        embeddingChatApiKeyId: "key-1",
+        embeddingModel: null,
+        rerankerChatApiKeyId: null,
+        rerankerModel: null,
+      };
+      mockApiKeys = [
+        { id: "key-1", name: "OpenAI Key", provider: "openai", scope: "org" },
+      ];
+      mockEmbeddingModels = [
+        {
+          id: "text-embedding-3-small",
+          provider: "openai",
+          displayName: "text-embedding-3-small",
+          embeddingDimensions: 1536,
+          capabilities: makeCapabilities({
+            contextLength: 8191,
+            inputModalities: null,
+            supportsToolCalling: false,
+            recommendedForAgents: false,
+          }),
+        },
+      ];
+      renderPage();
+
+      await user.click(getEmbeddingModelTrigger());
+
       expect(screen.getByText("1536 dims")).toBeInTheDocument();
+      expect(screen.getByLabelText("Supports text input")).toBeInTheDocument();
+      // An embedding model holds no conversation: the number is the longest
+      // input it takes, and is named that way.
+      expect(
+        screen.getByLabelText("Up to 8,191 tokens per input"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByLabelText(/context window/i),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(/tool calling/i)).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/tool calling/i)).not.toBeInTheDocument();
     });
 
     it("shows embedding model descriptions in the dropdown", async () => {
@@ -545,7 +639,7 @@ describe("KnowledgeSettingsPage", () => {
         screen.getByLabelText("Supports vision (images)"),
       ).toBeInTheDocument();
       expect(
-        screen.getByLabelText("128,000 token context window"),
+        screen.getByLabelText("Up to 128,000 tokens per input"),
       ).toBeInTheDocument();
     });
 
@@ -938,6 +1032,87 @@ describe("KnowledgeSettingsPage", () => {
       expect(screen.getByRole("option", { name: /Anthropic/i })).toBeEnabled();
       expect(screen.getByRole("option", { name: /Gemini/i })).toBeEnabled();
     });
+
+    /**
+     * Adds a key through the dialog of the `index`-th "Add LLM Provider Key"
+     * button (embedding, reranking, OCR, in page order), then lets the key
+     * list offer it, as the refetch after the create does.
+     */
+    const addKeyThroughDialog = async (index: number) => {
+      const user = userEvent.setup();
+      mockOrganization = {
+        embeddingChatApiKeyId: null,
+        embeddingModel: null,
+        rerankerChatApiKeyId: null,
+        rerankerModel: null,
+        ocrChatApiKeyId: null,
+        ocrModel: null,
+      };
+      mockLlmModels = [
+        {
+          id: "gpt-4o",
+          provider: "openai",
+          displayName: "GPT-4o",
+          capabilities: makeCapabilities({
+            inputModalities: ["text", "image"],
+          }),
+        },
+      ];
+      mockCreateApiKey.mockResolvedValue({ id: "added-key" });
+      const queryClient = new QueryClient();
+      // A new element each time: React skips a rerender of the same one.
+      const page = () => (
+        <QueryClientProvider client={queryClient}>
+          <KnowledgeSettingsPage />
+        </QueryClientProvider>
+      );
+      const { rerender } = render(page());
+
+      await user.click(
+        screen.getAllByRole("button", { name: /Add LLM Provider Key/ })[index],
+      );
+      const dialog = screen.getByRole("dialog");
+      await user.type(within(dialog).getByLabelText(/^Name/), "Added key");
+      await user.type(within(dialog).getByLabelText(/^API Key/i), "sk-test");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Test & create" }),
+      );
+      expect(mockCreateApiKey).toHaveBeenCalledTimes(1);
+
+      mockApiKeys = [
+        {
+          id: "added-key",
+          name: "Added key",
+          provider: "openai",
+          scope: "org",
+        },
+      ];
+      rerender(page());
+    };
+
+    it("selects the key added in a section's own dialog, in that section only", async () => {
+      await addKeyThroughDialog(1);
+
+      // Reranking, where the admin added it, now holds the key.
+      expect(screen.getByText("Select reranking model...")).toBeInTheDocument();
+      // The other sections offer it and leave the choice to the admin.
+      expect(
+        screen.getByText("Select embedding API key..."),
+      ).toBeInTheDocument();
+      expect(screen.getByText("Select OCR API key...")).toBeInTheDocument();
+    });
+
+    it("leaves the key added in the OCR dialog unselected", async () => {
+      await addKeyThroughDialog(2);
+
+      expect(screen.getByText("Select OCR API key...")).toBeInTheDocument();
+      expect(
+        screen.getByText("Select reranker API key..."),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Save" }),
+      ).not.toBeInTheDocument();
+    });
   });
 
   describe("reranking section", () => {
@@ -958,7 +1133,7 @@ describe("KnowledgeSettingsPage", () => {
         screen.getByText("Select a reranker API key first..."),
       ).toBeVisible();
       expect(
-        screen.queryByRole("spinbutton", { name: "Term Saturation" }),
+        screen.queryByRole("spinbutton", { name: "Term saturation" }),
       ).not.toBeInTheDocument();
     });
 
@@ -973,7 +1148,7 @@ describe("KnowledgeSettingsPage", () => {
       renderPage();
 
       expect(
-        screen.queryByRole("spinbutton", { name: "Term Saturation" }),
+        screen.queryByRole("spinbutton", { name: "Term saturation" }),
       ).not.toBeInTheDocument();
       expect(
         screen.queryByRole("combobox", { name: "Context generation" }),
@@ -984,7 +1159,7 @@ describe("KnowledgeSettingsPage", () => {
       );
 
       expect(
-        screen.getByRole("spinbutton", { name: "Term Saturation" }),
+        screen.getByRole("spinbutton", { name: "Term saturation" }),
       ).toBeVisible();
       expect(
         screen.getByRole("combobox", { name: "Context generation" }),
@@ -1032,6 +1207,123 @@ describe("KnowledgeSettingsPage", () => {
         kbBm25K1: null,
         kbBm25B: null,
       });
+    });
+
+    it("saves a mode set back to the deployment default as null (inherit)", async () => {
+      const user = userEvent.setup();
+      mockOrganization = {
+        embeddingChatApiKeyId: null,
+        embeddingModel: null,
+        rerankerChatApiKeyId: null,
+        rerankerModel: null,
+        kbContextualRetrievalMode: "document",
+      };
+      renderPage();
+      await user.click(
+        screen.getByRole("button", { name: /Advanced options/ }),
+      );
+
+      await user.click(
+        screen.getByRole("combobox", { name: "Context generation" }),
+      );
+      // "Disabled" is this deployment's default.
+      await user.click(screen.getByRole("option", { name: "Disabled" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      expect(mockUpdateKnowledgeSettings).toHaveBeenCalledWith({
+        kbContextualRetrievalMode: null,
+        kbBm25K1: null,
+        kbBm25B: null,
+      });
+    });
+
+    it("holds Save back while a key has no model, and says what is missing", async () => {
+      const user = userEvent.setup();
+      mockOrganization = {
+        embeddingChatApiKeyId: null,
+        embeddingModel: null,
+        rerankerChatApiKeyId: "key-1",
+        rerankerModel: "gpt-4o",
+      };
+      mockApiKeys = [
+        { id: "key-1", name: "OpenAI Key", provider: "openai", scope: "org" },
+        {
+          id: "key-2",
+          name: "Anthropic Key",
+          provider: "anthropic",
+          scope: "org",
+        },
+      ];
+      renderPage();
+
+      // Another key empties the model: a key without a model.
+      await user.click(screen.getByRole("button", { name: /OpenAI Key/i }));
+      await user.click(screen.getByRole("option", { name: /Anthropic Key/i }));
+
+      expect(
+        screen.getByText(
+          'Select a reranking model to save this key, or use "Clear reranking".',
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(mockUpdateKnowledgeSettings).not.toHaveBeenCalled();
+    });
+
+    it("shows a failed test as the same notice in every section, with its link clickable", async () => {
+      const user = userEvent.setup();
+      mockOrganization = {
+        embeddingChatApiKeyId: "key-1",
+        embeddingModel: "text-embedding-3-small",
+        rerankerChatApiKeyId: "key-1",
+        rerankerModel: "gpt-4o",
+        ocrChatApiKeyId: "key-1",
+        ocrModel: "gpt-4o",
+      };
+      mockApiKeys = [
+        { id: "key-1", name: "OpenAI Key", provider: "openai", scope: "org" },
+      ];
+      const failed = (what: string) => ({
+        mutateAsync: vi.fn().mockResolvedValue({
+          success: false,
+          error: `${what} did not pass the test call. The provider answered: Add credits at https://example.com/billing/.`,
+        }),
+        mutate: vi.fn(),
+        isPending: false,
+      });
+      vi.mocked(useTestEmbeddingConnection).mockReturnValue(
+        failed("The embedding model") as unknown as ReturnType<
+          typeof useTestEmbeddingConnection
+        >,
+      );
+      vi.mocked(useTestRerankerConnection).mockReturnValue(
+        failed("The reranker model") as unknown as ReturnType<
+          typeof useTestRerankerConnection
+        >,
+      );
+      vi.mocked(useTestOcrConnection).mockReturnValue(
+        failed("The OCR model") as unknown as ReturnType<
+          typeof useTestOcrConnection
+        >,
+      );
+      renderPage();
+
+      for (const button of screen.getAllByRole("button", {
+        name: "Test connection",
+      })) {
+        await user.click(button);
+      }
+
+      const notices = await screen.findAllByText(/did not pass the test call/);
+      expect(notices).toHaveLength(3);
+      for (const notice of notices) {
+        expect(notice).toHaveAttribute("data-slot", "inline-notice-text");
+        expect(notice.closest('[data-slot="inline-notice"]')).not.toBeNull();
+        expect(within(notice).getByRole("link")).toHaveAttribute(
+          "href",
+          "https://example.com/billing/",
+        );
+      }
     });
 
     it("shows the deployment default without creating an organization override", () => {
@@ -1286,9 +1578,9 @@ describe("KnowledgeSettingsPage", () => {
 
       expect(screen.getByText("Search ranking")).toBeInTheDocument();
       expect(screen.getByText("Keyword ranking")).toBeInTheDocument();
-      const k1 = screen.getByLabelText("Term Saturation") as HTMLInputElement;
+      const k1 = screen.getByLabelText("Term saturation") as HTMLInputElement;
       const b = screen.getByLabelText(
-        "Length Normalization",
+        "Length normalization",
       ) as HTMLInputElement;
       expect(k1.value).toBe("1.5");
       // Unset follows this deployment's default, shown like any other value.
@@ -1332,9 +1624,9 @@ describe("KnowledgeSettingsPage", () => {
       fireEvent.click(screen.getByRole("button", { name: "Advanced options" }));
       expect(screen.getByText("Building statistics")).toBeInTheDocument();
       expect(screen.getByText(/ready in 40 minutes/)).toBeInTheDocument();
-      // The consequence moved to the hover detail to keep the line glanceable.
+      // The consequence is text of its own, readable without a pointer.
       expect(
-        screen.getByTitle(/rank with PostgreSQL's built-in ranking/),
+        screen.getByText(/rank with PostgreSQL's built-in ranking/),
       ).toBeInTheDocument();
       unmountPending();
 
@@ -1358,7 +1650,7 @@ describe("KnowledgeSettingsPage", () => {
       // A flag, never the raw database error: one rebuild covers every
       // organization, so its message can describe another tenant's corpus.
       expect(
-        screen.getByTitle(/last rebuild of the ranking statistics/i),
+        screen.getByText(/last rebuild of the ranking statistics/i),
       ).toBeInTheDocument();
     });
 
@@ -1378,7 +1670,7 @@ describe("KnowledgeSettingsPage", () => {
 
       expect(screen.getByText("No documents indexed yet")).toBeInTheDocument();
       expect(
-        screen.getByTitle(/statistics build after the first sync/i),
+        screen.getByText(/statistics build after the first sync/i),
       ).toBeInTheDocument();
     });
 
@@ -1398,7 +1690,7 @@ describe("KnowledgeSettingsPage", () => {
       mockFeatures();
       renderAdvancedPage();
 
-      fireEvent.change(screen.getByLabelText("Term Saturation"), {
+      fireEvent.change(screen.getByLabelText("Term saturation"), {
         target: { value: "1.6" },
       });
       await user.click(screen.getByRole("button", { name: "Save" }));
@@ -1410,12 +1702,54 @@ describe("KnowledgeSettingsPage", () => {
       expect(payload).toEqual({ kbBm25K1: 1.6, kbBm25B: null });
     });
 
+    it("lets other edits save when a model is stored without its key", async () => {
+      const user = userEvent.setup();
+      // What deleting a provider key leaves behind: the key ids are cleared,
+      // the model names stay.
+      mockOrganization = {
+        ...baseOrg,
+        embeddingChatApiKeyId: null,
+        embeddingModel: "text-embedding-3-small",
+        rerankerChatApiKeyId: null,
+        rerankerModel: "gpt-4o",
+        ocrChatApiKeyId: null,
+        ocrModel: "gpt-4o",
+        kbBm25K1: null,
+        kbBm25B: null,
+      };
+      mockFeatures();
+      renderAdvancedPage();
+
+      // Nothing to complete: the page shows no model in these sections.
+      expect(screen.queryByText(/to save this model/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Clear reranking/ }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Clear OCR configuration/ }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Save" }),
+      ).not.toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText("Term saturation"), {
+        target: { value: "1.6" },
+      });
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      expect(mockUpdateKnowledgeSettings.mock.calls[0][0]).toEqual({
+        kbBm25K1: 1.6,
+        kbBm25B: null,
+      });
+    });
+
     it("keeps a factor edit through a refetch that does not change the saved factors", async () => {
       mockOrganization = { ...baseOrg, kbBm25K1: null, kbBm25B: null };
       mockFeatures();
       renderAdvancedPage();
 
-      fireEvent.change(screen.getByLabelText("Term Saturation"), {
+      fireEvent.change(screen.getByLabelText("Term saturation"), {
         target: { value: "1.6" },
       });
       // Another section of this page (Available connectors) writes the
@@ -1423,12 +1757,12 @@ describe("KnowledgeSettingsPage", () => {
       // fresh object. With the saved factors unchanged, it must not discard
       // what is being typed here.
       mockOrganization = { ...baseOrg, kbBm25K1: null, kbBm25B: null };
-      fireEvent.change(screen.getByLabelText("Length Normalization"), {
+      fireEvent.change(screen.getByLabelText("Length normalization"), {
         target: { value: "0.5" },
       });
 
       expect(
-        (screen.getByLabelText("Term Saturation") as HTMLInputElement).value,
+        (screen.getByLabelText("Term saturation") as HTMLInputElement).value,
       ).toBe("1.6");
     });
 
@@ -1464,8 +1798,8 @@ describe("KnowledgeSettingsPage", () => {
 
       // The status line still reports where ranking stands — that only needs
       // organizationSettings:read — but neither factor can be edited.
-      expect(screen.getByLabelText("Term Saturation")).toBeDisabled();
-      expect(screen.getByLabelText("Length Normalization")).toBeDisabled();
+      expect(screen.getByLabelText("Term saturation")).toBeDisabled();
+      expect(screen.getByLabelText("Length normalization")).toBeDisabled();
     });
 
     it("orders ranking sections and links each one to its matching docs", () => {
@@ -1494,8 +1828,8 @@ describe("KnowledgeSettingsPage", () => {
       mockUpdateKnowledgeSettings = vi.fn().mockResolvedValue({});
       renderAdvancedPage();
 
-      const k1 = screen.getByLabelText("Term Saturation");
-      const b = screen.getByLabelText("Length Normalization");
+      const k1 = screen.getByLabelText("Term saturation");
+      const b = screen.getByLabelText("Length normalization");
       fireEvent.change(k1, { target: { value: "2" } });
       // Typing the default value clears the override rather than pinning it.
       fireEvent.change(b, { target: { value: "0.4" } });
@@ -1513,10 +1847,10 @@ describe("KnowledgeSettingsPage", () => {
       mockFeatures();
       renderAdvancedPage();
 
-      const k1 = screen.getByLabelText("Term Saturation") as HTMLInputElement;
+      const k1 = screen.getByLabelText("Term saturation") as HTMLInputElement;
       await user.clear(k1);
       expect(k1.value).toBe("");
-      await user.click(screen.getByLabelText("Length Normalization"));
+      await user.click(screen.getByLabelText("Length normalization"));
 
       // The saved override, NOT the deployment default: clearing a field is an
       // editing state, and refilling it with 1.2 would arm a save that quietly

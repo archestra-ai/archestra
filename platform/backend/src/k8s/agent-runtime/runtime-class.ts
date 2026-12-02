@@ -4,12 +4,13 @@ import { describeK8sApiError, loadKubeConfig } from "@/k8s/shared";
 import logger from "@/logging";
 import { tagAgentRunFailure } from "@/services/agent-runtime/run-failure";
 import { ApiError } from "@/types";
+import { resolveAgentRuntimeClassName } from "./node-placement";
 
 /**
  * Whether the RuntimeClass named by ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME
  * exists. Kubernetes rejects a pod that names a missing RuntimeClass, so a
  * typo, or a cluster without sandbox nodes, would otherwise leave every
- * unprivileged run waiting for a pod that is never created until the startup
+ * run that uses it waiting for a pod that is never created until the startup
  * timeout. A missing class refuses the launch at once with a clear reason.
  *
  * The check asks the API server to admit, as a dry run, a pod that names the
@@ -34,12 +35,12 @@ class AgentRuntimeClassDetector {
   }
 
   /**
-   * Refuse an unprivileged launch when the configured RuntimeClass does not
-   * exist. A privileged run never uses the RuntimeClass, so it is not checked.
+   * Refuse a launch when the RuntimeClass it would use does not exist. A run
+   * that does not use it (a privileged run on gVisor) is not checked.
    */
   async assertUsable(params: { privileged: boolean }): Promise<void> {
-    const name = config.agentRuntime.runtimeClassName;
-    if (!name || params.privileged) return;
+    const name = resolveAgentRuntimeClassName(params);
+    if (!name) return;
     await this.refresh({ force: false });
     if (this.state === "missing") {
       throw tagAgentRunFailure(
@@ -170,5 +171,5 @@ function isMissingRuntimeClassRejection(error: unknown, name: string): boolean {
 }
 
 function missingMessage(name: string): string {
-  return `The RuntimeClass "${name}" set in ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME does not exist in this cluster, so Kubernetes rejects unprivileged Agent Runtime pods. Install the RuntimeClass (for example a gVisor node pool) or correct the setting.`;
+  return `The RuntimeClass "${name}" set in ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME does not exist in this cluster, so Kubernetes rejects the Agent Runtime pods that use it. Install the RuntimeClass (for example a gVisor or Kata Containers node pool) or correct the setting.`;
 }

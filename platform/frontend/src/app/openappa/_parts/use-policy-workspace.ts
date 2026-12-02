@@ -1,13 +1,14 @@
 "use client";
 
-import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useMemo } from "react";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { usePolicyDeclarations } from "@/lib/openappa-batteries.query";
 import {
   useAppaGithubSync,
   useServerRulesAccess,
 } from "@/lib/openappa-github-sync.query";
+import { validationEntry, validationPathOf } from "@/lib/openappa-policy-views";
 import { appaGitHost } from "./appa-git-host";
 import { batteryDisplayName } from "./battery-display-name";
 import { BATTERY_STATUS } from "./battery-status";
@@ -18,11 +19,7 @@ import {
   useManagedValidationsLink,
 } from "./github-managed-policy-notice";
 import type { PolicyFile } from "./policy-files";
-import {
-  useValidationSuite,
-  validationEntry,
-  validationPathOf,
-} from "./validation-context";
+import { useValidationSuite } from "./validation-context";
 import { validationFileStates, validationName } from "./validation-run-history";
 
 export type PolicyWorkspace = ReturnType<typeof usePolicyWorkspace>;
@@ -54,21 +51,19 @@ export function usePolicyWorkspace() {
   const validationFiles = useMemo<PolicyFile[]>(() => {
     if (!suite || scoped) return [];
     const states = validationFileStates(suite.files, suite.history.data ?? []);
-    return suite.files.map(
-      (file): PolicyFile => ({
-        key: validationEntry(file.path),
-        entry: validationEntry(file.path),
-        path: file.path,
-        name: baseName(file.path),
-        kind: "validation",
-        label: file.path,
-        validation: {
-          status: states.get(file.path)?.status ?? "not_run",
-          title: validationName(file),
-        },
-        disabled: false,
-      }),
-    );
+    return suite.files.map((file): PolicyFile => ({
+      key: validationEntry(file.path),
+      entry: validationEntry(file.path),
+      path: file.path,
+      name: baseName(file.path),
+      kind: "validation",
+      label: file.path,
+      validation: {
+        status: states.get(file.path)?.status ?? "not_run",
+        title: validationName(file),
+      },
+      disabled: false,
+    }));
   }, [suite, scoped]);
 
   const activeEntry = searchParams.get("entry");
@@ -92,20 +87,18 @@ export function usePolicyWorkspace() {
 
   const files = useMemo<PolicyFile[]>(() => {
     if (scoped)
-      return serverRules.files.map(
-        (file): PolicyFile => ({
-          key: file.path,
-          entry: file.path,
-          path: file.path,
-          name: baseName(file.path),
-          kind: "repository",
-          label: file.path,
-          mcpServerRules: true,
-          servers: file.servers,
-          canEdit: file.canEdit,
-          disabled: false,
-        }),
-      );
+      return serverRules.files.map((file): PolicyFile => ({
+        key: file.path,
+        entry: file.path,
+        path: file.path,
+        name: baseName(file.path),
+        kind: "repository",
+        label: file.path,
+        mcpServerRules: true,
+        servers: file.servers,
+        canEdit: file.canEdit,
+        disabled: false,
+      }));
     const data = declarations.data;
     const root: PolicyFile = {
       key: "root",
@@ -136,20 +129,18 @@ export function usePolicyWorkspace() {
         };
       }),
       // The repository's files the root folds in, in include order.
-      ...data.repositoryFiles.map(
-        (file): PolicyFile => ({
-          key: file.path,
-          entry: file.path,
-          path: file.path,
-          name: baseName(file.path),
-          kind: "repository",
-          label: file.path,
-          mcpServerRules: Boolean(
-            serversFolder && file.path.startsWith(serversFolder),
-          ),
-          disabled: false,
-        }),
-      ),
+      ...data.repositoryFiles.map((file): PolicyFile => ({
+        key: file.path,
+        entry: file.path,
+        path: file.path,
+        name: baseName(file.path),
+        kind: "repository",
+        label: file.path,
+        mcpServerRules: Boolean(
+          serversFolder && file.path.startsWith(serversFolder),
+        ),
+        disabled: false,
+      })),
       ...validationFiles,
     ];
   }, [

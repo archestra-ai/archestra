@@ -41,9 +41,9 @@ test("native markers cannot escape through any catchall method, while metered me
       cookie: Boolean(request.headers.cookie),
       native: Boolean(
         request.headers["x-authenticateresponse"] ||
-          request.headers["x-grok-session-id"] ||
-          request.headers["x-userid"] ||
-          request.headers["x-xai-token-auth"],
+        request.headers["x-grok-session-id"] ||
+        request.headers["x-userid"] ||
+        request.headers["x-xai-token-auth"],
       ),
       platform: Boolean(request.headers["x-archestra-virtual-key"]),
     });

@@ -70,12 +70,12 @@ import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { useMakeOwner } from "@/components/use-make-owner";
 import { WizardFooter } from "@/components/wizard-footer";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import { getListPermissionsHref } from "@/lib/resource-permissions-links";
 import {
   type ResourcePermissions as Policy,
   useResourcePermissions,
   useUpdateResourcePermissions,
 } from "@/lib/resource-permissions.query";
-import { getListPermissionsHref } from "@/lib/resource-permissions-links";
 import { cn } from "@/lib/utils/tailwind";
 
 /**

@@ -418,9 +418,6 @@ export class GithubConnector extends BaseConnector {
       "Starting repository file sync",
     );
 
-    let treeSha: string;
-    let branch: string;
-
     const branchCandidates = repo.defaultBranch
       ? [repo.defaultBranch]
       : FALLBACK_BRANCHES;
@@ -450,8 +447,8 @@ export class GithubConnector extends BaseConnector {
       return;
     }
 
-    branch = resolved.branch;
-    treeSha = resolved.sha;
+    const branch = resolved.branch;
+    const treeSha = resolved.sha;
 
     this.log.debug(
       { repo: repoFullName, branch, treeSha },
@@ -1384,11 +1381,11 @@ async function getItemComments(
   }));
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: GitHub API response types
+// oxlint-disable-next-line typescript/no-explicit-any -- GitHub API response types
 function shouldSkipItem(item: any, labelsToSkip?: string[]): boolean {
   if (!labelsToSkip || labelsToSkip.length === 0) return false;
   const itemLabels: string[] = (item.labels ?? []).map(
-    // biome-ignore lint/suspicious/noExplicitAny: GitHub label shape
+    // oxlint-disable-next-line typescript/no-explicit-any -- GitHub label shape
     (l: any) => (typeof l === "string" ? l : (l.name ?? "")),
   );
   return itemLabels.some((label) => labelsToSkip.includes(label));
@@ -1608,7 +1605,7 @@ function repositoryFileToDocument(
 }
 
 function itemToDocument(
-  // biome-ignore lint/suspicious/noExplicitAny: GitHub API response types
+  // oxlint-disable-next-line typescript/no-explicit-any -- GitHub API response types
   item: any,
   comments: Array<{ author: string; body: string; date: string }>,
   repo: { owner: string; name: string; htmlUrl: string },
@@ -1636,7 +1633,7 @@ function itemToDocument(
       state: item.state,
       kind,
       labels: (item.labels ?? []).map(
-        // biome-ignore lint/suspicious/noExplicitAny: GitHub label shape
+        // oxlint-disable-next-line typescript/no-explicit-any -- GitHub label shape
         (l: any) => (typeof l === "string" ? l : (l.name ?? "")),
       ),
       author: item.user?.login,

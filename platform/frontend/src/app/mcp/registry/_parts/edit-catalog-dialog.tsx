@@ -76,6 +76,7 @@ interface EditCatalogContentProps {
     isDirty: boolean;
     isSaving: boolean;
     hasBlockingErrors: boolean;
+    detailsOnly: boolean;
     onReset: () => void;
   }) => React.ReactNode;
 }
@@ -175,7 +176,7 @@ export function EditCatalogContent({
               message:
                 error instanceof Error
                   ? error.message
-                  : "An MCP server with this name already exists in this organization.",
+                  : "An MCP server with this name already exists in this environment. Rename it first.",
             });
           }
         },
@@ -233,6 +234,7 @@ export function EditCatalogContent({
               isDirty,
               isSaving: updateMutation.isPending,
               hasBlockingErrors,
+              detailsOnly,
               onReset,
             });
           }

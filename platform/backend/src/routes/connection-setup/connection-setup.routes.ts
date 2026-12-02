@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   DEFAULT_APP_NAME,
+  DEFAULT_RESOURCE_ACCESS_RELATIONS,
   isIntegrationHidden,
   legacyMcpClientServerNames,
   OPENCODE_PRIMARY_PROVIDERS,
@@ -30,6 +31,7 @@ import { z } from "zod";
 import { isRateLimited } from "@/agents/utils";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { userHasPermission } from "@/auth";
+import { getPluginPermissionChecker } from "@/auth/plugin-permissions";
 import { CacheKey } from "@/cache-manager";
 import config, { getConnectionBaseUrlSources } from "@/config";
 import { withDbTransaction } from "@/database";
@@ -48,6 +50,7 @@ import {
   UserModel,
   VirtualApiKeyModel,
 } from "@/models";
+import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
 import { openappaEnabled } from "@/openappa/service";
 import { pluginDeliveryBudgetError } from "@/plugins/delivery-budget";
 import {
@@ -91,6 +94,7 @@ import {
   CursorHookRequestSchema,
   handleCursorHook,
 } from "@/services/cursor-guardrails-hooks";
+import { assertPersonalSubscriptionAllowed } from "@/services/integration-overrides";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { resolveVirtualKeyProviderMappings } from "@/services/virtual-key-providers";
 import {
@@ -710,6 +714,22 @@ const connectionSetupRoutes: FastifyPluginAsyncZod = async (fastify) => {
       let llmProxyId: string | null = null;
       if (provider || allPrimary) {
         assertConnectLlmProxyEnabled(organization);
+        if (proxyAuth === "native-session") {
+          await assertPersonalSubscriptionAllowed({
+            organizationId,
+            provider: "xai",
+          });
+        }
+        if (
+          clientId === "claude-desktop" &&
+          proxyAuth === "provider-key" &&
+          provider === "anthropic"
+        ) {
+          await assertPersonalSubscriptionAllowed({
+            organizationId,
+            provider: "anthropic",
+          });
+        }
         llmProxyId = (
           await requireLlmProxyAccess({ organizationId, userId: user.id })
         ).id;
@@ -905,14 +925,14 @@ const connectionSetupRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
         if (uniqueIds.length > 0) {
           assertConnectPluginsEnabled(organization);
-          const canDeliverPlugins = await userCanDeliverPlugins({
+          const canUse = await pluginUseChecker({
             userId: user.id,
             organizationId,
           });
-          if (!canDeliverPlugins) {
+          if (!uniqueIds.every(canUse)) {
             throw new ApiError(
               403,
-              "You need plugin:read and plugin:admin permissions to install plugins",
+              "You need permission to use every selected plugin to install it",
             );
           }
           await assertPluginDeliveryBudget({
@@ -952,26 +972,30 @@ const connectionSetupRoutes: FastifyPluginAsyncZod = async (fastify) => {
         clientId !== "grok-build" &&
         organization.connectionPluginsEnabled
       ) {
-        const canDeliverPlugins = await userCanDeliverPlugins({
+        // Every deliverable plugin the user may use among those the Plugins
+        // list shows them: their own, those shared with them, and those
+        // shared with the organization. A plugin an admin reaches only
+        // through organization-wide authority (someone's unshared draft) is
+        // not installed unasked; it can still be named explicitly above. The
+        // budget applies to what this user installs, not the whole catalog.
+        const canUse = await pluginUseChecker({
           userId: user.id,
           organizationId,
         });
-        if (canDeliverPlugins) {
-          const requiredPlatform = resolvePluginPlatform(platform);
-          assertPluginDeliveryStats(
-            await PluginModel.getDeliverableStatsForClient({
-              organizationId,
-              clientType: clientId,
-              platform: requiredPlatform,
-            }),
-          );
-          const deliverable =
-            await PluginModel.findDeliverableMetadataForClient({
-              organizationId,
-              clientType: clientId,
-              platform: requiredPlatform,
-            });
-          const ids = deliverable.map((plugin) => plugin.id);
+        const deliverable = await PluginModel.findDeliverableMetadataForClient({
+          organizationId,
+          clientType: clientId,
+          platform: resolvePluginPlatform(platform),
+          access: await ResourcePermissionSubjectModel.resolveAccessFilter({
+            userId: user.id,
+            organizationId,
+            relations: DEFAULT_RESOURCE_ACCESS_RELATIONS,
+          }),
+        });
+        const ids = deliverable
+          .map((plugin) => plugin.id)
+          .filter((id) => canUse(id));
+        if (ids.length > 0) {
           await assertPluginDeliveryBudget({ ids, organizationId });
           plugins = await PluginModel.findApprovedByIds({
             ids,
@@ -1637,11 +1661,12 @@ async function buildScriptContext(setup: ConnectionSetup): Promise<{
   let pluginNames: string[] = [];
   if (pluginIds.length > 0) {
     assertConnectPluginsEnabledOrGone(organization);
-    const canDeliverPlugins = await userCanDeliverPlugins({
+    // A use grant revoked since the setup was made withdraws the setup.
+    const canUse = await pluginUseChecker({
       userId: setup.userId,
       organizationId: setup.organizationId,
     });
-    if (!canDeliverPlugins) throw GONE();
+    if (!pluginIds.every(canUse)) throw GONE();
     await assertPluginDeliveryBudget({
       ids: pluginIds,
       organizationId: setup.organizationId,
@@ -1780,29 +1805,16 @@ async function assertPluginDeliveryBudget(params: {
   if (error) throw new ApiError(400, error);
 }
 
-function assertPluginDeliveryStats(params: {
-  pluginCount: number;
-  totalBytes: number;
-}): void {
-  const error = pluginDeliveryBudgetError(params);
-  if (error) throw new ApiError(400, error);
-}
-
-async function userCanDeliverPlugins(params: {
+/**
+ * Whether the user may install a plugin: a `use` grant on it (or at `*`).
+ * Loads the user's plugin grants once for every plugin a request checks.
+ */
+async function pluginUseChecker(params: {
   userId: string;
   organizationId: string;
-}): Promise<boolean> {
-  const [canRead, canAdmin] = await Promise.all([
-    userHasPermission(params.userId, params.organizationId, "plugin", "read"),
-    ResourcePermissions.allows({
-      userId: params.userId,
-      organizationId: params.organizationId,
-      resource: "plugin",
-      scope: "*",
-      action: "update",
-    }),
-  ]);
-  return canRead && canAdmin;
+}): Promise<(pluginId: string) => boolean> {
+  const checker = await getPluginPermissionChecker(params);
+  return (pluginId) => checker.allowsScoped(pluginId, "use");
 }
 
 /**

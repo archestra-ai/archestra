@@ -447,7 +447,7 @@ describe("getObservableGenAI", () => {
 
     const instrumentedGenAI = getObservableGenAI(mockGenAI, testAgent, "api");
 
-    // biome-ignore lint/suspicious/noExplicitAny: Mock parameter for testing
+    // oxlint-disable-next-line typescript/no-explicit-any -- Mock parameter for testing
     await instrumentedGenAI.models.generateContent({} as any);
 
     expect(histogramObserve).toHaveBeenCalledWith({
@@ -504,7 +504,7 @@ describe("getObservableGenAI", () => {
     const instrumentedGenAI = getObservableGenAI(mockGenAI, testAgent, "api");
 
     await expect(
-      // biome-ignore lint/suspicious/noExplicitAny: Mock parameter for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock parameter for testing
       instrumentedGenAI.models.generateContent({} as any),
     ).rejects.toThrow("Bad request");
 
@@ -530,7 +530,7 @@ describe("getObservableGenAI", () => {
     const instrumentedGenAI = getObservableGenAI(mockGenAI, testAgent, "api");
 
     await expect(
-      // biome-ignore lint/suspicious/noExplicitAny: Mock parameter for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock parameter for testing
       instrumentedGenAI.models.generateContent({} as any),
     ).rejects.toThrow("Network timeout");
 
@@ -572,7 +572,7 @@ describe("getObservableGenAI", () => {
 
     const params = { model: "gemini-pro", contents: [{ text: "test" }] };
     const result = await instrumentedGenAI.models.generateContent(
-      // biome-ignore lint/suspicious/noExplicitAny: Mock parameter for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock parameter for testing
       params as any,
     );
 
@@ -596,7 +596,7 @@ describe("getObservableGenAI", () => {
     const instrumentedGenAI = getObservableGenAI(mockGenAI, testAgent, "api");
 
     await expect(
-      // biome-ignore lint/suspicious/noExplicitAny: Mock parameter for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock parameter for testing
       instrumentedGenAI.models.generateContent({} as any),
     ).rejects.toThrow("Gemini API failed");
 
@@ -624,7 +624,7 @@ describe("getObservableGenAI", () => {
       model: "gemini-2.5-pro",
       contents: [{ text: "test" }],
     };
-    // biome-ignore lint/suspicious/noExplicitAny: Mock parameter for testing
+    // oxlint-disable-next-line typescript/no-explicit-any -- Mock parameter for testing
     await instrumentedGenAI.models.generateContentStream(params as any);
 
     expect(histogramObserve).toHaveBeenCalledWith({
@@ -657,7 +657,7 @@ describe("getObservableGenAI", () => {
     const instrumentedGenAI = getObservableGenAI(mockGenAI, testAgent, "api");
 
     await expect(
-      // biome-ignore lint/suspicious/noExplicitAny: Mock parameter for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock parameter for testing
       instrumentedGenAI.models.generateContentStream({} as any),
     ).rejects.toThrow("Rate limited");
 
@@ -697,7 +697,7 @@ describe("getObservableGenAI", () => {
     const instrumentedGenAI = getObservableGenAI(mockGenAI, testAgent, "api");
 
     const result = await instrumentedGenAI.models.generateContentStream(
-      // biome-ignore lint/suspicious/noExplicitAny: Mock parameter for testing
+      // oxlint-disable-next-line typescript/no-explicit-any -- Mock parameter for testing
       {} as any,
     );
 

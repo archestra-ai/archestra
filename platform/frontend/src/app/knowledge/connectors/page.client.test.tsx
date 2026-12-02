@@ -1,12 +1,12 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   useHasPermissions,
   useMissingPermissions,
 } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useIsGlobalAdmin, useOrganization } from "@/lib/organization.query";
 import { useTeams } from "@/lib/teams/team.query";
 import ConnectorsPage from "./page.client";
@@ -43,7 +43,7 @@ vi.mock("@/lib/knowledge/connector.query", () => ({
   }),
 }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/teams/team.query");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");

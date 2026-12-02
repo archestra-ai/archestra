@@ -42,14 +42,17 @@ describe("Costs to Limits context", () => {
     ["team", "requests", "team"],
     ["agent", "billed", "agent"],
     ["person", "billed", "user"],
-  ] as const)("keeps the exact selected %s scope for %s", (group, metric, appliedTo) => {
-    const url = new URL(
-      getCostLimitsLink({ group, metric }, { key: "entity-123" }) ?? "",
-      "http://localhost",
-    );
-    expect(url.searchParams.get("appliedTo")).toBe(appliedTo);
-    expect(url.searchParams.get("entityId")).toBe("entity-123");
-  });
+  ] as const)(
+    "keeps the exact selected %s scope for %s",
+    (group, metric, appliedTo) => {
+      const url = new URL(
+        getCostLimitsLink({ group, metric }, { key: "entity-123" }) ?? "",
+        "http://localhost",
+      );
+      expect(url.searchParams.get("appliedTo")).toBe(appliedTo);
+      expect(url.searchParams.get("entityId")).toBe("entity-123");
+    },
+  );
 
   it("links only identifiable virtual keys, not arbitrary provider-key rows", () => {
     const q = { group: "key", metric: "requests" } as const;
@@ -72,11 +75,14 @@ describe("Costs to Limits context", () => {
     ["billed", "app"],
     ["requests", "person"],
     ["tokens", "agent"],
-  ] as const)("does not imply a %s limit exists for the %s grouping", (metric, group) => {
-    expect(
-      getCostLimitsLink({ metric, group }, { key: "unsupported" }),
-    ).toBeNull();
-  });
+  ] as const)(
+    "does not imply a %s limit exists for the %s grouping",
+    (metric, group) => {
+      expect(
+        getCostLimitsLink({ metric, group }, { key: "unsupported" }),
+      ).toBeNull();
+    },
+  );
 
   it("keeps a generic kind/group link without an unambiguous row selection", () => {
     const url = new URL(

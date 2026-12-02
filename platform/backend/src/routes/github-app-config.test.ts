@@ -52,9 +52,8 @@ async function buildApp(user: User, organizationId: string) {
   });
   registerAuditLogHook(app);
 
-  const { default: githubAppConfigRoutes } = await import(
-    "./github-app-config"
-  );
+  const { default: githubAppConfigRoutes } =
+    await import("./github-app-config");
   await app.register(githubAppConfigRoutes);
   return app;
 }

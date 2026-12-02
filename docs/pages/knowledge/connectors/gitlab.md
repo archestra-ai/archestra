@@ -2,8 +2,9 @@
 title: GitLab
 description: Connect GitLab documents to Knowledge and configure source access
 order: 4
-lastUpdated: 2026-10-05
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Let agents answer from your GitLab issues and merge request discussions.
 

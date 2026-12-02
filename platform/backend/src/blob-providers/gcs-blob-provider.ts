@@ -3,13 +3,14 @@ import type {
   GcsBlobProviderConfig,
   GcsBlobProviderCredentials,
 } from "@/types/blob-provider";
-import { BlobProvider, describeBlobProviderError } from "./blob-provider";
+import { BlobProvider, type BlobStoreAddress } from "./blob-provider";
 
 /**
  * A Google Cloud Storage bucket, written through the Cloud Storage JSON API
  * with Application Default Credentials or a service account key.
  */
 export class GcsBlobProvider extends BlobProvider {
+  readonly type = "gcs";
   private readonly auth: GoogleAuth;
   private readonly bucket: string;
 
@@ -66,10 +67,15 @@ export class GcsBlobProvider extends BlobProvider {
     ) {
       return "No Application Default Credentials found on the server. Use Workload Identity, attach a service account, set GOOGLE_APPLICATION_CREDENTIALS, or switch to a service account key.";
     }
-    return describeBlobProviderError(error);
+    return super.describeError(error);
+  }
+
+  protected address(): BlobStoreAddress {
+    return { url: API, setBy: "fixed" };
   }
 
   protected async putObject(params: {
+    signal?: AbortSignal;
     key: string;
     body: Buffer | string;
     contentType: string;
@@ -78,6 +84,7 @@ export class GcsBlobProvider extends BlobProvider {
     await client.request({
       url: `${API}/upload/storage/v1/b/${encodeURIComponent(this.bucket)}/o`,
       method: "POST",
+      signal: params.signal,
       params: { uploadType: "media", name: params.key },
       headers: { "Content-Type": params.contentType },
       timeout: REQUEST_TIMEOUT_MS,
@@ -88,11 +95,15 @@ export class GcsBlobProvider extends BlobProvider {
     });
   }
 
-  protected async deleteObject(key: string): Promise<void> {
+  protected async deleteObject(
+    key: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
     const client = await this.auth.getClient();
     await client.request({
       url: `${API}/storage/v1/b/${encodeURIComponent(this.bucket)}/o/${encodeURIComponent(key)}`,
       method: "DELETE",
+      signal,
       timeout: REQUEST_TIMEOUT_MS,
     });
   }

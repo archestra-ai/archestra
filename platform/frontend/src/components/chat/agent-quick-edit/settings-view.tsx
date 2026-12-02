@@ -17,13 +17,13 @@ import {
   Trash2,
   XIcon,
 } from "lucide-react";
-import Link from "next/link";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ConnectorTypeIcon } from "@/app/knowledge/knowledge-bases/_parts/connector-icons";
 import { excludedSubagentsSummary } from "@/components/agent-form.utils";
 import { AgentIcon } from "@/components/agent-icon";
 import { AgentIconPicker } from "@/components/agent-icon-picker";
 import { agentConfigureHref } from "@/components/agent-pages/agent-page-config";
+import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { platformOwnedStyles } from "@/components/scope-vocabulary";
 import { SystemPromptEditor } from "@/components/system-prompt-editor";
@@ -49,7 +49,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useSwitchAgentAccess, useUpdateProfile } from "@/lib/agent.query";
 import { useAgentKnowledgeSourceExclusions } from "@/lib/agent-knowledge-source-exclusions.query";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useAgentSubagentExclusions } from "@/lib/agent-subagent-exclusions.query";
@@ -60,6 +59,7 @@ import {
   useRemoveAgentDelegation,
   useUpdateAgentServerTools,
 } from "@/lib/agent-tools.query";
+import { useSwitchAgentAccess, useUpdateProfile } from "@/lib/agent.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useArchestraMcpIdentity } from "@/lib/mcp/archestra-mcp-server";
@@ -350,7 +350,6 @@ function SettingsHeader({ agent }: { agent: Agent }) {
   const [draftName, setDraftName] = useState(agent.name);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: agent.id resets the draft when switching agents
   useEffect(() => {
     setDraftName(agent.name);
     setIsRenaming(false);

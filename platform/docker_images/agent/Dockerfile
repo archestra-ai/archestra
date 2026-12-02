@@ -1,12 +1,12 @@
 # Curated Agent catalog images. The build context is platform/ so every native
 # CLI shares one hardened execution base.
-FROM ghcr.io/astral-sh/uv:0.9.30@sha256:538e0b39736e7feae937a65983e49d2ab75e1559d35041f9878b7b7e51de91e4 AS uv
+FROM dhi.io/uv:0.13.9@sha256:923818bf3ed45deb3030c1fa0b2a46b354c812560185c51a94c57ff3f7bf10c1 AS uv
 # The uv release Hermes locks its environment with.
-FROM ghcr.io/astral-sh/uv:0.12.3@sha256:2d890623d310b57771ce840f0da5eed5fc6d657da05ffaa45d82797b53fa3abc AS uv-hermes
+FROM dhi.io/uv:0.12.3@sha256:6eb8ea7c3ff90b389a4d1e3c41ee66d8daa204fc6609df65b0ef21e3ba29dd57 AS uv-hermes
 
 # One Rust toolchain both builds the review engine and ships in the runtime, so
 # projects with native code (Archestra's addons included) compile in place.
-FROM rust:1.93.1-bookworm@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31 AS rust
+FROM rust:1.97.1-bookworm@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97 AS rust
 
 # Build the review engine once for each native architecture. Skills supply the
 # review procedure and configuration; the runtime needs only this executable.
@@ -20,15 +20,19 @@ RUN apt-get update -qq \
 
 # Upstream gh 2.103.2 and 2.103.3 embed x/net 0.60.0 (CVE-2026-78661).
 # Rebuild the existing CLI release with the fixed module until upstream ships it.
-FROM golang:1.27.3-bookworm@sha256:dc0963f32053e4bc451d24d87e3892d42d01021b61f093e98eb95c0352bb84b0 AS gh-build
+# Docker's hardened Go image has no curl or gzip: BuildKit fetches and checks the
+# source, and apt adds gzip to unpack it.
+FROM dhi.io/golang:1.27.4-debian13-dev@sha256:9a8a57d2e4e8b8539d502f819a8fd9d2827b2fe9da344b0d9a10ecff708165cf AS gh-build
 WORKDIR /src
-RUN curl -fsSL --retry 3 \
-      https://codeload.github.com/cli/cli/tar.gz/4f2cfe92e3499f8581bf39db77e0a1431fa7b55c \
-      -o /tmp/gh-source.tar.gz \
- && echo '0eda9a553f1e191d7d63214dd1373f184a8f922b221387af510e63252c1d5419  /tmp/gh-source.tar.gz' | sha256sum -c - \
+ADD --checksum=sha256:0eda9a553f1e191d7d63214dd1373f184a8f922b221387af510e63252c1d5419 \
+    https://codeload.github.com/cli/cli/tar.gz/4f2cfe92e3499f8581bf39db77e0a1431fa7b55c \
+    /tmp/gh-source.tar.gz
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends gzip \
+ && rm -rf /var/lib/apt/lists/* \
  && tar -xzf /tmp/gh-source.tar.gz --strip-components=1 \
  && rm /tmp/gh-source.tar.gz \
- && go get golang.org/x/net@v0.62.0 \
+ && go get golang.org/x/net@v0.63.0 \
  && go mod verify \
  && CGO_ENABLED=0 go build -trimpath \
       -ldflags='-s -w -X github.com/cli/cli/v2/internal/build.Version=2.103.2 -X github.com/cli/cli/v2/internal/build.Date=2026-10-23' \
@@ -38,32 +42,45 @@ RUN curl -fsSL --retry 3 \
  && /out/gh api --help >/dev/null \
  && /out/gh auth git-credential --help >/dev/null
 
-FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS agent-base
+FROM dhi.io/node:24.22.3-debian13-dev@sha256:50fc8dd8255049096c6e23aada41ef8e7ffc0e1a7ba067a8c2300389e8e5c527 AS agent-base
 ARG TARGETARCH
+# DHI's apt mirror can serve a stale archive after its signed index changes.
+# Request fresh packages while retaining apt's index and archive verification.
+RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-no-cache \
+ && mkdir -p /usr/local/bin && ln -s /usr/bin/node /usr/local/bin/node
 
 # Require fixed apt, OpenSSL and Cyrus SASL packages and refresh cached apt layers.
 # CVE-2026-109518 (apt), CVE-2026-84782 (OpenSSL), CVE-2026-107161 (Cyrus SASL).
+# Keep already-installed hardened packages; libssl-dev still pulls in its
+# matching fixed OpenSSL libraries, and the version checks below enforce them.
 RUN apt-get update -qq \
- && apt-get install -y --no-install-recommends \
-      apt libapt-pkg6.0 build-essential ca-certificates curl ffmpeg fonts-dejavu-core git jq less \
-      libsasl2-2 libsasl2-modules-db libssl-dev libssl3 \
-      openssh-client openssl pkg-config procps python3 python3-venv ripgrep tmux \
- && for package in apt libapt-pkg6.0; do \
-      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.6.2' || exit 1; \
+ && apt-get install -y --no-upgrade --no-install-recommends \
+      apt libapt-pkg7.0 build-essential ca-certificates curl ffmpeg fonts-dejavu-core git jq less \
+      libsasl2-2 libsasl2-modules-db libssl-dev libssl3t64 \
+      openssh-client openssl pkg-config procps python3 python3-venv ripgrep tmux ncurses-term gzip hostname bsdutils \
+ && for package in apt libapt-pkg7.0; do \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.0.4' || exit 1; \
     done \
- && for package in openssl libssl3 libssl-dev; do \
-      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.0.22-1~deb12u2' || exit 1; \
+ && for package in openssl libssl3t64 libssl-dev; do \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.5.9-1~deb13u1' || exit 1; \
     done \
  && for package in libsasl2-2 libsasl2-modules-db; do \
-      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.1.28+dfsg-10+deb12u1' || exit 1; \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.1.28+dfsg1-9' || exit 1; \
     done \
  && rm -rf /var/lib/apt/lists/*
 
 # A local PostgreSQL with pgvector for projects that need a database. Debian's
-# own postgresql-common enables the PGDG repository: bookworm's pgvector
+# own postgresql-common enables the PGDG repository: Debian's pgvector
 # predates HNSW indexes. No cluster ships; the agent runs initdb under HOME,
 # and the shared socket directory lets local clients connect without flags.
-RUN apt-get update -qq \
+# The DHI mirror has served postgresql-common archives that do not match its
+# signed index, and its PostgreSQL builds collide with Debian's helpers. Resolve
+# every PostgreSQL package from the signed Debian and PGDG repositories.
+RUN printf '%s\n' \
+      'Package: postgresql* libpq*' \
+      'Pin: origin "dhi.io"' \
+      'Pin-Priority: -1' > /etc/apt/preferences.d/postgresql-common \
+ && apt-get update -qq \
  && apt-get install -y --no-install-recommends postgresql-common \
  && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
  && sed -i 's/^#*\s*create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf \
@@ -86,24 +103,25 @@ COPY --from=gh-build /out/gh /usr/bin/gh
 COPY --from=uv /uv /uvx /usr/local/bin/
 COPY --from=nitpicker-build /usr/local/cargo/bin/nitpicker /usr/local/bin/nitpicker
 
-# Bookworm seeds new venvs from an old setuptools wheel. Keep the bootstrap
-# wheel and system pip on fixed, checksum-verified versions.
-RUN curl -fsSL \
+# Keep the venv bootstrap wheel and system pip on fixed, checksum-verified
+# versions. Debian 13 no longer seeds setuptools into newly created venvs.
+RUN find /usr/share/python-wheels -maxdepth 1 -name 'setuptools-*.whl' -delete \
+ && curl -fsSL --retry 3 --retry-all-errors \
       "https://files.pythonhosted.org/packages/95/9c/c510029fc6ef33a6275cd2c5d3cecd6613dfd6aa401d57c54f1c18852ccf/setuptools-84.0.0-py3-none-any.whl" \
       -o /usr/share/python-wheels/setuptools-84.0.0-py3-none-any.whl \
  && echo "51a52592b3b99e102b609654876bd65f19f999935166d1352678931132b0c670  /usr/share/python-wheels/setuptools-84.0.0-py3-none-any.whl" | sha256sum -c - \
- && rm /usr/share/python-wheels/setuptools-66.1.1-py3-none-any.whl \
- && curl -fsSL \
+ && curl -fsSL --retry 3 --retry-all-errors \
       "https://files.pythonhosted.org/packages/44/3c/d717024885424591d5376220b5e836c2d5293ce2011523c9de23ff7bf068/pip-25.3-py3-none-any.whl" \
       -o /tmp/pip-25.3-py3-none-any.whl \
  && echo "9655943313a94722b7774661c21049070f6bbb0a1516bf02f7c8d5d9201514cd  /tmp/pip-25.3-py3-none-any.whl" | sha256sum -c - \
- && mkdir -p /usr/local/lib/python3.11/dist-packages \
- && python3 -m zipfile -e /tmp/pip-25.3-py3-none-any.whl /usr/local/lib/python3.11/dist-packages \
+ && mkdir -p /usr/local/lib/python3.13/dist-packages \
+ && python3 -m zipfile -e /tmp/pip-25.3-py3-none-any.whl /usr/local/lib/python3.13/dist-packages \
  && rm /tmp/pip-25.3-py3-none-any.whl \
  && printf '%s\n' '#!/bin/sh' 'exec python3 -m pip "$@"' > /usr/local/bin/pip \
  && chmod 0755 /usr/local/bin/pip \
  && ln -s pip /usr/local/bin/pip3 \
  && python3 -m venv /tmp/agent-python-check \
+ && /tmp/agent-python-check/bin/python -m pip install --no-index --find-links=/usr/share/python-wheels setuptools==84.0.0 \
  && /tmp/agent-python-check/bin/python -c "import setuptools; assert setuptools.__version__ == '84.0.0'" \
  && rm -rf /tmp/agent-python-check
 
@@ -152,6 +170,8 @@ RUN corepack disable \
  && rm -rf /usr/local/lib/node_modules/npm/node_modules/undici \
  && mkdir -p /usr/local/lib/node_modules/npm/node_modules/undici \
  && tar -xzf /tmp/undici.tgz --strip-components=1 -C /usr/local/lib/node_modules/npm/node_modules/undici \
+ && ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
  && curl -fsSL https://registry.npmjs.org/corepack/-/corepack-0.36.0.tgz -o /tmp/corepack.tgz \
  && echo '9128cfe26aee0c99f4fc68c15c6b8b12309a68be0de2c012cdfea2a463cb722f  /tmp/corepack.tgz' | sha256sum -c - \
  && mkdir -p /usr/local/lib/node_modules/corepack \
@@ -186,8 +206,10 @@ RUN { printf '%s\n' \
     } > /tmp/bash.bashrc \
  && mv /tmp/bash.bashrc /etc/bash.bashrc
 
+ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
 ENV HOME=/home/node
-RUN mkdir -p /home/node/workspace /var/run/archestra \
+RUN usermod -s /bin/bash node \
+ && mkdir -p /home/node/workspace /var/run/archestra \
  && chown -R 1000:1000 /home/node /var/run/archestra
 USER 1000:1000
 WORKDIR /home/node/workspace
@@ -203,12 +225,12 @@ RUN --network=none \
 
 FROM agent-base AS agent-claude-code
 USER root
-RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.311 \
+RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.330 \
  && CLAUDE_PACKAGE_DIR=$(pnpm list --global --json @anthropic-ai/claude-code | jq -r '.[0].dependencies["@anthropic-ai/claude-code"].path') \
  && node "$CLAUDE_PACKAGE_DIR/install.cjs" \
  && claude --version \
  && mkdir -p /home/node/.claude \
- && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.311","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
+ && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.330","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
  && printf '%s\n' '{"skipDangerousModePermissionPrompt":true}' > /home/node/.claude/settings.json \
  && chmod 0600 /home/node/.claude.json /home/node/.claude/settings.json \
  && chown -R 1000:1000 /home/node
@@ -231,7 +253,7 @@ RUN --network=none \
 
 FROM agent-base AS agent-codex
 USER root
-RUN pnpm add --global @openai/codex@0.165.0 \
+RUN pnpm add --global @openai/codex@0.172.0 \
  && codex --version \
  && chown -R 1000:1000 /home/node
 USER 1000:1000
@@ -246,7 +268,7 @@ RUN --network=none \
 
 FROM agent-base AS agent-opencode
 USER root
-RUN pnpm add --global opencode-ai@1.19.5 \
+RUN pnpm add --global opencode-ai@1.19.6 \
  && OPENCODE_PACKAGE_DIR="$(pnpm list --global --json opencode-ai | jq -r '.[0].dependencies["opencode-ai"].path')" \
  && node "${OPENCODE_PACKAGE_DIR}/postinstall.mjs" \
  && opencode --version \
@@ -272,18 +294,46 @@ USER root
 # required MCP startup guard and refreshes runtime bindings on session resume.
 COPY --from=uv-hermes /uv /usr/local/bin/uv-hermes
 RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
-    hermes_version=0.22.5 \
- && hermes_commit=bf0203a794a07aac3ff764972ab9087baa4e4f4e \
+    hermes_version=0.23.3 \
+ && hermes_commit=caafe5389ae585ef77387a962aee05b1bcf17029 \
  && git clone --quiet --depth 1 --branch "v${hermes_version}" https://github.com/NousResearch/hermes-agent /opt/hermes \
  && test "$(git -C /opt/hermes rev-parse HEAD)" = "${hermes_commit}" \
  && case "${TARGETARCH}" in amd64) python_target=linux-x64 ;; arm64) python_target=linux-arm64 ;; *) exit 1 ;; esac \
- && set -- $(python3 -c 'import json, sys; a = json.load(open("/opt/hermes/pm/lock.json"))["packages"]["python"]["artifacts"][sys.argv[1]]; print(a["url"], a["sha256"])' "${python_target}") \
+ # Python itself is pinned here, not taken from Hermes' lock: the lock's
+ # CPython 3.14.9 lacks the 3.14.10 fix to the ssl module's denylist of
+ # compromised intermediate certificates. Same python-build-standalone
+ # install_only build, a newer release. Digests from its SHA256SUMS.
+ && case "${TARGETARCH}" in \
+      amd64) set -- x86_64 3fe0d7c0538eb5d190c34582992d26230532551355cbd789fabc6591621cfc07 ;; \
+      arm64) set -- aarch64 e59f83159984a55e719bb3805a0b2b5b281f645769222218084b78b92eedc07f ;; \
+    esac \
+ && set -- "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.14.10+20261110-$1-unknown-linux-gnu-install_only.tar.gz" "$2" \
  && curl -fsSL "$1" -o /tmp/hermes-python.tgz \
  && echo "$2  /tmp/hermes-python.tgz" | sha256sum -c - \
  && mkdir -p /opt/hermes-python \
  && tar -xzf /tmp/hermes-python.tgz -C /opt/hermes-python --strip-components=1 \
  && rm /tmp/hermes-python.tgz \
- && /opt/hermes-python/bin/python3 -c 'import sqlite3, sys; assert sys.version_info[:2] == (3, 14); assert sqlite3.sqlite_version_info >= (3, 51, 3), sqlite3.sqlite_version' \
+ # Hermes builds and runs its TUI on the Node major and pnpm its lock pins,
+ # which are newer than the image's own; both stay private to Hermes. Node is
+ # pinned here to a newer 26.x patch release than the lock's 26.12.1, the same
+ # way as Python above. Digests from its SHASUMS256.txt.
+ && case "${TARGETARCH}" in \
+      amd64) set -- x64 5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864 ;; \
+      arm64) set -- arm64 89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd ;; \
+    esac \
+ && set -- "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-$1.tar.xz" "$2" \
+ && curl -fsSL "$1" -o /tmp/hermes-node.tar.xz \
+ && echo "$2  /tmp/hermes-node.tar.xz" | sha256sum -c - \
+ && mkdir -p /opt/hermes-node \
+ && tar -xJf /tmp/hermes-node.tar.xz -C /opt/hermes-node --strip-components=1 \
+ && rm -rf /tmp/hermes-node.tar.xz /opt/hermes-node/include /opt/hermes-node/share \
+ && set -- $(python3 -c 'import json, sys; a = json.load(open("/opt/hermes/pm/lock.json"))["packages"]["pnpm"]["artifacts"][sys.argv[1]][0]; print(a["url"], a["sha256"])' "${python_target}") \
+ && curl -fsSL "$1" -o /tmp/hermes-pnpm.tgz \
+ && echo "$2  /tmp/hermes-pnpm.tgz" | sha256sum -c - \
+ && mkdir -p /tmp/hermes-pnpm \
+ && tar -xzf /tmp/hermes-pnpm.tgz -C /tmp/hermes-pnpm --strip-components=1 \
+ && rm /tmp/hermes-pnpm.tgz \
+ && /opt/hermes-python/bin/python3 -c 'import sqlite3, sys; assert sys.version_info[:3] >= (3, 14, 10); assert sqlite3.sqlite_version_info >= (3, 51, 3), sqlite3.sqlite_version' \
  && cd /opt/hermes \
  # Upstream's source package uses 0.0.0; stamp the verified release into its metadata.
  && python3 /tmp/agent-image-patches/hermes-release-version.py /opt/hermes "${hermes_version}" \
@@ -291,16 +341,23 @@ RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image
       --python /opt/hermes-python/bin/python3 --compile-bytecode \
  && UV_NO_CONFIG=1 uv-hermes pip install --quiet --python /opt/hermes/.venv/bin/python \
       Pillow==13.0.0 PyJWT==2.14.0 certifi==2026.10.19 urllib3==2.8.0 \
- && LEFTHOOK=0 npm_config_install_links=false node scripts/build/node-deps.mjs --source /opt/hermes --workspace ui-tui \
- && node scripts/build/tui.mjs --source /opt/hermes --out /opt/hermes-tui \
- && rm -rf node_modules ui-tui/node_modules /root/.npm /root/.cache \
+ && PATH="/tmp/hermes-pnpm:/opt/hermes-node/bin:$PATH" LEFTHOOK=0 npm_config_install_links=false \
+      node scripts/build/node-deps.mjs --source /opt/hermes --workspace ui-tui \
+ && PATH="/opt/hermes-node/bin:$PATH" node scripts/build/tui.mjs --source /opt/hermes --out /opt/hermes-tui \
+ && rm -rf node_modules ui-tui/node_modules /root/.npm /root/.cache /tmp/hermes-pnpm \
       website apps tests tests-js evals \
  && .venv/bin/python scripts/write_install_stamp.py --output install-stamp.json \
       --commit "${hermes_commit}" --base-version "${hermes_version}" --distance 0 \
       --source docker --distribution docker --update-mechanism external \
  && printf '%s\n' docker > .install_method \
  # Discard superseded wheels and build-only installers, including pip's vendored packages.
- && rm -rf .git /home/node/.cache/uv /usr/local/bin/uv-hermes \
+ # Hermes runs only HERMES_NODE at runtime; the npm and corepack its Node
+ # tarball bundles are build tools (npm 11.20.0 carries brace-expansion 5.0.9
+ # and undici 6.28.0). The pnpm store holds only the TUI build's packages,
+ # including lefthook's Go binary (go1.27.0, x/net 0.59.0).
+ && rm -rf .git /home/node/.cache/uv /usr/local/bin/uv-hermes /usr/local/share/pnpm/store \
+      /opt/hermes-node/lib/node_modules/npm /opt/hermes-node/lib/node_modules/corepack \
+      /opt/hermes-node/bin/npm /opt/hermes-node/bin/npx /opt/hermes-node/bin/corepack \
       /opt/hermes-python/lib/python3.14/site-packages/pip \
       /opt/hermes-python/lib/python3.14/site-packages/pip-*.dist-info \
       /opt/hermes-python/lib/python3.14/ensurepip \
@@ -309,7 +366,7 @@ RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image
  && hermes --version \
  && chown -R 1000:1000 /home/node
 ENV HERMES_TUI_DIR=/opt/hermes-tui
-ENV HERMES_NODE=/usr/local/bin/node
+ENV HERMES_NODE=/opt/hermes-node/bin/node
 RUN --network=none \
     --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
     /opt/hermes/.venv/bin/python /tmp/agent-image-patches/hermes-tui-mcp-discovery.py \
@@ -362,14 +419,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=b2ff08ca31abc28407286fb03a8ce2502e810ab62471d7f5c2b8bf9bda5153b1 ;; \
-      arm64) grok_arch=arm64; checksum=12e6d37a622c7dbaceab524a90cd69c5aee4f16975dd1a98635f8af07e55357a ;; \
+      amd64) grok_arch=x64; checksum=503284cea97aa1826ab4cd3adb1d183dc0099dcc9950528152f1e1624ec9bf39 ;; \
+      arm64) grok_arch=arm64; checksum=e155b24769b7b97d147da0cdc50fffa9de0d8697e8aae7bff7e2d8b9bc4afbe1 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.70" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.70.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.93" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.93.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \
@@ -397,8 +454,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /tmp/kimi \
  && cd /tmp/kimi \
- && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.3.3)" kimi-code.tgz \
- && echo "dd5f1bc9cb9c7fd2a03d11f6ed2f037b6bb48a9f38fd1cb7169367ea08b9cfd266a041edf6fc626071d9aa231dc837f99cf9b86eff98286c0a1102f8a18a514f  kimi-code.tgz" | sha512sum -c - \
+ && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.7.3)" kimi-code.tgz \
+ && echo "0de9ab0fb7e4c4043941543d4c73ec8adbbbf0dfd555a06b35a6d60ecb657aac69657f1eb9cae5f7fffdda5cd53097dac40cfcdc80ccd51fc8f6368f090b07d6  kimi-code.tgz" | sha512sum -c - \
  && npm install --global --prefix /opt/kimi --ignore-scripts --no-audit --no-fund ./kimi-code.tgz \
  && ln -s /opt/kimi/bin/kimi /usr/local/bin/kimi \
  && cd / && rm -rf /tmp/kimi /root/.npm \
@@ -408,7 +465,8 @@ RUN apt-get update \
 RUN --network=none \
     --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
     python3 /tmp/agent-image-patches/kimi-user-mcp-only.py \
- && python3 /tmp/agent-image-patches/kimi-long-tool-call-ids.py
+ && python3 /tmp/agent-image-patches/kimi-long-tool-call-ids.py \
+ && python3 /tmp/agent-image-patches/kimi-late-mcp-tools.py
 USER 1000:1000
 
 RUN --network=none \
@@ -422,13 +480,13 @@ FROM agent-base AS agent-copilot
 USER root
 ENV COPILOT_AUTO_UPDATE=false
 RUN case "$TARGETARCH" in \
-      amd64) copilot_arch=x64; copilot_checksum=dedae5ca2b104009e5372dc2bd85510d5582fd62bed027c321dedd0f035bc53149f4880cddaa023f283e41b18f0547ae60db38b2382d4ea167e65e727f21d50e ;; \
-      arm64) copilot_arch=arm64; copilot_checksum=2fbff84aad626de51d0fc684fbe72e6c18ebda859f00519ed322a3b98e687b41c3670f101d800fad9841da9efd36483694807cf1112772c7fea96b9554354f8c ;; \
+      amd64) copilot_arch=x64; copilot_checksum=8079c8366f5f7c5ab3f86d7d71052a45ede5b130103b74db763eebec1c7592d66f0b95fa89777f9dfa350d14e3f666a06f9d9a1918aec01df2bc3d65916ebcc5 ;; \
+      arm64) copilot_arch=arm64; copilot_checksum=e30ab66a503e3d7fe101c64c41ea6e2e496b9f6c26388bcd80fbd7db1d10b4e5a89d7adf8b1c4aff1e4088d8a1c81104abe62a523a36f60d1f1f04dd369b47c1 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /opt/copilot \
  && cd /tmp \
- && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.105)" copilot.tgz \
+ && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.114)" copilot.tgz \
  && echo "$copilot_checksum  copilot.tgz" | sha512sum -c - \
  && tar -xzf copilot.tgz --strip-components=1 -C /opt/copilot \
  && test -s /opt/copilot/LICENSE.md \

@@ -6,6 +6,7 @@
 import {
   ARCHESTRA_MCP_CATALOG_ID,
   type archestraApiTypes,
+  DEFAULT_RESOURCE_ACCESS_RELATIONS,
   REQUIRED_OPENAPPA_TOOL_SHORT_NAMES,
   resolveMcpClientServerName,
   type SupportedProvider,
@@ -21,17 +22,24 @@ import {
 } from "@archestra/shared/connection-setup";
 import { useEffect, useMemo, useState } from "react";
 import type { AgentSelectorAgent } from "@/components/agent-selector";
-import { useDefaultMcpGateway } from "@/lib/agent.query";
 import {
   useAgentOptionsByIds,
   useAgentOptionsPage,
 } from "@/lib/agent-options.query";
-import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useDefaultMcpGateway } from "@/lib/agent.query";
+import {
+  useHasPermissions,
+  useScopedCapabilities,
+} from "@/lib/auth/auth.query";
 import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useLlmProxy } from "@/lib/llm-proxy.query";
 import { useGatewayToolPreview } from "@/lib/mcp/gateway-tool-preview.query";
 import { useOrganization } from "@/lib/organization.query";
+import {
+  canUseAnyPlugin,
+  canUsePlugin,
+} from "@/lib/plugins/plugin-eligibility";
 import { isDeliverablePlugin, usePlugins } from "@/lib/plugins/plugin.query";
 import {
   type ConnectSkill,
@@ -163,9 +171,14 @@ export interface ConnectPageData {
   /**
    * OpenAPPA guardrails on the LLM proxy: off, or on with what happens to
    * agents it doesn't support natively (pass through or blocked). null when
-   * this user can't read the setting.
+   * this user can't read the setting. `observing`: they run in Observe, so
+   * calls are checked and recorded but not blocked.
    */
-  guardrails: { name: string; state: "off" | "bypass" | "block" | null };
+  guardrails: {
+    name: string;
+    state: "off" | "bypass" | "block" | null;
+    observing: boolean;
+  };
   /** Can open /settings/connection (admin). */
   canManage: boolean;
   /** What connecting this client would create. */
@@ -270,10 +283,9 @@ export function useConnectPageData({
   });
   const { data: canReadLlmProxy } = useHasPermissions({ llmProxy: ["read"] });
   const { data: canReadSkills } = useHasPermissions({ skill: ["read"] });
-  const { data: canDeliverPlugins } = useHasPermissions(
-    { plugin: ["read", "update"] },
-    "*",
-  );
+  // Plugins are offered by their own `use` grant.
+  const { data: scopedGrants } = useScopedCapabilities();
+  const canDeliverPlugins = canUseAnyPlugin(scopedGrants ?? []);
 
   const { data: defaultGateway, isLoading: defaultGatewayLoading } =
     useDefaultMcpGateway();
@@ -346,9 +358,12 @@ export function useConnectPageData({
 
   const pluginsEnabled = org?.connectionPluginsEnabled === true;
   // Same eligibility and filter the setup uses to bundle plugins.
-  const { data: allPlugins } = usePlugins(
-    pluginsEnabled && canDeliverPlugins === true,
-  );
+  // The plugins the Plugins list shows: the viewer's own and those shared
+  // with them. One an admin reaches only through admin access is not counted
+  // or installed here unasked, as the setup route does not bundle it.
+  const { data: allPlugins } = usePlugins(pluginsEnabled && canDeliverPlugins, {
+    access: DEFAULT_RESOURCE_ACCESS_RELATIONS,
+  });
   // The OS the setup command is for: the browser's, until the user picks the
   // other command.
   const [windows, setWindows] = useState(false);
@@ -362,6 +377,7 @@ export function useConnectPageData({
       .filter(
         (p) =>
           isDeliverablePlugin(p, client.id) &&
+          canUsePlugin(scopedGrants ?? [], p.id) &&
           p.supportedPlatforms.includes(onWindows ? "windows" : "posix"),
       )
       .map((p) => ({
@@ -541,6 +557,7 @@ export function useConnectPageData({
           : guardrails.active
             ? guardrails.unsupportedClientAction
             : "off",
+      observing: guardrails?.active === true && guardrails.mode === "observe",
     },
     canManage: canManage === true,
     footprintFor: () => footprint,

@@ -86,6 +86,70 @@ export const AZURE_BLOB_AUTH_METHOD_LABELS: Record<
   sas_token: "SAS token",
 };
 
+/**
+ * The format each store imposes on where a provider writes. The API schemas
+ * and the form both read these, so a value the connection test would only
+ * refuse later is stopped at the field, with the same words.
+ *
+ * `s3Bucket` and `s3Region` are wider than Amazon's own rules: S3-compatible
+ * stores (MinIO, Ceph, R2) accept capitals, underscores and their own region
+ * names.
+ */
+export const BLOB_PROVIDER_LOCATION_RULES = {
+  s3Bucket: {
+    pattern: /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]{1,253}[A-Za-z0-9]$/,
+    message:
+      "Must be a bucket name (3-255 letters, digits, dots, dashes and underscores, starting and ending with a letter or digit)",
+  },
+  s3Region: {
+    pattern: /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/,
+    message:
+      "Must be a region name such as us-east-1 (letters, digits and dashes)",
+  },
+  gcsBucket: {
+    pattern: /^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$/,
+    message:
+      "Must be a Cloud Storage bucket name (lowercase letters, digits, dashes, dots, underscores)",
+  },
+  azureAccountName: {
+    pattern: /^[a-z0-9]{3,24}$/,
+    message:
+      "Must be a storage account name (3-24 lowercase letters and digits)",
+  },
+  azureContainer: {
+    pattern: /^(?!.*--)[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/,
+    message:
+      "Must be a container name (3-63 lowercase letters, digits and single dashes)",
+  },
+  /**
+   * Folders inside the bucket; empty writes to its root. Object keys are
+   * free text in every store (spaces, any script, `+ @ : , ( )`), so this
+   * refuses only what cannot be a folder name there or is a slip: a folder
+   * named `.` or `..`, a backslash, and control characters (tabs, line
+   * breaks).
+   */
+  keyPrefix: {
+    pattern: /^\/*(?:(?!\.{1,2}(?:\/|$))[^/\\\p{Cc}\p{Zl}\p{Zp}]+(?:\/+|$))*$/u,
+    message:
+      "Must be a folder path such as exports/costs (folder names separated by slashes; no backslashes, tabs or line breaks, and no folder named . or ..)",
+  },
+} as const satisfies Record<string, { pattern: RegExp; message: string }>;
+
+/** The longest key prefix: it leaves room in a 1024-byte object key. */
+export const BLOB_PROVIDER_KEY_PREFIX_MAX_LENGTH = 512;
+
+export type BlobProviderLocationField =
+  keyof typeof BLOB_PROVIDER_LOCATION_RULES;
+
+/** What is wrong with a location value, as its field's message, or null. */
+export function getBlobProviderLocationProblem(
+  field: BlobProviderLocationField,
+  value: string,
+): string | null {
+  const rule = BLOB_PROVIDER_LOCATION_RULES[field];
+  return rule.pattern.test(value.trim()) ? null : rule.message;
+}
+
 /** How often a cost export writes a file. */
 export const CostExportScheduleSchema = z.enum(["hourly", "daily"]);
 export type CostExportSchedule = z.infer<typeof CostExportScheduleSchema>;
@@ -93,7 +157,3 @@ export type CostExportSchedule = z.infer<typeof CostExportScheduleSchema>;
 /** File format of a cost export. */
 export const CostExportFormatSchema = z.enum(["focus_csv"]);
 export type CostExportFormat = z.infer<typeof CostExportFormatSchema>;
-
-export const COST_EXPORT_FORMAT_LABELS: Record<CostExportFormat, string> = {
-  focus_csv: "FOCUS 1.2 (CSV)",
-};

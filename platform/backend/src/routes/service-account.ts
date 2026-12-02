@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  checkNameOnSave,
   parseLabelsParam,
   ResourcePermissionGrantSchema,
   RouteId,
@@ -8,8 +9,14 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { getPermissionsForUserContext, userHasPermission } from "@/auth/utils";
 import { ServiceAccountLabelModel, TeamModel } from "@/models";
+import {
+  type NameClaim,
+  nameClaimAfterCheck,
+} from "@/models/_shared/name-claim";
 import OrganizationRoleModel from "@/models/organization-role";
-import ServiceAccountModel from "@/models/service-account";
+import ServiceAccountModel, {
+  ServiceAccountNameTakenError,
+} from "@/models/service-account";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
   filterReachableServiceAccounts,
@@ -31,6 +38,7 @@ import {
   UpdateServiceAccountBodySchema,
   UpdateServiceAccountTokenBodySchema,
 } from "@/types";
+import { saveWithNameCheck } from "@/utils/name-conflict";
 import {
   BulkDeleteBodySchema,
   BulkIdsSchema,
@@ -88,11 +96,14 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetServiceAccount,
         description: "Get one organization service account",
         tags: ["Service Accounts"],
-        params: ServiceAccountIdParamsSchema,
+        params: z.object({ id: z.string() }),
         response: constructResponseSchema(ServiceAccountDetailResponseSchema),
       },
     },
     async (request, reply) => {
+      if (!ServiceAccountIdParamsSchema.safeParse(request.params).success) {
+        throw new ApiError(404, "Service account not found");
+      }
       await requireServiceAccountAccess({
         organizationId: request.organizationId,
         userId: request.user.id,
@@ -128,6 +139,12 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
+      const checkName = () =>
+        assertServiceAccountNameIsFree({
+          organizationId: request.organizationId,
+          name: request.body.name,
+        });
+      const nameClaim = await checkName();
       await validateRoleOrThrow({
         role: request.body.role,
         organizationId: request.organizationId,
@@ -155,20 +172,28 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
         });
         // SPDX-SnippetEnd
       }
-      const serviceAccount = await ServiceAccountModel.create({
-        organizationId: request.organizationId,
-        name: request.body.name,
-        description: request.body.description,
-        icon: request.body.icon,
-        role: request.body.role,
-        teamId: request.body.teamId,
-        labels: request.body.labels,
-        createdBy: request.user.id,
-        // SPDX-SnippetBegin
-        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        initialPermissionGrants: request.body.initialGrants,
-        // SPDX-SnippetEnd
+      const serviceAccount = await saveWithNameCheck({
+        checked: nameClaim,
+        recheck: checkName,
+        write: (nameClaim) =>
+          ServiceAccountModel.create({
+            organizationId: request.organizationId,
+            name: request.body.name,
+            description: request.body.description,
+            icon: request.body.icon,
+            role: request.body.role,
+            teamId: request.body.teamId,
+            labels: request.body.labels,
+            createdBy: request.user.id,
+            // SPDX-SnippetBegin
+            // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+            // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+            initialPermissionGrants: request.body.initialGrants,
+            // SPDX-SnippetEnd
+            nameClaim,
+          }),
+        isNameViolation: isLostNameRace,
+        taken: () => new ServiceAccountNameTakenError(request.body.name),
       });
 
       return reply.send(serviceAccount);
@@ -194,6 +219,16 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
         id: request.params.id,
         action: "update",
       });
+      const { name } = request.body;
+      const checkName = async () =>
+        name === undefined
+          ? undefined
+          : assertServiceAccountNameIsFree({
+              organizationId: request.organizationId,
+              name,
+              editingId: request.params.id,
+            });
+      const nameClaim = await checkName();
       if (request.body.role) {
         await validateRoleOrThrow({
           role: request.body.role,
@@ -207,11 +242,18 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: request.user.id,
       });
 
-      const serviceAccount = await ServiceAccountModel.update(
-        request.params.id,
-        request.organizationId,
-        request.body,
-      );
+      const serviceAccount = await saveWithNameCheck({
+        checked: nameClaim,
+        recheck: checkName,
+        write: (nameClaim) =>
+          ServiceAccountModel.update(
+            request.params.id,
+            request.organizationId,
+            { ...request.body, nameClaim },
+          ),
+        isNameViolation: isLostNameRace,
+        taken: () => new ServiceAccountNameTakenError(name),
+      });
       if (!serviceAccount) {
         throw new ApiError(404, "Service account not found");
       }
@@ -530,6 +572,36 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
 export default serviceAccountRoutes;
 
 // === Internal helpers
+
+/**
+ * Account names are unique in the organization as a person reads them: case
+ * and spacing do not tell two names apart. The database index only refuses an
+ * exact repeat, so the wider check runs here. An account saved before this
+ * rule keeps its name until it is renamed.
+ */
+async function assertServiceAccountNameIsFree(params: {
+  organizationId: string;
+  name: string;
+  editingId?: string;
+}): Promise<NameClaim> {
+  const check = checkNameOnSave({
+    rows: await ServiceAccountModel.listNames(params.organizationId),
+    name: params.name,
+    editingId: params.editingId,
+  });
+  if (check.conflict) {
+    throw new ServiceAccountNameTakenError(check.conflict.name);
+  }
+  return nameClaimAfterCheck(check);
+}
+
+/**
+ * The model answers a refused name with this error. Thrown by the write, it
+ * means another save took the name after the check passed.
+ */
+function isLostNameRace(error: unknown): boolean {
+  return error instanceof ServiceAccountNameTakenError;
+}
 
 /**
  * A service-account token authenticates with the full permission set of the

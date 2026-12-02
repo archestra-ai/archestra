@@ -218,6 +218,34 @@ export function isInstallerClientId(id: string): id is InstallerClientId {
 }
 
 /**
+ * Every client an administrator can show on the Connect page or make its
+ * default: the apps with an installer, then the ones the page only gives
+ * instructions for. The connection settings API accepts these IDs and no
+ * others; the page's own catalogue (`frontend/src/app/connection/clients.ts`)
+ * must list exactly these plus the generic tile.
+ */
+export const CONNECT_PAGE_CLIENT_IDS = [
+  ...INSTALLER_CLIENT_IDS,
+  "amp",
+  "antigravity",
+  "droid",
+  "hermes-agent",
+  "kiro",
+  "n8n",
+  "openclaw",
+] as const;
+
+/** The tile for any other client. It is always on the page. */
+export const CONNECT_PAGE_GENERIC_CLIENT_ID = "generic";
+
+export function isConnectPageClientId(id: string): boolean {
+  return (
+    id === CONNECT_PAGE_GENERIC_CLIENT_ID ||
+    (CONNECT_PAGE_CLIENT_IDS as readonly string[]).includes(id)
+  );
+}
+
+/**
  * A client's MCP server name that is safe to quote in a prompt or pass in a
  * link: letters, digits, `_`, `.` and `-`. Names with anything else (quotes,
  * spaces, text a crafted link adds) are left out of prompts.

@@ -1,7 +1,6 @@
 "use client";
 
 import type { StatisticsTimeFrame } from "@archestra/shared";
-import { useSearchParams } from "next/navigation";
 import {
   type SetStateAction,
   useCallback,
@@ -9,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useSearchParams } from "@/lib/navigation";
 
 /** Native history keeps explorer changes shareable without refetching the page shell. */
 export function useExplorerUrlState<T>({

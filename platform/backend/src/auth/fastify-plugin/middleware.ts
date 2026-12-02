@@ -46,6 +46,7 @@ import {
   WELL_KNOWN_OAUTH_PREFIX,
   WORKLOAD_IDENTITY_TOKEN_PATH,
 } from "@/routes/route-paths";
+import { isUnknownPageRequest } from "@/server/spa/unknown-page";
 import {
   appIdFromConnectorPath,
   connectorWwwAuthenticate,
@@ -105,6 +106,15 @@ export class Authnz {
       throw new ApiError(401, "Unauthenticated");
     }
 
+    // A user the identity provider deactivated (SCIM) keeps their data, but
+    // their existing sessions and API keys stop working.
+    if (request.user.softDeleted) {
+      throw new ApiError(
+        401,
+        "Your account was deactivated in your identity provider",
+      );
+    }
+
     // Set Sentry user context after successful authentication
     this.setSentryUserContext(request.user);
 
@@ -149,11 +159,19 @@ export class Authnz {
     throw new ApiError(403, error?.message || buildForbiddenErrorMessage({}));
   };
 
-  private shouldSkipAuthCheck = async ({
-    url,
-    method,
-    headers,
-  }: FastifyRequest): Promise<boolean> => {
+  private shouldSkipAuthCheck = async (
+    request: FastifyRequest,
+  ): Promise<boolean> => {
+    const { url, method, headers } = request;
+    // The frontend's documents and static files, and the not-found page for
+    // a URL that is neither a page nor a backend endpoint. Decided by the
+    // route that matched, never by a header the client sends.
+    if (
+      request.routeOptions?.config?.publicFrontendRoute === true ||
+      isUnknownPageRequest(request)
+    ) {
+      return true;
+    }
     // Skip CORS preflight. Fastify can route HEAD to a GET handler, so HEAD
     // must pass through the same authentication and authorization checks.
     if (method === "OPTIONS") {
@@ -755,6 +773,8 @@ export class Authnz {
       banReason: null,
       banExpires: null,
       twoFactorEnabled: false,
+      softDeleted: null,
+      scimProvisioned: null,
     };
     request.organizationId = serviceAccount.organizationId;
     request.serviceAccount = serviceAccount;

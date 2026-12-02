@@ -3,10 +3,10 @@ title: MCP Gateway Authentication
 sidebarTitle: Gateway Authentication
 description: Authenticate a client to an MCP Gateway with OAuth, a platform token, your identity provider's JWT, or a GitHub Actions token
 order: 1
-lastUpdated: 2026-11-11
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Each client proves who it is before the gateway shows any tools. Pick the method by the client you have:
 
@@ -64,7 +64,9 @@ Use a service-account API key for automation; keep personal tokens for calls act
 
 ## Identity Provider JWT
 
-Already signed in to Okta or Entra ID? Send that token. Nobody needs an Archestra token. Use it for an internal app or agent platform that signs people in through your company's single sign-on. Identity providers are an Enterprise feature. See [Pricing Model](/docs/get-started/pricing-model).
+Already signed in to Okta or Entra ID? Send that token. Nobody needs an Archestra token. Use it for an internal app or agent platform that signs people in through your company's single sign-on.
+
+:::enterprise identity providers:::
 
 The call acts as the person in the token. So it can use their own server accounts, and Archestra can [exchange their identity](/docs/mcp/authentication/idp-token-exchange) for a token each MCP server accepts.
 

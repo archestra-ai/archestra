@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { toConsultView } from "@/app/consults/logs/_parts/consult-details";
@@ -18,6 +17,7 @@ import { QueryLoadError } from "@/components/query-load-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { llmSessionConsultHref } from "@/lib/interactions/llm-log-links";
+import { useRouter } from "@/lib/navigation";
 import {
   type ExternalConsult,
   useExternalConsult,

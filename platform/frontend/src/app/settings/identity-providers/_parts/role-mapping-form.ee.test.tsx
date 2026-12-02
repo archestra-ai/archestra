@@ -72,7 +72,7 @@ function TestWrapper({
   strictMode?: boolean;
 }) {
   const form = useForm<IdentityProviderFormValues>({
-    // biome-ignore lint/suspicious/noExplicitAny: test setup
+    // oxlint-disable-next-line typescript/no-explicit-any -- test setup
     resolver: zodResolver(IdentityProviderFormSchema as any),
     defaultValues: {
       providerId,
@@ -223,7 +223,7 @@ describe("RoleMappingForm", () => {
     render(<TestWrapper />);
     expect(
       screen.getByText(
-        "No mapping rules configured. All users will be assigned the default roles.",
+        "No mapping rules yet. All users will be assigned the default roles.",
       ),
     ).toBeInTheDocument();
 
@@ -324,7 +324,7 @@ describe("RoleMappingForm", () => {
     ).not.toBeInTheDocument();
     expect(
       screen.getByText(
-        "No mapping rules configured. All users will be assigned the default roles.",
+        "No mapping rules yet. All users will be assigned the default roles.",
       ),
     ).toBeInTheDocument();
   });

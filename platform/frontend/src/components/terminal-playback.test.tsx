@@ -53,7 +53,8 @@ test("changes wrapping after emulation and keeps geometry, text, colors and link
   expect(playback).toHaveAttribute("data-recorded-rows", "4");
   const red =
     playback.querySelector<HTMLElement>("[style*=color]")?.style.color;
-  expect(red).toBe("rgb(204, 0, 0)");
+  // As written or as a browser reports it.
+  expect(red).toMatch(/^(#cc0000|rgb\(204, 0, 0\))$/);
   const resize = vi.spyOn(Terminal.prototype, "resize");
   const wrap = screen.getByRole("button", { name: "Wrap lines" });
   expect(wrap).toHaveAttribute("aria-pressed", "false");

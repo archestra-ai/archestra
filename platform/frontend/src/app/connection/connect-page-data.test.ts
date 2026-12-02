@@ -52,6 +52,10 @@ vi.mock("@/lib/agent-options.query", () => ({
 }));
 vi.mock("@/lib/auth/auth.query", () => ({
   useHasPermissions: () => ({ data: false }),
+  // Installs any plugin: the tests pick plugins, not permissions.
+  useScopedCapabilities: () => ({
+    data: [{ resource: "plugin", action: "use", scope: "*" }],
+  }),
 }));
 vi.mock("@/lib/mcp/gateway-tool-preview.query", () => ({
   useGatewayToolPreview: () => ({ data: undefined }),
@@ -104,22 +108,23 @@ describe("Connect page installer command", () => {
     mocks.plugins = undefined;
   });
 
-  it.each(
-    INSTALLER_CLIENT_IDS,
-  )("runs the %s command in a POSIX shell with the page's flags", async (clientId) => {
-    const { origin, argv, leftovers } = await runPosixCommand(
-      clientId,
-      ALL_INCLUDED,
-    );
-    expect(argv).toEqual([
-      "--url",
-      origin,
-      "--client",
-      clientId,
-      ...(clientId === "pi" ? ["--exclude", "plugins"] : []),
-    ]);
-    expect(leftovers).toEqual([]);
-  });
+  it.each(INSTALLER_CLIENT_IDS)(
+    "runs the %s command in a POSIX shell with the page's flags",
+    async (clientId) => {
+      const { origin, argv, leftovers } = await runPosixCommand(
+        clientId,
+        ALL_INCLUDED,
+      );
+      expect(argv).toEqual([
+        "--url",
+        origin,
+        "--client",
+        clientId,
+        ...(clientId === "pi" ? ["--exclude", "plugins"] : []),
+      ]);
+      expect(leftovers).toEqual([]);
+    },
+  );
 
   it("passes the parts left out as --exclude, in setup order", async () => {
     const { origin, argv, leftovers } = await runPosixCommand("codex", {

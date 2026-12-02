@@ -11,8 +11,10 @@ import {
 } from "@archestra/shared";
 import { z } from "zod";
 import { userHasPermission } from "@/auth";
+import { getPluginPermissionChecker } from "@/auth/plugin-permissions";
 import { PluginModel, PluginTeamModel } from "@/models";
 import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
+import { findPluginNameProblem } from "@/plugins/plugin-name";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
   ApiError,
@@ -51,11 +53,12 @@ import type { ArchestraContext } from "./types";
 /**
  * Plugin management chat tools, mirroring the skill management tools.
  *
- * Plugins are client-native executable payloads (hooks, skills, scripts), so
- * the permission split is stricter than skills: `list_plugins` needs only
- * plugin:read and returns catalog metadata, while everything that touches
- * file bytes — `get_plugin`, and every mutation — requires plugin:admin,
- * matching the REST routes. GitHub-sourced plugin bytes stay read-only here,
+ * Like skills, access to one plugin is a grant on it: `list_plugins` lists the
+ * plugins the caller can read, `get_plugin` needs `read` on the plugin, and
+ * `update_plugin`, `edit_plugin` and `delete_plugin` need `update` or
+ * `delete` on it, matching the REST routes. `create_plugin` needs
+ * plugin:create, and the author starts with full access to what they create.
+ * GitHub-sourced plugin bytes stay read-only here,
  * exactly as in the UI: source updates go through the review-and-approve
  * flow, which is deliberately not reproduced in chat.
  */
@@ -121,17 +124,15 @@ const UpdatePluginToolSchema = z
       .max(1_000)
       .optional()
       .describe("What the plugin does."),
-    enabled: z
-      .boolean()
-      .optional()
-      .describe(
-        "Disabled plugins are left out of future setup commands; already-installed copies are unaffected.",
-      ),
     supportedPlatforms: z
       .array(PluginPlatformSchema)
       .min(1)
       .optional()
       .describe("Operating systems the payload supports."),
+    clientType: ClientTypeSchema.optional().describe(
+      "The coding client the plugin is for. Manual plugins only. The files " +
+        "are left as they are, so they have to suit the new client's layout.",
+    ),
     baseContentHash: z
       .string()
       .min(1)
@@ -243,8 +244,7 @@ const registry = defineArchestraTools([
     description:
       "List the plugins available to you in this organization — one line per " +
       "plugin with its id, client, platforms, visibility, and file count. " +
-      "Call get_plugin with a plugin id to read its files (requires the " +
-      "plugin admin permission).",
+      "Call get_plugin with a plugin id to read its files.",
     schema: ListPluginsSchema,
     async handler({ args, context }) {
       const ctx = requireUserContext(context);
@@ -252,14 +252,8 @@ const registry = defineArchestraTools([
         return errorResult("This tool requires an authenticated user session.");
       }
 
-      const isAdmin = await ResourcePermissions.allows({
-        userId: ctx.userId,
-        organizationId: ctx.organizationId,
-        resource: "plugin",
-        scope: "*",
-        action: "update",
-      });
-      const accessiblePluginIds = isAdmin
+      const checker = await getPluginPermissionChecker(ctx);
+      const accessiblePluginIds = checker.canReadAll
         ? undefined
         : await PluginTeamModel.getUserAccessiblePluginIds({
             organizationId: ctx.organizationId,
@@ -285,11 +279,10 @@ const registry = defineArchestraTools([
           plugin.sourceKind === "github"
             ? `${plugin.sourceProvider ?? "github"} ${plugin.sourceRepo ?? ""}`.trim()
             : "manual";
-        const state = plugin.enabled ? "enabled" : "disabled";
         return (
           `- "${plugin.displayName}" (id: ${plugin.id}) — ` +
           `${plugin.clientType}, ${plugin.supportedPlatforms.join("/")}, ` +
-          `${plugin.scope}, ${state}, ${plugin.fileCount} file(s), ${source}`
+          `${plugin.scope}, ${plugin.fileCount} file(s), ${source}`
         );
       });
       return successResult(lines.join("\n"));
@@ -309,7 +302,7 @@ const registry = defineArchestraTools([
       if (!ctx) {
         return errorResult("This tool requires an authenticated user session.");
       }
-      const permissionError = await pluginActionError(ctx, "read");
+      const permissionError = await pluginActionError(ctx, args.id, "read");
       if (permissionError) return permissionError;
 
       const plugin = await PluginModel.findById({
@@ -339,8 +332,23 @@ const registry = defineArchestraTools([
       if (!ctx) {
         return errorResult("This tool requires an authenticated user session.");
       }
-      const permissionError = await pluginActionError(ctx, "create");
-      if (permissionError) return permissionError;
+      if (
+        !(await userHasPermission(
+          ctx.userId,
+          ctx.organizationId,
+          "plugin",
+          "create",
+        ))
+      )
+        return errorResult("This tool requires plugin:create permission.");
+
+      const nameProblem = await findPluginNameProblem({
+        organizationId: ctx.organizationId,
+        clientType: args.clientType,
+        displayName: args.displayName,
+        creatorUserId: ctx.userId,
+      });
+      if (nameProblem) return errorResult(nameProblem);
 
       if (args.initialGrants?.length) {
         // SPDX-SnippetBegin
@@ -403,7 +411,7 @@ const registry = defineArchestraTools([
       if (!ctx) {
         return errorResult("This tool requires an authenticated user session.");
       }
-      const permissionError = await pluginActionError(ctx, "update");
+      const permissionError = await pluginActionError(ctx, args.id, "update");
       if (permissionError) return permissionError;
 
       const existing = await PluginModel.findById({
@@ -413,6 +421,29 @@ const registry = defineArchestraTools([
       if (!existing) return unknownPluginError(args.id);
       const githubFilesError = checkManualFilesUpdate(existing, args.files);
       if (githubFilesError) return errorResult(githubFilesError);
+      const clientChanged =
+        args.clientType !== undefined &&
+        args.clientType !== existing.clientType;
+      if (clientChanged && existing.sourceKind === "github") {
+        return errorResult(
+          "A Git plugin's client is the one its repository was imported for. Import the repository again for another client.",
+        );
+      }
+      // As on PUT /api/plugins/:id: a rename or a move to another client.
+      const displayName = args.displayName ?? existing.displayName;
+      if (
+        existing.sourceKind !== "github" &&
+        (clientChanged ||
+          displayName.toLowerCase() !== existing.displayName.toLowerCase())
+      ) {
+        const nameProblem = await findPluginNameProblem({
+          organizationId: ctx.organizationId,
+          clientType: args.clientType ?? existing.clientType,
+          displayName,
+          existing,
+        });
+        if (nameProblem) return errorResult(nameProblem);
+      }
 
       const { id, baseContentHash, ...input } = args;
       const plugin = await PluginModel.update({
@@ -455,7 +486,7 @@ const registry = defineArchestraTools([
       if (!ctx) {
         return errorResult("This tool requires an authenticated user session.");
       }
-      const permissionError = await pluginActionError(ctx, "update");
+      const permissionError = await pluginActionError(ctx, args.id, "update");
       if (permissionError) return permissionError;
 
       const plugin = await PluginModel.findById({
@@ -570,7 +601,7 @@ const registry = defineArchestraTools([
       if (!ctx) {
         return errorResult("This tool requires an authenticated user session.");
       }
-      const permissionError = await pluginActionError(ctx, "delete");
+      const permissionError = await pluginActionError(ctx, args.id, "delete");
       if (permissionError) return permissionError;
 
       const existing = await PluginModel.findById({
@@ -609,34 +640,21 @@ function requireUserContext(context: ArchestraContext): UserContext | null {
 }
 
 /**
- * TOOL_PERMISSIONS applies the action-specific role permission. Plugins are
- * executable bytes, so reading them and changing or removing an existing
- * plugin also need `update` on every plugin — the grant at `*` the retired
- * `plugin:admin` role action became. Creating one takes `plugin:create` alone.
- * Both match the REST routes (plugin.routes.ts).
+ * The action on this one plugin, through its grants. A caller who cannot read
+ * the plugin is told it does not exist, as the REST routes answer 404.
  */
 async function pluginActionError(
   ctx: UserContext,
-  action: "read" | "create" | "update" | "delete",
+  pluginId: string,
+  action: "read" | "update" | "delete",
 ) {
-  const [allowed, isPluginAdmin] = await Promise.all([
-    userHasPermission(ctx.userId, ctx.organizationId, "plugin", action),
-    action === "create" ||
-      ResourcePermissions.allows({
-        userId: ctx.userId,
-        organizationId: ctx.organizationId,
-        resource: "plugin",
-        scope: "*",
-        action: "update",
-      }),
-  ]);
-  if (!allowed)
-    return errorResult(`This tool also requires plugin:${action} permission.`);
-  return isPluginAdmin
-    ? null
-    : errorResult(
-        "This tool requires permission to manage every plugin in the organization.",
-      );
+  const checker = await getPluginPermissionChecker(ctx);
+  if (checker.allowsScoped(pluginId, action)) return null;
+  if (!checker.allowsScoped(pluginId, "read"))
+    return unknownPluginError(pluginId);
+  return errorResult(
+    `You do not have permission to ${action} plugin "${pluginId}".`,
+  );
 }
 
 function unknownPluginError(id: string) {

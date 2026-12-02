@@ -1,12 +1,14 @@
 import { ChatErrorCode, type ChatErrorResponse } from "@archestra/shared";
 import type { UIMessageChunk } from "ai";
-import { A2AProtocolTaskState } from "@/agents/a2a/a2a-protocol";
 import {
   type A2AExecuteResult,
   executeA2AMessage,
 } from "@/agents/a2a-executor";
+import { A2AProtocolTaskState } from "@/agents/a2a/a2a-protocol";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { hasAnyAgentTypeAdminPermission } from "@/auth";
+import { personUserId } from "@/auth/service-account-user-id";
+import { actorFromUserId } from "@/auth/service-account-user-id";
 import logger from "@/logging";
 import {
   A2ATaskModel,
@@ -15,24 +17,29 @@ import {
   AgentTeamModel,
   ScheduleTriggerModel,
   ScheduleTriggerRunModel,
+  ServiceAccountModel,
   UserModel,
 } from "@/models";
 import { metrics } from "@/observability";
+import { productAnalytics } from "@/observability/product-analytics";
 import { ProviderError } from "@/routes/chat/errors";
 import { activeChatRunService } from "@/services/active-chat-run";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
 import { startDetachedAgentTask } from "@/services/agent-runtime/start-task";
+import { SERVICE_ACCOUNT_SCHEDULE_NEEDS_RUNTIME } from "@/services/schedule-trigger-management";
 import {
   createAndLinkRunConversation,
   persistRunConversationMessages,
   persistRunUserMessage,
   recordRunConversationError,
 } from "@/services/scheduled-run-conversation";
-import type { Conversation } from "@/types";
+import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
+import type { Conversation, TaskHandlerContext } from "@/types";
 import { hasUnavailableScheduleReview } from "./schedule-review-outcome";
 
 export async function handleScheduleTriggerRunExecution(
   payload: Record<string, unknown>,
+  context?: TaskHandlerContext,
 ): Promise<void> {
   const runId = typeof payload.runId === "string" ? payload.runId : null;
   if (!runId) {
@@ -68,6 +75,14 @@ export async function handleScheduleTriggerRunExecution(
     return;
   }
 
+  productAnalytics.capture("schedule_trigger_run_started", {
+    userId: personUserId(run.initiatedByUserId),
+    properties: {
+      run_kind: run.runKind,
+      in_project: Boolean(trigger.projectId),
+    },
+  });
+
   const triggerAgent = await AgentModel.findById(trigger.agentId);
   const agentName = triggerAgent?.name ?? "unknown";
 
@@ -80,23 +95,57 @@ export async function handleScheduleTriggerRunExecution(
   let runConversation: Conversation | null = null;
   let executeResult: A2AExecuteResult | null = null;
   const abortController = new AbortController();
+  // The worker aborts this once it stops waiting for in-flight tasks on
+  // shutdown. Combined rather than listened to, so nothing accumulates on the
+  // worker-lifetime signal.
+  const shutdownSignal = context?.shutdownSignal;
+  const abortSignal = shutdownSignal
+    ? AbortSignal.any([abortController.signal, shutdownSignal])
+    : abortController.signal;
+  // A run cut short by this process shutting down is not a failed run: it goes
+  // back to the queue and starts again on a live replica.
+  let interruptedByShutdown = false;
   let eventWriter: WritableStreamDefaultWriter<UIMessageChunk> | undefined;
   let terminalReady: Promise<void> | undefined;
   let stopPolling: (() => void) | undefined;
   let activeRunId: string | undefined;
-  // A user Stop settles the run as cancelled, not failed. Other aborts (a lost
-  // replay writer, server shutdown) remain failures.
+  // A user Stop settles the run as cancelled, not failed. A server shutdown
+  // re-queues the run; other aborts (a lost replay writer) remain failures.
   const wasStoppedByUser = async () => {
-    if (!activeRunId || !abortController.signal.aborted) return false;
+    if (!activeRunId || !abortSignal.aborted) return false;
     const activeRun = await ActiveChatRunModel.findById(activeRunId);
     return !!activeRun?.stopRequestedAt;
   };
 
   try {
-    const actor = await UserModel.getById(trigger.actorUserId);
-    if (!actor) {
-      throw new Error("Scheduled trigger actor no longer exists");
+    // The actor is a person or a service account; `actor.id` is its principal
+    // id either way, which the permission checks below take.
+    const principal = actorFromUserId(trigger.actorUserId);
+    if (principal.kind === "serviceAccount") {
+      const serviceAccount = await ServiceAccountModel.findById(
+        principal.id,
+        trigger.organizationId,
+      );
+      if (!serviceAccount) {
+        throw new Error("Scheduled trigger actor no longer exists");
+      }
+      if (serviceAccount.disabled) {
+        throw new Error(
+          "Scheduled trigger actor is a disabled service account",
+        );
+      }
+    } else {
+      const user = await UserModel.getById(principal.id);
+      if (!user) {
+        throw new Error("Scheduled trigger actor no longer exists");
+      }
+      if (user.softDeleted) {
+        throw new Error(
+          "Scheduled trigger actor was deactivated in the identity provider",
+        );
+      }
     }
+    const actor = { id: trigger.actorUserId };
     const userIsAgentAdmin = await hasAnyAgentTypeAdminPermission({
       userId: actor.id,
       organizationId: trigger.organizationId,
@@ -125,8 +174,8 @@ export async function handleScheduleTriggerRunExecution(
     if (resolveAgentRuntime(triggerAgent)) {
       await startDetachedAgentTask({
         actor: {
-          kind: "user",
-          id: actor.id,
+          kind: principal.kind,
+          id: principal.id,
           organizationId: trigger.organizationId,
         },
         agentId: trigger.agentId,
@@ -169,6 +218,12 @@ export async function handleScheduleTriggerRunExecution(
       // The periodic scheduler settles the run from the durable task outcome.
       // Returning from launch is not successful execution.
       return;
+    }
+
+    // A chat conversation belongs to a person, so a service account's
+    // schedule runs only in an Agent Runtime, which records its own run.
+    if (principal.kind === "serviceAccount") {
+      throw new Error(SERVICE_ACCOUNT_SCHEDULE_NEEDS_RUNTIME);
     }
 
     // For a project-scoped trigger, materialize the run's chat conversation up
@@ -237,10 +292,10 @@ export async function handleScheduleTriggerRunExecution(
       conversationId,
       source: "schedule-trigger",
       scheduleTriggerRunId: run.id,
-      abortSignal: abortController.signal,
+      abortSignal,
       onUiMessageChunk: writer ? (chunk) => writer.write(chunk) : undefined,
     });
-    if (abortController.signal.aborted) {
+    if (abortSignal.aborted) {
       throw new Error("Scheduled run was stopped before completion");
     }
     if (
@@ -261,6 +316,19 @@ export async function handleScheduleTriggerRunExecution(
     if (error instanceof ScheduledRuntimeAlreadyStartedError) return;
     if (await wasStoppedByUser()) {
       status = "cancelled";
+    } else if (shutdownSignal?.aborted || activeChatRunService.shuttingDown) {
+      interruptedByShutdown = true;
+      // Settles only this attempt's replay stream; the run itself stays running.
+      status = "failed";
+      errorMessage = RESTART_INTERRUPTION_MESSAGE;
+      logger.info(
+        {
+          runId: run.id,
+          triggerId: run.triggerId,
+          error: error instanceof Error ? error.message : String(error),
+        },
+        "Scheduled trigger run interrupted by shutdown, re-queueing",
+      );
     } else {
       status = "failed";
       errorMessage = formatScheduleTriggerExecutionError(
@@ -282,6 +350,26 @@ export async function handleScheduleTriggerRunExecution(
         "Scheduled trigger run failed",
       );
     }
+  }
+
+  if (interruptedByShutdown) {
+    // Close this attempt's replay so the conversation is free for the next
+    // attempt, but leave the transcript and the run row alone: the run is still
+    // 'running', and the re-delivered task executes it again from the start.
+    if (eventWriter) {
+      try {
+        await eventWriter.close();
+      } catch (error) {
+        logger.warn(
+          { runId: run.id, error },
+          "Scheduled run event stream closed",
+        );
+      } finally {
+        await terminalReady;
+        stopPolling?.();
+      }
+    }
+    throw new TaskInterruptedByShutdownError();
   }
 
   // For a project-scoped run with an executor result (including a normally
@@ -384,5 +472,8 @@ function formatScheduleTriggerExecutionError(errorMessage: string): string {
 
   return `${errorMessage} Scheduled triggers need a different chat-capable model for this agent. Pick a model that supports standard text and tool execution for scheduled runs, then try again.`;
 }
+
+const RESTART_INTERRUPTION_MESSAGE =
+  "The server restarted during this scheduled run. The run is starting again.";
 
 class ScheduledRuntimeAlreadyStartedError extends Error {}

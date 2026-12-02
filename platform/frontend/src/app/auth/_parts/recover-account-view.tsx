@@ -2,7 +2,6 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
-import { useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
@@ -23,6 +22,7 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { useVerifyBackupCodeMutation } from "@/lib/auth/two-factor.query";
+import { useSearchParams } from "@/lib/navigation";
 import { getValidatedRedirectPath } from "@/lib/utils/redirect-validation";
 
 const RecoverAccountFormSchema = z.object({

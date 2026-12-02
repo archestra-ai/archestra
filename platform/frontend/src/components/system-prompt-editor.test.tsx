@@ -23,59 +23,59 @@ describe("SystemPromptEditor", () => {
     mockGetVisibleDocsUrl.mockImplementation((href) => href);
   });
 
-  it.each([
-    true,
-    false,
-  ])("opens templating help without submitting or losing instructions (docs visible: %s)", async (docsVisible) => {
-    const docsUrl = "https://archestra.ai/docs/agents#prompt-templates";
-    mockGetFrontendDocsUrl.mockReturnValue(docsVisible ? docsUrl : null);
-    const user = userEvent.setup();
-    const onSubmit = vi.fn((event) => event.preventDefault());
-    const onChange = vi.fn();
-    render(
-      <form onSubmit={onSubmit}>
-        <SystemPromptEditor
-          value="Help with release notes."
-          onChange={onChange}
-        />
-      </form>,
-    );
+  it.each([true, false])(
+    "opens templating help without submitting or losing instructions (docs visible: %s)",
+    async (docsVisible) => {
+      const docsUrl = "https://archestra.ai/docs/agents#prompt-templates";
+      mockGetFrontendDocsUrl.mockReturnValue(docsVisible ? docsUrl : null);
+      const user = userEvent.setup();
+      const onSubmit = vi.fn((event) => event.preventDefault());
+      const onChange = vi.fn();
+      render(
+        <form onSubmit={onSubmit}>
+          <SystemPromptEditor
+            value="Help with release notes."
+            onChange={onChange}
+          />
+        </form>,
+      );
 
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "More info" }));
-    const dialog = screen.getByRole("dialog", {
-      name: "Templating Cheat Sheet",
-    });
-    expect(
-      within(dialog).getByRole("table", {
-        name: "Template variables and helpers",
-      }),
-    ).toBeVisible();
-    expect(
-      within(dialog).getByRole("row", { name: /\{\{user.teams\}\}/ }),
-    ).toHaveTextContent("Team names the user belongs to (array)");
-    expect(
-      within(dialog).getByRole("row", { name: /\{\{currentTime\}\}/ }),
-    ).toHaveTextContent("HH:MM:SS UTC");
-    expect(
-      within(dialog).getByRole("link", { name: /Handlebars/ }),
-    ).toHaveAttribute("href", "https://handlebarsjs.com/");
-    const docsLink = within(dialog).queryByRole("link", {
-      name: /Templating documentation/,
-    });
-    if (docsVisible) {
-      expect(docsLink).toHaveAttribute("href", docsUrl);
-    } else {
-      expect(docsLink).not.toBeInTheDocument();
-    }
-    await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByTestId("editor")).toHaveValue(
-      "Help with release notes.",
-    );
-    expect(onSubmit).not.toHaveBeenCalled();
-    expect(onChange).not.toHaveBeenCalled();
-  });
+      expect(screen.queryByRole("link")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "More info" }));
+      const dialog = screen.getByRole("dialog", {
+        name: "Templating Cheat Sheet",
+      });
+      expect(
+        within(dialog).getByRole("table", {
+          name: "Template variables and helpers",
+        }),
+      ).toBeVisible();
+      expect(
+        within(dialog).getByRole("row", { name: /\{\{user.teams\}\}/ }),
+      ).toHaveTextContent("Team names the user belongs to (array)");
+      expect(
+        within(dialog).getByRole("row", { name: /\{\{currentTime\}\}/ }),
+      ).toHaveTextContent("HH:MM:SS UTC");
+      expect(
+        within(dialog).getByRole("link", { name: /Handlebars/ }),
+      ).toHaveAttribute("href", "https://handlebarsjs.com/");
+      const docsLink = within(dialog).queryByRole("link", {
+        name: /Templating documentation/,
+      });
+      if (docsVisible) {
+        expect(docsLink).toHaveAttribute("href", docsUrl);
+      } else {
+        expect(docsLink).not.toBeInTheDocument();
+      }
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.getByTestId("editor")).toHaveValue(
+        "Help with release notes.",
+      );
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(onChange).not.toHaveBeenCalled();
+    },
+  );
 
   it("lists the template variables and examples available to agents", async () => {
     const user = userEvent.setup();

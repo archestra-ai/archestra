@@ -165,23 +165,21 @@ describe("skillSandboxRuntimeService", () => {
     ).rejects.toBeInstanceOf(SkillSandboxError);
   });
 
-  test.each([
-    0,
-    -1,
-    1.5,
-    Number.NaN,
-  ])("runCommand rejects invalid timeoutSeconds=%s before initializing", async (timeoutSeconds) => {
-    const enabled = enableService();
+  test.each([0, -1, 1.5, Number.NaN])(
+    "runCommand rejects invalid timeoutSeconds=%s before initializing",
+    async (timeoutSeconds) => {
+      const enabled = enableService();
 
-    await expect(
-      enabled.runCommand({
-        sandboxId: asSandboxId(crypto.randomUUID()),
-        caller: { userId: "u", organizationId: "o" },
-        command: "echo hi",
-        timeoutSeconds,
-      }),
-    ).rejects.toThrow("timeoutSeconds must");
-  });
+      await expect(
+        enabled.runCommand({
+          sandboxId: asSandboxId(crypto.randomUUID()),
+          caller: { userId: "u", organizationId: "o" },
+          command: "echo hi",
+          timeoutSeconds,
+        }),
+      ).rejects.toThrow("timeoutSeconds must");
+    },
+  );
 
   test("runCommand rejects empty commands", async () => {
     const enabled = enableService();

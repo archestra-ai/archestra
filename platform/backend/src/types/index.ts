@@ -93,6 +93,7 @@ export * from "./organization";
 export * from "./plugin";
 export * from "./plugin-marketplace";
 export * from "./plugin-skill";
+export * from "./product-analytics";
 export * from "./project";
 export * from "./role";
 export * from "./runtime-credential-connection";

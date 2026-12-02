@@ -1,10 +1,12 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const { createPool } = vi.hoisted(() => ({ createPool: vi.fn() }));
+
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({
     alt,
     ...props
@@ -14,7 +16,7 @@ vi.mock("next/image", () => ({
 }));
 vi.mock("@/lib/model-pools.query", () => ({
   useModelPools: vi.fn(),
-  useCreateModelPool: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useCreateModelPool: () => ({ mutate: createPool, isPending: false }),
   useUpdateModelPool: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 vi.mock("@/lib/llm-provider-api-keys.query", () => ({
@@ -38,6 +40,16 @@ import {
 import { PoolDialog } from "./pool-dialog";
 
 const NOW = Date.now();
+
+/**
+ * A bench that is still running when the assertion reads it. Taken from the
+ * clock at the call, not at module load: under a loaded CI runner the tests
+ * late in this file start well after `NOW`, and a short bench measured from
+ * it has already expired.
+ */
+function benchedUntilLater(): string {
+  return new Date(Date.now() + 10 * 60_000).toISOString();
+}
 
 function pool(benchedUntil: string | null): ModelPool {
   return {
@@ -73,6 +85,7 @@ function pool(benchedUntil: string | null): ModelPool {
 
 describe("PoolDialog", () => {
   beforeEach(() => {
+    createPool.mockReset();
     vi.mocked(useSession).mockReturnValue({ data: null } as ReturnType<
       typeof useSession
     >);
@@ -87,6 +100,76 @@ describe("PoolDialog", () => {
     } as unknown as ReturnType<typeof useAppearanceSettings>);
   });
 
+  it("creates a pool with timeouts, rate-limit retries and member overrides", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useModelPools).mockReturnValue({
+      data: [],
+    } as unknown as ReturnType<typeof useModelPools>);
+    const onOpenChange = vi.fn();
+    render(<PoolDialog pool={null} onOpenChange={onOpenChange} />);
+    await user.click(screen.getByRole("combobox", { name: "Model name" }));
+    await user.type(
+      screen.getByPlaceholderText("Search or type a model name"),
+      "glm-5{Enter}",
+    );
+    await user.click(screen.getByRole("button", { name: "Add member" }));
+    const failover = screen.getByRole("button", { name: "Failover" });
+    const submit = screen.getByRole("button", { name: "Create pool" });
+    expect(
+      screen.queryByRole("button", { name: "Connect" }),
+    ).not.toBeInTheDocument();
+    expect(submit).toBeEnabled();
+    await user.click(failover);
+
+    await user.type(screen.getByLabelText("Stream timeout"), "45");
+    const overrideRow = screen
+      .getByLabelText("Retries", { selector: "#member-0-retry-numRetries" })
+      .closest("li");
+    if (!overrideRow)
+      throw new Error("Retry override is outside its member row");
+    await user.click(
+      within(overrideRow).getByRole("button", {
+        name: "Retries by error type",
+      }),
+    );
+    await user.type(
+      screen.getByLabelText("Rate limits (429)", {
+        selector: "#member-0-retry-rateLimitError",
+      }),
+      "4",
+    );
+    await user.click(screen.getByRole("button", { name: "Pool" }));
+    expect(
+      screen.getByRole("combobox", { name: "Model name" }),
+    ).toHaveTextContent("glm-5");
+    // A rejected request does not call the success handler. The form stays
+    // open with its values so the user can correct the problem and retry.
+    await user.click(submit);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await user.click(failover);
+    expect(screen.getByLabelText("Stream timeout")).toHaveValue("45");
+
+    createPool.mockImplementationOnce((_input, { onSuccess }) => {
+      onSuccess(pool(null));
+    });
+    await user.click(submit);
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+    expect(createPool).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        name: "glm-5",
+        streamTimeoutSeconds: 45,
+        members: [
+          expect.objectContaining({
+            providerApiKeyId: "key",
+            modelId: "glm-5",
+            retrySettings: { retryPolicy: { rateLimitError: 4 } },
+          }),
+        ],
+      }),
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
+  });
+
   it("shows the retry defaults and keeps Save off for out-of-range values", async () => {
     const user = userEvent.setup();
     const saved = pool(null);
@@ -96,6 +179,13 @@ describe("PoolDialog", () => {
     render(<PoolDialog pool={saved} onOpenChange={() => {}} />);
     await user.click(screen.getByRole("button", { name: /Failover/ }));
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    const providerRows = screen
+      .getAllByRole("listitem")
+      .filter((row) => within(row).queryByText("Z.ai", { exact: true }));
+    expect(providerRows).toHaveLength(2);
+    for (const row of providerRows) {
+      expect(within(row).getByRole("img", { name: "Zhipu AI" })).toBeVisible();
+    }
     const retries = screen.getByLabelText("Retries", {
       selector: "#pool-retry-numRetries",
     });
@@ -168,7 +258,7 @@ describe("PoolDialog", () => {
     await user.type(weight, "5");
 
     // The 5 s refetch brings a new pool object: the member is now benched.
-    const refetched = pool(new Date(NOW + 20_000).toISOString());
+    const refetched = pool(benchedUntilLater());
     vi.mocked(useModelPools).mockReturnValue({
       data: [refetched],
     } as unknown as ReturnType<typeof useModelPools>);
@@ -203,6 +293,14 @@ describe("PoolDialog", () => {
     expect(
       screen.getByRole("textbox", { name: "Provider key" }),
     ).toHaveAttribute("readonly");
+
+    await user.click(screen.getByRole("button", { name: /Failover/ }));
+    const row = screen.getByText("Owner's Copilot").closest("li");
+    if (!row) throw new Error("Provider label is outside its member row");
+    expect(
+      within(row).getByRole("img", { name: "GitHub Copilot" }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /^Pool/ }));
     await user.type(screen.getByLabelText("Stream timeout"), "60");
     expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
     await user.click(
@@ -256,8 +354,7 @@ describe("PoolDialog", () => {
         id: modelId,
         modelId,
         priority: index < 2 ? 1 : 2,
-        benchedUntil:
-          modelId === "e" ? new Date(NOW + 20_000).toISOString() : null,
+        benchedUntil: modelId === "e" ? benchedUntilLater() : null,
       })),
     } as ModelPool;
     vi.mocked(useModelPools).mockReturnValue({

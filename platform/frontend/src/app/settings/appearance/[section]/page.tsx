@@ -1,12 +1,8 @@
-import { notFound } from "next/navigation";
+import { notFound, useParams } from "@/lib/navigation";
 import { APPEARANCE_PAGES } from "../_parts/appearance-pages";
 
-export default async function AppearanceSectionPage({
-  params,
-}: {
-  params: Promise<{ section: string }>;
-}) {
-  const { section } = await params;
+export default function AppearanceSectionPage() {
+  const { section } = useParams<{ section: string }>();
   if (!APPEARANCE_PAGES.some((page) => page.id === section)) notFound();
   return null;
 }

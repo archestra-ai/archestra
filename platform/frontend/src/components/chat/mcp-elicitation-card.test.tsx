@@ -112,7 +112,7 @@ describe("McpElicitationCard", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the reviewed arguments immediately beside the approval controls", async () => {
+  it("asks about the reviewed call as a question, with its arguments beside the approval controls", async () => {
     const user = userEvent.setup();
     const onRespond = vi.fn().mockResolvedValue(true);
     const request = openappaReview();
@@ -122,8 +122,14 @@ describe("McpElicitationCard", () => {
 
     const card = screen.getByTestId("mcp-elicitation-card");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByText("archestra__todo_write")).toBeInTheDocument();
-    expect(screen.getByText("Approval requested")).toBeInTheDocument();
+    // The question names the call. It is not laid out as that call's own
+    // card: no call status and no Request section.
+    expect(card).toHaveTextContent("Run archestra__todo_write?");
+    expect(screen.getByText("archestra__todo_write").tagName).toBe("CODE");
+    expect(card).toHaveTextContent("It runs only after you approve.");
+    expect(screen.queryByText("Approval requested")).not.toBeInTheDocument();
+    expect(screen.queryByText("Request")).not.toBeInTheDocument();
+    expect(screen.getByText("Arguments")).toBeVisible();
     expect(screen.getByText(/qa-hitl/)).toBeInTheDocument();
     expect(card).not.toHaveTextContent(/\\"/);
 
@@ -142,8 +148,7 @@ describe("McpElicitationCard", () => {
     });
   });
 
-  it("keeps accepted review coverage and decision controls visible when arguments are collapsed", async () => {
-    const user = userEvent.setup();
+  it("lists what approving also accepts, between the arguments and the decision", () => {
     const coverage = [
       "after this, the agent can't use `archestra__list_skills` or `archestra__load_skill` in this conversation",
       "the readers must be the public audience",
@@ -177,12 +182,18 @@ describe("McpElicitationCard", () => {
         .getAllByRole("code")
         .map((code) => code.textContent),
     ).toEqual(["archestra__list_skills", "archestra__load_skill"]);
-    await user.click(screen.getByText("archestra__todo_write"));
-    expect(screen.getByRole("button", { name: "Approve" })).toBeVisible();
+    // The arguments are always in view: a person approves what they can read.
+    const argumentsBlock = screen.getByText(/qa-hitl/);
+    const approve = screen.getByRole("button", { name: "Approve" });
+    expect(approve).toBeVisible();
     expect(screen.getByRole("button", { name: "Deny" })).toBeVisible();
-    expect(card).toHaveTextContent("the readers must be the public audience");
-    expect(consequences).toBeVisible();
-    expect(screen.queryByText(/qa-hitl/)).not.toBeInTheDocument();
+    const follows = (first: Element, second: Element) =>
+      Boolean(
+        first.compareDocumentPosition(second) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    expect(follows(argumentsBlock, consequences)).toBe(true);
+    expect(follows(consequences, approve)).toBe(true);
   });
 
   it("shows skill fields and Markdown instructions while retaining the exact copyable request", async () => {
@@ -304,65 +315,67 @@ describe("McpElicitationCard", () => {
       },
       expected: "Synthetic row 35",
     },
-  ])("shows $name reviewed arguments without opening the approval card", async ({
-    input,
-    expected,
-  }) => {
-    const user = userEvent.setup();
-    render(
-      <McpElicitationCard
-        requests={[
-          { ...openappaReview(), reviewedArguments: JSON.stringify(input) },
-        ]}
-        onRespond={vi.fn()}
-      />,
-    );
-    expect(
-      screen.getByRole("region", { name: "Code sample, json" }),
-    ).toBeVisible();
-    const more = screen.queryByRole("button", { name: /Show \d+ more lines/ });
-    if (more) {
-      await user.click(more);
-    }
-    expect(
-      screen.getByRole("region", { name: "Code sample, json" }),
-    ).toHaveTextContent(expected);
-    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
-  });
+  ])(
+    "shows $name reviewed arguments without opening the approval card",
+    async ({ input, expected }) => {
+      const user = userEvent.setup();
+      render(
+        <McpElicitationCard
+          requests={[
+            { ...openappaReview(), reviewedArguments: JSON.stringify(input) },
+          ]}
+          onRespond={vi.fn()}
+        />,
+      );
+      expect(
+        screen.getByRole("region", { name: "Code sample, json" }),
+      ).toBeVisible();
+      const more = screen.queryByRole("button", {
+        name: /Show \d+ more lines/,
+      });
+      if (more) {
+        await user.click(more);
+      }
+      expect(
+        screen.getByRole("region", { name: "Code sample, json" }),
+      ).toHaveTextContent(expected);
+      expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
+    },
+  );
 
-  it.each([
-    "approve",
-    "deny",
-  ] as const)("submits %s once while saving and removes completed review controls", async (decision) => {
-    const user = userEvent.setup();
-    const saving = deferred<boolean>();
-    const onRespond = vi.fn(() => saving.promise);
-    const request = openappaReview();
-    const { rerender } = render(
-      <McpElicitationCard requests={[request]} onRespond={onRespond} />,
-    );
-    await user.dblClick(
-      screen.getByRole("button", {
-        name: decision === "approve" ? "Approve" : "Deny",
-      }),
-    );
-    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
-    expect(onRespond).toHaveBeenCalledExactlyOnceWith({
-      id: request.id,
-      action: "accept",
-      content: { action: decision },
-    });
-    await act(async () => saving.resolve(true));
-    rerender(<McpElicitationCard requests={[]} onRespond={onRespond} />);
-    expect(
-      screen.queryByRole("button", { name: "Approve" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Deny" }),
-    ).not.toBeInTheDocument();
-  });
+  it.each(["approve", "deny"] as const)(
+    "submits %s once while saving and removes completed review controls",
+    async (decision) => {
+      const user = userEvent.setup();
+      const saving = deferred<boolean>();
+      const onRespond = vi.fn(() => saving.promise);
+      const request = openappaReview();
+      const { rerender } = render(
+        <McpElicitationCard requests={[request]} onRespond={onRespond} />,
+      );
+      await user.dblClick(
+        screen.getByRole("button", {
+          name: decision === "approve" ? "Approve" : "Deny",
+        }),
+      );
+      expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
+      expect(onRespond).toHaveBeenCalledExactlyOnceWith({
+        id: request.id,
+        action: "accept",
+        content: { action: decision },
+      });
+      await act(async () => saving.resolve(true));
+      rerender(<McpElicitationCard requests={[]} onRespond={onRespond} />);
+      expect(
+        screen.queryByRole("button", { name: "Approve" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Deny" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("submits an all-optional multi-choice question with nothing checked", async () => {
     const user = userEvent.setup();
@@ -1146,6 +1159,63 @@ describe("McpElicitationCard", () => {
     expect(screen.queryByRole("button", { name: "Apple" })).toBeNull();
   });
 
+  it("keeps a lone question's option buttons while its answer is on its way", async () => {
+    const user = userEvent.setup();
+    const onRespond = vi.fn().mockResolvedValue(true);
+    const question = singleChoice({
+      id: "q-1",
+      toolCallId: "call-1",
+      message: "Pick a city",
+      options: ["Lima", "Oslo"],
+    });
+    const { rerender } = render(
+      <McpElicitationCard
+        groupId="assistant-1-ask-user-1"
+        members={[groupMember("call-1", "Pick a city", { status: "waiting" })]}
+        requests={[question]}
+        onRespond={onRespond}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Lima" }));
+    expect(onRespond).toHaveBeenCalledTimes(1);
+
+    // The answer is accepted, so the request leaves; the call's result has
+    // not arrived yet.
+    rerender(
+      <McpElicitationCard
+        groupId="assistant-1-ask-user-1"
+        members={[groupMember("call-1", "Pick a city", { status: "waiting" })]}
+        requests={[]}
+        onRespond={onRespond}
+      />,
+    );
+
+    // The options stay the buttons they were, not a radio list.
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Lima" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Oslo" })).toBeDisabled();
+
+    rerender(
+      <McpElicitationCard
+        groupId="assistant-1-ask-user-1"
+        members={[
+          groupMember("call-1", "Pick a city", {
+            status: "answered",
+            selected: ["Lima"],
+          }),
+        ]}
+        requests={[]}
+        onRespond={onRespond}
+      />,
+    );
+    expect(screen.getByTestId("ask-user-tool-group")).toHaveAttribute(
+      "data-state",
+      "settled",
+    );
+  });
+
   it("orders tabs by members even when requests arrive in reverse order", async () => {
     const user = userEvent.setup();
     const first = singleChoice({
@@ -1371,11 +1441,38 @@ describe("McpElicitationCard", () => {
     ).getAllByRole("listitem");
     expect(picked).toHaveTextContent("Pick a colorBlue");
     expect(picked).not.toHaveTextContent("Typed answer");
-    expect(typed).toHaveTextContent("Which site?GoogleTyped answer");
+    expect(typed).toHaveTextContent("Which site?Google·Typed answer");
   });
 
-  it("folds the offered options under an answered question until expanded", async () => {
-    const user = userEvent.setup();
+  it("marks multi-select answers with custom text as typed", () => {
+    render(
+      <McpElicitationCard
+        groupId="assistant-1-ask-user-1"
+        members={[
+          groupMember(
+            "call-1",
+            "Which checks should run?",
+            { status: "answered", selected: ["Run tests"], text: "lint" },
+            ["Run tests", "Type check"],
+          ),
+        ]}
+        requests={[]}
+        onRespond={vi.fn().mockResolvedValue(true)}
+      />,
+    );
+
+    const [item] = within(
+      screen.getByRole("list", { name: "Answers" }),
+    ).getAllByRole("listitem");
+    expect(item).toHaveTextContent(
+      "Which checks should run?Run tests, lint·Typed answer",
+    );
+    expect(
+      screen.queryByRole("button", { name: /Show .* option/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("omits offered options under an already-answered question", () => {
     render(
       <McpElicitationCard
         groupId="assistant-1-ask-user-1"
@@ -1392,20 +1489,71 @@ describe("McpElicitationCard", () => {
       />,
     );
 
+    const [item] = within(
+      screen.getByRole("list", { name: "Answers" }),
+    ).getAllByRole("listitem");
+    expect(item).toHaveTextContent("Stricter or looser?Stricter");
+    expect(
+      screen.queryByRole("button", { name: /Show .* option/i }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("list", { name: "Offered options" }),
     ).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Show 2 options" }));
+  });
 
-    const options = within(
-      screen.getByRole("list", { name: "Offered options" }),
+  it("shows a settled approval answer under its question, not as a button", () => {
+    render(
+      <McpElicitationCard
+        groupId="assistant-1-ask-user-1"
+        members={[
+          groupMember(
+            "call-1",
+            "Apply this policy?",
+            { status: "answered", selected: ["Approve"] },
+            ["Approve", "Not now"],
+          ),
+        ]}
+        requests={[]}
+        onRespond={vi.fn().mockResolvedValue(true)}
+      />,
+    );
+
+    const [item] = within(
+      screen.getByRole("list", { name: "Answers" }),
     ).getAllByRole("listitem");
-    expect(options.map((option) => option.textContent)).toEqual([
-      "Stricter",
-      "Looser",
-    ]);
-    expect(options[0]).toHaveAttribute("aria-current", "true");
-    expect(options[1]).not.toHaveAttribute("aria-current");
+    // The answer reads as part of the question's own row without redundant
+    // option toggles or a button-like pill after it.
+    expect(item).toHaveTextContent("Apply this policy?Approve");
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show 2 options" })).toBeNull();
+  });
+
+  it("shows an unanswered outcome with the options it was offered", async () => {
+    const user = userEvent.setup();
+    render(
+      <McpElicitationCard
+        groupId="assistant-1-ask-user-1"
+        members={[
+          groupMember("call-1", "Apply this policy?", { status: "dismissed" }, [
+            "Approve",
+            "Not now",
+          ]),
+        ]}
+        requests={[]}
+        onRespond={vi.fn().mockResolvedValue(true)}
+      />,
+    );
+
+    expect(screen.getByRole("list", { name: "Answers" })).toHaveTextContent(
+      "Apply this policy?Dismissed·Show 2 options",
+    );
+    await user.click(screen.getByRole("button", { name: "Show 2 options" }));
+    for (const option of within(
+      screen.getByRole("list", { name: "Offered options" }),
+    ).getAllByRole("listitem")) {
+      expect(option).not.toHaveAttribute("aria-current");
+    }
+    expect(screen.getByRole("button", { name: "Hide options" })).toBeVisible();
   });
 
   it("folds a long answered question until the user expands it", async () => {

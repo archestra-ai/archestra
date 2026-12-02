@@ -2,10 +2,12 @@
 title: Single Sign-On
 description: Add workplace sign-in and map directory claims to access
 order: 1
-lastUpdated: 2026-11-09
+enterprise: true
 ---
 
-Let people sign in with their workplace accounts. Test one sign-in before requiring SSO for everyone. This is an [Enterprise feature](/docs/get-started/pricing-model).
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
+
+Let people sign in with their workplace accounts. Test one sign-in before requiring SSO for everyone.
 
 <span id="callback-urls"></span>
 

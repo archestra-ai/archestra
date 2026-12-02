@@ -88,6 +88,25 @@ test("the sidebar warns while enforcement is off and links to the Guardrails pag
   expect(screen.queryByRole("switch")).not.toBeInTheDocument();
 });
 
+test("the sidebar does not ask someone who cannot enable Guardrails or open its page", async () => {
+  // A plain member reads the status but has neither permission the row
+  // needs; the link would land them on a 403 page.
+  vi.mocked(useHasPermissions).mockImplementation(
+    (permissions) =>
+      ({
+        data: !("guardrailsPolicy" in permissions),
+      }) as ReturnType<typeof useHasPermissions>,
+  );
+  const { client, container } = show();
+  await waitFor(() =>
+    expect(client.getQueryState(["guardrails-deployment"])?.status).toBe(
+      "success",
+    ),
+  );
+  expect(container.querySelector("li")).toBeNull();
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
 test("the sidebar says nothing once enforcement is on", async () => {
   enabled = true;
   const { client, container } = show();

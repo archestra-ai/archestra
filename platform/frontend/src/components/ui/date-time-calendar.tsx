@@ -53,11 +53,14 @@ export function DateTimeCalendar({
           type="time"
           value={`${pad(time[0])}:${pad(time[1])}`}
           onChange={(event) => {
+            if (!event.target.value) return;
             const [hours, minutes] = event.target.value.split(":").map(Number);
             if (Number.isNaN(hours) || Number.isNaN(minutes)) return;
             commit(day ?? new Date(), [hours, minutes]);
           }}
-          className="h-8 w-28 font-mono text-sm"
+          // Wide enough for a 12-hour locale's "hh:mm AM" beside the
+          // browser's clock button.
+          className="h-8 w-36 font-mono text-sm"
         />
         <Button type="button" size="sm" className="ml-auto" onClick={onDone}>
           Done

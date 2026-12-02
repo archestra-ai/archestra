@@ -141,8 +141,8 @@ export function CreateConnectorDialog({
   const defaultSyncPermissionsFor = (type: ConnectorType): boolean =>
     Boolean(
       knowledgeBaseEnterprise &&
-        hasAutoSyncCreate &&
-        connectorSupportsAutoSync(type, orchestratorK8sRuntime),
+      hasAutoSyncCreate &&
+      connectorSupportsAutoSync(type, orchestratorK8sRuntime),
     );
   // SPDX-SnippetEnd
   // Connector types the organization's admins turned off are never offered —

@@ -1,13 +1,12 @@
 import type { UIMessage } from "@ai-sdk/react";
 import {
-  APP_RENDERING_ARCHESTRA_TOOL_SHORT_NAMES,
   type ArchestraToolShortName,
   type archestraApiTypes,
   type ChatMessageFeedback,
   ChatMessageMetadataSchema,
   extractMcpExecutedAs,
-  getArchestraToolFullName,
   HOOK_RUN_PART_TYPE,
+  isRequiredOpenAppaToolShortName,
   MCP_TASK_PART_TYPE,
   type McpTaskPartData,
   parseArchestraAppResourceUri,
@@ -24,6 +23,7 @@ import {
 import type { ChatStatus, DynamicToolUIPart, ToolUIPart } from "ai";
 import { BotIcon, CheckCircleIcon, ClockIcon } from "lucide-react";
 import {
+  type ComponentProps,
   Fragment,
   memo,
   useCallback,
@@ -52,7 +52,6 @@ import {
   SectionLabel,
   Tool,
   ToolContent,
-  ToolErrorDetails,
   ToolHeader,
   ToolInput,
   ToolOutput,
@@ -79,16 +78,17 @@ import {
 } from "@/components/ui/tooltip";
 import { useProfile } from "@/lib/agent.query";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
-import { useCancelChatMcpTask, useConversation } from "@/lib/chat/chat.query";
 import { useUpdateChatMessage } from "@/lib/chat/chat-message.query";
 import {
   getToolErrorText,
   getToolHeaderState,
+  hasToolRequest,
 } from "@/lib/chat/chat-tools-display.utils";
 import {
   getMessageFeedback,
   PERSISTED_MESSAGE_ID_METADATA_KEY,
 } from "@/lib/chat/chat-utils";
+import { useCancelChatMcpTask, useConversation } from "@/lib/chat/chat.query";
 import { isActionAvailableForConversation } from "@/lib/chat/encrypted-chat";
 import { useChatSessionSnapshot } from "@/lib/chat/global-chat.context";
 import {
@@ -124,6 +124,7 @@ import {
   collectSubagentToolCalls,
   extractFileAttachments,
   filterOptimisticToolCalls,
+  getApprovalToolDisplay,
   getToolCardTitle,
   hasTextPart,
   identifyCompactToolGroups,
@@ -132,7 +133,10 @@ import {
   resolveRunToolTargetName,
   type SubagentChildEntry,
 } from "./chat-messages.utils";
-import { CompactToolGroup } from "./compact-tool-call";
+import {
+  CompactToolGroup,
+  findLatestPolicyChangeKey,
+} from "./compact-tool-call";
 import { EditableAssistantMessage } from "./editable-assistant-message";
 import { EditableUserMessage } from "./editable-user-message";
 import { InlineChatError } from "./inline-chat-error";
@@ -140,16 +144,27 @@ import { hasKnowledgeBaseToolCall } from "./knowledge-graph-citations";
 import { McpAppSection, type McpToolOutput } from "./mcp-app-container";
 import { McpInstallDialogs } from "./mcp-install-dialogs";
 import { NoDeviceToolCard } from "./no-device-tool-card";
+import { getBlockedAttempt } from "./openappa-blocked-attempt";
+import { BlockedAttemptCard } from "./openappa-blocked-attempt-card";
 import {
   isOpenAppaPolicyChange,
   OpenAppaPolicyChange,
 } from "./openappa-policy-change";
+import { isPolicyChangeTool } from "./openappa-policy-change.utils";
 import {
-  RemedyChainCard,
-  RemedyGuardrailsSteps,
-} from "./openappa-remedy-chain-card";
-import type { RemedyChain } from "./openappa-remedy-chains";
+  collectRemedyTargets,
+  collectRemedyTargetsFromCalls,
+  linearizeGuardedCalls,
+  RemedyTargetsProvider,
+} from "./openappa-remedy-target";
 import { PolicyDiffReferenceCollector } from "./policy-diff-deduplication";
+import {
+  collectPreviewedChanges,
+  PreviewedChangeReview,
+  PreviewedChangesProvider,
+  proposalApprovalText,
+  usePreviewedChange,
+} from "./previewed-policy-change";
 import { withoutProxyTransportArguments } from "./proxy-transport-arguments";
 import { TodoWriteTool } from "./todo-write-tool";
 import { ToolErrorLogsButton } from "./tool-error-logs-button";
@@ -234,14 +249,14 @@ type TimelineItem =
     };
 
 // Type guards for tool parts
-// biome-ignore lint/suspicious/noExplicitAny: AI SDK message parts have dynamic structure
+// oxlint-disable-next-line typescript/no-explicit-any -- AI SDK message parts have dynamic structure
 function isToolPart(part: any): part is {
   type: string;
   state?: string;
   toolCallId?: string;
-  // biome-ignore lint/suspicious/noExplicitAny: Tool inputs are dynamic based on tool schema
+  // oxlint-disable-next-line typescript/no-explicit-any -- Tool inputs are dynamic based on tool schema
   input?: any;
-  // biome-ignore lint/suspicious/noExplicitAny: Tool outputs are dynamic based on tool execution
+  // oxlint-disable-next-line typescript/no-explicit-any -- Tool outputs are dynamic based on tool execution
   output?: any;
   errorText?: string;
 } {
@@ -315,12 +330,6 @@ export function ChatMessages({
         // A question renders as its own answer summary, not a circle.
         TOOL_ASK_USER_FULL_NAME,
         getToolName(TOOL_ASK_USER_SHORT_NAME),
-        // Owned-app management tools render the app inline; compact grouping
-        // would swallow their parts before MessageTool sees them.
-        ...APP_RENDERING_ARCHESTRA_TOOL_SHORT_NAMES.flatMap((shortName) => [
-          getArchestraToolFullName(shortName),
-          getToolName(shortName),
-        ]),
       ]),
     [getToolName],
   );
@@ -357,7 +366,10 @@ export function ChatMessages({
   const session = useChatSessionSnapshot(conversationId);
   const earlyToolUiStarts = session?.earlyToolUiStarts || {};
   const contextCompaction = session?.contextCompaction;
-  const pendingMcpElicitations = session?.pendingMcpElicitations ?? [];
+  const pendingMcpElicitations = useMemo(
+    () => session?.pendingMcpElicitations ?? [],
+    [session?.pendingMcpElicitations],
+  );
   const hasPendingMcpElicitation = pendingMcpElicitations.length > 0;
   const toolCallOrderInMessages = useMemo(() => {
     const order = new Map<string, number>();
@@ -413,6 +425,14 @@ export function ChatMessages({
   const policyDiffReferences = useMemo(
     () => policyDiffCollector.collect(messages, getToolShortName),
     [messages, getToolShortName, policyDiffCollector],
+  );
+  const previewedChanges = useMemo(
+    () => collectPreviewedChanges(messages, getToolShortName),
+    [messages, getToolShortName],
+  );
+  const remedyTargets = useMemo(
+    () => collectRemedyTargets(messages, getToolShortName),
+    [messages, getToolShortName],
   );
   const groupedAskUserToolCallIds = useMemo(
     () =>
@@ -566,6 +586,9 @@ export function ChatMessages({
     [messages, optimisticToolCalls],
   );
   const isResponseInProgress = status === "streaming" || status === "submitted";
+  // The run goes on while the chat reconnects to it after a dropped stream:
+  // its calls are still running, whatever the stream's status says meanwhile.
+  const isTurnLive = isResponseInProgress || Boolean(session?.isRecovering);
   const assistantMessageCount = useMemo(
     () => messages.filter((m) => m.role === "assistant").length,
     [messages],
@@ -589,11 +612,12 @@ export function ChatMessages({
     [session],
   );
   const subagentCallsFor = useCallback(
-    (toolCallId: string | undefined) =>
+    (toolCallId: string | undefined, turnActive: boolean) =>
       toolCallId && subagentParentToolCallIds.has(toolCallId) ? (
         <SubagentToolCalls
           parentToolCallId={toolCallId}
           subagentToolCalls={subagentToolCalls}
+          turnActive={turnActive}
           canExpandToolCalls={canExpandToolCalls}
           connectedCatalogIds={orchestrator.connectedCatalogIds}
           getToolShortName={getToolShortName}
@@ -608,6 +632,67 @@ export function ChatMessages({
       getToolShortName,
       toolIconMap,
     ],
+  );
+
+  const renderCompactAuthCard = useCallback(
+    ({
+      toolName,
+      part,
+      toolResultPart,
+      errorText,
+    }: {
+      toolName: string;
+      part: ToolUIPart | DynamicToolUIPart;
+      toolResultPart: ToolUIPart | DynamicToolUIPart | null;
+      errorText: string | undefined;
+    }) => {
+      const rawOutput = toolResultPart ? toolResultPart.output : part.output;
+      const toolAuthState = resolveToolAuthState({ errorText, rawOutput });
+      return (
+        renderToolAuthPart({
+          toolName,
+          authState: toolAuthState,
+          connectedCatalogIds: orchestrator.connectedCatalogIds,
+          onInstallMcp: orchestrator.triggerInstallByCatalogId,
+          onReauthMcp: orchestrator.triggerReauthByCatalogIdAndServerId,
+          className: "mt-0",
+        }) ??
+        (isNoDeviceError({ errorText, rawOutput }) ? (
+          <NoDeviceToolCard className="mt-0" />
+        ) : null)
+      );
+    },
+    [
+      orchestrator.connectedCatalogIds,
+      orchestrator.triggerInstallByCatalogId,
+      orchestrator.triggerReauthByCatalogIdAndServerId,
+    ],
+  );
+
+  const isStandalonePendingToolCall = useCallback(
+    (toolName: string) => {
+      if (nonCompactToolNames.has(toolName)) return true;
+      const shortName = getToolShortName(toolName);
+      return (
+        shortName === TOOL_TODO_WRITE_SHORT_NAME ||
+        shortName === TOOL_ASK_USER_SHORT_NAME
+      );
+    },
+    [nonCompactToolNames, getToolShortName],
+  );
+  const compactPendingToolCalls = useMemo(
+    () =>
+      pendingToolCalls.filter(
+        (toolCall) => !isStandalonePendingToolCall(toolCall.toolName),
+      ),
+    [pendingToolCalls, isStandalonePendingToolCall],
+  );
+  const nonCompactPendingToolCalls = useMemo(
+    () =>
+      pendingToolCalls.filter((toolCall) =>
+        isStandalonePendingToolCall(toolCall.toolName),
+      ),
+    [pendingToolCalls, isStandalonePendingToolCall],
   );
 
   const timelineItems = useMemo(
@@ -670,12 +755,13 @@ export function ChatMessages({
     -1,
   );
 
-  return (
+  const conversation = (
     <McpTaskProvider
       value={{
         byToolCallId: mcpTasksByToolCallId,
         cancel: handleCancelMcpTask,
         cancelRequestedTaskIds,
+        queuedToolCallIds: session?.queuedToolCallIds,
       }}
     >
       <Conversation
@@ -740,22 +826,66 @@ export function ChatMessages({
                   className={cn(isDimmed && "opacity-40 transition-opacity")}
                 >
                   {(() => {
-                    // Guarded calls in the turn still running read as
-                    // running until they settle.
+                    // Calls in the turn still running read as running
+                    // until they settle.
                     const turnActive =
-                      isResponseInProgress &&
+                      isTurnLive &&
                       message.role === "assistant" &&
                       idx === messages.length - 1;
-                    const { groupMap, consumedIndices, remedyChainCards } =
+                    const { groupMap, consumedIndices } =
                       identifyCompactToolGroups(message.parts, {
+                        role: message.role,
                         nonCompactToolNames,
                         getToolShortName,
                         mcpAppToolCallIds: new Set(
                           Object.keys(earlyToolUiStarts),
                         ),
                       });
-                    // Thinking blocks left touching once the compact row hoists
-                    // the tools out from between them fold into one accordion.
+                    const compactEntriesByStartIndex = new Map(
+                      [...groupMap.entries()].map(([startIndex, group]) => [
+                        startIndex,
+                        group.entries.map((entry) =>
+                          entry.kind === "hook"
+                            ? {
+                                kind: "hook" as const,
+                                key: `${message.id}-hook-${entry.partIndex}`,
+                                data: entry.data,
+                              }
+                            : entry.kind === "app"
+                              ? {
+                                  kind: "app" as const,
+                                  key: getToolEntryKey(message.id, entry),
+                                  toolName: entry.toolName,
+                                  part: entry.part,
+                                  toolResultPart: entry.toolResultPart,
+                                  errorText: entry.errorText,
+                                }
+                              : {
+                                  kind: "tool" as const,
+                                  key: getToolEntryKey(message.id, entry),
+                                  toolName: entry.toolName,
+                                  part: entry.part,
+                                  toolResultPart: entry.toolResultPart,
+                                  errorText: entry.errorText,
+                                  nestedToolCalls: subagentCallsFor(
+                                    entry.part.toolCallId,
+                                    turnActive,
+                                  ),
+                                },
+                        ),
+                      ]),
+                    );
+                    // Only the latest Guardrails policy preview/save in this
+                    // message auto-opens so earlier rows stay compact.
+                    const autoOpenPolicyKey =
+                      findLatestPolicyChangeKey({
+                        entries: [
+                          ...compactEntriesByStartIndex.values(),
+                        ].flat(),
+                        getToolShortName,
+                      }) ?? null;
+                    // Thinking blocks left touching once compact rows fold
+                    // silent tool calls between them merge into one accordion.
                     const reasoningRuns = identifyReasoningRuns({
                       parts: message.parts,
                       role: message.role,
@@ -782,111 +912,26 @@ export function ChatMessages({
                       // Render compact group at its start index
                       if (groupMap.has(i)) {
                         const group = groupMap.get(i);
-                        if (!group) return null;
+                        const compactTools = compactEntriesByStartIndex.get(i);
+                        if (!group || !compactTools) return null;
                         return (
-                          <CompactToolGroup
+                          <ChatToolGroup
                             key={getCompactGroupKey(
                               message.id,
                               group.startIndex,
                             )}
-                            tools={group.entries.map((entry) =>
-                              entry.kind === "hook"
-                                ? {
-                                    kind: "hook" as const,
-                                    key: `${message.id}-hook-${entry.partIndex}`,
-                                    data: entry.data,
-                                  }
-                                : entry.kind === "app"
-                                  ? {
-                                      kind: "app" as const,
-                                      key: getToolEntryKey(message.id, entry),
-                                      toolName: entry.toolName,
-                                      part: entry.part,
-                                      toolResultPart: entry.toolResultPart,
-                                      errorText: entry.errorText,
-                                      remedyChain: entry.remedyChain,
-                                    }
-                                  : {
-                                      kind: "tool" as const,
-                                      key: getToolEntryKey(message.id, entry),
-                                      toolName: entry.toolName,
-                                      part: entry.part,
-                                      toolResultPart: entry.toolResultPart,
-                                      errorText: entry.errorText,
-                                      remedyChain: entry.remedyChain,
-                                      nestedToolCalls: subagentCallsFor(
-                                        entryCallId(entry),
-                                      ),
-                                    },
-                            )}
+                            tools={compactTools}
                             toolIconMap={toolIconMap}
                             canExpandToolCalls={canExpandToolCalls}
                             onToolApprovalResponse={onToolApprovalResponse}
                             turnActive={turnActive}
+                            autoOpenPolicyKey={autoOpenPolicyKey}
+                            renderAuthCard={renderCompactAuthCard}
                             appContext={{
                               agentId,
                               earlyToolUiStarts,
                               onSendMessage: sendUserText,
                             }}
-                          />
-                        );
-                      }
-
-                      // A guarded call that needs the full card (e.g. an
-                      // approval) still renders as one card of its target.
-                      const remedyChain = remedyChainCards.get(i);
-                      const releasedAttempt = remedyChain?.finalAttempt;
-                      if (remedyChain && releasedAttempt) {
-                        const releasedId = releasedAttempt.part.toolCallId;
-                        return (
-                          <MessageTool
-                            key={partKey}
-                            part={{ ...releasedAttempt.part }}
-                            toolResultPart={releasedAttempt.toolResultPart}
-                            toolName={releasedAttempt.toolName}
-                            agentId={agentId}
-                            canExpandToolCalls={canExpandToolCalls}
-                            onToolApprovalResponse={onToolApprovalResponse}
-                            onInstallMcp={
-                              orchestrator.triggerInstallByCatalogId
-                            }
-                            onReauthMcp={
-                              orchestrator.triggerReauthByCatalogIdAndServerId
-                            }
-                            connectedCatalogIds={
-                              orchestrator.connectedCatalogIds
-                            }
-                            getToolShortName={getToolShortName}
-                            toolIconMap={toolIconMap}
-                            earlyToolUiData={
-                              releasedId
-                                ? earlyToolUiStarts[releasedId]
-                                : undefined
-                            }
-                            onSendMessage={sendUserText}
-                            nestedToolCalls={
-                              <>
-                                <RemedyGuardrailsSteps
-                                  steps={remedyChain.steps}
-                                  onToolApprovalResponse={
-                                    onToolApprovalResponse
-                                  }
-                                />
-                                {subagentCallsFor(releasedId)}
-                              </>
-                            }
-                          />
-                        );
-                      }
-                      if (remedyChain) {
-                        return (
-                          <RemedyChainCard
-                            key={partKey}
-                            chain={remedyChain}
-                            collapsible
-                            turnActive={turnActive}
-                            canExpandToolCalls={canExpandToolCalls}
-                            onToolApprovalResponse={onToolApprovalResponse}
                           />
                         );
                       }
@@ -1444,6 +1489,7 @@ export function ChatMessages({
                               toolResultPart={toolResultPart}
                               toolName={toolName}
                               agentId={agentId}
+                              turnActive={turnActive}
                               canExpandToolCalls={canExpandToolCalls}
                               onToolApprovalResponse={onToolApprovalResponse}
                               onInstallMcp={
@@ -1518,7 +1564,7 @@ export function ChatMessages({
                           // in the parts array to find the matching input/output parts so
                           // a single <MessageTool> covers the full lifecycle.
                           if (part.type?.startsWith("data-tool-ui-start")) {
-                            // biome-ignore lint/suspicious/noExplicitAny: data-tool-ui-start shape is dynamic
+                            // oxlint-disable-next-line typescript/no-explicit-any -- data-tool-ui-start shape is dynamic
                             const earlyPart = part as any;
                             const tcId = earlyPart.data?.toolCallId as
                               | string
@@ -1529,7 +1575,7 @@ export function ChatMessages({
                             if (!tcId || !toolName) return null;
 
                             // Find the matching tool-* parts (may or may not exist yet)
-                            // biome-ignore lint/suspicious/noExplicitAny: part shape varies
+                            // oxlint-disable-next-line typescript/no-explicit-any -- part shape varies
                             const allParts = (message.parts ?? []) as any[];
                             const inputPart = allParts.find(
                               (p) =>
@@ -1564,6 +1610,7 @@ export function ChatMessages({
                                 toolResultPart={outputPart}
                                 toolName={toolName}
                                 agentId={agentId}
+                                turnActive={turnActive}
                                 canExpandToolCalls={canExpandToolCalls}
                                 onToolApprovalResponse={onToolApprovalResponse}
                                 onInstallMcp={
@@ -1603,7 +1650,7 @@ export function ChatMessages({
                             const toolName = part.type.replace("tool-", "");
 
                             // Look ahead for tool result (same tool call ID)
-                            // biome-ignore lint/suspicious/noExplicitAny: Tool result structure varies by tool type
+                            // oxlint-disable-next-line typescript/no-explicit-any -- Tool result structure varies by tool type
                             let toolResultPart: any = null;
                             const nextPart = message.parts?.[i + 1];
                             if (
@@ -1628,6 +1675,7 @@ export function ChatMessages({
                                 toolResultPart={toolResultPart}
                                 toolName={toolName}
                                 agentId={agentId}
+                                turnActive={turnActive}
                                 canExpandToolCalls={canExpandToolCalls}
                                 onToolApprovalResponse={onToolApprovalResponse}
                                 onInstallMcp={
@@ -1645,7 +1693,10 @@ export function ChatMessages({
                                   tcId ? earlyToolUiStarts[tcId] : undefined
                                 }
                                 onSendMessage={sendUserText}
-                                nestedToolCalls={subagentCallsFor(tcId)}
+                                nestedToolCalls={subagentCallsFor(
+                                  tcId,
+                                  turnActive,
+                                )}
                               />
                             );
                           }
@@ -1673,7 +1724,32 @@ export function ChatMessages({
                 onRetry={onChatErrorRetry}
               />
             )}
-            {pendingToolCalls.map((toolCall) => (
+            {compactPendingToolCalls.length > 0 && (
+              <ChatToolGroup
+                key="optimistic-compact-tools"
+                tools={compactPendingToolCalls.map((toolCall) => ({
+                  kind: "tool" as const,
+                  key: `optimistic-tool-${toolCall.toolCallId}`,
+                  toolName: toolCall.toolName,
+                  part: {
+                    type: "dynamic-tool",
+                    toolName: toolCall.toolName,
+                    toolCallId: toolCall.toolCallId,
+                    state: "input-available",
+                    input: toolCall.input,
+                  },
+                  toolResultPart: null,
+                  errorText: undefined,
+                }))}
+                toolIconMap={toolIconMap}
+                canExpandToolCalls={canExpandToolCalls}
+                onToolApprovalResponse={onToolApprovalResponse}
+                turnActive={isTurnLive}
+                autoOpenPolicyKey={null}
+                renderAuthCard={renderCompactAuthCard}
+              />
+            )}
+            {nonCompactPendingToolCalls.map((toolCall) => (
               <MessageTool
                 part={{
                   type: "dynamic-tool",
@@ -1686,6 +1762,7 @@ export function ChatMessages({
                 toolResultPart={null}
                 toolName={toolCall.toolName}
                 agentId={agentId}
+                turnActive={isTurnLive}
                 canExpandToolCalls={canExpandToolCalls}
                 onToolApprovalResponse={onToolApprovalResponse}
                 onInstallMcp={orchestrator.triggerInstallByCatalogId}
@@ -1730,15 +1807,13 @@ export function ChatMessages({
       </Conversation>
     </McpTaskProvider>
   );
-}
 
-/** The call whose subagent tool calls nest under an entry: a guarded call's released attempt. */
-function entryCallId(entry: {
-  part: DynamicToolUIPart | ToolUIPart;
-  remedyChain?: RemedyChain;
-}): string | undefined {
   return (
-    entry.remedyChain?.finalAttempt?.part.toolCallId ?? entry.part.toolCallId
+    <RemedyTargetsProvider value={remedyTargets}>
+      <PreviewedChangesProvider value={previewedChanges}>
+        {conversation}
+      </PreviewedChangesProvider>
+    </RemedyTargetsProvider>
   );
 }
 
@@ -1814,6 +1889,17 @@ function OpenAtEnd() {
     }
   }, [scrollRef]);
   return null;
+}
+
+/**
+ * The chat's circle row. A click on a circle is the person reading that call,
+ * so the chat stops following its own bottom: the row they clicked stays
+ * where it is while the card opens or closes under it. The chat follows the
+ * bottom again once they scroll back down to it.
+ */
+function ChatToolGroup(props: ComponentProps<typeof CompactToolGroup>) {
+  const { stopScroll } = useStickToBottomContext();
+  return <CompactToolGroup {...props} onBeforeToggle={stopScroll} />;
 }
 
 // Re-engage stick-to-bottom when the user sends a new message.
@@ -1899,10 +1985,16 @@ const MessageTool = memo(
     earlyToolUiData,
     toolIconMap,
     nestedToolCalls,
+    turnActive = true,
   }: {
     part: ToolUIPart | DynamicToolUIPart;
     toolResultPart: ToolUIPart | DynamicToolUIPart | null;
     toolName: string;
+    /**
+     * The call's turn is still running. A blocked call's card uses it: once
+     * the turn has ended, a notice without a result did not finish.
+     */
+    turnActive?: boolean;
     agentId?: string;
     canExpandToolCalls?: boolean;
     onToolApprovalResponse?: (params: {
@@ -1968,8 +2060,6 @@ const MessageTool = memo(
     const mcpAppToolInput =
       runToolInput?.tool_args ?? (part.input as Record<string, unknown>);
 
-    // Use the text content string when available; fall back to the raw output for non-MCP tools.
-    const output = mcpOutput?.content ?? rawOutput;
     const errorText = getToolErrorText({ part, toolResultPart });
     const policyToolName = parseFullToolName(mcpAppToolName).toolName;
     const validationChange = [
@@ -1977,13 +2067,9 @@ const MessageTool = memo(
       "update_guardrails_validation",
     ].includes(getToolShortName(mcpAppToolName) ?? "");
     const policyChange =
-      (validationChange ||
-        [
-          "preview_guardrails_policy_change",
-          "update_guardrails_policy",
-        ].includes(policyToolName)) &&
+      (validationChange || isPolicyChangeTool(policyToolName)) &&
       !errorText &&
-      isOpenAppaPolicyChange(rawOutput, validationChange);
+      isOpenAppaPolicyChange(rawOutput, validationChange, part.input);
 
     const isApprovalRequested = part.state === "approval-requested";
     const isToolDenied = part.state === "output-denied";
@@ -1999,17 +2085,15 @@ const MessageTool = memo(
       shortName: getToolShortName(displayToolName),
       input: approvalDisplay.input,
     });
-    // The policy change card already shows the proposed policy.
-    const hasInput =
-      !policyChange && displayInput && Object.keys(displayInput).length > 0;
+    const hasInput = hasToolRequest(displayInput);
     const hasNestedToolCalls = Boolean(nestedToolCalls);
     const hasContent = Boolean(
       hasInput ||
-        errorText ||
-        isApprovalRequested ||
-        hasNestedToolCalls ||
-        (toolResultPart && Boolean(toolResultPart.output)) ||
-        (!toolResultPart && Boolean(part.output)),
+      errorText ||
+      isApprovalRequested ||
+      hasNestedToolCalls ||
+      (toolResultPart && Boolean(toolResultPart.output)) ||
+      (!toolResultPart && Boolean(part.output)),
     );
     const credentialSetup =
       getToolShortName(toolName) === "request_runtime_credential_setup" &&
@@ -2028,6 +2112,17 @@ const MessageTool = memo(
 
     // Hooks must be called before any early returns
     const { data: session } = useSession();
+    // A proposal of a file this conversation previewed: the person approving
+    // it reads that preview's diff, not the raw file a second time.
+    const previewed = usePreviewedChange(part.toolCallId);
+    const previewedChange =
+      previewed &&
+      !policyChange &&
+      !errorText &&
+      !toolResultPart &&
+      !part.output
+        ? previewed
+        : null;
     const viewerUserId = session?.user?.id;
     const [isOpen, setIsOpen] = useState(shouldDefaultOpen);
     const [userDenied, setUserDenied] = useState(false);
@@ -2138,6 +2233,28 @@ const MessageTool = memo(
     const isExpandable =
       hasContent && (canExpandToolCalls || isApprovalRequested);
 
+    // A denial notice shows as the call it blocked, with its ruling.
+    const blockedAttempt = getBlockedAttempt({
+      part,
+      toolName,
+      getToolShortName,
+    });
+    if (blockedAttempt) {
+      return (
+        <BlockedAttemptCard
+          attempt={blockedAttempt}
+          notice={{ part, toolResultPart, errorText }}
+          // This card stands on its own, like its neighbours here: it opens
+          // and closes the same way.
+          turnActive={turnActive}
+          open={isOpen}
+          onOpenChange={handleOpenChange}
+          isCollapsible={isExpandable}
+          className={isExpandable ? "cursor-pointer" : ""}
+        />
+      );
+    }
+
     return (
       <Tool
         className={isExpandable ? "cursor-pointer" : ""}
@@ -2147,14 +2264,12 @@ const MessageTool = memo(
       >
         <ToolHeader
           type={`tool-${displayToolName}`}
-          title={getToolCardTitle(
-            displayToolName,
-            getToolShortName(displayToolName),
-          )}
+          title={getToolCardTitle(displayToolName)}
           state={getHeaderState({
             state: part.state || "input-available",
             toolResultPart,
             errorText,
+            output: rawOutput,
           })}
           isCollapsible={isExpandable}
           actionButton={logsButton}
@@ -2172,6 +2287,12 @@ const MessageTool = memo(
         />
         <ToolContent forceMount={uiResourceUri ? true : undefined}>
           {hasInput ? <ToolInput input={displayInput} /> : null}
+          {previewedChange ? (
+            <PreviewedChangeReview
+              previewed={previewedChange}
+              input={displayInput}
+            />
+          ) : null}
           {nestedToolCalls}
           {isApprovalRequested &&
             onToolApprovalResponse &&
@@ -2182,7 +2303,11 @@ const MessageTool = memo(
                   <ClockIcon className="mt-0.5 size-4 flex-none text-amber-600" />
                 }
                 title="Approval required"
-                description="Review this tool call before it can continue."
+                description={
+                  previewedChange
+                    ? proposalApprovalText(previewedChange)
+                    : "Review this tool call before it can continue."
+                }
                 actions={[
                   {
                     label: "Approve",
@@ -2209,9 +2334,6 @@ const MessageTool = memo(
                 ]}
               />
             )}
-          {errorText && !authToolBody ? (
-            <ToolErrorDetails errorText={errorText} />
-          ) : null}
           {authToolBody}
           {credentialSetup && (
             <RuntimeCredentialSetupTool
@@ -2256,36 +2378,42 @@ const MessageTool = memo(
                 onSendMessage={onSendMessage}
               />
             )}
-          {/* Show error output even when UI resource is present - errors take priority */}
-          {!authToolBody && errorText && uiResourceUri && toolResultPart && (
-            <ToolOutput label="Error" output={output} errorText={errorText} />
-          )}
-          {!authToolBody && policyChange && (
-            <OpenAppaPolicyChange
+          {/* A failed call shows its error once, in one section, with or
+              without a result beside it and whatever UI it would have had. */}
+          {!authToolBody && errorText ? (
+            <ToolOutput
+              label="Error"
               output={rawOutput}
-              validationChange={validationChange}
+              errorText={errorText}
             />
-          )}
-          {/* Show text output when NOT rendering a UI resource */}
-          {!authToolBody &&
-            !uiResourceUri &&
-            !policyChange &&
-            toolResultPart && (
-              <ToolOutput
-                label={errorText ? "Error" : "Result"}
-                output={output}
-                errorText={errorText}
+          ) : null}
+          {/* A policy change's result reads as its diff. */}
+          {!authToolBody && policyChange && (
+            <>
+              <div className="px-3 pt-2">
+                <SectionLabel accent="bg-emerald-400">Result</SectionLabel>
+              </div>
+              <OpenAppaPolicyChange
+                output={rawOutput}
+                validationChange={validationChange}
+                input={part.input}
               />
-            )}
+            </>
+          )}
+          {/* Show the result when NOT rendering a UI resource. The whole
+              result goes in, so its images render beside its text. */}
           {!authToolBody &&
+            !errorText &&
             !uiResourceUri &&
             !policyChange &&
-            !toolResultPart &&
-            Boolean(part.output) && (
+            (toolResultPart || Boolean(part.output)) && (
               <ToolOutput
-                label={errorText ? "Error" : "Result"}
-                output={output}
-                errorText={errorText}
+                label="Result"
+                output={rawOutput}
+                // A Guardrails tool answers in prose: wrap it to the card.
+                wrapLongLines={isRequiredOpenAppaToolShortName(
+                  getToolShortName(toolName) ?? "",
+                )}
               />
             )}
         </ToolContent>
@@ -2306,6 +2434,7 @@ const MessageTool = memo(
     prev.toolName === next.toolName &&
     prev.agentId === next.agentId &&
     prev.part.toolCallId === next.part.toolCallId &&
+    prev.turnActive === next.turnActive &&
     prev.part.state === next.part.state &&
     (prev.part.state !== "input-streaming" ||
       prev.part.input === next.part.input) &&
@@ -2316,69 +2445,19 @@ const MessageTool = memo(
     prev.toolIconMap === next.toolIconMap,
 );
 
-function getApprovalToolDisplay({
-  toolName,
-  input,
-  isApprovalRequested,
-  getToolShortName,
-}: {
-  toolName: string;
-  input: unknown;
-  isApprovalRequested: boolean;
-  getToolShortName: (toolName: string) => ArchestraToolShortName | null;
-}): {
-  toolName: string;
-  input: Record<string, unknown> | undefined;
-} {
-  const displayInput = isPlainRecord(input) ? input : undefined;
-  const shortToolName =
-    getToolShortName(toolName) ?? parseFullToolName(toolName).toolName;
-
-  if (!isApprovalRequested || shortToolName !== TOOL_RUN_TOOL_SHORT_NAME) {
-    return {
-      toolName,
-      input: displayInput,
-    };
-  }
-
-  if (!displayInput) {
-    return {
-      toolName,
-      input: undefined,
-    };
-  }
-
-  const targetToolName = displayInput.tool_name;
-  if (typeof targetToolName !== "string" || targetToolName.length === 0) {
-    return {
-      toolName,
-      input: displayInput,
-    };
-  }
-
-  return {
-    toolName: targetToolName,
-    input: isPlainRecord(displayInput.tool_args)
-      ? displayInput.tool_args
-      : undefined,
-  };
-}
-
 const getHeaderState = ({
   state,
   toolResultPart,
   errorText,
+  output,
 }: {
   state: ToolUIPart["state"] | DynamicToolUIPart["state"];
   toolResultPart: ToolUIPart | DynamicToolUIPart | null;
   errorText: string | undefined;
+  output: unknown;
 }) => {
-  return getToolHeaderState({ state, toolResultPart, errorText });
+  return getToolHeaderState({ state, toolResultPart, errorText, output });
 };
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** Synthesize a tool UI part from a surfaced subagent call so the existing tool card renders it. */
 function synthesizeSubagentToolPart(
@@ -2413,6 +2492,7 @@ function SubagentToolCalls({
   parentToolCallId,
   subagentToolCalls,
   depth = 0,
+  turnActive,
   canExpandToolCalls,
   connectedCatalogIds,
   getToolShortName,
@@ -2421,12 +2501,36 @@ function SubagentToolCalls({
   parentToolCallId: string;
   subagentToolCalls: Map<string, SubagentChildEntry[]>;
   depth?: number;
+  /** The delegation's turn is still running. */
+  turnActive: boolean;
   canExpandToolCalls?: boolean;
   connectedCatalogIds: ReadonlySet<string>;
   getToolShortName: (toolName: string) => ArchestraToolShortName | null;
   toolIconMap?: ToolIconMap;
 }) {
   const children = subagentToolCalls.get(parentToolCallId);
+  const scopedRemedyTargets = useMemo(
+    () =>
+      collectRemedyTargetsFromCalls(
+        (children ?? []).map((child) => ({
+          toolName: child.toolName,
+          part: synthesizeSubagentToolPart(child),
+          toolResultPart: null,
+          errorText: child.errorText,
+        })),
+        getToolShortName,
+      ),
+    [children, getToolShortName],
+  );
+  const orderedChildren = useMemo(
+    () =>
+      linearizeGuardedCalls(
+        children ?? [],
+        (child) => child.toolCallId,
+        scopedRemedyTargets,
+      ),
+    [children, scopedRemedyTargets],
+  );
   if (!children?.length || depth >= MAX_SUBAGENT_NESTING_DEPTH) {
     return null;
   }
@@ -2436,7 +2540,7 @@ function SubagentToolCalls({
         <SectionLabel accent="bg-violet-400">Tools</SectionLabel>
       </div>
       <div className="px-3 space-y-1">
-        {children.map((child) => (
+        {orderedChildren.map((child) => (
           /* Display-only: a subagent's calls are completed, autonomous child
            activity. agentId and the approval/auth/install callbacks are
            intentionally omitted so an agent-scoped action can't fire against
@@ -2448,6 +2552,7 @@ function SubagentToolCalls({
             part={synthesizeSubagentToolPart(child)}
             toolResultPart={null}
             toolName={child.toolName}
+            turnActive={turnActive}
             canExpandToolCalls={canExpandToolCalls}
             connectedCatalogIds={connectedCatalogIds}
             getToolShortName={getToolShortName}
@@ -2458,6 +2563,7 @@ function SubagentToolCalls({
                   parentToolCallId={child.toolCallId}
                   subagentToolCalls={subagentToolCalls}
                   depth={depth + 1}
+                  turnActive={turnActive}
                   canExpandToolCalls={canExpandToolCalls}
                   connectedCatalogIds={connectedCatalogIds}
                   getToolShortName={getToolShortName}
@@ -2658,6 +2764,7 @@ function renderToolAuthPart(params: {
   connectedCatalogIds: ReadonlySet<string>;
   onInstallMcp?: (catalogId: string) => void;
   onReauthMcp?: (catalogId: string, serverId: string) => void;
+  className?: string;
 }) {
   const {
     authState,
@@ -2665,6 +2772,7 @@ function renderToolAuthPart(params: {
     connectedCatalogIds,
     onInstallMcp,
     onReauthMcp,
+    className,
   } = params;
   const actions = resolveAuthActions({ authState, onInstallMcp, onReauthMcp });
   const props = authCardProps({
@@ -2673,7 +2781,7 @@ function renderToolAuthPart(params: {
     connectedCatalogIds,
     ...actions,
   });
-  return props ? <AuthErrorTool {...props} /> : null;
+  return props ? <AuthErrorTool {...props} className={className} /> : null;
 }
 
 function renderAssistantAuthPart(params: {

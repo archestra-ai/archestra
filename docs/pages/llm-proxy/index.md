@@ -2,10 +2,10 @@
 title: LLM Proxy
 description: See and control every model call your company makes, from coding agents to your own apps
 order: 4
-lastUpdated: 2026-11-20
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 See every model call your company makes: who made it, which model, what it cost, and what the model tried to do. A developer's Claude Code session, a support bot, and a nightly job show in one log. Each has its cost, per person.
 
@@ -16,8 +16,8 @@ The LLM Proxy sits between your clients and your model providers. Clients keep t
 - One URL for every provider. The [Unified Model API](/docs/llm-proxy/unified-model) sends `anthropic:claude-sonnet-4-6` to Anthropic and `openai:gpt-5.4` to OpenAI.
 - Failover between provider keys. A [model pool](/docs/llm-proxy/model-pools) serves one model name from several keys, and moves to the next key when one fails.
 - A cheaper model for easy work. An [auto router](/docs/llm-proxy/auto-routing) sends each session to a fast, normal, or smart model, within a daily budget.
-- Cost per person, team, and app, with budgets that block requests when spend reaches them. Claude and ChatGPT subscription traffic shows separately, at $0 billed. See [Costs & Limits](/docs/llm-proxy/costs-and-limits).
-- A log of every request, with the model, the caller, tokens, and cost. See [Logs and Auditing](/docs/admin/logs).
+- Cost per person, team, and app, with budgets that block requests when spend reaches them. Claude and ChatGPT subscription traffic shows separately, at $0 billed. See [Costs & Limits](/docs/llm-proxy/cost-controls).
+- A log of every request, with the model, the caller, tokens, and cost. See [Logs](/docs/insights/logs).
 
 ```mermaid
 flowchart LR
@@ -35,12 +35,12 @@ An app or agent uses the proxy when you change two things: its base URL and its 
 
 ![The LLM Proxy page, with the endpoint for each provider and the four ways to sign in](/docs/automated_screenshots/llm-proxy_proxy.webp)
 
-- **Coding agents:** set up Claude Code, Codex, Cursor, or another agent through [Connect](/docs/get-started/connect). Connect sets both for you. The agent keeps your own subscription or key. Cursor is the exception: it keeps its own models unless you turn the LLM proxy on for it, and then it uses your organization's provider keys. See [Use Guardrails in Cursor](/docs/agents/guardrails/clients#use-guardrails-in-cursor).
+- **Coding agents:** set up Claude Code, Codex, Cursor, or another agent through [Connect](/docs/get-started/connect). Connect configures the base URL and credential automatically while keeping your subscription or key. [Cursor](/docs/agents/guardrails/clients#cursor) is the exception: it stays on its own models by default and enforces Guardrails through local hooks. Enabling the LLM Proxy switches Cursor to your organization's provider keys.
 - **Your own app:**
   1. Go to **LLM Proxy** and copy the URL for your provider.
   2. Create a credential for the app. For most apps, this is a [standard virtual key](/docs/llm-proxy/authentication#standard-virtual-keys).
   3. Put the URL and the credential where the app expects the provider's base URL and API key.
-  4. Send a request, and check that it shows in the [logs](/docs/admin/logs).
+  4. Send a request, and check that it shows in the [logs](/docs/insights/logs).
 
 <span id="custom-headers"></span><span id="usage"></span>
 

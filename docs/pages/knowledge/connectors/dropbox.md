@@ -2,8 +2,9 @@
 title: Dropbox
 description: Connect Dropbox documents to Knowledge and configure source access
 order: 11
-lastUpdated: 2026-10-05
 ---
+
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
 Let agents answer from the files in a Dropbox account or team folder. The connector syncs text and source files.
 

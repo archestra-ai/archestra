@@ -1,6 +1,7 @@
 "use client";
 
 import type { IdentityProviderFormValues } from "@archestra/shared";
+import { useEffect, useRef } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import {
   FormControl,
@@ -14,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import { AllowedEmailDomainsField } from "./allowed-email-domains-field.ee";
+import { followProviderIdInSamlCallbackUrl } from "./identity-provider-form.utils";
 import { IdentityProviderSectionHeader } from "./identity-provider-section-header.ee";
 import { RoleMappingForm } from "./role-mapping-form.ee";
 import { SsoLoginEnabledField } from "./sso-login-enabled-field.ee";
@@ -38,12 +40,32 @@ export function SamlConfigForm({
   activeSection,
   hideProviderId,
 }: SamlConfigFormProps) {
+  // The callback URL ends with the provider ID. It is the value the admin
+  // copies into the identity provider, so it follows the ID as it is typed
+  // instead of showing a literal "{providerId}".
+  const providerId = form.watch("providerId") ?? "";
+  const previousProviderId = useRef(providerId);
+  useEffect(() => {
+    const previous = previousProviderId.current;
+    previousProviderId.current = providerId;
+    if (previous === providerId) return;
+    const callbackUrl = form.getValues("samlConfig.callbackUrl") ?? "";
+    const next = followProviderIdInSamlCallbackUrl({
+      callbackUrl,
+      previousProviderId: previous,
+      providerId,
+    });
+    if (next !== callbackUrl) {
+      form.setValue("samlConfig.callbackUrl", next, { shouldDirty: true });
+    }
+  }, [providerId, form]);
+
   return (
     <div className="space-y-6">
       {(!activeSection || activeSection === "general") && (
         <div className="grid items-start gap-4 md:grid-cols-2">
           <div className="md:col-span-2">
-            <IdentityProviderSectionHeader title="Provider Details">
+            <IdentityProviderSectionHeader title="Provider details">
               Identify this provider and choose who can sign in.
             </IdentityProviderSectionHeader>
           </div>
@@ -71,10 +93,13 @@ export function SamlConfigForm({
             control={form.control}
             name="issuer"
             render={({ field }) => (
-              <FormItem>
+              <FormItem
+                className={hideProviderId ? "md:col-span-2" : undefined}
+              >
                 <FormLabel>Issuer</FormLabel>
                 <FormDescription>
-                  The issuer URL of your identity provider.
+                  A URL that identifies your identity provider, usually its
+                  sign-in address.
                 </FormDescription>
                 <FormControl>
                   <Input placeholder="https://idp.company.com" {...field} />
@@ -94,7 +119,7 @@ export function SamlConfigForm({
           <Separator className="md:col-span-2" />
 
           <div className="md:col-span-2">
-            <IdentityProviderSectionHeader title="SAML Settings">
+            <IdentityProviderSectionHeader title="SAML settings">
               Connect using your provider&apos;s SAML endpoints and certificate.
             </IdentityProviderSectionHeader>
           </div>
@@ -104,9 +129,10 @@ export function SamlConfigForm({
             name="samlConfig.issuer"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>SAML Issuer / Entity ID</FormLabel>
+                <FormLabel>SAML issuer / entity ID</FormLabel>
                 <FormDescription>
-                  The Entity ID of your SAML Identity Provider.
+                  The entity ID in your identity provider&apos;s SAML metadata.
+                  Unlike the issuer above, it does not have to be a URL.
                 </FormDescription>
                 <FormControl>
                   <Input
@@ -124,7 +150,7 @@ export function SamlConfigForm({
             name="samlConfig.entryPoint"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>SSO Entry Point URL</FormLabel>
+                <FormLabel>SSO entry point URL</FormLabel>
                 <FormDescription>URL users visit to sign in.</FormDescription>
                 <FormControl>
                   <Input
@@ -142,9 +168,9 @@ export function SamlConfigForm({
             name="samlConfig.cert"
             render={({ field }) => (
               <FormItem className="md:col-span-2">
-                <FormLabel>IdP Certificate</FormLabel>
+                <FormLabel>IdP certificate</FormLabel>
                 <FormDescription>
-                  The X.509 certificate from your Identity Provider for
+                  The X.509 certificate from your identity provider for
                   signature verification.
                 </FormDescription>
                 <FormControl>
@@ -164,9 +190,9 @@ export function SamlConfigForm({
             name="samlConfig.idpMetadata.metadata"
             render={({ field }) => (
               <FormItem className="md:col-span-2">
-                <FormLabel>IdP Metadata XML (Recommended)</FormLabel>
+                <FormLabel>IdP metadata XML (recommended)</FormLabel>
                 <FormDescription>
-                  The full IdP metadata XML from your Identity Provider. This is
+                  The full IdP metadata XML from your identity provider. This is
                   the recommended way to configure SAML and includes all
                   necessary endpoints and certificates.
                 </FormDescription>
@@ -175,6 +201,13 @@ export function SamlConfigForm({
                     placeholder="<?xml version='1.0'?>&#10;<md:EntityDescriptor>...</md:EntityDescriptor>"
                     className="font-mono text-xs min-h-[150px]"
                     {...field}
+                    onChange={(event) => {
+                      field.onChange(event);
+                      // The entry point may be marked only because neither
+                      // box was filled; this box answers that.
+                      if (form.getFieldState("samlConfig.entryPoint").invalid)
+                        void form.trigger("samlConfig.entryPoint");
+                    }}
                   />
                 </FormControl>
                 <FormMessage />
@@ -190,7 +223,7 @@ export function SamlConfigForm({
                 <FormLabel>Callback URL (ACS URL)</FormLabel>
                 <FormDescription>
                   The Assertion Consumer Service URL where SAML responses are
-                  sent.
+                  sent. It ends with the provider ID.
                 </FormDescription>
                 <FormControl>
                   <Input
@@ -208,7 +241,7 @@ export function SamlConfigForm({
             name="samlConfig.audience"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>Audience (Optional)</FormLabel>
+                <FormLabel>Audience (optional)</FormLabel>
                 <FormDescription>
                   Expected audience value in SAML assertions.
                 </FormDescription>
@@ -228,7 +261,7 @@ export function SamlConfigForm({
         activeSection === "general" ||
         activeSection === "service-provider-metadata") && (
         <section className="space-y-4 border-t pt-4">
-          <IdentityProviderSectionHeader title="Service Provider Metadata">
+          <IdentityProviderSectionHeader title="Service provider metadata">
             Your application&apos;s SAML identity and metadata.
           </IdentityProviderSectionHeader>
           <div className="grid items-start gap-4 md:grid-cols-2">
@@ -237,7 +270,7 @@ export function SamlConfigForm({
               name="samlConfig.spMetadata.entityID"
               render={({ field }) => (
                 <FormItem className="md:col-span-2">
-                  <FormLabel>SP Entity ID</FormLabel>
+                  <FormLabel>SP entity ID</FormLabel>
                   <FormDescription>
                     Your application's Entity ID for SAML.
                   </FormDescription>
@@ -254,9 +287,9 @@ export function SamlConfigForm({
               name="samlConfig.spMetadata.metadata"
               render={({ field }) => (
                 <FormItem className="md:col-span-2">
-                  <FormLabel>SP Metadata XML (Optional)</FormLabel>
+                  <FormLabel>SP metadata XML (optional)</FormLabel>
                   <FormDescription>
-                    Your Service Provider metadata XML document.
+                    Your service provider metadata XML document.
                   </FormDescription>
                   <FormControl>
                     <Textarea
@@ -277,7 +310,7 @@ export function SamlConfigForm({
 
       {(!activeSection || activeSection === "attribute-mapping") && (
         <div className="space-y-4">
-          <IdentityProviderSectionHeader title="Attribute Mapping">
+          <IdentityProviderSectionHeader title="Attribute mapping">
             Choose which provider attributes supply each user’s profile.
           </IdentityProviderSectionHeader>
           <div className="grid items-start gap-4 md:grid-cols-2">
@@ -286,7 +319,7 @@ export function SamlConfigForm({
               name="samlConfig.mapping.id"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>User ID Attribute</FormLabel>
+                  <FormLabel>User ID attribute</FormLabel>
                   <FormDescription>
                     The SAML attribute that contains the unique user identifier.
                   </FormDescription>
@@ -306,7 +339,7 @@ export function SamlConfigForm({
               name="samlConfig.mapping.email"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Email Attribute</FormLabel>
+                  <FormLabel>Email attribute</FormLabel>
                   <FormDescription>
                     The SAML attribute that contains the user's email address.
                   </FormDescription>
@@ -326,7 +359,7 @@ export function SamlConfigForm({
               name="samlConfig.mapping.name"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Display Name Attribute</FormLabel>
+                  <FormLabel>Display name attribute</FormLabel>
                   <FormDescription>
                     The SAML attribute that contains the user's display name.
                   </FormDescription>
@@ -346,7 +379,7 @@ export function SamlConfigForm({
               name="samlConfig.mapping.firstName"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>First Name Attribute (Optional)</FormLabel>
+                  <FormLabel>First name attribute (optional)</FormLabel>
                   <FormDescription>
                     The SAML attribute that contains the user's first name.
                   </FormDescription>
@@ -363,7 +396,7 @@ export function SamlConfigForm({
               name="samlConfig.mapping.lastName"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Last Name Attribute (Optional)</FormLabel>
+                  <FormLabel>Last name attribute (optional)</FormLabel>
                   <FormDescription>
                     The SAML attribute that contains the user's last name.
                   </FormDescription>

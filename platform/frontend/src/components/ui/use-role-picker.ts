@@ -10,7 +10,7 @@ import { findUngrantablePermissions } from "@archestra/shared/access-control";
 import { fixedRoleGroups } from "@archestra/shared/fixed-roles";
 import type * as React from "react";
 import { useMemo } from "react";
-// biome-ignore lint/style/noRestrictedImports: this file is enterprise code itself (see the SPDX header); it needs the same permission labels the roles pages show
+// oxlint-disable-next-line no-restricted-imports -- this file is enterprise code itself (see the SPDX header); it needs the same permission labels the roles pages show
 import { allPermissionRows } from "@/components/roles/permission-list-model.ee";
 import { useAllPermissions } from "@/lib/auth/auth.query";
 import { useRoles } from "@/lib/role.query";
@@ -30,7 +30,7 @@ export type RoleKind = "preset" | "granular" | "custom";
 /** What each kind is called wherever roles are listed or picked. */
 export const roleKindLabels: Record<RoleKind, string> = {
   preset: "Preset roles",
-  granular: "Granular roles",
+  granular: "Granular permissions",
   custom: "Custom roles",
 };
 
@@ -154,6 +154,11 @@ export function useRolePicker({
       commit([...selected, option.value]);
     }
   };
+  /** Replace the entire selection with this single role in one step. */
+  const selectOnly = (option: RoleOption) => {
+    if (isLocked(option)) return;
+    commit([option.value]);
+  };
   const remove = (role: string) => {
     if (isLastRequired(role)) return;
     commit(selected.filter((entry) => entry !== role));
@@ -261,6 +266,7 @@ export function useRolePicker({
     missingFor,
     coveredBy,
     toggle,
+    selectOnly,
     remove,
     groupState,
     toggleGroup,
@@ -275,6 +281,46 @@ export function useRolePicker({
 
 export type RolePickerState = ReturnType<typeof useRolePicker>;
 
+/**
+ * Union the `permission` maps of every preset, custom, or granular role named
+ * in a comma-separated `RolePicker` selection. Used when copying role(s) as the
+ * starting point for a new custom role.
+ */
+export function mergeRoleSelectionPermissions(
+  value: string,
+  roles: readonly ListedRole[],
+): Record<string, string[]> {
+  const selected = splitRoles(value);
+  if (selected.length === 0) return {};
+  const optionsByValue = new Map(
+    buildGroups(roles).flatMap((group) =>
+      group.options.map((option) => [option.value, option] as const),
+    ),
+  );
+  const merged = new Map<string, Set<string>>();
+  for (const role of selected) {
+    const option = optionsByValue.get(role);
+    if (!option) continue;
+    for (const [resource, actions] of Object.entries(option.permission)) {
+      if (!actions || actions.length === 0) continue;
+      let set = merged.get(resource);
+      if (!set) {
+        set = new Set();
+        merged.set(resource, set);
+      }
+      for (const action of actions) {
+        set.add(action);
+      }
+    }
+  }
+  return Object.fromEntries(
+    Array.from(merged.entries(), ([resource, actions]) => [
+      resource,
+      Array.from(actions),
+    ]),
+  );
+}
+
 // === Internal helpers
 
 const PRESET_GROUP_ID = "preset";
@@ -287,7 +333,7 @@ const PERMISSION_LABELS = new Map(
   allPermissionRows.map((row) => [row.key, row.label]),
 );
 
-type ListedRole = {
+export type ListedRole = {
   role: string;
   name: string;
   description?: string | null;
@@ -295,7 +341,7 @@ type ListedRole = {
   permission?: Record<string, string[]>;
 };
 
-function buildGroups(roles: ListedRole[]): RoleGroup[] {
+function buildGroups(roles: readonly ListedRole[]): RoleGroup[] {
   const presets = roles
     .filter((role) => role.predefined)
     .sort(

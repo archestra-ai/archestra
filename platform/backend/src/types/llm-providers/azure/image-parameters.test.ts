@@ -44,23 +44,18 @@ describe("Azure image generation SDK parameters", () => {
     ).toMatchObject({ n: 2, output_compression: 80, stream: false });
   });
 
-  test.each([
-    true,
-    "true",
-    "0",
-    0,
-    "",
-    [],
-    {},
-  ])("rejects ambiguous or unsupported multipart streaming %j", (stream) => {
-    expect(
-      ImageEditFieldsSchema.safeParse({
-        model: "art-production",
-        prompt: "A blue circle",
-        stream,
-      }).success,
-    ).toBe(false);
-  });
+  test.each([true, "true", "0", 0, "", [], {}])(
+    "rejects ambiguous or unsupported multipart streaming %j",
+    (stream) => {
+      expect(
+        ImageEditFieldsSchema.safeParse({
+          model: "art-production",
+          prompt: "A blue circle",
+          stream,
+        }).success,
+      ).toBe(false);
+    },
+  );
 
   test("rejects unsupported fields instead of silently dropping them", () => {
     expect(

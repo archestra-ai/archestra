@@ -147,7 +147,11 @@ import { toolDiscoverySteer } from "./tool-recovery-messages";
 import type { ArchestraContext } from "./types";
 
 export { archestraMcpBranding } from "./branding";
-export { getAgentTools } from "./delegation";
+export {
+  getAgentTools,
+  getListedAgentTools,
+  loadsSubagentsProgressively,
+} from "./delegation";
 export { filterToolNamesByPermission } from "./rbac";
 export { getSkillDelegationTools } from "./skill-delegation";
 export type { ArchestraContext } from "./types";
@@ -680,8 +684,7 @@ async function resolveToolAssignment(params: {
         exclusionSets,
         disallowOAuthApp: Boolean(
           context.tokenAuth?.oauthExecution ||
-            (context.tokenAuth?.oauthClientId &&
-              !context.tokenAuth.isUserToken),
+          (context.tokenAuth?.oauthClientId && !context.tokenAuth.isUserToken),
         ),
       }))
     ) {
@@ -953,13 +956,17 @@ async function admitRuntimeProof(params: {
     sessionId: verified.session.session_id,
     toolCallIds: [verified.toolCallId],
   });
-  if (released.get(verified.toolCallId)?.spawn !== verified.spawn) {
+  const release = released.get(verified.toolCallId);
+  if (release?.spawn !== verified.spawn) {
     return {
       kind: "refused",
       reason: "OpenAPPA has no matching released runtime call.",
     };
   }
-  return { kind: "accepted", call: verified };
+  return {
+    kind: "accepted",
+    call: release.defersReturn ? { ...verified, defersReturn: true } : verified,
+  };
 }
 
 /**

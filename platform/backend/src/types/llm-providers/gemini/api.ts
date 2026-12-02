@@ -2,22 +2,20 @@ import { z } from "zod";
 import { ContentSchema } from "./messages";
 import { ToolConfigSchema, ToolSchema } from "./tools";
 
-const HarmCategorySchema = z
-  .enum([
-    "HARM_CATEGORY_UNSPECIFIED",
-    "HARM_CATEGORY_DEROGATORY",
-    "HARM_CATEGORY_TOXICITY",
-    "HARM_CATEGORY_VIOLENCE",
-    "HARM_CATEGORY_SEXUAL",
-    "HARM_CATEGORY_MEDICAL",
-    "HARM_CATEGORY_DANGEROUS",
-    "HARM_CATEGORY_HARASSMENT",
-    "HARM_CATEGORY_HATE_SPEECH",
-    "HARM_CATEGORY_SEXUALLY_EXPLICIT",
-    "HARM_CATEGORY_DANGEROUS_CONTENT",
-    "HARM_CATEGORY_CIVIC_INTEGRITY",
-  ])
-  .describe(`
+const HarmCategorySchema = z.enum([
+  "HARM_CATEGORY_UNSPECIFIED",
+  "HARM_CATEGORY_DEROGATORY",
+  "HARM_CATEGORY_TOXICITY",
+  "HARM_CATEGORY_VIOLENCE",
+  "HARM_CATEGORY_SEXUAL",
+  "HARM_CATEGORY_MEDICAL",
+  "HARM_CATEGORY_DANGEROUS",
+  "HARM_CATEGORY_HARASSMENT",
+  "HARM_CATEGORY_HATE_SPEECH",
+  "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+  "HARM_CATEGORY_DANGEROUS_CONTENT",
+  "HARM_CATEGORY_CIVIC_INTEGRITY",
+]).describe(`
   The category for this setting
 
   https://ai.google.dev/api/generate-content#v1beta.HarmCategory
@@ -30,16 +28,14 @@ const HarmProbabilitySchema = z
 const SafetySettingSchema = z
   .object({
     category: HarmCategorySchema,
-    threshold: z
-      .enum([
-        "HARM_BLOCK_THRESHOLD_UNSPECIFIED",
-        "BLOCK_LOW_AND_ABOVE",
-        "BLOCK_MEDIUM_AND_ABOVE",
-        "BLOCK_ONLY_HIGH",
-        "BLOCK_NONE",
-        "OFF",
-      ])
-      .describe(`
+    threshold: z.enum([
+      "HARM_BLOCK_THRESHOLD_UNSPECIFIED",
+      "BLOCK_LOW_AND_ABOVE",
+      "BLOCK_MEDIUM_AND_ABOVE",
+      "BLOCK_ONLY_HIGH",
+      "BLOCK_NONE",
+      "OFF",
+    ]).describe(`
       Controls the probability threshold at which harm is blocked.
 
       https://ai.google.dev/api/generate-content#HarmBlockThreshold
@@ -149,8 +145,7 @@ export const FinishReasonSchema = z
   // Google may introduce new finish reasons; a closed enum fails Fastify
   // response serialization (500) for otherwise successful proxy responses.
   .or(z.string())
-  .optional()
-  .describe(`
+  .optional().describe(`
   The reason why the model stopped generating tokens.
 
   If empty, the model has not stopped generating tokens.
@@ -188,26 +183,24 @@ export const CandidateSchema = z
   })
   .describe(`https://ai.google.dev/api/generate-content#candidate`);
 
-const PromptFeedbackSchema = z
-  .object({
-    blockReason: z
-      .enum([
-        "BLOCK_REASON_UNSPECIFIED",
-        "SAFETY",
-        "OTHER",
-        "BLOCKLIST",
-        "PROHIBITED_CONTENT",
-        "IMAGE_SAFETY",
-      ])
-      .or(z.string())
-      .optional()
-      .describe(
-        `Specifies the reason why the prompt was blocked. https://ai.google.dev/api/generate-content#BlockReason`,
-      ),
-    // Prompt-blocked replies always set blockReason; safetyRatings may be absent.
-    safetyRatings: z.array(SafetyRatingSchema).optional(),
-  })
-  .describe(`
+const PromptFeedbackSchema = z.object({
+  blockReason: z
+    .enum([
+      "BLOCK_REASON_UNSPECIFIED",
+      "SAFETY",
+      "OTHER",
+      "BLOCKLIST",
+      "PROHIBITED_CONTENT",
+      "IMAGE_SAFETY",
+    ])
+    .or(z.string())
+    .optional()
+    .describe(
+      `Specifies the reason why the prompt was blocked. https://ai.google.dev/api/generate-content#BlockReason`,
+    ),
+  // Prompt-blocked replies always set blockReason; safetyRatings may be absent.
+  safetyRatings: z.array(SafetyRatingSchema).optional(),
+}).describe(`
   Returns the prompt's feedback related to the content filters.
 
 https://ai.google.dev/api/generate-content#PromptFeedback
@@ -283,27 +276,25 @@ export const GenerateContentRequestSchema = z
   })
   .describe(`https://ai.google.dev/api/generate-content#request-body`);
 
-export const GenerateContentResponseSchema = z
-  .object({
-    // Prompt blocked → candidates unset (promptFeedback only):
-    // https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/process-blocked-responses
-    candidates: z
-      .array(CandidateSchema)
-      .optional()
-      .describe("Candidate responses from the model"),
-    promptFeedback: PromptFeedbackSchema.optional().describe(
-      "Returns the prompt's feedback related to the content filters",
-    ),
-    usageMetadata: UsageMetadataSchema.optional().describe(
-      "Metadata on the generation requests' token usage",
-    ),
-    modelVersion: z
-      .string()
-      .optional()
-      .describe("The model version used to generate the response."),
-    responseId: z.string().optional().describe("The unique response ID."),
-  })
-  .describe(`
+export const GenerateContentResponseSchema = z.object({
+  // Prompt blocked → candidates unset (promptFeedback only):
+  // https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/process-blocked-responses
+  candidates: z
+    .array(CandidateSchema)
+    .optional()
+    .describe("Candidate responses from the model"),
+  promptFeedback: PromptFeedbackSchema.optional().describe(
+    "Returns the prompt's feedback related to the content filters",
+  ),
+  usageMetadata: UsageMetadataSchema.optional().describe(
+    "Metadata on the generation requests' token usage",
+  ),
+  modelVersion: z
+    .string()
+    .optional()
+    .describe("The model version used to generate the response."),
+  responseId: z.string().optional().describe("The unique response ID."),
+}).describe(`
 Response from the model supporting multiple candidate responses.
 
 https://ai.google.dev/api/generate-content#v1beta.GenerateContentResponse

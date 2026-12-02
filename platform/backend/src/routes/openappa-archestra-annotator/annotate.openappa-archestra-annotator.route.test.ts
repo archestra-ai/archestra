@@ -41,7 +41,7 @@ describe("archestra annotator", () => {
   let organizationId: string;
   let agentId: string;
   let useDefaultModel: (params: {
-    provider: "openai" | "openrouter" | "kimi-code";
+    provider: "openai" | "openrouter" | "kimi-code" | "gemini";
     modelId: string;
     organizationId?: string;
     /** Leave the organization default alone; only create the key and model. */
@@ -231,33 +231,33 @@ describe("archestra annotator", () => {
     { model: "k3.1-pro-highspeed", effort: "low" },
     { model: "kimi-for-coding", effort: "low" },
     { model: "kimi-for-coding-highspeed", effort: undefined },
-  ])("uses supported Kimi annotation effort through structured and tagged calls ($model)", async ({
-    model,
-    effort,
-  }) => {
-    await useDefaultModel({ provider: "kimi-code", modelId: model });
-    const sent = answerAt(
-      `/v1/kimi-code/${agentId}/chat/completions`,
-      (body) =>
-        "response_format" in body
-          ? HttpResponse.json(
-              { error: { message: "Structured output is unsupported." } },
-              { status: 400 },
-            )
-          : completion('<annotation>{"rank":"trusted"}</annotation>'),
-    );
+  ])(
+    "uses supported Kimi annotation effort through structured and tagged calls ($model)",
+    async ({ model, effort }) => {
+      await useDefaultModel({ provider: "kimi-code", modelId: model });
+      const sent = answerAt(
+        `/v1/kimi-code/${agentId}/chat/completions`,
+        (body) =>
+          "response_format" in body
+            ? HttpResponse.json(
+                { error: { message: "Structured output is unsupported." } },
+                { status: 400 },
+              )
+            : completion('<annotation>{"rank":"trusted"}</annotation>'),
+      );
 
-    const response = await annotate(bearer());
+      const response = await annotate(bearer());
 
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toEqual({ rank: "trusted" });
-    expect(sent).toHaveLength(2);
-    for (const { body } of sent) {
-      expect(body.model).toBe(model);
-      expect(body.reasoning_effort).toBe(effort);
-      expect(body).not.toHaveProperty("thinking");
-    }
-  });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toEqual({ rank: "trusted" });
+      expect(sent).toHaveLength(2);
+      for (const { body } of sent) {
+        expect(body.model).toBe(model);
+        expect(body.reasoning_effort).toBe(effort);
+        expect(body).not.toHaveProperty("thinking");
+      }
+    },
+  );
 
   test("falls back to a tagged answer for a model that refuses the format, and stops asking it", async () => {
     await useDefaultModel({
@@ -455,6 +455,74 @@ describe("archestra annotator", () => {
     ]);
   });
 
+  test("answers a session with its user's own subscription when that is the organization default", async ({
+    makeOrganization,
+    makeAgent,
+    makeUser,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    // Ignore credentials inherited from a developer's .env.
+    for (const entry of Object.values(config.chat)) {
+      if (entry && typeof entry === "object" && "apiKey" in entry)
+        entry.apiKey = "";
+    }
+    const owner = (await makeOrganization()).id;
+    const ownerAgent = await makeAgent({
+      organizationId: owner,
+      agentType: "agent",
+      builtInAgentConfig: { name: BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG },
+    });
+    const user = await makeUser();
+    await makeMember(user.id, owner);
+    // A personal subscription: its key is released only to its owner.
+    const secret = await makeSecret({
+      secret: { apiKey: "chatgpt-oauth:example-subscription" },
+    });
+    const key = await makeLlmProviderApiKey(owner, secret.id, {
+      provider: "openai",
+      name: "ChatGPT Subscription",
+      userId: user.id,
+    });
+    const model = await ModelModel.create({
+      externalId: "openai/gpt-subscription-test",
+      provider: "openai",
+      modelId: "gpt-subscription-test",
+      contextLength: 128_000,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+      supportsToolCalling: true,
+      lastSyncedAt: new Date(),
+    });
+    await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
+      model.id,
+    ]);
+    await db
+      .update(schema.organizationsTable)
+      .set({ defaultModelId: model.id, defaultLlmApiKeyId: key.id })
+      .where(eq(schema.organizationsTable.id, owner));
+    const session = `user:${user.id}|conversation`;
+    await openSession({
+      organizationId: owner,
+      callerId: `user:${user.id}`,
+      sessionId: session,
+    });
+    const sent = answerAt(`/v1/openai/${ownerAgent.id}/chat/completions`, () =>
+      completion('{"rank":"trusted"}'),
+    );
+
+    const response = await annotate(bearer(), {
+      ...request,
+      attribution: { root: ROOT, trajectory: ROOT, call_id: "toolu_1" },
+    });
+
+    // With no user in the key lookup, the subscription was released to no
+    // one: every consult ended "unconfigured" (409) and its call was refused.
+    expect(response.json()).toEqual({ rank: "trusted" });
+    expect(sent.map(({ user }) => user)).toEqual([user.id]);
+  });
+
   test("files a validation replay's consult under the organization and user running it, only while it runs", async ({
     makeOrganization,
     makeAgent,
@@ -616,6 +684,55 @@ describe("archestra annotator", () => {
     );
   });
 
+  test.each([
+    { upstream: 429, consult: 429 },
+    { upstream: 402, consult: 429 },
+    { upstream: 503, consult: 502 },
+    { upstream: 504, consult: 502 },
+  ])(
+    "sends a call the LLM proxy answers with $upstream only once",
+    async ({ upstream, consult }) => {
+      await useDefaultModel({ provider: "openai", modelId: "gpt-4o-mini" });
+      const sent = answerAt(`/v1/openai/${agentId}/chat/completions`, () =>
+        HttpResponse.json(
+          { error: { message: "Upstream failed.", type: "api_error" } },
+          { status: upstream, headers: { "retry-after": "0" } },
+        ),
+      );
+
+      const response = await annotate(bearer());
+
+      expect(response.statusCode).toBe(consult);
+      expect(sent).toHaveLength(1);
+    },
+  );
+
+  test("sends the tagged fallback call the LLM proxy answers with 503 only once", async () => {
+    await useDefaultModel({
+      provider: "openai",
+      modelId: "gpt-refuses-schemas-then-fails",
+    });
+    const sent = answerAt(`/v1/openai/${agentId}/chat/completions`, (body) =>
+      "response_format" in body
+        ? HttpResponse.json(
+            { error: { message: "Invalid schema.", type: "invalid_request" } },
+            { status: 400 },
+          )
+        : HttpResponse.json(
+            { error: { message: "Upstream failed.", type: "api_error" } },
+            { status: 503, headers: { "retry-after": "0" } },
+          ),
+    );
+
+    const response = await annotate(bearer());
+
+    expect(response.statusCode).toBe(502);
+    expect(sent.map(({ body }) => "response_format" in body)).toEqual([
+      true,
+      false,
+    ]);
+  });
+
   test("cancels its LLM proxy call when the runtime hangs up", async () => {
     await useDefaultModel({ provider: "openai", modelId: "gpt-4o-mini" });
     let reach = () => {};
@@ -725,6 +842,56 @@ describe("archestra annotator", () => {
       { model: "openai/gpt-6-luna", cap: 4_000, source: "guardrail:annotator" },
       { model: "openai/gpt-6-sol", cap: 8_000, source: "guardrail:sanitizer" },
     ]);
+  });
+
+  test("uses Gemini 3.8 Flash at its lowest thinking level with only a Gemini key and no model choice", async () => {
+    const { keyId } = await useDefaultModel({
+      provider: "gemini",
+      modelId: "gemini-3.8-pro",
+      keepDefault: true,
+    });
+    const flash = await ModelModel.create({
+      externalId: "gemini/gemini-3.8-flash",
+      provider: "gemini",
+      modelId: "gemini-3.8-flash",
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+      supportsToolCalling: true,
+      lastSyncedAt: new Date(),
+    });
+    await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(keyId, [flash.id]);
+    const calls: string[] = [];
+    const thinking: unknown[] = [];
+    server.use(
+      http.post(
+        `http://127.0.0.1:${config.api.port}/v1/gemini/${agentId}/v1beta/models/:model`,
+        async ({ params, request }) => {
+          calls.push(String(params.model));
+          const body = (await request.json()) as {
+            generationConfig?: { thinkingConfig?: unknown };
+          };
+          thinking.push(body.generationConfig?.thinkingConfig);
+          return HttpResponse.json({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [{ text: '{"rank":"trusted"}' }],
+                },
+                finishReason: "STOP",
+              },
+            ],
+          });
+        },
+      ),
+    );
+
+    const response = await annotate(bearer());
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ rank: "trusted" });
+    expect(calls).toEqual(["gemini-3.8-flash:generateContent"]);
+    // Flash reasons by default; a label is asked for with the least of it.
+    expect(thinking).toEqual([{ thinkingLevel: "low" }]);
   });
 
   test("refuses without a call when no LLM key is configured", async () => {

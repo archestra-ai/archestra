@@ -10,12 +10,19 @@ import {
  */
 export type AuthSettingsFormValues = {
   oauthLifetimePreset: string;
-  oauthCustomLifetimeSeconds: number;
+  /** Null while the custom lifetime box is empty. */
+  oauthCustomLifetimeSeconds: number | null;
   sessionLifetimePreset: string;
-  sessionCustomLifetimeSeconds: number;
+  /** Null while the custom lifetime box is empty. */
+  sessionCustomLifetimeSeconds: number | null;
   requireTwoFactor: boolean;
   defaultMemberRole: string;
+  /** A member's user id, or LONGEST_STANDING_ADMIN when none is set. */
+  departingMemberOwnerId: string;
 };
+
+/** Picker value for "no one set": the longest-standing admin takes over. */
+export const LONGEST_STANDING_ADMIN = "longest-standing-admin";
 
 export const CUSTOM_LIFETIME_VALUE = "custom";
 export const NO_SESSION_LIMIT_VALUE = "none";
@@ -42,6 +49,7 @@ type AuthSettingsSource = {
   sessionMaxAgeSeconds?: number | null;
   requireTwoFactor?: boolean | null;
   defaultMemberRole?: string | null;
+  departingMemberOwnerId?: string | null;
 };
 
 export function getServerOauthLifetimeSeconds(
@@ -60,15 +68,13 @@ export function getOauthPresetSelectValue(lifetimeSeconds: number): string {
   return preset ? String(preset.value) : CUSTOM_LIFETIME_VALUE;
 }
 
+/** The chosen token lifetime; NaN while a custom lifetime is still empty. */
 export function getSelectedOauthLifetimeSeconds(values: {
   oauthLifetimePreset: string;
-  oauthCustomLifetimeSeconds: number;
+  oauthCustomLifetimeSeconds: number | null;
 }): number {
   if (values.oauthLifetimePreset === CUSTOM_LIFETIME_VALUE) {
-    return (
-      values.oauthCustomLifetimeSeconds ??
-      DEFAULT_OAUTH_ACCESS_TOKEN_LIFETIME_SECONDS
-    );
+    return values.oauthCustomLifetimeSeconds ?? Number.NaN;
   }
 
   return Number(values.oauthLifetimePreset);
@@ -84,17 +90,47 @@ function getSessionPresetSelectValue(lifetimeSeconds: number | null): string {
   return preset ? String(preset.value) : CUSTOM_LIFETIME_VALUE;
 }
 
+/**
+ * The chosen session cap: null for "No limit", NaN while a custom lifetime is
+ * still empty (an empty box must never be read as "No limit").
+ */
 export function getSelectedSessionLifetimeSeconds(values: {
   sessionLifetimePreset: string;
-  sessionCustomLifetimeSeconds: number;
+  sessionCustomLifetimeSeconds: number | null;
 }): number | null {
   if (values.sessionLifetimePreset === NO_SESSION_LIMIT_VALUE) {
     return null;
   }
   if (values.sessionLifetimePreset === CUSTOM_LIFETIME_VALUE) {
-    return values.sessionCustomLifetimeSeconds;
+    return values.sessionCustomLifetimeSeconds ?? Number.NaN;
   }
   return Number(values.sessionLifetimePreset);
+}
+
+export type LifetimeUnit = (typeof LIFETIME_UNITS)[number]["id"];
+
+/** The units a custom lifetime is entered in, smallest first. */
+export const LIFETIME_UNITS = [
+  { id: "seconds", label: "Seconds", singular: "second", seconds: 1 },
+  { id: "minutes", label: "Minutes", singular: "minute", seconds: 60 },
+  { id: "hours", label: "Hours", singular: "hour", seconds: 3_600 },
+  { id: "days", label: "Days", singular: "day", seconds: 86_400 },
+] as const;
+
+/** The largest unit that states `seconds` as a whole number. */
+export function largestWholeUnit(seconds: number) {
+  return (
+    LIFETIME_UNITS.findLast(
+      (unit) => seconds >= unit.seconds && seconds % unit.seconds === 0,
+    ) ?? LIFETIME_UNITS[0]
+  );
+}
+
+/** A lifetime in words, in its largest whole unit: 300 is "5 minutes". */
+export function formatLifetime(seconds: number): string {
+  const unit = largestWholeUnit(seconds);
+  const amount = seconds / unit.seconds;
+  return `${amount.toLocaleString("en-US")} ${unit.singular}${amount === 1 ? "" : "s"}`;
 }
 
 /**
@@ -118,5 +154,7 @@ export function buildAuthSettingsFormValues(
     requireTwoFactor: organization?.requireTwoFactor ?? false,
     // Null column means "fall back to member", so surface member as selected.
     defaultMemberRole: organization?.defaultMemberRole ?? MEMBER_ROLE_NAME,
+    departingMemberOwnerId:
+      organization?.departingMemberOwnerId ?? LONGEST_STANDING_ADMIN,
   };
 }

@@ -8,7 +8,7 @@ const navigation = vi.hoisted(() => ({
   params: new URLSearchParams(),
   push: vi.fn(),
 }));
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   useRouter: () => ({ push: navigation.push }),
   usePathname: () => "/llm/costs",
   useSearchParams: () => navigation.params,

@@ -1,11 +1,11 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useParams, usePathname, useSearchParams } from "@/lib/navigation";
 
 const { runNowMutate } = vi.hoisted(() => ({ runNowMutate: vi.fn() }));
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 
 vi.mock("@/lib/hooks/use-app-name", () => ({
   useAppName: () => "Archestra",

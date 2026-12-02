@@ -1,19 +1,13 @@
 "use client";
 
-import dynamic from "next/dynamic";
-import { ErrorBoundary } from "@/app/_parts/error-boundary";
-
-const RoleCreatePage = dynamic(() =>
-  // biome-ignore lint/style/noRestrictedImports: dual-licensed at request time
-  import("@/components/roles/role-create-page.ee").then((m) => ({
-    default: m.RoleCreatePage,
-  })),
-);
+import { ClientRedirect } from "@/components/client-redirect";
+import { useSearchParams } from "@/lib/navigation";
 
 export default function NewRolePage() {
-  return (
-    <ErrorBoundary>
-      <RoleCreatePage />
-    </ErrorBoundary>
-  );
+  const searchParams = useSearchParams();
+  const from = searchParams.get("from");
+  const target = from
+    ? `/settings/roles?create=1&from=${encodeURIComponent(from)}`
+    : "/settings/roles?create=1";
+  return <ClientRedirect to={target} />;
 }

@@ -173,21 +173,24 @@ describe("chat composer typing performance", () => {
       "translation-db-id",
       "Attach WAV audio and enter a target language code, e.g. es",
     ],
-  ])("shows native modality guidance for selected database model %s", (selectedModel, placeholder) => {
-    render(
-      <ArchestraPromptInput
-        onSubmit={vi.fn()}
-        status="ready"
-        selectedModel={selectedModel}
-        onModelChange={vi.fn()}
-        agentId="agent-1"
-      />,
-    );
-    expect(screen.getByTestId(E2eTestId.ChatPromptTextarea)).toHaveAttribute(
-      "placeholder",
-      placeholder,
-    );
-  });
+  ])(
+    "shows native modality guidance for selected database model %s",
+    (selectedModel, placeholder) => {
+      render(
+        <ArchestraPromptInput
+          onSubmit={vi.fn()}
+          status="ready"
+          selectedModel={selectedModel}
+          onModelChange={vi.fn()}
+          agentId="agent-1"
+        />,
+      );
+      expect(screen.getByTestId(E2eTestId.ChatPromptTextarea)).toHaveAttribute(
+        "placeholder",
+        placeholder,
+      );
+    },
+  );
 
   it("does not rerender the footer toolbar selectors on prompt keystrokes", () => {
     render(
@@ -220,72 +223,73 @@ describe("chat composer typing performance", () => {
     expect(renderCounts.apiKeySelector).toBe(apiKeySelectorRendersAfterMount);
   });
 
-  it.each([
-    "agent",
-    "organization",
-    "user",
-  ] as const)("keeps new-chat controls inline when the model source is %s", (modelSource) => {
-    render(
-      <ArchestraPromptInput
-        onSubmit={vi.fn()}
-        status="ready"
-        selectedModel="gpt-4"
-        onModelChange={vi.fn()}
-        onApiKeyChange={vi.fn()}
-        agentId="agent-1"
-        modelSource={modelSource}
-        currentProvider="anthropic"
-      />,
-    );
-    expect(screen.getByTestId("chat-model-button")).toBeInTheDocument();
-    expect(screen.getByTestId("api-key-selector")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "More options" })).toBeNull();
-  });
+  it.each(["agent", "organization", "user"] as const)(
+    "keeps new-chat controls inline when the model source is %s",
+    (modelSource) => {
+      render(
+        <ArchestraPromptInput
+          onSubmit={vi.fn()}
+          status="ready"
+          selectedModel="gpt-4"
+          onModelChange={vi.fn()}
+          onApiKeyChange={vi.fn()}
+          agentId="agent-1"
+          modelSource={modelSource}
+          currentProvider="anthropic"
+        />,
+      );
+      expect(screen.getByTestId("chat-model-button")).toBeInTheDocument();
+      expect(screen.getByTestId("api-key-selector")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "More options" })).toBeNull();
+    },
+  );
 
-  it.each([
-    "agent",
-    "organization",
-    "user",
-  ] as const)("keeps an existing chat's controls inline when the model source is %s", (modelSource) => {
-    render(
-      <ArchestraPromptInput
-        onSubmit={vi.fn()}
-        status="ready"
-        selectedModel="gpt-4"
-        onModelChange={vi.fn()}
-        agentId="agent-1"
-        modelSource={modelSource}
-        currentProvider="anthropic"
-        conversationId="conv-1"
-      />,
-    );
-    expect(screen.getByTestId("chat-model-button")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "More options" })).toBeNull();
-  });
+  it.each(["agent", "organization", "user"] as const)(
+    "keeps an existing chat's controls inline when the model source is %s",
+    (modelSource) => {
+      render(
+        <ArchestraPromptInput
+          onSubmit={vi.fn()}
+          status="ready"
+          selectedModel="gpt-4"
+          onModelChange={vi.fn()}
+          agentId="agent-1"
+          modelSource={modelSource}
+          currentProvider="anthropic"
+          conversationId="conv-1"
+        />,
+      );
+      expect(screen.getByTestId("chat-model-button")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "More options" })).toBeNull();
+    },
+  );
 
   it.each([
     ["a new chat", undefined],
     ["an existing chat", "conv-1"],
-  ])("collapses controls for %s when they no longer fit", (_label, conversationId) => {
-    layoutState.isNarrow = true;
-    render(
-      <ArchestraPromptInput
-        onSubmit={vi.fn()}
-        status="ready"
-        selectedModel="gpt-4"
-        onModelChange={vi.fn()}
-        onApiKeyChange={vi.fn()}
-        agentId="agent-1"
-        modelSource="agent"
-        currentProvider="anthropic"
-        conversationId={conversationId}
-      />,
-    );
-    expect(screen.queryByTestId("chat-model-button")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "More options" }));
-    expect(screen.getByTestId("chat-setup-menu")).toBeInTheDocument();
-    expect(screen.queryByTestId("chat-model-button")).toBeNull();
-  });
+  ])(
+    "collapses controls for %s when they no longer fit",
+    (_label, conversationId) => {
+      layoutState.isNarrow = true;
+      render(
+        <ArchestraPromptInput
+          onSubmit={vi.fn()}
+          status="ready"
+          selectedModel="gpt-4"
+          onModelChange={vi.fn()}
+          onApiKeyChange={vi.fn()}
+          agentId="agent-1"
+          modelSource="agent"
+          currentProvider="anthropic"
+          conversationId={conversationId}
+        />,
+      );
+      expect(screen.queryByTestId("chat-model-button")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "More options" }));
+      expect(screen.getByTestId("chat-setup-menu")).toBeInTheDocument();
+      expect(screen.queryByTestId("chat-model-button")).toBeNull();
+    },
+  );
 
   it("puts context usage after the model picker while the pickers are inline", () => {
     render(

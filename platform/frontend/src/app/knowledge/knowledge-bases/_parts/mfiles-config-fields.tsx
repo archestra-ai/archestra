@@ -29,7 +29,7 @@ import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useMfilesVafAddOnDistribution } from "@/lib/knowledge/connector.query";
 
-// biome-ignore lint/suspicious/noExplicitAny: form type is generic across connector schemas
+// oxlint-disable-next-line typescript/no-explicit-any -- form type is generic across connector schemas
 type ConnectorForm = UseFormReturn<any>;
 
 function usesOAuth(form: ConnectorForm): boolean {

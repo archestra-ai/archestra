@@ -52,6 +52,136 @@ describe("team routes", () => {
     await app.close();
   });
 
+  test("POST /api/teams stores the trimmed name and refuses a blank one", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/teams",
+      payload: { name: "  Platform  " },
+    });
+    const blank = await app.inject({
+      method: "POST",
+      url: "/api/teams",
+      payload: { name: "   " },
+    });
+
+    expect(created.statusCode, created.body).toBe(200);
+    expect(created.json().name).toBe("Platform");
+    expect(blank.statusCode).toBe(400);
+    expect(blank.json().error.message).toBe("Team name is required");
+  });
+
+  test("POST /api/teams refuses a name another team has, under any parent, case or spacing", async ({
+    makeTeam,
+  }) => {
+    const parent = await makeTeam(organizationId, adminUser.id, {
+      name: "Platform",
+    });
+
+    for (const payload of [
+      { name: "Platform" },
+      { name: " platform " },
+      { name: "PLATFORM", parentId: parent.id },
+    ]) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/teams",
+        payload,
+      });
+
+      expect(response.statusCode, response.body).toBe(409);
+      expect(response.json().error.message).toBe(
+        'A team named "Platform" already exists',
+      );
+    }
+    expect(
+      await TeamModel.listNamesForOrganization(organizationId),
+    ).toHaveLength(1);
+  });
+
+  test("PUT /api/teams/:id refuses a rename onto another team's name or a blank, and keeps a team's own name editable", async ({
+    makeTeam,
+  }) => {
+    await makeTeam(organizationId, adminUser.id, { name: "Platform" });
+    const team = await makeTeam(organizationId, adminUser.id, { name: "Data" });
+    const put = (payload: Record<string, unknown>) =>
+      app.inject({ method: "PUT", url: `/api/teams/${team.id}`, payload });
+
+    const taken = await put({ name: "platform" });
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json().error.message).toBe(
+      'A team named "Platform" already exists',
+    );
+
+    const blank = await put({ name: "   " });
+    expect(blank.statusCode).toBe(400);
+    expect(blank.json().error.message).toBe("Team name is required");
+
+    const recased = await put({ name: " DATA " });
+    expect(recased.statusCode, recased.body).toBe(200);
+    expect(recased.json().name).toBe("DATA");
+  });
+
+  test("PUT /api/teams/:id still saves a team whose name was a duplicate before the rule", async ({
+    makeTeam,
+  }) => {
+    await makeTeam(organizationId, adminUser.id, { name: "Twin" });
+    const twin = await makeTeam(organizationId, adminUser.id, { name: "Twin" });
+
+    const response = await app.inject({
+      method: "PUT",
+      url: `/api/teams/${twin.id}`,
+      payload: { name: "Twin", description: "Edited without a rename" },
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({
+      name: "Twin",
+      description: "Edited without a rename",
+    });
+  });
+
+  test("PUT /api/teams/:id saves the other fields of a team whose stored name is blank, and takes a real name when one is sent", async ({
+    makeTeam,
+  }) => {
+    await makeTeam(organizationId, adminUser.id, { name: "Platform" });
+    // Stored before the name rule: the API accepted a name of spaces.
+    const blank = await makeTeam(organizationId, adminUser.id, { name: "   " });
+    const put = (payload: Record<string, unknown>) =>
+      app.inject({ method: "PUT", url: `/api/teams/${blank.id}`, payload });
+
+    // The name left out, sent back as stored, or sent back trimmed: each
+    // leaves it alone and saves the rest.
+    for (const [index, name] of [undefined, "   ", ""].entries()) {
+      const description = `Edited ${index}`;
+      const saved = await put({
+        ...(name === undefined ? {} : { name }),
+        description,
+      });
+      expect(saved.statusCode, saved.body).toBe(200);
+      expect(saved.json()).toMatchObject({ name: "   ", description });
+    }
+
+    // A name that changes is held against the rule.
+    const taken = await put({ name: "platform" });
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json().error.message).toBe(
+      'A team named "Platform" already exists',
+    );
+    const tooLong = await put({ name: "x".repeat(257) });
+    expect(tooLong.statusCode).toBe(400);
+    expect(tooLong.json().error.message).toBe(
+      "Team name must be at most 256 characters",
+    );
+
+    const named = await put({ name: "  Named at last  " });
+    expect(named.statusCode, named.body).toBe(200);
+    expect(named.json().name).toBe("Named at last");
+    // Once it has a name, a blank one is a change, and refused.
+    const blankAgain = await put({ name: "   " });
+    expect(blankAgain.statusCode).toBe(400);
+    expect(blankAgain.json().error.message).toBe("Team name is required");
+  });
+
   test("team creation cannot promote a creator into an existing team's budget authority", async ({
     makeTeam,
     makeCustomRole,

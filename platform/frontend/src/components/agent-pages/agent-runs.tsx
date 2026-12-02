@@ -6,8 +6,6 @@ import {
   Search,
   TerminalSquare,
 } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   AgentRunList,
@@ -17,6 +15,7 @@ import {
 import { AgentRunChatSession } from "@/components/agent-run-session";
 import { AgentRunState } from "@/components/agent-run-state";
 import { EmptyState } from "@/components/empty-state";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
 import {
@@ -41,6 +40,7 @@ import {
   useAgentRuns,
 } from "@/lib/agent-runtime.query";
 import { useSession } from "@/lib/auth/auth.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 
 /**
  * An Agent's Runs tab: the list of its runs, or the one named by `?run=`.

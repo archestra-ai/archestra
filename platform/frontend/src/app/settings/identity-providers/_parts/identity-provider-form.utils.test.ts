@@ -5,7 +5,12 @@ import {
   OAUTH_TOKEN_TYPE,
 } from "@archestra/shared";
 import { describe, expect, it } from "vitest";
-import { normalizeIdentityProviderFormValues } from "./identity-provider-form.utils";
+import {
+  defaultSamlCallbackUrl,
+  fillSamlCallbackUrl,
+  followProviderIdInSamlCallbackUrl,
+  normalizeIdentityProviderFormValues,
+} from "./identity-provider-form.utils";
 
 function makeOidcFormValues(
   overrides?: Partial<IdentityProviderFormValues>,
@@ -186,6 +191,66 @@ describe("normalizeIdentityProviderFormValues", () => {
         subjectTokenType: OAUTH_TOKEN_TYPE.AccessToken,
       }),
     );
+  });
+
+  it("saves only the exchange secret of the chosen authentication, not one typed and then hidden", () => {
+    const withBoth = (
+      tokenEndpointAuthentication:
+        | "private_key_jwt"
+        | "client_secret_post"
+        | "client_secret_basic",
+    ) =>
+      normalizeIdentityProviderFormValues(
+        makeOidcFormValues({
+          oidcConfig: {
+            ...makeOidcFormValues().oidcConfig,
+            issuer: "http://localhost:30081/realms/archestra",
+            pkce: true,
+            clientId: "archestra-oidc",
+            clientSecret: "archestra-oidc-secret",
+            discoveryEndpoint: "",
+            enterpriseManagedCredentials: {
+              tokenEndpointAuthentication,
+              clientSecret: "typed-exchange-secret",
+              privateKeyPem: "-----BEGIN PRIVATE KEY-----typed",
+              privateKeyId: "kid-1",
+            },
+          },
+        }),
+      ).oidcConfig?.enterpriseManagedCredentials;
+
+    expect(withBoth("client_secret_post")).toMatchObject({
+      clientSecret: "typed-exchange-secret",
+      privateKeyPem: "",
+    });
+    expect(withBoth("client_secret_basic")).toMatchObject({
+      clientSecret: "typed-exchange-secret",
+      privateKeyPem: "",
+    });
+    expect(withBoth("private_key_jwt")).toMatchObject({
+      clientSecret: "",
+      privateKeyPem: "-----BEGIN PRIVATE KEY-----typed",
+      privateKeyId: "kid-1",
+    });
+    // The provider's own client secret, used for sign-in, is another field.
+    expect(
+      normalizeIdentityProviderFormValues(
+        makeOidcFormValues({
+          oidcConfig: {
+            ...makeOidcFormValues().oidcConfig,
+            issuer: "http://localhost:30081/realms/archestra",
+            pkce: true,
+            clientId: "archestra-oidc",
+            clientSecret: "archestra-oidc-secret",
+            discoveryEndpoint: "",
+            enterpriseManagedCredentials: {
+              tokenEndpointAuthentication: "private_key_jwt",
+              privateKeyPem: "key",
+            },
+          },
+        }),
+      ).oidcConfig?.clientSecret,
+    ).toBe("archestra-oidc-secret");
   });
 
   it("drops an Entra Agent ID section left without a blueprint client ID", () => {
@@ -382,33 +447,205 @@ describe("normalizeIdentityProviderFormValues", () => {
     expect(normalized.oidcConfig?.mapping?.email).toBe("preferred_username");
   });
 
-  it.each([
-    "email",
-    "preferred_username",
-    "upn",
-  ])("preserves an explicit Entra OBO email claim: %s", (emailClaim) => {
+  it("skips discovery when the field is blank and the sign-in endpoints are typed in, as the field's help says", () => {
     const normalized = normalizeIdentityProviderFormValues(
       makeOidcFormValues({
-        providerId: "EntraID",
-        issuer: "https://login.microsoftonline.com/test-tenant/v2.0",
+        providerId: "no-discovery-idp",
+        issuer: "https://idp.example.test",
         oidcConfig: {
-          issuer: "https://login.microsoftonline.com/test-tenant/v2.0",
+          issuer: "",
           pkce: true,
-          clientId: "archestra-oidc",
-          clientSecret: "archestra-oidc-secret",
-          userInfoEndpoint: "https://graph.microsoft.com/oidc/userinfo",
-          discoveryEndpoint:
-            "https://login.microsoftonline.com/test-tenant/v2.0/.well-known/openid-configuration",
-          mapping: { id: "sub", email: emailClaim, name: "name" },
-          enterpriseManagedCredentials: {
-            exchangeStrategy: "entra_obo",
-            clientId: "archestra-oidc",
-          },
+          clientId: " client-id ",
+          clientSecret: "client-secret",
+          discoveryEndpoint: "  ",
+          authorizationEndpoint: " https://idp.example.test/authorize ",
+          tokenEndpoint: "https://idp.example.test/token",
+          userInfoEndpoint: "https://idp.example.test/userinfo",
+          mapping: { id: "sub", email: "email", name: "name" },
         },
       }),
     );
 
-    expect(normalized.oidcConfig?.userInfoEndpoint).toBeUndefined();
-    expect(normalized.oidcConfig?.mapping?.email).toBe(emailClaim);
+    expect(normalized.oidcConfig).toMatchObject({
+      skipDiscovery: true,
+      discoveryEndpoint: "",
+      clientId: "client-id",
+      authorizationEndpoint: "https://idp.example.test/authorize",
+      tokenEndpoint: "https://idp.example.test/token",
+    });
+  });
+
+  it.each([
+    [
+      "only the authorization endpoint",
+      { authorizationEndpoint: "https://idp.example.test/authorize" },
+    ],
+    [
+      "only the token endpoint",
+      { tokenEndpoint: "https://idp.example.test/token" },
+    ],
+    ["blank endpoints", { authorizationEndpoint: " ", tokenEndpoint: "" }],
+  ])("still discovers from the issuer with %s", (_name, endpoints) => {
+    const normalized = normalizeIdentityProviderFormValues(
+      makeOidcFormValues({
+        issuer: "https://idp.example.test",
+        oidcConfig: {
+          issuer: "",
+          pkce: true,
+          clientId: "client-id",
+          clientSecret: "client-secret",
+          discoveryEndpoint: "",
+          mapping: { id: "sub", email: "email", name: "name" },
+          ...endpoints,
+        },
+      }),
+    );
+
+    expect(normalized.oidcConfig?.skipDiscovery).toBeUndefined();
+    expect(normalized.oidcConfig?.discoveryEndpoint).toBe(
+      "https://idp.example.test/.well-known/openid-configuration",
+    );
+  });
+
+  it("keeps a typed discovery endpoint in charge even when the sign-in endpoints are filled", () => {
+    const normalized = normalizeIdentityProviderFormValues(
+      makeOidcFormValues({
+        oidcConfig: {
+          issuer: "http://localhost:30081/realms/archestra",
+          pkce: true,
+          clientId: "client-id",
+          clientSecret: "client-secret",
+          discoveryEndpoint: "https://idp.example.test/custom-discovery",
+          authorizationEndpoint: "https://idp.example.test/authorize",
+          tokenEndpoint: "https://idp.example.test/token",
+          mapping: { id: "sub", email: "email", name: "name" },
+        },
+      }),
+    );
+
+    expect(normalized.oidcConfig?.skipDiscovery).toBeUndefined();
+    expect(normalized.oidcConfig?.discoveryEndpoint).toBe(
+      "https://idp.example.test/custom-discovery",
+    );
+  });
+
+  it("saves a SAML callback URL with the provider ID in place of an unfilled token, and trims what was typed", () => {
+    const normalized = normalizeIdentityProviderFormValues({
+      providerId: " acme-saml ",
+      issuer: " https://idp.example.test ",
+      domain: "",
+      providerType: "saml",
+      samlConfig: {
+        issuer: " urn:acme:idp ",
+        entryPoint: " https://idp.example.test/sso ",
+        cert: "CERT",
+        callbackUrl:
+          "https://app.example.test/api/auth/sso/saml2/sp/acs/{providerId}",
+        spMetadata: {},
+      },
+    });
+
+    expect(normalized).toMatchObject({
+      providerId: "acme-saml",
+      issuer: "https://idp.example.test",
+      samlConfig: {
+        issuer: "urn:acme:idp",
+        entryPoint: "https://idp.example.test/sso",
+        callbackUrl:
+          "https://app.example.test/api/auth/sso/saml2/sp/acs/acme-saml",
+      },
+    });
+  });
+
+  it.each(["email", "preferred_username", "upn"])(
+    "preserves an explicit Entra OBO email claim: %s",
+    (emailClaim) => {
+      const normalized = normalizeIdentityProviderFormValues(
+        makeOidcFormValues({
+          providerId: "EntraID",
+          issuer: "https://login.microsoftonline.com/test-tenant/v2.0",
+          oidcConfig: {
+            issuer: "https://login.microsoftonline.com/test-tenant/v2.0",
+            pkce: true,
+            clientId: "archestra-oidc",
+            clientSecret: "archestra-oidc-secret",
+            userInfoEndpoint: "https://graph.microsoft.com/oidc/userinfo",
+            discoveryEndpoint:
+              "https://login.microsoftonline.com/test-tenant/v2.0/.well-known/openid-configuration",
+            mapping: { id: "sub", email: emailClaim, name: "name" },
+            enterpriseManagedCredentials: {
+              exchangeStrategy: "entra_obo",
+              clientId: "archestra-oidc",
+            },
+          },
+        }),
+      );
+
+      expect(normalized.oidcConfig?.userInfoEndpoint).toBeUndefined();
+      expect(normalized.oidcConfig?.mapping?.email).toBe(emailClaim);
+    },
+  );
+});
+
+describe("the SAML callback URL and the provider ID", () => {
+  const origin = "https://app.example.test";
+
+  it("shows a provider stored with the token under its ID, and leaves other URLs as they are", () => {
+    expect(
+      fillSamlCallbackUrl({
+        callbackUrl: `${origin}/api/auth/sso/saml2/sp/acs/{providerId}`,
+        providerId: "acme-saml",
+      }),
+    ).toBe(`${origin}/api/auth/sso/saml2/sp/acs/acme-saml`);
+    expect(
+      fillSamlCallbackUrl({
+        callbackUrl: "https://proxy.example.test/saml/acs",
+        providerId: "acme-saml",
+      }),
+    ).toBe("https://proxy.example.test/saml/acs");
+  });
+
+  it("holds the ID's place with a token until an ID is typed", () => {
+    expect(defaultSamlCallbackUrl({ origin, providerId: "" })).toBe(
+      "https://app.example.test/api/auth/sso/saml2/sp/acs/{providerId}",
+    );
+    expect(defaultSamlCallbackUrl({ origin, providerId: " acme " })).toBe(
+      "https://app.example.test/api/auth/sso/saml2/sp/acs/acme",
+    );
+  });
+
+  it("follows the ID as it is typed, changed and cleared", () => {
+    let callbackUrl = defaultSamlCallbackUrl({ origin, providerId: "" });
+    for (const [previousProviderId, providerId, ending] of [
+      ["", "a", "a"],
+      ["a", "acme", "acme"],
+      ["acme", "acme-2", "acme-2"],
+      ["acme-2", "", "{providerId}"],
+    ]) {
+      callbackUrl = followProviderIdInSamlCallbackUrl({
+        callbackUrl,
+        previousProviderId,
+        providerId,
+      });
+      expect(callbackUrl).toBe(
+        `https://app.example.test/api/auth/sso/saml2/sp/acs/${ending}`,
+      );
+    }
+  });
+
+  it("leaves a URL the admin wrote themselves alone", () => {
+    for (const callbackUrl of [
+      "https://proxy.example.test/saml/acs",
+      "https://app.example.test/api/auth/sso/saml2/sp/acs/other-idp",
+      "",
+    ]) {
+      expect(
+        followProviderIdInSamlCallbackUrl({
+          callbackUrl,
+          previousProviderId: "acme",
+          providerId: "acme-2",
+        }),
+      ).toBe(callbackUrl);
+    }
   });
 });

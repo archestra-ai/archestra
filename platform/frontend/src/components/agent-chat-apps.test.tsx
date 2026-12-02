@@ -99,7 +99,9 @@ vi.mock("@/components/ui/permission-button", () => ({
     children,
     ...props
   }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
-    <button {...props}>{children}</button>
+    <button type="button" {...props}>
+      {children}
+    </button>
   ),
 }));
 

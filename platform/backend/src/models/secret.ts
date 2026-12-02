@@ -17,6 +17,21 @@ function decryptSecretRow<T extends SelectSecret | null | undefined>(
   return row;
 }
 
+/** The length of `secret.name` (varchar), in characters. */
+const SECRET_NAME_MAX_LENGTH = 256;
+
+/**
+ * A secret's name is a label for people: the row's id identifies it. Callers
+ * build it from a prefix and a name somebody typed (`blob-provider-<name>`),
+ * which can be longer than the column, so it is cut to fit here, once, for
+ * all of them. Cut by code point: half a surrogate pair is not valid text.
+ */
+function fitSecretName(name: string): string {
+  return name.length <= SECRET_NAME_MAX_LENGTH
+    ? name
+    : Array.from(name).slice(0, SECRET_NAME_MAX_LENGTH).join("");
+}
+
 class SecretModel {
   /**
    * Create a new secret entry
@@ -27,7 +42,13 @@ class SecretModel {
   ): Promise<SelectSecret> {
     const [secret] = await (tx ?? db)
       .insert(schema.secretsTable)
-      .values({ ...input, secret: encryptSecretValue(input.secret) })
+      .values({
+        ...input,
+        ...(input.name === undefined
+          ? {}
+          : { name: fitSecretName(input.name) }),
+        secret: encryptSecretValue(input.secret),
+      })
       .returning();
 
     return decryptSecretRow(secret);
@@ -78,6 +99,21 @@ class SecretModel {
       .where(eq(schema.secretsTable.name, name));
 
     return decryptSecretRow(secret ?? null);
+  }
+
+  /**
+   * When the named secret last changed, without reading or decrypting its
+   * value. Null when there is no such secret.
+   */
+  static async findUpdatedAtByName(
+    name: string,
+    tx?: Transaction,
+  ): Promise<Date | null> {
+    const [row] = await (tx ?? db)
+      .select({ updatedAt: schema.secretsTable.updatedAt })
+      .from(schema.secretsTable)
+      .where(eq(schema.secretsTable.name, name));
+    return row?.updatedAt ?? null;
   }
 
   /**

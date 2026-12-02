@@ -152,45 +152,43 @@ describe("OpenAPPA child-return markers", () => {
       name: "unrecognized kind",
       text: "Message Type: CHANNEL_POST\nTask name: /root\nSender: /root/worker\nPayload:\n391",
     },
-  ])("refuses malformed or unsupported native mailbox returns: $name", ({
-    author,
-    recipient,
-    extra,
-    text,
-  }) => {
-    const body = {
-      input: [
-        {
-          type: "agent_message",
-          author: author ?? "/root/worker",
-          recipient: recipient ?? "/root",
-          content: [
-            {
-              type: "input_text",
-              text:
-                text ??
-                "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/worker\nPayload:\n391",
-            },
-            ...(extra ? [extra] : []),
-          ],
-        },
-      ],
-    };
-    const sent = structuredClone(body);
-    expect(() =>
-      collectAndStripChildReturns(body, { codexMailboxReturns: true }),
-    ).toThrow(/OpenAPPA withheld/);
+  ])(
+    "refuses malformed or unsupported native mailbox returns: $name",
+    ({ author, recipient, extra, text }) => {
+      const body = {
+        input: [
+          {
+            type: "agent_message",
+            author: author ?? "/root/worker",
+            recipient: recipient ?? "/root",
+            content: [
+              {
+                type: "input_text",
+                text:
+                  text ??
+                  "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/worker\nPayload:\n391",
+              },
+              ...(extra ? [extra] : []),
+            ],
+          },
+        ],
+      };
+      const sent = structuredClone(body);
+      expect(() =>
+        collectAndStripChildReturns(body, { codexMailboxReturns: true }),
+      ).toThrow(/OpenAPPA withheld/);
 
-    // A caller that does not know yet whether OpenAPPA governs the request
-    // takes the refusal instead, and the message stays as the client sent it.
-    const refusals: string[] = [];
-    collectAndStripChildReturns(body, {
-      codexMailboxReturns: true,
-      onRefusal: (refusal) => refusals.push(refusal.message),
-    });
-    expect(refusals).toEqual([expect.stringMatching(/^OpenAPPA withheld/)]);
-    expect(body).toEqual(sent);
-  });
+      // A caller that does not know yet whether OpenAPPA governs the request
+      // takes the refusal instead, and the message stays as the client sent it.
+      const refusals: string[] = [];
+      collectAndStripChildReturns(body, {
+        codexMailboxReturns: true,
+        onRefusal: (refusal) => refusals.push(refusal.message),
+      });
+      expect(refusals).toEqual([expect.stringMatching(/^OpenAPPA withheld/)]);
+      expect(body).toEqual(sent);
+    },
+  );
 
   test("still collects a mailbox return next to messages it does not read", () => {
     const header =
@@ -288,18 +286,21 @@ describe("OpenAPPA child-return markers", () => {
   test.each([
     ["as Kimi Code stores it", ""],
     ["as Kimi Code sends it to the model", "Wall time: 0.140 seconds\n"],
-  ])("reads a Kimi Code Agent result %s and drops its framing", (_, wallTime) => {
-    const output = `${wallTime}agent_id: agent-0\nactual_subagent_type: explore\nstatus: completed\nstop_reason: completed\n\n[summary]\n${completeResponseCarrier(RETURN)}\n\nresume_hint: Continue with Agent(resume="agent-0", prompt="..."). Use agent_id only; do not set subagent_type.`;
-    const { body, collected } = collectNativeResult(output, "Agent");
+  ])(
+    "reads a Kimi Code Agent result %s and drops its framing",
+    (_, wallTime) => {
+      const output = `${wallTime}agent_id: agent-0\nactual_subagent_type: explore\nstatus: completed\nstop_reason: completed\n\n[summary]\n${completeResponseCarrier(RETURN)}\n\nresume_hint: Continue with Agent(resume="agent-0", prompt="..."). Use agent_id only; do not set subagent_type.`;
+      const { body, collected } = collectNativeResult(output, "Agent");
 
-    expect(collected.completions).toEqual([
-      expect.objectContaining({
-        value: RETURN.value,
-        envelopeId: "native-result",
-      }),
-    ]);
-    expect(nativeResultContent(body)).toBe(RETURN.value);
-  });
+      expect(collected.completions).toEqual([
+        expect.objectContaining({
+          value: RETURN.value,
+          envelopeId: "native-result",
+        }),
+      ]);
+      expect(nativeResultContent(body)).toBe(RETURN.value);
+    },
+  );
 
   test("reads a Kimi Code Agent result whose receipt was already stripped", () => {
     // The proxy strips the child's trajectory receipt from history first,
@@ -822,20 +823,20 @@ describe("OpenAPPA child-return markers", () => {
       ).toThrow("different child");
     });
 
-    test.each([
-      "[Turn 0]",
-      "[Turn 9007199254740992]",
-    ])("refuses duplicated or unsafe turn coordinates (%s)", (heading) => {
-      const body = readAgent(
-        report([
-          carrier(requiredMarker(COPILOT_RETURN)),
-          carrier(requiredMarker(COPILOT_RETURN)),
-        ]).replace("[Turn 1]", heading),
-      );
-      expect(() =>
-        collectAndStripChildReturns(body, { copilotAgentReports: true }),
-      ).toThrow("malformed agent report");
-    });
+    test.each(["[Turn 0]", "[Turn 9007199254740992]"])(
+      "refuses duplicated or unsafe turn coordinates (%s)",
+      (heading) => {
+        const body = readAgent(
+          report([
+            carrier(requiredMarker(COPILOT_RETURN)),
+            carrier(requiredMarker(COPILOT_RETURN)),
+          ]).replace("[Turn 1]", heading),
+        );
+        expect(() =>
+          collectAndStripChildReturns(body, { copilotAgentReports: true }),
+        ).toThrow("malformed agent report");
+      },
+    );
 
     test("refuses conflicting children for the same native call id", () => {
       const body = readAgent(report([carrier(requiredMarker(COPILOT_RETURN))]));

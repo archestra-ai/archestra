@@ -43,9 +43,8 @@ describe("POST /api/llm-provider-api-keys with a service-account token", () => {
 
     app = createFastifyInstance();
     await app.register(authPlugin);
-    const { default: llmProviderApiKeyRoutes } = await import(
-      "./llm-provider-api-keys"
-    );
+    const { default: llmProviderApiKeyRoutes } =
+      await import("./llm-provider-api-keys");
     await app.register(llmProviderApiKeyRoutes);
   });
 
@@ -130,9 +129,8 @@ describe("POST /api/llm-provider-api-keys when the insert fails", () => {
     app.addHook("onRequest", async (request) => {
       Object.assign(request, { user: deletedUser, organizationId });
     });
-    const { default: llmProviderApiKeyRoutes } = await import(
-      "./llm-provider-api-keys"
-    );
+    const { default: llmProviderApiKeyRoutes } =
+      await import("./llm-provider-api-keys");
     try {
       await app.register(llmProviderApiKeyRoutes);
       const secretsBefore = await db.$count(schema.secretsTable);

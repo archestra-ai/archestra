@@ -4,7 +4,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSyncExternalStore } from "react";
 import {
   afterAll,
@@ -21,15 +20,13 @@ import {
   useScopedCapabilities,
 } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import type { RuntimeCredentialDefinition } from "@/lib/runtime-credentials.query";
 import { RuntimeCredentialsSection } from "./runtime-credentials-section";
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
-vi.mock("@/components/claude-code-account", () => ({
-  ClaudeCodeAccount: () => <div>Claude Code sign-in</div>,
-}));
 vi.mock("@/components/agent-icon-picker", () => ({
   AgentIconPicker: () => null,
 }));
@@ -128,7 +125,7 @@ it("paginates credentials and resets the page when searching across descriptions
   );
   expect(screen.getByText("Credential 11")).toBeVisible();
   const search = screen.getByPlaceholderText(
-    "Search credentials by name, key, and description",
+    "Search by name, key, or description",
   );
   await user.type(search, " REPOSITORY ");
   await waitFor(() => expect(screen.getByText("Credential 0")).toBeVisible());
@@ -151,9 +148,19 @@ it("combines type and ownership filters and clears an empty result", async () =>
   await user.click(screen.getByRole("option", { name: "GitHub App" }));
   expect(screen.getByText("Credential 11")).toBeVisible();
   expect(screen.queryByText("Credential 0")).not.toBeInTheDocument();
-  await user.click(screen.getByRole("combobox", { name: "Filter by scope" }));
+  // The column and its filter name the property and its values alike.
+  expect(
+    screen.getByRole("columnheader", { name: "Provided by" }),
+  ).toBeVisible();
+  expect(screen.getByRole("cell", { name: "The organization" })).toBeVisible();
   await user.click(
-    screen.getByRole("option", { name: "Each user (personal)" }),
+    screen.getByRole("combobox", { name: "Filter by who provides the value" }),
+  );
+  expect(
+    screen.getByRole("option", { name: "Provided by the organization" }),
+  ).toBeVisible();
+  await user.click(
+    screen.getByRole("option", { name: "Provided by each user" }),
   );
   expect(screen.getByText("No credentials match your filters")).toBeVisible();
   await user.click(
@@ -162,6 +169,42 @@ it("combines type and ownership filters and clears an empty result", async () =>
     }),
   );
   expect(screen.getByText("Credential 0")).toBeVisible();
+});
+
+it("keeps every column visible and scrolls horizontally on narrow screens", async () => {
+  // The settings column of a 390px window, as the observer would report it.
+  const width = vi
+    .spyOn(HTMLElement.prototype, "clientWidth", "get")
+    .mockReturnValue(356);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  try {
+    renderTable();
+    await screen.findByText("Credential 0");
+
+    expect(
+      screen.getAllByRole("columnheader").map((header) => header.textContent),
+    ).toEqual(["Credential", "Type", "Provided by", "Actions"]);
+    const scrollRegion = screen.getByRole("region", {
+      name: "Scrollable table",
+    });
+    expect(scrollRegion).toHaveAttribute("tabindex", "0");
+    expect(scrollRegion.parentElement).toHaveAttribute("data-scroll-right");
+    expect(
+      within(screen.getByRole("row", { name: /Credential 0/ })).getAllByRole(
+        "button",
+      ).length,
+    ).toBeGreaterThan(0);
+  } finally {
+    width.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });
 
 it("Personal Settings lists your personal credentials and never other people's", async () => {
@@ -181,9 +224,7 @@ it("Personal Settings lists your personal credentials and never other people's",
 
   // The organization's GitHub App stays in Settings.
   await user.type(
-    screen.getByPlaceholderText(
-      "Search credentials by name, key, and description",
-    ),
+    screen.getByPlaceholderText("Search by name, key, or description"),
     "credential-11",
   );
   expect(
@@ -193,7 +234,9 @@ it("Personal Settings lists your personal credentials and never other people's",
     screen.queryByRole("columnheader", { name: "Provided by" }),
   ).not.toBeInTheDocument();
   expect(
-    screen.queryByRole("combobox", { name: "Filter by scope" }),
+    screen.queryByRole("combobox", {
+      name: "Filter by who provides the value",
+    }),
   ).not.toBeInTheDocument();
   await user.click(screen.getByRole("combobox", { name: "Filter by type" }));
   expect(
@@ -245,26 +288,13 @@ it("adds a credential only you can use, then asks for its value", async () => {
   });
 });
 
-it("Settings → Credentials shows the reader's Claude Code sign-in above the table", async () => {
+it("Settings → Credentials does not render Claude Code subscription management", async () => {
   vi.mocked(useFeature).mockImplementation(
     (feature) => (feature === "agentRuntime") as never,
   );
-  server.use(
-    http.get(`${origin}/api/agents/options/page`, ({ request }) => {
-      const query = new URL(request.url).searchParams;
-      expect(query.get("runtimeCommand")).toBe("archestra-claude-code");
-      expect(query.get("limit")).toBe("1");
-      return HttpResponse.json({
-        data: [
-          { id: "agent-1", runtime: { command: ["archestra-claude-code"] } },
-        ],
-        pagination: { limit: 1, nextCursor: null, hasNext: false },
-      });
-    }),
-  );
   renderTable();
   await screen.findByText("Credential 0");
-  expect(await screen.findByText("Claude Code sign-in")).toBeVisible();
+  expect(screen.queryByText("Claude Code")).not.toBeInTheDocument();
 });
 
 it("Settings Add credential adds one just for you when you cannot create shared ones", async () => {

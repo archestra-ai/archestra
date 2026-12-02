@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: tests inspect MCP tool payloads dynamically
+// oxlint-disable typescript/no-explicit-any -- tests inspect MCP tool payloads dynamically
 import {
   getArchestraToolFullName,
   TOOL_QUERY_KNOWLEDGE_SOURCES_SHORT_NAME,

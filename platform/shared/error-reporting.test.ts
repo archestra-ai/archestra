@@ -22,11 +22,14 @@ describe("isAnalyticsEnabled", () => {
     ["", "production", true, false],
     ["enabled", "production", true, true],
     ["disabled", "production", true, false],
-  ])("ARCHESTRA_ANALYTICS=%s with NODE_ENV=%s and enterprise license %s is %s", (analytics, nodeEnv, enterpriseLicenseActivated, expected) => {
-    expect(
-      isAnalyticsEnabled({ analytics, nodeEnv, enterpriseLicenseActivated }),
-    ).toBe(expected);
-  });
+  ])(
+    "ARCHESTRA_ANALYTICS=%s with NODE_ENV=%s and enterprise license %s is %s",
+    (analytics, nodeEnv, enterpriseLicenseActivated, expected) => {
+      expect(
+        isAnalyticsEnabled({ analytics, nodeEnv, enterpriseLicenseActivated }),
+      ).toBe(expected);
+    },
+  );
 });
 
 describe("isAnalyticsEnabled in the released image", () => {
@@ -35,15 +38,18 @@ describe("isAnalyticsEnabled in the released image", () => {
   test.each([
     ["false", true],
     ["true", false],
-  ])("with ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED=%s and no operator override is %s", (enterpriseLicense, expected) => {
-    expect(
-      isAnalyticsEnabled({
-        analytics: imageEnv.ARCHESTRA_ANALYTICS,
-        nodeEnv: imageEnv.NODE_ENV,
-        enterpriseLicenseActivated: enterpriseLicense === "true",
-      }),
-    ).toBe(expected);
-  });
+  ])(
+    "with ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED=%s and no operator override is %s",
+    (enterpriseLicense, expected) => {
+      expect(
+        isAnalyticsEnabled({
+          analytics: imageEnv.ARCHESTRA_ANALYTICS,
+          nodeEnv: imageEnv.NODE_ENV,
+          enterpriseLicenseActivated: enterpriseLicense === "true",
+        }),
+      ).toBe(expected);
+    },
+  );
 });
 
 describe("resolveErrorReporting", () => {

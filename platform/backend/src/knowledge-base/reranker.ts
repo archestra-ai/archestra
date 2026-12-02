@@ -232,7 +232,7 @@ async function nativeRerank(params: {
 function buildRerankerInteraction(
   config: { modelName: string; provider: SupportedProvider },
   prompt: string,
-  // biome-ignore lint/suspicious/noExplicitAny: Vercel AI SDK result type is complex
+  // oxlint-disable-next-line typescript/no-explicit-any -- Vercel AI SDK result type is complex
   result: any,
 ) {
   const usage = result.usage as

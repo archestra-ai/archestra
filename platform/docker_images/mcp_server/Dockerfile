@@ -1,22 +1,20 @@
 # Base images sit on their FROM lines, not in ARGs, so Dependabot can bump them
 # (platform/dev/RELEASE.md, "Catch Findings Before A Release").
 
-# Go toolchain is sourced from the official golang:alpine image because Alpine's
+# Go toolchain is sourced from Docker's hardened golang image because Alpine's
 # community repo lags upstream Go patch releases. Stays binary-compatible since
-# both images share the Alpine base.
-FROM golang:1.26.10-alpine@sha256:87c65a688975c0b1d4585d204874c45ca78354670e3a5f11368c5a492303d696 AS go-bin
+# both images share the Alpine 3.23 base.
+FROM dhi.io/golang:1.26.11-alpine3.23@sha256:3857aa9a4ecbb18be7627643dae4a8dcfa55cd0a93707d9dbe77e023cbbf420d AS go-bin
 
 FROM ghcr.io/astral-sh/uv:0.9.30@sha256:538e0b39736e7feae937a65983e49d2ab75e1559d35041f9878b7b7e51de91e4 AS uv-bin
 
-# TODO: return to Alpine's `nodejs` apk once v3.23 aarch64 ships nodejs>=24.22.1-r0
-# (CVE-2026-111497); it lagged at 24.18.1-r0 while x86_64 already had the fix.
-# Same Node base as platform/Dockerfile; it bundles its own Brotli.
-FROM node:24.22.1-alpine3.23@sha256:0468540aa58203ff9e40c2aab3907c52644ab818af6176b1c70a026137dc92a2 AS node-runtime
+# The hardened Node runtime bundles its own Brotli.
+FROM dhi.io/node:24.22.3-alpine3.23@sha256:056085462c7ee6d47db4e10ab26a9ff63c6cb4c1b88473096ec9c3660345cb54 AS node-runtime
 
 # Multi-stage build for minimal final image
 # Alpine is pinned to 3.23 (not the floating `-alpine`): 3.24's git and musl
 # are reported vulnerable until 3.24 publishes the fixes 3.23 already has.
-FROM python:3.12.15-alpine3.23@sha256:3d0ca66b723a0ff2a7a6e424cc2d01443e1b7c75ffcc110145f75d0f4daf6d63 AS python-builder
+FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:3063a96db5a98dab390a524122d99f01befd26cb5a8a7112509ceeab239f1d6f AS python-builder
 
 # Install Python build dependencies
 RUN apk add --no-cache \
@@ -48,7 +46,11 @@ RUN uv pip sync \
    python -c "import mcp; import pydantic_core"
 
 # Node.js stage
-FROM node:20.20.2-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS node-builder
+FROM dhi.io/node:20.20.2-alpine3.23-dev@sha256:e155683884a967bd60e6cb82f7a8cb0fa1b8c10f04b91c7973d5e44d4c884294 AS node-builder
+# The hardened image keeps npm under /usr/lib. Global installs go to /usr/local,
+# so the upgraded npm below lands in /usr/local/lib/node_modules/npm and runs
+# ahead of the image's own npm on PATH.
+ENV NPM_CONFIG_PREFIX=/usr/local
 
 # Upgrade npm to a version whose bundled dependencies already include the fixes for
 # picomatch CVE-2026-33671, sigstore CVE-2026-48815, and undici CVE-2026-12151
@@ -118,7 +120,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 # Final stage - minimal runtime image with Python 3.12
-FROM python:3.12.15-alpine3.23@sha256:3d0ca66b723a0ff2a7a6e424cc2d01443e1b7c75ffcc110145f75d0f4daf6d63
+FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:3063a96db5a98dab390a524122d99f01befd26cb5a8a7112509ceeab239f1d6f
 
 # Install runtime dependencies only (npm copied from node-builder stage to avoid Alpine CVE)
 RUN apk add --no-cache \
@@ -168,13 +170,14 @@ RUN apk add --no-cache \
        "util-linux>=2.41.6-r1" && \
    # CVE-2026-63076, CVE-2026-63075, CVE-2026-63072, CVE-2026-54874, CVE-2026-18798,
    # CVE-2026-14457, CVE-2026-14456: OpenSSL vulnerabilities (HIGH) fixed in 3.5.8-r0.
+   # CVE-2026-107493, CVE-2026-84786: OpenSSL vulnerabilities (HIGH) fixed in 3.5.10-r0.
    # `openssl` is already in the bare `apk upgrade` list above, but that cannot express a
    # version floor and this RUN layer is Docker-cached on its instruction text, so it never
    # re-ran against the newer index and the image stayed on 3.5.7-r0. Explicit floors on all
    # four installed openssl-origin packages both guarantee the fixed version and bust the
    # stale cache.
-   apk add --no-cache --upgrade "openssl>=3.5.8-r0" "openssl-dev>=3.5.8-r0" \
-       "libcrypto3>=3.5.8-r0" "libssl3>=3.5.8-r0" && \
+   apk add --no-cache --upgrade "openssl>=3.5.10-r0" "openssl-dev>=3.5.10-r0" \
+       "libcrypto3>=3.5.10-r0" "libssl3>=3.5.10-r0" && \
    # Require patched expat and invalidate cached package layers that retain the
    # older XML parser. Python brings this package in transitively.
    apk add --no-cache --upgrade "expat>=2.10.0-r0" && \
@@ -199,26 +202,21 @@ RUN apk add --no-cache \
    # earlier line upgrades it; it is the only installed krb5-origin package.
    apk add --no-cache --upgrade "krb5-libs>=1.22.3-r0"
 
-# Go toolchain sourced from upstream Alpine-based image (Alpine apk currently ships go-1.25.9-r0)
-COPY --from=go-bin /usr/local/go /usr/local/go
+# Go toolchain sourced from the hardened golang image (Alpine apk currently ships go-1.25.9-r0).
+# DHI keeps GOROOT at /usr/lib/go; it stays at /usr/local/go here, since go finds its root from its own path.
+COPY --from=go-bin /usr/lib/go /usr/local/go
 
-COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-runtime /usr/bin/node /usr/local/bin/node
 
 # Copy npm from node-builder stage to avoid Alpine's vulnerable npm package
-# node:20-alpine has npm in /usr/local/lib/node_modules/npm
+# node-builder installs its npm in /usr/local/lib/node_modules/npm
 COPY --from=node-builder /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
     ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
-# Remove pip and setuptools from the system interpreter instead of chasing
-# their CVEs: the base image ships setuptools 70.3.0 (CVE-2025-47273) and a
-# pip whose _vendor tree carries setuptools 70.3.0 and msgpack 1.1.2
-# (GHSA-6v7p-g79w-8964) — versions pip upstream still vendors, so no
-# upgrade fixes them. Nothing in this image installs with pip: uv is the
-# installer, and the skill sandbox already shims pip off (see
-# sandbox-core's dagger backend). The shim left behind gives a clear error
-# instead of "command not found".
-RUN python -m pip uninstall -y setuptools pip && \
+# Nothing in this image installs with pip: uv is the installer. Remove the
+# system pip and setuptools packages and leave a shim with a clear error.
+RUN apk del py3.12-setuptools py3.12-pip && \
     printf '%s\n' '#!/bin/sh' 'echo "error: pip is not available in this image. Use uv instead." >&2' 'exit 1' > /usr/local/bin/pip && \
     chmod +x /usr/local/bin/pip && \
     ln -sf pip /usr/local/bin/pip3 && \

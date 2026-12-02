@@ -18,7 +18,6 @@ import { useMswServer } from "@/test/msw";
 import modelRouterRoutes from "./model-router";
 import vllmRoutes from "./vllm";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: per-test MSW lifecycle helper
 const server = useMswServer();
 
 for (const scenario of [

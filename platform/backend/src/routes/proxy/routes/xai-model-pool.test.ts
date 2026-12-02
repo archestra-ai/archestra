@@ -22,7 +22,6 @@ import { useMswServer } from "@/test/msw";
 import anthropicRoutes from "./anthropic";
 import modelRouterRoutes from "./model-router";
 
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper
 const server = useMswServer();
 setupTestCacheManager();
 

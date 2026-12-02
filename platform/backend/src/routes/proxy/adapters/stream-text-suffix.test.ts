@@ -162,187 +162,190 @@ describe("stream text suffix seam", () => {
     );
   });
 
-  test.each([
-    "end_turn",
-    "max_tokens",
-    "tool_use",
-  ] as const)("Anthropic emits one first-delta prefix and each block stop exactly once across %s", (stopReason) => {
-    const adapter = anthropicAdapterFactory.createStreamAdapter();
-    const prefixInputs: string[] = [];
-    adapter.setTextSuffix?.((firstText) => {
-      prefixInputs.push(firstText);
-      return signedPrefix(firstText);
-    });
-    let sse = "";
-    const process = (chunk: unknown) => {
-      const result = adapter.processChunk(chunk as never);
-      sse += String(result.sseData ?? "");
-      return result;
-    };
-    process({
-      type: "message_start",
-      message: { id: "msg_1", model: "claude-test", usage: {} },
-    });
-    process({
-      type: "content_block_start",
-      index: 0,
-      content_block: { type: "text", text: "" },
-    });
-    process({
-      type: "content_block_delta",
-      index: 0,
-      delta: { type: "text_delta", text: "answer" },
-    });
-    process({
-      type: "content_block_delta",
-      index: 0,
-      delta: { type: "text_delta", text: " tail" },
-    });
-    const stopped = process({ type: "content_block_stop", index: 0 });
-    expect(frames(String(stopped.sseData))).toEqual([
-      { type: "content_block_stop", index: 0 },
-    ]);
-    if (stopReason === "tool_use") {
-      const tool = process({
-        type: "content_block_start",
-        index: 1,
-        content_block: { type: "tool_use", id: "call_1", name: "read" },
+  test.each(["end_turn", "max_tokens", "tool_use"] as const)(
+    "Anthropic emits one first-delta prefix and each block stop exactly once across %s",
+    (stopReason) => {
+      const adapter = anthropicAdapterFactory.createStreamAdapter();
+      const prefixInputs: string[] = [];
+      adapter.setTextSuffix?.((firstText) => {
+        prefixInputs.push(firstText);
+        return signedPrefix(firstText);
       });
-      expect(tool.sseData).toBeNull();
-      process({ type: "content_block_stop", index: 1 });
-      sse += (adapter.formatToolCallsSSE?.(adapter.state.toolCalls) ?? []).join(
-        "",
+      let sse = "";
+      const process = (chunk: unknown) => {
+        const result = adapter.processChunk(chunk as never);
+        sse += String(result.sseData ?? "");
+        return result;
+      };
+      process({
+        type: "message_start",
+        message: { id: "msg_1", model: "claude-test", usage: {} },
+      });
+      process({
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      });
+      process({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "answer" },
+      });
+      process({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: " tail" },
+      });
+      const stopped = process({ type: "content_block_stop", index: 0 });
+      expect(frames(String(stopped.sseData))).toEqual([
+        { type: "content_block_stop", index: 0 },
+      ]);
+      if (stopReason === "tool_use") {
+        const tool = process({
+          type: "content_block_start",
+          index: 1,
+          content_block: { type: "tool_use", id: "call_1", name: "read" },
+        });
+        expect(tool.sseData).toBeNull();
+        process({ type: "content_block_stop", index: 1 });
+        sse += (
+          adapter.formatToolCallsSSE?.(adapter.state.toolCalls) ?? []
+        ).join("");
+      }
+      process({ type: "message_delta", delta: { stop_reason: stopReason } });
+      expect(process({ type: "message_stop" })).toMatchObject({
+        sseData: null,
+        isFinal: true,
+      });
+      sse += adapter.formatEndSSE();
+      const output = frames(sse);
+      expect(prefixInputs).toEqual(["answer"]);
+      expect(
+        output
+          .filter(
+            (frame) =>
+              frame.type === "content_block_delta" &&
+              (frame.delta as { type: string }).type === "text_delta",
+          )
+          .map((frame) => (frame.delta as { text: string }).text),
+      ).toEqual([signedPrefix("answer"), "\n\nanswer", " tail"]);
+      expect(
+        output
+          .filter((frame) => frame.type === "content_block_stop")
+          .map((frame) => frame.index),
+      ).toEqual(stopReason === "tool_use" ? [0, 1] : [0]);
+      expect(
+        output.filter((frame) => frame.type === "message_stop"),
+      ).toHaveLength(1);
+      expect(
+        output.find((frame) => frame.type === "message_delta"),
+      ).toMatchObject({ delta: { stop_reason: stopReason } });
+      expect(adapter.state.text).toBe("answer tail");
+      expect(adapter.toProviderResponse().content).toContainEqual(
+        expect.objectContaining({ type: "text", text: "answer tail" }),
       );
-    }
-    process({ type: "message_delta", delta: { stop_reason: stopReason } });
-    expect(process({ type: "message_stop" })).toMatchObject({
-      sseData: null,
-      isFinal: true,
-    });
-    sse += adapter.formatEndSSE();
-    const output = frames(sse);
-    expect(prefixInputs).toEqual(["answer"]);
-    expect(
-      output
-        .filter(
-          (frame) =>
-            frame.type === "content_block_delta" &&
-            (frame.delta as { type: string }).type === "text_delta",
-        )
-        .map((frame) => (frame.delta as { text: string }).text),
-    ).toEqual([signedPrefix("answer"), "\n\nanswer", " tail"]);
-    expect(
-      output
-        .filter((frame) => frame.type === "content_block_stop")
-        .map((frame) => frame.index),
-    ).toEqual(stopReason === "tool_use" ? [0, 1] : [0]);
-    expect(
-      output.filter((frame) => frame.type === "message_stop"),
-    ).toHaveLength(1);
-    expect(
-      output.find((frame) => frame.type === "message_delta"),
-    ).toMatchObject({ delta: { stop_reason: stopReason } });
-    expect(adapter.state.text).toBe("answer tail");
-    expect(adapter.toProviderResponse().content).toContainEqual(
-      expect.objectContaining({ type: "text", text: "answer tail" }),
-    );
-  });
+    },
+  );
 
   test.each([
     ["OpenAI", openAiResponsesAdapterFactory],
     ["Azure", azureResponsesAdapterFactory],
-  ])("%s Responses keeps output terminal events and completed response consistent", (_provider, factory) => {
-    const adapter = factory.createStreamAdapter();
-    adapter.setTextSuffix?.(() => suffix);
-    const first = adapter.processChunk({
-      type: "response.output_text.delta",
-      item_id: "msg_1",
-      output_index: 0,
-      content_index: 0,
-      sequence_number: 1,
-      delta: "answer",
-    } as never);
-    expect(frames(String(first.sseData)).map((frame) => frame.delta)).toEqual([
-      suffix,
-      `\n\nanswer`,
-    ]);
-    for (const chunk of [
-      {
-        type: "response.output_text.done",
+  ])(
+    "%s Responses keeps output terminal events and completed response consistent",
+    (_provider, factory) => {
+      const adapter = factory.createStreamAdapter();
+      adapter.setTextSuffix?.(() => suffix);
+      const first = adapter.processChunk({
+        type: "response.output_text.delta",
         item_id: "msg_1",
         output_index: 0,
         content_index: 0,
-        sequence_number: 2,
-        text: "answer",
-      },
-      {
-        type: "response.content_part.done",
-        item_id: "msg_1",
-        output_index: 0,
-        content_index: 0,
-        sequence_number: 3,
-        part: { type: "output_text", text: "answer", annotations: [] },
-      },
-      {
-        type: "response.output_item.done",
-        output_index: 0,
-        sequence_number: 4,
-        item: {
-          id: "msg_1",
-          type: "message",
-          role: "assistant",
-          status: "completed",
-          content: [{ type: "output_text", text: "answer", annotations: [] }],
+        sequence_number: 1,
+        delta: "answer",
+      } as never);
+      expect(frames(String(first.sseData)).map((frame) => frame.delta)).toEqual(
+        [suffix, `\n\nanswer`],
+      );
+      for (const chunk of [
+        {
+          type: "response.output_text.done",
+          item_id: "msg_1",
+          output_index: 0,
+          content_index: 0,
+          sequence_number: 2,
+          text: "answer",
         },
-      },
-    ]) {
-      expect(adapter.processChunk(chunk as never).sseData).toBeNull();
-    }
-    const completed = adapter.processChunk({
-      type: "response.completed",
-      sequence_number: 5,
-      response: {
-        id: "resp_1",
-        object: "response",
-        model: "gpt-test",
-        status: "completed",
-        output: [
-          {
+        {
+          type: "response.content_part.done",
+          item_id: "msg_1",
+          output_index: 0,
+          content_index: 0,
+          sequence_number: 3,
+          part: { type: "output_text", text: "answer", annotations: [] },
+        },
+        {
+          type: "response.output_item.done",
+          output_index: 0,
+          sequence_number: 4,
+          item: {
             id: "msg_1",
             type: "message",
             role: "assistant",
             status: "completed",
             content: [{ type: "output_text", text: "answer", annotations: [] }],
           },
-        ],
-      },
-    } as never);
+        },
+      ]) {
+        expect(adapter.processChunk(chunk as never).sseData).toBeNull();
+      }
+      const completed = adapter.processChunk({
+        type: "response.completed",
+        sequence_number: 5,
+        response: {
+          id: "resp_1",
+          object: "response",
+          model: "gpt-test",
+          status: "completed",
+          output: [
+            {
+              id: "msg_1",
+              type: "message",
+              role: "assistant",
+              status: "completed",
+              content: [
+                { type: "output_text", text: "answer", annotations: [] },
+              ],
+            },
+          ],
+        },
+      } as never);
 
-    const output = frames(
-      `${first.sseData ?? ""}${completed.sseData ?? ""}${adapter.formatEndSSE()}`,
-    );
-    expect(
-      output.filter((frame) => frame.type === "response.output_item.done"),
-    ).toHaveLength(1);
-    expect(
-      output.filter((frame) => frame.type === "response.completed"),
-    ).toHaveLength(1);
-    expect(
-      output.find((frame) => frame.type === "response.output_item.done"),
-    ).toMatchObject({
-      item: {
-        id: "msg_1",
-        content: [{ type: "output_text", text: `${suffix}\n\nanswer` }],
-      },
-    });
-    expect(
-      (
-        adapter.toProviderResponse().output[0] as {
-          content: Array<{ text: string }>;
-        }
-      ).content[0].text,
-    ).toBe("answer");
-  });
+      const output = frames(
+        `${first.sseData ?? ""}${completed.sseData ?? ""}${adapter.formatEndSSE()}`,
+      );
+      expect(
+        output.filter((frame) => frame.type === "response.output_item.done"),
+      ).toHaveLength(1);
+      expect(
+        output.filter((frame) => frame.type === "response.completed"),
+      ).toHaveLength(1);
+      expect(
+        output.find((frame) => frame.type === "response.output_item.done"),
+      ).toMatchObject({
+        item: {
+          id: "msg_1",
+          content: [{ type: "output_text", text: `${suffix}\n\nanswer` }],
+        },
+      });
+      expect(
+        (
+          adapter.toProviderResponse().output[0] as {
+            content: Array<{ text: string }>;
+          }
+        ).content[0].text,
+      ).toBe("answer");
+    },
+  );
 
   test.each([
     [
@@ -357,122 +360,125 @@ describe("stream text suffix seam", () => {
     ],
     ["OpenAI parts", openAiResponsesAdapterFactory, [["first", "second"]]],
     ["Azure parts", azureResponsesAdapterFactory, [["first", "second"]]],
-  ] as const)("%s keep the receipt on only the first streamed text part", (_name, factory, texts) => {
-    const adapter = factory.createStreamAdapter();
-    adapter.setTextSuffix?.(signedPrefix);
-    let sse = "";
-    let sequence = 0;
-    const process = (chunk: unknown) => {
-      sse += String(adapter.processChunk(chunk as never).sseData ?? "");
-    };
-    const items = texts.map((parts, outputIndex) => ({
-      id: `msg_${outputIndex}`,
-      type: "message",
-      role: "assistant",
-      status: "completed",
-      phase: outputIndex < texts.length - 1 ? "commentary" : "final_answer",
-      content: parts.map((text: string) => ({
-        type: "output_text",
-        text,
-        annotations: [],
-      })),
-    }));
-    process({
-      type: "response.created",
-      sequence_number: sequence++,
-      response: { id: "resp_1", model: "gpt-test", output: [] },
-    });
-    for (const [outputIndex, item] of items.entries()) {
+  ] as const)(
+    "%s keep the receipt on only the first streamed text part",
+    (_name, factory, texts) => {
+      const adapter = factory.createStreamAdapter();
+      adapter.setTextSuffix?.(signedPrefix);
+      let sse = "";
+      let sequence = 0;
+      const process = (chunk: unknown) => {
+        sse += String(adapter.processChunk(chunk as never).sseData ?? "");
+      };
+      const items = texts.map((parts, outputIndex) => ({
+        id: `msg_${outputIndex}`,
+        type: "message",
+        role: "assistant",
+        status: "completed",
+        phase: outputIndex < texts.length - 1 ? "commentary" : "final_answer",
+        content: parts.map((text: string) => ({
+          type: "output_text",
+          text,
+          annotations: [],
+        })),
+      }));
       process({
-        type: "response.output_item.added",
+        type: "response.created",
         sequence_number: sequence++,
-        output_index: outputIndex,
-        item: { ...item, status: "in_progress", content: [] },
+        response: { id: "resp_1", model: "gpt-test", output: [] },
       });
-      for (const [contentIndex, part] of item.content.entries()) {
-        const position = {
-          item_id: item.id,
+      for (const [outputIndex, item] of items.entries()) {
+        process({
+          type: "response.output_item.added",
+          sequence_number: sequence++,
           output_index: outputIndex,
-          content_index: contentIndex,
-        };
-        process({
-          type: "response.content_part.added",
-          sequence_number: sequence++,
-          ...position,
-          part: { ...part, text: "" },
+          item: { ...item, status: "in_progress", content: [] },
         });
+        for (const [contentIndex, part] of item.content.entries()) {
+          const position = {
+            item_id: item.id,
+            output_index: outputIndex,
+            content_index: contentIndex,
+          };
+          process({
+            type: "response.content_part.added",
+            sequence_number: sequence++,
+            ...position,
+            part: { ...part, text: "" },
+          });
+          process({
+            type: "response.output_text.delta",
+            sequence_number: sequence++,
+            ...position,
+            delta: part.text,
+          });
+          process({
+            type: "response.output_text.done",
+            sequence_number: sequence++,
+            ...position,
+            text: part.text,
+          });
+          process({
+            type: "response.content_part.done",
+            sequence_number: sequence++,
+            ...position,
+            part,
+          });
+        }
         process({
-          type: "response.output_text.delta",
+          type: "response.output_item.done",
           sequence_number: sequence++,
-          ...position,
-          delta: part.text,
-        });
-        process({
-          type: "response.output_text.done",
-          sequence_number: sequence++,
-          ...position,
-          text: part.text,
-        });
-        process({
-          type: "response.content_part.done",
-          sequence_number: sequence++,
-          ...position,
-          part,
+          output_index: outputIndex,
+          item,
         });
       }
       process({
-        type: "response.output_item.done",
+        type: "response.completed",
         sequence_number: sequence++,
-        output_index: outputIndex,
-        item,
+        response: {
+          id: "resp_1",
+          model: "gpt-test",
+          status: "completed",
+          output: items,
+        },
       });
-    }
-    process({
-      type: "response.completed",
-      sequence_number: sequence++,
-      response: {
-        id: "resp_1",
-        model: "gpt-test",
-        status: "completed",
-        output: items,
-      },
-    });
-    sse += adapter.formatEndSSE();
+      sse += adapter.formatEndSSE();
 
-    const output = frames(sse);
-    const expectedItems = structuredClone(items);
-    expectedItems[0].content[0].text = `${signedPrefix("")}\n\n${texts[0][0]}`;
-    const expectedParts = expectedItems.flatMap((item) => item.content);
-    expect(
-      output
-        .filter((frame) => frame.type === "response.output_item.done")
-        .map((frame) => frame.item),
-    ).toEqual(expectedItems);
-    expect(
-      output
-        .filter((frame) => frame.type === "response.output_text.done")
-        .map((frame) => frame.text),
-    ).toEqual(expectedParts.map((part) => part.text));
-    expect(
-      output
-        .filter((frame) => frame.type === "response.content_part.done")
-        .map((frame) => frame.part),
-    ).toEqual(expectedParts);
-    expect(
-      output
-        .filter((frame) => frame.type === "response.output_text.delta")
-        .map((frame) => frame.delta)
-        .join(""),
-    ).toBe(expectedParts.map((part) => part.text).join(""));
-    expect(
-      output.filter((frame) => frame.type === "response.completed"),
-    ).toEqual([
-      expect.objectContaining({
-        response: expect.objectContaining({ output: expectedItems }),
-      }),
-    ]);
-    expect(adapter.toProviderResponse().output).toEqual(items);
-  });
+      const output = frames(sse);
+      const expectedItems = structuredClone(items);
+      expectedItems[0].content[0].text = `${signedPrefix("")}\n\n${texts[0][0]}`;
+      const expectedParts = expectedItems.flatMap((item) => item.content);
+      expect(
+        output
+          .filter((frame) => frame.type === "response.output_item.done")
+          .map((frame) => frame.item),
+      ).toEqual(expectedItems);
+      expect(
+        output
+          .filter((frame) => frame.type === "response.output_text.done")
+          .map((frame) => frame.text),
+      ).toEqual(expectedParts.map((part) => part.text));
+      expect(
+        output
+          .filter((frame) => frame.type === "response.content_part.done")
+          .map((frame) => frame.part),
+      ).toEqual(expectedParts);
+      expect(
+        output
+          .filter((frame) => frame.type === "response.output_text.delta")
+          .map((frame) => frame.delta)
+          .join(""),
+      ).toBe(expectedParts.map((part) => part.text).join(""));
+      expect(
+        output.filter((frame) => frame.type === "response.completed"),
+      ).toEqual([
+        expect.objectContaining({
+          response: expect.objectContaining({ output: expectedItems }),
+        }),
+      ]);
+      expect(adapter.toProviderResponse().output).toEqual(items);
+    },
+  );
 
   test("does not emit a suffix for an aborted or tool-only Responses turn", () => {
     const aborted = openAiResponsesAdapterFactory.createStreamAdapter();
@@ -718,13 +724,16 @@ describe("stream text suffix seam", () => {
   test.each([
     ["OpenAI", openaiAdapterFactory],
     ["Azure", azureAdapterFactory],
-  ])("%s Chat suppresses a suffix for a truncated turn", (_provider, factory) => {
-    const chat = factory.createStreamAdapter();
-    chat.setTextSuffix?.(() => suffix);
-    chat.processChunk(textDelta("partial") as never);
-    chat.processChunk(textDelta("", "length") as never);
-    expect(String(chat.formatEndSSE())).not.toContain(suffix);
-  });
+  ])(
+    "%s Chat suppresses a suffix for a truncated turn",
+    (_provider, factory) => {
+      const chat = factory.createStreamAdapter();
+      chat.setTextSuffix?.(() => suffix);
+      chat.processChunk(textDelta("partial") as never);
+      chat.processChunk(textDelta("", "length") as never);
+      expect(String(chat.formatEndSSE())).not.toContain(suffix);
+    },
+  );
 
   test("suppresses suffixes for truncated Anthropic and converted Claude turns", () => {
     const anthropic = anthropicAdapterFactory.createStreamAdapter();
@@ -792,128 +801,110 @@ describe("stream text suffix seam", () => {
   test.each([
     ["OpenAI", openAiResponsesAdapterFactory],
     ["Azure", azureResponsesAdapterFactory],
-  ])("%s Responses does not synthesize a footer once failure is known", (_provider, factory) => {
-    const adapter = factory.createStreamAdapter();
-    adapter.setTextSuffix?.(() => suffix);
-    adapter.processChunk({
-      type: "response.output_text.delta",
-      item_id: "msg_1",
-      output_index: 0,
-      content_index: 0,
-      sequence_number: 1,
-      delta: "partial",
-    } as never);
-    expect(
-      adapter.processChunk({
-        type: "response.output_text.done",
-        item_id: "msg_1",
-        output_index: 0,
-        content_index: 0,
-        sequence_number: 2,
-        text: "partial",
-      } as never).sseData,
-    ).toBeNull();
-
-    const failed = adapter.processChunk({
-      type: "response.failed",
-      sequence_number: 3,
-      response: {
-        id: "resp_1",
-        model: "gpt-test",
-        error: { message: "failed" },
-      },
-    } as never);
-    expect(String(failed.sseData)).toContain("partial");
-    expect(String(adapter.formatEndSSE())).not.toContain(suffix);
-  });
-
-  test.each([
-    ["OpenAI", openAiResponsesAdapterFactory],
-    ["Azure", azureResponsesAdapterFactory],
-  ])("%s Responses binds the footer to its final text part", (_provider, factory) => {
-    const adapter = factory.createStreamAdapter();
-    adapter.setTextSuffix?.(signedPrefix);
-    let sse = String(
+  ])(
+    "%s Responses does not synthesize a footer once failure is known",
+    (_provider, factory) => {
+      const adapter = factory.createStreamAdapter();
+      adapter.setTextSuffix?.(() => suffix);
       adapter.processChunk({
         type: "response.output_text.delta",
         item_id: "msg_1",
         output_index: 0,
         content_index: 0,
         sequence_number: 1,
-        delta: "first",
-      } as never).sseData,
-    );
-    adapter.processChunk({
-      type: "response.output_text.done",
-      item_id: "msg_1",
-      output_index: 0,
-      content_index: 0,
-      sequence_number: 2,
-      text: "first",
-    } as never);
-    adapter.processChunk({
-      type: "response.content_part.done",
-      item_id: "msg_1",
-      output_index: 0,
-      content_index: 0,
-      sequence_number: 3,
-      part: { type: "output_text", text: "first", annotations: [] },
-    } as never);
-    sse += String(
+        delta: "partial",
+      } as never);
+      expect(
+        adapter.processChunk({
+          type: "response.output_text.done",
+          item_id: "msg_1",
+          output_index: 0,
+          content_index: 0,
+          sequence_number: 2,
+          text: "partial",
+        } as never).sseData,
+      ).toBeNull();
+
+      const failed = adapter.processChunk({
+        type: "response.failed",
+        sequence_number: 3,
+        response: {
+          id: "resp_1",
+          model: "gpt-test",
+          error: { message: "failed" },
+        },
+      } as never);
+      expect(String(failed.sseData)).toContain("partial");
+      expect(String(adapter.formatEndSSE())).not.toContain(suffix);
+    },
+  );
+
+  test.each([
+    ["OpenAI", openAiResponsesAdapterFactory],
+    ["Azure", azureResponsesAdapterFactory],
+  ])(
+    "%s Responses binds the footer to its final text part",
+    (_provider, factory) => {
+      const adapter = factory.createStreamAdapter();
+      adapter.setTextSuffix?.(signedPrefix);
+      let sse = String(
+        adapter.processChunk({
+          type: "response.output_text.delta",
+          item_id: "msg_1",
+          output_index: 0,
+          content_index: 0,
+          sequence_number: 1,
+          delta: "first",
+        } as never).sseData,
+      );
       adapter.processChunk({
-        type: "response.output_text.delta",
-        item_id: "msg_1",
-        output_index: 0,
-        content_index: 1,
-        sequence_number: 4,
-        delta: "second",
-      } as never).sseData,
-    );
-    for (const chunk of [
-      {
         type: "response.output_text.done",
         item_id: "msg_1",
         output_index: 0,
-        content_index: 1,
-        sequence_number: 5,
-        text: "second",
-      },
-      {
+        content_index: 0,
+        sequence_number: 2,
+        text: "first",
+      } as never);
+      adapter.processChunk({
         type: "response.content_part.done",
         item_id: "msg_1",
         output_index: 0,
-        content_index: 1,
-        sequence_number: 6,
-        part: { type: "output_text", text: "second", annotations: [] },
-      },
-      {
-        type: "response.output_item.done",
-        output_index: 0,
-        sequence_number: 7,
-        item: {
-          id: "msg_1",
-          type: "message",
-          role: "assistant",
-          status: "completed",
-          content: [
-            { type: "output_text", text: "first", annotations: [] },
-            { type: "output_text", text: "second", annotations: [] },
-          ],
+        content_index: 0,
+        sequence_number: 3,
+        part: { type: "output_text", text: "first", annotations: [] },
+      } as never);
+      sse += String(
+        adapter.processChunk({
+          type: "response.output_text.delta",
+          item_id: "msg_1",
+          output_index: 0,
+          content_index: 1,
+          sequence_number: 4,
+          delta: "second",
+        } as never).sseData,
+      );
+      for (const chunk of [
+        {
+          type: "response.output_text.done",
+          item_id: "msg_1",
+          output_index: 0,
+          content_index: 1,
+          sequence_number: 5,
+          text: "second",
         },
-      },
-    ]) {
-      expect(adapter.processChunk(chunk as never).sseData).toBeNull();
-    }
-    adapter.processChunk({
-      type: "response.completed",
-      sequence_number: 8,
-      response: {
-        id: "resp_1",
-        object: "response",
-        model: "gpt-test",
-        status: "completed",
-        output: [
-          {
+        {
+          type: "response.content_part.done",
+          item_id: "msg_1",
+          output_index: 0,
+          content_index: 1,
+          sequence_number: 6,
+          part: { type: "output_text", text: "second", annotations: [] },
+        },
+        {
+          type: "response.output_item.done",
+          output_index: 0,
+          sequence_number: 7,
+          item: {
             id: "msg_1",
             type: "message",
             role: "assistant",
@@ -923,30 +914,54 @@ describe("stream text suffix seam", () => {
               { type: "output_text", text: "second", annotations: [] },
             ],
           },
-        ],
-      },
-    } as never);
+        },
+      ]) {
+        expect(adapter.processChunk(chunk as never).sseData).toBeNull();
+      }
+      adapter.processChunk({
+        type: "response.completed",
+        sequence_number: 8,
+        response: {
+          id: "resp_1",
+          object: "response",
+          model: "gpt-test",
+          status: "completed",
+          output: [
+            {
+              id: "msg_1",
+              type: "message",
+              role: "assistant",
+              status: "completed",
+              content: [
+                { type: "output_text", text: "first", annotations: [] },
+                { type: "output_text", text: "second", annotations: [] },
+              ],
+            },
+          ],
+        },
+      } as never);
 
-    const output = frames(sse);
-    const textDeltas = output.filter(
-      (frame) => frame.type === "response.output_text.delta",
-    ) as Array<{ delta: string }>;
+      const output = frames(sse);
+      const textDeltas = output.filter(
+        (frame) => frame.type === "response.output_text.delta",
+      ) as Array<{ delta: string }>;
 
-    expect(textDeltas.map((frame) => frame.delta)).toEqual([
-      signedPrefix("first"),
-      "\n\nfirst",
-      "second",
-    ]);
-    expect(restoreText(`${textDeltas[0].delta}${textDeltas[1].delta}`)).toEqual(
-      {
+      expect(textDeltas.map((frame) => frame.delta)).toEqual([
+        signedPrefix("first"),
+        "\n\nfirst",
+        "second",
+      ]);
+      expect(
+        restoreText(`${textDeltas[0].delta}${textDeltas[1].delta}`),
+      ).toEqual({
         text: "first",
         sessionIds: ["parent"],
-      },
-    );
-    expect(JSON.stringify(adapter.toProviderResponse())).not.toContain(
-      "protected session",
-    );
-  });
+      });
+      expect(JSON.stringify(adapter.toProviderResponse())).not.toContain(
+        "protected session",
+      );
+    },
+  );
 
   test("canonical conversion wrappers preserve their own terminal wire shape", () => {
     const anthropicContext: AnthropicOpenaiContext = {
@@ -1096,22 +1111,22 @@ describe("stream text suffix seam", () => {
         { type: "message-end", delta: { finish_reason: "COMPLETE" } },
       ],
     },
-  ])("Responses through the model router receipts a finished $provider answer", ({
-    adapter: create,
-    chunks,
-  }) => {
-    const adapter = create();
-    adapter.setTextSuffix?.(signedPrefix);
-    for (const chunk of chunks) adapter.processChunk(chunk as never);
-    const completed = frames(String(adapter.formatEndSSE())).at(-1)
-      ?.response as { output: Array<{ content: Array<{ text: string }> }> };
-    const text = completed.output[0].content[0].text;
-    expect(text).toBe(`answer\n\n${formatSessionReceipt(receiptCode)}`);
-    expect(restoreText(text)).toEqual({
-      text: "answer",
-      sessionIds: ["parent"],
-    });
-  });
+  ])(
+    "Responses through the model router receipts a finished $provider answer",
+    ({ adapter: create, chunks }) => {
+      const adapter = create();
+      adapter.setTextSuffix?.(signedPrefix);
+      for (const chunk of chunks) adapter.processChunk(chunk as never);
+      const completed = frames(String(adapter.formatEndSSE())).at(-1)
+        ?.response as { output: Array<{ content: Array<{ text: string }> }> };
+      const text = completed.output[0].content[0].text;
+      expect(text).toBe(`answer\n\n${formatSessionReceipt(receiptCode)}`);
+      expect(restoreText(text)).toEqual({
+        text: "answer",
+        sessionIds: ["parent"],
+      });
+    },
+  );
 
   test("Responses through the model router does not receipt a cut-off Claude answer", () => {
     const adapter = makeResponsesFromChatAdapterFactory(

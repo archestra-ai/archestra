@@ -333,6 +333,7 @@ export class LlmProxyPluginRegistry {
       toolCalls = prepared.toolCalls;
     }
     let blocked: readonly { id: string; name: string; reason: string }[] = [];
+    // oxlint-disable-next-line oxc/no-accumulating-spread -- the loop below runs once per plugin
     for (const plugin of plugins.filter(
       (plugin) => plugin.finalizesToolCalls,
     )) {
@@ -869,9 +870,8 @@ async function loadConfiguredLlmProxyPlugins(): Promise<
   const plugins: LlmProxyPlugin[] = [];
   for (const pluginName of config.llmProxy.plugins) {
     if (pluginName === "appa") {
-      const { createAppaLlmProxyPlugin } = await import(
-        "./appa-plugin-archestra"
-      );
+      const { createAppaLlmProxyPlugin } =
+        await import("./appa-plugin-archestra");
       plugins.push(createAppaLlmProxyPlugin());
     }
   }

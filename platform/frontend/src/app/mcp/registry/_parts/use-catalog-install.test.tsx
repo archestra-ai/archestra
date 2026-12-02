@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // them (e.g. simulate the deep-link param being stripped) between renders.
 const nav = vi.hoisted(() => ({ search: new URLSearchParams() }));
 
-vi.mock("next/navigation", () => ({
+vi.mock("@/lib/navigation", () => ({
   useSearchParams: () => nav.search,
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   usePathname: () => "/mcp/registry",
@@ -155,9 +155,9 @@ const localItem = {
 // handler on mount. The durable re-open lives inside the hook itself.
 function Harness() {
   const install = useCatalogInstall();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: fire once on mount, like the registry effect
   useEffect(() => {
     install.installFromSearchParams();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- fire once on mount, like the registry effect
   }, []);
   return <>{install.dialogs}</>;
 }
@@ -175,9 +175,9 @@ function renderHarness() {
 
 function LocalInstallHarness() {
   const install = useCatalogInstall();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: open once on mount like the registry action
   useEffect(() => {
     install.addPersonalConnection(localItem);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- open once on mount like the registry action
   }, []);
   return <>{install.dialogs}</>;
 }
@@ -325,9 +325,9 @@ const localItemWithPromptedEnv = {
 
 function AddPersonalConnectionHarness({ item }: { item: CatalogItem }) {
   const install = useCatalogInstall();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: fire once on mount, like the "Connect my account" click
   useEffect(() => {
     install.addPersonalConnection(item);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- fire once on mount, like the "Connect my account" click
   }, []);
   return <>{install.dialogs}</>;
 }

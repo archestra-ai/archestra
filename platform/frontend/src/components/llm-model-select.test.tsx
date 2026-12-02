@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useOrganization } from "@/lib/organization.query";
 import { LlmModelSearchableSelect } from "./llm-model-select";
 
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({ alt, src }: { alt: string; src: string }) => (
     <img alt={alt} src={src} />
   ),
@@ -183,6 +183,8 @@ describe("LlmModelSearchableSelect", () => {
               outputModalities: ["text"],
               supportsToolCalling: true,
               supportsReasoningEffort: null,
+              outputLength: null,
+              supportedReasoningEfforts: null,
               recommendedForAgents: true,
               pricePerMillionInput: null,
               pricePerMillionOutput: null,
@@ -234,6 +236,8 @@ describe("LlmModelSearchableSelect", () => {
               outputModalities: ["text"],
               supportsToolCalling: true,
               supportsReasoningEffort: true,
+              outputLength: null,
+              supportedReasoningEfforts: null,
               recommendedForAgents: true,
               pricePerMillionInput: null,
               pricePerMillionOutput: null,

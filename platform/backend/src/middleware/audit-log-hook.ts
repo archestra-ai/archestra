@@ -333,10 +333,15 @@ const AUDIT_DENYLIST: readonly AuditDenylistEntry[] = [
   // do not mutate org state — exclude them to avoid false-positive audit noise.
   { kind: "exact", value: "/api/skills/github/discover" },
   { kind: "exact", value: "/api/skills/github/preview" },
+  // Parses a suite and answers what it holds: it only reads.
+  { kind: "exact", value: "/api/openappa/policy-tests/inspect" },
   // The MCP registry list is a read sent as a POST body (its ranked ids can
   // outgrow a URL); it changes nothing.
   { kind: "exact", value: "/api/internal_mcp_catalog/registry/search" },
   { kind: "exact", value: "/api/internal_mcp_catalog/registry/search/ids" },
+  // What several members own, shown before they are removed: a read sent as a
+  // POST body because the list of users can outgrow a URL.
+  { kind: "exact", value: "/api/members/owned-resources" },
   // Read-only embedding/reranker connection tests: probe the provider but mutate
   // no org state. Auditing them recorded a misleading "Success" outcome on failed
   // probes (they return HTTP 200 with `{ success: false }`).

@@ -22,7 +22,6 @@ import {
 
 // Keep the real client and stub HTTP so imports through the runtime launch
 // path cannot capture a different singleton from a partial module mock.
-// biome-ignore lint/correctness/useHookAtTopLevel: Vitest lifecycle helper, not a React hook
 const server = useMswServer(
   http.get("https://models.dev/api.json", () => HttpResponse.json({})),
 );
@@ -172,56 +171,55 @@ describe("ModelSyncService", () => {
       expectedTier: null,
     },
     { cost: { input: 0, output: 0 }, expectedInput: "0", expectedTier: null },
-  ])("keeps the context tier with the flat tariff source (cost=$cost)", ({
-    cost,
-    expectedInput,
-    expectedTier,
-  }) => {
-    const modelId = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
-    const [model] = buildModelsToUpsert({
-      provider: "bedrock",
-      models: [{ id: modelId }],
-      modelsDevData: {
-        "amazon-bedrock": {
-          id: "amazon-bedrock",
-          name: "Bedrock",
-          models: {
-            [modelId]: {
-              id: modelId,
-              name: "Metadata-only profile",
-              limit: { context: 1000000 },
-              cost,
+  ])(
+    "keeps the context tier with the flat tariff source (cost=$cost)",
+    ({ cost, expectedInput, expectedTier }) => {
+      const modelId = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
+      const [model] = buildModelsToUpsert({
+        provider: "bedrock",
+        models: [{ id: modelId }],
+        modelsDevData: {
+          "amazon-bedrock": {
+            id: "amazon-bedrock",
+            name: "Bedrock",
+            models: {
+              [modelId]: {
+                id: modelId,
+                name: "Metadata-only profile",
+                limit: { context: 1000000 },
+                cost,
+              },
             },
           },
-        },
-        anthropic: {
-          id: "anthropic",
-          name: "Anthropic",
-          models: {
-            "claude-sonnet-4-5": {
-              id: "claude-sonnet-4-5",
-              name: "Canonical model",
-              cost: {
-                input: 3,
-                output: 15,
-                tiers: [
-                  {
-                    input: 6,
-                    output: 30,
-                    tier: { type: "context", size: 200000 },
-                  },
-                ],
+          anthropic: {
+            id: "anthropic",
+            name: "Anthropic",
+            models: {
+              "claude-sonnet-4-5": {
+                id: "claude-sonnet-4-5",
+                name: "Canonical model",
+                cost: {
+                  input: 3,
+                  output: 15,
+                  tiers: [
+                    {
+                      input: 6,
+                      output: 30,
+                      tier: { type: "context", size: 200000 },
+                    },
+                  ],
+                },
               },
             },
           },
         },
-      },
-    });
-    expect(model.promptPricePerToken).toBe(expectedInput);
-    expect(model.syncedLongContextPricing?.pricePerMillionInput ?? null).toBe(
-      expectedTier,
-    );
-  });
+      });
+      expect(model.promptPricePerToken).toBe(expectedInput);
+      expect(model.syncedLongContextPricing?.pricePerMillionInput ?? null).toBe(
+        expectedTier,
+      );
+    },
+  );
 
   test("keeps custom Jev endpoint prices unknown during model synchronization", async ({
     makeOrganization,
@@ -781,7 +779,6 @@ describe("ModelSyncService", () => {
     // Set custom pricing and user-edited capabilities
     const model = await ModelModel.findByProviderAndModelId("openai", "gpt-4o");
     expect(model).not.toBeNull();
-    // biome-ignore lint/style/noNonNullAssertion: asserted above
     await ModelModel.update(model!.id, {
       customPricePerMillionInput: "1.00",
       customPricePerMillionOutput: "2.00",
@@ -992,7 +989,6 @@ describe("ModelSyncService", () => {
     expect(imagePreview?.inputModalities).toEqual(["text", "image"]);
     expect(imagePreview?.outputModalities).toEqual(["image"]);
 
-    // biome-ignore lint/style/noNonNullAssertion: asserted above
     await ModelModel.update(flash!.id, {
       inputModalities: ["text", "image"],
       outputModalities: ["text", "image"],
@@ -1025,6 +1021,7 @@ describe("ModelSyncService", () => {
         supportsToolCalling: true,
         supportsReasoningEffort: null,
         supportedEndpoints: null,
+        supportedReasoningEfforts: null,
         promptPricePerToken: null,
         completionPricePerToken: null,
         cacheReadPricePerToken: null,
@@ -1064,6 +1061,7 @@ describe("ModelSyncService", () => {
       supportsToolCalling: true,
       supportsReasoningEffort: null,
       supportedEndpoints: null,
+      supportedReasoningEfforts: null,
       promptPricePerToken: null,
       completionPricePerToken: null,
       cacheReadPricePerToken: null,
@@ -1103,6 +1101,7 @@ describe("ModelSyncService", () => {
         supportsToolCalling: null,
         supportsReasoningEffort: null,
         supportedEndpoints: null,
+        supportedReasoningEfforts: null,
         promptPricePerToken: null,
         completionPricePerToken: null,
         cacheReadPricePerToken: null,
@@ -1127,6 +1126,7 @@ describe("ModelSyncService", () => {
         supportsToolCalling: null,
         supportsReasoningEffort: null,
         supportedEndpoints: null,
+        supportedReasoningEfforts: null,
         promptPricePerToken: null,
         completionPricePerToken: null,
         cacheReadPricePerToken: null,
@@ -1279,6 +1279,7 @@ describe("ModelSyncService", () => {
         supportsToolCalling: false,
         supportsReasoningEffort: null,
         supportedEndpoints: null,
+        supportedReasoningEfforts: null,
         promptPricePerToken: null,
         completionPricePerToken: null,
         cacheReadPricePerToken: null,
@@ -1302,6 +1303,7 @@ describe("ModelSyncService", () => {
         supportsToolCalling: false,
         supportsReasoningEffort: null,
         supportedEndpoints: null,
+        supportedReasoningEfforts: null,
         promptPricePerToken: "0.0000002",
         completionPricePerToken: "0.0000008",
         cacheReadPricePerToken: null,
@@ -1787,6 +1789,54 @@ describe("ModelSyncService", () => {
         cacheWritePricePerToken: "0.00000375",
       }),
     );
+  });
+
+  test("Copilot's vision flag and reasoning levels outrank the registry's description of the model", () => {
+    const registryEntry = (modalities: string[]) => ({
+      id: "gpt-6.2",
+      name: "GPT-6.2",
+      reasoning: true,
+      modalities: { input: modalities, output: ["text"] },
+    });
+    const [visionAdded] = buildModelsToUpsert({
+      provider: "github-copilot",
+      models: [
+        {
+          id: "gpt-6.2",
+          capabilities: {
+            supportsVision: true,
+            supportedReasoningEfforts: ["low", "medium", "high", "xhigh"],
+          },
+        },
+      ],
+      modelsDevData: {
+        "github-copilot": {
+          id: "github-copilot",
+          name: "GitHub Copilot",
+          models: { "gpt-6.2": registryEntry(["text"]) },
+        },
+      },
+    });
+    expect(visionAdded).toEqual(
+      expect.objectContaining({
+        inputModalities: ["text", "image"],
+        supportedReasoningEfforts: ["low", "medium", "high", "xhigh"],
+      }),
+    );
+
+    const [visionRemoved] = buildModelsToUpsert({
+      provider: "github-copilot",
+      models: [{ id: "gpt-6.2", capabilities: { supportsVision: false } }],
+      modelsDevData: {
+        "github-copilot": {
+          id: "github-copilot",
+          name: "GitHub Copilot",
+          models: { "gpt-6.2": registryEntry(["text", "image", "pdf"]) },
+        },
+      },
+    });
+    // The rest of the registry's list survives.
+    expect(visionRemoved.inputModalities).toEqual(["text", "pdf"]);
   });
 
   test("floors an uncovered GitHub Copilot model to text modalities so the edit dialog stays valid", () => {

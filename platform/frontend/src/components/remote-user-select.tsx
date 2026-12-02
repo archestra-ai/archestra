@@ -1,6 +1,5 @@
 "use client";
 
-import { getRoleDisplayName } from "@archestra/shared";
 import { Check, ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -18,6 +17,7 @@ import {
 } from "@/components/ui/popover";
 import { buildUserSelectItem } from "@/components/user-select-option";
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
+import { useRoleNames } from "@/lib/hooks/use-role-names";
 import { useImpersonationCandidatesPage } from "@/lib/impersonation.query";
 import {
   useInteractionUserOptions,
@@ -46,6 +46,7 @@ export function RemoteUserSelect({
   searchMode = "name_or_email",
   source = "members",
   disabled,
+  excludeIds,
 }: {
   value: string;
   onValueChange: (value: string) => void;
@@ -56,6 +57,8 @@ export function RemoteUserSelect({
   searchMode?: "name" | "name_or_email";
   source?: UserOptionSource;
   disabled?: boolean;
+  /** Users left out of the list, such as someone who cannot be chosen here. */
+  excludeIds?: string[];
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -80,8 +83,13 @@ export function RemoteUserSelect({
     pageIndex,
     Math.max(0, (pageQuery.pages?.length ?? 1) - 1),
   );
-  const rows =
-    search === debouncedSearch ? (pageQuery.pages?.[page] ?? []) : [];
+  // A pinned option that names a user stands in for that user's row, so the
+  // row is left out rather than listed (and checked) twice.
+  const rows = (
+    search === debouncedSearch ? (pageQuery.pages?.[page] ?? []) : []
+  ).filter(
+    (row) => row.id !== pinnedOption?.value && !excludeIds?.includes(row.id),
+  );
   const hasNext =
     search === debouncedSearch &&
     (page + 1 < (pageQuery.pages?.length ?? 0) || pageQuery.hasNextPage);
@@ -118,10 +126,10 @@ export function RemoteUserSelect({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-[var(--radix-popover-trigger-width)] min-w-[min(20rem,calc(100vw-2rem))] p-0"
+        className="flex max-h-[calc(var(--radix-popover-content-available-height)-0.5rem)] w-[var(--radix-popover-trigger-width)] min-w-[min(20rem,calc(100vw-2rem))] flex-col overflow-hidden p-0"
         align="start"
       >
-        <Command shouldFilter={false}>
+        <Command shouldFilter={false} className="h-auto min-h-0 flex-1">
           <CommandInput
             placeholder="Search users"
             value={search}
@@ -130,7 +138,7 @@ export function RemoteUserSelect({
               setPageIndex(0);
             }}
           />
-          <CommandList>
+          <CommandList className="min-h-0 flex-1">
             {pinnedOption && (
               <CommandGroup>
                 <CommandItem
@@ -171,7 +179,7 @@ export function RemoteUserSelect({
                     </CommandItem>
                   );
                 })}
-                {rows.length === 0 && (
+                {rows.length === 0 && (search || !pinnedOption) && (
                   <p className="p-3 text-sm">
                     <span>No matching users</span>
                   </p>
@@ -259,13 +267,18 @@ function useUserOptionPages({
     search,
     enabled: enabled && source === "impersonable",
   });
+  // Only the view-as picker lists people with their roles, and only its
+  // viewer is sure to be allowed to read them.
+  const roleNames = useRoleNames({
+    enabled: enabled && source === "impersonable",
+  });
   if (source === "impersonable") {
     return {
       pages: impersonable.data?.pages.map((row): UserOption[] =>
         row.data.map((candidate) => ({
           id: candidate.id,
           name: candidate.role
-            ? `${candidate.name} · ${getRoleDisplayName(candidate.role)}`
+            ? `${candidate.name} · ${roleNames(candidate.role).join(", ")}`
             : candidate.name,
           email: candidate.email,
         })),

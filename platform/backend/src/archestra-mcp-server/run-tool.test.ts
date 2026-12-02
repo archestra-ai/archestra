@@ -1,4 +1,4 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: tests inspect MCP tool payloads dynamically
+// oxlint-disable typescript/no-explicit-any -- tests inspect MCP tool payloads dynamically
 import {
   AGENT_TOOL_PREFIX,
   ARCHESTRA_MCP_CATALOG_ID,
@@ -2455,18 +2455,17 @@ describe("run_tool", () => {
         sent: { type: "text", text: "x" },
         inner: "x",
       },
-    ])("unwraps a wrapper around a nullable param: $label", ({
-      inner,
-      p,
-      sent,
-    }) => {
-      const { repairedParams, toolArgs } = repairEnvelopedToolArgs({
-        toolArgs: { p: sent },
-        schema: { type: "object", properties: { p } },
-      });
-      expect(repairedParams).toEqual(["p"]);
-      expect(toolArgs).toEqual({ p: inner });
-    });
+    ])(
+      "unwraps a wrapper around a nullable param: $label",
+      ({ inner, p, sent }) => {
+        const { repairedParams, toolArgs } = repairEnvelopedToolArgs({
+          toolArgs: { p: sent },
+          schema: { type: "object", properties: { p } },
+        });
+        expect(repairedParams).toEqual(["p"]);
+        expect(toolArgs).toEqual({ p: inner });
+      },
+    );
 
     test.each([
       {

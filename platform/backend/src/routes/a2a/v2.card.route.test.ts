@@ -248,17 +248,16 @@ describe("a2a v2 version negotiation", () => {
     expect(body.result.tasks).toEqual([]);
   });
 
-  test.for([
-    ["2.0"],
-    ["0.5"],
-    ["nonsense"],
-  ])("rejects %s with VersionNotSupportedError", async ([version]) => {
-    const body = (await listTasks(version)).json();
-    // Silently serving 1.0 semantics to a client that asked for something
-    // else is the failure this guards against.
-    expect(body.error.code).toBe(-32009);
-    expect(body.error.message).toContain("1.0");
-  });
+  test.for([["2.0"], ["0.5"], ["nonsense"]])(
+    "rejects %s with VersionNotSupportedError",
+    async ([version]) => {
+      const body = (await listTasks(version)).json();
+      // Silently serving 1.0 semantics to a client that asked for something
+      // else is the failure this guards against.
+      expect(body.error.code).toBe(-32009);
+      expect(body.error.message).toContain("1.0");
+    },
+  );
 
   test("an unknown agent is an invalid parameter, not InvalidAgentResponse", async () => {
     const body = (

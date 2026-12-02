@@ -12,12 +12,6 @@ import { ConversationArtifactPanel } from "@/components/chat/conversation-artifa
 import { PlainTextEditor } from "@/components/chat/plain-text-editor";
 import { Button } from "@/components/ui/button";
 import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
-import {
   Table,
   TableBody,
   TableCell,
@@ -524,7 +518,6 @@ function CsvPreview({
             <TableRow>
               {Array.from({ length: columnCount }, (_, i) => (
                 <TableHead
-                  // biome-ignore lint/suspicious/noArrayIndexKey: static CSV columns never reorder
                   key={`header-${i}`}
                   scope="col"
                   className="whitespace-pre px-4"
@@ -536,11 +529,10 @@ function CsvPreview({
           </TableHeader>
           <TableBody>
             {body.map((cells, r) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: static CSV rows never reorder
+              // oxlint-disable-next-line react/no-array-index-key -- static CSV rows never reorder
               <TableRow key={`row-${r}`} className="even:bg-muted/30">
                 {Array.from({ length: columnCount }, (_, i) => (
                   <TableCell
-                    // biome-ignore lint/suspicious/noArrayIndexKey: static CSV columns never reorder
                     key={`cell-${i}`}
                     className="whitespace-pre px-4 py-3 align-top tabular-nums"
                   >
@@ -595,42 +587,4 @@ function fileTag(name: string): string {
     .slice(dot + 1)
     .toUpperCase()
     .slice(0, 4);
-}
-
-/**
- * Full-height right-side preview panel — the same reading experience as the
- * chat Files sidebar, for pages without one (My Files, project pages).
- */
-export function FilePreviewSheet({
-  file,
-  onClose,
-}: {
-  file: PreviewableFile | null;
-  onClose: () => void;
-}) {
-  return (
-    <Sheet open={file !== null} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent
-        side="right"
-        className="flex w-full flex-col gap-0 p-0 sm:max-w-2xl"
-      >
-        <SheetHeader className="border-b px-4 py-3">
-          <SheetTitle className="flex min-w-0 items-center gap-2 pr-8 text-sm">
-            <span className="min-w-0 flex-1 truncate">{file?.name}</span>
-            {file && (
-              <a
-                href={file.contentUrl}
-                download={file.name}
-                className="shrink-0 text-muted-foreground hover:text-foreground"
-                aria-label={`Download ${file.name}`}
-              >
-                <Download className="h-4 w-4" />
-              </a>
-            )}
-          </SheetTitle>
-        </SheetHeader>
-        {file && <FilePreview file={file} onClose={onClose} />}
-      </SheetContent>
-    </Sheet>
-  );
 }

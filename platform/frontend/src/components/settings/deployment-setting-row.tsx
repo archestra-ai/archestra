@@ -1,7 +1,7 @@
 "use client";
 
 import { Info } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import {
   Select,
   SelectContent,
@@ -24,7 +24,10 @@ import { cn } from "@/lib/utils/tailwind";
  * and the values it takes, as the Break the glass settings do.
  */
 export function DeploymentSettingRow<T extends string>(props: {
+  /** Names the setting in labels. */
   title: string;
+  /** The heading as shown, when it carries markup; the title otherwise. */
+  heading?: ReactNode;
   description: ReactNode;
   value: T | undefined;
   disabled: boolean;
@@ -36,8 +39,9 @@ export function DeploymentSettingRow<T extends string>(props: {
    * no padding of its own, and the variable's note runs under the text.
    */
   compact?: boolean;
-  onChange: (value: T) => void;
+  onChange: (value: T, trigger: HTMLButtonElement | null) => void;
 }) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const noteId = `${props.title.replaceAll(" ", "-").toLowerCase()}-env-note`;
   const note = props.environmentVariable ? (
     <div className="space-y-1 text-xs leading-4 text-muted-foreground">
@@ -95,7 +99,9 @@ export function DeploymentSettingRow<T extends string>(props: {
       )}
     >
       <div className="min-w-0 space-y-1">
-        <h3 className="text-sm font-medium leading-5">{props.title}</h3>
+        <h3 className="text-sm font-medium leading-5">
+          {props.heading ?? props.title}
+        </h3>
         <div className="text-sm leading-5 text-muted-foreground">
           {props.description}
         </div>
@@ -112,10 +118,11 @@ export function DeploymentSettingRow<T extends string>(props: {
             disabled={props.disabled || props.environmentVariable !== undefined}
             onValueChange={(value) => {
               const option = props.options.find((each) => each.value === value);
-              if (option) props.onChange(option.value);
+              if (option) props.onChange(option.value, triggerRef.current);
             }}
           >
             <SelectTrigger
+              ref={triggerRef}
               aria-label={props.title}
               aria-describedby={props.environmentVariable ? noteId : undefined}
               size={props.compact ? "sm" : undefined}

@@ -36,9 +36,9 @@ export const ssoConfig = {
       );
 
       // Cast to the expected union type (better-auth expects "member" | "admin")
-      const resolvedRole = (await IdentityProviderModel.resolveSsoRole(data)) as
-        | "member"
-        | "admin";
+      const resolvedRole = (await IdentityProviderModel.resolveSsoRole(
+        data,
+      )) as "member" | "admin";
 
       logger.debug(
         {

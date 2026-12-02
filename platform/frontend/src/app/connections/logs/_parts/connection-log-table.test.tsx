@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ConnectionEvent,
   ConnectionLogPage,
 } from "@/lib/connected-client.query";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { ConnectionLogTable } from "./connection-log-table";
 
 const WINDOW = {
@@ -22,7 +22,7 @@ global.ResizeObserver = class ResizeObserver {
 
 const mockUseConnectionLog = vi.fn();
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/connected-client.query", () => ({
   useConnectionLog: (...args: unknown[]) => mockUseConnectionLog(...args),
 }));

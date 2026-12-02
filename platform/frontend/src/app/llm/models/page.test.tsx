@@ -4,7 +4,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
   afterAll,
@@ -19,6 +18,7 @@ import {
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useFeature, useProviderBaseUrls } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { useAssignableTeams, useTeams } from "@/lib/teams/team.query";
 import ModelsPage from "./page";
@@ -60,6 +60,7 @@ const model = {
   supportsToolCalling: true,
   supportsReasoningEffort: false,
   supportedEndpoints: null,
+  supportedReasoningEfforts: null,
   promptPricePerToken: null,
   completionPricePerToken: null,
   cacheReadPricePerToken: null,
@@ -143,7 +144,7 @@ const server = setupServer(
   }),
 );
 
-vi.mock("next/navigation");
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/hooks/use-app-name");
@@ -151,7 +152,7 @@ vi.mock("@/lib/organization.query");
 vi.mock("@/lib/teams/team.query");
 vi.mock("sonner");
 
-vi.mock("next/image", () => ({
+vi.mock("@/components/image", () => ({
   default: ({
     alt,
     ...props
@@ -397,7 +398,7 @@ describe("ModelsPage", () => {
     expect(screen.getByLabelText("Cache write")).toHaveValue("");
     await user.type(screen.getByLabelText("Cache read"), "0,25");
     await user.type(screen.getByLabelText("Cache write"), "0");
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(
       await screen.findByTestId("edit-model-form-errors"),
     ).toHaveTextContent(
@@ -406,7 +407,7 @@ describe("ModelsPage", () => {
     expect(updates).toHaveLength(0);
     await user.clear(screen.getByLabelText("Cache read"));
     await user.type(screen.getByLabelText("Cache read"), "0.25");
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(updates).toEqual([
         expect.objectContaining({
@@ -435,7 +436,7 @@ describe("ModelsPage", () => {
     expect(screen.getByLabelText("Cache read")).toHaveValue("0.25");
     expect(screen.getByLabelText("Cache write")).toHaveValue("0.00");
     await user.click(screen.getByRole("button", { name: "Reset" }));
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(updates).toHaveLength(2));
     expect(updates[1]).toEqual(
       expect.objectContaining({
@@ -494,7 +495,7 @@ describe("ModelsPage", () => {
     await user.click(screen.getByRole("button", { name: "Pricing" }));
     await user.type(screen.getByLabelText("Above prompt tokens"), "200000");
     await user.type(screen.getByLabelText("Long input"), "6");
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(
       await screen.findByTestId("edit-model-form-errors"),
     ).toHaveTextContent(
@@ -505,7 +506,7 @@ describe("ModelsPage", () => {
     await user.type(screen.getByLabelText("Long output"), "22.5");
     await user.type(screen.getByLabelText("Long cache read"), "0.6");
     await user.type(screen.getByLabelText("Long cache write"), "7.5");
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(updates).toEqual([
         expect.objectContaining({
@@ -600,7 +601,7 @@ describe("ModelsPage", () => {
     await user.type(screen.getByLabelText("Long input"), "6");
     await user.click(screen.getByRole("button", { name: "Use synced tier" }));
     expect(screen.getByLabelText("Long input")).toHaveValue("");
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0]).toEqual(
       expect.objectContaining({
@@ -723,7 +724,7 @@ describe("ModelsPage", () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByText(model.modelId);
-    await user.click(screen.getByRole("button", { name: "Refresh Models" }));
+    await user.click(screen.getByRole("button", { name: "Refresh models" }));
     expect(
       await screen.findByText("Some models could not be refreshed"),
     ).toBeVisible();
@@ -750,49 +751,123 @@ describe("ModelsPage", () => {
       "Sign in with Microsoft",
     ],
     ["xai", "x-premium", "SuperGrok", "Sign in with Grok"],
-  ])("opens %s reconnect in place", async (provider, subscriptionKind, name, signInLabel) => {
-    keyCreated = true;
-    server.use(
-      http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
-        HttpResponse.json([
-          {
-            ...providerKey,
-            provider,
-            subscriptionKind,
-            name,
-            requiresReauthentication: true,
-          },
-        ]),
-      ),
-    );
-    const user = userEvent.setup();
-    renderPage();
-    await user.click(await screen.findByRole("button", { name: "Reconnect" }));
-    expect(
-      await screen.findByRole("heading", { name: `Reconnect ${name}` }),
-    ).toBeVisible();
-    expect(screen.getByRole("button", { name: signInLabel })).toBeVisible();
-    expect(screen.queryByText("Advanced settings")).not.toBeInTheDocument();
-    expect(routerPush).not.toHaveBeenCalled();
-  });
+  ])(
+    "opens %s reconnect in place",
+    async (provider, subscriptionKind, name, signInLabel) => {
+      keyCreated = true;
+      server.use(
+        http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
+          HttpResponse.json([
+            {
+              ...providerKey,
+              provider,
+              subscriptionKind,
+              name,
+              requiresReauthentication: true,
+            },
+          ]),
+        ),
+      );
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(
+        await screen.findByRole("button", { name: "Reconnect" }),
+      );
+      expect(
+        await screen.findByRole("heading", { name: `Reconnect ${name}` }),
+      ).toBeVisible();
+      expect(screen.getByRole("button", { name: signInLabel })).toBeVisible();
+      expect(screen.queryByText("Advanced settings")).not.toBeInTheDocument();
+      expect(routerPush).not.toHaveBeenCalled();
+    },
+  );
 
   it("adds a provider key from the empty state and loads its models", async () => {
     const user = userEvent.setup();
     renderPage();
 
     await user.click(
-      await screen.findByRole("button", { name: "Add API Key" }),
+      await screen.findByRole("button", { name: "Add API key" }),
     );
-    expect(screen.getByRole("heading", { name: "Add API Key" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Add API key" })).toBeVisible();
 
-    await user.type(screen.getByLabelText("API Key"), "test-api-key");
-    await user.click(screen.getByRole("button", { name: "Test & Create" }));
+    await user.type(screen.getByLabelText("API key"), "test-api-key");
+    await user.click(screen.getByRole("button", { name: "Test & create" }));
 
     expect(await screen.findByText(model.modelId)).toBeVisible();
     await waitFor(() => expect(modelRequests).toBeGreaterThanOrEqual(2));
     expect(
-      screen.queryByRole("button", { name: "Add API Key" }),
+      screen.queryByRole("button", { name: "Add API key" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("returns to the first page when a filter is chosen on a later page", async () => {
+    // The page number used to live inside the table: a filter chosen on page
+    // 18 left it there, and the table pulled it back to the result's last
+    // page. The filter now drops the page from the URL it writes.
+    keyCreated = true;
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("page=3&pageSize=10") as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    // jsdom has no layout; the key list scrolls its selection into view.
+    Element.prototype.scrollIntoView = vi.fn();
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(
+      await screen.findByRole("button", { name: /All provider API keys/ }),
+    );
+    await user.click(
+      await screen.findByRole("option", { name: providerKey.name }),
+    );
+
+    expect(routerPush).toHaveBeenLastCalledWith(
+      `/llm/models?pageSize=10&apiKey=${providerKey.id}`,
+      { scroll: false },
+    );
+  });
+
+  it("keeps the page of the models list in the URL", async () => {
+    keyCreated = true;
+    server.use(
+      http.get(`${API_ORIGIN}/api/llm-models`, () =>
+        HttpResponse.json(
+          Array.from({ length: 25 }, (_, index) => ({
+            ...model,
+            id: `model-${index}`,
+            modelId: `claude-test-${String(index).padStart(2, "0")}`,
+          })),
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("claude-test-00");
+
+    await user.click(
+      screen.getAllByRole("button", { name: "Go to next page" })[0],
+    );
+
+    expect(routerPush).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^\/llm\/models\?page=2&pageSize=\d+$/),
+      { scroll: false },
+    );
+  });
+
+  it("marks the models of a provider the organization turned off", async () => {
+    keyCreated = true;
+    renderPage();
+    await screen.findByText(model.modelId);
+    expect(screen.queryByText("Provider turned off")).not.toBeInTheDocument();
+
+    vi.mocked(useOrganization).mockReturnValue({
+      data: { modelProviderOverrides: { anthropic: { hidden: true } } },
+    } as unknown as ReturnType<typeof useOrganization>);
+    renderPage();
+
+    expect(await screen.findByText("Provider turned off")).toBeVisible();
   });
 
   it("renders the provider icon inline before the model ID", async () => {
@@ -901,33 +976,36 @@ describe("ModelsPage", () => {
     ["gemini-2.5-flash-image", "Nano Banana", "nano-banana"],
     ["gemini-nano-banana-2.1", "Nano Banana 2.1", "banana 2.1"],
     ["gemini-2.5-flash-image", "Nano Banana", "2.5-flash-image"],
-  ])("finds %s by its visible name or API id", async (modelId, description, search) => {
-    keyCreated = true;
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams({ search }) as unknown as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    server.use(
-      http.get(`${API_ORIGIN}/api/llm-models`, () =>
-        HttpResponse.json([
-          {
-            ...model,
-            id: "image-model",
-            provider: "gemini",
-            modelId,
-            description,
-          },
-          model,
-        ]),
-      ),
-    );
-    renderPage();
+  ])(
+    "finds %s by its visible name or API id",
+    async (modelId, description, search) => {
+      keyCreated = true;
+      vi.mocked(useSearchParams).mockReturnValue(
+        new URLSearchParams({ search }) as unknown as ReturnType<
+          typeof useSearchParams
+        >,
+      );
+      server.use(
+        http.get(`${API_ORIGIN}/api/llm-models`, () =>
+          HttpResponse.json([
+            {
+              ...model,
+              id: "image-model",
+              provider: "gemini",
+              modelId,
+              description,
+            },
+            model,
+          ]),
+        ),
+      );
+      renderPage();
 
-    expect(await screen.findByText(modelId)).toBeVisible();
-    expect(screen.getByText(description)).toBeVisible();
-    expect(screen.queryByText(model.modelId)).not.toBeInTheDocument();
-  });
+      expect(await screen.findByText(modelId)).toBeVisible();
+      expect(screen.getByText(description)).toBeVisible();
+      expect(screen.queryByText(model.modelId)).not.toBeInTheDocument();
+    },
+  );
 
   it("syncs the search filter to the URL query params", async () => {
     keyCreated = true;

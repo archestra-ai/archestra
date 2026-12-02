@@ -87,14 +87,14 @@ export function RoleMappingForm({
 
   const content = (
     <>
-      <IdentityProviderSectionHeader title="Role Mapping">
+      <IdentityProviderSectionHeader title="Role mapping">
         Assign organization roles from sign-in data. The first matching rule
         wins.
       </IdentityProviderSectionHeader>
 
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <FormLabel>Mapping Rules</FormLabel>
+          <FormLabel>Mapping rules</FormLabel>
           <Button
             type="button"
             variant="outline"
@@ -102,15 +102,14 @@ export function RoleMappingForm({
             onClick={() => append({ expression: "", role: "member" })}
             data-testid={E2eTestId.IdpRoleMappingAddRule}
           >
-            <Plus className="mr-1 h-4 w-4" />
-            Add Rule
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Add rule
           </Button>
         </div>
 
         {fields.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            No mapping rules configured. All users will be assigned the default
-            roles.
+            No mapping rules yet. All users will be assigned the default roles.
           </p>
         ) : (
           <DndContext
@@ -157,14 +156,14 @@ export function RoleMappingForm({
           name="roleMapping.defaultRole"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Default Roles</FormLabel>
+              <FormLabel>Default roles</FormLabel>
               <FormDescription>
                 Roles assigned when no mapping rules match.
               </FormDescription>
               <FormControl>
                 <RoleSelect
                   multiple
-                  ariaLabel="Default Roles"
+                  ariaLabel="Default roles"
                   value={field.value || "member"}
                   onValueChange={field.onChange}
                   placeholder="Select default roles"
@@ -191,7 +190,7 @@ export function RoleMappingForm({
                   />
                 </FormControl>
                 <div className="space-y-1 leading-none">
-                  <FormLabel>Strict Mode</FormLabel>
+                  <FormLabel>Strict mode</FormLabel>
                   <FormDescription>
                     Deny sign-in when no rule matches.
                   </FormDescription>
@@ -212,7 +211,7 @@ export function RoleMappingForm({
                   />
                 </FormControl>
                 <div className="space-y-1 leading-none">
-                  <FormLabel>Skip Role Sync</FormLabel>
+                  <FormLabel>Skip role sync</FormLabel>
                   <FormDescription>
                     Set roles on first sign-in only. Keep later role changes.
                   </FormDescription>
@@ -303,7 +302,7 @@ function RoleMappingRuleRow({
           render={({ field }) => (
             <FormItem className="min-w-0 space-y-1.5">
               <div className="flex min-h-5 items-center gap-2">
-                <FormLabel className="text-xs">Handlebars Template</FormLabel>
+                <FormLabel className="text-xs">Handlebars template</FormLabel>
               </div>
               <FormControl>
                 <Input

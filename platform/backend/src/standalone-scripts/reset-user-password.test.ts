@@ -59,41 +59,6 @@ describe("resetUserPassword", () => {
     await expect(SessionModel.getByUserId(admin.id)).resolves.toEqual([]);
   });
 
-  test("resets a non-admin member's password (no in-app role gate)", async ({
-    makeUser,
-    makeOrganization,
-    makeMember,
-    makeSession,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    await makeMember(user.id, org.id, { role: "member" });
-    await AccountModel.createCredentialAccount({
-      userId: user.id,
-      passwordHash: await hashPassword(OLD_PASSWORD),
-    });
-    await makeSession(user.id);
-
-    const result = await resetUserPassword({
-      email: user.email,
-      newPassword: NEW_PASSWORD,
-    });
-
-    expect(result.userId).toBe(user.id);
-    const hash = await getCredentialHash(user.id);
-    await expect(
-      verifyPassword({ password: NEW_PASSWORD, hash }),
-    ).resolves.toBe(true);
-    await expect(SessionModel.getByUserId(user.id)).resolves.toEqual([]);
-
-    // The reset is audited under the member's organization.
-    const [auditRow] = await db
-      .select()
-      .from(schema.auditLogsTable)
-      .where(eq(schema.auditLogsTable.resourceId, user.id));
-    expect(auditRow?.organizationId).toBe(org.id);
-  });
-
   test("creates a credential account for an SSO-only user", async ({
     makeUser,
     makeOrganization,

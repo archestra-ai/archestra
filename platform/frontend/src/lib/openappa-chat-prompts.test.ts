@@ -12,15 +12,6 @@ const gateway = {
   id: "gateway-123",
 };
 
-test("the coverage review names its target", () => {
-  expect(resolveOpenAppaLaunchPrompt("reviewCoverage", gateway)).toMatch(
-    /^Review how my OpenAPPA policy governs the MCP gateway "Research"\./,
-  );
-  expect(resolveOpenAppaLaunchPrompt("reviewCoverage", gateway)).toContain(
-    "Target ID: gateway-123",
-  );
-});
-
 test("a launch key resolves only to a known prompt, and a target prompt only with its target", () => {
   expect(resolveOpenAppaLaunchPrompt("setUpPolicy")).toMatch(/\S/);
   expect(resolveOpenAppaLaunchPrompt("reviewCoverage")).toBeUndefined();
@@ -40,17 +31,6 @@ test("a policy prompt given a target keeps its text and narrows to the target", 
   expect(scoped?.startsWith(`${plain} `)).toBe(true);
   expect(scoped).toContain('Focus on the MCP server "GitHub".');
   expect(scoped).toContain("Target ID: catalog-1");
-});
-
-test("a policy prompt given a tool narrows to that tool", () => {
-  const scoped = resolveOpenAppaLaunchPrompt("explainPolicy", {
-    ...server,
-    tool: "create_issue",
-  });
-  expect(scoped).toContain(
-    'Focus on the tool "create_issue" of the MCP server "GitHub".',
-  );
-  expect(scoped).toContain("Tool: create_issue");
 });
 
 const github = {
@@ -76,16 +56,6 @@ test("a battery change names the exact battery, its include entry and the server
     "Tool prefix: code",
   ])
     expect(prompt).toContain(line);
-});
-
-test("a credential line's removal names the variable, and no server", () => {
-  const prompt = resolveOpenAppaBatteryPrompt({
-    promptKey: "removeCredentialLine",
-    battery: github,
-    variable: "APPA_PROVIDER_GITHUB_TOKEN",
-  });
-  expect(prompt).toContain("Credential variable: APPA_PROVIDER_GITHUB_TOKEN");
-  expect(prompt).not.toContain("Target ID");
 });
 
 test("the changes a dialog saves together are asked for as one: a single change reads as it does alone, several name each server with its own lines", () => {

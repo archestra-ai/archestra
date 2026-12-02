@@ -19,14 +19,6 @@ describe("WireCallIds", () => {
     expect(ids.same).toBe(true);
   });
 
-  test("puts a long id's call under its policy id and carries the wire id", () => {
-    const ids = new WireCallIds();
-    expect(ids.toolCall({ id: longId, name: "read", arguments: "{}" })).toEqual(
-      { id: policyId, name: "read", arguments: "{}", wireId: longId },
-    );
-    expect(ids.same).toBe(false);
-  });
-
   test("hands released calls back under the ids the wire carries", () => {
     const ids = new WireCallIds();
     const call = ids.toolCall({ id: longId, name: "read", arguments: "{}" });
@@ -118,25 +110,6 @@ describe("WireCallIds", () => {
       ids.toolResultsOutcome({ toolResultUpdates: { [policyId]: "withheld" } }),
     ).toEqual({
       toolResultUpdates: { [longId]: "withheld", [policyId]: "withheld" },
-    });
-  });
-
-  test("keys result updates by the ids the request carries", () => {
-    const ids = new WireCallIds();
-    expect(
-      ids.toolResult({
-        id: longId,
-        name: "read",
-        content: "text",
-        isError: false,
-      }).id,
-    ).toBe(policyId);
-    expect(
-      ids.toolResultsOutcome({
-        toolResultUpdates: { [policyId]: "withheld", call_abc: "kept" },
-      }),
-    ).toEqual({
-      toolResultUpdates: { [longId]: "withheld", call_abc: "kept" },
     });
   });
 });

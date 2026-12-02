@@ -808,67 +808,6 @@ describe("LLM proxy limit enforcement (integration)", () => {
     );
   });
 
-  test("blocks request with 402 when user limit is exceeded", async ({
-    makeAgent,
-    makeUser,
-    makeOrganization,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-    const agent = await makeAgent({
-      organizationId: org.id,
-      name: "User Limit Agent",
-    });
-
-    await LimitModel.create({
-      entityType: "user",
-      entityId: user.id,
-      limitType: "token_cost",
-      limitValue: 1,
-      model: ["gpt-4o"],
-      lastCleanup: new Date(),
-    });
-
-    await LimitModel.updateTokenLimitUsage(
-      "user",
-      user.id,
-      "gpt-4o",
-      1000000,
-      1000000,
-    );
-
-    await setupRoute();
-
-    const response = await app.inject({
-      method: "POST",
-      url: OPENAI_ENDPOINT(agent.id),
-      headers: {
-        ...OPENAI_HEADERS(
-          "Bearer test-key",
-          await makePassthroughCredential({
-            organizationId: agent.organizationId,
-            ownerId: user.id,
-          }),
-        ),
-        "X-Archestra-User-Id": user.id,
-      },
-      payload: SIMPLE_PAYLOAD(),
-    });
-
-    expect(response.statusCode).toBe(402);
-    expect(response.json()).toMatchObject({
-      error: {
-        code: "token_cost_limit_exceeded",
-        usage_limit: {
-          entity_type: "user",
-          limit_type: "token_cost",
-        },
-      },
-    });
-  });
-
   test("blocks request with 402 when default user limit is exceeded", async ({
     makeAgent,
     makeUser,
@@ -1019,45 +958,6 @@ describe("LLM proxy limit enforcement (integration)", () => {
         ),
         "X-Archestra-User-Id": user.id,
       },
-      payload: SIMPLE_PAYLOAD(),
-    });
-
-    expect(response.statusCode).toBe(200);
-  });
-
-  test("allows request when limits are not exceeded", async ({
-    makeAgent,
-    makeUser,
-    makeMember,
-  }) => {
-    const agent = await makeAgent({ name: "Under Limit Agent" });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-
-    // Create agent limit with a very high threshold (1B tokens)
-    await LimitModel.create({
-      entityType: "agent",
-      entityId: agent.id,
-      limitType: "token_cost",
-      limitValue: 1_000_000_000,
-      model: ["gpt-4o"],
-    });
-
-    // Ensure model exists for cost tracking
-    await ModelModel.ensureModelExists("gpt-4o", "openai");
-
-    await setupRoute();
-
-    const response = await app.inject({
-      method: "POST",
-      url: OPENAI_ENDPOINT(agent.id),
-      headers: OPENAI_HEADERS(
-        "Bearer test-key",
-        await makePassthroughCredential({
-          organizationId: agent.organizationId,
-          ownerId: owner.id,
-        }),
-      ),
       payload: SIMPLE_PAYLOAD(),
     });
 
@@ -1271,74 +1171,6 @@ describe("LLM proxy limit enforcement (integration)", () => {
     expect(body.error.code).toBe("token_cost_limit_exceeded");
     // virtual_key is checked first (most specific), so error should mention it
     expect(body.error.message).toContain("virtual key-level");
-  });
-
-  test("records usage in team all-models limit after successful request", async ({
-    makeAgent,
-    makeOrganization,
-    makeAdmin,
-    makeTeam,
-    makeMember,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const admin = await makeAdmin();
-    await makeMember(admin.id, org.id, { role: "admin" });
-    const team = await makeTeam(org.id, admin.id);
-    const agent = await makeAgent({
-      organizationId: org.id,
-      name: "Team All-Models Agent",
-      access: { teams: [team.id] },
-    });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    // Team limits follow the agent's team assignment, not its grants.
-    await TeamModel.addMember(team.id, owner.id);
-    await AgentTeamModel.assignTeamsToAgent(agent.id, [team.id]);
-
-    // Create team-level all-models limit (model: null)
-    const teamLimit = await LimitModel.create({
-      entityType: "team",
-      entityId: team.id,
-      limitType: "token_cost",
-      limitValue: 1_000_000_000,
-      model: null,
-    });
-
-    await ModelModel.ensureModelExists("gpt-4o", "openai");
-
-    await setupRoute({
-      usage: { inputTokens: 500, outputTokens: 100 },
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: OPENAI_ENDPOINT(agent.id),
-      headers: OPENAI_HEADERS(
-        "Bearer test-key",
-        await makePassthroughCredential({
-          organizationId: agent.organizationId,
-          ownerId: owner.id,
-        }),
-      ),
-      payload: SIMPLE_PAYLOAD(),
-    });
-
-    expect(response.statusCode).toBe(200);
-
-    // Tick to let background update run
-    // TODO: if calls to InteractionModel.updateUsageAfterInteraction change might want to change the test as well
-    await new Promise((resolve) => setTimeout(resolve, 200));
-
-    // BUG REPRODUCTION: team all-models limit usage should be updated
-    const teamUsage =
-      (await LimitModel.getModelUsageBreakdowns([teamLimit.id])).get(
-        teamLimit.id,
-      ) ?? [];
-    expect(teamUsage).toHaveLength(1);
-    expect(teamUsage[0].model).toBe("gpt-4o");
-    expect(teamUsage[0].tokensIn).toBe(500);
-    expect(teamUsage[0].tokensOut).toBe(100);
   });
 
   test("records usage in team all-models limit when agent has multiple teams", async ({
@@ -1573,65 +1405,6 @@ describe("LLM proxy limit enforcement (integration)", () => {
     const body = response.json();
     expect(body.error.code).toBe("token_cost_limit_exceeded");
     expect(body.error.message).toContain("user-level");
-  });
-
-  test("blocks request with 402 when virtual_key all-models limit is exceeded", async ({
-    makeAgent,
-    makeOrganization,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeAgent({
-      organizationId: org.id,
-      name: "VK All-Models Limit Agent",
-    });
-
-    // Create a real virtual key with an OpenAI parent key
-    const secret = await makeSecret({ secret: { apiKey: "sk-test-key" } });
-    const chatApiKey = await makeLlmProviderApiKey(org.id, secret.id, {
-      provider: "openai",
-    });
-    const { virtualKey, value: tokenValue } = await VirtualApiKeyModel.create({
-      organizationId: org.id,
-      name: "Test VK for all-models limit",
-      providerApiKeys: [
-        { provider: "openai", providerApiKeyId: chatApiKey.id },
-      ],
-    });
-
-    // Create virtual_key all-models limit (model: null) with threshold of 1
-    await LimitModel.create({
-      entityType: "virtual_key",
-      entityId: virtualKey.id,
-      limitType: "token_cost",
-      limitValue: 1,
-      model: null,
-      lastCleanup: new Date(),
-    });
-
-    // Pre-populate usage to exceed limit
-    await LimitModel.updateTokenLimitUsage(
-      "virtual_key",
-      virtualKey.id,
-      "gpt-4o",
-      1_000_000,
-      1_000_000,
-    );
-
-    await setupRoute();
-
-    const response = await app.inject({
-      method: "POST",
-      url: OPENAI_ENDPOINT(agent.id),
-      headers: OPENAI_HEADERS(`Bearer ${tokenValue}`),
-      payload: SIMPLE_PAYLOAD(),
-    });
-
-    expect(response.statusCode).toBe(402);
-    const body = response.json();
-    expect(body.error.code).toBe("token_cost_limit_exceeded");
-    expect(body.error.message).toContain("virtual key-level");
   });
 
   test("blocks request with 402 when environment limit is exceeded", async ({

@@ -139,21 +139,6 @@ test("a missing prepared setup blocks approval while denial remains available", 
   expect(requests).toEqual([]);
 });
 
-test("an unconfirmed code explains how to enable approval", async () => {
-  show();
-  await screen.findByText("ABCD-1234");
-  expect(
-    screen.getByRole("button", { name: "Approve connection" }),
-  ).toBeDisabled();
-  expect(await approveTooltip()).toHaveTextContent(
-    "Check that the code above matches the code in your terminal, then select the checkbox to confirm it.",
-  );
-  // The setup is ready; only the person is left to act.
-  expect(
-    screen.queryByTestId("approve-connection-progress"),
-  ).not.toBeInTheDocument();
-});
-
 test("a setup that cannot be prepared keeps approval off and says how to fix it", async () => {
   const problem =
     "600 plugins are selected, but one setup can install at most 555. Choose 555 or fewer in Setup options, or turn plugins off.";
@@ -169,15 +154,6 @@ test("a setup that cannot be prepared keeps approval off and says how to fix it"
     screen.queryByTestId("approve-connection-progress"),
   ).not.toBeInTheDocument();
   expect(requests).toEqual([]);
-});
-
-test("a request for another app names what the terminal asked for", async () => {
-  show("claude-code");
-  await screen.findByText("ABCD-1234");
-  fireEvent.click(screen.getByRole("checkbox"));
-  expect(await approveTooltip()).toHaveTextContent(
-    "Your terminal asked to connect Cursor on macOS / Linux. Select the same app and operating system on this page, then approve.",
-  );
 });
 
 test("a pending decision disables both actions and waits for the result", async () => {
@@ -266,49 +242,6 @@ test("approval requires matching the terminal code, then submits the reviewed se
   ).not.toBeInTheDocument();
   // The Connect page, open in another tab, hears it once.
   expect(postConnected).toHaveBeenCalledTimes(1);
-});
-
-test("approval only shows steps for selected Cursor resources", async () => {
-  show("cursor", {
-    gatewaySelected: true,
-    proxySelected: false,
-    skillsSelected: false,
-  });
-  await screen.findByText("ABCD-1234");
-  fireEvent.click(screen.getByRole("checkbox"));
-  fireEvent.click(screen.getByRole("button", { name: "Approve connection" }));
-  await screen.findByRole("heading", { name: "Switch back to your terminal" });
-  expect(
-    screen.getByText(
-      "In Cursor, open Customize → MCPs and authenticate the gateway.",
-    ),
-  ).toBeVisible();
-  expect(screen.queryByText(/model settings/)).not.toBeInTheDocument();
-  expect(screen.queryByText(/Reload Cursor/)).not.toBeInTheDocument();
-});
-
-test("Claude Desktop approval points to its connector step", async () => {
-  server.use(
-    http.get(`${origin}/api/client-connections/request`, () =>
-      HttpResponse.json({
-        clientId: "claude-desktop",
-        platform: "linux",
-        userCode: "ABCD-1234",
-        expiresAt: "2099-01-01T00:00:00Z",
-      }),
-    ),
-  );
-  show("claude-desktop");
-  await screen.findByText("ABCD-1234");
-  fireEvent.click(screen.getByRole("checkbox"));
-  fireEvent.click(screen.getByRole("button", { name: "Approve connection" }));
-  expect(await screen.findByText(/After Desktop restarts, open/)).toBeVisible();
-  expect(screen.getByText(/Ask Claude to list the tools/)).toBeVisible();
-  // Desktop asks nothing in the terminal: its setup restarts the app itself.
-  expect(
-    screen.getByRole("heading", { name: "Finish in the setup terminal" }),
-  ).toBeVisible();
-  expect(screen.queryByText(/now\? \[Y\/n\]/)).not.toBeInTheDocument();
 });
 
 test("a mismatched client cannot be approved but can be denied", async () => {

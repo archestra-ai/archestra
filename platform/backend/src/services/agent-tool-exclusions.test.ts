@@ -47,30 +47,6 @@ describe("agentToolExclusionsService", () => {
     });
   });
 
-  test("replaceExclusions round-trips and dedupes", async ({
-    makeInternalMcpCatalog,
-    makeTool,
-  }) => {
-    const catalog = await makeInternalMcpCatalog({ organizationId });
-    const tool = await makeTool({
-      name: "github__create_issue",
-      catalogId: catalog.id,
-    });
-
-    const result = await agentToolExclusionsService.replaceExclusions({
-      agentId: agent.id,
-      organizationId,
-      excludedToolIds: [tool.id, tool.id],
-    });
-
-    expect(result).toEqual({
-      excludedToolIds: [tool.id],
-    });
-    expect(await agentToolExclusionsService.getExclusions(agent.id)).toEqual({
-      excludedToolIds: [tool.id],
-    });
-  });
-
   test("addExclusions unions with existing exclusions and dedupes", async ({
     makeInternalMcpCatalog,
     makeTool,

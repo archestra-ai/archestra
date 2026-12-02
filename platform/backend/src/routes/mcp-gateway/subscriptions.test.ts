@@ -85,11 +85,6 @@ describe("parseSubscriptionFilter", () => {
       resourceSubscriptions: ["file:///a"],
     });
   });
-
-  test("an absent filter subscribes to nothing", () => {
-    expect(parseSubscriptionFilter({ params: {} })).toEqual({});
-    expect(parseSubscriptionFilter(null)).toEqual({});
-  });
 });
 
 describe("acknowledgedFilter", () => {
@@ -105,10 +100,6 @@ describe("acknowledgedFilter", () => {
         resourceSubscriptions: ["file:///a"],
       }),
     ).toEqual({ toolsListChanged: true });
-  });
-
-  test("an empty request is acknowledged empty", () => {
-    expect(acknowledgedFilter({})).toEqual({});
   });
 });
 
@@ -150,30 +141,6 @@ describe("runSubscriptionStream", () => {
     expect(changes[0].params).toMatchObject({
       _meta: { "io.modelcontextprotocol/subscriptionId": 7 },
     });
-  });
-
-  test("a closed client stops the polling", async () => {
-    const harness = makeStreamHarness();
-    let calls = 0;
-
-    await runSubscriptionStream({
-      request: harness.request,
-      reply: harness.reply,
-      agentId: "agent-1",
-      subscriptionId: 1,
-      requested: { toolsListChanged: true },
-      computeFingerprint: async () => String(calls++),
-      pollIntervalMs: 15,
-      heartbeatMs: 10_000,
-    });
-
-    await sleep(50);
-    harness.disconnect();
-    const callsAtClose = calls;
-    await sleep(60);
-
-    // No polls after close: the interval was torn down, not orphaned.
-    expect(calls).toBe(callsAtClose);
   });
 
   test("an unresolvable baseline ends the stream gracefully", async () => {

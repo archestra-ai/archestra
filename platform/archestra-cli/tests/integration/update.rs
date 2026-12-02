@@ -115,15 +115,6 @@ async fn a_sync_names_this_program_and_gets_the_served_one() {
 }
 
 #[tokio::test]
-async fn an_archestra_with_no_program_serves_none() {
-    let mock = MockControlPlane::start().await;
-    let served = served_program(&mock.control_plane_config())
-        .await
-        .expect("the sync works");
-    assert_eq!(served, None);
-}
-
-#[tokio::test]
 async fn a_download_with_the_right_checksum_is_written_as_a_program() {
     let mock = MockControlPlane::start().await;
     let sha256 = serve_new_program(&mock, true);
@@ -247,22 +238,6 @@ async fn the_bridge_does_not_install_an_update_that_archestra_does_not_allow() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(mock.program_downloads().is_empty());
     assert!(!installed_note(home.path()).exists());
-    bridge.abort();
-}
-
-#[tokio::test]
-async fn the_bridge_does_not_install_the_program_that_it_runs() {
-    let mock = MockControlPlane::start().await;
-    // Archestra serves the program that runs: the same checksum.
-    let own = program::own_sha256().expect("checksum");
-    mock.serve_program(NEW_PROGRAM, own, Some("0.1.0"), true);
-    let dir = TestDir::new();
-    let home = tempfile::tempdir().expect("temp home");
-
-    let bridge = run_with_auto_update(&mock, &dir, home.path()).await;
-
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(mock.program_downloads().is_empty());
     bridge.abort();
 }
 

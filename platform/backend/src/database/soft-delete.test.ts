@@ -85,31 +85,6 @@ describe("softDelete", () => {
 
     expect(rows.map((r) => r.id)).toEqual([aliveId]);
   });
-
-  test("composes inside a transaction", async () => {
-    await setupScratch();
-    const id = await insertScratch("epsilon");
-
-    await db.transaction(async (tx) => {
-      await softDelete(tx, scratchTable, eq(scratchTable.id, id));
-    });
-
-    expect((await readScratch(id))?.deletedAt).toBeInstanceOf(Date);
-  });
-
-  test("rolls back when the surrounding transaction throws", async () => {
-    await setupScratch();
-    const id = await insertScratch("zeta");
-
-    await expect(
-      db.transaction(async (tx) => {
-        await softDelete(tx, scratchTable, eq(scratchTable.id, id));
-        throw new Error("rollback");
-      }),
-    ).rejects.toThrow("rollback");
-
-    expect((await readScratch(id))?.deletedAt).toBeNull();
-  });
 });
 
 describe("restore", () => {

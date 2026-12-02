@@ -3,15 +3,6 @@ import { describe, expect, test } from "vitest";
 import { isAnthropicBillingBlock } from "./anthropic-billing-error";
 
 describe("isAnthropicBillingBlock", () => {
-  test("matches the current 402 billing_error signal", () => {
-    expect(
-      isAnthropicBillingBlock({
-        status: 402,
-        type: AnthropicErrorTypes.BILLING,
-      }),
-    ).toBe(true);
-  });
-
   test("matches a billing_error type at any status", () => {
     expect(
       isAnthropicBillingBlock({

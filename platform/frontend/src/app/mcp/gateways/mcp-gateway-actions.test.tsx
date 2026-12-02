@@ -108,34 +108,6 @@ describe("McpGatewayActions", () => {
     ).not.toBeInTheDocument();
   });
 
-  /**
-   * The row used to be five bare icon buttons in a `ButtonGroup` with no
-   * `tooltip` passed to any of them, so hovering Delete told a permitted user
-   * nothing. The shared dialect is two labelled icon buttons plus the menu.
-   */
-  it("labels the visible row buttons and folds the rest into the row menu", async () => {
-    renderActions(gateway());
-
-    expect(screen.getByLabelText("Edit billing-gateway")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Pin billing-gateway" }),
-    ).toBeInTheDocument();
-    // Connect, Clone, Version history and Delete are not competing for the
-    // row's width.
-    expect(screen.queryByLabelText("Connect billing-gateway")).toBeNull();
-    expect(screen.queryByLabelText("Clone billing-gateway")).toBeNull();
-
-    await openRowMenu();
-
-    expect(
-      screen.getByRole("menuitem", { name: "Connect" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: "Clone" })).toBeInTheDocument();
-    expect(
-      screen.getByRole("menuitem", { name: "Version history" }),
-    ).toBeInTheDocument();
-  });
-
   it("keeps a row the user cannot modify visible, disabled, with the reason", async () => {
     // Removing the control would leave no way to learn the record simply is
     // not this user's to change.

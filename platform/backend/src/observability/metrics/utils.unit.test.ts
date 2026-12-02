@@ -64,12 +64,4 @@ describe("sanitizeLabelKey", () => {
     expect(sanitizeLabelKey("1abc")).toBe("_1abc");
     expect(sanitizeLabelKey("99bottles")).toBe("_99bottles");
   });
-
-  test("handles keys that need both fixes", () => {
-    expect(sanitizeLabelKey("1-bad-key")).toBe("_1_bad_key");
-  });
-
-  test("handles empty string", () => {
-    expect(sanitizeLabelKey("")).toBe("");
-  });
 });

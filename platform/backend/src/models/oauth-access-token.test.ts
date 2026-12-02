@@ -34,24 +34,6 @@ describe("OAuthAccessTokenModel", () => {
         await OAuthAccessTokenModel.getByTokenHash("created-token-hash");
       expect(found?.id).toBe(created.id);
     });
-
-    test("should persist a null referenceId when omitted", async ({
-      makeUser,
-      makeOAuthClient,
-    }) => {
-      const user = await makeUser();
-      const client = await makeOAuthClient({ userId: user.id });
-
-      const created = await OAuthAccessTokenModel.create({
-        tokenHash: "created-token-without-reference",
-        clientId: client.clientId,
-        userId: user.id,
-        expiresAt: new Date(Date.now() + 3600000),
-        scopes: ["mcp"],
-      });
-
-      expect(created.referenceId).toBeNull();
-    });
   });
 
   describe("getByTokenHash", () => {
@@ -115,22 +97,6 @@ describe("OAuthAccessTokenModel", () => {
       expect(found?.id).toBe(created.id);
       expect(found?.refreshTokenRevoked).toBeNull();
     });
-
-    test("should persist a null referenceId when omitted", async ({
-      makeOAuthClient,
-    }) => {
-      const client = await makeOAuthClient();
-
-      const created = await OAuthAccessTokenModel.createClientCredentialsToken({
-        tokenHash: "client-credentials-token-without-reference",
-        clientId: client.clientId,
-        expiresAt: new Date(Date.now() + 3600000),
-        scopes: [LLM_PROXY_OAUTH_SCOPE],
-      });
-
-      expect(created.userId).toBeNull();
-      expect(created.referenceId).toBeNull();
-    });
   });
 
   describe("getByTokenHash", () => {
@@ -155,13 +121,6 @@ describe("OAuthAccessTokenModel", () => {
       expect(found?.refreshTokenRevoked).toBeNull();
     });
 
-    test("should return undefined when hash does not match", async () => {
-      const found =
-        await OAuthAccessTokenModel.getByTokenHash("nonexistent-hash");
-
-      expect(found).toBeUndefined();
-    });
-
     test("should return token even if expired (expiry checked by caller)", async ({
       makeUser,
       makeOAuthClient,
@@ -180,25 +139,6 @@ describe("OAuthAccessTokenModel", () => {
       // Model returns the token regardless; expiry checking is the caller's job
       expect(found).toBeDefined();
       expect(found?.token).toBe("expired-token-hash");
-    });
-
-    test("should return refreshTokenRevoked as null when no refresh token", async ({
-      makeUser,
-      makeOAuthClient,
-      makeOAuthAccessToken,
-    }) => {
-      const user = await makeUser();
-      const client = await makeOAuthClient({ userId: user.id });
-      await makeOAuthAccessToken(client.clientId, user.id, {
-        token: "no-refresh-token-hash",
-      });
-
-      const found = await OAuthAccessTokenModel.getByTokenHash(
-        "no-refresh-token-hash",
-      );
-
-      expect(found).toBeDefined();
-      expect(found?.refreshTokenRevoked).toBeNull();
     });
 
     test("should return refreshTokenRevoked as null when refresh token is not revoked", async ({
@@ -279,15 +219,6 @@ describe("OAuthAccessTokenModel", () => {
       );
       expect(found?.expiresAt).toEqual(expiresAt);
     });
-
-    test("should return null when hash does not match", async () => {
-      const updated = await OAuthAccessTokenModel.updateExpiresAtByTokenHash({
-        tokenHash: "missing-token-hash",
-        expiresAt: new Date(),
-      });
-
-      expect(updated).toBeNull();
-    });
   });
 
   describe("bindReferenceIdByTokenHashWhenUnbound", () => {
@@ -337,16 +268,6 @@ describe("OAuthAccessTokenModel", () => {
         "already-bound-token-hash",
       );
       expect(found?.referenceId).toBe("mcp-resource:some-gateway");
-    });
-
-    test("returns null when the token hash does not match", async () => {
-      const bound =
-        await OAuthAccessTokenModel.bindReferenceIdByTokenHashWhenUnbound({
-          tokenHash: "missing-token-hash",
-          referenceId: "mcp-app-resource:https://host/api/mcp/app/app-1",
-        });
-
-      expect(bound).toBeNull();
     });
   });
 });

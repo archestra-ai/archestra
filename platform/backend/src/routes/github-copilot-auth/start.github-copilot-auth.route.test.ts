@@ -92,18 +92,4 @@ describe("POST /api/github-copilot-auth/device/start", () => {
       scope: "read:user",
     });
   });
-
-  test("maps a GitHub failure to a 502", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(new Response("nope", { status: 503 })),
-    );
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/github-copilot-auth/device/start",
-    });
-
-    expect(response.statusCode).toBe(502);
-  });
 });

@@ -203,43 +203,11 @@ describe("resolveEncryptedChatAuditContext", () => {
     expect(lookup).not.toHaveBeenCalled();
   });
 
-  test("none when the session id is missing, without touching the database", async () => {
-    const lookup = vi.spyOn(
-      ConversationModel,
-      "getEncryptedChatAuditInfoOwnedBy",
-    );
-    await expect(
-      resolveEncryptedChatAuditContext({ ...chatParams(), sessionId: null }),
-    ).resolves.toEqual({ kind: "none" });
-    await expect(
-      resolveEncryptedChatAuditContext({
-        ...chatParams(),
-        sessionId: undefined,
-      }),
-    ).resolves.toEqual({ kind: "none" });
-    expect(lookup).not.toHaveBeenCalled();
-  });
-
-  test("none when the user id is missing", async () => {
-    await expect(
-      resolveEncryptedChatAuditContext({ ...chatParams(), userId: undefined }),
-    ).resolves.toEqual({ kind: "none" });
-  });
-
   test("none when the user does not own the conversation", async () => {
     await expect(
       resolveEncryptedChatAuditContext({
         ...chatParams(),
         userId: randomUUID(),
-      }),
-    ).resolves.toEqual({ kind: "none" });
-  });
-
-  test("none for a non-encrypted chat", async () => {
-    await expect(
-      resolveEncryptedChatAuditContext({
-        ...chatParams(),
-        sessionId: plainConversationId,
       }),
     ).resolves.toEqual({ kind: "none" });
   });

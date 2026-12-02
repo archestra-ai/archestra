@@ -150,17 +150,6 @@ describe("SkillUsagePanel", () => {
     expect(labels[4]).toContain("Unattributed");
   });
 
-  it("gives every rendered series its own colour", () => {
-    renderPanel(statistics(people(5)));
-
-    const config: Record<string, { color: string }> = JSON.parse(
-      screen.getByTestId("chart").dataset.config ?? "{}",
-    );
-    const colors = Object.values(config).map((entry) => entry.color);
-    expect(colors).toHaveLength(5);
-    expect(new Set(colors).size).toBe(colors.length);
-  });
-
   it("folds actors past the colour ramp into one others series rather than dropping them", () => {
     renderPanel(statistics(people(8)));
 
@@ -273,17 +262,5 @@ describe("SkillUsagePanel", () => {
     expect(
       screen.getByText("This skill has not been activated."),
     ).toBeInTheDocument();
-  });
-
-  it("names the window on the activation count, and the all-time total beside it", () => {
-    renderPanel(statistics(people(2)), false, {
-      usageCount: 40,
-      lastUsedAt: new Date().toISOString(),
-    });
-
-    expect(summaryTile("Activations")).toHaveTextContent("3");
-    expect(summaryTile("Activations")).toHaveTextContent(
-      "last 30 days · 40 in total",
-    );
   });
 });

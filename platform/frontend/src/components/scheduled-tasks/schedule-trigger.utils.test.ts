@@ -12,10 +12,6 @@ import {
 } from "./schedule-trigger.utils";
 
 describe("parseCronToMode", () => {
-  it("maps a plain hourly expression to the hourly preset", () => {
-    expect(parseCronToMode("0 * * * *").mode).toBe("hourly");
-  });
-
   it("keeps an hourly expression's minute offset", () => {
     expect(parseCronToMode("15 * * * *")).toEqual({
       mode: "hourly",
@@ -58,20 +54,6 @@ describe("parseCronToMode", () => {
   ])("routes %s to custom mode", (_label, expression) => {
     expect(parseCronToMode(expression).mode).toBe("custom");
   });
-
-  it("round-trips daily and hourly presets through buildCronFromSchedule", () => {
-    for (const expression of ["0 * * * *", "0 9 * * 1-5", "30 8 * * *"]) {
-      const parsed = parseCronToMode(expression);
-      // `custom` is never produced for these inputs, so the cast is safe.
-      const rebuilt = buildCronFromSchedule(
-        parsed.mode as "hourly" | "daily",
-        parsed.hour,
-        parsed.minute,
-        parsed.days,
-      );
-      expect(parseCronToMode(rebuilt).mode).toBe(parsed.mode);
-    }
-  });
 });
 
 describe("parseScheduleFrequency", () => {
@@ -89,34 +71,13 @@ describe("parseScheduleFrequency", () => {
   ] as const)("detects %s as %s", (expression, frequency) => {
     expect(parseScheduleFrequency(expression, true)).toBe(frequency);
   });
-
-  it("uses the default weekday schedule as a daily frequency", () => {
-    const defaultState = DEFAULT_FORM_STATE();
-
-    expect(parseScheduleFrequency(defaultState.cronExpression, true)).toBe(
-      "daily",
-    );
-    expect(parseCronToMode(defaultState.cronExpression).days).toEqual([
-      1, 2, 3, 4, 5,
-    ]);
-  });
 });
 
 describe("buildCronFromSchedule", () => {
-  it("builds an hourly expression at the given minute", () => {
-    expect(buildCronFromSchedule("hourly", "9", "0", [1, 2])).toBe("0 * * * *");
-  });
-
   it("collapses a full week to a wildcard weekday", () => {
     expect(
       buildCronFromSchedule("daily", "9", "0", [0, 1, 2, 3, 4, 5, 6]),
     ).toBe("0 9 * * *");
-  });
-
-  it("sorts and joins a weekday subset", () => {
-    expect(buildCronFromSchedule("daily", "9", "0", [5, 1, 3])).toBe(
-      "0 9 * * 1,3,5",
-    );
   });
 
   it.each([

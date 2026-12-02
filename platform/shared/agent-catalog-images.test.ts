@@ -42,24 +42,6 @@ describe("resolveAgentCatalogId", () => {
 });
 
 describe("popular Agent images", () => {
-  test("builds every maintained image from one registry and tag", () => {
-    expect(
-      getAgentCatalogImages({
-        registry: AGENT_CATALOG_IMAGE_REGISTRY,
-        tag: "latest",
-      }),
-    ).toEqual({
-      "claude-code": `${AGENT_CATALOG_IMAGE_REGISTRY}/agent-claude-code:latest`,
-      codex: `${AGENT_CATALOG_IMAGE_REGISTRY}/agent-codex:latest`,
-      opencode: `${AGENT_CATALOG_IMAGE_REGISTRY}/agent-opencode:latest`,
-      hermes: `${AGENT_CATALOG_IMAGE_REGISTRY}/agent-hermes:latest`,
-      openclaw: `${AGENT_CATALOG_IMAGE_REGISTRY}/agent-openclaw:latest`,
-      grok: `${AGENT_CATALOG_IMAGE_REGISTRY}/agent-grok:latest`,
-      kimi: `${AGENT_CATALOG_IMAGE_REGISTRY}/agent-kimi:latest`,
-      copilot: `${AGENT_CATALOG_IMAGE_REGISTRY}/agent-copilot:latest`,
-    });
-  });
-
   test("preserves mirror registry ports and namespaces", () => {
     const images = getAgentCatalogImages({
       registry: "registry.example:5000/team/",

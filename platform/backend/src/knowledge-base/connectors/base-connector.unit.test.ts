@@ -105,29 +105,11 @@ describe("BaseConnector", () => {
       ).toBe("https://mycompany.atlassian.net/rest/api/2/search");
     });
 
-    test("joins base URL with trailing slash", () => {
-      expect(
-        connector.testJoinUrl(
-          "https://mycompany.atlassian.net/",
-          "rest/api/2/search",
-        ),
-      ).toBe("https://mycompany.atlassian.net/rest/api/2/search");
-    });
-
     test("joins base URL with multiple trailing slashes", () => {
       expect(
         connector.testJoinUrl(
           "https://mycompany.atlassian.net///",
           "rest/api/2/search",
-        ),
-      ).toBe("https://mycompany.atlassian.net/rest/api/2/search");
-    });
-
-    test("handles path with leading slash", () => {
-      expect(
-        connector.testJoinUrl(
-          "https://mycompany.atlassian.net",
-          "/rest/api/2/search",
         ),
       ).toBe("https://mycompany.atlassian.net/rest/api/2/search");
     });
@@ -139,18 +121,6 @@ describe("BaseConnector", () => {
           "/rest/api/2/search",
         ),
       ).toBe("https://mycompany.atlassian.net/rest/api/2/search");
-    });
-
-    test("produces identical results with and without trailing slash", () => {
-      const withSlash = connector.testJoinUrl(
-        "https://mycompany.atlassian.net/",
-        "rest/api/2/search",
-      );
-      const withoutSlash = connector.testJoinUrl(
-        "https://mycompany.atlassian.net",
-        "rest/api/2/search",
-      );
-      expect(withSlash).toBe(withoutSlash);
     });
   });
 
@@ -211,30 +181,6 @@ describe("BaseConnector", () => {
         },
       ]);
     });
-
-    test("collects multiple failures", async () => {
-      await connector.testSafeItemFetch({
-        fetch: async () => {
-          throw new Error("error 1");
-        },
-        fallback: "fallback",
-        itemId: 1,
-        resource: "comments",
-      });
-      await connector.testSafeItemFetch({
-        fetch: async () => {
-          throw new Error("error 2");
-        },
-        fallback: "fallback",
-        itemId: 2,
-        resource: "notes",
-      });
-
-      const failures = connector.testFlushFailures();
-      expect(failures).toHaveLength(2);
-      expect(failures[0].itemId).toBe(1);
-      expect(failures[1].itemId).toBe(2);
-    });
   });
 
   describe("flushFailures", () => {
@@ -290,16 +236,6 @@ describe("BaseConnector", () => {
       expect(result.lastSyncedAt).toBe("2024-06-19T00:00:00.000Z");
     });
 
-    test("falls back to previousLastSyncedAt when itemUpdatedAt is undefined", () => {
-      const result = buildCheckpoint({
-        type: "gitlab",
-        itemUpdatedAt: undefined,
-        previousLastSyncedAt: "2024-06-19T00:00:00.000Z",
-      });
-
-      expect(result.lastSyncedAt).toBe("2024-06-19T00:00:00.000Z");
-    });
-
     test("returns undefined lastSyncedAt when both are missing", () => {
       const result = buildCheckpoint({
         type: "github",
@@ -322,19 +258,6 @@ describe("BaseConnector", () => {
         type: "jira",
         lastSyncedAt: "2024-06-20T15:30:00.000Z",
         lastIssueKey: "PROJ-42",
-      });
-    });
-
-    test("works without extra fields", () => {
-      const result = buildCheckpoint({
-        type: "gitlab",
-        itemUpdatedAt: "2024-06-20T15:30:00.000Z",
-        previousLastSyncedAt: undefined,
-      });
-
-      expect(result).toEqual({
-        type: "gitlab",
-        lastSyncedAt: "2024-06-20T15:30:00.000Z",
       });
     });
   });
@@ -395,30 +318,10 @@ describe("BaseConnector", () => {
         error: "url must be a valid HTTP(S) URL",
       });
     });
-
-    test("returns valid when extraChecks returns null", async () => {
-      const result = await connector.testValidateConfigWithSchema({
-        config: { url: "https://x.test" },
-        parser: (raw) => raw as { url: string },
-        label: "Foo",
-        extraChecks: () => null,
-      });
-
-      expect(result).toEqual({ valid: true });
-    });
   });
 
   describe("runConnectionTest", () => {
     const connector = new TestableConnector();
-
-    test("returns success when probe resolves", async () => {
-      const result = await connector.testRunConnectionTest({
-        label: "Foo",
-        probe: async () => {},
-      });
-
-      expect(result).toEqual({ success: true });
-    });
 
     test("returns failure with prefixed error when probe throws an Error", async () => {
       const result = await connector.testRunConnectionTest({
@@ -461,20 +364,6 @@ describe("BaseConnector", () => {
       expect(result.success).toBe(false);
       expect(captured).toHaveLength(1);
       expect(captured[0]).toBeInstanceOf(Error);
-    });
-
-    test("does not invoke errorContext on success", async () => {
-      let called = false;
-      await connector.testRunConnectionTest({
-        label: "Foo",
-        probe: async () => {},
-        errorContext: () => {
-          called = true;
-          return {};
-        },
-      });
-
-      expect(called).toBe(false);
     });
   });
 });

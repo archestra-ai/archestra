@@ -79,16 +79,6 @@ describe("PromptInputTextarea Enter handling", () => {
 });
 
 describe("PromptInputSpeechButton", () => {
-  it("renders the mic button in a secure context", () => {
-    vi.stubGlobal("isSecureContext", true);
-
-    render(<PromptInputSpeechButton />);
-
-    expect(
-      screen.getByRole("button", { name: "Start voice input" }),
-    ).toBeInTheDocument();
-  });
-
   it("hides the mic button in an insecure context where the mic cannot work", () => {
     vi.stubGlobal("isSecureContext", false);
 

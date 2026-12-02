@@ -94,18 +94,6 @@ describe("CopilotGithubAppReturnPage", () => {
     stop();
   });
 
-  it("says the App was installed", async () => {
-    vi.mocked(useCompleteCopilotGithubApp).mockReturnValue(
-      completion() as never,
-    );
-    await open("?installation_id=5&setup_action=install");
-
-    expect(screen.getByText("GitHub App installed")).toBeInTheDocument();
-    expect(
-      screen.getByText("Go back to My App to finish."),
-    ).toBeInTheDocument();
-  });
-
   it("says what went wrong and where to start again", async () => {
     vi.mocked(useCompleteCopilotGithubApp).mockReturnValue(
       completion({

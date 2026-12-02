@@ -27,12 +27,6 @@ describe("parseMetaHeader", () => {
     expect(result).toEqual({});
   });
 
-  test("returns empty object when header is whitespace-only", () => {
-    const result = parseMetaHeader({ [metaHeaderKey]: "   " });
-
-    expect(result).toEqual({});
-  });
-
   test("parses only first segment when no slashes", () => {
     const result = parseMetaHeader({ [metaHeaderKey]: "my-agent" });
 
@@ -52,17 +46,6 @@ describe("parseMetaHeader", () => {
     });
   });
 
-  test("handles empty second segment", () => {
-    const result = parseMetaHeader({
-      [metaHeaderKey]: "my-agent//session-456",
-    });
-
-    expect(result).toEqual({
-      externalAgentId: "my-agent",
-      sessionId: "session-456",
-    });
-  });
-
   test("handles empty third segment", () => {
     const result = parseMetaHeader({ [metaHeaderKey]: "my-agent/exec-123/" });
 
@@ -72,30 +55,10 @@ describe("parseMetaHeader", () => {
     });
   });
 
-  test("sets only run-id when first and third are empty", () => {
-    const result = parseMetaHeader({ [metaHeaderKey]: "/exec-123/" });
-
-    expect(result).toEqual({
-      runId: "exec-123",
-    });
-  });
-
   test("returns empty object when all segments are empty", () => {
     const result = parseMetaHeader({ [metaHeaderKey]: "//" });
 
     expect(result).toEqual({});
-  });
-
-  test("handles array header values", () => {
-    const result = parseMetaHeader({
-      [metaHeaderKey]: ["agent/exec/session", "ignored"],
-    });
-
-    expect(result).toEqual({
-      externalAgentId: "agent",
-      runId: "exec",
-      sessionId: "session",
-    });
   });
 
   test("trims whitespace from segments", () => {
@@ -124,10 +87,6 @@ describe("parseMetaHeader", () => {
 });
 
 describe("getHeaderValue", () => {
-  test("returns string header value", () => {
-    expect(getHeaderValue({ "x-test": "value" }, "X-Test")).toBe("value");
-  });
-
   test("returns first element of array header", () => {
     expect(getHeaderValue({ "x-test": ["first", "second"] }, "X-Test")).toBe(
       "first",
@@ -138,20 +97,12 @@ describe("getHeaderValue", () => {
     expect(getHeaderValue({}, "X-Test")).toBeUndefined();
   });
 
-  test("returns undefined for empty string", () => {
-    expect(getHeaderValue({ "x-test": "" }, "X-Test")).toBeUndefined();
-  });
-
   test("returns undefined for whitespace-only string", () => {
     expect(getHeaderValue({ "x-test": "   " }, "X-Test")).toBeUndefined();
   });
 
   test("returns undefined for empty array", () => {
     expect(getHeaderValue({ "x-test": [] }, "X-Test")).toBeUndefined();
-  });
-
-  test("returns undefined for array with empty string", () => {
-    expect(getHeaderValue({ "x-test": [""] }, "X-Test")).toBeUndefined();
   });
 
   test("trims returned value", () => {

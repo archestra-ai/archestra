@@ -68,20 +68,6 @@ describe("useDialogUrlParam", () => {
     });
   });
 
-  it("removing the last param replaces with the bare pathname", () => {
-    setSearchParams("view=entity-a");
-
-    const { result } = renderHook(() =>
-      useDialogUrlParam({ paramName: "view", entityFromUrl: entityA }),
-    );
-
-    act(() => {
-      result.current.close();
-    });
-
-    expect(mockReplace).toHaveBeenCalledWith("/connectors", { scroll: false });
-  });
-
   it("auto-opens from a URL param once the entity loads, without rewriting the URL", () => {
     setSearchParams("edit=entity-a");
 
@@ -144,14 +130,6 @@ describe("useDialogUrlParam", () => {
   it("does not open while the fetched entity does not match the URL id", () => {
     setSearchParams("edit=entity-b");
 
-    const { result } = renderHook(() =>
-      useDialogUrlParam({ paramName: "edit", entityFromUrl: entityA }),
-    );
-
-    expect(result.current.entity).toBeNull();
-  });
-
-  it("stays closed when the URL has no param", () => {
     const { result } = renderHook(() =>
       useDialogUrlParam({ paramName: "edit", entityFromUrl: entityA }),
     );

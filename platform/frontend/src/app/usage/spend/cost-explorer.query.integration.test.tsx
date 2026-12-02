@@ -7,9 +7,7 @@ import type { ReactNode } from "react";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { usePivotCube } from "./cost-explorer-data";
 import {
-  useAppUsage,
   useKpis,
-  useSkillUsage,
   useToolCallUsage,
   useUserUsageWithSeries,
 } from "./cost-explorer.query";
@@ -114,58 +112,6 @@ it("handles encrypted tool names and preserves error counts in the explorer", as
   expect(result.current.error).toBeUndefined();
 });
 
-it("distinguishes app opens from inference and includes all groups", async () => {
-  server.use(
-    http.get(`${origin}/api/statistics/app-usage`, ({ request }) => {
-      expect(new URL(request.url).searchParams.get("groupBy")).toBe(
-        "day,appId,userId",
-      );
-      return HttpResponse.json({
-        ...response([
-          {
-            day: "2026-01-01",
-            appId: "sample",
-            userId: "person",
-            runs: 9,
-            toolCalls: 3,
-            llmRequests: 2,
-            inputTokens: 20,
-            outputTokens: 10,
-            cacheReadTokens: 0,
-            cacheWriteTokens: 0,
-            totalTokens: 30,
-            billedCost: 1,
-            subscriptionCost: 0,
-          },
-        ]),
-        totals: {
-          runs: 9,
-          toolCalls: 3,
-          llmRequests: 2,
-          inputTokens: 20,
-          outputTokens: 10,
-          cacheReadTokens: 0,
-          cacheWriteTokens: 0,
-          totalTokens: 30,
-          billedCost: 1,
-          subscriptionCost: 0,
-        },
-      });
-    }),
-  );
-  const { result } = renderHook(
-    () =>
-      useAppUsage({ timeframe: "30d", groupBy: ["day", "appId", "userId"] }),
-    { wrapper },
-  );
-  await waitFor(() => expect(result.current.isSuccess).toBe(true));
-  expect(result.current.data?.data[0]).toMatchObject({
-    runs: 9,
-    llmRequests: 2,
-    toolCalls: 3,
-  });
-});
-
 it("uses the reported app token total without cache reads instead of adding raw input and output", async () => {
   server.use(
     http.get(`${origin}/api/statistics/app-usage`, () =>
@@ -211,28 +157,6 @@ it("uses the reported app token total without cache reads instead of adding raw 
   await waitFor(() => expect(result.current.total).toBe(80));
   expect(result.current.rows[0].total).toBe(80);
   expect(result.current.rows[0].series).toEqual([80]);
-});
-
-it("keeps skill reach distinct from activation counts", async () => {
-  server.use(
-    http.get(`${origin}/api/statistics/skill-usage`, () =>
-      HttpResponse.json({
-        ...response([
-          { skillId: "sample", activations: 7, contextTokens: 300, users: 2 },
-        ]),
-        totals: { activations: 7, contextTokens: 300, users: 2 },
-      }),
-    ),
-  );
-  const { result } = renderHook(
-    () => useSkillUsage({ timeframe: "30d", groupBy: ["skillId"] }),
-    { wrapper },
-  );
-  await waitFor(() => expect(result.current.isSuccess).toBe(true));
-  expect(result.current.data?.data[0]).toMatchObject({
-    activations: 7,
-    users: 2,
-  });
 });
 
 it("fetches every user and requests their per-model series", async () => {

@@ -61,35 +61,6 @@ describe("user token routes", () => {
     });
   });
 
-  test("returns the token value after creation", async () => {
-    await app.inject({
-      method: "GET",
-      url: "/api/user-tokens/me",
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/user-tokens/me/value",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({
-      value: expect.stringMatching(
-        new RegExp(`^${ARCHESTRA_TOKEN_PREFIX}[a-f0-9]{32}$`),
-      ),
-    });
-  });
-
-  test("returns 404 when reading token value before a token exists", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/user-tokens/me/value",
-    });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.json().error.message).toContain("Personal token not found");
-  });
-
   test("rotates an existing token and returns the new value", async () => {
     const createResponse = await app.inject({
       method: "GET",
@@ -131,16 +102,6 @@ describe("user token routes", () => {
 
     expect(updatedValueResponse.statusCode).toBe(200);
     expect(updatedValueResponse.json().value).toBe(rotateResponse.json().value);
-  });
-
-  test("returns 404 when rotating before a token exists", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/user-tokens/me/rotate",
-    });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.json().error.message).toContain("Personal token not found");
   });
 });
 

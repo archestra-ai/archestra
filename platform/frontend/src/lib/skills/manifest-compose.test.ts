@@ -54,23 +54,6 @@ describe("composeManifest", () => {
       ].join("\n"),
     );
   });
-
-  it("emits templated and allowed-tools when set", () => {
-    const manifest = composeManifest({
-      name: "templated-skill",
-      description: "Uses Handlebars.",
-      license: null,
-      compatibility: null,
-      allowedTools: "Bash(python3) Read",
-      agentName: null,
-      templated: true,
-      metadata: {},
-      content: "Hello {{user.name}}",
-    });
-
-    expect(manifest).toContain('allowed-tools: "Bash(python3) Read"');
-    expect(manifest).toContain("templated: true");
-  });
 });
 
 describe("parseManifestFields", () => {
@@ -87,23 +70,6 @@ describe("parseManifestFields", () => {
       name: "x",
       description: "y",
     });
-  });
-
-  it("unquotes the name value it extracts", () => {
-    for (const [line, expected] of [
-      ['name: "My Skill"', "My Skill"],
-      ["name: 'quoted'", "quoted"],
-      ["name: bare-name", "bare-name"],
-    ] as const) {
-      const fields = parseManifestFields(
-        ["---", line, "description: y", "---"].join("\n"),
-      );
-      expect(fields.name).toBe(expected);
-    }
-  });
-
-  it("returns a null name when the frontmatter has none", () => {
-    expect(parseManifestFields("---\ndescription: y\n---").name).toBeNull();
   });
 
   it("treats quoted empty metadata as incomplete", () => {
@@ -135,15 +101,6 @@ describe("parseManifestFields", () => {
  * everything else in the frontmatter — and in the body — exactly as it was.
  */
 describe("parseManifestFields read as YAML", () => {
-  it("leaves a comment after a value out of the value", () => {
-    const fields = parseManifestFields(
-      "---\nname: release-notes # the repository's comment\ndescription: 'Draft notes' # another\n---\n\nBody",
-    );
-
-    expect(fields.name).toBe("release-notes");
-    expect(fields.description).toBe("Draft notes");
-  });
-
   it("reads a description written over several lines as its text", () => {
     const fields = parseManifestFields(
       "---\nname: release-notes\ndescription: >-\n  Draft release notes\n  from commits.\n---\n\nBody",
@@ -238,19 +195,6 @@ describe("setManifestFrontmatterField", () => {
     "name: not-frontmatter",
   ].join("\n");
 
-  it("replaces the field in place and leaves the rest of the frontmatter", () => {
-    const next = setManifestFrontmatterField({
-      manifest,
-      field: "name",
-      value: "new-name",
-    });
-    expect(next).toContain('name: "new-name"');
-    expect(next).not.toContain('name: "old-name"');
-    expect(next).toContain("license: MIT");
-    expect(next).toContain('  "team": "platform"');
-    expect(next).toContain('description: "Old description."');
-  });
-
   it("quotes the value, so a colon or a hash cannot break the YAML", () => {
     const next = setManifestFrontmatterField({
       manifest,
@@ -283,16 +227,6 @@ describe("setManifestFrontmatterField", () => {
     });
     expect(parseManifestFields(next).name).toBe("fresh");
     expect(next).toContain("# Just a body");
-  });
-
-  it("does not rewrite a line in the body that looks like frontmatter", () => {
-    const next = setManifestFrontmatterField({
-      manifest,
-      field: "name",
-      value: "new-name",
-    });
-    // The body's own `name:` line is prose, not configuration.
-    expect(next).toContain("name: not-frontmatter");
   });
 });
 

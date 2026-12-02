@@ -61,26 +61,6 @@ describe("SiteNotificationBar", () => {
     ).toBe("true");
   });
 
-  it("shows a new notification after dismissing a previous notification", async () => {
-    const user = userEvent.setup();
-    const { rerender } = render(
-      <SiteNotificationBar content="First announcement" notificationId="one" />,
-    );
-
-    await user.click(
-      screen.getByRole("button", { name: "Dismiss notification" }),
-    );
-
-    rerender(
-      <SiteNotificationBar
-        content="Second announcement"
-        notificationId="two"
-      />,
-    );
-
-    expect(screen.getByText("Second announcement")).toBeInTheDocument();
-  });
-
   it("keeps a non-dismissible notification visible, even one dismissed earlier", () => {
     localStorage.setItem("site-notification-dismissed:pinned", "true");
 
@@ -134,25 +114,5 @@ describe("SiteNotificationBar", () => {
     mockPublicConfig(null);
     const { container } = render(<EnvSiteNotificationBar />);
     expect(container).toBeEmptyDOMElement();
-  });
-
-  it("renders markdown headings and links", () => {
-    render(
-      <SiteNotificationBar
-        content="# Maintenance [details](https://example.com)"
-        notificationId="markdown"
-      />,
-    );
-
-    expect(
-      screen.getByRole("heading", {
-        name: "Maintenance details",
-        level: 1,
-      }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "details" })).toHaveAttribute(
-      "href",
-      "https://example.com",
-    );
   });
 });

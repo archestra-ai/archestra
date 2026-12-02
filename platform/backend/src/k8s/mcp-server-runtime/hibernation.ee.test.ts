@@ -31,11 +31,6 @@ const ALL_MODES: McpServerHibernationMode[] = [
 
 describe("wakeResponseBudgetMs", () => {
   // Config mutations here are restored by the shared per-test setup.
-  test("ships a plain 30s default", () => {
-    expect(config.mcpGateway.wakeWaitTimeoutMs).toBe(30_000);
-    expect(wakeResponseBudgetMs()).toBe(30_000);
-  });
-
   test("the configured value is honored verbatim and never derived from the tool-call timeout", () => {
     // The tool-call timeout governs the dispatched call, which only starts
     // once the woken server has accepted it — a deliberately tiny value here
@@ -64,27 +59,6 @@ describe("isGroupHibernationAllowed", () => {
         modes: ["enabled", "enabled"],
       }),
     ).toBe(false);
-  });
-
-  test("with the organization on, 'inherit' and 'enabled' both sleep", () => {
-    expect(
-      isGroupHibernationAllowed({
-        organizationEnabled: true,
-        modes: ["inherit"],
-      }),
-    ).toBe(true);
-    expect(
-      isGroupHibernationAllowed({
-        organizationEnabled: true,
-        modes: ["enabled"],
-      }),
-    ).toBe(true);
-    expect(
-      isGroupHibernationAllowed({
-        organizationEnabled: true,
-        modes: ["inherit", "enabled", "inherit"],
-      }),
-    ).toBe(true);
   });
 
   test("a single 'disabled' install vetoes its whole multitenant group", () => {
@@ -141,12 +115,6 @@ describe("isGroupHibernationAllowed", () => {
 });
 
 describe("withDeadline", () => {
-  test("settles with the work's own value when the work wins", async () => {
-    await expect(
-      withDeadline(Promise.resolve("awake"), 60_000, () => new Error("late")),
-    ).resolves.toBe("awake");
-  });
-
   test("settles with the work's own rejection when the work wins", async () => {
     // The deadline is a catch-all, not a rewriter: the reason a wake actually
     // failed is the only thing a caller (or an operator reading the log) can

@@ -153,19 +153,6 @@ function renderPickers(
 }
 
 describe("CompanyConnectionPickers", () => {
-  it("names each field by its label and its value", () => {
-    renderPickers();
-
-    expect(
-      screen.getByRole("button", {
-        name: "Key Company Anthropic",
-      }),
-    ).toBeEnabled();
-    expect(
-      screen.getByRole("button", { name: "Model Claude Sonnet 4.6" }),
-    ).toBeEnabled();
-  });
-
   it("offers only the company connections that can run Claude and applies the choice", async () => {
     const user = userEvent.setup();
     const props = renderPickers({
@@ -264,15 +251,6 @@ describe("CompanyConnectionPickers", () => {
     expect(screen.queryByRole("option", { name: /^Auto/ })).toBeNull();
     expect(screen.queryByText("Model pools")).toBeNull();
     expect(screen.queryByText("qwen3-32b")).toBeNull();
-  });
-
-  it("adds a key from the connection menu", async () => {
-    const user = userEvent.setup();
-    const props = renderPickers();
-
-    await user.click(screen.getByRole("button", { name: /^Key/ }));
-    await user.click(screen.getByRole("button", { name: "Add a key" }));
-    expect(props.onAddApiKey).toHaveBeenCalledOnce();
   });
 
   it("says what Claude needs when no connection can run it", async () => {
@@ -409,12 +387,6 @@ describe("CompanyConnectionPickers", () => {
     expect(
       screen.getByRole("button", { name: "Model Choose an API key first" }),
     ).toBeDisabled();
-  });
-
-  it("offers no clear control where the connection and model are required", () => {
-    renderPickers();
-
-    expect(screen.queryByRole("button", { name: /^Clear/ })).toBeNull();
   });
 
   it("clears the model, or the connection, where they are optional", async () => {

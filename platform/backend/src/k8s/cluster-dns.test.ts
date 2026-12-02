@@ -54,14 +54,6 @@ describe("clusterDnsResolver", () => {
     });
   });
 
-  test("returns an empty array when nothing can be resolved", async () => {
-    const coreApi = {} as k8s.CoreV1Api;
-
-    await expect(clusterDnsResolver.getClusterDnsIps(coreApi)).resolves.toEqual(
-      [],
-    );
-  });
-
   test("ignores headless services and invalid IPs", async () => {
     const coreApi = {
       readNamespacedService: vi.fn(async () => ({

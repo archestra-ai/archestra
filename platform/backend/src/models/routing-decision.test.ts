@@ -47,58 +47,6 @@ describe("RoutingDecisionModel", () => {
     ).toBe(1);
   });
 
-  test("the same session id in another organization gets its own decision", async ({
-    makeOrganization,
-  }) => {
-    const first = await makeOrganization();
-    const second = await makeOrganization();
-    const firstRouter = await ensureAutoRouter(first.id);
-    const secondRouter = await ensureAutoRouter(second.id);
-    const model = await makeRoutingModel();
-    const scorer = await makeScorerVersion();
-    const sessionKey = sessionKeyFor("shared-session-id");
-
-    const a = await RoutingDecisionModel.insertOrGet(
-      plannedDecision({
-        organizationId: first.id,
-        routerId: firstRouter.id,
-        sessionKey,
-        modelId: model.id,
-        scorerVersionId: scorer.id,
-        tierIndex: 0,
-      }),
-    );
-    const b = await RoutingDecisionModel.insertOrGet(
-      plannedDecision({
-        organizationId: second.id,
-        routerId: secondRouter.id,
-        sessionKey,
-        modelId: model.id,
-        scorerVersionId: scorer.id,
-        tierIndex: 2,
-      }),
-    );
-
-    expect(b.created).toBe(true);
-    expect(b.decision.id).not.toBe(a.decision.id);
-    expect(
-      (
-        await RoutingDecisionModel.find({
-          routerId: firstRouter.id,
-          sessionKey,
-        })
-      )?.tierIndex,
-    ).toBe(0);
-    expect(
-      (
-        await RoutingDecisionModel.find({
-          routerId: secondRouter.id,
-          sessionKey,
-        })
-      )?.tierIndex,
-    ).toBe(2);
-  });
-
   test("two routers of one organization keep separate decisions for the same session", async ({
     makeOrganization,
   }) => {

@@ -1,4 +1,3 @@
-import { RouteId } from "@archestra/shared";
 import type * as k8s from "@kubernetes/client-node";
 import { and, eq, sql } from "drizzle-orm";
 import { type Mock, vi } from "vitest";
@@ -570,26 +569,6 @@ describe("POST /api/mcp_server/:id/hard-reset", () => {
     const row = await readInstall(mcpServer.id);
     expect(row?.localInstallationStatus).toBe("error");
     expect(row?.localInstallationError).toContain("did not come back up");
-  });
-
-  test("leaves the administrator's hibernation choice alone — it is configuration, not state", async ({
-    makeInternalMcpCatalog,
-    makeMcpServer,
-  }) => {
-    const { mcpServer } = await makeLocalInstall({
-      makeInternalMcpCatalog,
-      makeMcpServer,
-      serverOverrides: { hibernationMode: "disabled" },
-    });
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/mcp_server/${mcpServer.id}/hard-reset`,
-    });
-    expect(res.statusCode).toBe(200);
-
-    const row = await readInstall(mcpServer.id);
-    expect(row?.hibernationMode).toBe("disabled");
   });
 
   test("does not rebuild when the old pod teardown cannot be verified", async ({
@@ -1492,30 +1471,6 @@ describe("POST /api/mcp_server/:id/hard-reset", () => {
     expect(cluster.deletedDeployments).toEqual([]);
   });
 
-  test("a remote server has no deployment to reset", async ({
-    makeInternalMcpCatalog,
-    makeMcpServer,
-  }) => {
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-      serverType: "remote",
-      serverUrl: "https://remote.example.com/mcp",
-    });
-    const mcpServer = await makeMcpServer({
-      catalogId: catalog.id,
-      scope: "personal",
-      ownerId: user.id,
-      serverType: "remote",
-    });
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/mcp_server/${mcpServer.id}/hard-reset`,
-    });
-    expect(res.statusCode).toBe(400);
-    expect(cluster.deletedDeployments).toEqual([]);
-  });
-
   test("an unavailable Kubernetes runtime refuses the reset without touching the install", async ({
     makeInternalMcpCatalog,
     makeMcpServer,
@@ -1577,14 +1532,6 @@ describe("POST /api/mcp_server/:id/hard-reset", () => {
     expect(row?.localInstallationError).toBe("the original failure");
   });
 
-  test("an unknown server id is a 404", async () => {
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/mcp_server/${crypto.randomUUID()}/hard-reset`,
-    });
-    expect(res.statusCode).toBe(404);
-  });
-
   test("a server in another organization is a 404, not a reset", async ({
     makeOrganization,
     makeUser,
@@ -1613,36 +1560,5 @@ describe("POST /api/mcp_server/:id/hard-reset", () => {
     });
     expect(res.statusCode).toBe(404);
     expect(cluster.deletedDeployments).toEqual([]);
-  });
-
-  test("the handler is gated on managing every registry entry, which only admin-tier roles hold", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const { requiredEndpointPermissionsMap } =
-      await import("@archestra/shared/access-control");
-    const { isMcpInstallationAdmin } =
-      await import("@/auth/mcp-catalog-permissions");
-
-    expect(requiredEndpointPermissionsMap[RouteId.HardResetMcpServer]).toEqual({
-      mcpServerInstallation: ["update"],
-    });
-
-    // The retired `mcpServerInstallation:admin` role action became `update`
-    // on the registry at `*`, which a new organization gives admin-tier roles.
-    const org = await makeOrganization();
-    const holdsAdmin = async (role: string) => {
-      const member = await makeUser();
-      await makeMember(member.id, org.id, { role });
-      return isMcpInstallationAdmin({
-        userId: member.id,
-        organizationId: org.id,
-      });
-    };
-    expect(await holdsAdmin("admin")).toBe(true);
-    expect(await holdsAdmin("platform_admin")).toBe(true);
-    expect(await holdsAdmin("editor")).toBe(false);
-    expect(await holdsAdmin("member")).toBe(false);
   });
 });

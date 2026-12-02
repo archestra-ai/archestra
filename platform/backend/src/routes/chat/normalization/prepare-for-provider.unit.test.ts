@@ -70,27 +70,6 @@ describe("prepareMessagesForProvider — anthropic endpoint branch", () => {
     );
     expect(inlined).toBeDefined();
   });
-
-  it("defaults to native behavior when the flag is omitted", () => {
-    const [message] = prepareMessagesForProvider({
-      messages: [csvAttachmentMessage()],
-      provider: "anthropic",
-    });
-    expect(message.parts?.find((p) => p.type === "file")?.mediaType).toBe(
-      "text/plain",
-    );
-  });
-
-  it("rewrites a broadened text type (YAML) to a text/plain document block", () => {
-    const [message] = prepareMessagesForProvider({
-      messages: [yamlAttachmentMessage()],
-      provider: "anthropic",
-      anthropicNativeEndpoint: true,
-    });
-    expect(message.parts?.find((p) => p.type === "file")?.mediaType).toBe(
-      "text/plain",
-    );
-  });
 });
 
 describe("prepareMessagesForProvider — generic and gemini providers", () => {

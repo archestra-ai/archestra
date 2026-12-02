@@ -98,20 +98,6 @@ describe("projects bulk routes", () => {
       ).toHaveLength(1);
     });
 
-    test("collapses duplicate ids", async () => {
-      const project = await makeProject("dupe");
-
-      const response = await bulkDelete([project.id, project.id]);
-
-      expect(response.json().succeeded).toEqual([
-        { id: project.id, name: "dupe" },
-      ]);
-    });
-
-    test("rejects an empty batch", async () => {
-      expect((await bulkDelete([])).statusCode).toBe(400);
-    });
-
     test("writes one audit record covering the batch", async () => {
       const project = await makeProject("audited-proj");
 

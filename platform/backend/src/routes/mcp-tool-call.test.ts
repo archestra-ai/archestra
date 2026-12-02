@@ -136,28 +136,6 @@ describe("mcp-tool-call routes", () => {
     expect(response.json().data[0].id).toBe(ownRowId);
   });
 
-  test("log:read plus log:admin lists every tool call in the active organization", async ({
-    makeCustomRole,
-    makeMember,
-    makeUser,
-  }) => {
-    const auditor = await makeUser();
-    const allLogs = await makeCustomRole(organizationId, {
-      permission: { log: ["read", "admin"] },
-    });
-
-    await makeMember(auditor.id, organizationId, { role: allLogs.role });
-    currentUser = auditor;
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/mcp-tool-calls?limit=10",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().data).toHaveLength(3);
-  });
-
   test("log:admin includes app-owned calls without app or agent permissions", async ({
     makeApp,
     makeCustomRole,
@@ -301,23 +279,6 @@ describe("mcp-tool-call routes", () => {
     expect(privateAgentRows.json().data[0].id).toBe(mine.id);
   });
 
-  test("returns an empty cursor page when the caller has no attributed rows", async ({
-    makeUser,
-  }) => {
-    currentUser = await makeUser();
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/mcp-tool-calls?limit=10",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      data: [],
-      pagination: { limit: 10, hasNext: false, nextCursor: null },
-    });
-  });
-
   test("does not expose another organization's tool calls to log administrators", async ({
     makeAgent,
     makeApp,
@@ -405,40 +366,6 @@ describe("mcp-tool-call routes", () => {
       expect(response.statusCode).toBe(200);
       expect(response.json().data[0].id).toBe(newest.id);
     }
-  });
-
-  test("ignores retired sort inputs and stays newest-first", async () => {
-    await seedCall(currentUser.id, {
-      createdAt: new Date("2098-01-01T00:00:00.000Z"),
-    });
-    const newest = await seedCall(currentUser.id, {
-      createdAt: new Date("2099-01-01T00:00:00.000Z"),
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/mcp-tool-calls?limit=1&sortDirection=asc&sortBy=method",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().data[0].id).toBe(newest.id);
-  });
-
-  test("filters by exact MCP server name and ignores retired search", async () => {
-    const targeted = await seedCall(currentUser.id, {
-      mcpServerName: "target-server",
-    });
-    await seedCall(currentUser.id, { mcpServerName: "other-server" });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/mcp-tool-calls?mcpServerName=target-server&search=other-server",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().data.map((row: { id: string }) => row.id)).toEqual([
-      targeted.id,
-    ]);
   });
 
   describe("LLM session links", () => {

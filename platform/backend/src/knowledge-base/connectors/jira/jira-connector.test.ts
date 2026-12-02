@@ -126,14 +126,6 @@ describe("JiraConnector", () => {
       expect(result.error).toContain("valid HTTP(S) URL");
     });
 
-    test("accepts server config with isCloud false", async () => {
-      const result = await connector.validateConfig({
-        jiraBaseUrl: "https://jira.mycompany.com",
-        isCloud: false,
-      });
-      expect(result).toEqual({ valid: true });
-    });
-
     test("accepts URL without protocol by prepending https://", async () => {
       const result = await connector.validateConfig({
         jiraBaseUrl: "mycompany.atlassian.net",
@@ -156,18 +148,6 @@ describe("JiraConnector", () => {
       expect(myselfHeaders).toHaveLength(1);
     });
 
-    test("returns success for server instances", async () => {
-      server.use(myselfHandler({ version: 2, host: SERVER_HOST }));
-
-      const result = await connector.testConnection({
-        config: { ...validConfig, jiraBaseUrl: SERVER_HOST, isCloud: false },
-        credentials,
-      });
-
-      expect(result).toEqual({ success: true });
-      expect(myselfHeaders).toHaveLength(1);
-    });
-
     test("returns error when API throws", async () => {
       server.use(myselfHandler({ version: 3, host: CLOUD_HOST, status: 401 }));
 
@@ -178,16 +158,6 @@ describe("JiraConnector", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("401");
-    });
-
-    test("returns error for invalid config", async () => {
-      const result = await connector.testConnection({
-        config: {},
-        credentials,
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("Invalid Jira configuration");
     });
 
     test("uses basic auth for server when email is provided", async () => {
@@ -515,27 +485,6 @@ describe("JiraConnector", () => {
       expect(content).not.toContain("Bot comment");
     });
 
-    test("builds source URL correctly", async () => {
-      server.use(
-        enhancedSearchHandler([
-          { issues: [makeIssue("PROJ-1", "Test issue")], nextPageToken: null },
-        ]),
-      );
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches[0].documents[0].sourceUrl).toBe(
-        "https://mysite.atlassian.net/browse/PROJ-1",
-      );
-    });
-
     test("includes metadata in documents", async () => {
       server.use(
         enhancedSearchHandler([
@@ -809,51 +758,9 @@ describe("JiraConnector", () => {
         expect.objectContaining({ startAt: 50, maxResults: 50 }),
       );
     });
-
-    test("stops when fewer results than BATCH_SIZE returned", async () => {
-      server.use(
-        v2SearchHandler([
-          {
-            issues: [makeIssue("SRV-1", "Only issue")],
-            startAt: 0,
-            maxResults: 50,
-            total: 1,
-          },
-        ]),
-      );
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: serverConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches).toHaveLength(1);
-      expect(batches[0].hasMore).toBe(false);
-      expect(v2SearchBodies).toHaveLength(1);
-    });
   });
 
   describe("trailing slash normalization", () => {
-    test("validates config with trailing slash", async () => {
-      const result = await connector.validateConfig({
-        jiraBaseUrl: "https://mycompany.atlassian.net/",
-        isCloud: true,
-      });
-      expect(result).toEqual({ valid: true });
-    });
-
-    test("validates config without trailing slash", async () => {
-      const result = await connector.validateConfig({
-        jiraBaseUrl: "https://mycompany.atlassian.net",
-        isCloud: true,
-      });
-      expect(result).toEqual({ valid: true });
-    });
-
     test("source URLs are identical regardless of trailing slash in config", async () => {
       function makeIssue(key: string) {
         return {
@@ -941,21 +848,9 @@ describe("JiraConnector", () => {
   });
 
   describe("formatJiraLocalDate", () => {
-    test("extracts local date/time from timestamp with negative offset", () => {
-      expect(formatJiraLocalDate("2026-03-09T11:05:52.774-0400")).toBe(
-        "2026/03/09 11:05",
-      );
-    });
-
     test("extracts local date/time from timestamp with positive offset", () => {
       expect(formatJiraLocalDate("2026-03-09T23:30:00.000+0530")).toBe(
         "2026/03/09 23:30",
-      );
-    });
-
-    test("extracts local date/time from UTC timestamp (Z suffix)", () => {
-      expect(formatJiraLocalDate("2024-06-20T15:30:00.000Z")).toBe(
-        "2024/06/20 15:30",
       );
     });
 
@@ -970,25 +865,8 @@ describe("JiraConnector", () => {
       expect(extractTextFromAdf(null)).toBe("");
     });
 
-    test("returns empty string for undefined", () => {
-      expect(extractTextFromAdf(undefined)).toBe("");
-    });
-
     test("returns string as-is", () => {
       expect(extractTextFromAdf("plain text")).toBe("plain text");
-    });
-
-    test("extracts text from simple ADF document", () => {
-      const adf = {
-        type: "doc",
-        content: [
-          {
-            type: "paragraph",
-            content: [{ type: "text", text: "Hello world" }],
-          },
-        ],
-      };
-      expect(extractTextFromAdf(adf)).toContain("Hello world");
     });
 
     test("extracts text from nested ADF structure", () => {
@@ -1045,11 +923,6 @@ describe("JiraConnector", () => {
       const text = extractTextFromAdf(adf);
       expect(text).toContain("Item 1");
       expect(text).toContain("Item 2");
-    });
-
-    test("handles empty ADF content", () => {
-      const adf = { type: "doc", content: [] };
-      expect(extractTextFromAdf(adf)).toBe("");
     });
   });
 

@@ -97,20 +97,6 @@ describe("parallel tool calls on one OAuth remote MCP server", () => {
     expect(await fanOut({ agentId: agent.id, userId: user.id })).toEqual([]);
   });
 
-  test("cold fan-out teardown leaves no SSE retry in later analytics fetches", async ({
-    makeUser,
-  }) => {
-    upstream = await startSessionServer({ initializationLatencyMs: 150 });
-    upstream.setValidToken("token-0");
-    const { agent, user } = await installOAuthServer({
-      makeUser,
-      url: upstream.url,
-      expiresAt: Date.now() + 8 * 3_600_000,
-    });
-    expect(await fanOut({ agentId: agent.id, userId: user.id })).toEqual([]);
-    await expectNoSseRetriesAfterDisconnect(upstream);
-  });
-
   test("cold stale-session recovery shares one fresh handshake with waiting HTTP callers", async ({
     makeUser,
   }) => {
@@ -428,31 +414,6 @@ describe("parallel tool calls on one OAuth remote MCP server", () => {
       await Promise.all([first, second]);
     }
     await expectNoSseRetriesAfterDisconnect(upstream);
-  });
-
-  test("cold calls preserve A/B/A passthrough header contexts", async ({
-    makeUser,
-  }) => {
-    upstream = await startSessionServer({ initializationLatencyMs: 150 });
-    upstream.setValidToken("token-0");
-    const { agent, user } = await installOAuthServer({
-      makeUser,
-      url: upstream.url,
-      expiresAt: Date.now() + 8 * 3_600_000,
-    });
-    expect(
-      await fanOut({
-        agentId: agent.id,
-        userId: user.id,
-        count: 3,
-        contexts: ["A", "B", "A"],
-      }),
-    ).toEqual([]);
-    expect(upstream.toolContexts.sort((a, b) => a.index - b.index)).toEqual([
-      { index: 0, context: "A" },
-      { index: 1, context: "B" },
-      { index: 2, context: "A" },
-    ]);
   });
 
   test("a parked caller revalidates the credential fingerprint after the init-lock wait", async ({

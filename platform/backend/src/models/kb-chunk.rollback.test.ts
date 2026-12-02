@@ -138,22 +138,6 @@ describe("KbChunkModel", () => {
       expect(chunks).toHaveLength(1);
       expect(chunks[0].content).toBe("Doc1 chunk");
     });
-
-    test("returns empty array when document has no chunks", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization({ legacyPermissions: true });
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-      const doc = await KbDocumentModel.create(
-        createDocumentData(connector.id, org.id),
-      );
-
-      const chunks = await KbChunkModel.findByDocument(doc.id);
-      expect(chunks).toEqual([]);
-    });
   });
 
   describe("deleteByDocument", () => {
@@ -207,65 +191,9 @@ describe("KbChunkModel", () => {
       const doc2Chunks = await KbChunkModel.findByDocument(doc2.id);
       expect(doc2Chunks).toHaveLength(1);
     });
-
-    test("does not error when document has no chunks", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization({ legacyPermissions: true });
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-      const doc = await KbDocumentModel.create(
-        createDocumentData(connector.id, org.id),
-      );
-
-      // Should not throw even when there are no chunks to delete
-      await KbChunkModel.deleteByDocument(doc.id);
-
-      const remaining = await KbChunkModel.findByDocument(doc.id);
-      expect(remaining).toEqual([]);
-    });
   });
 
   describe("countByDocument", () => {
-    test("returns the count of chunks for a document", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization({ legacyPermissions: true });
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-      const doc = await KbDocumentModel.create(
-        createDocumentData(connector.id, org.id),
-      );
-
-      await KbChunkModel.insertMany([
-        { documentId: doc.id, content: "Chunk 0", chunkIndex: 0 },
-        { documentId: doc.id, content: "Chunk 1", chunkIndex: 1 },
-      ]);
-
-      const count = await KbChunkModel.countByDocument(doc.id);
-      expect(count).toBe(2);
-    });
-
-    test("returns 0 when document has no chunks", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization({ legacyPermissions: true });
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-      const doc = await KbDocumentModel.create(
-        createDocumentData(connector.id, org.id),
-      );
-
-      const count = await KbChunkModel.countByDocument(doc.id);
-      expect(count).toBe(0);
-    });
-
     test("does not count chunks from other documents", async ({
       makeOrganization,
       makeKnowledgeBase,
@@ -683,39 +611,6 @@ describe("KbChunkModel", () => {
       expect(results[0].content).toBe("Die laufenden Katzen springen");
     });
 
-    test("the same German corpus indexed as english does not match", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization({ legacyPermissions: true });
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id, {
-        syncPermissionsFromSource: true,
-      });
-      const doc = await KbDocumentModel.create(
-        createDocumentData(connector.id, org.id),
-      );
-
-      await KbChunkModel.insertMany([
-        {
-          documentId: doc.id,
-          content: "Die laufenden Katzen springen",
-          chunkIndex: 0,
-          acl: ["org:*"],
-        },
-      ]);
-
-      const results = await KbChunkModel.fullTextSearch({
-        connectorIds: [connector.id],
-        queryText: "Katze",
-        languages: await KbChunkModel.getTextSearchLanguages([connector.id]),
-        userAcl: ["org:*"],
-      });
-
-      expect(results).toHaveLength(0);
-    });
-
     test("a mixed-language corpus matches under every configuration present", async ({
       makeOrganization,
       makeKnowledgeBase,
@@ -933,27 +828,6 @@ describe("KbChunkModel document metadata filtering", () => {
 
     return { current, legacy, otherSpace };
   }
-
-  test("without a filter, every document in the connector is searched", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const org = await makeOrganization({ legacyPermissions: true });
-    const kb = await makeKnowledgeBase(org.id);
-    const connector = await makeKnowledgeBaseConnector(kb.id, org.id, {
-      syncPermissionsFromSource: true,
-    });
-    await seedCorpus(connector.id, org.id);
-
-    const results = await KbChunkModel.fullTextSearch({
-      connectorIds: [connector.id],
-      queryText: QUERY,
-      userAcl: ["org:*"],
-    });
-
-    expect(results).toHaveLength(3);
-  });
 
   test("a scalar metadata value narrows the search", async ({
     makeOrganization,

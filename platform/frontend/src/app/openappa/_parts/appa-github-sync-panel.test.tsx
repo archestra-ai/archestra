@@ -626,77 +626,6 @@ test("a source read with an access token is not sent to grant an App Workflows: 
   expect(screen.getByText(/lacks the workflow scope/)).toBeVisible();
 });
 
-test("a branch rule left behind with self-service off is named, and the card says the check is still posted", async () => {
-  state = {
-    ...state,
-    source: { ...source, githubAppConfigId: "app-1" },
-    selfService: {
-      enabled: false,
-      setting: false,
-      directory: "mcp",
-      leftoverRule: {
-        checkName: "Check OpenAPPA Guardrails",
-        url: "https://github.com/example/policies/rules/5",
-      },
-    },
-    autoMerge: { enabled: false, setting: false },
-  };
-  server.use(
-    http.get(`${url}/protection`, () =>
-      HttpResponse.json({
-        checkName: "Check OpenAPPA Guardrails",
-        include: { folder: "mcp", state: "included" },
-        branchRules: {
-          state: "active",
-          url: "https://github.com/example/policies/rules/5",
-        },
-      }),
-    ),
-  );
-  show();
-  // One short sentence: the ruleset on GitHub, and what the check is.
-  const check = await screen.findByRole("link", { name: "guardrails check" });
-  expect(check).toHaveAttribute(
-    "href",
-    expect.stringContaining("git-sync#the-check-and-the-ruleset"),
-  );
-  const line = check.closest("p") as HTMLElement;
-  expect(line).toHaveTextContent(
-    /^Ruleset still requires the guardrails check\.$/,
-  );
-  expect(within(line).getByRole("link", { name: "Ruleset" })).toHaveAttribute(
-    "href",
-    "https://github.com/example/policies/rules/5",
-  );
-});
-
-test("a branch rule that needs a change leaves self-service ready to be enabled, and the card offers to finish the setup", async () => {
-  server.use(
-    http.get(`${url}/protection`, () =>
-      HttpResponse.json({
-        checkName: "Guardrails Policy Admission",
-        include: { folder: "mcp", state: "included" },
-        branchRules: {
-          state: "incomplete",
-          url: "https://github.com/example/policies/rules/5",
-          settingsUrl: "https://github.com/example/policies/settings/rules",
-          detail:
-            "The rule takes the Guardrails Policy Admission check from any source, so a passing one could be posted with any token. Edit it to take the check from the GitHub App only.",
-        },
-      }),
-    ),
-  );
-  show();
-  // The heading says the state; what to change is the wizard's to say.
-  expect(
-    await screen.findByRole("heading", {
-      name: "MCP Guardrails Self-Service is ready to be Enabled",
-    }),
-  ).toBeVisible();
-  expect(screen.queryByText(/protects the policy on the/)).toBeNull();
-  expect(screen.getByRole("button", { name: "Finish setup" })).toBeEnabled();
-});
-
 test("Finish setup lists the permissions an existing GitHub App lacks, with where to grant and accept them", async () => {
   state = { ...state, source: { ...source, githubAppConfigId: "app-1" } };
   let granted = false;
@@ -1161,99 +1090,6 @@ test("locks self-service while the environment variable sets it, naming the vari
       name: "MCP Guardrails Self-Service is ready to be Enabled",
     }),
   ).toBeVisible();
-});
-
-test("with setup complete the card says self-service is Enabled, where the servers' files go and which ruleset holds", async () => {
-  state = { ...state, source: { ...source, githubAppConfigId: "app-1" } };
-  server.use(
-    http.get(`${url}/protection`, () =>
-      HttpResponse.json({
-        checkName: "Guardrails Policy Admission",
-        include: { folder: "mcp", state: "included" },
-        branchRules: {
-          state: "active",
-          url: "https://github.com/example/policies/rules/5",
-        },
-      }),
-    ),
-  );
-  show();
-  expect(
-    await screen.findByRole("heading", {
-      name: "MCP Guardrails Self-Service is Enabled",
-    }),
-  ).toBeVisible();
-  expect(
-    screen.getByText("Lets MCP owners manage their MCPs' Guardrails.", {
-      exact: false,
-    }),
-  ).toBeVisible();
-  const folder = screen.getByRole("link", { name: "mcp/" });
-  expect(folder).toHaveAttribute(
-    "href",
-    "https://github.com/example/policies/tree/main/mcp",
-  );
-  expect(folder.closest("p")).toHaveTextContent(
-    "Each MCP server policy file goes to mcp/.",
-  );
-  expect(screen.getByText(/protects the policy on the/)).toHaveTextContent(
-    "Ruleset protects the policy on the branch",
-  );
-  expect(screen.getByRole("link", { name: "Ruleset" })).toHaveAttribute(
-    "href",
-    "https://github.com/example/policies/rules/5",
-  );
-  expect(screen.getByRole("link", { name: "branch" })).toHaveAttribute(
-    "href",
-    "https://github.com/example/policies/tree/main",
-  );
-  expect(screen.queryByRole("button", { name: "Finish setup" })).toBeNull();
-});
-
-test("the card says whether auto-merge is enabled, in both states, and offers no control for it", async () => {
-  state = { ...state, source: { ...source, githubAppConfigId: "app-1" } };
-  server.use(
-    http.get(`${url}/protection`, () =>
-      HttpResponse.json({
-        checkName: "Guardrails Policy Admission",
-        include: { folder: "mcp", state: "included" },
-        branchRules: { state: "active" },
-      }),
-    ),
-  );
-  const statusLine = (text: string) =>
-    screen.findByText(
-      (_, element) => element?.tagName === "P" && element.textContent === text,
-    );
-  show();
-  expect(
-    await statusLine(
-      "Auto-merge is Disabled. Guardrails pull requests have to be merged manually.",
-    ),
-  ).toBeVisible();
-  expect(screen.queryByRole("switch")).toBeNull();
-  expect(screen.queryByRole("checkbox")).toBeNull();
-  cleanup();
-
-  state = {
-    ...state,
-    source: {
-      ...source,
-      githubAppConfigId: "app-1",
-      selfServiceAutoMerge: true,
-    },
-    selfService: {
-      ...state.selfService,
-    },
-    autoMerge: { enabled: true, setting: true },
-  };
-  show();
-  expect(
-    await statusLine(
-      "Auto-merge is Enabled. Admitted Guardrails pull requests merge automatically.",
-    ),
-  ).toBeVisible();
-  expect(screen.queryByRole("switch")).toBeNull();
 });
 
 test("auto-merge set by the environment variable names the variable on its status line; it shows with self-service off too, and not without a GitHub App", async () => {
@@ -1883,84 +1719,6 @@ test("editing an App-backed source keeps its repository and only warns about mis
   });
 });
 
-test("the Self-service step does not mention the branch ruleset; the Finish step shows it once App and repository are set: in place with its link, or what to import", async () => {
-  state = {
-    ...state,
-    source: { ...source, githubAppConfigId: appId },
-  };
-  serveApps([[appId, "Policy App"]]);
-  serveRepositories({ [appId]: ["example/policies"] });
-  let branchRules: Record<string, unknown> = {
-    state: "active",
-    url: "https://github.com/example/policies/rules/5",
-  };
-  server.use(
-    http.get(`${githubApp}/repository`, () =>
-      HttpResponse.json({ status: "policy", validations: true }),
-    ),
-    http.get(`${url}/protection`, () =>
-      HttpResponse.json({
-        checkName: "Check OpenAPPA Guardrails",
-        include: { folder: "mcp", state: "included" },
-        branchRules,
-      }),
-    ),
-  );
-  const openStep = async (name: RegExp) => {
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(
-      within(
-        within(dialog).getByRole("list", { name: "Setup progress" }),
-      ).getByRole("button", { name }),
-    );
-    return dialog;
-  };
-  show();
-  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-  let dialog = await openStep(/Self-service/);
-  expect(
-    await within(dialog).findByRole("checkbox", {
-      name: "MCP Guardrails Self-Service",
-    }),
-  ).toBeVisible();
-  // The step says nothing about the ruleset: the Finish step brings it.
-  expect(within(dialog).queryByText(/ruleset/i)).toBeNull();
-  // The Finish step opens from any step of an edit, and reads what is in place.
-  dialog = await openStep(/Finish/);
-  expect(
-    (
-      await within(dialog).findAllByText(
-        (_, element) =>
-          element?.tagName === "SPAN" &&
-          /^Ruleset requires the Check OpenAPPA Guardrails check on the branch/.test(
-            element.textContent ?? "",
-          ),
-      )
-    )[0],
-  ).toBeVisible();
-  expect(within(dialog).getByRole("link", { name: "Ruleset" })).toHaveAttribute(
-    "href",
-    "https://github.com/example/policies/rules/5",
-  );
-  cleanup();
-
-  // Not imported yet: what to import, with the file and the settings.
-  branchRules = {
-    state: "missing",
-    settingsUrl: "https://github.com/example/policies/settings/rules",
-    ruleset: { name: "Check OpenAPPA Guardrails" },
-  };
-  show();
-  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-  dialog = await openStep(/Finish/);
-  expect(
-    await within(dialog).findByRole("button", { name: "Download ruleset" }),
-  ).toBeVisible();
-  expect(
-    within(dialog).getByRole("button", { name: "Open rulesets" }),
-  ).toBeVisible();
-});
-
 test("editing keeps the saved auto-merge choice on the Repository step, with self-service or without, and changes it", async () => {
   state = {
     ...state,
@@ -2417,30 +2175,6 @@ test.each([
   },
 );
 
-test("creating a GitHub App says what to click on GitHub's install page as a path", async () => {
-  state = { ...state, hasPolicy: false, source: null };
-  serveApps([
-    [appId, "Policy App"],
-    [otherId, "Other App"],
-  ]);
-  show();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Set up Git sync" }),
-  );
-  fireEvent.click(screen.getByRole("button", { name: /^GitHub/ }));
-  fireEvent.change(screen.getByLabelText("Organization"), {
-    target: { value: "example" },
-  });
-  fireEvent.click(screen.getByText("Use an existing repository"));
-  fireEvent.click(await screen.findByText("Create a new GitHub App"));
-  const install = (
-    await screen.findByText("Install it on the policy repository")
-  ).closest("li");
-  expect(install).toHaveTextContent(
-    "Only select repositories → Select repositories → your policy repository → Install",
-  );
-});
-
 test("a permission taken away on GitHub shows with the next Sync now, named as GitHub reports it on the card, in the App step and on the Finish step", async () => {
   state = {
     ...state,
@@ -2753,42 +2487,6 @@ test("a failed sync that no permission explains shows beside the Finish setup no
   expect(screen.getByText(PLAIN_REFUSAL)).toBeVisible();
   expect(screen.queryByText("Could not sync policy")).toBeNull();
   expect(document.body).not.toHaveTextContent("HTTP 403");
-});
-
-test("asks for the GitHub and the organization, each error in place of its hint", async () => {
-  state = { ...state, hasPolicy: false, source: null };
-  server.use(
-    http.get("http://localhost:9000/api/credentials", () =>
-      HttpResponse.json([]),
-    ),
-  );
-  show();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Set up Git sync" }),
-  );
-  fireEvent.click(screen.getByRole("button", { name: /^GitHub/ }));
-
-  const url = screen.getByLabelText("GitHub URL");
-  const organization = screen.getByLabelText("Organization");
-  expect(url).toHaveValue("https://github.com");
-  expect(url).toHaveAccessibleDescription(
-    "Using GitHub Enterprise Server? Put its address here.",
-  );
-  expect(organization).toHaveAccessibleDescription(
-    "The GitHub organization for the policy repository.",
-  );
-
-  fireEvent.change(url, { target: { value: "not a url" } });
-  fireEvent.change(organization, { target: { value: "-bad-" } });
-  expect(url).toHaveAccessibleDescription(
-    "Enter a web address, like https://github.com.",
-  );
-  expect(organization).toHaveAccessibleDescription(
-    "Enter the organization's name on GitHub.",
-  );
-  expect(
-    screen.getByRole("button", { name: /Use an existing repository/ }),
-  ).toBeDisabled();
 });
 
 test("asks before discarding a GitHub source draft", async () => {

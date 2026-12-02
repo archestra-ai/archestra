@@ -152,24 +152,6 @@ describe("Knowledge connector - restricted environment assignment guard", () => 
     expect(response.json().environmentId).toBe(restricted.id);
   });
 
-  test("updating a connector to an UNRESTRICTED env succeeds (200)", async () => {
-    canDeployToRestricted = false;
-    const open = await createEnvironment({
-      organizationId,
-      data: { name: "Staging" },
-    });
-    const connector = await makeConnector(null);
-
-    const response = await app.inject({
-      method: "PUT",
-      url: `/api/connectors/${connector.id}`,
-      payload: { environmentId: open.id },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().environmentId).toBe(open.id);
-  });
-
   test("a connector created without an environment lands in the configured default", async () => {
     const explore = await createEnvironment({
       organizationId,

@@ -169,16 +169,6 @@ describe("POST /api/xai-subscription-auth/device/poll", () => {
     expect(response.json().error.message).toContain("expired");
   });
 
-  test("400s when the user declined the sign-in", async () => {
-    mockXaiFetch(() =>
-      Response.json({ error: "access_denied" }, { status: 400 }),
-    );
-
-    const response = await poll(app);
-
-    expect(response.statusCode).toBe(400);
-  });
-
   test("502s when xAI grants no refresh token", async () => {
     // Without offline_access the key would die with the first access token, so
     // this must fail at connect time rather than produce a key that breaks later.

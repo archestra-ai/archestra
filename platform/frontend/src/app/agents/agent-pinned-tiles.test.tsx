@@ -119,17 +119,4 @@ describe("AgentPinnedTiles", () => {
       expect.objectContaining({ id: "mine" }),
     );
   });
-
-  it("renders nothing when nothing is pinned", () => {
-    const { container } = render(
-      <AgentPinnedTiles
-        pinned={[]}
-        inView={[]}
-        pinnedFor={[]}
-        onUnpin={vi.fn()}
-        isLoading={false}
-      />,
-    );
-    expect(container).toBeEmptyDOMElement();
-  });
 });

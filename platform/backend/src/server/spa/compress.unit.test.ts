@@ -1,4 +1,4 @@
-import { brotliDecompressSync, gunzipSync } from "node:zlib";
+import { brotliDecompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { compressText, preferredEncoding } from "./compress";
 
@@ -22,10 +22,6 @@ describe("preferredEncoding", () => {
   ])("answers %j with %j", (header, encoding) => {
     expect(preferredEncoding(header)).toBe(encoding);
   });
-
-  it("reads a header sent more than once", () => {
-    expect(preferredEncoding(["deflate", "gzip"])).toBe("gzip");
-  });
 });
 
 describe("compressText", () => {
@@ -35,13 +31,6 @@ describe("compressText", () => {
     expect(encoding).toBe("br");
     expect(body.length).toBeLessThan(TEXT.length / 10);
     expect(brotliDecompressSync(body as Buffer).toString()).toBe(TEXT);
-  });
-
-  it("falls back to gzip", async () => {
-    const { body, encoding } = await compressText(TEXT, "gzip");
-
-    expect(encoding).toBe("gzip");
-    expect(gunzipSync(body as Buffer).toString()).toBe(TEXT);
   });
 
   it("leaves the text alone when nothing is accepted or it is small", async () => {

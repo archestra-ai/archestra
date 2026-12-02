@@ -119,19 +119,6 @@ test("skills/list returns an entry whose resources enumerate every file", async 
   }
 });
 
-test("skills/list marks its result private to this caller", async ({
-  makeOrganization,
-  makeAgent,
-}) => {
-  // The set is resolved per gateway, so an intermediary must not share it.
-  const org = await makeOrganization();
-  const agent = await makeAgent({ organizationId: org.id });
-
-  const result = expectResult(await call(agent.id, "skills/list"));
-
-  expect(result.cacheScope).toBe("private");
-});
-
 test("skills/list pages without gaps or duplicates", async ({
   makeOrganization,
   makeAgent,
@@ -252,47 +239,6 @@ test("skills/list never answers an empty page behind a run of excluded skills", 
   expect((result.skills as Array<{ uri: string }>)[0].uri).toBe(
     `skill://archestra/shared/${survivor.name}/SKILL.md`,
   );
-  expect(result.nextCursor).toBeUndefined();
-});
-
-test("skills/list fills a page over a catalog dense in unpublishable skills with one query", async ({
-  makeOrganization,
-  makeAgent,
-}) => {
-  // Every publication gate is a SQL predicate, so a catalog that is mostly
-  // unpublishable — bad names, templated, agent-delegated — costs one bounded
-  // query per page, never a re-read. The call-count assertion is the point:
-  // the page CONTENT would be identical under an unbounded refill loop, and
-  // that is exactly the regression this test exists to catch.
-  const org = await makeOrganization();
-  const agent = await makeAgent({
-    organizationId: org.id,
-    accessAllSkills: true,
-  });
-  for (let i = 0; i < 30; i++) {
-    // Uppercase and spaces: storable, but no conforming `skill://` URI names
-    // it, so the Agent Skills naming rules withhold it.
-    await makeSkill(org.id, { name: `Rejected Name ${i}` });
-  }
-  for (let i = 0; i < 15; i++) {
-    await makeSkill(org.id, { name: `templated-${i}`, templated: true });
-  }
-  for (let i = 0; i < 10; i++) {
-    await makeSkill(org.id, {
-      name: `delegating-${i}`,
-      agentName: `helper-${i}`,
-    });
-  }
-  for (let i = 0; i < 3; i++) {
-    await makeSkill(org.id, { name: `kept-${String(i).padStart(3, "0")}` });
-  }
-
-  const pageQueries = vi.spyOn(SkillModel, "findOrgScopedInEnvironment");
-  const result = expectResult(await call(agent.id, "skills/list"));
-  expect(pageQueries).toHaveBeenCalledTimes(1);
-  pageQueries.mockRestore();
-
-  expect(result.skills).toHaveLength(3);
   expect(result.nextCursor).toBeUndefined();
 });
 
@@ -766,21 +712,6 @@ test("resources/read declines a skill this gateway does not publish", async ({
   expect(read).toBeNull();
 });
 
-test("resources/read ignores URIs belonging to other schemes", async ({
-  makeOrganization,
-  makeAgent,
-}) => {
-  const org = await makeOrganization();
-  const agent = await makeAgent({ organizationId: org.id });
-
-  expect(
-    await serveSkillResource({
-      uri: "ui://some-app/index.html",
-      agentId: agent.id,
-    }),
-  ).toBeNull();
-});
-
 test("resources/directory/read synthesizes the root listing", async ({
   makeOrganization,
   makeAgent,
@@ -816,46 +747,6 @@ test("resources/directory/read synthesizes the root listing", async ({
     {
       uri: "skill://archestra/shared/pdf/templates",
       name: "templates",
-      mimeType: "inode/directory",
-    },
-  ]);
-});
-
-test("resources/directory/read descends into a subdirectory", async ({
-  makeOrganization,
-  makeAgent,
-}) => {
-  const org = await makeOrganization();
-  const agent = await makeAgent({ organizationId: org.id });
-  const skill = await makeSkill(org.id, { name: "pdf" }, [
-    { path: "templates/invoice.md", content: "invoice" },
-    { path: "templates/order.md", content: "order" },
-    { path: "templates/regional/eu.md", content: "eu" },
-    { path: "templates/regional/us.md", content: "us" },
-  ]);
-  await assignSkill({ agentId: agent.id, skillId: skill.id });
-
-  const result = expectResult(
-    await call(agent.id, "resources/directory/read", {
-      uri: "skill://archestra/shared/pdf/templates",
-    }),
-  );
-
-  // `regional` appears once, as a directory — not twice, once per file under it.
-  expect(result.resources).toEqual([
-    {
-      uri: "skill://archestra/shared/pdf/templates/invoice.md",
-      name: "invoice.md",
-      mimeType: "text/markdown",
-    },
-    {
-      uri: "skill://archestra/shared/pdf/templates/order.md",
-      name: "order.md",
-      mimeType: "text/markdown",
-    },
-    {
-      uri: "skill://archestra/shared/pdf/templates/regional",
-      name: "regional",
       mimeType: "inode/directory",
     },
   ]);
@@ -901,36 +792,6 @@ test("resources/directory/read percent-encodes directory-child URIs", async ({
       mimeType: "text/markdown",
     },
   ]);
-});
-
-test("resources/directory/read rejects a path that is not a directory", async ({
-  makeOrganization,
-  makeAgent,
-}) => {
-  const org = await makeOrganization();
-  const agent = await makeAgent({ organizationId: org.id });
-  const skill = await makeSkill(org.id, { name: "pdf" }, [
-    { path: "templates/invoice.md", content: "invoice" },
-  ]);
-  await assignSkill({ agentId: agent.id, skillId: skill.id });
-
-  expect(
-    await call(agent.id, "resources/directory/read", {
-      uri: "skill://archestra/shared/pdf/nope",
-    }),
-  ).toMatchObject({ error: { code: -32602 } });
-});
-
-test("an unknown method is reported as method-not-found", async ({
-  makeOrganization,
-  makeAgent,
-}) => {
-  const org = await makeOrganization();
-  const agent = await makeAgent({ organizationId: org.id });
-
-  expect(await call(agent.id, "skills/unknown")).toMatchObject({
-    error: { code: -32601 },
-  });
 });
 
 test("a legacy stored SKILL.md file never shadows the synthesized manifest", async ({

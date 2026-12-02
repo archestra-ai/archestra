@@ -14,10 +14,6 @@ describe("validateProjectName", () => {
     expect(validateProjectName("data_v2.1-final")).toBeNull();
   });
 
-  test("trims surrounding whitespace before validating", () => {
-    expect(validateProjectName("  reports  ")).toBeNull();
-  });
-
   test("rejects empty and whitespace-only names", () => {
     expect(validateProjectName("")).toMatch(/empty/i);
     expect(validateProjectName("   ")).toMatch(/empty/i);

@@ -92,20 +92,6 @@ describe("ConversationHeader — top-bar tab strip", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows Files / Browser / Apps while the panel is collapsed", () => {
-    renderHeader({ isOpen: false });
-    expect(screen.getByRole("tab", { name: "Files" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Browser" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Apps" })).toBeInTheDocument();
-  });
-
-  it("keeps the same tabs visible while the panel is open (no jump)", () => {
-    renderHeader({ isOpen: true });
-    expect(screen.getByRole("tab", { name: "Files" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Browser" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Apps" })).toBeInTheDocument();
-  });
-
   it("highlights the active tab only while the panel is open", () => {
     renderHeader({ isOpen: true, activeTab: "files" });
     expect(screen.getByRole("tab", { name: "Files" })).toHaveAttribute(

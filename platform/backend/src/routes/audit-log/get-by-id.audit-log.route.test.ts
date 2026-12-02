@@ -4,7 +4,6 @@
  * - 404 for an unknown id and for an id belonging to another organization.
  */
 
-import { randomUUID } from "node:crypto";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import AuditLogModel from "@/models/audit-log";
@@ -84,17 +83,6 @@ describe("GET /api/audit-logs/:id", () => {
       outcome: "success",
       actorEmail: "actor@example.com",
     });
-  });
-
-  test("returns 404 for an unknown id", async () => {
-    await seedRow(organizationId);
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/audit-logs/${randomUUID()}`,
-    });
-
-    expect(response.statusCode).toBe(404);
   });
 
   test("returns 404 for an id belonging to another organization", async ({

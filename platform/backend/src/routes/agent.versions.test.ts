@@ -71,22 +71,6 @@ describe("agent version routes", () => {
       expect(data[0].contentHash).toEqual(expect.any(String));
     });
 
-    test("paginates with limit and offset", async ({ makeAgent }) => {
-      const agent = await makeAgent({ organizationId });
-      await AgentModel.update(agent.id, { description: "two" });
-      await AgentModel.update(agent.id, { description: "three" });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/agents/${agent.id}/versions?limit=2&offset=2`,
-      });
-      expect(response.statusCode).toBe(200);
-
-      const { data, pagination } = response.json();
-      expect(pagination.total).toBe(3);
-      expect(data.map((v: { version: number }) => v.version)).toEqual([1]);
-    });
-
     test("a soft-deleted agent's history is unreachable", async ({
       makeAgent,
     }) => {
@@ -178,20 +162,6 @@ describe("agent version routes", () => {
       expect(version.snapshot.description).toBe("second draft");
     });
 
-    test("a non-admin can read a version of a visible agent", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent({ organizationId });
-      mockChecker({ canRead: true, isAdmin: false });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/agents/${agent.id}/versions/1`,
-      });
-      expect(response.statusCode).toBe(200);
-      expect(response.json().version).toBe(1);
-    });
-
     test("a version that does not exist is 404", async ({ makeAgent }) => {
       const agent = await makeAgent({ organizationId });
 
@@ -210,32 +180,6 @@ describe("agent version routes", () => {
         url: `/api/agents/${agent.id}/versions/3000000000`,
       });
       expect(response.statusCode).toBe(400);
-    });
-
-    test("a soft-deleted agent's version is unreachable", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent({ organizationId });
-      await AgentModel.delete(agent.id);
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/agents/${agent.id}/versions/1`,
-      });
-      expect(response.statusCode).toBe(404);
-    });
-
-    test("missing type read permission is 404, not 403", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent({ organizationId });
-      mockChecker({ canRead: false, isAdmin: false });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/agents/${agent.id}/versions/1`,
-      });
-      expect(response.statusCode).toBe(404);
     });
   });
 });

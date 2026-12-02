@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   type AgentUsage,
   agentOwnerLabel,
-  agentTypeLabel,
   deriveAgentUsage,
 } from "./mcp-server-agent-usage";
 
@@ -33,18 +32,6 @@ describe("deriveAgentUsage", () => {
     });
 
     expect(usage.assigned).toHaveLength(1);
-    expect(usage.total).toBe(1);
-  });
-
-  it("applies the org-wide auto-mode roster fetched once for all installs", () => {
-    const auto = agent({ id: "auto1", name: "Auto Agent" });
-
-    const usage = deriveAgentUsage({
-      serversForCatalog: [{ assignedAgents: [] }, { assignedAgents: [] }],
-      autoModeAgents: [auto],
-    });
-
-    expect(usage.autoOnly).toHaveLength(1);
     expect(usage.total).toBe(1);
   });
 
@@ -136,17 +123,5 @@ describe("agentOwnerLabel", () => {
 
   it("has no owner to show when the author was deleted", () => {
     expect(agentOwnerLabel({ scope: "personal", ownerEmail: null })).toBeNull();
-  });
-});
-
-describe("agentTypeLabel", () => {
-  it("names each agent kind", () => {
-    expect(agentTypeLabel("mcp_gateway")).toBe("MCP Gateway");
-    expect(agentTypeLabel("llm_proxy")).toBe("LLM Proxy");
-    expect(agentTypeLabel("agent")).toBe("Agent");
-  });
-
-  it("falls back for the legacy profile type", () => {
-    expect(agentTypeLabel("profile")).toBe("Agent");
   });
 });

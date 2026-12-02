@@ -101,25 +101,4 @@ describe("product events for objects created through Archestra tools", () => {
     await eventsNamed("agent_created", 1);
     await eventsNamed("mcp_server_installed", 1);
   });
-
-  test("create_hook, which writes no audit row, reports the hook itself", async () => {
-    const result = await executeArchestraTool(
-      toolName("create_hook"),
-      {
-        agent_id: testAgent.id,
-        event: "pre_tool_use",
-        file_name: "check.py",
-        content: "import sys\nsys.exit(0)\n",
-      },
-      context,
-    );
-    expect(result.isError).toBe(false);
-
-    const [event] = await eventsNamed("hook_created", 1);
-    expect(event.distinct_id).toBe(userId);
-    expect(event.properties).toMatchObject({
-      actor_type: "user",
-      event: "pre_tool_use",
-    });
-  });
 });

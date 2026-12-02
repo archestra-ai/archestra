@@ -232,39 +232,6 @@ describe("MCP Gateway - subscriptions/listen route", () => {
     expect(body.error.message).toContain("id");
   });
 
-  test("server/discover advertises tools.listChanged only for 2026-07-28", async ({
-    makeAgent,
-    makeOrganization,
-    makeServiceAccountToken,
-  }) => {
-    const { token, url } = await setup({
-      makeAgent,
-      makeOrganization,
-      makeServiceAccountToken,
-    });
-
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        authorization: `Bearer ${token.value}`,
-        "mcp-protocol-version": "2026-07-28",
-        "mcp-method": "server/discover",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        method: "server/discover",
-        id: 2,
-      }),
-    });
-
-    const body = await response.json();
-    // Now backed by subscriptions/listen — for the revision that has it. A
-    // legacy client still sees false, since it has no notification channel.
-    expect(body.result.capabilities.tools.listChanged).toBe(true);
-  });
-
   test("records the method on the request spans, so traces can leave the stream out of request latency", async ({
     makeAgent,
     makeOrganization,

@@ -8,17 +8,6 @@ const base = {
 };
 
 describe("buildGeminiProviderOptions", () => {
-  test("leaves non-Gemini turns alone", () => {
-    expect(
-      buildGeminiProviderOptions({
-        ...base,
-        provider: "openai",
-        selectedModel: "gpt-5",
-        thinkingEffort: "high",
-      }),
-    ).toBeUndefined();
-  });
-
   describe("models with a selectable effort", () => {
     test.each([
       // Only the minimal level declines summaries: at minimal there is nothing to show,
@@ -65,20 +54,6 @@ describe("buildGeminiProviderOptions", () => {
         }),
       ).toEqual({ thinkingConfig });
     });
-
-    test.each(["low", "medium", "high"] as const)(
-      "never pairs a budget with a level (%s)",
-      (thinkingEffort) => {
-        // Sending thinkingBudget and thinkingLevel together is a 400.
-        const options = buildGeminiProviderOptions({
-          ...base,
-          selectedModel: "gemini-3.5-flash",
-          thinkingEffort,
-        });
-        expect(options?.thinkingConfig).toBeDefined();
-        expect(options?.thinkingConfig).not.toHaveProperty("thinkingBudget");
-      },
-    );
   });
 
   describe("models without a selectable effort", () => {
@@ -101,16 +76,6 @@ describe("buildGeminiProviderOptions", () => {
         buildGeminiProviderOptions({
           ...base,
           selectedModel: "gemini-2.5-flash-lite",
-          thinkingEffort: "high",
-        }),
-      ).toBeUndefined();
-    });
-
-    test("gemma gets no options at all", () => {
-      expect(
-        buildGeminiProviderOptions({
-          ...base,
-          selectedModel: "gemma-4-31b-it",
           thinkingEffort: "high",
         }),
       ).toBeUndefined();

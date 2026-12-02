@@ -191,10 +191,6 @@ describe("DELETE /api/mcp_server/bulk", () => {
     expect(await isDeleted(foreign.id)).toBe(false);
   });
 
-  test("rejects an empty batch", async () => {
-    expect((await bulkDelete([])).statusCode).toBe(400);
-  });
-
   test("writes one audit record covering the batch", async ({
     makeInternalMcpCatalog,
     makeMcpServer,

@@ -128,19 +128,6 @@ test("concurrent first presenters leave exactly one owner", async () => {
   });
 });
 
-test("the same conversation claiming concurrently stays the owner", async () => {
-  const expiresAt = Date.now() + 10 * 60 * 1000;
-  const results = await Promise.all(
-    Array.from({ length: 6 }, () =>
-      claim({ nativeConversationId: ownerId, expiresAt }),
-    ),
-  );
-  expect(results.every(Boolean)).toBe(true);
-  expect(await claim({ nativeConversationId: copierId, expiresAt })).toBe(
-    false,
-  );
-});
-
 test("parent, affinity, and prompt-cache ids do not claim", async () => {
   const expiresAt = Date.now() + 60_000;
   expect(

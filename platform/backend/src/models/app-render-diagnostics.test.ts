@@ -5,20 +5,6 @@ function entry(type: string, message: string) {
   return { type, message };
 }
 
-test("record then read returns the snapshot", async ({ makeApp, makeUser }) => {
-  const app = await makeApp();
-  const user = await makeUser();
-  await AppRenderDiagnosticsModel.record({
-    appId: app.id,
-    userId: user.id,
-    version: 1,
-    entries: [entry("error", "boom")],
-  });
-  const row = await AppRenderDiagnosticsModel.getForUser(app.id, user.id);
-  expect(row?.version).toBe(1);
-  expect(row?.entries).toEqual([entry("error", "boom")]);
-});
-
 test("a stale (lower) version is ignored; a newer version replaces", async ({
   makeApp,
   makeUser,

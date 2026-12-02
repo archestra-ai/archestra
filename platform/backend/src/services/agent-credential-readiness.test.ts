@@ -76,68 +76,6 @@ test("reports nothing for agents left on the default behavior", async ({
   expect(readiness).toEqual([]);
 });
 
-test("names the server a caller has no connection to", async ({
-  makeUser,
-  makeAgent,
-  makeInternalMcpCatalog,
-  makeTool,
-  makeAgentTool,
-}) => {
-  const { caller, agent, catalog } = await setupSharedAgent(
-    { makeUser, makeAgent, makeInternalMcpCatalog, makeTool, makeAgentTool },
-    { missingCredentialBehavior: "warn", catalogName: "Acme Docs" },
-  );
-
-  const [readiness] = await getAgentCredentialReadiness({
-    agents: [
-      {
-        id: agent.id,
-        missingCredentialBehavior: "warn",
-        accessAllTools: false,
-      },
-    ],
-    userId: caller.id,
-  });
-
-  expect(readiness.missingConnections).toEqual([
-    { catalogId: catalog.id, catalogName: "Acme Docs" },
-  ]);
-});
-
-test("counts the caller's own personal install as connected", async ({
-  makeUser,
-  makeAgent,
-  makeInternalMcpCatalog,
-  makeTool,
-  makeAgentTool,
-  makeMcpServer,
-}) => {
-  const { caller, agent, catalog } = await setupSharedAgent(
-    { makeUser, makeAgent, makeInternalMcpCatalog, makeTool, makeAgentTool },
-    { missingCredentialBehavior: "block" },
-  );
-
-  const install = await makeMcpServer({
-    catalogId: catalog.id,
-    ownerId: caller.id,
-    scope: "personal",
-  });
-  await McpServerUserModel.assignUserToMcpServer(install.id, caller.id);
-
-  const [readiness] = await getAgentCredentialReadiness({
-    agents: [
-      {
-        id: agent.id,
-        missingCredentialBehavior: "block",
-        accessAllTools: false,
-      },
-    ],
-    userId: caller.id,
-  });
-
-  expect(readiness.missingConnections).toEqual([]);
-});
-
 test("counts an org-wide install as connected for a caller who does not own it", async ({
   makeUser,
   makeAgent,

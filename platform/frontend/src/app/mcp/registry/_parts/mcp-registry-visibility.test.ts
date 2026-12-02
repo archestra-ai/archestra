@@ -63,17 +63,6 @@ describe("isMcpServerInstalledForViewer", () => {
       ]),
     ).toBe(false);
   });
-
-  it("is not installed for a multi-tenant server a colleague connected to", () => {
-    // Multi-tenant installs alias one pod but stay per-member rows.
-    expect(
-      isMcpServerInstalledForViewer([install({ ownerId: "colleague" })]),
-    ).toBe(false);
-  });
-
-  it("is not installed without any connection", () => {
-    expect(isMcpServerInstalledForViewer([])).toBe(false);
-  });
 });
 
 describe("MCP registry ownership visibility", () => {

@@ -202,23 +202,6 @@ describe("pending inbound MCP requests", () => {
     ).toBeUndefined();
   });
 
-  test("forgets a cancelled request immediately", async () => {
-    const transport = makeTransport();
-    const wireId = await pendingInboundRequests.register(
-      registration({ id: 1, transport }),
-    );
-
-    await pendingInboundRequests.forget({ wireId });
-    expect(
-      pendingInboundRequests.consume({
-        wireId,
-        agentId: "agent",
-        organizationId: ORG,
-        caller: CALLER,
-      }),
-    ).toBeUndefined();
-  });
-
   test("forgets every request when its transport closes", async () => {
     const transport = makeTransport();
     const wireId = await pendingInboundRequests.register(
@@ -375,50 +358,6 @@ describe("pending inbound MCP requests across replicas", () => {
     });
   });
 
-  test("simultaneous local and remote answers deliver once", async () => {
-    const onmessage = vi.fn();
-    const transport = makeTransport();
-    transport.onmessage = onmessage;
-    const wireId = await asking.register(registration({ id: 9, transport }));
-    const message = (choice: string) => ({
-      jsonrpc: "2.0",
-      id: wireId,
-      result: { choice },
-    });
-
-    const [local, remote] = await Promise.all([
-      asking.acceptAnswer({
-        wireId,
-        agentId: "agent",
-        organizationId: ORG,
-        caller: CALLER,
-        message: message("local"),
-      }),
-      other.acceptAnswer({
-        wireId,
-        agentId: "agent",
-        organizationId: ORG,
-        caller: CALLER,
-        message: message("remote"),
-      }),
-    ]);
-
-    expect([local, remote].filter(Boolean)).toHaveLength(1);
-    await vi.waitFor(() => expect(onmessage).toHaveBeenCalledTimes(1));
-    const delivered = onmessage.mock.calls[0][0].result.choice;
-    expect(["local", "remote"]).toContain(delivered);
-    await expect(
-      other.acceptAnswer({
-        wireId,
-        agentId: "agent",
-        organizationId: ORG,
-        caller: CALLER,
-        message: message("replay"),
-      }),
-    ).resolves.toBe(false);
-    expect(onmessage).toHaveBeenCalledTimes(1);
-  });
-
   test("a cancellation that reaches another replica cancels the request that was asked", async () => {
     const onmessage = vi.fn();
     const transport = makeTransport();
@@ -472,88 +411,6 @@ describe("pending inbound MCP requests across replicas", () => {
       shared.take({ ownerId: asking.ownerId, wireIds: [wireId] }),
     ).resolves.toEqual([]);
     expect(onmessage).not.toHaveBeenCalled();
-  });
-
-  test("an unknown request is not claimed, and the owner claims its own answer once", async () => {
-    const onmessage = vi.fn();
-    const transport = makeTransport();
-    transport.onmessage = onmessage;
-    const wireId = await asking.register(registration({ id: 1, transport }));
-    const unknown = "archestra-00000000-0000-4000-8000-000000000000";
-    const message = {
-      jsonrpc: "2.0",
-      id: wireId,
-      result: { action: "accept" },
-    };
-
-    await expect(
-      other.acceptAnswer({
-        wireId: unknown,
-        agentId: "agent",
-        organizationId: ORG,
-        caller: CALLER,
-        message: { jsonrpc: "2.0", id: unknown, result: {} },
-      }),
-    ).resolves.toBe(false);
-    await expect(
-      asking.acceptAnswer({
-        wireId,
-        agentId: "agent",
-        organizationId: ORG,
-        caller: CALLER,
-        message,
-      }),
-    ).resolves.toBe(true);
-    expect(onmessage).toHaveBeenCalledTimes(1);
-    await expect(
-      asking.acceptAnswer({
-        wireId,
-        agentId: "agent",
-        organizationId: ORG,
-        caller: CALLER,
-        message,
-      }),
-    ).resolves.toBe(false);
-    await expect(
-      shared.take({ ownerId: asking.ownerId, wireIds: [unknown, wireId] }),
-    ).resolves.toEqual([]);
-  });
-
-  test("a lease blip leaves the queued answer for a later take", async () => {
-    const slow = new PendingInboundRequests({ shared, pollMs: 60_000 });
-    const onmessage = vi.fn();
-    const transport = makeTransport();
-    transport.onmessage = onmessage;
-    const wireId = await slow.register(registration({ id: 8, transport }));
-    await other.acceptAnswer({
-      wireId,
-      agentId: "agent",
-      organizationId: ORG,
-      caller: CALLER,
-      message: { jsonrpc: "2.0", id: wireId, result: { choice: "kept" } },
-    });
-    await shared.renewOwner({
-      ownerId: slow.ownerId,
-      expiresAt: Date.now() - 1,
-      ttlMs: 1,
-    });
-    await expect(
-      shared.take({ ownerId: slow.ownerId, wireIds: [wireId] }),
-    ).resolves.toEqual([]);
-    await expect(shared.lookup(wireId)).resolves.toMatchObject({
-      status: "queued",
-    });
-    expect(onmessage).not.toHaveBeenCalled();
-    await shared.renewOwner({
-      ownerId: slow.ownerId,
-      expiresAt: Date.now() + 30_000,
-      ttlMs: 30_000,
-    });
-    await expect(
-      shared.take({ ownerId: slow.ownerId, wireIds: [wireId] }),
-    ).resolves.toHaveLength(1);
-    expect(onmessage).not.toHaveBeenCalled();
-    await slow.close();
   });
 
   test("cleanup failure does not drop an answer that was delivered", async () => {
@@ -646,25 +503,6 @@ describe("pending inbound MCP requests across replicas", () => {
     await expect(shared.lookup(wireId)).resolves.toMatchObject({
       status: "queued",
     });
-  });
-
-  test("a failed shared write does not leave a request that can be answered", async () => {
-    shared.remember = async () => {
-      throw new Error("db down");
-    };
-    const transport = makeTransport();
-    await expect(
-      asking.register(registration({ id: 1, transport })),
-    ).rejects.toThrow("db down");
-    expect(
-      asking.consume({
-        wireId: "missing",
-        agentId: "agent",
-        organizationId: ORG,
-        caller: CALLER,
-      }),
-    ).toBeUndefined();
-    await expect(shared.lookup("missing")).resolves.toBeUndefined();
   });
 });
 

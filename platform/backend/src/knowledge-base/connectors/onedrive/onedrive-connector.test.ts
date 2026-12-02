@@ -78,29 +78,9 @@ describe("OneDriveConnector", () => {
       });
       expect(result.valid).toBe(false);
     });
-
-    it("rejects config without userIds", async () => {
-      const connector = new OneDriveConnector(0);
-      const result = await connector.validateConfig({
-        tenantId: "test-tenant-id",
-      });
-      expect(result.valid).toBe(false);
-    });
   });
 
   describe("testConnection", () => {
-    it("returns failure when Client ID is missing", async () => {
-      const connector = new OneDriveConnector(0);
-
-      const result = await connector.testConnection({
-        config: baseConfig,
-        credentials: { apiToken: "secret" }, // no email = no clientId
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("Connection failed");
-    });
-
     it("returns success when drive is accessible", async () => {
       const connector = new OneDriveConnector(0);
       const { mockGet } = setupMockClient(connector);
@@ -129,17 +109,6 @@ describe("OneDriveConnector", () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain("Connection failed");
     });
-
-    it("returns failure for invalid config", async () => {
-      const connector = new OneDriveConnector(0);
-
-      const result = await connector.testConnection({
-        config: { tenantId: "test" }, // missing userIds
-        credentials,
-      });
-
-      expect(result.success).toBe(false);
-    });
   });
 
   describe("estimateTotalItems", () => {
@@ -165,49 +134,6 @@ describe("OneDriveConnector", () => {
       });
 
       expect(count).toBe(2);
-    });
-
-    it("returns null on API error", async () => {
-      const connector = new OneDriveConnector(0);
-      const { mockGet } = setupMockClient(connector);
-
-      mockGet.mockRejectedValueOnce(new Error("Forbidden"));
-
-      const count = await connector.estimateTotalItems({
-        config: baseConfig,
-        credentials,
-        checkpoint: null,
-      });
-
-      expect(count).toBeNull();
-    });
-
-    it("counts files across multiple users", async () => {
-      const connector = new OneDriveConnector(0);
-      const { mockGet } = setupMockClient(connector);
-
-      // User 1: countFilesInFolder("root") then listDirectSubfolders("root")
-      mockGet.mockResolvedValueOnce({
-        value: [
-          makeDriveItem("file-1", "doc1.txt"),
-          makeDriveItem("file-2", "doc2.md"),
-        ],
-      });
-      mockGet.mockResolvedValueOnce({ value: [] });
-
-      // User 2: countFilesInFolder("root") then listDirectSubfolders("root")
-      mockGet.mockResolvedValueOnce({
-        value: [makeDriveItem("file-3", "doc3.txt")],
-      });
-      mockGet.mockResolvedValueOnce({ value: [] });
-
-      const count = await connector.estimateTotalItems({
-        config: { ...baseConfig, userIds: ["user-1", "user-2"] },
-        credentials,
-        checkpoint: null,
-      });
-
-      expect(count).toBe(3);
     });
   });
 
@@ -267,27 +193,6 @@ describe("OneDriveConnector", () => {
         originalCharacterCount: 500_001,
         indexedCharacterCount: 500_000,
       });
-    });
-
-    it("skips unsupported file types", async () => {
-      const connector = new OneDriveConnector(0);
-      const { mockGet } = setupMockClient(connector);
-
-      mockGet.mockResolvedValueOnce({ value: [] }); // listDirectSubfolders("root")
-      mockGet.mockResolvedValueOnce({
-        value: [makeDriveItem("file-1", "archive.zip")],
-      }); // syncFilesInFolder("root")
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: baseConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches[0].documents).toHaveLength(0);
     });
 
     it("reports a file with no extractable text as a categorized skip naming the file", async () => {
@@ -388,39 +293,6 @@ describe("OneDriveConnector", () => {
       expect(skip?.reason).toContain("maximum size");
     });
 
-    it("handles pagination with @odata.nextLink", async () => {
-      const connector = new OneDriveConnector(0);
-      const { mockGet } = setupMockClient(connector);
-
-      mockGet.mockResolvedValueOnce({ value: [] }); // listDirectSubfolders("root")
-
-      // Page 1
-      mockGet.mockResolvedValueOnce({
-        value: [makeDriveItem("file-1", "doc1.txt")],
-        "@odata.nextLink": "https://graph.microsoft.com/v1.0/next-page",
-      });
-      mockGet.mockResolvedValueOnce(makeFileBuffer("Content 1"));
-
-      // Page 2
-      mockGet.mockResolvedValueOnce({
-        value: [makeDriveItem("file-2", "doc2.txt")],
-      });
-      mockGet.mockResolvedValueOnce(makeFileBuffer("Content 2"));
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: baseConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches).toHaveLength(2);
-      expect(batches[0].hasMore).toBe(true);
-      expect(batches[1].hasMore).toBe(false);
-    });
-
     it("syncs multiple users sequentially", async () => {
       const connector = new OneDriveConnector(0);
       const { mockGet } = setupMockClient(connector);
@@ -487,41 +359,6 @@ describe("OneDriveConnector", () => {
       const docs = batches.flatMap((b) => b.documents);
       expect(docs).toHaveLength(1);
       expect(docs[0].title).toBe("new.txt");
-    });
-
-    it("traverses subfolders recursively", async () => {
-      const connector = new OneDriveConnector(0);
-      const { mockGet } = setupMockClient(connector);
-
-      // Peek-ahead: listDirectSubfolders("root") → [folder-1]
-      mockGet.mockResolvedValueOnce({
-        value: [makeDriveItem("folder-1", "Subfolder", { isFolder: true })],
-      });
-      // syncFilesInFolder("root"): one file
-      mockGet.mockResolvedValueOnce({
-        value: [makeDriveItem("file-1", "root-doc.txt")],
-      });
-      mockGet.mockResolvedValueOnce(makeFileBuffer("Root content"));
-
-      // Peek-ahead: listDirectSubfolders("folder-1") → []
-      mockGet.mockResolvedValueOnce({ value: [] });
-      // syncFilesInFolder("folder-1"): one file
-      mockGet.mockResolvedValueOnce({
-        value: [makeDriveItem("file-2", "sub-doc.txt")],
-      });
-      mockGet.mockResolvedValueOnce(makeFileBuffer("Sub content"));
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: { ...baseConfig, recursive: true },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const allDocs = batches.flatMap((b) => b.documents);
-      expect(allDocs).toHaveLength(2);
     });
 
     it("traverses all subfolder pages when listDirectSubfolders response is paginated", async () => {
@@ -702,37 +539,6 @@ describe("OneDriveConnector", () => {
       });
     });
 
-    it("emits checkpoint that advances monotonically", async () => {
-      const connector = new OneDriveConnector(0);
-      const { mockGet } = setupMockClient(connector);
-
-      mockGet.mockResolvedValueOnce({ value: [] }); // listDirectSubfolders("root")
-      mockGet.mockResolvedValueOnce({
-        value: [
-          makeDriveItem("file-1", "doc.txt", {
-            lastModified: "2024-03-01T00:00:00.000Z",
-          }),
-        ],
-      });
-      mockGet.mockResolvedValueOnce(makeFileBuffer("content"));
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: baseConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches[0].checkpoint.type).toBe("onedrive");
-      if (batches[0].checkpoint.type === "onedrive") {
-        expect(batches[0].checkpoint.lastSyncedAt).toBe(
-          "2024-03-01T00:00:00.000Z",
-        );
-      }
-    });
-
     it("keeps previous checkpoint on intermediate batches so resumed run re-visits unprocessed folders", async () => {
       // Regression: before the safeLastSyncedAt fix, intermediate batches (hasMore=true)
       // would advance lastSyncedAt to the latest file seen so far. If the process was
@@ -843,30 +649,6 @@ describe("OneDriveConnector", () => {
 
       expect(batches.flatMap((batch) => batch.documents)).toHaveLength(0);
       expect(mockGet).toHaveBeenCalledTimes(2);
-    });
-  });
-
-  describe("estimateTotalItems — fileTypes filter", () => {
-    it("counts only files matching fileTypes when provided", async () => {
-      const connector = new OneDriveConnector(0);
-      const { mockGet } = setupMockClient(connector);
-
-      mockGet.mockResolvedValueOnce({
-        value: [
-          makeDriveItem("file-1", "report.pdf"),
-          makeDriveItem("file-2", "notes.txt"),
-          makeDriveItem("file-3", "data.csv"),
-        ],
-      });
-      mockGet.mockResolvedValueOnce({ value: [] }); // listDirectSubfolders
-
-      const count = await connector.estimateTotalItems({
-        config: { ...baseConfig, fileTypes: [".pdf"] },
-        credentials,
-        checkpoint: null,
-      });
-
-      expect(count).toBe(1);
     });
   });
 

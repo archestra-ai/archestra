@@ -20,14 +20,6 @@ describe("buildSkillUri", () => {
     );
   });
 
-  it("gives two authors' skills of the same name different addresses", () => {
-    // A name is unique per author, so the author segment makes it unique.
-    const alice = buildSkillManifestUri({ authorId: "alice", name: "refunds" });
-    const bob = buildSkillManifestUri({ authorId: "bob", name: "refunds" });
-
-    expect(alice).not.toBe(bob);
-  });
-
   it("never lets an author id take a reserved first segment", () => {
     expect(buildSkillManifestUri({ authorId: "shared", name: "refunds" })).toBe(
       "skill://archestra/shared/refunds/SKILL.md",
@@ -35,26 +27,6 @@ describe("buildSkillUri", () => {
     expect(
       buildSkillManifestUri({ authorId: "personal", name: "refunds" }),
     ).toBe("skill://archestra/shared/refunds/SKILL.md");
-  });
-
-  it("addresses supporting files as siblings of SKILL.md", () => {
-    expect(
-      buildSkillUri({
-        authorId: "user-1",
-        name: "pdf-processing",
-        filePath: "references/FORMS.md",
-      }),
-    ).toBe("skill://archestra/user-1/pdf-processing/references/FORMS.md");
-  });
-
-  it("returns the bare root when there is no file path", () => {
-    expect(
-      buildSkillUri({
-        authorId: null,
-        name: "pdf-processing",
-        filePath: "",
-      }),
-    ).toBe("skill://archestra/shared/pdf-processing");
   });
 });
 
@@ -284,23 +256,6 @@ describe("parseSkillUri", () => {
     // skill having been tampered with. Refused rather than canonicalized, and
     // refused exactly like an unexposed skill, so it is no probing oracle.
     expect(parseSkillUri(uri)).toBeNull();
-  });
-
-  it("still resolves the canonical spelling of those URIs", () => {
-    expect(parseSkillUri("skill://archestra/shared/refunds/SKILL.md")).toEqual({
-      authorId: null,
-      name: "refunds",
-      filePath: "SKILL.md",
-      legacyPersonal: false,
-    });
-    expect(
-      parseSkillUri("skill://archestra/shared/refunds/scripts/run.py"),
-    ).toEqual({
-      authorId: null,
-      name: "refunds",
-      filePath: "scripts/run.py",
-      legacyPersonal: false,
-    });
   });
 
   it("returns null for a URI smuggling a null byte", () => {

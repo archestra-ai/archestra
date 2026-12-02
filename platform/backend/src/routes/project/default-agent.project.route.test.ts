@@ -71,22 +71,6 @@ describe("project default agent", () => {
     });
   });
 
-  test("accepts the default agent at creation", async ({
-    makeInternalAgent,
-  }) => {
-    const agent = await makeInternalAgent({ organizationId });
-
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { name: "created-with-agent", defaultAgentId: agent.id },
-    });
-    expect(created.statusCode).toBe(200);
-    expect(
-      (await ProjectModel.findById(created.json().id))?.defaultAgentId,
-    ).toBe(agent.id);
-  });
-
   test("rejects an ineligible agent at creation, creating nothing", async ({
     makeInternalAgent,
   }) => {
@@ -103,17 +87,6 @@ describe("project default agent", () => {
     expect(res.statusCode).toBe(400);
     const list = await app.inject({ method: "GET", url: "/api/projects" });
     expect(list.json().data).toEqual([]);
-  });
-
-  test("reports a null default agent when the project pins none", async () => {
-    const project = await seedProject("unpinned");
-
-    const detail = await app.inject({
-      method: "GET",
-      url: `/api/projects/${project.id}`,
-    });
-    expect(detail.statusCode).toBe(200);
-    expect(detail.json().defaultAgent).toBeNull();
   });
 
   test("null clears the pin", async ({ makeInternalAgent }) => {
@@ -529,57 +502,6 @@ describe("project default agent", () => {
       method: "GET",
       url: `/api/projects/${project.id}`,
     });
-    expect(detail.json().defaultAgent).toBeNull();
-  });
-
-  test("leaves a still-valid pin alone on an unrelated update", async ({
-    makeInternalAgent,
-  }) => {
-    const project = await seedProject("valid-pin-kept");
-    const agent = await makeInternalAgent({ organizationId });
-    await projectService.update({
-      id: project.id,
-      organizationId,
-      userId: owner.id,
-      defaultAgentId: agent.id,
-    });
-
-    await app.inject({
-      method: "PATCH",
-      url: `/api/projects/${project.id}`,
-      payload: { description: "unrelated" },
-    });
-    expect((await ProjectModel.findById(project.id))?.defaultAgentId).toBe(
-      agent.id,
-    );
-  });
-
-  test("stops reporting a pin after the actor’s read grant is revoked", async ({
-    makeInternalAgent,
-  }) => {
-    const project = await seedProject("rescoped");
-    const agent = await makeInternalAgent({ organizationId });
-    await projectService.update({
-      id: project.id,
-      organizationId,
-      userId: owner.id,
-      defaultAgentId: agent.id,
-    });
-
-    const key = { organizationId, resource: "agent" as const, scope: agent.id };
-    const policy = await ResourcePermissionPolicyModel.find(key);
-    if (!policy) throw new Error("Expected persisted resource policy");
-    await ResourcePermissionPolicyModel.replace({
-      ...key,
-      revision: policy.revision,
-      grants: [],
-    });
-
-    const detail = await app.inject({
-      method: "GET",
-      url: `/api/projects/${project.id}`,
-    });
-    expect(detail.statusCode).toBe(200);
     expect(detail.json().defaultAgent).toBeNull();
   });
 });

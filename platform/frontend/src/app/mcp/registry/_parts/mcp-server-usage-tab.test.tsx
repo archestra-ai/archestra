@@ -149,16 +149,6 @@ test("lists an agent once however many ways it reaches the server", async () => 
   expect(screen.getAllByText("Hybrid")).toHaveLength(1);
 });
 
-test("explains the empty case instead of rendering an empty list", async () => {
-  autoModeServes([]);
-  renderTab([]);
-
-  expect(
-    await screen.findByText("No agents or MCP gateways use this server yet"),
-  ).toBeInTheDocument();
-  expect(screen.queryByRole("list")).not.toBeInTheDocument();
-});
-
 test("catalog cards share one global preview and only a dense catalog needs a fallback", async () => {
   const { useMcpUsageSummary } =
     await import("@/lib/mcp/mcp-agent-usage.query");

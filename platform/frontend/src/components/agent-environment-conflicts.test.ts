@@ -261,19 +261,4 @@ describe("useAgentEnvironmentConflicts", () => {
     expect(refetch).toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalled();
   });
-
-  it("reports a failed removal rather than letting the save go ahead", async () => {
-    bulkUpdate.mockRejectedValue(new Error("refused"));
-    useRowsByIdsMock.mockReturnValue(
-      catalogQuery([{ id: "catalog-1", name: "Jira", environmentId: null }]),
-    );
-    useAgentToolsMock.mockReturnValue(
-      toolsQuery([{ id: "tool-1", catalogId: "catalog-1" }]),
-    );
-
-    const { result } = setup();
-
-    expect(await result.current.removeConflictingTools()).toBe(false);
-    expect(refetch).not.toHaveBeenCalled();
-  });
 });

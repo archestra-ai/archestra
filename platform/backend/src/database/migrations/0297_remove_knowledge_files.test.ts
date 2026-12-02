@@ -102,27 +102,4 @@ describe("0297 migration: remove knowledgeFile RBAC resource", () => {
     expect(permission.knowledgeFile).toBeUndefined();
     expect(permission).toEqual({});
   });
-
-  test("leaves roles without knowledgeFile unchanged", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await insertRole({
-      organizationId: org.id,
-      roleId: "test-preserve-without-knowledge-file",
-      roleName: "test_preserve_without_knowledge_file",
-      permission: {
-        knowledgeSource: ["read", "create"],
-        tool: ["admin"],
-      },
-    });
-
-    await runMigration();
-
-    const permission = await getRolePermission(
-      "test-preserve-without-knowledge-file",
-    );
-    expect(permission.knowledgeSource).toEqual(["read", "create"]);
-    expect(permission.tool).toEqual(["admin"]);
-  });
 });

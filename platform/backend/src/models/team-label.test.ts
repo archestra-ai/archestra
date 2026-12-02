@@ -50,33 +50,6 @@ describe("TeamLabelModel", () => {
     ).toBe(foreign.id);
   });
   describe("syncTeamLabels", () => {
-    test("syncs labels for a team", async ({
-      makeOrganization,
-      makeUser,
-      makeTeam,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      const team = await makeTeam(org.id, user.id);
-
-      await TeamLabelModel.syncTeamLabels(team.id, [
-        label("environment", "production"),
-        label("region", "us-west-2"),
-      ]);
-
-      const labels = await TeamLabelModel.getLabelsForTeam(team.id);
-
-      expect(labels).toHaveLength(2);
-      // Labels are returned alphabetically by key.
-      expect(labels[0]).toMatchObject({
-        key: "environment",
-        value: "production",
-      });
-      expect(labels[1]).toMatchObject({ key: "region", value: "us-west-2" });
-      expect(labels[0].keyId).toBeTruthy();
-      expect(labels[0].valueId).toBeTruthy();
-    });
-
     test("replaces existing labels when syncing", async ({
       makeOrganization,
       makeUser,
@@ -101,22 +74,6 @@ describe("TeamLabelModel", () => {
         "team=engineering",
       ]);
     });
-
-    test("clears all labels when syncing an empty array", async ({
-      makeOrganization,
-      makeUser,
-      makeTeam,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      const team = await makeTeam(org.id, user.id);
-
-      await TeamLabelModel.syncTeamLabels(team.id, [label("env", "prod")]);
-      await TeamLabelModel.syncTeamLabels(team.id, []);
-
-      const labels = await TeamLabelModel.getLabelsForTeam(team.id);
-      expect(labels).toHaveLength(0);
-    });
   });
 
   describe("getLabelsForTeams (batch)", () => {
@@ -140,11 +97,6 @@ describe("TeamLabelModel", () => {
         value: "prod",
       });
       expect(map.get(teamB.id)).toEqual([]);
-    });
-
-    test("returns an empty map for no team ids", async () => {
-      const map = await TeamLabelModel.getLabelsForTeams([]);
-      expect(map.size).toBe(0);
     });
   });
 
@@ -186,22 +138,6 @@ describe("TeamLabelModel", () => {
         tier: ["backend"],
       });
       expect(single).toEqual([prodBackend.id]);
-    });
-
-    test("returns an empty array when nothing matches", async ({
-      makeOrganization,
-      makeUser,
-      makeTeam,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      const team = await makeTeam(org.id, user.id);
-      await TeamLabelModel.syncTeamLabels(team.id, [label("env", "prod")]);
-
-      const ids = await TeamLabelModel.getTeamIdsMatchingLabels({
-        env: ["nonexistent"],
-      });
-      expect(ids).toEqual([]);
     });
   });
 

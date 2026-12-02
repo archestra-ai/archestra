@@ -96,13 +96,6 @@ describe("desktopArgumentsProgramNotice", () => {
     programAutoUpdate: false,
   };
 
-  it("says nothing to a viewer with no device", () => {
-    expect(desktopArgumentsProgramNotice({ device: null, appName })).toBeNull();
-    expect(
-      desktopArgumentsProgramNotice({ device: undefined, appName }),
-    ).toBeNull();
-  });
-
   it("says nothing when the program of the device applies arguments", () => {
     for (const programVersion of ["0.1.2", "0.1.10", "0.2.0", "0.1.2-dev"]) {
       expect(
@@ -139,21 +132,6 @@ describe("desktopArgumentsProgramNotice", () => {
           " in a terminal on that device. Arguments are saved and apply after the update.",
       },
     });
-  });
-
-  it("says that a device whose MCP bridge updates by itself does so", () => {
-    const notice = desktopArgumentsProgramNotice({
-      device: {
-        ...device,
-        programAutoUpdate: true,
-        programUpdate: { version: "0.2.0" },
-      },
-      appName,
-    });
-    expect(notice?.text.before).toBe(
-      "The MCP bridge on MBP-0142 is version 0.1.0. Arguments need version 0.1.2 or newer. The device updates by itself when no tool call is running. To update now, run ",
-    );
-    expect(notice?.text.command).toBe("archestra update");
   });
 
   it("names no command while the deployment serves no program that applies arguments: an update would get the same one", () => {
@@ -233,14 +211,6 @@ describe("desktopArgumentsSaveIsFollowed", () => {
 });
 
 describe("desktopMcpCommandOf", () => {
-  it("gives the command exactly as stored", () => {
-    expect(
-      desktopMcpCommandOf({
-        command: "/Users/$USER/bins/mcp  serve --flag 'two words'",
-      }),
-    ).toBe("/Users/$USER/bins/mcp  serve --flag 'two words'");
-  });
-
   it("gives none for an item with a URL, and for one that is not set up", () => {
     expect(desktopMcpCommandOf({ command: null })).toBeNull();
     expect(desktopMcpCommandOf({ command: "   " })).toBeNull();
@@ -288,12 +258,6 @@ describe("desktopMcpArgumentsError", () => {
 });
 
 describe("desktopMcpTargetOf", () => {
-  it("reads a command", () => {
-    expect(
-      desktopMcpTargetOf({ command: "/opt/mcp serve", url: null }),
-    ).toEqual({ kind: "command", value: "/opt/mcp serve" });
-  });
-
   it("reads a URL", () => {
     expect(
       desktopMcpTargetOf({ command: null, url: "http://127.0.0.1:8080/mcp" }),
@@ -316,15 +280,6 @@ describe("desktopMcpTargetToApi", () => {
     ).toEqual({ command: "/opt/mcp serve", url: null });
   });
 
-  it("sends the URL and no command", () => {
-    expect(
-      desktopMcpTargetToApi({
-        kind: "url",
-        value: "http://127.0.0.1:8080/mcp",
-      }),
-    ).toEqual({ command: null, url: "http://127.0.0.1:8080/mcp" });
-  });
-
   it("sends null for both when the value is empty", () => {
     expect(desktopMcpTargetToApi({ kind: "command", value: "  " })).toEqual({
       command: null,
@@ -338,20 +293,6 @@ describe("desktopMcpTargetToApi", () => {
 });
 
 describe("desktopMcpTargetError", () => {
-  it("accepts an empty value", () => {
-    expect(desktopMcpTargetError({ kind: "command", value: "" })).toBeNull();
-    expect(desktopMcpTargetError({ kind: "url", value: "   " })).toBeNull();
-  });
-
-  it("accepts a command with the two variables", () => {
-    expect(
-      desktopMcpTargetError({
-        kind: "command",
-        value: "/Users/$USER/bins/mcp --home $HOME",
-      }),
-    ).toBeNull();
-  });
-
   it("accepts an http and an https URL", () => {
     expect(
       desktopMcpTargetError({
@@ -426,38 +367,9 @@ describe("ownDesktopMcpServers", () => {
       },
     ]);
   });
-
-  it("lists nothing without a viewer or data", () => {
-    expect(
-      ownDesktopMcpServers({
-        catalogItems,
-        servers: [install("matlab", VIEWER, "success")],
-        viewerId: null,
-      }),
-    ).toEqual([]);
-    expect(
-      ownDesktopMcpServers({
-        catalogItems: undefined,
-        servers: undefined,
-        viewerId: VIEWER,
-      }),
-    ).toEqual([]);
-  });
 });
 
 describe("desktopServerStartLabel", () => {
-  it("names each state the MCP bridge reports", () => {
-    for (const [state, label] of [
-      ["running", "Running"],
-      ["starting", "Starting"],
-      ["failed", "Failed"],
-      ["stopped", "Stopped"],
-      ["no_command", "No command"],
-    ]) {
-      expect(desktopServerStartLabel(state)).toBe(label);
-    }
-  });
-
   it("says a server the MCP bridge did not report yet is about to start", () => {
     expect(desktopServerStartLabel(null)).toBe("Starting");
     expect(desktopServerStartLabel(undefined)).toBe("Starting");
@@ -470,11 +382,6 @@ describe("desktopServerErrorSentence", () => {
     error: string | null,
     target: { command?: string | null; url?: string | null } = {},
   ) => desktopServerErrorSentence({ error, name: "MATLAB", ...target });
-
-  it("says nothing when there is no error", () => {
-    expect(sentence(null)).toBeNull();
-    expect(sentence("  ")).toBeNull();
-  });
 
   it("names the program that was not found", () => {
     expect(

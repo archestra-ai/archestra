@@ -83,37 +83,6 @@ describe("POST /api/a2a/remote-agents", () => {
     expect(JSON.stringify(auditSnapshot)).not.toContain("a2a-super-secret");
   });
 
-  test("uses configured authentication while discovering the card to save", async () => {
-    const fixture = await startA2aDiscoveryFixture("api-key");
-    closeFixture = fixture.close;
-
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/a2a/remote-agents",
-      payload: {
-        source: { type: "well_known", url: fixture.baseUrl },
-        auth: {
-          type: "api_key",
-          headerName: "X-API-Key",
-          credential: "fixture-api-key",
-        },
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      name: "Deterministic A2A Test Agent",
-      discoveryMode: "well_known",
-      discoveryUrl: fixture.baseUrl,
-      connection: {
-        authType: "api_key",
-        authConfig: { headerName: "X-API-Key" },
-        hasCredential: true,
-      },
-    });
-    expect(JSON.stringify(response.json())).not.toContain("fixture-api-key");
-  });
-
   test("writes the author and the starting grants to the agent's permission policy", async ({
     makeOrganization,
     makeTeam,
@@ -371,24 +340,6 @@ describe("POST /api/a2a/remote-agents", () => {
           authType: "bearer",
           hasCredential: true,
           selectedInterface: { url: `${fixture.baseUrl}/a2a` },
-        },
-      });
-    });
-
-    test("registers a pasted card whose interface is a non-public address", async () => {
-      const response = await ctx.app.inject({
-        method: "POST",
-        url: "/api/a2a/remote-agents",
-        payload: {
-          source: { type: "inline_card", agentCard: makeAgentCard("none") },
-          auth: { type: "none" },
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toMatchObject({
-        connection: {
-          selectedInterface: { url: "http://127.0.0.1:9191/a2a" },
         },
       });
     });

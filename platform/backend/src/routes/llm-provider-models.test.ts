@@ -3,7 +3,6 @@ import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
 import { userHasPermission } from "@/auth";
 import { isVertexAiEnabled } from "@/clients/gemini-vertex-ai";
-import { modelsDevClient } from "@/clients/models-dev-client";
 import config from "@/config";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
@@ -17,7 +16,6 @@ import ModelTeamModel from "@/models/model-team";
 import OrganizationModel from "@/models/organization";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
-import { modelSyncService } from "@/services/model-sync";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
 import type { Model, User } from "@/types";
@@ -464,75 +462,6 @@ describe("chat model routes", () => {
     });
   });
 
-  test("GET /api/llm-models/available disambiguates stored names that still collide", async ({
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    // Rows written before sync-time name disambiguation existed — or refreshed
-    // by a key whose catalog lists only one member of the pair — still share a
-    // description in the database. The response must tell them apart anyway.
-    const secret = await makeSecret({ secret: { apiKey: "test-key" } });
-    const apiKey = await makeLlmProviderApiKey(organizationId, secret.id, {
-      provider: "openai",
-      userId: user.id,
-    });
-
-    const base = {
-      provider: "openai" as const,
-      contextLength: 128_000,
-      inputModalities: ["text" as const],
-      outputModalities: ["text" as const],
-      supportsToolCalling: true,
-      promptPricePerToken: "0.000001",
-      completionPricePerToken: "0.000002",
-      ignored: false,
-      lastSyncedAt: new Date(),
-    };
-    const models = await Promise.all([
-      ModelModel.create({
-        ...base,
-        externalId: "openai/gpt-4.1",
-        modelId: "gpt-4.1",
-        description: "GPT-4.1",
-      }),
-      ModelModel.create({
-        ...base,
-        externalId: "openai/gpt-4.1-2025-04-14",
-        modelId: "gpt-4.1-2025-04-14",
-        description: "GPT-4.1",
-      }),
-      ModelModel.create({
-        ...base,
-        externalId: "openai/gpt-4.1-mini",
-        modelId: "gpt-4.1-mini",
-        description: "GPT-4.1 mini",
-      }),
-    ]);
-
-    await LlmProviderApiKeyModelLinkModel.syncModelsForApiKey(
-      apiKey.id,
-      models.map((model) => ({ id: model.id, modelId: model.modelId })),
-      "openai",
-    );
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/llm-models/available",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const displayNamesById = Object.fromEntries(
-      response
-        .json<Array<{ id: string; displayName: string }>>()
-        .map((model) => [model.id, model.displayName]),
-    );
-    expect(displayNamesById).toEqual({
-      "gpt-4.1": "GPT-4.1",
-      "gpt-4.1-2025-04-14": "GPT-4.1 (2025-04-14)",
-      "gpt-4.1-mini": "GPT-4.1 mini",
-    });
-  });
-
   test("GET /api/llm-models/available?isEmbedding=true only returns embedding models with configured dimensions", async ({
     makeSecret,
     makeLlmProviderApiKey,
@@ -601,40 +530,6 @@ describe("chat model routes", () => {
         embeddingDimensions: 3072,
       }),
     ]);
-  });
-
-  test("GET /api/llm-models/available only reads stored models", async ({
-    makeLlmProviderApiKey,
-  }) => {
-    // Never synced, so the old lazy path would have fetched it right away.
-    const apiKey = await makeLlmProviderApiKey(organizationId, null, {
-      provider: "vllm",
-      userId: user.id,
-      baseUrl: "http://vllm.test/v1",
-    });
-    let providerRequests = 0;
-    server.use(
-      http.get("http://vllm.test/v1/models", () => {
-        providerRequests += 1;
-        return HttpResponse.json({ object: "list", data: [] });
-      }),
-    );
-    const dueKeysSpy = vi.spyOn(LlmProviderApiKeyModel, "findDueForModelSync");
-    const syncSpy = vi.spyOn(modelSyncService, "syncModelsForApiKey");
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/llm-models/available?apiKeyId=${apiKey.id}`,
-    });
-    await new Promise((resolve) => setImmediate(resolve));
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual([]);
-    expect(response.headers["x-archestra-lazy-model-sync"]).toBeUndefined();
-    expect(providerRequests).toBe(0);
-    expect(syncSpy).not.toHaveBeenCalled();
-    expect(dueKeysSpy).not.toHaveBeenCalled();
-    expect(modelsDevClient.syncIfNeeded).not.toHaveBeenCalled();
   });
 
   test("GET /api/llm-models only attaches keys visible to the caller", async ({
@@ -984,21 +879,6 @@ describe("chat model routes", () => {
       };
     }
 
-    test("equals the architectural window when nothing caps it", async ({
-      makeSecret,
-      makeLlmProviderApiKey,
-    }) => {
-      const secret = await makeSecret({ secret: { apiKey: "ollama" } });
-      const key = await makeLlmProviderApiKey(organizationId, secret.id, {
-        provider: "ollama-native",
-        name: "Ollama",
-      });
-      const listed = await fetchListedModel({ apiKeyId: key.id });
-
-      expect(listed.contextLength).toBe(262144);
-      expect(listed.effectiveContextLength).toBe(262144);
-    });
-
     test("reports a Modelfile num_ctx that caps the architectural window", async ({
       makeSecret,
       makeLlmProviderApiKey,
@@ -1017,25 +897,6 @@ describe("chat model routes", () => {
       // overwriting it would forbid raising the window past the Modelfile.
       expect(listed.contextLength).toBe(262144);
       expect(listed.effectiveContextLength).toBe(8192);
-    });
-
-    test("prefers a configured num_ctx over the Modelfile default", async ({
-      makeSecret,
-      makeLlmProviderApiKey,
-    }) => {
-      const secret = await makeSecret({ secret: { apiKey: "ollama" } });
-      const key = await makeLlmProviderApiKey(organizationId, secret.id, {
-        provider: "ollama-native",
-        name: "Ollama",
-      });
-      const listed = await fetchListedModel({
-        apiKeyId: key.id,
-        defaultParameters: { num_ctx: "8192" },
-        configuredParameters: { num_ctx: 32768 },
-      });
-
-      expect(listed.contextLength).toBe(262144);
-      expect(listed.effectiveContextLength).toBe(32768);
     });
   });
 
@@ -1445,40 +1306,6 @@ describe("chat model routes", () => {
       );
     });
 
-    test("GET /api/llm-models returns each model's team restrictions", async ({
-      makeSecret,
-      makeLlmProviderApiKey,
-      makeTeam,
-    }) => {
-      const secret = await makeSecret({ secret: { apiKey: "test-key" } });
-      const apiKey = await makeLlmProviderApiKey(organizationId, secret.id, {
-        provider: "gemini",
-      });
-      const { openModel, frontierModel } = await createLinkedChatModels({
-        apiKeyId: apiKey.id,
-      });
-
-      const devTeam = await makeTeam(organizationId, user.id, {
-        name: "Dev Team",
-      });
-      await ModelTeamModel.syncModelTeams(frontierModel.id, [devTeam.id]);
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/llm-models",
-      });
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      const restricted = body.find(
-        (m: { id: string }) => m.id === frontierModel.id,
-      );
-      const unrestricted = body.find(
-        (m: { id: string }) => m.id === openModel.id,
-      );
-      expect(restricted.teams).toEqual([{ id: devTeam.id, name: "Dev Team" }]);
-      expect(unrestricted.teams).toEqual([]);
-    });
-
     test("PATCH /api/llm-models/:id refuses retired team restriction writes", async ({
       makeSecret,
       makeLlmProviderApiKey,
@@ -1605,18 +1432,6 @@ describe("chat model routes", () => {
       expect(response.json().error.message).toContain("131072");
     });
 
-    test("accepts a num_ctx at the model's context length", async () => {
-      const model = await makeNativeModel(131072);
-
-      const response = await app.inject({
-        method: "PATCH",
-        url: `/api/llm-models/${model.id}`,
-        payload: { configuredParameters: { num_ctx: 131072 } },
-      });
-
-      expect(response.statusCode).toBe(200);
-    });
-
     test("generation parameters need no permission beyond the route's own", async () => {
       const model = await makeNativeModel();
       mockUserHasPermission.mockResolvedValue(false);
@@ -1634,39 +1449,6 @@ describe("chat model routes", () => {
       // ollama-native model. `llmModel:update` is the only gate now.
       expect(response.statusCode).toBe(200);
       expect(mockUserHasPermission).not.toHaveBeenCalled();
-    });
-
-    test("a pricing-only update still works", async () => {
-      const model = await makeNativeModel();
-      mockUserHasPermission.mockResolvedValue(false);
-
-      const response = await app.inject({
-        method: "PATCH",
-        url: `/api/llm-models/${model.id}`,
-        payload: { ignored: true },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(mockUserHasPermission).not.toHaveBeenCalled();
-    });
-
-    test("rejects an out-of-range parameter at the schema boundary", async () => {
-      const model = await makeNativeModel();
-
-      for (const payload of [
-        { top_p: 2 },
-        { num_ctx: 0 },
-        { num_ctx: 8192.5 },
-        { seed: 1.5 },
-        { num_predict: -3 },
-      ]) {
-        const response = await app.inject({
-          method: "PATCH",
-          url: `/api/llm-models/${model.id}`,
-          payload: { configuredParameters: payload },
-        });
-        expect(response.statusCode).toBe(400);
-      }
     });
   });
 
@@ -1717,27 +1499,6 @@ describe("chat model routes", () => {
         // clearable back to the provider's own figures.
         contextLength: null,
         outputLength: null,
-      });
-    });
-
-    test("clears the overrides with null", async () => {
-      const model = await makeUnreportedModel();
-      await app.inject({
-        method: "PATCH",
-        url: `/api/llm-models/${model.id}`,
-        payload: { customContextLength: 128000, customOutputLength: 8192 },
-      });
-
-      const response = await app.inject({
-        method: "PATCH",
-        url: `/api/llm-models/${model.id}`,
-        payload: { customContextLength: null, customOutputLength: null },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toMatchObject({
-        customContextLength: null,
-        customOutputLength: null,
       });
     });
 

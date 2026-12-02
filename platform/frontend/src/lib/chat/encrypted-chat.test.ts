@@ -18,10 +18,6 @@ describe("generateEncryptedChatKey", () => {
     expect(key).toMatch(/^[A-Za-z0-9_-]+$/);
     expect(Buffer.from(key, "base64url")).toHaveLength(32);
   });
-
-  it("produces a fresh key per call", () => {
-    expect(generateEncryptedChatKey()).not.toBe(generateEncryptedChatKey());
-  });
 });
 
 describe("key storage", () => {

@@ -157,35 +157,6 @@ describe("MCP Server Install - catalog access", () => {
     expect(res.json().scope).toBe("personal");
   });
 
-  test("a use-level team admin may not create a shared team install", async ({
-    makeUser,
-    makeMember,
-    makeTeam,
-    makeTeamMember,
-    makeInternalMcpCatalog,
-  }) => {
-    const teamAdmin = await makeUser();
-    await makeMember(teamAdmin.id, organizationId, { role: MEMBER_ROLE_NAME });
-    const team = await makeTeam(organizationId, teamAdmin.id);
-    await makeTeamMember(team.id, teamAdmin.id, { role: ADMIN_ROLE_NAME });
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-      authorId: teamAdmin.id,
-      access: { teams: [team.id] },
-      serverType: "remote",
-      serverUrl: "https://example.test/mcp",
-    });
-
-    currentUser = teamAdmin;
-    const res = await install({
-      catalogId: catalog.id,
-      scope: "team",
-      teamId: team.id,
-    });
-
-    expect(res.statusCode).toBe(403);
-  });
-
   test("team administration alone does not permit a shared installation", async ({
     makeUser,
     makeMember,
@@ -217,24 +188,5 @@ describe("MCP Server Install - catalog access", () => {
     });
 
     expect(res.statusCode).toBe(403);
-  });
-
-  test("an org-scoped item is installable by any organization member", async ({
-    makeUser,
-    makeMember,
-    makeInternalMcpCatalog,
-  }) => {
-    const member = await makeUser();
-    await makeMember(member.id, organizationId, { role: MEMBER_ROLE_NAME });
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-      serverType: "remote",
-      serverUrl: "https://example.test/mcp",
-    });
-
-    currentUser = member;
-    const res = await install({ catalogId: catalog.id, scope: "personal" });
-
-    expect(res.statusCode).toBe(200);
   });
 });

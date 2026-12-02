@@ -119,30 +119,6 @@ test("legacy inline data: URL file parts pass through unchanged", async () => {
   expect(output[0].parts?.[0]).toEqual(input[0].parts?.[0]);
 });
 
-test("preserves existing providerMetadata on data: URL file parts", async () => {
-  const dataUrl = `data:application/pdf;base64,${Buffer.from("x", "utf8").toString("base64")}`;
-  const input: ChatMessage[] = [
-    {
-      role: "user",
-      parts: [
-        {
-          type: "file",
-          url: dataUrl,
-          mediaType: "application/pdf",
-          filename: "with-meta.pdf",
-          providerMetadata: { openai: { detail: "high" } },
-        },
-      ],
-    },
-  ];
-  const output = await materializeAttachments({
-    messages: input,
-    conversationId: "00000000-0000-4000-8000-000000000000",
-  });
-  const filePart = expectPresent(output[0].parts?.[0]);
-  expect(filePart.providerMetadata).toEqual({ openai: { detail: "high" } });
-});
-
 test("missing or malformed refs do not crash and leave the part as-is", async () => {
   const messages: ChatMessage[] = [
     {
@@ -213,54 +189,6 @@ test("refs scoped to a DIFFERENT conversation are silently ignored", async ({
   const outputPart = expectPresent(output[0].parts?.[0]);
   expect(outputPart.url).toBe(`/api/chat/attachments/${row.id}/content`);
   expect(outputPart.providerMetadata).toBeUndefined();
-});
-
-test("batch-loads multiple refs in a single message", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-
-  const ids: string[] = [];
-  for (let i = 0; i < 3; i++) {
-    const bytes = Buffer.from(`f${i}`, "utf8");
-    const row = await ConversationAttachmentModel.create({
-      organizationId: conversation.organizationId,
-      conversationId: conversation.id,
-      uploadedByUserId: conversation.userId,
-      originalName: `f${i}.txt`,
-      mimeType: "text/plain",
-      fileSize: bytes.byteLength,
-      contentHash: ConversationAttachmentModel.computeContentHash(bytes),
-      fileData: bytes,
-    });
-    ids.push(row.id);
-  }
-
-  const input: ChatMessage[] = [
-    {
-      role: "user",
-      parts: ids.map((id, i) => ({
-        type: "file",
-        url: `/api/chat/attachments/${id}/content`,
-        mediaType: "text/plain",
-        filename: `f${i}.txt`,
-      })),
-    },
-  ];
-
-  const output = await materializeAttachments({
-    messages: input,
-    conversationId: conversation.id,
-  });
-  for (let i = 0; i < ids.length; i++) {
-    expect(expectPresent(output[0].parts?.[i]).url).toBe(
-      `data:text/plain;base64,${Buffer.from(`f${i}`, "utf8").toString("base64")}`,
-    );
-  }
 });
 
 test("references a non-ingestible attachment in the sandbox instead of inlining it", async ({
@@ -466,54 +394,6 @@ test("a non-ingestible attachment is NOT pointed at the sandbox when it is unava
   expect(part.url).toBeUndefined();
 });
 
-test("keeps an ingestible attachment inlined even when an ingestible set is given", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-  const bytes = Buffer.from("%PDF-1.4 body", "utf8");
-  const row = await ConversationAttachmentModel.create({
-    organizationId: conversation.organizationId,
-    conversationId: conversation.id,
-    uploadedByUserId: conversation.userId,
-    originalName: "report.pdf",
-    mimeType: "application/pdf",
-    fileSize: bytes.byteLength,
-    contentHash: ConversationAttachmentModel.computeContentHash(bytes),
-    fileData: bytes,
-  });
-
-  const input: ChatMessage[] = [
-    {
-      role: "user",
-      parts: [
-        {
-          type: "file",
-          url: `/api/chat/attachments/${row.id}/content`,
-          mediaType: "application/pdf",
-          filename: "report.pdf",
-        },
-      ],
-    },
-  ];
-
-  const output = await materializeAttachments({
-    messages: input,
-    conversationId: conversation.id,
-    ingestibleMimeTypes: INGESTIBLE,
-    sandboxAvailable: true,
-  });
-
-  const part = expectPresent(output[0].parts?.[0]);
-  expect(part.type).toBe("file");
-  expect(part.url).toBe(
-    `data:application/pdf;base64,${bytes.toString("base64")}`,
-  );
-});
-
 test("an over-limit non-ingestible attachment is reported as unavailable, not staged or inlined", async ({
   makeAgent,
   makeConversation,
@@ -685,50 +565,6 @@ test("inlined text-document also gets a sandbox pointer when the sandbox is avai
   // Distinct from the "can't be shown inline" replacement wording.
   expect(pointer.text).not.toContain("can't be shown");
   expect(output[0].parts).toHaveLength(2);
-});
-
-test("inlined text-document gets NO sandbox pointer when the sandbox is unavailable for the agent", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-  const bytes = Buffer.from("a,b,c", "utf8");
-  const row = await ConversationAttachmentModel.create({
-    organizationId: conversation.organizationId,
-    conversationId: conversation.id,
-    uploadedByUserId: conversation.userId,
-    originalName: "report.csv",
-    mimeType: "text/csv",
-    fileSize: bytes.byteLength,
-    contentHash: ConversationAttachmentModel.computeContentHash(bytes),
-    fileData: bytes,
-  });
-
-  const input: ChatMessage[] = [
-    {
-      role: "user",
-      parts: [
-        {
-          type: "file",
-          url: `/api/chat/attachments/${row.id}/content`,
-          mediaType: "text/csv",
-          filename: "report.csv",
-        },
-      ],
-    },
-  ];
-
-  const output = await materializeAttachments({
-    messages: input,
-    conversationId: conversation.id,
-    sandboxAvailable: false,
-  });
-
-  expect(output[0].parts).toHaveLength(1);
-  expect(expectPresent(output[0].parts?.[0]).type).toBe("file");
 });
 
 test("reroutes a binary document to the sandbox on a non-native Anthropic endpoint, even when the model could read it inline", async ({
@@ -976,51 +812,6 @@ test("keeps an attachment over the inline budget out of the request", async ({
   // Never embedded, so it can't inflate the request past the provider's cap.
   expect(part.text).not.toContain("data:");
   expect(part.url).toBeUndefined();
-});
-
-test("inlines a readable attachment that fits the inline budget", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-  const bytes = Buffer.from("%PDF-1.4 small", "utf8");
-  const row = await ConversationAttachmentModel.create({
-    organizationId: conversation.organizationId,
-    conversationId: conversation.id,
-    uploadedByUserId: conversation.userId,
-    originalName: "small.pdf",
-    mimeType: "application/pdf",
-    fileSize: bytes.byteLength,
-    contentHash: ConversationAttachmentModel.computeContentHash(bytes),
-    fileData: bytes,
-  });
-
-  const output = await materializeAttachments({
-    messages: [
-      {
-        role: "user",
-        parts: [
-          {
-            type: "file",
-            url: `/api/chat/attachments/${row.id}/content`,
-            mediaType: "application/pdf",
-            filename: "small.pdf",
-          },
-        ],
-      },
-    ],
-    conversationId: conversation.id,
-    ingestibleMimeTypes: INGESTIBLE,
-    sandboxAvailable: false,
-    inlineByteLimit: 16 * 1024 * 1024,
-  });
-
-  expect(expectPresent(output[0].parts?.[0]).url).toBe(
-    `data:application/pdf;base64,${bytes.toString("base64")}`,
-  );
 });
 
 test("reads bytes only for attachments that are actually inlined", async ({

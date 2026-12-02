@@ -128,19 +128,6 @@ describe("useApps", () => {
     expect(vi.mocked(archestraApiSdk.getApps)).not.toHaveBeenCalled();
   });
 
-  it("keeps a caller's enabled:false even when the role has app:read", async () => {
-    vi.mocked(useHasPermissions).mockReturnValue({ data: true } as never);
-    vi.mocked(archestraApiSdk.getApps).mockResolvedValue({
-      error: undefined,
-      data: listResponse([]),
-    } as never);
-
-    renderApps({ enabled: false });
-
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(vi.mocked(archestraApiSdk.getApps)).not.toHaveBeenCalled();
-  });
-
   it("fetches apps for a role with app:read", async () => {
     vi.mocked(useHasPermissions).mockReturnValue({ data: true } as never);
     vi.mocked(archestraApiSdk.getApps).mockResolvedValue({

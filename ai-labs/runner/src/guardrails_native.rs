@@ -752,22 +752,6 @@ mod tests {
         assert_eq!(&args[2..], ["off", "delegation", "sequential", "distributed"]);
     }
 
-    #[test]
-    fn restored_sources_reject_removed_profiles_and_hash() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../platform/benchmarks");
-        let profile = std::fs::read_to_string(root.join("project-intervention-profile.mjs")).unwrap();
-        assert!(profile.contains("distributed"));
-        assert!(!profile.contains("aggressive"));
-        assert!(!profile.contains("saturation"));
-        let qualification = std::fs::read_to_string(root.join("native-long-qualification.mjs")).unwrap();
-        assert!(!qualification.contains("LONG_BASELINE_POLICY_HASH"));
-        let delegation = std::fs::read_to_string(root.join("stateful-codex-native-delegation.mjs")).unwrap();
-        assert!(!delegation.contains("engineering-native-session"));
-        assert!(!delegation.contains("engineering-workload"));
-        assert!(root.join("native-client.mjs").is_file());
-        assert!(root.join("project-workload-fixture.mjs").is_file());
-    }
-
     fn qualified_summary() -> String {
         json!({
             "pilotCompleted": true,

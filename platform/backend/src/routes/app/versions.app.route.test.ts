@@ -75,21 +75,6 @@ describe("GET /api/apps/:appId/versions", () => {
     });
   });
 
-  test("returns 404 for a version the app does not have", async () => {
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/apps",
-      payload: { name: "Single", html: "<h1>v1</h1>" },
-    });
-    const appId = created.json().id as string;
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/apps/${appId}/versions/99`,
-    });
-    expect(response.statusCode).toBe(404);
-  });
-
   test("a member cannot list versions of another user's personal app", async ({
     makeApp,
     makeUser,

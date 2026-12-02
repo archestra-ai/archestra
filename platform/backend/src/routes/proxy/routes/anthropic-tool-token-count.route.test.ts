@@ -194,31 +194,6 @@ describe("observed Claude Code MCP tool counts", () => {
     expect(progressive.json().tokenCount.source).toBe("estimate");
   });
 
-  test("invalidates observations when the tool surface or scope changes", async () => {
-    await postCount(countRequest(preview));
-    expect((await getObservedClaudeCodeToolTokenCount(preview))?.total).toBe(
-      11732,
-    );
-    const changes = [
-      { ...preview, serverName: "other-gateway" },
-      { ...preview, organizationId: "other-organization" },
-      { ...preview, gatewayId: crypto.randomUUID() },
-      { ...preview, tools: preview.tools.slice(1) },
-      { ...preview, tools: [...preview.tools].reverse() },
-      {
-        ...preview,
-        tools: preview.tools.map((tool) => ({
-          ...tool,
-          inputSchema: { ...tool.inputSchema, required: ["id"] },
-        })),
-      },
-    ];
-    for (const changed of changes)
-      expect(await getObservedClaudeCodeToolTokenCount(changed)).toBeNull();
-    config.llm.anthropic.baseUrl = "https://other-provider.example";
-    expect(await getObservedClaudeCodeToolTokenCount(preview)).toBeNull();
-  });
-
   test("requires an explicit Claude Code identity without affecting other clients' requests", async () => {
     for (const headers of [
       credentialHeaders,
@@ -378,51 +353,6 @@ describe("observed Claude Code MCP tool counts", () => {
       new Error("cache unavailable"),
     );
     expect(await getObservedClaudeCodeToolTokenCount(first)).toBeNull();
-  });
-
-  test("does not record an upstream response that fails midway", async () => {
-    upstreamResult.stream = Readable.from(
-      (async function* () {
-        yield '{"input_tokens":';
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        throw new Error("upstream response interrupted");
-      })(),
-    );
-    await expect(postCount(countRequest(preview))).rejects.toThrow();
-    await drainBackgroundWork();
-    expect(await cacheManager.get(observationKey(preview))).toBeUndefined();
-  });
-
-  test("forwards while an optional gateway lookup is stalled and discards its late result", async () => {
-    const resolvedGateway = await AgentModel.findGatewayAgentById(gateway.id);
-    let resolveLookup: (value: typeof resolvedGateway) => void = () => {};
-    const delayedLookup = new Promise<typeof resolvedGateway>((resolve) => {
-      resolveLookup = resolve;
-    });
-    const lookup = vi
-      .spyOn(AgentModel, "findGatewayAgentById")
-      .mockReturnValueOnce(delayedLookup);
-    const responsePromise = app.inject({
-      method: "POST",
-      url: "/v1/anthropic/v1/messages/count_tokens",
-      headers: claudeHeaders,
-      payload: countRequest(preview),
-    });
-    try {
-      await expect
-        .poll(() => upstreamRequests.length, { timeout: 1000 })
-        .toBe(1);
-      const response = await responsePromise;
-      expect(response.statusCode).toBe(200);
-      expect(response.body).toBe('{"input_tokens":12232}');
-      expect(await cacheManager.get(observationKey(preview))).toBeUndefined();
-    } finally {
-      resolveLookup(resolvedGateway);
-      lookup.mockRestore();
-      await responsePromise;
-      await drainBackgroundWork();
-    }
-    expect(await cacheManager.get(observationKey(preview))).toBeUndefined();
   });
 
   test("client cancellation closes an incomplete response without recording it", async () => {

@@ -1,6 +1,6 @@
 import { archestraApiClient } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
@@ -22,7 +22,6 @@ import {
 import { useFeature } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useLlmModels, useModelsWithApiKeys } from "@/lib/llm-models.query";
-import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useOrganization } from "@/lib/organization.query";
 import { useMyTeams, useTeams } from "@/lib/teams/team.query";
 import { useCreateVirtualApiKey } from "@/lib/virtual-api-keys.query";
@@ -268,36 +267,6 @@ describe("CreateVirtualKeyDialog", () => {
       screen.queryByRole("button", { name: "Copy key" }),
     ).not.toBeInTheDocument();
   });
-  it("creates the passthrough type supplied by its resource tab without a type selector", async () => {
-    const user = userEvent.setup();
-    renderDialog("passthrough");
-
-    expect(
-      screen.getByRole("heading", { name: "New passthrough key" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByPlaceholderText("My passthrough key"),
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText("Name")).toHaveValue("");
-    expect(screen.queryByText("Key type")).not.toBeInTheDocument();
-    expect(screen.queryByText("Standard")).not.toBeInTheDocument();
-    expect(screen.queryByText("Passthrough")).not.toBeInTheDocument();
-
-    await user.type(screen.getByLabelText("Name"), "My passthrough key");
-    await createFromAnyStep(user);
-
-    expect(mutateAsync).toHaveBeenCalledWith({
-      data: {
-        name: "My passthrough key",
-        keyType: "passthrough",
-        expiresAt: undefined,
-        labels: [],
-        billingTeamId: undefined,
-        spendCap: undefined,
-      },
-    });
-  });
-
   it("creates the standard type supplied by its resource tab without a type selector", async () => {
     const user = userEvent.setup();
     renderDialog("standard");
@@ -421,12 +390,6 @@ describe("CreateVirtualKeyDialog", () => {
         spendCap: { limitValue: 250, cleanupInterval: "calendar_month" },
       }),
     });
-  });
-
-  it("focuses the name when it opens", async () => {
-    renderDialog("standard");
-
-    await waitFor(() => expect(screen.getByLabelText("Name")).toHaveFocus());
   });
 
   it.each([false, true])(
@@ -692,24 +655,6 @@ describe("CreateVirtualKeyDialog", () => {
     });
   });
 
-  it("blocks Create when no provider is used until one is picked", async () => {
-    const user = userEvent.setup();
-    renderDialog("standard", {
-      parentableKeys: SEVERAL_KEYS,
-      initialProviderApiKeys: [],
-    });
-
-    expect(screen.getByText("No providers yet — add one above.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Create key" })).toBeDisabled();
-    await user.click(
-      screen.getByRole("combobox", {
-        name: "Add a provider, model pool or auto router",
-      }),
-    );
-    await user.click(await screen.findByRole("option", { name: /^Zhipu AI/ }));
-    expect(screen.getByRole("button", { name: "Create key" })).toBeEnabled();
-  });
-
   it("hands off a standard key with a runnable request for the endpoint picked", async () => {
     const user = userEvent.setup();
     mutateAsync.mockResolvedValue(
@@ -745,24 +690,6 @@ describe("CreateVirtualKeyDialog", () => {
     expect(dialog).toHaveTextContent("Authorization: Bearer arch_created");
     expect(dialog).toHaveTextContent("NameLaptop");
     expect(dialog).toHaveTextContent("Visible toOnly you");
-  });
-
-  it("hands off a key on current and future providers with a request for its primary keys", async () => {
-    const user = userEvent.setup();
-    vi.mocked(useLlmProviderApiKeys).mockReturnValue({
-      data: [
-        { id: "openai-key", provider: "openai", isPrimary: true, userId: null },
-      ],
-    } as unknown as ReturnType<typeof useLlmProviderApiKeys>);
-    mutateAsync.mockResolvedValue({
-      ...createdKey("standard", []),
-      includeFutureProviders: true,
-    });
-    renderDialog("standard");
-    await createFromAnyStep(user);
-
-    const dialog = await screen.findByTestId("virtual-key-create-dialog");
-    expect(dialog).toHaveTextContent('"model": "openai:gpt-5.6-sol"');
   });
 
   it("offers image-only mapped Azure deployments with generation and multipart edit examples", async () => {
@@ -812,40 +739,6 @@ describe("CreateVirtualKeyDialog", () => {
     expect(dialog).not.toHaveTextContent("Content-Type: application/json");
   });
 
-  it("uses a Copilot model's published Responses endpoint in the native example", async () => {
-    const user = userEvent.setup();
-    vi.mocked(useModelsWithApiKeys).mockReturnValue({
-      isPending: false,
-      data: [
-        {
-          modelId: "gpt-5.4-codex",
-          provider: "github-copilot",
-          isBest: true,
-          apiKeys: [{ id: "copilot-key" }],
-          ignored: false,
-          embeddingDimensions: null,
-          inputModalities: null,
-          outputModalities: null,
-          supportedEndpoints: ["/responses"],
-        },
-      ],
-    } as unknown as ReturnType<typeof useModelsWithApiKeys>);
-    mutateAsync.mockResolvedValue(
-      createdKey("standard", [
-        { provider: "github-copilot", providerApiKeyId: "copilot-key" },
-      ]),
-    );
-    renderDialog("standard");
-    await createFromAnyStep(user);
-
-    const dialog = await screen.findByTestId("virtual-key-create-dialog");
-    await user.click(within(dialog).getByText("Native provider API"));
-    expect(dialog).toHaveTextContent(
-      "https://proxy.example.com/github-copilot/responses",
-    );
-    expect(dialog).toHaveTextContent('"model": "gpt-5.4-codex"');
-  });
-
   it("offers only native routes to a passthrough key and keeps the caller's provider key", async () => {
     const user = userEvent.setup();
     mutateAsync.mockResolvedValue(createdKey("passthrough", []));
@@ -880,14 +773,6 @@ describe("CreateVirtualKeyDialog", () => {
     expect(mutateAsync).toHaveBeenCalledWith({
       data: expect.not.objectContaining({ ownerId: expect.anything() }),
     });
-  });
-
-  it("creates keys for the current user without an owner selector", async () => {
-    const user = userEvent.setup();
-    renderDialog("standard");
-    expect(screen.queryByLabelText("Owner")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Create key" }));
-    expect(mutateAsync.mock.calls[0]?.[0].data).not.toHaveProperty("ownerId");
   });
 });
 

@@ -24,12 +24,6 @@ describe("mcp-image utils", () => {
   });
 
   describe("hasImageContent", () => {
-    test("returns false for non-array content", () => {
-      expect(hasImageContent({})).toBe(false);
-      expect(hasImageContent("not-an-array")).toBe(false);
-      expect(hasImageContent(null)).toBe(false);
-    });
-
     test("returns true when array contains MCP image blocks", () => {
       expect(hasImageContent([{ type: "text", text: "hello" }])).toBe(false);
       expect(

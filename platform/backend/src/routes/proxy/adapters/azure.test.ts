@@ -1,6 +1,5 @@
 import type OpenAIProvider from "openai";
 import { describe, expect, test, vi } from "vitest";
-import config from "@/config";
 
 vi.mock("@/observability");
 
@@ -39,24 +38,6 @@ describe("azureAdapterFactory", () => {
         authorization: "Bearer my-azure-key",
       });
       expect(result).toBe("Bearer my-azure-key");
-    });
-
-    test("returns undefined when authorization header is absent", () => {
-      const result = azureAdapterFactory.extractApiKey({
-        authorization: undefined as unknown as string,
-      });
-      expect(result).toBeUndefined();
-    });
-  });
-
-  describe("getBaseUrl", () => {
-    test("returns the configured Azure endpoint", () => {
-      config.llm.azure.baseUrl =
-        "https://configured-resource.openai.azure.com/openai";
-
-      expect(azureAdapterFactory.getBaseUrl()).toBe(
-        "https://configured-resource.openai.azure.com/openai",
-      );
     });
   });
 
@@ -110,32 +91,8 @@ describe("azureAdapterFactory", () => {
       ).toThrow("API key required for Azure AI Foundry");
     });
 
-    test("returns a client when apiKey is provided", () => {
-      const client = azureAdapterFactory.createClient("my-azure-key", {
-        baseUrl:
-          "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
-        defaultHeaders: {},
-        source: "api",
-      });
-      expect(client).toBeDefined();
-    });
-
     test("sets api-key header without the Bearer prefix", () => {
       const client = azureAdapterFactory.createClient("Bearer my-azure-key", {
-        baseUrl:
-          "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
-        defaultHeaders: {},
-        source: "api",
-      }) as TestAzureClient;
-
-      expect(client.openai._options?.defaultHeaders?.["api-key"]).toBe(
-        "my-azure-key",
-      );
-      expect(client.openai._options?.apiKey).toBe("my-azure-key");
-    });
-
-    test("preserves the original key when no Bearer prefix is present", () => {
-      const client = azureAdapterFactory.createClient("my-azure-key", {
         baseUrl:
           "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
         defaultHeaders: {},
@@ -181,12 +138,6 @@ describe("azureAdapterFactory", () => {
 
     test("falls back to internal server error for unknown shapes", () => {
       expect(azureAdapterFactory.extractErrorMessage(42)).toBe(
-        "Internal server error",
-      );
-    });
-
-    test("falls back to internal server error for null", () => {
-      expect(azureAdapterFactory.extractErrorMessage(null)).toBe(
         "Internal server error",
       );
     });

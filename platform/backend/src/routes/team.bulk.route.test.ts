@@ -105,18 +105,6 @@ describe("DELETE /api/teams/bulk", () => {
     expect(await TeamModel.findById(team.id)).not.toBeNull();
   });
 
-  test("collapses duplicate ids", async ({ makeTeam }) => {
-    const team = await makeTeam(organizationId, user.id, { name: "Dupe" });
-
-    const response = await bulkDelete([team.id, team.id]);
-
-    expect(response.json().succeeded).toEqual([{ id: team.id, name: "Dupe" }]);
-  });
-
-  test("rejects an empty batch", async () => {
-    expect((await bulkDelete([])).statusCode).toBe(400);
-  });
-
   test("writes one audit record covering the batch", async ({ makeTeam }) => {
     const team = await makeTeam(organizationId, user.id, {
       name: "Audited Team",

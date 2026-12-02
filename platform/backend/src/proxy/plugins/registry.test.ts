@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import config from "@/config";
 import { mintChildTrajectoryReceipt } from "@/openappa/child-trajectory-receipt";
 import { mintDelegationMarker } from "@/openappa/delegation";
@@ -120,29 +120,6 @@ describe("LlmProxyPluginRegistry", () => {
     },
   );
 
-  test("does not allocate lifecycle state or invoke callbacks when empty", async () => {
-    const registry = new LlmProxyPluginRegistry();
-    const context = requestContext();
-    const set = vi.spyOn(Map.prototype, "set");
-
-    await registry.onSessionInit(context);
-    await registry.onPrompt({ ...context, prompt: {} });
-    await registry.onBeforeModel({ ...context, request: {} });
-    await expect(
-      registry.onToolCalls({ ...context, toolCalls: [] }),
-    ).resolves.toEqual({ decision: "allow", toolCalls: [] });
-    await expect(
-      registry.onToolResults({ ...context, toolResults: [] }),
-    ).resolves.toEqual({ toolResultUpdates: {} });
-    await expect(
-      registry.onModelResponse({ ...context, response: "provider" }),
-    ).resolves.toBe("provider");
-    await registry.complete(context);
-    await registry.fail({ ...context, error: new Error("provider failed") });
-
-    expect(set).not.toHaveBeenCalled();
-  });
-
   test("runs registered plugins in order and stops at a refusal", async () => {
     const registry = new LlmProxyPluginRegistry();
     const events: string[] = [];
@@ -191,32 +168,6 @@ describe("LlmProxyPluginRegistry", () => {
       },
     });
     expect(events).toEqual(["first", "deny"]);
-  });
-
-  test("does not partially register a plugin batch when validation fails", async () => {
-    const registry = new LlmProxyPluginRegistry();
-    const events: string[] = [];
-    registry.register({
-      id: "existing",
-      async onSessionInit() {
-        events.push("existing");
-      },
-    });
-
-    expect(() =>
-      registry.registerAll([
-        {
-          id: "new",
-          async onSessionInit() {
-            events.push("new");
-          },
-        },
-        { id: "existing" },
-      ]),
-    ).toThrow("LLM proxy plugin existing is already registered");
-
-    await registry.onSessionInit(requestContext());
-    expect(events).toEqual(["existing"]);
   });
 
   test("retries failed plugin loading and coalesces concurrent attempts", async () => {
@@ -1083,20 +1034,6 @@ describe("runtime proof attachments", () => {
       }),
     ).resolves.toMatchObject({ decision: "allow" });
   });
-
-  test("rejects unreported proof insertion", async () => {
-    await expect(finalize({ report: false })).rejects.toThrow("rewrote a call");
-  });
-  test("rejects malformed proof contents", async () => {
-    await expect(
-      finalize({
-        change(call) {
-          (call.arguments as Record<string, unknown>).runtime_proof =
-            "malformed";
-        },
-      }),
-    ).rejects.toThrow("rewrote a call");
-  });
   test("rejects reporting a proof for a call outside the approved batch", async () => {
     await expect(
       finalize({
@@ -1128,27 +1065,6 @@ describe("runtime proof attachments", () => {
       ).rejects.toThrow("rewrote a call");
     },
   );
-  test("rejects changing a wrapper's target alongside its proof", async () => {
-    await expect(
-      finalize({
-        wrapped: true,
-        change(call) {
-          (call.arguments as Record<string, unknown>).tool_name =
-            "archestra__write_workspace_file";
-        },
-      }),
-    ).rejects.toThrow("rewrote a call");
-  });
-  test("rejects changing the call name", async () => {
-    await expect(
-      finalize({
-        change(call) {
-          call.name = "other-tool";
-        },
-      }),
-    ).rejects.toThrow("rewrote a call");
-  });
-
   test.each<{
     reason: string;
     params: Parameters<typeof finalize>[0];

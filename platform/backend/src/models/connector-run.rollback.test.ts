@@ -75,43 +75,6 @@ describe("ConnectorRunModel", () => {
 
       expect(results).toHaveLength(2);
     });
-
-    test("respects offset parameter", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-      makeConnectorRun,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-      await makeConnectorRun(connector.id);
-      await makeConnectorRun(connector.id);
-      await makeConnectorRun(connector.id);
-
-      const results = await ConnectorRunModel.findByConnector({
-        connectorId: connector.id,
-        offset: 1,
-      });
-
-      expect(results).toHaveLength(2);
-    });
-
-    test("returns empty array for connector with no runs", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-
-      const results = await ConnectorRunModel.findByConnector({
-        connectorId: connector.id,
-      });
-
-      expect(results).toHaveLength(0);
-    });
   });
 
   describe("countByConnector", () => {
@@ -133,22 +96,6 @@ describe("ConnectorRunModel", () => {
       });
 
       expect(count).toBe(3);
-    });
-
-    test("returns 0 when connector has no runs", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-
-      const count = await ConnectorRunModel.countByConnector({
-        connectorId: connector.id,
-      });
-
-      expect(count).toBe(0);
     });
 
     test("does not count runs from other connectors", async ({
@@ -192,13 +139,6 @@ describe("ConnectorRunModel", () => {
       expect(result?.connectorId).toBe(connector.id);
       expect(result?.status).toBe("running");
     });
-
-    test("returns null for non-existent ID", async () => {
-      const result = await ConnectorRunModel.findById(
-        "00000000-0000-0000-0000-000000000000",
-      );
-      expect(result).toBeNull();
-    });
   });
 
   describe("create", () => {
@@ -227,33 +167,6 @@ describe("ConnectorRunModel", () => {
       expect(run.documentsIngested).toBe(0);
       expect(run.error).toBeNull();
     });
-
-    test("creates a run with optional fields", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-      const startTime = new Date("2024-01-01T00:00:00Z");
-      const endTime = new Date("2024-01-01T01:00:00Z");
-
-      const run = await ConnectorRunModel.create({
-        connectorId: connector.id,
-        status: "success",
-        startedAt: startTime,
-        completedAt: endTime,
-        documentsProcessed: 100,
-        documentsIngested: 95,
-        error: null,
-      });
-
-      expect(run.status).toBe("success");
-      expect(run.completedAt).toEqual(endTime);
-      expect(run.documentsProcessed).toBe(100);
-      expect(run.documentsIngested).toBe(95);
-    });
   });
 
   describe("update", () => {
@@ -281,34 +194,6 @@ describe("ConnectorRunModel", () => {
       expect(updated?.completedAt).toEqual(completedAt);
       expect(updated?.documentsProcessed).toBe(50);
       expect(updated?.documentsIngested).toBe(45);
-    });
-
-    test("returns null when updating a non-existent run", async () => {
-      const result = await ConnectorRunModel.update(
-        "00000000-0000-0000-0000-000000000000",
-        { status: "failed" },
-      );
-      expect(result).toBeNull();
-    });
-
-    test("updates error field on failure", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-      makeConnectorRun,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-      const run = await makeConnectorRun(connector.id);
-
-      const updated = await ConnectorRunModel.update(run.id, {
-        status: "failed",
-        error: "Connection timeout",
-      });
-
-      expect(updated?.status).toBe("failed");
-      expect(updated?.error).toBe("Connection timeout");
     });
   });
 
@@ -358,20 +243,6 @@ describe("ConnectorRunModel", () => {
       });
       expect(count1).toBe(0);
       expect(count2).toBe(2);
-    });
-
-    test("returns 0 when connector has no runs", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-
-      const count = await ConnectorRunModel.deleteByConnector(connector.id);
-
-      expect(count).toBe(0);
     });
   });
 

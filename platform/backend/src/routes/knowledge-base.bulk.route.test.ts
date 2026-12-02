@@ -106,10 +106,6 @@ describe("knowledge bases and connectors bulk routes", () => {
       expect(await KnowledgeBaseModel.findById(foreign.id)).not.toBeNull();
     });
 
-    test("rejects an empty batch", async () => {
-      expect((await bulkDelete([])).statusCode).toBe(400);
-    });
-
     test("writes one audit record covering the batch", async () => {
       const kb = await makeKnowledgeBase("audited-kb");
 

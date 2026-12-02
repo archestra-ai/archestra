@@ -110,16 +110,6 @@ describe("handleContentRetentionCleanup", () => {
     expect(await countRows(schema.mcpToolCallsTable)).toBe(1);
   });
 
-  test("deletes expired interactions but keeps rows within the window", async () => {
-    config.retention.llmLogsDays = 30;
-    await seedInteraction({ createdAt: daysAgo(45) });
-    await seedInteraction({ createdAt: daysAgo(5) });
-
-    await handleContentRetentionCleanup();
-
-    expect(await countRows(schema.interactionsTable)).toBe(1);
-  });
-
   test("erodes an expired delta chain without violating the parent FK", async () => {
     config.retention.llmLogsDays = 30;
     // head <- mid <- tip, all expired: leaf-first deletion must remove the

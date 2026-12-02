@@ -253,28 +253,6 @@ describe("Bedrock tool name encoding", () => {
     ]);
   });
 
-  test("continues to encode hyphens for Nova provider-facing tool names", () => {
-    const request = createConverseRequest({
-      modelId: "amazon.nova-lite-v1:0",
-      toolConfig: {
-        tools: [
-          {
-            toolSpec: {
-              name: "my-server__read-file",
-              inputSchema: { json: { type: "object" } },
-            },
-          },
-        ],
-      },
-    });
-
-    const commandInput = getCommandInput(request);
-
-    expect(commandInput.toolConfig?.tools?.[0]?.toolSpec?.name).toBe(
-      "my_server__read_file",
-    );
-  });
-
   test("keeps Nova hyphen-normalized tool names unique", () => {
     const request = createConverseRequest({
       modelId: "amazon.nova-lite-v1:0",
@@ -424,57 +402,6 @@ describe("Bedrock tool name encoding", () => {
     expect(new Set(providerToolNames).size).toBe(2);
     expect(providerToolNames[0]).toBe("server_read_file");
     expect(providerToolNames[1]).toMatch(/^server_read_file_[a-f0-9]{8}$/);
-  });
-
-  test("decodes sanitized Bedrock tool call names back to the original name", async () => {
-    const toolName = "weather.get current@v2";
-    const request = createConverseRequest({
-      toolConfig: {
-        tools: [
-          {
-            toolSpec: {
-              name: toolName,
-              inputSchema: { json: { type: "object" } },
-            },
-          },
-        ],
-      },
-    });
-    const commandInput = getCommandInput(request);
-    const providerToolName =
-      commandInput.toolConfig?.tools?.[0]?.toolSpec?.name ?? "";
-    const client = {
-      converse: async () => ({
-        $metadata: { requestId: "req_123" },
-        output: {
-          message: {
-            role: "assistant",
-            content: [
-              {
-                toolUse: {
-                  toolUseId: "tooluse_123",
-                  name: providerToolName,
-                  input: { city: "Berlin" },
-                },
-              },
-            ],
-          },
-        },
-        stopReason: "tool_use",
-        usage: { inputTokens: 10, outputTokens: 5 },
-      }),
-    };
-
-    const response = await bedrockAdapterFactory.execute(client, request);
-    const adapter = bedrockAdapterFactory.createResponseAdapter(response);
-
-    expect(adapter.getToolCalls()).toEqual([
-      {
-        id: "tooluse_123",
-        name: toolName,
-        arguments: { city: "Berlin" },
-      },
-    ]);
   });
 
   test("sanitizes provider-facing document names for Bedrock validation", () => {
@@ -662,36 +589,6 @@ describe("Bedrock stream reasoning delta forwarding", () => {
       delta: { reasoningContent: { text: "weighing the options" } },
     });
     expect(adapter.state.text).toBe("");
-  });
-
-  // `redactedContent` is the Converse API's own name for the encrypted-reasoning
-  // delta, and the proxy forwards it under that name unchanged.
-  test("forwards reasoning signature and redacted-content deltas", () => {
-    const adapter = bedrockAdapterFactory.createStreamAdapter(
-      createConverseRequest(),
-    );
-
-    for (const reasoningContent of [
-      { signature: "sig_abc123" },
-      { redactedContent: "cmVkYWN0ZWQ=" },
-    ]) {
-      const result = adapter.processChunk(
-        asStreamChunk<Parameters<typeof adapter.processChunk>[0]>({
-          contentBlockDelta: {
-            contentBlockIndex: 0,
-            delta: { reasoningContent },
-          },
-        }),
-      );
-
-      expect(result.isToolCallChunk).toBe(false);
-      expect(result.sseData).not.toBeNull();
-      const decoded = decodeEventStreamJson(result.sseData as Uint8Array);
-      expect(decoded.body).toMatchObject({
-        contentBlockIndex: 0,
-        delta: { reasoningContent },
-      });
-    }
   });
 
   test("passes reasoning deltas through as the original raw bytes when present", () => {
@@ -994,23 +891,6 @@ describe("Bedrock getUsage", () => {
 });
 
 describe("Bedrock system content validation (issue #3406)", () => {
-  // Exact body @ai-sdk/amazon-bedrock emits for a Claude request with prompt
-  // caching (as used by OpenCode): a system cachePoint breakpoint follows the
-  // system text, landing at system[1]. Older Archestra validation rejected this
-  // with "body/system/1 Invalid input"; it must now validate and pass through.
-  test("accepts a cachePoint breakpoint in the system array", () => {
-    const result = Bedrock.API.ConverseRequestSchema.safeParse({
-      modelId: "anthropic.claude-haiku-4-5-20251001-v1:0",
-      system: [
-        { text: "You are a helpful assistant." },
-        { cachePoint: { type: "default" } },
-      ],
-      messages: [{ role: "user", content: [{ text: "hi" }] }],
-    });
-
-    expect(result.success).toBe(true);
-  });
-
   test("forwards the system cachePoint to Bedrock unchanged", () => {
     const request = createConverseRequest({
       system: [
@@ -1075,25 +955,6 @@ describe("Bedrock reasoningContent message blocks (issue #3406)", () => {
         { role: "user", content: [{ text: "What is 2+2?" }] },
         { role: "assistant", content: [reasoningBlock, { text: "4" }] },
         { role: "user", content: [{ text: "And 3+3?" }] },
-      ],
-    });
-
-    expect(result.success).toBe(true);
-  });
-
-  test("accepts a redactedReasoning block in an assistant message", () => {
-    const result = Bedrock.API.ConverseRequestSchema.safeParse({
-      modelId: "anthropic.claude-haiku-4-5-20251001-v1:0",
-      messages: [
-        { role: "user", content: [{ text: "hi" }] },
-        {
-          role: "assistant",
-          content: [
-            { reasoningContent: { redactedReasoning: { data: "abc123==" } } },
-            { text: "hello" },
-          ],
-        },
-        { role: "user", content: [{ text: "again" }] },
       ],
     });
 

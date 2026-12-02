@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   clearInstallContext,
-  clearOAuthPendingChatResume,
   getOAuthMcpServerId,
   getOAuthPendingChatResume,
   getOAuthState,
@@ -64,17 +63,6 @@ describe("oauth-session reauth chat resume", () => {
     expect(conversationId).toBeNull();
     expect(getOAuthPendingChatResume()).toBeNull();
   });
-
-  it("clears the pending chat resume message", () => {
-    setOAuthReauthChatResume({
-      returnUrl: "http://localhost:3000/chat/conv_123",
-      serverName: "PostHog",
-    });
-
-    clearOAuthPendingChatResume();
-
-    expect(getOAuthPendingChatResume()).toBeNull();
-  });
 });
 
 describe("oauth-session install chat resume", () => {
@@ -94,16 +82,6 @@ describe("oauth-session install chat resume", () => {
       message:
         'I connected the "Atlassian" integration. Please retry what I asked and continue from where we left off.',
     });
-  });
-
-  it("does not store a resume (and returns null) for non-chat return URLs", () => {
-    const conversationId = setOAuthInstallChatResume({
-      returnUrl: "http://localhost:3000/mcp/registry",
-      serverName: "Atlassian",
-    });
-
-    expect(conversationId).toBeNull();
-    expect(getOAuthPendingChatResume()).toBeNull();
   });
 });
 

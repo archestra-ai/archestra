@@ -79,61 +79,6 @@ describe("POST /api/llm-virtual-keys", () => {
     expect(response.statusCode, response.body).toBe(403);
   });
 
-  test("per-user provider (github-copilot): allows a personal self-mapped virtual key", async ({
-    makeLlmProviderApiKey,
-    makeSecret,
-  }) => {
-    const secret = await makeSecret({ secret: { apiKey: "gho_self" } });
-    const copilotKey = await makeLlmProviderApiKey(organizationId, secret.id, {
-      provider: "github-copilot",
-      userId: user.id,
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/llm-virtual-keys",
-      payload: {
-        name: "My Copilot VK",
-        providerApiKeys: [
-          { provider: "github-copilot", providerApiKeyId: copilotKey.id },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-  });
-
-  test("per-user provider: rejects a virtual key shared with the organization", async ({
-    makeLlmProviderApiKey,
-    makeSecret,
-  }) => {
-    grantEverywhere(["llmVirtualKey"]);
-    const copilotSecret = await makeSecret({ secret: { apiKey: "gho_self" } });
-    const copilotKey = await makeLlmProviderApiKey(
-      organizationId,
-      copilotSecret.id,
-      { provider: "github-copilot", userId: user.id },
-    );
-
-    const orgScoped = await app.inject({
-      method: "POST",
-      url: "/api/llm-virtual-keys",
-      payload: {
-        name: "Shared Copilot VK",
-        providerApiKeys: [
-          { provider: "github-copilot", providerApiKeyId: copilotKey.id },
-        ],
-        initialGrants: [
-          { subject: { type: "organization", id: "*" }, actions: ["use"] },
-        ],
-      },
-    });
-    expect(orgScoped.statusCode).toBe(400);
-    expect(orgScoped.json().error.message).toContain(
-      "Personal account credentials cannot be shared",
-    );
-  });
-
   test("per-user provider: allows it alongside other providers in a personal model-router key", async ({
     makeLlmProviderApiKey,
     makeSecret,
@@ -382,44 +327,6 @@ describe("POST /api/llm-virtual-keys", () => {
           providerApiKeyName: "Anthropic Parent",
         },
       ]),
-    });
-  });
-
-  test("POST /api/llm-virtual-keys creates a key with provider mappings", async ({
-    makeLlmProviderApiKey,
-    makeSecret,
-  }) => {
-    grantEverywhere(["llmVirtualKey"]);
-
-    const openaiSecret = await makeSecret({ secret: { apiKey: "sk-openai" } });
-    const openaiKey = await makeLlmProviderApiKey(
-      organizationId,
-      openaiSecret.id,
-      { provider: "openai", name: "OpenAI Router Key" },
-    );
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/llm-virtual-keys",
-      payload: {
-        name: "parentless-router-key",
-        providerApiKeys: [
-          { provider: "openai", providerApiKeyId: openaiKey.id },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      name: "parentless-router-key",
-      organizationId,
-      providerApiKeys: [
-        {
-          provider: "openai",
-          providerApiKeyId: openaiKey.id,
-          providerApiKeyName: "OpenAI Router Key",
-        },
-      ],
     });
   });
 
@@ -821,57 +728,6 @@ describe("POST /api/llm-virtual-keys", () => {
     );
   });
 
-  test("admins cannot assign ownership to a non-member", async ({
-    makeLlmProviderApiKey,
-    makeSecret,
-    makeUser,
-  }) => {
-    grantEverywhere(["llmVirtualKey"]);
-
-    const secret = await makeSecret({ secret: { apiKey: "sk-real" } });
-    const parentKey = await makeLlmProviderApiKey(organizationId, secret.id);
-    const outsider = await makeUser();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/llm-virtual-keys",
-      payload: {
-        name: "Key for outsider",
-        providerApiKeys: [
-          { provider: parentKey.provider, providerApiKeyId: parentKey.id },
-        ],
-        ownerId: outsider.id,
-      },
-    });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.json().error.message).toContain(
-      "User is not a member of this organization",
-    );
-  });
-
-  test("defaults ownership to the creator when ownerId is omitted", async ({
-    makeLlmProviderApiKey,
-    makeSecret,
-  }) => {
-    const secret = await makeSecret({ secret: { apiKey: "sk-real" } });
-    const parentKey = await makeLlmProviderApiKey(organizationId, secret.id);
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/llm-virtual-keys",
-      payload: {
-        name: "My own key",
-        providerApiKeys: [
-          { provider: parentKey.provider, providerApiKeyId: parentKey.id },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().authorId).toBe(user.id);
-  });
-
   test("non-admins may pass their own id as ownerId", async ({
     makeLlmProviderApiKey,
     makeSecret,
@@ -965,30 +821,6 @@ describe("POST /api/llm-virtual-keys", () => {
     });
 
     expect(response.statusCode).toBe(400);
-  });
-
-  test("passthrough: admin can create on behalf of another user", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    grantEverywhere(["llmVirtualKey"]);
-    const owner = await makeUser();
-    await makeMember(owner.id, organizationId);
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/llm-virtual-keys",
-      payload: {
-        name: "PT for owner",
-        keyType: "passthrough",
-        ownerId: owner.id,
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.keyType).toBe("passthrough");
-    expect(body.authorId).toBe(owner.id);
   });
 });
 

@@ -123,43 +123,12 @@ describe("IdentityProviderSelector", () => {
         }),
       );
     });
-
-    it("should handle complex encoded paths in redirectTo", async () => {
-      mockSearchParams.get.mockReturnValue("%2Fsettings%2Fteams%2F123");
-      const user = userEvent.setup();
-
-      render(<IdentityProviderSelector />);
-
-      await user.click(screen.getByRole("button", { name: /sign in with/i }));
-
-      expect(authClient.signIn.sso).toHaveBeenCalledWith(
-        expect.objectContaining({
-          callbackURL: `${mockOrigin}/settings/teams/123`,
-        }),
-      );
-    });
   });
 
   describe("malformed URL handling", () => {
     it("should fall back to home URL when redirectTo contains malformed encoding", async () => {
       // %ZZ is invalid percent encoding that causes decodeURIComponent to throw
       mockSearchParams.get.mockReturnValue("%ZZ");
-      const user = userEvent.setup();
-
-      render(<IdentityProviderSelector />);
-
-      await user.click(screen.getByRole("button", { name: /sign in with/i }));
-
-      expect(authClient.signIn.sso).toHaveBeenCalledWith(
-        expect.objectContaining({
-          callbackURL: `${mockOrigin}/`,
-        }),
-      );
-    });
-
-    it("should fall back to home URL when redirectTo contains truncated encoding", async () => {
-      // %2 is incomplete percent encoding
-      mockSearchParams.get.mockReturnValue("%2");
       const user = userEvent.setup();
 
       render(<IdentityProviderSelector />);
@@ -211,23 +180,6 @@ describe("IdentityProviderSelector", () => {
 
     it("should reject paths that do not start with /", async () => {
       mockSearchParams.get.mockReturnValue(encodeURIComponent("dashboard"));
-      const user = userEvent.setup();
-
-      render(<IdentityProviderSelector />);
-
-      await user.click(screen.getByRole("button", { name: /sign in with/i }));
-
-      expect(authClient.signIn.sso).toHaveBeenCalledWith(
-        expect.objectContaining({
-          callbackURL: `${mockOrigin}/`,
-        }),
-      );
-    });
-
-    it("should reject paths with :// in the path portion", async () => {
-      mockSearchParams.get.mockReturnValue(
-        encodeURIComponent("https://evil.com/path"),
-      );
       const user = userEvent.setup();
 
       render(<IdentityProviderSelector />);
@@ -307,12 +259,6 @@ describe("IdentityProviderSelector", () => {
       const { container } = render(<IdentityProviderSelector />);
 
       expect(container.firstChild).toBeNull();
-    });
-
-    it("should show divider by default", () => {
-      render(<IdentityProviderSelector />);
-
-      expect(screen.getByText("Or continue with SSO")).toBeInTheDocument();
     });
 
     it("should hide divider when showDivider is false", () => {

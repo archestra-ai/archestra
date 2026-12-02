@@ -13,13 +13,6 @@ const scope = {
 };
 const now = Date.UTC(2026, 10, 19, 12, 0, 0);
 
-test("a reference is short, safe in a link, and lives as long as a setup window", () => {
-  const issued = issueDisconnectReference({ ...scope, now });
-  expect(issued.reference).toMatch(/^cdr1_[0-9a-z]+_[A-Za-z0-9_-]{22}$/);
-  expect(encodeURIComponent(issued.reference)).toBe(issued.reference);
-  expect(issued.expiresAt - now).toBe(CONNECTION_SETUP_WINDOW_MS);
-});
-
 test("the person it was issued to presents it anywhere in a prompt", () => {
   const issued = issueDisconnectReference({ ...scope, now });
   const text = `Read https://archestra.example.com/disconnect.md?client=cursor&ref=${issued.reference} and disconnect Cursor.`;

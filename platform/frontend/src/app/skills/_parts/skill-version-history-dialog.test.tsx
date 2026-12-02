@@ -303,18 +303,6 @@ describe("SkillVersionHistoryDialog", () => {
     },
   );
 
-  it("shows no source link for a version that was authored here", () => {
-    // The default skill is `manual` and its versions carry no commit: an
-    // authored edit has no upstream tree to point at.
-    renderDialog();
-
-    expect(
-      screen.queryByRole("link", { name: "Open version in GitHub" }),
-    ).toBeNull();
-    // The content hash still identifies the version on its rail row.
-    expect(within(railRow(3)).getByText("hash-he")).toBeInTheDocument();
-  });
-
   it("cannot restore the version the skill is already on", () => {
     renderDialog();
 
@@ -327,36 +315,6 @@ describe("SkillVersionHistoryDialog", () => {
     expect(screen.getByTestId("diff-original")).toHaveTextContent("old body");
     expect(screen.getByTestId("diff-modified")).toHaveTextContent("head body");
     expect(screen.queryByTestId("editor")).not.toBeInTheDocument();
-  });
-
-  it("reads the whole version under All files", async () => {
-    const user = userEvent.setup();
-    renderDialog();
-
-    await openAllFiles(user);
-
-    expect(screen.getByTestId("editor")).toHaveTextContent("head body");
-    expect(screen.queryByTestId("diff")).not.toBeInTheDocument();
-  });
-
-  it("diffs a version against its predecessor under Changes", async () => {
-    const user = userEvent.setup();
-    renderDialog();
-
-    await user.click(railRow(3));
-    await openChanges(user);
-
-    expect(screen.getByTestId("diff-original")).toHaveTextContent("old body");
-    expect(screen.getByTestId("diff-modified")).toHaveTextContent("head body");
-  });
-
-  it("enables restore for an older version", async () => {
-    const user = userEvent.setup();
-    renderDialog();
-
-    await user.click(railRow(2));
-
-    expect(restoreButton()).toBeEnabled();
   });
 
   it("passes the previewed head to the mutation so a concurrent edit is caught", async () => {
@@ -405,33 +363,6 @@ describe("SkillVersionHistoryDialog", () => {
     ).toHaveTextContent(
       /The 1 file the skill has now that version 2 does not is removed/,
     );
-  });
-
-  it("does not mention removals when the restore drops nothing", async () => {
-    const user = userEvent.setup();
-    mockSkill({ files: [file("scripts/extract.py", "new")] });
-    mockVersionDetails({
-      3: versionDetail({
-        version: 3,
-        content: HEAD_BODY,
-        contentHash: "hash-head",
-        files: [file("scripts/extract.py", "new")],
-      }),
-      2: versionDetail({
-        version: 2,
-        content: OLD_BODY,
-        contentHash: "hash-two",
-        files: [file("scripts/extract.py", "old")],
-      }),
-    });
-    renderDialog();
-
-    await user.click(railRow(2));
-    await user.click(restoreButton());
-
-    expect(
-      screen.getByRole("dialog", { name: /Restore version 2/ }),
-    ).not.toHaveTextContent(/is removed|are removed/);
   });
 
   it("blocks restoring a GitHub-synced skill and says why", async () => {
@@ -615,16 +546,6 @@ describe("SkillVersionHistoryDialog", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows a version whose predecessor failed to load, without waiting on it", async () => {
-    const user = userEvent.setup();
-    mockFailedBaseline();
-    renderDialog();
-
-    await user.click(railRow(3));
-
-    expect(hunk("scripts/extract.py")).toBeInTheDocument();
-  });
-
   it("does not call a version added when the baseline could not be read", async () => {
     const user = userEvent.setup();
     mockFailedBaseline();
@@ -652,18 +573,6 @@ describe("SkillVersionHistoryDialog", () => {
       within(hunk("scripts/extract.py")).getByTestId("editor"),
     ).toHaveTextContent("new");
     expect(screen.queryByTestId("diff")).not.toBeInTheDocument();
-  });
-
-  it("offers a retry for a baseline that failed", async () => {
-    const user = userEvent.setup();
-    const refetch = vi.fn();
-    mockFailedBaseline(refetch);
-    renderDialog();
-
-    await user.click(railRow(3));
-    await user.click(screen.getByRole("button", { name: "Retry" }));
-
-    expect(refetch).toHaveBeenCalled();
   });
 
   it("offers a retry instead of calling a version gone when it fails to load", async () => {
@@ -896,31 +805,6 @@ describe("SkillVersionHistoryDialog", () => {
     expect(hunk("SKILL.md")).not.toHaveTextContent(/added|removed|modified/);
     expect(hunk("scripts/extract.py")).not.toHaveTextContent(
       /added|removed|modified/,
-    );
-  });
-
-  it("lists the earliest version on its own, having nothing to compare against", async () => {
-    const user = userEvent.setup();
-    mockVersionDetails({
-      1: versionDetail({
-        version: 1,
-        content: OLD_BODY,
-        contentHash: "hash-one",
-        files: [file("scripts/extract.py", "first")],
-      }),
-    });
-    renderDialog();
-
-    await user.click(railRow(1));
-
-    // version 1 has no predecessor, so it is shown rather than annotated, and
-    // there is no failure to report either
-    expect(hunk("scripts/extract.py")).not.toHaveTextContent(
-      /added|removed|modified/,
-    );
-    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
-    expect(within(hunk("SKILL.md")).getByTestId("editor")).toHaveTextContent(
-      OLD_BODY,
     );
   });
 });

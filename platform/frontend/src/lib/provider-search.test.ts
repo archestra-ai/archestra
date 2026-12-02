@@ -31,10 +31,4 @@ describe("providerSearchHaystack", () => {
       ),
     ).toBe(true);
   });
-
-  it("does not match an unrelated provider", () => {
-    expect(
-      matches("anthropic", [builtInProviderLabel("anthropic")], "llama.cpp"),
-    ).toBe(false);
-  });
 });

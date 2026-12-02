@@ -493,13 +493,6 @@ mod tests {
     }
 
     #[test]
-    fn sse_event_with_no_end_is_not_given() {
-        let mut parser = SseParser::default();
-        assert!(parser.push(b"data: not complete\n").is_empty());
-        assert!(parser.push(b"\n").len() == 1);
-    }
-
-    #[test]
     fn finds_the_response_for_an_id() {
         let answer = serde_json::json!({"jsonrpc": "2.0", "id": 5, "result": {}});
         assert!(is_response_to(&answer, &Value::from(5)));

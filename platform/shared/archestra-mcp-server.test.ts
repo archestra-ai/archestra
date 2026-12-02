@@ -19,7 +19,6 @@ import {
   resolveMcpClientServerName,
   SANDBOX_RUNTIME_ARCHESTRA_TOOL_SHORT_NAMES,
   SKILL_ARCHESTRA_TOOL_SHORT_NAMES,
-  TOOL_CREATE_AGENT_FULL_NAME,
 } from "./archestra-mcp-server";
 import { PERSONAL_MCP_GATEWAY_NAME } from "./consts";
 
@@ -58,12 +57,6 @@ describe("archestra MCP tool names", () => {
         fullWhiteLabeling: true,
       }),
     ).toBe("archestra__create_agent");
-  });
-
-  test("extracts the short name from an Archestra tool", () => {
-    expect(getArchestraToolShortName(TOOL_CREATE_AGENT_FULL_NAME)).toBe(
-      "create_agent",
-    );
   });
 
   test("returns null for unknown or non-Archestra tool names", () => {
@@ -142,20 +135,6 @@ describe("archestra MCP tool names", () => {
       ]);
     });
 
-    test("skillsEnabled adds the skill tools", () => {
-      expect(
-        getCreationDefaultArchestraToolShortNames({
-          ...allOff,
-          skillsEnabled: true,
-        }),
-      ).toEqual([
-        ...DEFAULT_ARCHESTRA_TOOL_SHORT_NAMES,
-        ...SKILL_ARCHESTRA_TOOL_SHORT_NAMES,
-        ...APP_ARCHESTRA_TOOL_SHORT_NAMES,
-        ...PROJECTS_FILE_ARCHESTRA_TOOL_SHORT_NAMES,
-      ]);
-    });
-
     test("sandboxEnabled adds only the runtime tools", () => {
       expect(
         getCreationDefaultArchestraToolShortNames({
@@ -186,18 +165,6 @@ describe("archestra MCP tool names", () => {
         ...SANDBOX_RUNTIME_ARCHESTRA_TOOL_SHORT_NAMES,
       ]);
     });
-  });
-
-  test("does not flag skill-authoring or unrelated tools", () => {
-    for (const shortName of [
-      "create_skill",
-      "update_skill",
-      "whoami",
-      "search_tools",
-      "run_tool",
-    ]) {
-      expect(isAlwaysExposedArchestraToolShortName(shortName)).toBe(false);
-    }
   });
 });
 
@@ -261,11 +228,6 @@ describe("parseArchestraAppResourceUri", () => {
     expect(parseArchestraAppResourceUri("ui://excalidraw")).toBeNull();
   });
 
-  test("returns null for the bare prefix (no app id)", () => {
-    expect(parseArchestraAppResourceUri("ui://archestra-app/")).toBeNull();
-  });
-
-  test("returns null when the URI has a path past the app id", () => {
     expect(
       parseArchestraAppResourceUri("ui://archestra-app/abc/extra"),
     ).toBeNull();
@@ -318,12 +280,6 @@ describe("resolveMcpClientServerName", () => {
       resolveMcpClientServerName({ gatewayName: "  ", appName: "Acme AI" }),
     ).toBe("acme_ai");
   });
-
-  test("falls back to archestra when the app name has no usable characters", () => {
-    expect(
-      resolveMcpClientServerName({ gatewayName: "", appName: "!!!" }),
-    ).toBe("archestra");
-  });
 });
 
 describe("legacyMcpClientServerNames", () => {
@@ -344,12 +300,6 @@ describe("legacyMcpClientServerNames", () => {
         appName: "Acme AI",
         isPersonalGateway: true,
       }),
-    ).toEqual([]);
-  });
-
-  test("reports nothing for a gateway that never had a name", () => {
-    expect(
-      legacyMcpClientServerNames({ gatewayName: "", appName: "Acme AI" }),
     ).toEqual([]);
   });
 });

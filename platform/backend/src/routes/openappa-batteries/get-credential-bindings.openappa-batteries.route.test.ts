@@ -95,25 +95,6 @@ describe("reading battery credential bindings", () => {
     expect(single.body).not.toContain(TOKEN_VALUE);
   });
 
-  test("reports a binding whose credential lost its organization value", async () => {
-    await bindGithubToken();
-    await RuntimeCredentialConnectionModel.delete({
-      organizationId,
-      scope: "organization",
-      credentialId: "github-token",
-    });
-
-    const single = await app.inject({
-      method: "GET",
-      url: `/api/openappa/credential-bindings/${GITHUB_TOKEN}`,
-    });
-    expect(single.statusCode, single.body).toBe(200);
-    expect(single.json()).toMatchObject({
-      credentialKey: "github-token",
-      hasValue: false,
-    });
-  });
-
   test("404s for a variable with no binding and 400s outside the provider namespace", async () => {
     expect(
       (

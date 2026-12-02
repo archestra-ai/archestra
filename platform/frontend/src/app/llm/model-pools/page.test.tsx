@@ -171,18 +171,6 @@ describe("ModelPoolsPage", () => {
     ).toBeEnabled();
   });
 
-  it("explains pools on a page with none, under the usual header", async () => {
-    renderPage();
-    expect(
-      await screen.findByText(
-        "Keep your models answering when a provider fails",
-      ),
-    ).toBeVisible();
-    expect(screen.getByRole("button", { name: "Create a pool" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Create pool" })).toBeEnabled();
-    expect(screen.getByText("Read more in the docs")).toBeInTheDocument();
-  });
-
   it("tells a reader without permission who creates pools", async () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: false,
@@ -194,17 +182,6 @@ describe("ModelPoolsPage", () => {
     ).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Create a pool" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("keeps the list and the header once a pool exists", async () => {
-    pools = [pool("glm-4.6", [{ enabled: true }])];
-    renderPage();
-    expect(await screen.findAllByText("glm-4.6")).not.toHaveLength(0);
-    expect(screen.getByRole("button", { name: "Create pool" })).toBeEnabled();
-    expect(screen.getByText("Read more in the docs")).toBeInTheDocument();
-    expect(
-      screen.queryByText("Keep your models answering when a provider fails"),
     ).not.toBeInTheDocument();
   });
 

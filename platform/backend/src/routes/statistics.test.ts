@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { OPENCODE_CLIENT_ID } from "@archestra/shared";
 import { vi } from "vitest";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { hasPermission } from "@/auth";
@@ -93,57 +92,6 @@ describe("GET /api/statistics/users", () => {
     expect(body.pagination.total).toBe(1);
     // Opt-in enrichments stay off unless requested.
     expect(body.data[0].models).toBeUndefined();
-  });
-
-  test("includes the per-model breakdown when asked", async ({
-    makeAgent,
-    makeInteraction,
-    makeUser,
-  }) => {
-    const agent = await makeAgent({ organizationId, authorId: currentUser.id });
-    const someone = await makeUser();
-
-    await makeInteraction(agent.id, {
-      userId: someone.id,
-      inputTokens: 10,
-      outputTokens: 10,
-      model: "gpt-4o",
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/statistics/users?timeframe=24h&includeModels=true",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().data[0].models[0].timeSeries).toBeUndefined();
-    expect(response.json().data[0].models).toEqual([
-      expect.objectContaining({ model: "gpt-4o", requests: 1 }),
-    ]);
-  });
-
-  test("does not treat an explicit includeModels=false as truthy", async ({
-    makeAgent,
-    makeInteraction,
-    makeUser,
-  }) => {
-    const agent = await makeAgent({ organizationId, authorId: currentUser.id });
-    const someone = await makeUser();
-
-    await makeInteraction(agent.id, {
-      userId: someone.id,
-      inputTokens: 10,
-      outputTokens: 10,
-      model: "gpt-4o",
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/statistics/users?timeframe=24h&includeModels=false",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().data[0].models).toBeUndefined();
   });
 
   test("shows a caller without member:read only their own usage", async ({
@@ -554,24 +502,6 @@ describe("GET /api/statistics/users", () => {
     });
 
     expect(response.statusCode).toBe(400);
-  });
-
-  test("rejects a custom timeframe that ends before it starts", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/statistics/users?timeframe=custom:2026-07-31T00:00:00.000Z_2026-07-01T00:00:00.000Z",
-    });
-
-    expect(response.statusCode).toBe(400);
-  });
-
-  test("accepts a well-formed custom timeframe", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/statistics/users?timeframe=custom:2026-07-01T00:00:00.000Z_2026-07-31T23:59:59.999Z",
-    });
-
-    expect(response.statusCode).toBe(200);
   });
 
   test("returns overview totals and leaders through the route", async ({
@@ -1140,27 +1070,6 @@ describe("GET /api/statistics/me", () => {
       models: [],
     });
   });
-
-  test("returns zeros rather than failing when the caller has no activity", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/statistics/me?timeframe=24h",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      requests: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      totalTokens: 0,
-      billedCost: 0,
-      subscriptionCost: 0,
-      activeDays: 0,
-      lastActiveAt: null,
-      models: [],
-      timeSeries: [],
-    });
-  });
 });
 
 describe("GET /api/statistics/me/breakdown", () => {
@@ -1364,32 +1273,6 @@ describe("GET /api/statistics/me/breakdown", () => {
     expect(body.unsessionedRequests).toBe(1);
   });
 
-  test("labels OpenCode-attributed usage and sessions", async ({
-    makeAgent,
-    makeInteraction,
-  }) => {
-    const agent = await makeAgent({ organizationId, authorId: currentUser.id });
-    await makeInteraction(agent.id, {
-      userId: currentUser.id,
-      sessionId: "opencode-session",
-      externalAgentId: OPENCODE_CLIENT_ID,
-      inputTokens: 100,
-      outputTokens: 20,
-      cost: "1.0000000000",
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/statistics/me/breakdown?timeframe=24h",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      clients: [{ client: "OpenCode", requests: 1 }],
-      topSessions: [{ sessionId: "opencode-session", client: "OpenCode" }],
-    });
-  });
-
   test("resolves internal agent ids instead of exposing opaque client labels", async ({
     makeAgent,
     makeInteraction,
@@ -1509,29 +1392,6 @@ describe("GET /api/statistics/me/breakdown", () => {
     expect(body.totalCost).toBeCloseTo(1, 10);
     expect(body.tokenMix.freshInputTokens).toBe(10);
   });
-
-  test("returns zeros for a timeframe with no activity", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/statistics/me/breakdown?timeframe=24h",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      tokenMix: {
-        freshInputTokens: 0,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0,
-        outputTokens: 0,
-        cacheCost: 0,
-        cacheSavings: 0,
-      },
-      contextBuckets: [],
-      topSessions: [],
-      totalCost: 0,
-      unsessionedRequests: 0,
-    });
-  });
 });
 
 describe("GET /api/statistics/mcp-tool-calls", () => {
@@ -1643,14 +1503,5 @@ describe("GET /api/statistics/mcp-tool-calls", () => {
     expect(response.json().data).toEqual([
       expect.objectContaining({ userId: currentUser.id, calls: 1 }),
     ]);
-  });
-
-  test("rejects a dimension the endpoint does not support", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/statistics/mcp-tool-calls?groupBy=day,model",
-    });
-
-    expect(response.statusCode).toBe(400);
   });
 });

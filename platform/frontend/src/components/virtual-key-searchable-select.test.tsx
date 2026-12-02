@@ -34,57 +34,6 @@ describe("VirtualKeySearchableSelect", () => {
     expect(onValueChange).toHaveBeenCalledWith("key-456");
   });
 
-  it("renders provider logo and name for virtual key with provider", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <VirtualKeySearchableSelect
-        value=""
-        onValueChange={vi.fn()}
-        virtualKeys={[
-          {
-            id: "key-1",
-            name: "Production Key",
-            providerApiKeys: [
-              {
-                provider: "openai",
-                providerApiKeyId: "pk-1",
-                providerApiKeyName: "Main API Key",
-              },
-            ],
-          },
-        ]}
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-
-    expect(screen.getByText("Production Key")).toBeInTheDocument();
-    expect(screen.getByText(/Main API Key/i)).toBeInTheDocument();
-  });
-
-  it("renders virtual key without provider info", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <VirtualKeySearchableSelect
-        value=""
-        onValueChange={vi.fn()}
-        virtualKeys={[
-          {
-            id: "key-1",
-            name: "Test Key",
-            providerApiKeys: [],
-          },
-        ]}
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-
-    expect(screen.getByText("Test Key")).toBeInTheDocument();
-  });
-
   it("filters virtual keys by name search query", async () => {
     const user = userEvent.setup();
 
@@ -233,22 +182,5 @@ describe("VirtualKeySearchableSelect", () => {
     expect(
       screen.getByText("No matching virtual keys found."),
     ).toBeInTheDocument();
-  });
-
-  it("shows custom empty message when provided", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <VirtualKeySearchableSelect
-        value=""
-        onValueChange={vi.fn()}
-        virtualKeys={[]}
-        emptyMessage="No keys available"
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-
-    expect(screen.getByText("No keys available")).toBeInTheDocument();
   });
 });

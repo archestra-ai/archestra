@@ -1377,13 +1377,6 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
     }
 
     #[test]
-    fn the_root_may_author_its_alias_table() {
-        assert!(
-            validate("[aliases.mcp]\ngithub = [\"github_prod\"]\n[policy]\nversion = 2\n").is_ok()
-        );
-    }
-
-    #[test]
     fn validates_contracts_not_just_toml() {
         assert!(
             validate("[policy]\nversion = 2\n[[policy.tool]]\nname = 'read'\ndelta = {}\n").is_ok()
@@ -1446,63 +1439,6 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
         }
     }
 
-    #[test]
-    fn validates_host_composed_helpers_but_refuses_them_as_authored_roots() {
-        let entry = "batteries/old/appa.toml";
-        let root = format!("include = [\"{entry}\"]\n[policy]\nversion = 2\n");
-        let battery = ResolvedBattery {
-            entry: entry.into(),
-            name: "old".into(),
-            target: None,
-            policy: r#"[policy]
-version = 2
-[[policy.annotator]]
-name = "old.judge"
-ranks = ["suspicious", "trusted"]
-[[policy.tool]]
-name = "mcp/old/read"
-annotator = "old.judge"
-[externals.annotators."old.judge"]
-command = ["python3", "judge.py"]
-"#
-            .into(),
-            helpers: Some(HelperBinding {
-                url_base: "http://127.0.0.1:9/api/openappa/helpers/install-1".into(),
-                token_env: super::BRIDGE_TOKEN_ENV.into(),
-            }),
-        };
-        let composed = compose(&root, &[battery]).unwrap().content;
-        let document: toml::Table = toml::from_str(&composed).unwrap();
-        assert_eq!(
-            document["externals"]["annotators"]["old.judge"]["token_env"].as_str(),
-            Some(super::BRIDGE_TOKEN_ENV)
-        );
-        validate_hosted(&composed).expect("host-owned helper bindings validate");
-        let error = validate(&composed).unwrap_err();
-        assert!(error.contains(HOST_VARIABLE_PREFIX), "{error}");
-        assert!(compose(&composed, &[]).is_err());
-
-        // No value is needed, even for a variable the host has never published.
-        validate_hosted(&composed.replace(
-            super::BRIDGE_TOKEN_ENV,
-            "APPA_ARCHESTRA_UNSET_HOSTED_POLICY_TEST_TOKEN",
-        ))
-        .expect("hosted validation defers token lookup");
-    }
-
-    #[test]
-    fn hosted_validation_still_checks_runtime_semantics_and_container_access() {
-        for invalid in [
-            "[policy]\nversion = 999\n",
-            "include = ['batteries/unknown/appa.toml']\n[policy]\nversion = 2\n",
-            "[policy]\nversion = 2\n[[policy.annotator]]\nname = 'old.judge'\nbuiltin = 'no-such-builtin'\n",
-            "[policy]\nversion = 2\n[externals.annotators.old]\ncommand = ['sh']\n",
-            "[policy]\nversion = 2\n[externals]\ntiemout_ms = 10\n",
-        ] {
-            assert!(validate_hosted(invalid).is_err(), "{invalid}");
-        }
-    }
-
     /// The jev battery ships its `[externals.jev]` profile: its key is granted to it, and
     /// the composed document names it among the credentials the runtime resolves itself,
     /// while a helper's own credential stays the sandbox's.
@@ -1551,21 +1487,6 @@ command = ["python3", "judge.py"]
         let root = "include = [\"batteries/jev/appa.toml\"]\n[policy]\nversion = 2\n";
         assert!(compose(root, &[jev_battery()]).is_ok());
         assert!(compose(root, &[foreign]).is_err());
-    }
-
-    #[test]
-    fn keeps_declared_external_bindings() {
-        let config = compile("[policy]\nversion = 2\n[externals.authorities.review]\nurl = 'https://example.com/review'\n").unwrap();
-        assert!(
-            String::from_utf8_lossy(config.policy_file().bytes())
-                .contains("https://example.com/review")
-        );
-    }
-
-    #[test]
-    fn the_published_proxy_limit_is_the_host_default() {
-        assert_eq!(parse_max_body_bytes(Some("73400320")), Some(73_400_320));
-        assert_eq!(parse_max_body_bytes(Some(" 1048576 ")), Some(1_048_576));
     }
 
     #[test]

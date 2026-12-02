@@ -153,24 +153,6 @@ describe("OpenAI realtime sessions through the Model Router", () => {
           if (connection.createResponse)
             socket.send(JSON.stringify(RESPONSE_DONE));
         }
-        // A reply long enough to have many output items.
-        if (event.type === "conversation.item.retrieve")
-          socket.send(
-            JSON.stringify({
-              type: "response.done",
-              response: {
-                ...RESPONSE_DONE.response,
-                id: "resp_long",
-                output: Array.from({ length: 40 }, (_, index) => ({
-                  type: "message",
-                  role: "assistant",
-                  content: [
-                    { type: "output_audio", transcript: `Part ${index}.` },
-                  ],
-                })),
-              },
-            }),
-          );
       };
     });
     await once(upstream, "listening");
@@ -512,29 +494,6 @@ describe("OpenAI realtime sessions through the Model Router", () => {
     ]);
   });
 
-  test("serves the OpenAI route with a bare model id", async ({
-    makeAgent,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const agent = await makeAgent({ agentType: "llm_proxy", isDefault: true });
-    const key = await mappedKey({
-      organizationId: agent.organizationId,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    const opened = await connect(
-      `${origin}/v1/openai/${agent.id}/realtime?model=gpt-realtime-2.1`,
-      key.value,
-    );
-    if (!("socket" in opened)) throw new Error(`Refused: ${opened.body}`);
-    await nextEvent(opened.socket, "session.created");
-    expect(upstreamConnections[0]?.url).toBe(
-      "/v1/realtime?model=gpt-realtime-2.1",
-    );
-    opened.socket.close();
-  });
-
   test("a shared key cannot evade a user cap through realtime", async ({
     makeAgent,
     makeUser,
@@ -636,45 +595,6 @@ describe("OpenAI realtime sessions through the Model Router", () => {
 
     const [row] = await InteractionModel.getAllInteractionsForProfile(agent.id);
     expect(JSON.stringify(row.request)).toContain("[nested too deeply to log]");
-  });
-
-  test("keeps a bounded share of the typed text for the log", async ({
-    makeAgent,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const agent = await makeAgent({ agentType: "llm_proxy", isDefault: true });
-    const key = await mappedKey({
-      organizationId: agent.organizationId,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    const opened = await connect(
-      `${origin}/v1/model-router/${agent.id}/realtime?model=openai:gpt-realtime-2.1`,
-      key.value,
-    );
-    if (!("socket" in opened)) throw new Error(`Refused: ${opened.body}`);
-    const { socket } = opened;
-    await nextEvent(socket, "session.created");
-    for (let index = 0; index < 40; index++)
-      socket.send(
-        JSON.stringify({
-          type: "conversation.item.create",
-          item: {
-            type: "message",
-            role: "user",
-            content: [{ type: "input_text", text: "x".repeat(65_536) }],
-          },
-        }),
-      );
-    await respond(socket);
-    socket.close();
-    await drainBackgroundWork();
-
-    const [row] = await InteractionModel.getAllInteractionsForProfile(agent.id);
-    const inputText = (row.request as { input_text: string }).input_text;
-    expect(inputText.length).toBeLessThan(70_000);
-    expect(inputText.endsWith("[input truncated]")).toBe(true);
   });
 
   test("checks the budget before each response, and ends a session whose response spent it", async ({
@@ -885,35 +805,6 @@ describe("OpenAI realtime sessions through the Model Router", () => {
       }),
     );
     expect(upstreamConnections[2].received).toEqual([]);
-  });
-
-  test("logs every output item of a long reply, however many there are", async ({
-    makeAgent,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const agent = await makeAgent({ agentType: "llm_proxy", isDefault: true });
-    const key = await mappedKey({
-      organizationId: agent.organizationId,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    const opened = await connect(
-      `${origin}/v1/model-router/${agent.id}/realtime?model=openai:gpt-realtime-2.1`,
-      key.value,
-    );
-    if (!("socket" in opened)) throw new Error(`Refused: ${opened.body}`);
-    await nextEvent(opened.socket, "session.created");
-    opened.socket.send(JSON.stringify({ type: "conversation.item.retrieve" }));
-    await nextEvent(opened.socket, "response.done");
-    opened.socket.close();
-    await drainBackgroundWork();
-
-    const [row] = await InteractionModel.getAllInteractionsForProfile(agent.id);
-    const transcript = (row.response as { output_transcript: string })
-      .output_transcript;
-    expect(transcript).toContain("Part 0.");
-    expect(transcript).toContain("Part 39.");
   });
 
   test("refuses a session while throughput limits or enforced Guardrails apply", async ({

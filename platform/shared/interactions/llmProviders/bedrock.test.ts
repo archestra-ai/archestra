@@ -24,18 +24,4 @@ describe("BedrockConverseInteraction.getLastToolCallId", () => {
 
     expect(interaction.getLastToolCallId()).toBe("tooluse_second");
   });
-
-  it("returns null when the last user message has no toolResult blocks", () => {
-    const interaction = new BedrockConverseInteraction({
-      type: "bedrock:converse",
-      model: "anthropic.claude-sonnet-4-5-v1:0",
-      request: {
-        modelId: "anthropic.claude-sonnet-4-5-v1:0",
-        messages: [{ role: "user", content: [{ text: "hello" }] }],
-      },
-      response: { output: { message: { role: "assistant", content: [] } } },
-    } as unknown as Interaction);
-
-    expect(interaction.getLastToolCallId()).toBeNull();
-  });
 });

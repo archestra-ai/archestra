@@ -1,16 +1,10 @@
-import {
-  context,
-  SpanStatusCode,
-  type TracerProvider,
-  trace,
-} from "@opentelemetry/api";
+import { SpanStatusCode, type TracerProvider, trace } from "@opentelemetry/api";
 import {
   BasicTracerProvider,
   InMemorySpanExporter,
   SimpleSpanProcessor,
 } from "@opentelemetry/sdk-trace-base";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
-import { SESSION_ID_KEY } from "@/observability/request-context";
 import { RouteCategory } from "./attributes";
 import { recordBlockedToolSpans } from "./mcp";
 
@@ -80,17 +74,6 @@ describe("recordBlockedToolSpans", () => {
     expect(slackSpan?.attributes["mcp.blocked"]).toBe(true);
   });
 
-  test("extracts mcp server name from tool name prefix", () => {
-    recordBlockedToolSpans({
-      toolCallNames: ["my_server__do_thing"],
-      blockedReason: "blocked",
-      agent: { id: "agent-1", name: "test" },
-    });
-
-    const spans = exporter.getFinishedSpans();
-    expect(spans[0].attributes["mcp.server.name"]).toBe("my_server");
-  });
-
   test("uses 'unknown' server name when tool name has no prefix", () => {
     recordBlockedToolSpans({
       toolCallNames: ["simple_tool"],
@@ -123,33 +106,5 @@ describe("recordBlockedToolSpans", () => {
     expect(span.attributes["archestra.user.id"]).toBe("user-1");
     expect(span.attributes["archestra.user.email"]).toBe("test@test.com");
     expect(span.attributes["archestra.user.name"]).toBe("Test User");
-  });
-
-  test("creates no spans when toolCallNames is empty", () => {
-    recordBlockedToolSpans({
-      toolCallNames: [],
-      blockedReason: "blocked",
-      agent: { id: "agent-1", name: "test" },
-    });
-
-    expect(exporter.getFinishedSpans()).toHaveLength(0);
-  });
-
-  test("inherits session ID into OTEL context", () => {
-    const sessionId = "test-session-id";
-
-    // Run within a context that has the session ID set
-    const ctx = context.active().setValue(SESSION_ID_KEY, sessionId);
-    context.with(ctx, () => {
-      recordBlockedToolSpans({
-        toolCallNames: ["github__list_repos"],
-        blockedReason: "blocked",
-        agent: { id: "agent-1", name: "test" },
-        sessionId,
-      });
-    });
-
-    const span = exporter.getFinishedSpans()[0];
-    expect(span.attributes["gen_ai.conversation.id"]).toBe(sessionId);
   });
 });

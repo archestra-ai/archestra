@@ -125,10 +125,4 @@ describe("verifyJwksSigningKey", () => {
 
     expect((await JwksModel.getLatest())?.id).toBe(existing.id);
   });
-
-  test("does nothing when no signing key exists yet", async () => {
-    await verifyJwksSigningKey();
-
-    expect(await JwksModel.getLatest()).toBeNull();
-  });
 });

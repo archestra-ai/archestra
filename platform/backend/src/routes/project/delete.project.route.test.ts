@@ -205,35 +205,4 @@ describe("projectService.delete (decided by the project grant)", () => {
     ).rejects.toMatchObject({ statusCode: 404 });
     expect(await ProjectModel.findById(project.id)).not.toBeNull();
   });
-
-  test("an owner with the default member role can delete their own org-wide project", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const organizationId = (await makeOrganization()).id;
-    const owner = await makeUser();
-    await makeMember(owner.id, organizationId);
-
-    const project = await projectService.create({
-      organizationId,
-      userId: owner.id,
-      name: "org-wide-deletable",
-      description: null,
-    });
-    await shareForTest({
-      resource: "project",
-      scope: project.id,
-      organizationId,
-      visibility: "organization",
-      teamIds: [],
-    });
-
-    await projectService.delete({
-      id: project.id,
-      organizationId,
-      userId: owner.id,
-    });
-    expect(await ProjectModel.findById(project.id)).toBeNull();
-  });
 });

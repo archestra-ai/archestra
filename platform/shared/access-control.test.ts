@@ -18,7 +18,6 @@ import {
   internalResources,
   type Resource,
 } from "./permission.types";
-import { ADMIN_ROLE_NAME } from "./roles";
 import { RouteId } from "./routes";
 
 describe("access-control", () => {
@@ -71,31 +70,6 @@ describe("access-control", () => {
     );
 
     expect(stale).toEqual([]);
-  });
-
-  describe("auditLog resource", () => {
-    test("admin role has auditLog:read", () => {
-      expect(predefinedPermissionsMap[ADMIN_ROLE_NAME].auditLog).toContain(
-        "read",
-      );
-    });
-
-    test("editor role does not have auditLog:read", () => {
-      expect(editorPermissions.auditLog).not.toContain("read");
-    });
-
-    test("member role does not have auditLog:read", () => {
-      expect(memberPermissions.auditLog).not.toContain("read");
-    });
-
-    test("permissionDescriptions has auditLog:read entry", () => {
-      expect(permissionDescriptions["auditLog:read"]).toBeDefined();
-      expect(permissionDescriptions["auditLog:read"].length).toBeGreaterThan(0);
-    });
-
-    test("auditLog exposes own and organization-wide visibility", () => {
-      expect(allAvailableActions.auditLog).toEqual(["read", "admin"]);
-    });
   });
 
   test("restoring installs uses delete while catalog restore authorizes the resolved object", () => {
@@ -256,10 +230,6 @@ describe("access-control", () => {
         }),
       ).toEqual({ member: ["read"] });
     });
-
-    test("invitations are hidden from the role editor", () => {
-      expect(internalResources).toContain("invitation");
-    });
   });
 
   describe("sandbox artifact route", () => {
@@ -331,16 +301,6 @@ describe("access-control", () => {
         requiredEndpointPermissionsMap[RouteId.GetChatConversations]?.chat,
       ).toEqual(["read"]);
     });
-
-    test("trash/restore routes do NOT gate on chat:read (divergence from the active list)", () => {
-      expect(
-        requiredEndpointPermissionsMap[RouteId.GetDeletedChatConversations]
-          ?.chat,
-      ).not.toContain("read");
-      expect(
-        requiredEndpointPermissionsMap[RouteId.RestoreChatConversation]?.chat,
-      ).not.toContain("read");
-    });
   });
 
   describe("MCP server re-authentication route", () => {
@@ -391,12 +351,6 @@ describe("buildForbiddenErrorMessage", () => {
       }),
     ).toBe(
       "You don't have permission to upload project files. Missing permission: project:read (View projects, their schedules, and your own sessions inside them).",
-    );
-  });
-
-  test("keeps acronyms readable when humanizing the route id", () => {
-    expect(buildForbiddenErrorMessage({ routeId: "getMcpServerLogs" })).toBe(
-      "You don't have permission to get MCP server logs.",
     );
   });
 

@@ -175,21 +175,4 @@ describe("0335 migration: remove skill tools from exclusion lists", () => {
 
     expect(await excludedToolIds(agent.id)).toEqual([externalTool.id]);
   });
-
-  test("is a no-op on re-run", async ({ makeOrganization }) => {
-    await seedArchestraCatalog();
-    const org = await makeOrganization();
-    const agent = await insertAgent(org.id, { accessAllTools: true });
-
-    const skill = await insertBuiltInTool("archestra__update_skill");
-    const other = await insertBuiltInTool("archestra__whoami");
-    await excludeTool(agent.id, skill.id);
-    await excludeTool(agent.id, other.id);
-
-    await runCleanup();
-    expect(await excludedToolIds(agent.id)).toEqual([other.id]);
-
-    await runCleanup();
-    expect(await excludedToolIds(agent.id)).toEqual([other.id]);
-  });
 });

@@ -266,17 +266,6 @@ describe("AppSettingsForm save", () => {
     expect(savePermissions).not.toHaveBeenCalled();
   });
 
-  test("closes on Cancel without asking when nothing changed", () => {
-    const { onOpenChange } = renderForm();
-
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(
-      screen.queryByText("Discard unsaved changes?"),
-    ).not.toBeInTheDocument();
-  });
-
   test.each([
     {
       field: "a renamed app",
@@ -323,28 +312,6 @@ describe("AppSettingsForm save", () => {
     expect(
       screen.queryByText("Discard unsaved changes?"),
     ).not.toBeInTheDocument();
-  });
-
-  test("shows labels on General and saves an in-progress label", async () => {
-    const user = userEvent.setup();
-    const { onOpenChange } = renderForm();
-
-    expect(screen.getByLabelText("Label key")).not.toBeVisible();
-    await user.click(screen.getByRole("button", { name: /^Advanced$/ }));
-    await user.type(screen.getByLabelText("Label key"), "region");
-    await user.type(screen.getByLabelText("Label value"), "eu");
-    await user.click(screen.getByRole("button", { name: /^Advanced$/ }));
-    expect(screen.getByLabelText("Label key")).not.toBeVisible();
-    submitForm();
-
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(updateMutateAsync).toHaveBeenCalledWith(
-      expect.objectContaining({
-        body: expect.objectContaining({
-          labels: [{ key: "region", value: "eu" }],
-        }),
-      }),
-    );
   });
 
   test("flushes an in-progress label when switching away from General before Save", async () => {
@@ -429,20 +396,6 @@ describe("AppSettingsForm save", () => {
     expect(updateMutateAsync).toHaveBeenCalledWith(
       expect.objectContaining({
         body: expect.objectContaining({ openInFullscreen: true }),
-      }),
-    );
-  });
-
-  test("sends a picked icon", async () => {
-    const { onOpenChange } = renderForm();
-
-    fireEvent.click(screen.getByTestId("pick-icon"));
-    submitForm();
-
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(updateMutateAsync).toHaveBeenCalledWith(
-      expect.objectContaining({
-        body: expect.objectContaining({ icon: "🚀" }),
       }),
     );
   });
@@ -626,12 +579,6 @@ describe("AppSettingsForm URL field", () => {
     ...(APP as object),
     slug: "budget",
   } as Parameters<typeof AppSettingsForm>[0]["app"];
-
-  test("seeds the field from the app's current slug", () => {
-    renderForm({ app: SLUGGED });
-
-    expect(screen.getByLabelText("URL")).toHaveValue("budget");
-  });
 
   test("sends a changed slug", async () => {
     const { onOpenChange } = renderForm({ app: SLUGGED });

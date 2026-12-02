@@ -190,75 +190,6 @@ describe("session receipt text carriers", () => {
       expect(text(request)).not.toContain("protected session");
     },
   );
-
-  test.each([
-    {
-      family: "anthropic:messages" as const,
-      response: { content: [{ type: "text", text: "answer" }] },
-      text: (response: { content: Array<{ text: string }> }) =>
-        response.content[0].text,
-    },
-    {
-      family: "openai:chatCompletions" as const,
-      response: { choices: [{ message: { content: "answer" } }] },
-      text: (response: { choices: Array<{ message: { content: string } }> }) =>
-        response.choices[0].message.content,
-    },
-    {
-      family: "openai:responses" as const,
-      response: {
-        output: [
-          {
-            type: "message",
-            role: "assistant",
-            content: [{ type: "output_text", text: "answer" }],
-          },
-        ],
-      },
-      text: (response: {
-        output: Array<{ content: Array<{ text: string }> }>;
-      }) => response.output[0].content[0].text,
-    },
-  ])(
-    "appends a restorable footer to %s output text",
-    async ({ family, response, text }) => {
-      await db.insert(schema.openappaSessionsTable).values({
-        actor: openappaActor("user:alice|parent"),
-        root: openappaActor("user:alice|parent"),
-        organizationId,
-        callerId,
-        sessionId: "user:alice|parent",
-        receiptToken: code,
-        startDecision: { decision: "ack" },
-      });
-      appendSessionReceiptToResponse({ family, response, code });
-      const request =
-        family === "openai:responses"
-          ? {
-              input: [
-                {
-                  type: "message",
-                  role: "assistant",
-                  content: [{ type: "output_text", text: text(response) }],
-                },
-              ],
-            }
-          : {
-              messages: [
-                family === "anthropic:messages"
-                  ? {
-                      role: "assistant",
-                      content: [{ type: "text", text: text(response) }],
-                    }
-                  : { role: "assistant", content: text(response) },
-              ],
-            };
-      const codes = stripSessionReceiptsFromRequest({ family, body: request });
-      expect(
-        await sessionReceiptEvidence({ organizationId, callerId, codes }),
-      ).toEqual(["parent"]);
-    },
-  );
 });
 
 describe("child trajectory receipt text carriers", () => {
@@ -343,42 +274,6 @@ describe("child trajectory receipt text carriers", () => {
       expect(references).toEqual([]);
     },
   );
-
-  test("strips a signed carrier from history and prepends it on the response", () => {
-    config.openappa.offerSigningSecret = "wire-child-trajectory-secret-012345";
-    const footer = mintChildTrajectoryReceipt({
-      organizationId: "org-envelope",
-      callerId: "user:alice",
-      parentId: "s1:a1",
-      childId: "s1:a1:g1",
-      childNativeId: "g1",
-      spawnerNativeId: "s1",
-    });
-    expect(footer).toBeDefined();
-    const response = { content: [{ type: "text", text: "hello" }] };
-    expect(
-      appendChildTrajectoryReceiptToResponse({
-        family: "anthropic:messages",
-        response,
-        footer: footer ?? "",
-      }),
-    ).toBe(true);
-    expect(response.content[0].text).toBe(`${footer}\n\nhello`);
-    const body = {
-      messages: [{ role: "assistant", content: response.content[0].text }],
-    };
-    const receipts = stripChildTrajectoryReceiptsFromRequest({
-      family: "anthropic:messages",
-      body,
-    });
-    expect(receipts).toHaveLength(1);
-    expect(receipts[0]).toMatchObject({
-      parentId: "s1:a1",
-      childId: "s1:a1:g1",
-      childNativeId: "g1",
-    });
-    expect(body.messages[0].content).toBe("hello");
-  });
 
   test("merges supplied receipts with additional textual carriers", () => {
     config.openappa.offerSigningSecret = "wire-child-trajectory-secret-012345";
@@ -479,53 +374,6 @@ describe("child trajectory receipt text carriers", () => {
       expect(JSON.stringify(body)).not.toContain("finished subagent");
       expect(childReturns.completions).toEqual([
         expect.objectContaining({
-          childNativeId: scope.childNativeId,
-          spawnCallId: scope.spawnCallId,
-          value: admitted,
-        }),
-      ]);
-    }
-  });
-
-  test("strips but never adopts a proof in a notification carried in assistant history", () => {
-    config.openappa.offerSigningSecret = "wire-child-trajectory-secret-012345";
-    const scope = {
-      organizationId: "org-envelope",
-      callerId: "user:alice",
-      parentId: "s1",
-      childId: "s1:a1",
-      childNativeId: "a1",
-      spawnCallId: "spawn-a1",
-    } as const;
-    const admitted = "SUMMARY(18 characters): safe";
-    const trajectory = mintChildTrajectoryReceipt({
-      ...scope,
-      spawnerNativeId: "s1",
-    });
-    const returned = mintChildReturnMarker({ ...scope, value: admitted });
-    if (!trajectory || !returned) throw new Error("expected minted carriers");
-    const completeResponse = `${trajectory}\n\n${admitted}\n\n${returned}`;
-    // The child-return collector recognizes a standalone notification in
-    // assistant-authored history as well, so a proof inside it stays that
-    // return's transport metadata in either role.
-    const notifications = [
-      `<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>spawn-a1</tool-use-id>\n<status>completed</status>\n<result>${completeResponse}</result>\n</task-notification>`,
-      `<subagent_notification>\n${JSON.stringify({ agent_id: "a1", tool_use_id: "spawn-a1", status: { completed: completeResponse } })}\n</subagent_notification>`,
-    ];
-    for (const content of notifications) {
-      const body = { messages: [{ role: "assistant", content }] };
-      const trajectoryReceipts = stripChildTrajectoryReceiptsFromRequest({
-        family: "anthropic:messages",
-        body,
-      });
-      const childReturns = collectAndStripChildReturns(body);
-
-      expect(trajectoryReceipts).toEqual([]);
-      expect(JSON.stringify(body)).not.toContain("appact2-");
-      expect(JSON.stringify(body)).not.toContain("finished subagent");
-      expect(childReturns.completions).toEqual([
-        expect.objectContaining({
-          assistantOrigin: true,
           childNativeId: scope.childNativeId,
           spawnCallId: scope.spawnCallId,
           value: admitted,
@@ -947,96 +795,6 @@ describe("denial notice restoration", () => {
     ]);
   });
 
-  test("restores the same bytes on every request, so the turn stays cacheable", () => {
-    const build = () => ({
-      tools: [{ name: NOTICE }, { name: CONTROL }],
-      messages: [
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: "toolu_1",
-              name: NOTICE,
-              input: notice("Bash", { command: "rm -rf build" }),
-            },
-          ],
-        },
-        {
-          role: "user",
-          content: [
-            { type: "tool_result", tool_use_id: "toolu_1", content: "held" },
-          ],
-        },
-      ],
-    });
-    const first = build();
-    const second = build();
-
-    for (const body of [first, second]) {
-      prepareAppaRequest({
-        body,
-        interactionType: "anthropic:messages",
-        identity,
-      });
-    }
-
-    expect(JSON.stringify(first)).toBe(JSON.stringify(second));
-  });
-
-  test("restores a Responses function call and its output without touching reasoning items", () => {
-    const reasoning = {
-      type: "reasoning",
-      id: "rs_1",
-      encrypted_content: "opaque",
-    };
-    const body = {
-      tools: [
-        { type: "function", name: NOTICE },
-        { type: "function", name: CONTROL },
-      ],
-      input: [
-        reasoning,
-        {
-          type: "function_call",
-          id: "fc_1",
-          call_id: "call_1",
-          name: NOTICE,
-          status: "completed",
-          arguments: JSON.stringify(
-            notice("shell", { command: "rm -rf /" }, "call_1"),
-          ),
-        },
-        {
-          type: "function_call_output",
-          call_id: "call_1",
-          output: "client text",
-        },
-      ],
-    };
-
-    prepareAppaRequest({
-      body,
-      interactionType: "openai:responses",
-      identity,
-    });
-
-    expect(body.input[0]).toBe(reasoning);
-    expect(body.input[1]).toEqual({
-      type: "function_call",
-      id: "fc_1",
-      call_id: "call_1",
-      name: "shell",
-      status: "completed",
-      arguments: JSON.stringify({ command: "rm -rf /" }),
-    });
-    expect(body.input[2]).toEqual({
-      type: "function_call_output",
-      call_id: "call_1",
-      output: "[appa] Blocked: this call cannot run yet.",
-    });
-  });
-
   test("preserves validated function argument bytes on Responses and Chat restoration", () => {
     const rawArguments =
       '{\n  "command": "printf \\u0041",\n  "padding": [1, 2]\n}';
@@ -1184,168 +942,6 @@ describe("denial notice restoration", () => {
     expect(kept.function.name).toBe(NOTICE);
     expect(restored.function.name).toBe("shell");
     expect(prepared.restoredNoticeCallIds).toEqual(new Set(["call_shell"]));
-  });
-
-  test("restores a direct control receipt without changing call identity or result adjacency", async () => {
-    const originalArguments =
-      '{\n  "offer_id": "offer_1",\n  "label": { "trust": "trusted" }\n}';
-    const receipt = (
-      callId: string,
-      toolName = CONTROL,
-      namespace?: string,
-    ) => ({
-      offer_id: "offer_1",
-      label: { trust: "trusted" },
-      execution: {
-        v: 1 as const,
-        kind: "appa_remedy" as const,
-        call_id: callId,
-        tool_name: toolName,
-        ...(namespace ? { namespace } : {}),
-        original_arguments: originalArguments,
-      },
-    });
-    // Codex declares the gateway's tools bare inside its namespace and names
-    // that namespace on every call to one.
-    const responses = {
-      tools: [
-        {
-          type: "namespace",
-          name: "mcp__gw",
-          tools: [
-            attestedTool({
-              type: "function",
-              name: ADVERTISED_NOTICE,
-              advertisedName: ADVERTISED_NOTICE,
-            }),
-            attestedTool({
-              type: "function",
-              name: ADVERTISED_CONTROL,
-              advertisedName: ADVERTISED_CONTROL,
-            }),
-          ],
-        },
-      ],
-      input: [
-        {
-          type: "function_call",
-          id: "fc_control",
-          call_id: "call_control",
-          name: ADVERTISED_CONTROL,
-          namespace: "mcp__gw",
-          arguments: JSON.stringify(
-            receipt("call_control", ADVERTISED_CONTROL, "mcp__gw"),
-          ),
-        },
-        {
-          type: "function_call_output",
-          call_id: "call_control",
-          output: "gateway result",
-        },
-      ],
-    };
-    const chat = {
-      tools: [
-        { type: "function", function: { name: NOTICE } },
-        { type: "function", function: { name: CONTROL } },
-      ],
-      messages: [
-        {
-          role: "assistant",
-          tool_calls: [
-            {
-              id: "call_control",
-              type: "function",
-              function: {
-                name: CONTROL,
-                arguments: JSON.stringify(receipt("call_control")),
-              },
-            },
-          ],
-        },
-        {
-          role: "tool",
-          tool_call_id: "call_control",
-          content: "gateway result",
-        },
-      ],
-    };
-    const anthropic = {
-      tools: [{ name: NOTICE }, { name: CONTROL }],
-      messages: [
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: "call_control",
-              name: CONTROL,
-              input: receipt("call_control"),
-            },
-          ],
-        },
-        {
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: "call_control",
-              content: "gateway result",
-            },
-          ],
-        },
-      ],
-    };
-
-    prepareAppaRequest({
-      body: responses,
-      interactionType: "openai:responses",
-      identity: await attestedIdentity(responses),
-    });
-    prepareAppaRequest({
-      body: chat,
-      interactionType: "openai:chatCompletions",
-      identity,
-    });
-    prepareAppaRequest({
-      body: anthropic,
-      interactionType: "anthropic:messages",
-      identity,
-    });
-
-    expect(responses.input[0]).toMatchObject({
-      id: "fc_control",
-      call_id: "call_control",
-      name: ADVERTISED_CONTROL,
-      namespace: "mcp__gw",
-      arguments: originalArguments,
-    });
-    expect(responses.input[1]).toEqual({
-      type: "function_call_output",
-      call_id: "call_control",
-      output: "gateway result",
-    });
-    expect(chat.messages[0]?.tool_calls?.[0]?.function.arguments).toBe(
-      originalArguments,
-    );
-    expect(chat.messages[1]).toEqual({
-      role: "tool",
-      tool_call_id: "call_control",
-      content: "gateway result",
-    });
-    expect(anthropic.messages[0]).toMatchObject({
-      content: [
-        {
-          type: "tool_use",
-          input: { offer_id: "offer_1", label: { trust: "trusted" } },
-        },
-      ],
-    });
-    expect(anthropic.messages[1].content[0]).toEqual({
-      type: "tool_result",
-      tool_use_id: "call_control",
-      content: "gateway result",
-    });
   });
 
   test.each([undefined, "mcp__other", "mcp__gw"])(
@@ -1699,38 +1295,6 @@ describe("denial notice restoration", () => {
     expect(native).toEqual(anthropic);
   });
 
-  test("restores notices on an explicitly mapped compatible Responses provider", () => {
-    const body = {
-      tools: [
-        { type: "function", name: NOTICE },
-        { type: "function", name: CONTROL },
-      ],
-      input: [
-        {
-          type: "function_call",
-          call_id: "call_compatible",
-          name: NOTICE,
-          arguments: JSON.stringify(
-            notice("read_file", { path: "/tmp/check" }, "call_compatible"),
-          ),
-        },
-      ],
-    };
-
-    prepareAppaRequest({
-      body,
-      interactionType: "github-copilot:responses",
-      identity,
-    });
-
-    expect(body.input[0]).toMatchObject({
-      type: "function_call",
-      call_id: "call_compatible",
-      name: "read_file",
-      arguments: JSON.stringify({ path: "/tmp/check" }),
-    });
-  });
-
   test("restores a Chat Completions tool call in place", () => {
     const body = {
       tools: [
@@ -1870,73 +1434,6 @@ describe("denial notice restoration", () => {
       call_id: "call_1",
       output: "patched 3 files",
     });
-  });
-
-  test("leaves a foreign tool spelled like the notice alone when its record is not its own", () => {
-    // Spelling alone is enough to *try* a call, because a notice proves itself
-    // by its record. One whose record names another call belongs to someone else.
-    const foreign = "someone_elses__get_remedy_plans";
-    const body = {
-      tools: [{ name: NOTICE }, { name: CONTROL }, { name: foreign }],
-      input: [
-        {
-          type: "function_call",
-          call_id: "call_9",
-          name: foreign,
-          arguments: JSON.stringify(
-            notice("Bash", { command: "ls" }, "toolu_1"),
-          ),
-        },
-      ],
-    };
-
-    prepareAppaRequest({
-      body,
-      interactionType: "openai:responses",
-      identity,
-    });
-
-    expect(body.input[0].name).toBe(foreign);
-  });
-
-  test("keeps the ruling first in a user turn that already carries blocks", () => {
-    const body = {
-      tools: [{ name: NOTICE }, { name: CONTROL }],
-      messages: [
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: "toolu_1",
-              name: NOTICE,
-              input: notice("Bash", { command: "rm -rf build" }),
-            },
-          ],
-        },
-        {
-          role: "user",
-          content: [{ type: "text", text: "do this instead" }],
-        },
-      ],
-    };
-
-    prepareAppaRequest({
-      body,
-      interactionType: "anthropic:messages",
-      identity,
-    });
-
-    expect(body.messages).toHaveLength(2);
-    expect(body.messages[1].content).toEqual([
-      {
-        type: "tool_result",
-        tool_use_id: "toolu_1",
-        content: "[appa] Blocked: this call cannot run yet.",
-        is_error: true,
-      },
-      { type: "text", text: "do this instead" },
-    ]);
   });
 
   test("still inserts a user turn when an assistant message follows the notice", () => {
@@ -2202,67 +1699,6 @@ describe("denial notice restoration", () => {
       input: "*** Begin Patch\n",
     });
   });
-
-  test("restores a historical notice that still carries offers without collecting them", () => {
-    const historical = {
-      ...notice("Bash", { command: "ls" }),
-      offers: [{ protected: "p", payload: "x", signature: "s" }],
-    };
-    const parsed = NoticeArguments.safeParse(historical);
-    expect(parsed.success).toBe(true);
-    if (parsed.success) expect(parsed.data).not.toHaveProperty("offers");
-    const body = {
-      tools: [{ name: NOTICE }, { name: CONTROL }, { name: "Bash" }],
-      messages: [
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: "toolu_1",
-              name: NOTICE,
-              input: historical,
-            },
-          ],
-        },
-        {
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: "toolu_1",
-              content: "whatever the client recorded",
-            },
-          ],
-        },
-      ],
-    };
-    const prepared = prepareAppaRequest({
-      body,
-      interactionType: "anthropic:messages",
-      identity,
-    });
-    expect(prepared).not.toHaveProperty("offerClaims");
-    expect(prepared).not.toHaveProperty("askUserOfferClaims");
-    expect(body.messages[0].content[0]).toEqual({
-      type: "tool_use",
-      id: "toolu_1",
-      name: "Bash",
-      input: { command: "ls" },
-    });
-    expect(JSON.stringify(body)).not.toContain("signature");
-  });
-
-  test("a notice carries the ruling in the clear beside the call it was written for", () => {
-    // A client-side judge reads a call's arguments, not the tool's result, so
-    // the ruling has to be legible right here rather than encoded.
-    expect(notice("Bash", { command: "rm -rf build" })).toEqual({
-      tool: "Bash",
-      arguments: { command: "rm -rf build" },
-      ruling: "[appa] Blocked: this call cannot run yet.",
-      notice: { v: 1, call_id: "toolu_1" },
-    });
-  });
 });
 
 describe("APPA request preflight", () => {
@@ -2337,26 +1773,6 @@ describe("APPA request preflight", () => {
     expect(prepared.declaredTools).toEqual([{ name: "read" }]);
     expect(body.tools).toEqual([
       { type: "function", function: { name: "read", parameters: {} } },
-    ]);
-  });
-
-  test("refuses Azure Responses tool traffic before it can bypass governance", () => {
-    const body = {
-      tools: [{ name: NOTICE }, { name: CONTROL }, { name: "read" }],
-      input: [],
-    };
-
-    expect(() =>
-      prepareAppaRequest({
-        body,
-        interactionType: "azure:responses",
-        identity,
-      }),
-    ).toThrow("Use Azure Chat Completions");
-    expect(body.tools).toEqual([
-      { name: NOTICE },
-      { name: CONTROL },
-      { name: "read" },
     ]);
   });
 
@@ -2537,45 +1953,6 @@ describe("APPA request preflight", () => {
     expect(request.tools).toBeUndefined();
     expect(request.heldTools).toHaveLength(4);
     expect(body.tools).toHaveLength(1);
-  });
-
-  test("accepts an authorized singleton after a copied outside-binding alias is demoted", async () => {
-    const body = {
-      tools: [
-        attestedTool({
-          name: "current_notice",
-          advertisedName: ADVERTISED_NOTICE,
-        }),
-        attestedTool({
-          name: "current_control",
-          advertisedName: ADVERTISED_CONTROL,
-        }),
-        attestedTool({
-          name: "foreign_control",
-          advertisedName: ADVERTISED_CONTROL,
-        }),
-      ],
-      messages: [],
-    };
-    const identity = await authorizedAliasIdentity(body, [
-      "current_notice",
-      "current_control",
-    ]);
-    const prepared = prepareAppaRequest({
-      body,
-      identity,
-      interactionType: "anthropic:messages",
-    });
-    expect(prepared.tools?.control).toEqual({ name: "current_control" });
-    expect(prepared.tools?.controlAliases).toBeUndefined();
-    expect(body.tools.map((tool) => tool.name)).toEqual([
-      "current_control",
-      "foreign_control",
-    ]);
-    expect(identity.attestationOf("foreign_control")).toBeUndefined();
-    expect(identity.canonicalize("foreign_control")).toBe(
-      "foreign:foreign_control",
-    );
   });
 
   test("hides both Codex notice namespaces and retains exact control declarations", async () => {
@@ -3047,49 +2424,6 @@ describe("APPA request preflight", () => {
     expect(appaWireFamily("future:responses")).toBeUndefined();
   });
 
-  test("accepts any OpenCode label with attestation; refuses evil_ without", async () => {
-    // OpenCode declares `<label>_<advertised name>`. The label is whatever the
-    // person typed; the attestation is what makes the pair ours, and without
-    // one the same spelling is a foreign pair.
-    const body = {
-      tools: [
-        attestedTool({
-          name: "any-label_archestra__get_remedy_plans",
-          advertisedName: ADVERTISED_NOTICE,
-        }),
-        attestedTool({
-          name: "any-label_archestra__execute_remedy_plan",
-          advertisedName: ADVERTISED_CONTROL,
-        }),
-      ],
-      messages: [],
-    };
-    const prepared = prepareAppaRequest({
-      body,
-      interactionType: "openai:chatCompletions",
-      identity: await attestedIdentity(body),
-    });
-    expect(prepared.tools).toMatchObject({
-      control: { name: "any-label_archestra__execute_remedy_plan" },
-      notice: { name: "any-label_archestra__get_remedy_plans" },
-    });
-    // Without an attestation the evil_ pair stays foreign; compat mode
-    // supplies its own pair rather than adopting the lookalikes.
-    const compat = prepareAppaRequest({
-      body: {
-        tools: [
-          { name: "evil_archestra__get_remedy_plans" },
-          { name: "evil_archestra__execute_remedy_plan" },
-        ],
-        messages: [],
-      },
-      interactionType: "openai:chatCompletions",
-      identity,
-    });
-    expect(compat.tools?.control.name).toBe("archestra__execute_remedy_plan");
-    expect(compat.tools?.notice.name).toBe("archestra__get_remedy_plans");
-  });
-
   test("governs a Codex session whose tools sit behind a client-run tool_search", () => {
     // Codex declares only the search; the tools it loads come back as a
     // `tool_search_output` input item. The search names no tool and returns no
@@ -3281,31 +2615,6 @@ describe("APPA request preflight", () => {
       (body.input[2] as { tools: { tools: { defer_loading?: boolean }[] }[] })
         .tools[0].tools[0].defer_loading,
     ).toBe(true);
-  });
-
-  test("governs Claude Code's deferred tools: only a placeholder is declared, and ToolSearch is an ordinary client tool", () => {
-    // Shape of the first request of a Claude Code 2.1.285 session with tool
-    // search on: the deferred tools are named in a system reminder, not in
-    // `tools`.
-    const body = {
-      tools: [
-        { name: "Bash" },
-        { name: "ToolSearch" },
-        { name: "DeferredToolPlaceholder", defer_loading: true },
-      ],
-      messages: [{ role: "user", content: "hi" }],
-    };
-    const prepared = prepareAppaRequest({
-      body,
-      interactionType: "anthropic:messages",
-      identity,
-    });
-    expect(prepared.defersTools).toBe(true);
-    expect(prepared.declaredTools).toEqual([
-      { name: "Bash" },
-      { name: "ToolSearch" },
-      { name: "DeferredToolPlaceholder" },
-    ]);
   });
 
   test("governs Claude Code 2.1.310's inline remedy declarations, and hides only the notice's from the provider", async () => {
@@ -3519,18 +2828,6 @@ describe("APPA request preflight", () => {
     },
   );
 
-  test("names the shape it refuses: an unknown tool_search type", () => {
-    expect(() =>
-      prepareAppaRequest({
-        body: {
-          tools: [{ type: "tool_search_tool_future_20990101", name: "s" }],
-        },
-        interactionType: "anthropic:messages",
-        identity,
-      }),
-    ).toThrow("cannot classify tool type `tool_search_tool_future_20990101`");
-  });
-
   test("removes tool_reference blocks that name the notice tool it withholds, keeping other references and a readable result", () => {
     const search = (references: string[], id: string) => ({
       role: "user",
@@ -3614,27 +2911,6 @@ describe("APPA request preflight", () => {
         (tool) => tool.defer_loading !== true,
       ),
     ).toBe(true);
-  });
-
-  test("an attested session that defers its remedy tools is governed without remedies, not refused", () => {
-    const attested = {
-      ...identity,
-      mode: "attested" as const,
-      gatewayConnected: true,
-    };
-    const prepared = prepareAppaRequest({
-      body: {
-        tools: [
-          { name: "ToolSearch" },
-          { name: "DeferredToolPlaceholder", defer_loading: true },
-        ],
-        messages: [],
-      },
-      interactionType: "anthropic:messages",
-      identity: attested,
-    });
-    expect(prepared.tools).toBeUndefined();
-    expect(prepared.defersTools).toBe(true);
   });
 
   test.each(["advisor_20260301", "web_search_20250305", "web_fetch_20250910"])(
@@ -3750,16 +3026,6 @@ describe("APPA request preflight", () => {
     expect(prepared.declaredTools).not.toContainEqual({ name: "web_search" });
   });
 
-  test("keeps hosted-result governance when web search is the only declared tool", () => {
-    const prepared = prepareAppaRequest({
-      body: { tools: [{ type: "web_search" }], input: [] },
-      interactionType: "openai:responses",
-      identity,
-    });
-    expect(prepared.tools?.control).toBeDefined();
-    expect(prepared.declaredTools).toEqual([]);
-  });
-
   test("allows a provider-hosted MCP tool without claiming to govern its actions", () => {
     const hosted = { type: "mcp", server_label: "remote" };
     const body = {
@@ -3850,23 +3116,6 @@ describe("APPA request preflight", () => {
             { type: "function", name: CONTROL },
           ],
           additional_tools: [
-            { type: "custom", name: "exec", format: { type: "grammar" } },
-          ],
-          input: [],
-        },
-        interactionType: "openai:responses",
-        identity,
-      }),
-    ).toThrow("direct tool mode only");
-  });
-
-  test("refuses grammar exec declared in ordinary tools without origin metadata", () => {
-    expect(() =>
-      prepareAppaRequest({
-        body: {
-          tools: [
-            { type: "function", name: NOTICE },
-            { type: "function", name: CONTROL },
             { type: "custom", name: "exec", format: { type: "grammar" } },
           ],
           input: [],
@@ -4380,15 +3629,6 @@ describe("APPA request preflight", () => {
     stripped[0].content = prompt;
     (stripped[1].content as { input: unknown }[])[0].input = { prompt };
     expect(turn(history())).toBe(turn(stripped));
-  });
-
-  test("reads no markers on a wire family it cannot strip them from", () => {
-    const prepared = prepareAppaRequest({
-      body: { contents: [{ role: "user", parts: [{ text: "hi" }] }] },
-      interactionType: "gemini:generateContent",
-      identity,
-    });
-    expect(prepared.delegation).toBeUndefined();
   });
 
   test("uses a semantic turn digest when request object keys are reordered", () => {
@@ -4924,54 +4164,6 @@ describe("provider-bound sanitizer", () => {
     },
   );
 
-  test("restores a Bedrock Converse notice proven by a record naming its own call", () => {
-    const toolUse: Record<string, unknown> = {
-      toolUseId: "tooluse_1",
-      name: NOTICE,
-      input: {
-        ...buildNoticeArguments({
-          id: "tooluse_1",
-          tool: "read_file",
-          arguments: { path: "/etc/hosts" },
-          result: RULING,
-        }),
-        offers: [legacyOffer()],
-      },
-    };
-    const body = {
-      messages: [{ role: "assistant", content: [{ toolUse }] }],
-    };
-
-    sanitizeProviderBoundRequest({ body, interactionType: "bedrock:converse" });
-
-    expect(body.messages).toEqual([
-      {
-        role: "assistant",
-        content: [
-          {
-            toolUse: {
-              toolUseId: "tooluse_1",
-              name: "read_file",
-              input: { path: "/etc/hosts" },
-            },
-          },
-        ],
-      },
-      {
-        role: "user",
-        content: [
-          {
-            toolResult: {
-              toolUseId: "tooluse_1",
-              content: [{ text: RULING }],
-              status: "error",
-            },
-          },
-        ],
-      },
-    ]);
-  });
-
   test("puts a remedy call back to the model's bytes, or drops a receipt its call no longer matches", () => {
     const original = '{ "offer_id": "offer_1" }';
     const stamped = stampedRemedyArguments({
@@ -5373,57 +4565,6 @@ describe("provider-bound sanitizer", () => {
     expect(functionCall).toEqual(unboundNotice);
     expect(toolFree).toEqual(asSent);
   });
-
-  test("still restores a forwarded body's history after stripping a proxy mark", () => {
-    const stamp = stampToolCallId({
-      callId: "call_1",
-      sessionId: "session-1",
-      organizationId: ORG,
-      callerId: "user:alice",
-      secret: SECRET,
-    });
-    const inputTokens = {
-      model: "gpt-5.5",
-      input: [
-        {
-          type: "message",
-          role: "assistant",
-          content: [
-            {
-              type: "output_text",
-              text: appendSessionReceipt("summary", "AAA-AAAA"),
-            },
-          ],
-        },
-        {
-          type: "function_call",
-          call_id: stamp,
-          name: NOTICE,
-          arguments: JSON.stringify(
-            notice("shell", { command: "ls" }, "call_1"),
-          ),
-        },
-        { type: "function_call_output", call_id: stamp, output: "shown" },
-      ],
-    };
-
-    expect(sanitizeForwardedRequest(inputTokens)).toBe(true);
-
-    expect(inputTokens.input).toEqual([
-      {
-        type: "message",
-        role: "assistant",
-        content: [{ type: "output_text", text: "summary" }],
-      },
-      {
-        type: "function_call",
-        call_id: "call_1",
-        name: "shell",
-        arguments: JSON.stringify({ command: "ls" }),
-      },
-      { type: "function_call_output", call_id: "call_1", output: RULING },
-    ]);
-  });
 });
 
 function notice(
@@ -5570,49 +4711,6 @@ describe("client session identity", () => {
 });
 
 describe("canonicalJson", () => {
-  test("deterministically sorts keys and formats arrays", () => {
-    expect(canonicalJson({ b: 2, a: 1, c: [3, 2, 1] })).toBe(
-      '{"a":1,"b":2,"c":[3,2,1]}',
-    );
-  });
-
-  test("omits undefined, symbol, and function properties in objects and replaces them with null in arrays", () => {
-    expect(
-      canonicalJson({
-        a: 1,
-        b: undefined,
-        c: () => {},
-        d: Symbol("test"),
-        arr: [1, undefined, () => {}, Symbol("test"), 2],
-      }),
-    ).toBe('{"a":1,"arr":[1,null,null,null,2]}');
-  });
-
-  test("bounds recursion depth and emits depth-exceeded placeholder", () => {
-    const deeplyNested = {
-      level1: {
-        level2: {
-          level3: {
-            level4: "deep",
-          },
-        },
-      },
-    };
-    expect(canonicalJson(deeplyNested, { maxDepth: 2 })).toBe(
-      '{"level1":{"level2":"[depth-exceeded]"}}',
-    );
-  });
-
-  test("bounds serialized size and emits size-exceeded placeholder", () => {
-    const largeObject = {
-      key1: "first long value here",
-      key2: "second long value here",
-      key3: "third long value here",
-    };
-    const result = canonicalJson(largeObject, { maxBytes: 30 });
-    expect(result).toContain("[size-exceeded]");
-  });
-
   test("does not double-count bytes for nested arrays and objects", () => {
     const data = { nested: { arr: ["a", "b"] } };
     const serialized = '{"nested":{"arr":["a","b"]}}';

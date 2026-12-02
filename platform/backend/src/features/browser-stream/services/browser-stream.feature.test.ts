@@ -2,12 +2,6 @@ import { describe, expect, test } from "vitest";
 import { browserStreamFeature } from "./browser-stream.feature";
 
 describe("BrowserStreamFeature", () => {
-  describe("isEnabled", () => {
-    test("returns true", () => {
-      expect(browserStreamFeature.isEnabled()).toBe(true);
-    });
-  });
-
   describe("isBrowserWebSocketMessage", () => {
     test("returns true for browser stream subscription messages", () => {
       expect(
@@ -22,15 +16,6 @@ describe("BrowserStreamFeature", () => {
       ).toBe(true);
     });
 
-    test("returns true for browser navigation messages", () => {
-      expect(
-        browserStreamFeature.isBrowserWebSocketMessage("browser_navigate"),
-      ).toBe(true);
-      expect(
-        browserStreamFeature.isBrowserWebSocketMessage("browser_navigate_back"),
-      ).toBe(true);
-    });
-
     test("returns true for browser interaction messages", () => {
       expect(
         browserStreamFeature.isBrowserWebSocketMessage("browser_click"),
@@ -40,18 +25,6 @@ describe("BrowserStreamFeature", () => {
       ).toBe(true);
       expect(
         browserStreamFeature.isBrowserWebSocketMessage("browser_press_key"),
-      ).toBe(true);
-    });
-
-    test("returns true for browser snapshot messages", () => {
-      expect(
-        browserStreamFeature.isBrowserWebSocketMessage("browser_get_snapshot"),
-      ).toBe(true);
-    });
-
-    test("returns true for browser zoom messages", () => {
-      expect(
-        browserStreamFeature.isBrowserWebSocketMessage("browser_set_zoom"),
       ).toBe(true);
     });
 

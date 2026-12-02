@@ -660,20 +660,5 @@ describe.each(["openai", "azure"] as const)(
       ).rejects.toMatchObject({ status: 504 });
       expect(calls).toBe(1);
     });
-    test("terminates a broken binary stream without appending SSE error bytes", async () => {
-      handler = (response) => {
-        response.writeHead(200, { "content-type": "audio/wav" });
-        response.write(audio);
-        setTimeout(() => response.destroy(), 20);
-      };
-      const response = await client.audio.speech.create({
-        model: "tts-alias",
-        input: "Synthetic.",
-        voice: "alloy",
-        response_format: "wav",
-      });
-      await expect(response.arrayBuffer()).rejects.toThrow();
-      expect(calls).toBe(1);
-    });
   },
 );

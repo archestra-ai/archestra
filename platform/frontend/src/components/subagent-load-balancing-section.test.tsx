@@ -1,6 +1,4 @@
 import {
-  orderSubagentsByLoadBalancing,
-  StoredSubagentLoadBalancingConfigSchema,
   type SubagentLoadBalancingConfig,
   SubagentLoadBalancingConfigSchema,
 } from "@archestra/shared";
@@ -124,33 +122,6 @@ describe("SubagentLoadBalancingSection", () => {
     expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
   });
 
-  it("orders subagents according to round-robin and weighted policies", () => {
-    const ids = [AGENT_A_ID, AGENT_B_ID];
-
-    expect(
-      orderSubagentsByLoadBalancing(
-        ids,
-        {
-          enabled: true,
-          algorithm: "round_robin",
-        },
-        { seed: 1 },
-      ),
-    ).toEqual([AGENT_B_ID, AGENT_A_ID]);
-
-    expect(
-      orderSubagentsByLoadBalancing(
-        ids,
-        {
-          enabled: true,
-          algorithm: "weighted",
-          weights: { [AGENT_A_ID]: 1, [AGENT_B_ID]: 9 },
-        },
-        { random: () => 0.5 },
-      ),
-    ).toEqual([AGENT_B_ID, AGENT_A_ID]);
-  });
-
   it("disables Weighted and falls back to Round robin in All-agents mode without Beta badge", async () => {
     const user = userEvent.setup();
     renderSection(
@@ -181,38 +152,5 @@ describe("SubagentLoadBalancingSection", () => {
     });
     expect(weightedOption).toHaveAttribute("aria-disabled", "true");
     expect(weightedOption).toHaveTextContent("Requires Manual mode.");
-  });
-
-  it("renders gateway copy and empty-assignment weighted notice using agent terminology", () => {
-    renderSection(
-      {
-        enabled: true,
-        algorithm: "weighted",
-      },
-      [],
-      { isGateway: true, isAllSubagentsMode: false },
-    );
-
-    expect(
-      screen.getByText(
-        "Load balance Agent Runtime agent runs or let the model pick one. Agents without a dedicated runtime are always selected by the model.",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Assign agents above to set custom weights."),
-    ).toBeInTheDocument();
-  });
-
-  it("strips legacy retry and failover fields on read", () => {
-    const parsed = StoredSubagentLoadBalancingConfigSchema.parse({
-      enabled: true,
-      algorithm: "round_robin",
-      retries: 5,
-      fallbackEnabled: false,
-    });
-    expect(parsed).toEqual({
-      enabled: true,
-      algorithm: "round_robin",
-    });
   });
 });

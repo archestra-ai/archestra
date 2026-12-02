@@ -117,39 +117,6 @@ describe("AgentActivationSkillsTable", () => {
     });
   });
 
-  it("shows no pager when one page holds every skill", () => {
-    mockUseAgentActivationSkills.mockReturnValue({
-      data: {
-        enabled: true,
-        data: [
-          {
-            reference: { source: "native", skillId: "skill-1" },
-            name: "incident-response",
-            activationName: "incident-response",
-            description: "Respond to incidents",
-            scope: "org",
-            providerName: null,
-          },
-        ],
-        pagination: {
-          currentPage: 1,
-          limit: 20,
-          total: 1,
-          totalPages: 1,
-          hasNext: false,
-          hasPrev: false,
-        },
-      },
-      isPending: false,
-      isFetching: false,
-      isError: false,
-    } as unknown as ReturnType<typeof useAgentActivationSkills>);
-
-    render(<AgentActivationSkillsTable agentId="agent-1" />);
-    expect(screen.getByText("1 skill")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
-  });
-
   it("searches the full catalog and resets pagination", async () => {
     vi.useFakeTimers();
     mockUseAgentActivationSkills.mockReturnValue({

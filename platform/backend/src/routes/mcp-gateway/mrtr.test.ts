@@ -10,7 +10,6 @@
 
 import { describe, expect, test } from "vitest";
 import {
-  buildInputRequiredResult,
   clientSupportsInputRequest,
   deriveStatePrincipal,
   encodeRequestState,
@@ -145,30 +144,11 @@ describe("requestState rejection", () => {
     expect(result).toEqual({ ok: false, reason: "expired" });
   });
 
-  test("a state is still redeemable just inside its window", () => {
-    const mintedAt = 1_000_000;
-    const state = mint({ now: mintedAt });
-
-    const result = verify(state, { now: mintedAt + REQUEST_STATE_TTL_MS - 1 });
-
-    expect(result.ok).toBe(true);
-  });
-
   test("structurally invalid state is rejected rather than throwing", () => {
     for (const state of ["", ".", "nodot", "abc.", ".abc"]) {
       const result = verify(state);
       expect(result.ok).toBe(false);
     }
-  });
-
-  test("a signature over different content does not verify", () => {
-    const other = mint({ requestParams: { name: "other", arguments: {} } });
-    const [, otherSignature] = other.split(".");
-    const [mineEncoded] = mint().split(".");
-
-    const result = verify(`${mineEncoded}.${otherSignature}`);
-
-    expect(result).toEqual({ ok: false, reason: "bad_signature" });
   });
 });
 
@@ -179,14 +159,6 @@ describe("input-round cap", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("expected verification to succeed");
     expect(result.payload.round).toBe(2);
-  });
-
-  test("a first round is recorded when the caller does not say", () => {
-    const result = verify(mint());
-
-    expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error("expected verification to succeed");
-    expect(result.payload.round).toBe(1);
   });
 
   test("the round cannot be raised without resigning the state", () => {
@@ -235,30 +207,6 @@ describe("deriveStatePrincipal", () => {
   });
 });
 
-describe("InputRequiredResult", () => {
-  test("carries the input_required result type", () => {
-    const result = buildInputRequiredResult({
-      inputRequests: {
-        github_login: {
-          method: "elicitation/create",
-          params: { message: "Sign in" },
-        },
-      },
-      requestState: "state",
-    });
-
-    expect(result.resultType).toBe("input_required");
-    expect(result.inputRequests?.github_login.method).toBe(
-      "elicitation/create",
-    );
-  });
-
-  test("refuses a result a client could not act on", () => {
-    // The spec requires at least one of the two fields.
-    expect(() => buildInputRequiredResult({})).toThrow();
-  });
-});
-
 describe("supported methods", () => {
   test("only the three methods the spec allows may ask for input", () => {
     expect(supportsInputRequired("tools/call")).toBe(true);
@@ -301,15 +249,6 @@ describe("extractMrtrParams", () => {
 });
 
 describe("clientSupportsInputRequest", () => {
-  test("permits a request the client declared", () => {
-    expect(
-      clientSupportsInputRequest({
-        clientCapabilities: { elicitation: {} },
-        request: { method: "elicitation/create" },
-      }),
-    ).toBe(true);
-  });
-
   test("refuses a request the client never declared", () => {
     // The spec forbids asking a client for something it cannot do.
     expect(

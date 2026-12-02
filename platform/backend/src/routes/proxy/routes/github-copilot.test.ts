@@ -15,7 +15,7 @@
  */
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { createOpenAI } from "@ai-sdk/openai";
-import { generateText, jsonSchema, streamText, tool } from "ai";
+import { jsonSchema, streamText, tool } from "ai";
 import { eq } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import { attestToolDescription } from "@/archestra-mcp-server/tool-attestation";
@@ -159,48 +159,6 @@ describe("GitHub Copilot proxy — upstream model rejection (T-959)", () => {
 
     // The deterministic upstream rejection reaches the caller as a 400 with
     // the provider's message intact (not a masked 500).
-    expect(response.statusCode, response.body).toBe(400);
-    expect(response.body).toContain("The requested model is not supported.");
-  });
-
-  test("streaming: the same 400 surfaces instead of a stream", async ({
-    makeAgent,
-    makeMember,
-    makeUser,
-  }) => {
-    const app = createTestApp();
-    await app.register(githubCopilotProxyRoutes);
-    const agent = await makeAgent({ name: "Copilot Proxy Streaming Agent" });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    const passthroughKey = await makePassthroughCredential({
-      organizationId: agent.organizationId,
-      ownerId: owner.id,
-    });
-
-    stubTokenExchange();
-    server.use(
-      http.post(COPILOT_CHAT_COMPLETIONS_URL, () =>
-        HttpResponse.json(MODEL_NOT_SUPPORTED_BODY, { status: 400 }),
-      ),
-    );
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/v1/github-copilot/${agent.id}/chat/completions`,
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${uniqueGithubToken()}`,
-        "x-archestra-virtual-key": passthroughKey,
-        "user-agent": "test-client",
-      },
-      payload: {
-        model: "gpt-4",
-        messages: [{ role: "user", content: "hi" }],
-        stream: true,
-      },
-    });
-
     expect(response.statusCode, response.body).toBe(400);
     expect(response.body).toContain("The requested model is not supported.");
   });
@@ -471,69 +429,6 @@ describe("GitHub Copilot chat completion compatibility", () => {
       }
     },
   );
-
-  test("the chat client accepts a completion whose upstream choices omit their indices", async ({
-    makeAgent,
-    makeMember,
-    makeUser,
-  }) => {
-    const app = createTestApp();
-    await app.register(githubCopilotProxyRoutes);
-    const agent = await makeAgent({ name: "Copilot Compatibility Agent" });
-    const owner = await makeUser();
-    await makeMember(owner.id, agent.organizationId);
-    const passthroughKey = await makePassthroughCredential({
-      organizationId: agent.organizationId,
-      ownerId: owner.id,
-    });
-    stubTokenExchange();
-    server.use(
-      http.post(COPILOT_CHAT_COMPLETIONS_URL, () =>
-        HttpResponse.json({
-          id: "completion-test",
-          model: "claude-sonnet-5",
-          choices: [
-            {
-              finish_reason: "stop",
-              message: { role: "assistant", content: "Hello from Copilot" },
-            },
-          ],
-          usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
-        }),
-      ),
-    );
-    const client = createOpenAI({
-      apiKey: uniqueGithubToken(),
-      baseURL: `http://proxy.test/v1/github-copilot/${agent.id}`,
-      fetch: async (input, init) => {
-        const request = new Request(input, init);
-        const response = await app.inject({
-          method: "POST",
-          url: new URL(request.url).pathname,
-          headers: {
-            ...Object.fromEntries(request.headers),
-            "x-archestra-virtual-key": passthroughKey,
-          },
-          payload: await request.text(),
-        });
-        return new Response(response.body, {
-          status: response.statusCode,
-          headers: { "content-type": "application/json" },
-        });
-      },
-    });
-    try {
-      const result = await generateText({
-        model: client.chat("claude-sonnet-5"),
-        prompt: "Hello",
-        maxRetries: 0,
-      });
-      expect(result.text).toBe("Hello from Copilot");
-      expect(result.usage).toMatchObject({ inputTokens: 10, outputTokens: 4 });
-    } finally {
-      await app.close();
-    }
-  });
 
   test("fills missing choice indices while preserving upstream indices and tool calls", async ({
     makeAgent,

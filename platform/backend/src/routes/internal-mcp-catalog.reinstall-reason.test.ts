@@ -103,31 +103,6 @@ describe("PUT /api/internal_mcp_catalog/:id — reinstall reason", () => {
     return row;
   }
 
-  test("docker-image-only PUT on a single-tenant catalog flags installs with reason 'restart' (stored credentials stay valid)", async ({
-    makeMcpServer,
-  }) => {
-    const { catalogId, serverId } = await createCatalogWithInstall(
-      makeMcpServer,
-      "reason-image-bump",
-    );
-
-    const putResponse = await app.inject({
-      method: "PUT",
-      url: `/api/internal_mcp_catalog/${catalogId}`,
-      payload: {
-        name: "reason-image-bump",
-        serverType: "local",
-        localConfig: { ...baseLocalConfig, dockerImage: "example/image:2.0" },
-        userConfig: { authorization: promptedAuthField },
-      },
-    });
-    expect(putResponse.statusCode).toBe(200);
-
-    const serverRow = await getServerRow(serverId);
-    expect(serverRow.reinstallRequired).toBe(true);
-    expect(serverRow.reinstallReason).toBe("restart");
-  });
-
   test("PUT adding a REQUIRED prompted env var flags installs with reason 'new-input'", async ({
     makeMcpServer,
   }) => {

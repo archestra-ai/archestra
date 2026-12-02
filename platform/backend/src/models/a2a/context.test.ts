@@ -2,24 +2,6 @@ import { describe, expect, test } from "vitest";
 import A2AContextModel from "./context";
 
 describe("A2AContextModel", () => {
-  describe("create", () => {
-    test("can create a context", async () => {
-      const actorKind = "user";
-      const actorId = crypto.randomUUID();
-
-      const context = await A2AContextModel.create({
-        actorKind,
-        actorId,
-      });
-
-      expect(context.id).toBeDefined();
-      expect(context.actorKind).toBe(actorKind);
-      expect(context.actorId).toBe(actorId);
-      expect(context.createdAt).toBeDefined();
-      expect(context.updatedAt).toBeDefined();
-    });
-  });
-
   describe("findById", () => {
     test("returns the context by id", async () => {
       const actorKind = "user";

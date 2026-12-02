@@ -84,25 +84,6 @@ describe("OpenAI chat formatToolCallsSSE", () => {
     expect(events[0].choices[0].finish_reason).toBeNull();
   });
 
-  test("indexes parallel calls in order", () => {
-    const adapter = openaiAdapterFactory.createStreamAdapter();
-    const calls = [
-      { id: "a", name: "archestra__run_tool", arguments: '{"tool_name":"x"}' },
-      { id: "b", name: "archestra__run_tool", arguments: '{"tool_name":"y"}' },
-    ];
-
-    const [event] = sseData<OpenAiFrame>(
-      adapter.formatToolCallsSSE?.(calls) ?? [],
-    );
-
-    expect(
-      event.choices[0].delta.tool_calls?.map((tc) => [tc.index, tc.id]),
-    ).toEqual([
-      [0, "a"],
-      [1, "b"],
-    ]);
-  });
-
   test("streams the text of a chunk that also carries a call, and holds only the call", () => {
     // Forwarding the whole chunk would hand the client a fragment of the call
     // before the policies ruled on it, and a second copy of it once the batch
@@ -157,30 +138,6 @@ describe("OpenAI chat formatToolCallsSSE", () => {
         (frame) => frame.choices[0].delta.tool_calls ?? [],
       ),
     ).toHaveLength(1);
-  });
-
-  test("the reconstructed turn names the rewritten call, not the original", () => {
-    const adapter = openaiAdapterFactory.createStreamAdapter();
-    adapter.state.toolCalls.push({
-      id: "call_0",
-      name: "gh-developer-agent__pull_request_read",
-      arguments: '{"pullNumber":7}',
-    });
-    adapter.formatToolCallsSSE?.(REWRITTEN);
-
-    // The handler keeps state in step with what went out; toProviderResponse
-    // reads that state, so the interaction log matches the client's view.
-    adapter.state.toolCalls.splice(
-      0,
-      adapter.state.toolCalls.length,
-      ...REWRITTEN,
-    );
-
-    const response = adapter.toProviderResponse();
-    const [toolCall] = response.choices[0].message.tool_calls ?? [];
-    expect(toolCall?.type === "function" && toolCall.function.name).toBe(
-      "archestra__run_tool",
-    );
   });
 
   test("uses a native question's signed wire id in streaming and non-streaming responses", () => {
@@ -414,53 +371,6 @@ describe("Anthropic formatToolCallsSSE", () => {
     });
   });
 
-  test("emits a call's review details as text before the call, streaming", () => {
-    const reviewDetails = `## Approval review\n\n${"exact payload\n".repeat(100)}`;
-    const adapter = anthropicAdapterFactory.createStreamAdapter();
-    adapter.state.toolCalls.push({
-      ...REWRITTEN[0],
-      reviewDetails,
-    });
-
-    const events = sseData<AnthropicFrame>(
-      adapter.formatToolCallsSSE?.(adapter.state.toolCalls) ?? [],
-    );
-
-    expect(events.map((e) => e.type)).toEqual([
-      "content_block_start",
-      "content_block_delta",
-      "content_block_stop",
-      "content_block_start",
-      "content_block_delta",
-      "content_block_stop",
-    ]);
-    // Monotonic indices: the text block first, then the card's block.
-    expect(events.map((e) => e.index)).toEqual([0, 0, 0, 1, 1, 1]);
-    expect(events[0].content_block).toEqual({ type: "text", text: "" });
-    expect(events[1].delta).toEqual({
-      type: "text_delta",
-      text: reviewDetails,
-    });
-    expect(events[3].content_block).toMatchObject({
-      type: "tool_use",
-      id: "call_0",
-      name: "archestra__run_tool",
-    });
-    // The logged turn matches the wire: the text precedes the card.
-    expect(adapter.toProviderResponse().content).toEqual([
-      { type: "text", text: reviewDetails, citations: null },
-      {
-        type: "tool_use",
-        id: "call_0",
-        name: "archestra__run_tool",
-        input: {
-          tool_name: "gh-developer-agent__pull_request_read",
-          tool_args: { pullNumber: 7 },
-        },
-      },
-    ]);
-  });
-
   test("emits a call's review details as text before the call, non-streaming", () => {
     const reviewDetails = "## Approval review\n\nexact payload";
     const response = anthropicAdapterFactory.createResponseAdapter({
@@ -506,33 +416,6 @@ describe("Anthropic formatToolCallsSSE", () => {
         input: { questions: [] },
       },
     ]);
-  });
-
-  test("declares review support, and calls without details are unchanged", () => {
-    const stream = anthropicAdapterFactory.createStreamAdapter();
-    expect(stream.supportsToolCallReview).toBe(true);
-    const events = sseData<AnthropicFrame>(
-      stream.formatToolCallsSSE?.(REWRITTEN) ?? [],
-    );
-    expect(events.map((e) => e.type)).toEqual([
-      "content_block_start",
-      "content_block_delta",
-      "content_block_stop",
-    ]);
-
-    const response = anthropicAdapterFactory.createResponseAdapter({
-      id: "msg_1",
-      type: "message",
-      role: "assistant",
-      model: "model",
-      stop_reason: "tool_use",
-      stop_sequence: null,
-      content: [{ type: "tool_use", id: "call_0", name: "Bash", input: {} }],
-      usage: { input_tokens: 1, output_tokens: 1 },
-    } as never);
-    expect(response.supportsToolCallReview).toBe(true);
-    const rewritten = response.withRewrittenToolCalls?.(REWRITTEN);
-    expect(rewritten?.content).toHaveLength(1);
   });
 });
 

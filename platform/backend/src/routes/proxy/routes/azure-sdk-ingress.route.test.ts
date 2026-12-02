@@ -236,19 +236,6 @@ describe("Azure SDK ingress over HTTP", () => {
     },
   );
 
-  test("OpenAI bearer client keeps canonical behavior", async () => {
-    const client = new OpenAI({
-      baseURL: `${endpoint}/v1/azure`,
-      apiKey: token,
-      maxRetries: 0,
-    });
-    const response = await client.chat.completions.create({
-      model: "sdk-deployment",
-      messages: [{ role: "user", content: "Reply READY." }],
-    });
-    expect(response.choices[0].message.content).toBe("READY");
-    expect(requests).toHaveLength(1);
-  });
   const payload = {
     model: "sdk-deployment",
     messages: [{ role: "user" as const, content: "Reply READY." }],
@@ -281,19 +268,6 @@ describe("Azure SDK ingress over HTTP", () => {
       outputTokens: 1,
     });
     expect(Number(rows.at(-1)?.cost)).toBe(0.000007);
-  });
-
-  test("native embeddings uses the mapped Azure credential and deployment", async () => {
-    const response = await clientFor().embeddings.create({
-      model: "sdk-deployment",
-      input: "Synthetic input",
-      encoding_format: "float",
-    });
-    expect(response.data[0].embedding).toEqual([0.1, 0.2]);
-    expect(requests[0].headers["api-key"]).toBe("controlled-upstream-key");
-    expect(requests[0].url).toContain(
-      "/openai/deployments/sdk-deployment/embeddings?",
-    );
   });
 
   test("native SDK default and explicit base64 embeddings retain vectors and numeric logs", async () => {

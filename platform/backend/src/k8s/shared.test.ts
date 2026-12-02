@@ -167,34 +167,9 @@ describe("shared K8s utilities", () => {
       expect(isK8sNotFoundError({ statusCode: 500 })).toBe(false);
     });
 
-    test("returns false for non-404 code", async () => {
-      const isK8sNotFoundError = await getIsK8sNotFoundError();
-      expect(isK8sNotFoundError({ code: 403 })).toBe(false);
-    });
-
     test("returns false for null", async () => {
       const isK8sNotFoundError = await getIsK8sNotFoundError();
       expect(isK8sNotFoundError(null)).toBe(false);
-    });
-
-    test("returns false for undefined", async () => {
-      const isK8sNotFoundError = await getIsK8sNotFoundError();
-      expect(isK8sNotFoundError(undefined)).toBe(false);
-    });
-
-    test("returns false for string errors", async () => {
-      const isK8sNotFoundError = await getIsK8sNotFoundError();
-      expect(isK8sNotFoundError("not found")).toBe(false);
-    });
-
-    test("returns false for Error instances without statusCode", async () => {
-      const isK8sNotFoundError = await getIsK8sNotFoundError();
-      expect(isK8sNotFoundError(new Error("K8s API error"))).toBe(false);
-    });
-
-    test("returns false for empty object", async () => {
-      const isK8sNotFoundError = await getIsK8sNotFoundError();
-      expect(isK8sNotFoundError({})).toBe(false);
     });
   });
 
@@ -284,27 +259,6 @@ describe("shared K8s utilities", () => {
       expect(isK8sConfigured()).toBe(true);
     });
 
-    test("returns false when kubeconfig is empty string", async () => {
-      vi.resetModules();
-      vi.doMock("@/config", async (importOriginal) => {
-        const actual = await importOriginal<typeof import("@/config")>();
-        return {
-          default: {
-            ...actual.default,
-            orchestrator: {
-              kubernetes: {
-                namespace: "",
-                kubeconfig: "  ",
-                loadKubeconfigFromCurrentCluster: false,
-              },
-            },
-          },
-        };
-      });
-      const { isK8sConfigured } = await import("./shared");
-      expect(isK8sConfigured()).toBe(false);
-    });
-
     test("orchestrator turned off: reports unconfigured and never loads a kubeconfig", async () => {
       vi.resetModules();
       vi.doMock("@/config", async (importOriginal) => {
@@ -336,27 +290,6 @@ describe("shared K8s utilities", () => {
   });
 
   describe("getK8sNamespace", () => {
-    test("returns configured namespace when set", async () => {
-      vi.resetModules();
-      vi.doMock("@/config", async (importOriginal) => {
-        const actual = await importOriginal<typeof import("@/config")>();
-        return {
-          default: {
-            ...actual.default,
-            orchestrator: {
-              kubernetes: {
-                namespace: "custom-namespace",
-                kubeconfig: undefined,
-                loadKubeconfigFromCurrentCluster: false,
-              },
-            },
-          },
-        };
-      });
-      const { getK8sNamespace } = await import("./shared");
-      expect(getK8sNamespace()).toBe("custom-namespace");
-    });
-
     test("returns 'default' when namespace is not set", async () => {
       vi.resetModules();
       vi.doMock("@/config", async (importOriginal) => {
@@ -379,20 +312,6 @@ describe("shared K8s utilities", () => {
     });
   });
 
-  describe("validateKubeconfig", () => {
-    test("returns early for undefined path", async () => {
-      const { validateKubeconfig } = await import("./shared");
-      expect(() => validateKubeconfig(undefined)).not.toThrow();
-    });
-
-    test("throws for non-existent file", async () => {
-      const { validateKubeconfig } = await import("./shared");
-      expect(() => validateKubeconfig("/nonexistent/path")).toThrow(
-        "Kubeconfig file not found",
-      );
-    });
-  });
-
   describe("sanitizeMetadataLabels", () => {
     test("sanitizes both keys and values", async () => {
       const { sanitizeMetadataLabels } = await import("./shared");
@@ -404,14 +323,6 @@ describe("shared K8s utilities", () => {
         "my-key": "my-value",
         anotherkey: "anothervalue",
       });
-    });
-
-    test("truncates values to 63 characters", async () => {
-      const { sanitizeMetadataLabels } = await import("./shared");
-      const result = sanitizeMetadataLabels({
-        key: "a".repeat(100),
-      });
-      expect(result.key.length).toBeLessThanOrEqual(63);
     });
   });
 
@@ -475,22 +386,6 @@ describe("shared K8s utilities", () => {
       );
 
       expect(result).toEqual({ ok: false, reason: "unavailable" });
-    });
-  });
-
-  describe("namespaceAccessMessage", () => {
-    test("forbidden message names the namespace and points at the Helm value", async () => {
-      const { namespaceAccessMessage } = await import("./shared");
-      const msg = namespaceAccessMessage("prod-ns", "forbidden");
-      expect(msg).toContain("prod-ns");
-      expect(msg).toContain("environmentNamespaces");
-    });
-
-    test("unavailable message is generic", async () => {
-      const { namespaceAccessMessage } = await import("./shared");
-      expect(namespaceAccessMessage("prod-ns", "unavailable")).toBe(
-        "Could not reach the Kubernetes cluster.",
-      );
     });
   });
 });

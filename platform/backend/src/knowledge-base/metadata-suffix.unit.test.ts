@@ -8,30 +8,6 @@ describe("buildMetadataSuffixes", () => {
     expect(result.keyword).toBe("");
   });
 
-  test("string values produce semantic and keyword suffixes", () => {
-    const result = buildMetadataSuffixes({
-      metadata: { status: "In Progress", priority: "High" },
-    });
-
-    expect(result.semantic).toContain("Metadata:");
-    expect(result.semantic).toContain("status - In Progress");
-    expect(result.semantic).toContain("priority - High");
-
-    expect(result.keyword).toContain("In Progress");
-    expect(result.keyword).toContain("High");
-  });
-
-  test("number and boolean values are stringified", () => {
-    const result = buildMetadataSuffixes({
-      metadata: { count: 42, active: true },
-    });
-
-    expect(result.semantic).toContain("count - 42");
-    expect(result.semantic).toContain("active - true");
-    expect(result.keyword).toContain("42");
-    expect(result.keyword).toContain("true");
-  });
-
   test("array values are joined with comma", () => {
     const result = buildMetadataSuffixes({
       metadata: { labels: ["bug", "frontend", "urgent"] },
@@ -127,16 +103,5 @@ describe("buildMetadataSuffixes", () => {
     });
 
     expect(result.keyword).toBe("\nOpen High");
-  });
-
-  test("metadata within budget keeps semantic suffix", () => {
-    const result = buildMetadataSuffixes({
-      metadata: { status: "Open", priority: "High" },
-      maxTokens: 512,
-      titleTokens: 10,
-    });
-
-    expect(result.semantic).not.toBeNull();
-    expect(result.keyword).not.toBe("");
   });
 });

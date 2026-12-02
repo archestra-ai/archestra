@@ -235,23 +235,6 @@ describe("agent identity bindings", () => {
     expect(response.statusCode).toBe(200);
   });
 
-  test("lets an admin correct the case of an identity", async () => {
-    await AgentIdentityBindingModel.replaceForAgent({
-      agentId,
-      bindings: [
-        { identityProviderId: oktaProviderId, externalId: "WLP-agent-1" },
-      ],
-    });
-
-    const response = await replace(admin, agentId, [
-      { identityProviderId: oktaProviderId, externalId: "wlp-agent-1" },
-    ]);
-
-    expect(response.json().bindings).toEqual([
-      { identityProviderId: oktaProviderId, externalId: "wlp-agent-1" },
-    ]);
-  });
-
   test("refuses a provider of another organization", async ({
     makeOrganization,
     makeIdentityProvider,

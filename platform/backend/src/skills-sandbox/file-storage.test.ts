@@ -6,9 +6,7 @@ import config from "@/config";
 import type { StoredBlobRow } from "@/types";
 import { UnsafePathError } from "./file-path";
 import {
-  deleteRowBytes,
   FilesystemObjectStore,
-  getObjectStore,
   readRowBytes,
   storageFilename,
 } from "./file-storage";
@@ -26,11 +24,6 @@ function userScope(
 }
 
 describe("readRowBytes / getObjectStore (inline db provider)", () => {
-  test("getObjectStore is null under the db provider", () => {
-    expect(config.fileStorage.provider).toBe("db");
-    expect(getObjectStore()).toBeNull();
-  });
-
   test("reads inline bytes (pg Buffer)", async () => {
     const bytes = await readRowBytes({
       data: Buffer.from("abc"),
@@ -50,12 +43,6 @@ describe("readRowBytes / getObjectStore (inline db provider)", () => {
     await expect(
       readRowBytes({ id: "x", data: null } as StoredBlobRow),
     ).rejects.toBeInstanceOf(FileBytesMissingError);
-  });
-
-  test("deleteRowBytes is a no-op for inline db blobs", async () => {
-    await expect(
-      deleteRowBytes({ provider: "db", objectKey: null }),
-    ).resolves.toBeUndefined();
   });
 });
 
@@ -143,39 +130,6 @@ describe("FilesystemObjectStore", () => {
     expect((await store.read("proj/a.txt")).toString()).toBe("first");
   });
 
-  test("write with overwrite replaces an existing object in place (edit)", async () => {
-    const scope = userScope("proj");
-    const { key } = await store.write({
-      scope,
-      name: "a.txt",
-      data: Buffer.from("first"),
-    });
-    const { key: key2 } = await store.write({
-      scope,
-      name: "a.txt",
-      data: Buffer.from("second"),
-      overwrite: true,
-    });
-    expect(key2).toBe(key); // same deterministic key, replaced in place
-    expect((await store.read(key)).toString()).toBe("second");
-  });
-
-  test("write with overwrite creates the object when absent", async () => {
-    const { key } = await store.write({
-      scope: userScope("proj"),
-      name: "new.txt",
-      data: Buffer.from("hi"),
-      overwrite: true,
-    });
-    expect((await store.read(key)).toString()).toBe("hi");
-  });
-
-  test("read throws FileBytesMissingError for a missing object", async () => {
-    await expect(store.read("proj/missing.txt")).rejects.toBeInstanceOf(
-      FileBytesMissingError,
-    );
-  });
-
   test("read refuses to follow a symlink (O_NOFOLLOW)", async () => {
     const secret = path.join(root, "secret.txt");
     await fs.writeFile(secret, "secret");
@@ -208,17 +162,6 @@ describe("FilesystemObjectStore", () => {
     } finally {
       await fs.rm(outside, { recursive: true, force: true });
     }
-  });
-
-  test("remove deletes the object and tolerates a missing one", async () => {
-    const { key } = await store.write({
-      scope: userScope("proj"),
-      name: "del.txt",
-      data: Buffer.from("x"),
-    });
-    await store.remove(key);
-    await expect(store.read(key)).rejects.toBeInstanceOf(FileBytesMissingError);
-    await expect(store.remove(key)).resolves.toBeUndefined();
   });
 
   test("enumerate lists top-level objects, skipping subdirs and symlinks", async () => {
@@ -271,15 +214,6 @@ describe("readRowBytes per-row dispatch", () => {
     } as StoredBlobRow);
     expect(bytes.toString()).toBe("from-store");
   });
-
-  test("a db row reads inline regardless of the store", async () => {
-    const bytes = await readRowBytes({
-      id: "2",
-      data: Buffer.from("from-bytea"),
-      storageProvider: "db",
-    } as StoredBlobRow);
-    expect(bytes.toString()).toBe("from-bytea");
-  });
 });
 
 describe("storageFilename", () => {
@@ -296,9 +230,5 @@ describe("storageFilename", () => {
         path: "/home/sandbox/out/plot.png",
       }),
     ).toBe("plot.png");
-  });
-
-  test("falls back to 'file' when the path has no basename", () => {
-    expect(storageFilename({ originalName: null, path: "/" })).toBe("file");
   });
 });

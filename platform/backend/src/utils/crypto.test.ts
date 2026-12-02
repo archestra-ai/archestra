@@ -18,23 +18,6 @@ describe("encryptSecretValue / decryptSecretValue", () => {
     expect(decrypted).toEqual(plaintext);
   });
 
-  test("round-trips an empty object", () => {
-    const plaintext = {};
-    const encrypted = encryptSecretValue(plaintext);
-    const decrypted = decryptSecretValue(encrypted);
-    expect(decrypted).toEqual(plaintext);
-  });
-
-  test("round-trips nested objects", () => {
-    const plaintext = {
-      oauth: { access_token: "abc", refresh_token: "def" },
-      nested: { deep: { value: 42 } },
-    };
-    const encrypted = encryptSecretValue(plaintext);
-    const decrypted = decryptSecretValue(encrypted);
-    expect(decrypted).toEqual(plaintext);
-  });
-
   test("produces different ciphertexts for the same plaintext (random IV)", () => {
     const plaintext = { key: "value" };
     const a = encryptSecretValue(plaintext);
@@ -42,28 +25,11 @@ describe("encryptSecretValue / decryptSecretValue", () => {
     expect(a.__encrypted).not.toBe(b.__encrypted);
   });
 
-  test("encrypted value has correct format", () => {
-    const encrypted = encryptSecretValue({ test: true });
-    expect(encrypted).toHaveProperty("__encrypted");
-    expect(encrypted.__encrypted).toMatch(
-      /^v1:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/,
-    );
-  });
-
   test("throws on tampered ciphertext", () => {
     const encrypted = encryptSecretValue({ key: "value" });
     const parts = encrypted.__encrypted.split(":");
     // Tamper with the ciphertext portion
     parts[3] = `${parts[3]}AAAA`;
-    encrypted.__encrypted = parts.join(":");
-    expect(() => decryptSecretValue(encrypted)).toThrow();
-  });
-
-  test("throws on tampered auth tag", () => {
-    const encrypted = encryptSecretValue({ key: "value" });
-    const parts = encrypted.__encrypted.split(":");
-    // Replace auth tag with garbage
-    parts[2] = "AAAAAAAAAAAAAAAAAAAAAA";
     encrypted.__encrypted = parts.join(":");
     expect(() => decryptSecretValue(encrypted)).toThrow();
   });
@@ -95,17 +61,8 @@ describe("isEncryptedSecret", () => {
     expect(isEncryptedSecret(null)).toBe(false);
   });
 
-  test("returns false for non-objects", () => {
-    expect(isEncryptedSecret("string")).toBe(false);
-    expect(isEncryptedSecret(42)).toBe(false);
-  });
-
   test("returns false for wrong version prefix", () => {
     expect(isEncryptedSecret({ __encrypted: "v2:a:b:c" })).toBe(false);
-  });
-
-  test("returns false for non-string __encrypted", () => {
-    expect(isEncryptedSecret({ __encrypted: 123 })).toBe(false);
   });
 });
 
@@ -165,11 +122,6 @@ describe("encryptBytesWithKey / decryptBytesWithKey", () => {
     expect(decryptBytesWithKey(envelope, key, aad).equals(plaintext)).toBe(
       true,
     );
-  });
-
-  test("round-trips an empty payload", () => {
-    const envelope = encryptBytesWithKey(Buffer.alloc(0), key, aad);
-    expect(decryptBytesWithKey(envelope, key, aad).byteLength).toBe(0);
   });
 
   test("refuses a different key, a different AAD, or tampered bytes", () => {

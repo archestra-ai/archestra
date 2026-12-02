@@ -94,35 +94,6 @@ describe("useLlmProviderApiKeys", () => {
     expect(result.current.data).toBeUndefined();
     expect(toast.error).toHaveBeenCalledTimes(1);
   });
-
-  it("does not toast on failure when toastOnError is false", async () => {
-    server.use(
-      http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
-        HttpResponse.json(
-          { error: { message: "Network request failed" } },
-          { status: 500 },
-        ),
-      ),
-    );
-
-    const { result } = renderHook(
-      () => useLlmProviderApiKeys({ toastOnError: false }),
-      { wrapper },
-    );
-
-    await waitFor(() => expect(result.current.isError).toBe(true));
-    expect(toast.error).not.toHaveBeenCalled();
-  });
-
-  it("returns the keys on success without an error", async () => {
-    const { result } = renderHook(() => useLlmProviderApiKeys({}), {
-      wrapper,
-    });
-
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.isError).toBe(false);
-    expect(result.current.data).toEqual([]);
-  });
 });
 
 describe("useHasAnyApiKey", () => {

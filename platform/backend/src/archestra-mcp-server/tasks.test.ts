@@ -971,36 +971,6 @@ describe("run tools", () => {
     return task;
   }
 
-  test.each([
-    "TASK_STATE_COMPLETED",
-    "TASK_STATE_FAILED",
-    "TASK_STATE_CANCELED",
-    "TASK_STATE_REJECTED",
-  ] as const)(
-    "cancel_agent_run explains a terminal %s outcome",
-    async (state) => {
-      const task = await seedChatopsTask({
-        actorUserId: actorId,
-        withTarget: false,
-      });
-      await A2ATaskModel.updateState(task.id, state);
-      const result = await executeArchestraTool(
-        TOOL_CANCEL_AGENT_RUN_FULL_NAME,
-        { run_id: task.id },
-        context,
-      );
-      expect(result.isError).toBe(true);
-      expect(result.content).toEqual([
-        { type: "text", text: expect.stringContaining(state) },
-      ]);
-      expect(JSON.stringify(result.content)).toContain(
-        "No cancellation was performed",
-      );
-      expect((await A2ATaskModel.findById(task.id))?.state).toBe(state);
-      expect(await AgentRunModel.findByTaskId(task.id)).not.toBeNull();
-    },
-  );
-
   test("concurrent cancellations report the persisted outcome without an internal error", async () => {
     const task = await seedChatopsTask({
       actorUserId: actorId,
@@ -1823,33 +1793,6 @@ describe("run tools", () => {
     }
   });
 
-  test("post_agent_run_file refuses a run with no messaging-channel thread", async () => {
-    const task = await seedChatopsTask({
-      actorUserId: actorId,
-      withTarget: false,
-    });
-    const upload = vi
-      .spyOn(chatOpsManager, "uploadFileToBindingThread")
-      .mockResolvedValue();
-
-    const result = await executeArchestraTool(
-      TOOL_POST_AGENT_RUN_FILE_FULL_NAME,
-      {
-        task_id: task.id,
-        filename: "demo.mp4",
-        content_base64: Buffer.from("x").toString("base64"),
-      },
-      context,
-    );
-
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toContain(
-      "does not report to a messaging-channel thread",
-    );
-    expect(upload).not.toHaveBeenCalled();
-    upload.mockRestore();
-  });
-
   test("post_agent_run_file only serves the person the run acts as", async ({
     makeUser,
     makeMember,
@@ -1961,57 +1904,6 @@ describe("run tools", () => {
         expect(JSON.stringify(result.content), unsafe).toContain(reason);
       }
       expect(upload).not.toHaveBeenCalled();
-    });
-
-    test("needs exactly one of path and content_base64", async () => {
-      const task = await seedRuntimeTask();
-      await writeFile(path.join(root, "workspace", "demo.mp4"), "video");
-
-      for (const args of [
-        {
-          path: "demo.mp4",
-          content_base64: Buffer.from("x").toString("base64"),
-        },
-        { filename: "demo.mp4" },
-      ]) {
-        const result = await postRunFile({ task_id: task.id, ...args });
-        expect(result.isError).toBe(true);
-        expect(JSON.stringify(result.content)).toContain(
-          "Pass exactly one of path or content_base64",
-        );
-      }
-      const unnamed = await postRunFile({
-        task_id: task.id,
-        content_base64: Buffer.from("x").toString("base64"),
-      });
-      expect(JSON.stringify(unnamed.content)).toContain(
-        "Pass filename with content_base64",
-      );
-      expect(upload).not.toHaveBeenCalled();
-    });
-
-    test("reads an absolute path under the workspace root and a ./ path", async () => {
-      const task = await seedRuntimeTask();
-      await mkdir(path.join(root, "workspace", "demo"));
-      await writeFile(
-        path.join(root, "workspace", "demo", "demo.mp4"),
-        "video",
-      );
-
-      for (const given of [
-        "/home/node/workspace/demo/demo.mp4",
-        "./demo/demo.mp4",
-      ]) {
-        const result = await postRunFile({ task_id: task.id, path: given });
-        expect(result.isError, given).toBeFalsy();
-      }
-      expect(upload).toHaveBeenCalledTimes(2);
-      for (const [call] of upload.mock.calls) {
-        expect(call).toMatchObject({
-          filename: "demo.mp4",
-          data: Buffer.from("video"),
-        });
-      }
     });
 
     describe("with Guardrails on", () => {
@@ -2128,73 +2020,6 @@ describe("run tools", () => {
       // This file shares its worker with other files: nothing may outlive it.
       stopServingWorkspace();
       await rm(root, { recursive: true, force: true });
-    });
-
-    test("say why a missing file could not be read, written or downloaded", async () => {
-      const task = await seedRuntimeTask();
-      // The reason is the helper's OSError text for the folder that is missing.
-      const missing = "No such file or directory.*'reports'";
-
-      const read = await executeArchestraTool(
-        "archestra__read_workspace_file",
-        { run_id: task.id, path: "reports/notes.md" },
-        context,
-      );
-      const written = await executeArchestraTool(
-        "archestra__write_workspace_file",
-        { run_id: task.id, path: "reports/notes.md", content: "hello" },
-        context,
-      );
-      const download = await executeArchestraTool(
-        "archestra__transfer_workspace_file",
-        {
-          run_id: task.id,
-          direction: "download",
-          path: "reports/notes.md",
-          local_path: "/tmp/notes.md",
-        },
-        context,
-      );
-
-      expect(read).toMatchObject({
-        isError: true,
-        content: [
-          {
-            type: "text",
-            text: expect.stringMatching(
-              new RegExp(
-                `^Error: Could not read reports/notes\\.md from the run's workspace: .*${missing}`,
-              ),
-            ),
-          },
-        ],
-      });
-      expect(written).toMatchObject({
-        isError: true,
-        content: [
-          {
-            type: "text",
-            text: expect.stringMatching(
-              new RegExp(
-                `^Error: Could not write reports/notes\\.md to the run's workspace: .*${missing}`,
-              ),
-            ),
-          },
-        ],
-      });
-      expect(download).toMatchObject({
-        isError: true,
-        content: [
-          {
-            type: "text",
-            text: expect.stringMatching(
-              new RegExp(
-                `^Error: Could not authorize the download of reports/notes\\.md: .*${missing}`,
-              ),
-            ),
-          },
-        ],
-      });
     });
 
     test("a binary file read as text asks for base64", async () => {

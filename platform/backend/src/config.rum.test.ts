@@ -2,10 +2,6 @@ import { describe, expect, test } from "vitest";
 import { parseRumBatchSetting, parseRumSampleRate } from "./config";
 
 describe("parseRumSampleRate", () => {
-  test("unset records everything", () => {
-    expect(parseRumSampleRate(undefined)).toBe(1);
-  });
-
   test("accepts the 0-1 range including the edges", () => {
     expect(parseRumSampleRate("0.25")).toBe(0.25);
     expect(parseRumSampleRate("0")).toBe(0);

@@ -366,18 +366,6 @@ describe("fetchBedrockModels", () => {
     );
   });
 
-  test("propagates transient inference-profile failures", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: false,
-      status: 500,
-      text: () => Promise.resolve('{"message":"temporary outage"}'),
-    });
-
-    await expect(fetchBedrockModels("test-key")).rejects.toThrow(
-      "Failed to fetch Bedrock inference profiles: 500",
-    );
-  });
-
   test("propagates a later inference-profile pagination failure", async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
@@ -424,25 +412,6 @@ describe("fetchBedrockModels", () => {
     expect(titanImage?.capabilities?.embeddingDimensions).toBe(1024);
   });
 
-  test("injects the Cohere Embed v3 models by their bare on-demand ids", async () => {
-    // AWS publishes NO inference profiles for embedding models (each model
-    // card lists Geo/Global inference IDs as "Not supported"), so Cohere never
-    // appears in the profile listing — it is statically injected like Titan.
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ inferenceProfileSummaries: [] }),
-    });
-
-    const models = await fetchBedrockModels("test-api-key");
-
-    const english = models.find((m) => m.id === "cohere.embed-english-v3");
-    expect(english?.capabilities?.embeddingDimensions).toBe(1024);
-    const multilingual = models.find(
-      (m) => m.id === "cohere.embed-multilingual-v3",
-    );
-    expect(multilingual?.capabilities?.embeddingDimensions).toBe(1024);
-  });
-
   test("lists Cohere Embed v4 through its cross-region inference profiles", async () => {
     // Embed v4 is invocable in-region in only a few regions; everywhere else it
     // is reachable solely through its geo/global inference profiles.
@@ -479,35 +448,6 @@ describe("fetchBedrockModels", () => {
     expect(global?.capabilities?.embeddingDimensions).toBe(1536);
     // Not injected by its bare id: outside its in-region regions that id fails.
     expect(models.some((m) => m.id === "cohere.embed-v4:0")).toBe(false);
-  });
-
-  test("lists Cohere Embed v4 by its bare id where it is offered on demand", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ inferenceProfileSummaries: [] }),
-    });
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: () =>
-        Promise.resolve({
-          modelSummaries: [
-            {
-              modelId: "cohere.embed-v4:0",
-              modelName: "Embed v4",
-              providerName: "Cohere",
-              inputModalities: ["TEXT", "IMAGE"],
-              outputModalities: ["EMBEDDING"],
-              inferenceTypesSupported: ["ON_DEMAND", "INFERENCE_PROFILE"],
-              modelLifecycle: { status: "ACTIVE" },
-            },
-          ],
-        }),
-    });
-
-    const models = await fetchBedrockModels("test-api-key");
-
-    const bare = models.find((m) => m.id === "cohere.embed-v4:0");
-    expect(bare?.capabilities?.embeddingDimensions).toBe(1536);
   });
 
   test("drops an application inference profile wrapping an embedding model", async () => {

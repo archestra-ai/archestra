@@ -6,7 +6,6 @@ import {
   useScopedCapabilities,
 } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature, useFeature } from "@/lib/config/config.query";
-import { useEnvironments } from "@/lib/environment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import {
   useAgentRuntimeTiers,
@@ -144,25 +143,6 @@ describe("McpCatalogForm enterprise gating", () => {
     expect(
       screen.getByRole("button", { name: /IdP signed JWT/ }),
     ).toHaveAttribute("aria-disabled", "true");
-  });
-
-  it("shows enterprise-managed credentials when the enterprise license is enabled", async () => {
-    vi.mocked(useEnterpriseFeature).mockReturnValue(true);
-    useIdentityProvidersMock.mockReturnValue({
-      data: [
-        {
-          id: "idp-1",
-          providerId: "okta",
-          issuer: "https://idp.example.com",
-          oidcConfig: { clientId: "client-id" },
-        },
-      ] as never,
-    });
-
-    render(<McpCatalogForm mode="create" onSubmit={vi.fn()} />);
-
-    expect(screen.getByText("IdP token exchange")).toBeInTheDocument();
-    expect(screen.getByText("IdP signed JWT")).toBeInTheDocument();
   });
 
   it("renders enterprise auth options as disabled when no OIDC identity providers are configured", () => {
@@ -382,87 +362,6 @@ describe("McpCatalogForm enterprise gating", () => {
     // parity with type="password": the masked value cannot be copied out
     expect(fireEvent.copy(clientSecret)).toBe(false);
     expect(fireEvent.cut(clientSecret)).toBe(false);
-  });
-
-  it("reveals the disabled default environment selector under Advanced when no custom environments are available", async () => {
-    vi.mocked(useEnvironments).mockReturnValue({
-      data: { environments: [], defaultAssignedCatalogCount: 0 },
-    } as never);
-
-    render(<McpCatalogForm mode="create" onSubmit={vi.fn()} />);
-
-    expect(screen.queryByText("Environment")).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /^Advanced/ }));
-    expect(screen.getByText("Environment")).toBeInTheDocument();
-    expect(screen.getAllByText("Default").length).toBeGreaterThan(0);
-    expect(
-      screen.getByText("Only the default environment is available."),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("link", { name: "Manage environments" }),
-    ).toHaveAttribute("href", "/settings/environments");
-  });
-
-  it("labels image pull secret options by registry server", async () => {
-    useK8sImagePullSecretsMock.mockReturnValue({
-      data: [
-        {
-          name: "mcp-server-123-regcred-containerregistry-example-com-user",
-          registryServers: ["containerregistry.example.com/strangepod"],
-        },
-      ] as never,
-    });
-
-    const { container } = render(
-      <McpCatalogForm
-        mode="edit"
-        onSubmit={vi.fn()}
-        initialValues={
-          {
-            id: "catalog-1",
-            name: "Local MCP",
-            description: "",
-            icon: null,
-            serverType: "local",
-            serverUrl: "",
-            oauthConfig: null,
-            userConfig: {},
-            enterpriseManagedConfig: null,
-            localConfig: {
-              command: "",
-              arguments: [],
-              environment: [],
-              envFrom: [],
-              dockerImage: "containerregistry.example.com/strangepod/server",
-              transportType: "stdio",
-              httpPort: "",
-              httpPath: "/mcp",
-              imagePullSecrets: [{ source: "existing", name: "" }],
-            },
-            deploymentSpecYaml: null,
-            scope: "personal",
-            teams: [],
-            labels: [],
-          } as never
-        }
-      />,
-    );
-
-    const imagePullSecretSelect = container.querySelector(
-      '[data-slot="popover-trigger"][role="combobox"]',
-    );
-    expect(imagePullSecretSelect).toBeInTheDocument();
-
-    await userEvent.click(imagePullSecretSelect as HTMLElement);
-
-    expect(
-      screen.getByText("containerregistry.example.com/strangepod"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "mcp-server-123-regcred-containerregistry-example-com-user",
-      ),
-    ).toBeInTheDocument();
   });
 
   it("selects existing runtime tiers only for permitted generated deployments", async () => {

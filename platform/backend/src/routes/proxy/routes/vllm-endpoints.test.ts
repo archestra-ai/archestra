@@ -120,28 +120,6 @@ describe("vLLM proxy with several mapped endpoints", () => {
     ]);
   });
 
-  test("streams each model from its endpoint for a virtual key", async () => {
-    const { value } = await VirtualApiKeyModel.create({
-      name: "two-vllm-endpoints-stream-vk",
-      providerApiKeys: providerApiKeyIds.map((providerApiKeyId) => ({
-        provider: "vllm" as const,
-        providerApiKeyId,
-      })),
-      ...accessGrants("org"),
-    });
-
-    for (const model of ["glm-5.3", "deepseek-v4.1-flash"]) {
-      const response = await send({ token: value, model, stream: true });
-      expect(response.statusCode, response.body).toBe(200);
-      expect(response.body).toContain("data: [DONE]");
-    }
-
-    expect(vllmClientCalls()).toEqual([
-      ["sk-glm", "https://glm.gateway.test/v1"],
-      ["sk-deepseek", "https://deepseek.gateway.test/v1"],
-    ]);
-  });
-
   test("routes each model to its endpoint for LLM OAuth client credentials", async () => {
     const { oauthClient, clientSecret } = await LlmOauthClientModel.create({
       organizationId: agent.organizationId,

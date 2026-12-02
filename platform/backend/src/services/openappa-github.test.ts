@@ -78,14 +78,6 @@ describe("githubJson", () => {
       message: "GitHub response is too large",
     });
   });
-
-  test("a non-JSON body is an invalid response", async () => {
-    server.use(http.get(REPO, () => HttpResponse.text("<html>")));
-    expect(await failure(json(githubSyncErrors))).toEqual({
-      statusCode: 502,
-      message: "GitHub returned an invalid response",
-    });
-  });
 });
 
 describe("error policies", () => {

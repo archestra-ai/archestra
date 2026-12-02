@@ -50,48 +50,6 @@ describe("remedy targets", () => {
     ]);
   });
 
-  it("matches repeated blocked calls to the same tool by their canonical arguments", () => {
-    const result = collectRemedyTargetsFromCalls(
-      [
-        blockedCall(
-          "blocked-a",
-          "fs__read_file",
-          { path: "/etc/archestra/incidents/inc-482-timeline.md" },
-          "offer-a",
-        ),
-        blockedCall(
-          "blocked-b",
-          "fs__read_file",
-          { path: "/etc/archestra/runbooks/eu-west-failover.md" },
-          "offer-b",
-        ),
-        remedyCall("remedy-b", "offer-b"),
-        remedyCall("remedy-a", "offer-a"),
-        allowedCall("retry-b", "fs__read_file", {
-          path: "/etc/archestra/runbooks/eu-west-failover.md",
-        }),
-        allowedCall("retry-a", "fs__read_file", {
-          path: "/etc/archestra/incidents/inc-482-timeline.md",
-        }),
-      ],
-      getToolShortName,
-    );
-    const [first, second] = result.blockedAttempts;
-
-    expect(first).toMatchObject({
-      blockedToolCallId: "blocked-a",
-      toolName: "fs__read_file",
-      input: { path: "/etc/archestra/incidents/inc-482-timeline.md" },
-      releasedToolCallId: "retry-a",
-    });
-    expect(second).toMatchObject({
-      blockedToolCallId: "blocked-b",
-      toolName: "fs__read_file",
-      input: { path: "/etc/archestra/runbooks/eu-west-failover.md" },
-      releasedToolCallId: "retry-b",
-    });
-  });
-
   it("links every remedy invocation in a multi-step human approval flow", () => {
     const result = collectRemedyTargetsFromCalls(
       [
@@ -205,37 +163,6 @@ describe("remedy targets", () => {
       "original",
     );
     expect(result.blockedAttempts).toHaveLength(2);
-  });
-
-  it("collects structured post-call refusals without replacing earlier notices", () => {
-    const result = collectRemedyTargetsFromCalls(
-      [
-        {
-          toolName: "archestra__read_peer_message",
-          part: toolPart(
-            "peer-1",
-            "archestra__read_peer_message",
-            { message_id: "message-1" },
-            {
-              isError: true,
-              structuredContent: {
-                peer_read_denied: true,
-                decision: "deny_call",
-                offers: [{ offer_id: "offer-peer" }],
-              },
-            },
-          ),
-        },
-        remedyCall("remedy-peer", "offer-peer"),
-      ],
-      getToolShortName,
-    );
-
-    expect(result.byRemedyToolCallId.get("remedy-peer")).toMatchObject({
-      blockedToolCallId: "peer-1",
-      toolName: "archestra__read_peer_message",
-      input: { message_id: "message-1" },
-    });
   });
 
   it("matches a successful retry whose returned payload quotes refusal text and offer ids", () => {

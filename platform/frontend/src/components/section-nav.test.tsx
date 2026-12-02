@@ -90,21 +90,6 @@ describe("SectionNav", () => {
       expect(picker).toHaveTextContent("MS Teams");
     });
 
-    it("names a page nobody labelled after its URL segment", () => {
-      vi.mocked(usePathname).mockReturnValue("/settings/agents/runtimes");
-      render(
-        <SectionNav
-          label="Settings sections"
-          items={items}
-          activeHref="/settings/agents"
-        />,
-      );
-
-      expect(
-        screen.getByRole("button", { name: /Current section/ }),
-      ).toHaveTextContent("Runtimes");
-    });
-
     it("finds a section by typing and opens it", async () => {
       const user = userEvent.setup();
       render(

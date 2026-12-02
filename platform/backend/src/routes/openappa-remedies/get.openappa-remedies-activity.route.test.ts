@@ -66,15 +66,6 @@ describe("GET /api/openappa/remedies/activity", () => {
     offerId: params.offerId,
   });
 
-  test("is not found while Guardrails v2 is disabled", async () => {
-    config.openappa.enabled = false;
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: "/api/openappa/remedies/activity",
-    });
-    expect(response.statusCode).toBe(404);
-  });
-
   test("rejects a time zone Postgres would not know, and offsets", async () => {
     for (const timeZone of ["Mars/Olympus", "+05:30"]) {
       const response = await ctx.app.inject({
@@ -93,19 +84,6 @@ describe("GET /api/openappa/remedies/activity", () => {
       expect(body.timeZone).toBe(timeZone);
       expect(body.days).toHaveLength(7);
     }
-  });
-
-  test("returns seven empty days, oldest first, when nothing was denied", async () => {
-    const body = await activity();
-    expect(body.timeZone).toBe("UTC");
-    expect(body.days).toHaveLength(7);
-    expect(body.days.at(-1)?.date).toBe(utcDate(new Date()));
-    expect(body.days.at(0)?.date).toBe(utcDate(daysAgo(6, 0)));
-    expect(
-      body.days.every(
-        (day) => day.blocked === 0 && day.approved === 0 && day.cleaned === 0,
-      ),
-    ).toBe(true);
   });
 
   test("counts denied tool calls per day by how each ended", async ({

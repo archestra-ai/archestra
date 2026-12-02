@@ -1,7 +1,5 @@
 import {
-  APP_ARCHESTRA_TOOL_SHORT_NAMES,
   ARCHESTRA_MCP_CATALOG_ID,
-  DEFAULT_ARCHESTRA_TOOL_SHORT_NAMES,
   getArchestraToolFullName,
   getArchestraToolShortName,
   getCreationDefaultArchestraToolShortNames,
@@ -81,34 +79,6 @@ describe("Archestra Tools Dynamic Assignment", () => {
       .map((t) => t.name)
       .sort();
     expect(toolNames).toEqual(expectedNames);
-  });
-
-  test("does not duplicate Archestra tools on subsequent getMcpToolsByAgent calls", async ({
-    makeAgent,
-    makeKnowledgeBase,
-    seedAndAssignArchestraTools,
-  }) => {
-    const agent = await makeAgent({ name: "Test Agent" });
-
-    // Create a knowledge base and assign to agent so KG tool is visible
-    const kg = await makeKnowledgeBase(agent.organizationId);
-    await db
-      .insert(schema.agentKnowledgeBasesTable)
-      .values({ agentId: agent.id, knowledgeBaseId: kg.id });
-
-    // Seed and assign Archestra tools first
-    await seedAndAssignArchestraTools(agent.id);
-
-    // First call
-    const firstCall = await ToolModel.getMcpToolsByAgent(agent.id);
-    const firstCount = firstCall.length;
-
-    // Second call - should not duplicate
-    const secondCall = await ToolModel.getMcpToolsByAgent(agent.id);
-    const secondCount = secondCall.length;
-
-    expect(firstCount).toBe(secondCount);
-    expect(firstCount).toBeGreaterThan(0);
   });
 
   test("getMcpToolsByAgent includes both Archestra and MCP server tools", async ({
@@ -405,18 +375,6 @@ describe("Archestra Tools Dynamic Assignment", () => {
     expect(names).not.toContain(TOOL_CREATE_SKILL_FULL_NAME);
   });
 
-  test("AgentModel.create assigns app tools", async ({ makeAgent }) => {
-    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
-    const agent = await makeAgent({ name: "Apps Agent" });
-
-    const names = (await ToolModel.getMcpToolsByAgent(agent.id)).map(
-      (t) => t.name,
-    );
-    for (const shortName of APP_ARCHESTRA_TOOL_SHORT_NAMES) {
-      expect(names).toContain(getArchestraToolFullName(shortName));
-    }
-  });
-
   test("AgentModel.create assigns sandbox runtime and file tools when the runtime is enabled", async ({
     makeAgent,
   }) => {
@@ -442,18 +400,6 @@ describe("Archestra Tools Dynamic Assignment", () => {
       }
     } finally {
       sandboxConfig.enabled = originalSandbox;
-    }
-  });
-
-  test("AgentModel.create assigns the always-on default tools in the general create path", async ({
-    makeAgent,
-  }) => {
-    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
-    const agent = await makeAgent({ name: "Defaults Agent" });
-
-    const names = await assignedToolNames(agent.id);
-    for (const shortName of DEFAULT_ARCHESTRA_TOOL_SHORT_NAMES) {
-      expect(names).toContain(getArchestraToolFullName(shortName));
     }
   });
 

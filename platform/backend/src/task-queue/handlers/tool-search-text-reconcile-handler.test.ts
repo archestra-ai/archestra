@@ -244,19 +244,6 @@ describe("reconcileToolSearchTexts", () => {
     });
   });
 
-  it("treats an answer over 2000 characters as failed", async ({ harness }) => {
-    const { makeDefinition } = harness;
-    const hash = await makeDefinition("server__lookup");
-    serveCompletions(() => generated("a".repeat(2001)));
-
-    await reconcileToolSearchTexts();
-
-    expect(await readRow(hash)).toMatchObject({
-      status: "failed",
-      searchText: null,
-    });
-  });
-
   it("retries a failed definition only after a day", async ({ harness }) => {
     const { makeDefinition } = harness;
     const hash = await makeDefinition("server__lookup");

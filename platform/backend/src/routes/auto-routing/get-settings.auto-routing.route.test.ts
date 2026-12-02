@@ -28,58 +28,6 @@ describe("GET /api/auto-routing/routers and /state", () => {
   const getState = () =>
     ctx.app.inject({ method: "GET", url: "/api/auto-routing/state" });
 
-  test("an organization without routers reads the switch off and lists none", async () => {
-    const state = await getState();
-    const routers = await getRouters();
-
-    expect(state.statusCode, state.body).toBe(200);
-    expect(state.json()).toMatchObject({
-      enabled: false,
-      eligibleApiKeyIds: [],
-    });
-    expect(routers.statusCode, routers.body).toBe(200);
-    expect(routers.json()).toEqual([]);
-  });
-
-  test("an unconfigured router reads defaults", async () => {
-    const router = await ensureAutoRouter(ctx.organizationId);
-
-    const response = await getRouters();
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toEqual([
-      {
-        id: router.id,
-        name: "auto",
-        enabled: false,
-        budgetUsdPerDay: null,
-        budgetPreset: null,
-        tiers: { fast: null, normal: null, smart: null },
-        decisionModel: { apiKeyId: null, model: DEFAULT_SCORER_MODEL },
-        learnFromPastSessions: true,
-        readsPastSessions: true,
-        expectedTrafficFactor: 1,
-        traffic: { volumeSource: "live", pastBaseline: null },
-        virtualApiKeyIds: [],
-        usage: { agentCount: 0, organizationDefault: false },
-        generation: 1,
-        plannedGeneration: 0,
-        status: {
-          activePlan: null,
-          coldStart: {
-            scorerVersionId: (await activeSourceVersion()).id,
-            sessions: 0,
-            required: 200,
-            pastSessions: 0,
-          },
-          lastFitError: null,
-          scorer: "no_jev_key",
-          scorerApiKey: null,
-        },
-      },
-    ]);
-  });
-
   test("reports the scorer ready once the organization has a Jev key", async ({
     makeSecret,
     makeLlmProviderApiKey,

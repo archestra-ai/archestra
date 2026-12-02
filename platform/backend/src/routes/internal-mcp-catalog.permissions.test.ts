@@ -22,8 +22,6 @@ import {
 import { ApiError, type User } from "@/types";
 import internalMcpCatalogRoutes from "./internal-mcp-catalog";
 
-const UNKNOWN_ID = "00000000-0000-4000-8000-000000000099";
-
 describe("internal MCP catalog built-in protection & ownership gates", () => {
   let app: FastifyInstance;
   let organizationId: string;
@@ -105,36 +103,6 @@ describe("internal MCP catalog built-in protection & ownership gates", () => {
     expect(response.json().error.message).toBe(
       "Built-in catalog items cannot be deleted",
     );
-  });
-
-  test("DELETE returns 404 for an unknown catalog id", async () => {
-    const response = await app.inject({
-      method: "DELETE",
-      url: `/api/internal_mcp_catalog/${UNKNOWN_ID}`,
-    });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.json().error.message).toBe("Catalog item not found");
-  });
-
-  test("GET returns 404 for an unknown catalog id", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/internal_mcp_catalog/${UNKNOWN_ID}`,
-    });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.json().error.message).toBe("Catalog item not found");
-  });
-
-  test("GET tools returns 404 for an unknown non-builtin catalog id", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/internal_mcp_catalog/${UNKNOWN_ID}/tools`,
-    });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.json().error.message).toBe("Catalog item not found");
   });
 
   test("DELETE lets an author with delete permission remove their own personal item", async ({

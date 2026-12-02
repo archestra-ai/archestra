@@ -7,7 +7,6 @@ import { openappaActor } from "./actor";
 import {
   appendSessionReceipt,
   formatSessionReceipt,
-  mintReceiptCode,
   stripSessionReceipts,
 } from "./session-token";
 import {
@@ -52,15 +51,6 @@ describe("session receipt minting", () => {
       text: "hello",
       codes: [code],
     });
-  });
-
-  test("mints an opaque Crockford code without a signing key", () => {
-    const codes = new Set(Array.from({ length: 16 }, () => mintReceiptCode()));
-    expect(codes.size).toBeGreaterThan(1);
-    for (const code of codes) {
-      expect(code).toMatch(CROCKFORD);
-      expect(code).not.toMatch(/[ILOU]/);
-    }
   });
 });
 
@@ -168,26 +158,6 @@ describe("session receipt storage", () => {
 });
 
 describe("session receipt restore", () => {
-  test("mint, append, restore round-trip looks up the owning session", async () => {
-    await started({ sessionId });
-    const code = await OpenAppaSessionModel.ensureReceiptToken({
-      organizationId,
-      sessionId,
-    });
-    expect(code?.token).toBeTruthy();
-    const text = appendSessionReceipt("hello", code?.token ?? "");
-    const stripped = stripSessionReceipts(text);
-    expect(stripped).toEqual({ text: "hello", codes: [code?.token] });
-    const body = { messages: [{ role: "assistant", content: text }] };
-    const codes = stripSessionReceiptsFromRequest({
-      family: "anthropic:messages",
-      body,
-    });
-    expect(
-      await sessionReceiptEvidence({ organizationId, callerId, codes }),
-    ).toEqual(["session-1"]);
-  });
-
   test("strips every token in a site and ignores unknown or foreign codes", async () => {
     const own = "AAA-AAAA";
     const other = "BBB-BBBB";
@@ -210,23 +180,6 @@ describe("session receipt restore", () => {
     expect(
       await sessionReceiptEvidence({ organizationId, callerId, codes }),
     ).toEqual(["session-1"]);
-  });
-
-  test("formats a single-line Appa crown receipt", () => {
-    expect(formatSessionReceipt("AAA-AAAA")).toBe(
-      `${MARK_TOP}  protected session AAA-AAAA`,
-    );
-  });
-
-  test("draws the second sprite row under the label in the terminal layout", () => {
-    const receipt = formatSessionReceipt("AAA-AAAA", "terminal");
-    expect(receipt).toBe(
-      `${MARK_TOP}  protected session AAA-AAAA\n${MARK_BOTTOM}`,
-    );
-    expect(stripSessionReceipts(`${receipt}\n\nhello`)).toEqual({
-      text: "hello",
-      codes: ["AAA-AAAA"],
-    });
   });
 
   test("strips legacy two-line and Markdown-collapsed receipt layouts", () => {

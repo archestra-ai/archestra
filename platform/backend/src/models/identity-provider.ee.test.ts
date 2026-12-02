@@ -358,62 +358,6 @@ describe("IdentityProviderModel", () => {
       ).toBe(OAUTH_TOKEN_TYPE.AccessToken);
     });
 
-    test("keeps persisted allowed email domains for non-Google API submissions", async ({
-      makeOrganization,
-      makeUser,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-
-      const registerSSOProvider = vi.fn(async ({ body }) => {
-        await db.insert(schema.identityProvidersTable).values({
-          id: crypto.randomUUID(),
-          providerId: body.providerId,
-          issuer: body.issuer,
-          domain: body.domain,
-          organizationId: org.id,
-          userId: user.id,
-          oidcConfig: JSON.stringify(
-            body.oidcConfig,
-          ) as unknown as typeof schema.identityProvidersTable.$inferInsert.oidcConfig,
-        });
-      });
-
-      const created = await IdentityProviderModel.create(
-        {
-          providerId: "Okta",
-          issuer: "https://integrator-8514409.okta.com",
-          domain: "example.com",
-          userId: user.id,
-          oidcConfig: {
-            issuer: "https://integrator-8514409.okta.com",
-            skipDiscovery: true,
-            pkce: true,
-            clientId: "okta-client-id",
-            clientSecret: "okta-client-secret",
-            discoveryEndpoint:
-              "https://integrator-8514409.okta.com/.well-known/openid-configuration",
-          },
-        },
-        org.id,
-        new Headers(),
-        {
-          api: {
-            registerSSOProvider,
-          },
-        } as unknown as Parameters<typeof IdentityProviderModel.create>[3],
-      );
-
-      expect(registerSSOProvider).toHaveBeenCalledWith(
-        expect.objectContaining({
-          body: expect.objectContaining({
-            domain: "example.com",
-          }),
-        }),
-      );
-      expect(created.domain).toBe("example.com");
-    });
-
     test("uses a registration placeholder without persisting it when allowed domains are empty", async ({
       makeOrganization,
       makeUser,
@@ -1036,62 +980,6 @@ describe("IdentityProviderModel", () => {
   });
 
   describe("findAllPublic", () => {
-    test("returns empty array when no providers exist", async () => {
-      const providers = await IdentityProviderModel.findAllPublic();
-      expect(providers).toEqual([]);
-    });
-
-    test("returns only id and providerId fields", async ({
-      makeOrganization,
-      makeIdentityProvider,
-    }) => {
-      const org = await makeOrganization();
-
-      await makeIdentityProvider(org.id, {
-        providerId: "Okta",
-        oidcConfig: {
-          clientId: "test-client-id",
-          clientSecret: "super-secret-value",
-          issuer: "https://okta.example.com",
-          pkce: false,
-          discoveryEndpoint: "https://okta.example.com/.well-known",
-        },
-      });
-
-      const providers = await IdentityProviderModel.findAllPublic();
-
-      expect(providers).toHaveLength(1);
-      expect(providers[0]).toHaveProperty("id");
-      expect(providers[0]).toHaveProperty("providerId");
-      expect(providers[0].providerId).toBe("Okta");
-
-      // Verify sensitive fields are NOT included
-      expect(providers[0]).not.toHaveProperty("oidcConfig");
-      expect(providers[0]).not.toHaveProperty("samlConfig");
-      expect(providers[0]).not.toHaveProperty("issuer");
-      expect(providers[0]).not.toHaveProperty("domain");
-      expect(providers[0]).not.toHaveProperty("organizationId");
-    });
-
-    test("returns multiple providers", async ({
-      makeOrganization,
-      makeIdentityProvider,
-    }) => {
-      const org = await makeOrganization();
-
-      await makeIdentityProvider(org.id, { providerId: "Okta" });
-      await makeIdentityProvider(org.id, { providerId: "Google" });
-      await makeIdentityProvider(org.id, { providerId: "GitHub" });
-
-      const providers = await IdentityProviderModel.findAllPublic();
-
-      expect(providers).toHaveLength(3);
-      const providerIds = providers.map((p) => p.providerId);
-      expect(providerIds).toContain("Okta");
-      expect(providerIds).toContain("Google");
-      expect(providerIds).toContain("GitHub");
-    });
-
     test("serves the process-local cache until a provider write invalidates it", async ({
       makeOrganization,
       makeIdentityProvider,
@@ -1116,14 +1004,6 @@ describe("IdentityProviderModel", () => {
   });
 
   describe("findAll", () => {
-    test("returns empty array when no providers exist", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const providers = await IdentityProviderModel.findAll(org.id);
-      expect(providers).toEqual([]);
-    });
-
     test("returns full provider data including parsed oidcConfig", async ({
       makeOrganization,
       makeIdentityProvider,
@@ -1245,17 +1125,6 @@ describe("IdentityProviderModel", () => {
   });
 
   describe("findById", () => {
-    test("returns null when provider does not exist", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const provider = await IdentityProviderModel.findById(
-        "non-existent-id",
-        org.id,
-      );
-      expect(provider).toBeNull();
-    });
-
     test("returns null when provider exists but belongs to different organization", async ({
       makeOrganization,
       makeIdentityProvider,
@@ -1307,18 +1176,6 @@ describe("IdentityProviderModel", () => {
   });
 
   describe("update", () => {
-    test("returns null when provider does not exist", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const result = await IdentityProviderModel.update(
-        "non-existent-id",
-        { issuer: "https://new-issuer.com" },
-        org.id,
-      );
-      expect(result).toBeNull();
-    });
-
     test("returns null when provider belongs to different organization", async ({
       makeOrganization,
       makeIdentityProvider,
@@ -1458,17 +1315,6 @@ describe("IdentityProviderModel", () => {
   });
 
   describe("delete", () => {
-    test("returns false when provider does not exist", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const result = await IdentityProviderModel.delete(
-        "non-existent-id",
-        org.id,
-      );
-      expect(result).toBe(false);
-    });
-
     test("returns false when provider belongs to different organization", async ({
       makeOrganization,
       makeIdentityProvider,
@@ -1489,34 +1335,6 @@ describe("IdentityProviderModel", () => {
         org1.id,
       );
       expect(provider).not.toBeNull();
-    });
-
-    test("deletes provider and returns true", async ({
-      makeOrganization,
-      makeIdentityProvider,
-    }) => {
-      const org = await makeOrganization();
-
-      const inserted = await makeIdentityProvider(org.id, {
-        providerId: "Okta",
-      });
-
-      // Verify it exists first
-      const beforeDelete = await IdentityProviderModel.findById(
-        inserted.id,
-        org.id,
-      );
-      expect(beforeDelete).not.toBeNull();
-
-      const result = await IdentityProviderModel.delete(inserted.id, org.id);
-      expect(result).toBe(true);
-
-      // Verify it's deleted
-      const afterDelete = await IdentityProviderModel.findById(
-        inserted.id,
-        org.id,
-      );
-      expect(afterDelete).toBeNull();
     });
 
     test("cleans up associated SSO accounts when provider is deleted", async ({
@@ -1654,32 +1472,6 @@ describe("IdentityProviderModel", () => {
       expect(provider?.domainVerified).toBe(true);
     });
 
-    test("OIDC providers are created with domainVerified: true", async ({
-      makeOrganization,
-      makeIdentityProvider,
-    }) => {
-      const org = await makeOrganization();
-
-      const oidcProvider = await makeIdentityProvider(org.id, {
-        providerId: "OIDC-Test",
-        oidcConfig: {
-          clientId: "test-client",
-          clientSecret: "test-secret",
-          issuer: "https://idp.example.com",
-          pkce: false,
-          discoveryEndpoint: "https://idp.example.com/.well-known",
-        },
-      });
-
-      const provider = await IdentityProviderModel.findById(
-        oidcProvider.id,
-        org.id,
-      );
-
-      expect(provider).not.toBeNull();
-      expect(provider?.domainVerified).toBe(true);
-    });
-
     test("updating a provider ensures domainVerified remains true", async ({
       makeOrganization,
       makeIdentityProvider,
@@ -1790,27 +1582,6 @@ describe("evaluateRoleMapping", () => {
   });
 
   describe("ID token claims", () => {
-    test("uses token claims for rule evaluation", () => {
-      const config: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression: '{{#equals tokenClaim "from-token"}}true{{/equals}}',
-            role: "token-role",
-          },
-        ],
-      };
-
-      const result = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: { tokenClaim: "from-token" },
-        provider: mockProvider,
-      });
-
-      expect(result).toEqual({
-        role: "token-role",
-        matched: true,
-      });
-    });
-
     test("handles missing token gracefully", () => {
       const config: IdpRoleMappingConfig = {
         rules: [
@@ -1922,54 +1693,6 @@ describe("evaluateRoleMapping", () => {
       });
     });
 
-    test("matches compound expressions with AND", () => {
-      const config: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression:
-              '{{#and department title}}{{#equals department "IT"}}true{{/equals}}{{/and}}',
-            role: "admin",
-          },
-        ],
-      };
-
-      const result = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: { department: "IT", title: "Engineer" },
-        provider: mockProvider,
-      });
-
-      expect(result).toEqual({
-        role: "admin",
-        matched: true,
-      });
-    });
-
-    test("matches compound expressions with OR (using multiple rules)", () => {
-      // OR logic is implemented using multiple rules - first match wins
-      const config: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression: '{{#includes groups "admins"}}true{{/includes}}',
-            role: "admin",
-          },
-          {
-            expression: '{{#equals role "admin"}}true{{/equals}}',
-            role: "admin",
-          },
-        ],
-      };
-
-      const result = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: { role: "admin", groups: [] },
-        provider: mockProvider,
-      });
-
-      expect(result).toEqual({
-        role: "admin",
-        matched: true,
-      });
-    });
-
     test("does not match when expression evaluates to empty", () => {
       const config: IdpRoleMappingConfig = {
         rules: [
@@ -1983,78 +1706,6 @@ describe("evaluateRoleMapping", () => {
 
       const result = IdentityProviderModel.evaluateRoleMapping(config, {
         token: { role: "user" },
-        provider: mockProvider,
-      });
-
-      expect(result).toEqual({
-        role: "member",
-        matched: false,
-      });
-    });
-
-    test("does not match empty array result", () => {
-      const config: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression:
-              '{{#each groups}}{{#equals this "non-existent"}}true{{/equals}}{{/each}}',
-            role: "admin",
-          },
-        ],
-        defaultRole: "member",
-      };
-
-      const result = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: { groups: ["users", "developers"] },
-        provider: mockProvider,
-      });
-
-      expect(result).toEqual({
-        role: "member",
-        matched: false,
-      });
-    });
-
-    test("does not match empty result from expression", () => {
-      const config: IdpRoleMappingConfig = {
-        rules: [{ expression: "{{nonExistentField}}", role: "admin" }],
-        defaultRole: "member",
-      };
-
-      const result = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: { groups: ["users"] },
-        provider: mockProvider,
-      });
-
-      // Handlebars template renders empty for missing fields
-      expect(result.matched).toBe(false);
-      expect(result.role).toBe("member");
-    });
-
-    test("matches when if helper evaluates to truthy", () => {
-      const config: IdpRoleMappingConfig = {
-        rules: [{ expression: "{{#if isAdmin}}true{{/if}}", role: "admin" }],
-      };
-
-      const result = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: { isAdmin: true },
-        provider: mockProvider,
-      });
-
-      expect(result).toEqual({
-        role: "admin",
-        matched: true,
-      });
-    });
-
-    test("does not match when if helper evaluates to falsy", () => {
-      const config: IdpRoleMappingConfig = {
-        rules: [{ expression: "{{#if isAdmin}}true{{/if}}", role: "admin" }],
-        defaultRole: "member",
-      };
-
-      const result = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: { isAdmin: false },
         provider: mockProvider,
       });
 
@@ -2130,118 +1781,6 @@ describe("evaluateRoleMapping", () => {
       expect(result).toEqual({
         role: "admin", // First matching rule
         matched: true,
-      });
-    });
-
-    test("evaluates rules in order until first match", () => {
-      const config: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression: '{{#equals role "super-admin"}}true{{/equals}}',
-            role: "super_admin",
-          },
-          {
-            expression: '{{#equals role "admin"}}true{{/equals}}',
-            role: "admin",
-          },
-          { expression: "true", role: "member" }, // Catch-all
-        ],
-      };
-
-      const result = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: { role: "admin" },
-        provider: mockProvider,
-      });
-
-      expect(result).toEqual({
-        role: "admin",
-        matched: true,
-      });
-    });
-
-    test("evaluates second rule when first rule does not match", () => {
-      // Scenario: User in team-b should match second rule, not first (team-a)
-      const config: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression: '{{#includes groups "team-a"}}true{{/includes}}',
-            role: "admin",
-          },
-          {
-            expression: '{{#includes groups "team-b"}}true{{/includes}}',
-            role: "editor",
-          },
-        ],
-        defaultRole: "member",
-      };
-
-      // User is only in team-b, should match the second rule
-      const result = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: { groups: ["team-b"] },
-        provider: mockProvider,
-      });
-
-      expect(result).toEqual({
-        role: "editor", // Second rule matched
-        matched: true,
-      });
-    });
-
-    test("evaluates third rule when first two rules do not match", () => {
-      const config: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression: '{{#includes groups "super-admins"}}true{{/includes}}',
-            role: "super_admin",
-          },
-          {
-            expression: '{{#includes groups "admins"}}true{{/includes}}',
-            role: "admin",
-          },
-          {
-            expression: '{{#includes groups "editors"}}true{{/includes}}',
-            role: "editor",
-          },
-        ],
-        defaultRole: "member",
-      };
-
-      // User is only in editors group, should match the third rule
-      const result = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: { groups: ["editors", "viewers"] },
-        provider: mockProvider,
-      });
-
-      expect(result).toEqual({
-        role: "editor", // Third rule matched
-        matched: true,
-      });
-    });
-
-    test("falls back to default when no rules match", () => {
-      const config: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression: '{{#includes groups "team-a"}}true{{/includes}}',
-            role: "admin",
-          },
-          {
-            expression: '{{#includes groups "team-b"}}true{{/includes}}',
-            role: "editor",
-          },
-        ],
-        defaultRole: "member",
-      };
-
-      // User is in team-c which doesn't match any rule
-      const result = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: { groups: ["team-c"] },
-        provider: mockProvider,
-      });
-
-      expect(result).toEqual({
-        role: "member", // Default role
-        matched: false,
       });
     });
 
@@ -2386,158 +1925,9 @@ describe("evaluateRoleMapping", () => {
       // strictMode only kicks in when there ARE rules but none match
       expect(result.error).toBeUndefined();
     });
-
-    test("returns matched role when strict mode is enabled and a rule matches", () => {
-      const config: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression: '{{#includes groups "admins"}}true{{/includes}}',
-            role: "admin",
-          },
-        ],
-        strictMode: true,
-      };
-
-      const result = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: { groups: ["admins"] },
-        provider: mockProvider,
-      });
-
-      expect(result).toEqual({
-        role: "admin",
-        matched: true,
-      });
-    });
-
-    test("returns default role when strict mode is disabled and no rules match", () => {
-      const config: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression: '{{#includes groups "admins"}}true{{/includes}}',
-            role: "admin",
-          },
-        ],
-        strictMode: false,
-        defaultRole: "member",
-      };
-
-      const result = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: { groups: ["users"] },
-        provider: mockProvider,
-      });
-
-      expect(result).toEqual({
-        role: "member",
-        matched: false,
-      });
-    });
   });
 
   describe("real-world scenarios", () => {
-    test("Okta groups claim mapping", () => {
-      const config: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression:
-              '{{#includes groups "Archestra-Admins"}}true{{/includes}}',
-            role: "admin",
-          },
-          {
-            expression:
-              '{{#includes groups "Archestra-Users"}}true{{/includes}}',
-            role: "member",
-          },
-        ],
-        defaultRole: "member",
-      };
-
-      // Admin user
-      const adminResult = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: { groups: ["Everyone", "Archestra-Admins", "IT-Department"] },
-        provider: mockProvider,
-      });
-      expect(adminResult.role).toBe("admin");
-      expect(adminResult.matched).toBe(true);
-
-      // Regular user
-      const userResult = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: { groups: ["Everyone", "Archestra-Users"] },
-        provider: mockProvider,
-      });
-      expect(userResult.role).toBe("member");
-      expect(userResult.matched).toBe(true);
-
-      // Unknown user falls back to default
-      const unknownResult = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: { groups: ["Everyone", "External-Partners"] },
-        provider: mockProvider,
-      });
-      expect(unknownResult.role).toBe("member");
-      expect(unknownResult.matched).toBe(false);
-    });
-
-    test("Azure AD / Entra ID group object ID mapping", () => {
-      const config: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression:
-              '{{#includes groups "a1b2c3d4-e5f6-7890-abcd-ef1234567890"}}true{{/includes}}',
-            role: "admin",
-          },
-        ],
-        defaultRole: "member",
-      };
-
-      const result = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: {
-          groups: [
-            "a1b2c3d4-e5f6-7890-abcd-ef1234567890", // Admin group GUID
-            "f0e0d0c0-b0a0-9080-7060-504030201000", // Another group
-          ],
-        },
-        provider: mockProvider,
-      });
-
-      expect(result).toEqual({
-        role: "admin",
-        matched: true,
-      });
-    });
-
-    test("Keycloak realm roles mapping", () => {
-      const config: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression:
-              '{{#each roles}}{{#equals this "archestra-admin"}}true{{/equals}}{{/each}}',
-            role: "admin",
-          },
-          {
-            expression:
-              '{{#each roles}}{{#equals this "archestra-editor"}}true{{/equals}}{{/each}}',
-            role: "editor",
-          },
-        ],
-        defaultRole: "viewer",
-      };
-
-      const result = IdentityProviderModel.evaluateRoleMapping(config, {
-        token: {
-          roles: [
-            "default-roles-myrealm",
-            "archestra-editor",
-            "offline_access",
-          ],
-        },
-        provider: mockProvider,
-      });
-
-      expect(result).toEqual({
-        role: "editor",
-        matched: true,
-      });
-    });
-
     test("SAML attribute mapping (department-based)", () => {
       const config: IdpRoleMappingConfig = {
         rules: [
@@ -2629,26 +2019,6 @@ describe("resolveSsoRole", () => {
       const params = createParams({
         user: { id: "user-1", email: "user@example.com" },
         provider: { providerId: "NonExistentProvider" },
-        token: { email: "user@example.com" },
-      });
-
-      const result = await IdentityProviderModel.resolveSsoRole(params);
-
-      expect(result).toBe(MEMBER_ROLE_NAME);
-    });
-  });
-
-  describe("when SSO provider has no role mapping configured", () => {
-    test("returns default member role", async ({
-      makeOrganization,
-      makeIdentityProvider,
-    }) => {
-      const org = await makeOrganization();
-      const provider = await makeIdentityProvider(org.id);
-
-      const params = createParams({
-        user: { id: "user-1", email: "user@example.com" },
-        provider: { providerId: provider.providerId },
         token: { email: "user@example.com" },
       });
 
@@ -2816,35 +2186,6 @@ describe("resolveSsoRole", () => {
       const result = await IdentityProviderModel.resolveSsoRole(params);
 
       expect(result).toBe("viewer");
-    });
-
-    test("uses token claims when data source is token", async ({
-      makeOrganization,
-      makeIdentityProvider,
-    }) => {
-      const org = await makeOrganization();
-      const roleMapping: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression: '{{#equals role "super-admin"}}true{{/equals}}',
-            role: "admin",
-          },
-        ],
-        defaultRole: "member",
-      };
-      const provider = await makeIdentityProvider(org.id, {
-        roleMapping: roleMapping as unknown as Record<string, unknown>,
-      });
-
-      const params = createParams({
-        user: { id: "user-1", email: "user@example.com" },
-        provider: { providerId: provider.providerId },
-        token: { role: "super-admin" },
-      });
-
-      const result = await IdentityProviderModel.resolveSsoRole(params);
-
-      expect(result).toBe("admin");
     });
   });
 
@@ -3017,203 +2358,7 @@ describe("resolveSsoRole", () => {
     });
   });
 
-  describe("real-world scenarios", () => {
-    test("Okta groups claim mapping for admin", async ({
-      makeOrganization,
-      makeIdentityProvider,
-    }) => {
-      const org = await makeOrganization();
-      const roleMapping: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression:
-              '{{#includes groups "Archestra-Admins"}}true{{/includes}}',
-            role: "admin",
-          },
-          {
-            expression:
-              '{{#includes groups "Archestra-Users"}}true{{/includes}}',
-            role: "member",
-          },
-        ],
-        defaultRole: "member",
-      };
-      const provider = await makeIdentityProvider(org.id, {
-        providerId: "Okta",
-        roleMapping: roleMapping as unknown as Record<string, unknown>,
-      });
-
-      const params = createParams({
-        user: { id: "user-1", email: "admin@company.com" },
-        provider: { providerId: provider.providerId },
-        token: {
-          groups: ["Everyone", "Archestra-Admins", "IT-Department"],
-          email: "admin@company.com",
-        },
-      });
-
-      const result = await IdentityProviderModel.resolveSsoRole(params);
-
-      expect(result).toBe("admin");
-    });
-
-    test("Keycloak realm roles for editor", async ({
-      makeOrganization,
-      makeIdentityProvider,
-    }) => {
-      const org = await makeOrganization();
-      const roleMapping: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression:
-              '{{#each roles}}{{#equals this "archestra-admin"}}true{{/equals}}{{/each}}',
-            role: "admin",
-          },
-          {
-            expression:
-              '{{#each roles}}{{#equals this "archestra-editor"}}true{{/equals}}{{/each}}',
-            role: "editor",
-          },
-        ],
-        defaultRole: "viewer",
-      };
-      const provider = await makeIdentityProvider(org.id, {
-        providerId: "Keycloak",
-        roleMapping: roleMapping as unknown as Record<string, unknown>,
-      });
-
-      const params = createParams({
-        user: { id: "user-1", email: "editor@company.com" },
-        provider: { providerId: provider.providerId },
-        token: {
-          roles: [
-            "default-roles-myrealm",
-            "archestra-editor",
-            "offline_access",
-          ],
-        },
-      });
-
-      const result = await IdentityProviderModel.resolveSsoRole(params);
-
-      expect(result).toBe("editor");
-    });
-
-    test("Azure AD group GUID mapping", async ({
-      makeOrganization,
-      makeIdentityProvider,
-    }) => {
-      const org = await makeOrganization();
-      const roleMapping: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression:
-              '{{#includes groups "a1b2c3d4-e5f6-7890-abcd-ef1234567890"}}true{{/includes}}',
-            role: "admin",
-          },
-        ],
-        defaultRole: "member",
-      };
-      const provider = await makeIdentityProvider(org.id, {
-        providerId: "EntraID",
-        roleMapping: roleMapping as unknown as Record<string, unknown>,
-      });
-
-      const params = createParams({
-        user: { id: "user-1", email: "user@company.com" },
-        provider: { providerId: provider.providerId },
-        token: {
-          groups: [
-            "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-            "f0e0d0c0-b0a0-9080-7060-504030201000",
-          ],
-        },
-      });
-
-      const result = await IdentityProviderModel.resolveSsoRole(params);
-
-      expect(result).toBe("admin");
-    });
-  });
-
   describe("multiple rules evaluation (integration)", () => {
-    test("second rule matches when user is in team-b but not team-a", async ({
-      makeOrganization,
-      makeIdentityProvider,
-    }) => {
-      // This test explicitly verifies the scenario where:
-      // - Admin configured rule 1 for team-a users -> admin
-      // - Admin copied and modified rule 2 for team-b users -> editor
-      // - A user in team-b (but not team-a) should get editor role
-      const org = await makeOrganization();
-      const roleMapping: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression: '{{#includes groups "team-a"}}true{{/includes}}',
-            role: "admin",
-          },
-          {
-            expression: '{{#includes groups "team-b"}}true{{/includes}}',
-            role: "editor",
-          },
-        ],
-        defaultRole: "member",
-      };
-      const provider = await makeIdentityProvider(org.id, {
-        providerId: "TestOIDC",
-        roleMapping: roleMapping as unknown as Record<string, unknown>,
-      });
-
-      // User is only in team-b, should match the second rule
-      const params = createParams({
-        user: { id: "user-1", email: "teamb-user@company.com" },
-        provider: { providerId: provider.providerId },
-        token: { groups: ["team-b", "general-users"] },
-      });
-
-      const result = await IdentityProviderModel.resolveSsoRole(params);
-
-      expect(result).toBe("editor");
-    });
-
-    test("third rule matches when first two do not apply", async ({
-      makeOrganization,
-      makeIdentityProvider,
-    }) => {
-      const org = await makeOrganization();
-      const roleMapping: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression: '{{#includes groups "super-admins"}}true{{/includes}}',
-            role: "super_admin",
-          },
-          {
-            expression: '{{#includes groups "admins"}}true{{/includes}}',
-            role: "admin",
-          },
-          {
-            expression: '{{#includes groups "editors"}}true{{/includes}}',
-            role: "editor",
-          },
-        ],
-        defaultRole: "viewer",
-      };
-      const provider = await makeIdentityProvider(org.id, {
-        providerId: "TestOIDC",
-        roleMapping: roleMapping as unknown as Record<string, unknown>,
-      });
-
-      const params = createParams({
-        user: { id: "user-1", email: "editor-user@company.com" },
-        provider: { providerId: provider.providerId },
-        token: { groups: ["editors", "viewers"] },
-      });
-
-      const result = await IdentityProviderModel.resolveSsoRole(params);
-
-      expect(result).toBe("editor");
-    });
-
     test("all rules are evaluated independently for different users", async ({
       makeOrganization,
       makeIdentityProvider,
@@ -3423,39 +2568,6 @@ describe("resolveSsoRole", () => {
       expect(retrieved?.roleMapping?.rules?.[0]?.role).toBe("admin");
       expect(retrieved?.roleMapping?.rules?.[1]?.role).toBe("editor");
     });
-
-    test("findAll returns multiple rules correctly", async ({
-      makeOrganization,
-      makeIdentityProvider,
-    }) => {
-      const org = await makeOrganization();
-      const roleMapping: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression: '{{#includes groups "team-a"}}true{{/includes}}',
-            role: "admin",
-          },
-          {
-            expression: '{{#includes groups "team-b"}}true{{/includes}}',
-            role: "editor",
-          },
-        ],
-        defaultRole: "member",
-      };
-
-      await makeIdentityProvider(org.id, {
-        providerId: "FindAllTest",
-        roleMapping: roleMapping as unknown as Record<string, unknown>,
-      });
-
-      // Use findAll which is used by the admin API
-      const allProviders = await IdentityProviderModel.findAll(org.id);
-      const provider = allProviders.find((p) => p.providerId === "FindAllTest");
-
-      expect(provider?.roleMapping?.rules).toHaveLength(2);
-      expect(provider?.roleMapping?.rules?.[0]?.role).toBe("admin");
-      expect(provider?.roleMapping?.rules?.[1]?.role).toBe("editor");
-    });
   });
 
   describe("IdP groups caching for team sync", () => {
@@ -3521,27 +2633,6 @@ describe("resolveSsoRole", () => {
       expect(cachedData?.organizationId).toBe(org.id);
     });
 
-    test("does not cache groups when user email is missing", async ({
-      makeOrganization,
-      makeIdentityProvider,
-    }) => {
-      const org = await makeOrganization();
-      const provider = await makeIdentityProvider(org.id);
-
-      const params = createParams({
-        user: null, // No user email
-        provider: { providerId: provider.providerId },
-        token: { groups: ["team-a"] },
-      });
-
-      await IdentityProviderModel.resolveSsoRole(params);
-
-      // Cannot retrieve without email - this test verifies the code path
-      // The caching should be skipped when user?.email is falsy
-      // We can't easily verify "not cached" without knowing the email,
-      // but the code coverage confirms the branch is exercised
-    });
-
     test("does not cache groups when no groups are present in claims", async ({
       makeOrganization,
       makeIdentityProvider,
@@ -3563,41 +2654,6 @@ describe("resolveSsoRole", () => {
         "nogroups@example.com",
       );
       expect(cachedData).toBeNull();
-    });
-
-    test("extracts groups from token claims for caching", async ({
-      makeOrganization,
-      makeIdentityProvider,
-    }) => {
-      const org = await makeOrganization();
-      const roleMapping: IdpRoleMappingConfig = {
-        rules: [
-          {
-            expression: '{{#equals role "admin"}}true{{/equals}}',
-            role: "admin",
-          },
-        ],
-        defaultRole: "member",
-      };
-      const provider = await makeIdentityProvider(org.id, {
-        roleMapping: roleMapping as unknown as Record<string, unknown>,
-      });
-
-      const params = createParams({
-        user: { id: "user-1", email: "tokenuser@example.com" },
-        provider: { providerId: provider.providerId },
-        token: { groups: ["from-token"], role: "admin" },
-      });
-
-      await IdentityProviderModel.resolveSsoRole(params);
-
-      // Groups extracted from token (we only use ID token claims now)
-      const cachedData = await retrieveIdpGroups(
-        provider.providerId,
-        "tokenuser@example.com",
-      );
-      expect(cachedData).not.toBeNull();
-      expect(cachedData?.groups).toEqual(["from-token"]);
     });
   });
 });

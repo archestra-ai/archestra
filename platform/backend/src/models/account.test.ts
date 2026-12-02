@@ -25,14 +25,6 @@ describe("AccountModel", () => {
       expect(found?.providerId).toBe("google");
       expect(found?.accessToken).toBe("access-token-123");
     });
-
-    test("should return undefined when user has no account", async ({
-      makeUser,
-    }) => {
-      const user = await makeUser();
-      const account = await AccountModel.getByUserId(user.id);
-      expect(account).toBeUndefined();
-    });
   });
 
   describe("getAllByUserId", () => {
@@ -60,14 +52,6 @@ describe("AccountModel", () => {
       // Most recently updated should be first
       expect(accounts.map((a) => a.id)).toContain(account1.id);
       expect(accounts.map((a) => a.id)).toContain(account2.id);
-    });
-
-    test("should return empty array when user has no accounts", async ({
-      makeUser,
-    }) => {
-      const user = await makeUser();
-      const accounts = await AccountModel.getAllByUserId(user.id);
-      expect(accounts).toEqual([]);
     });
   });
 

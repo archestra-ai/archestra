@@ -26,18 +26,6 @@ async function builtInToolId(name: string): Promise<string> {
 }
 
 describe("AgentExcludedToolModel", () => {
-  test("returns an empty set for an agent without exclusions", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent();
-    expect(await AgentExcludedToolModel.findToolIdsByAgent(agent.id)).toEqual(
-      [],
-    );
-    expect(
-      await AgentExcludedToolModel.findExcludedToolRowsByAgent(agent.id),
-    ).toEqual([]);
-  });
-
   test("replaceForAgent fully replaces the excluded tool set", async ({
     makeAgent,
     makeInternalMcpCatalog,

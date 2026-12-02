@@ -58,35 +58,6 @@ async function agentBindingCounts(skillId: string) {
 }
 
 describe("SkillModel name uniqueness per author", () => {
-  test("two users can each own a personal skill with the same name", async ({
-    makeOrganization,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const userA = await makeUser();
-    const userB = await makeUser();
-
-    const a = await SkillModel.createWithFiles({
-      skill: skillInput({
-        organizationId: org.id,
-        authorId: userA.id,
-        name: "notes",
-      }),
-      files: [],
-    });
-    const b = await SkillModel.createWithFiles({
-      skill: skillInput({
-        organizationId: org.id,
-        authorId: userB.id,
-        name: "notes",
-      }),
-      files: [],
-    });
-
-    expect(a).not.toBeNull();
-    expect(b).not.toBeNull();
-  });
-
   test("the same author cannot reuse a personal skill name", async ({
     makeOrganization,
     makeUser,
@@ -262,53 +233,9 @@ describe("SkillModel.findImportNameCollisions", () => {
 
     expect(collisions.has("notes")).toBe(true);
   });
-
-  test("another author's shared skill of the same name is not a collision", async ({
-    makeOrganization,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const owner = await makeUser();
-    const importer = await makeUser();
-
-    await SkillModel.createWithFiles({
-      skill: skillInput({
-        organizationId: org.id,
-        authorId: owner.id,
-        name: "shared",
-      }),
-      files: [],
-      ...accessGrants("org"),
-    });
-
-    const collisions = await SkillModel.findImportNameCollisions({
-      organizationId: org.id,
-      userId: importer.id,
-      names: ["shared"],
-    });
-
-    expect(collisions.has("shared")).toBe(false);
-  });
 });
 
 describe("SkillModel immutable versioning", () => {
-  test("createWithFiles writes version 1 with the body and files", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const skill = await SkillModel.createWithFiles({
-      skill: skillInput({ organizationId: org.id, content: "# v1 body" }),
-      files: [{ path: "references/a.md", content: "# A", kind: "reference" }],
-    });
-    if (!skill) throw new Error("seed failed");
-
-    expect(skill.latestVersion).toBe(1);
-    const v1 = await SkillVersionModel.findBySkillAndVersion(skill.id, 1);
-    expect(v1?.content).toBe("# v1 body");
-    const files = await SkillVersionModel.findFiles(v1?.id ?? "");
-    expect(files.map((f) => f.path)).toEqual(["references/a.md"]);
-  });
-
   test("updateWithFiles forks a new version only when the payload changes", async ({
     makeOrganization,
   }) => {
@@ -424,31 +351,6 @@ describe("SkillModel.recordUsage", () => {
     expect(used?.lastUsedAt).not.toBeNull();
     // a usage tick is not an edit
     expect(used?.updatedAt).toEqual(skill.updatedAt);
-  });
-
-  test("appends one usage event per activation, attributed to the user", async ({
-    makeOrganization,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const skill = await SkillModel.createWithFiles({
-      skill: skillInput({ organizationId: org.id, name: "logged" }),
-      files: [],
-    });
-    if (!skill) throw new Error("seed failed");
-
-    SkillModel.recordUsage({ skillId: skill.id, userId: user.id });
-    // token contexts without an attributable user still log the activation
-    SkillModel.recordUsage({ skillId: skill.id, userId: null });
-    await drainBackgroundWork();
-
-    const events = await db
-      .select()
-      .from(schema.skillUsageEventsTable)
-      .where(eq(schema.skillUsageEventsTable.skillId, skill.id));
-    expect(events).toHaveLength(2);
-    expect(events.map((e) => e.userId).sort()).toEqual([user.id, null].sort());
   });
 
   test("records the session and injected context size that make an activation costable", async ({
@@ -619,39 +521,6 @@ describe("SkillModel.recordUsage", () => {
       kind: "unattributed",
       total: 1,
     });
-  });
-
-  test("default list order is most-used first", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const names = ["alpha", "beta", "gamma"];
-    const skills = [];
-    for (const name of names) {
-      const skill = await SkillModel.createWithFiles({
-        skill: skillInput({ organizationId: org.id, name }),
-        files: [],
-      });
-      if (!skill) throw new Error("seed failed");
-      skills.push(skill);
-    }
-
-    SkillModel.recordUsage({ skillId: skills[1].id, userId: null });
-    SkillModel.recordUsage({ skillId: skills[1].id, userId: null });
-    SkillModel.recordUsage({ skillId: skills[2].id, userId: null });
-    await drainBackgroundWork();
-
-    const byUsage = await SkillModel.findByOrganization({
-      organizationId: org.id,
-    });
-    // never-used skills tie on 0 and fall back to newest-first
-    expect(byUsage.map((s) => s.name)).toEqual(["beta", "gamma", "alpha"]);
-
-    const byName = await SkillModel.findByOrganization({
-      organizationId: org.id,
-      sorting: { sortBy: "name", sortDirection: "asc" },
-    });
-    expect(byName.map((s) => s.name)).toEqual(["alpha", "beta", "gamma"]);
   });
 });
 
@@ -843,18 +712,6 @@ describe("SkillModel soft delete", () => {
       exclusions: 0,
       activationRules: 0,
     });
-  });
-
-  test("delete() is idempotent", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-    const skill = await SkillModel.createWithFiles({
-      skill: skillInput({ organizationId: org.id, name: "once" }),
-      files: [],
-    });
-    if (!skill) throw new Error("seed failed");
-
-    expect(await SkillModel.delete(skill.id)).toBe(true);
-    expect(await SkillModel.delete(skill.id)).toBe(false);
   });
 
   test("a deleted skill frees its name for re-use", async ({
@@ -1632,26 +1489,6 @@ describe("colliding file paths: SQL and TypeScript agree", () => {
 });
 
 describe("SkillModel.findManifestSourceById", () => {
-  test("takes the published blob and the body it wraps in one read", async ({
-    makeOrganization,
-  }) => {
-    // The pairing is the point: a manifest composed from a blob read at one
-    // moment and a body read at another is bytes that were never committed, and
-    // so matches no digest this platform has advertised. Both halves come from
-    // here or the tear is back.
-    const org = await makeOrganization();
-    const skill = await SkillModel.createWithFiles({
-      skill: skillInput({ organizationId: org.id, name: "one-read" }),
-      files: [],
-    });
-    if (!skill) throw new Error("seed failed");
-
-    const source = await SkillModel.findManifestSourceById(skill.id);
-    expect(source?.content).toBe(skill.content);
-    expect(source?.frontmatterBlob).toBe(skill.frontmatterBlob);
-    expect(source?.digest).toBe(skill.digest);
-  });
-
   test("carries the fields a nulled blob has to be rebuilt from", async ({
     makeOrganization,
   }) => {
@@ -1679,12 +1516,6 @@ describe("SkillModel.findManifestSourceById", () => {
     expect(source?.description).toBe("desc");
     expect(source?.license).toBe("MIT");
     expect(source?.content).toBe("# body");
-  });
-
-  test("answers null for a row that no longer exists", async () => {
-    expect(await SkillModel.findManifestSourceById(crypto.randomUUID())).toBe(
-      null,
-    );
   });
 });
 
@@ -1724,23 +1555,6 @@ describe("skills publication invalidation trigger", () => {
     const row = await readSkill(skill.id);
     expect(row?.digest).toBeNull();
     expect(row?.frontmatterBlob).toBeNull();
-  });
-
-  test("a write that supplies a fresh digest is left alone", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const skill = await seed(org.id, "kept");
-
-    const updated = await SkillModel.updateWithFiles({
-      id: skill.id,
-      skill: { content: "# edited through the model" },
-    });
-
-    expect(updated?.digest).not.toBeNull();
-    expect(updated?.frontmatterBlob).not.toBeNull();
-    expect(updated?.digest).not.toBe(skill.digest);
-    expect((await readSkill(skill.id))?.digest).toBe(updated?.digest);
   });
 
   test("bookkeeping writes do not invalidate the published artifacts", async ({

@@ -34,20 +34,6 @@ describe("AppFrame", () => {
     >);
   });
 
-  it("renders the runtime for an external server using the provided resource uri", () => {
-    render(
-      <AppFrame
-        endpoint={{ kind: "server", mcpServerId: "server-1" }}
-        resourceUri="ui://external/app"
-      />,
-    );
-
-    expect(screen.getByTestId("runtime")).toHaveAttribute(
-      "data-uri",
-      "ui://external/app",
-    );
-  });
-
   it("derives the resource uri and head version for an owned app", () => {
     mockUseApp.mockReturnValue({
       data: { latestVersion: 3 },

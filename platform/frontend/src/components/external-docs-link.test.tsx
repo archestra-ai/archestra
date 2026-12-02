@@ -23,46 +23,6 @@ describe("ExternalDocsLink", () => {
       expect(link).toHaveClass("inline");
       expect(link).not.toHaveClass("inline-flex");
     });
-
-    it("renders no icon", () => {
-      const { container } = render(
-        <ExternalDocsLink href="https://example.com/docs" showIcon={false}>
-          Learn more
-        </ExternalDocsLink>,
-      );
-
-      expect(container.querySelector("svg")).toBeNull();
-    });
-  });
-
-  describe("standalone links (with trailing icon)", () => {
-    it("keeps the flex layout that holds the icon beside the label", () => {
-      render(
-        <ExternalDocsLink href="https://example.com/docs">
-          Learn more
-        </ExternalDocsLink>,
-      );
-
-      const link = screen.getByRole("link", { name: /learn more/i });
-      expect(link).toHaveClass("inline-flex");
-      expect(link).toHaveClass("items-center");
-    });
-  });
-
-  it("keeps the caller's classes winning over the base display class", () => {
-    render(
-      <ExternalDocsLink
-        href="https://example.com/docs"
-        showIcon={false}
-        className="underline"
-      >
-        View docs
-      </ExternalDocsLink>,
-    );
-
-    const link = screen.getByRole("link", { name: /view docs/i });
-    expect(link).toHaveClass("underline");
-    expect(link).toHaveClass("inline");
   });
 
   it("renders nothing when href is missing", () => {

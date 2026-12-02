@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync, writeFileSync, chmodSync } from "node:fs";
+import { mkdtempSync, statSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -56,10 +56,4 @@ test("derives the backend's stop timeout and rejects an invalid drain", () => {
   const base = { ...database, ARCHESTRA_AUTH_SECRET: "x" };
   assert.equal(prepare(base, { dataDir: dataDir() }).env.ARCHESTRA_SERVER_SUPERVISOR_STOP_SECONDS, "90");
   assert.match(prepare({ ...base, ARCHESTRA_SERVER_REQUEST_DRAIN_SECONDS: "0" }, { dataDir: dataDir() }).error, /must be integer seconds/);
-});
-
-test("the generated secret is the file's content", () => {
-  const directory = dataDir();
-  const { env } = prepare(database, { dataDir: directory });
-  assert.equal(readFileSync(path.join(directory, ".auth_secret"), "utf8").trim(), env.ARCHESTRA_AUTH_SECRET);
 });

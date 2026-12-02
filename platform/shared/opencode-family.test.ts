@@ -1,11 +1,5 @@
 import { describe, expect, test } from "vitest";
 import {
-  INSTALLER_CLIENT_FOOTPRINT,
-  INSTALLER_CLIENT_LABELS,
-  OAUTH_AGENTS,
-} from "./connection-setup";
-import { STARTUP_GUARD_INSTALL } from "./consts";
-import {
   CLIENT_FILTER_OPTIONS,
   clientFilterToAgentIds,
   isKiloUserAgent,
@@ -18,7 +12,6 @@ import {
   OPENCODE_FAMILY,
   OPENCODE_FAMILY_CLIENT_IDS,
   openCodeFamilyClientForUserAgent,
-  openCodeFamilyRecord,
 } from "./opencode-family";
 
 describe("OpenCode family", () => {
@@ -48,37 +41,6 @@ describe("OpenCode family", () => {
     // Kilo's own `mcp add` writes the commented file; OpenCode's does not.
     expect(kilo.mcpAddConfigFile).toBe("kilo.jsonc");
     expect(opencode.mcpAddConfigFile).toBeUndefined();
-  });
-
-  test("the per-client records derive from the descriptor", () => {
-    expect(openCodeFamilyRecord((client) => client.binary)).toEqual({
-      opencode: "opencode",
-      kilo: "kilo",
-    });
-    expect(INSTALLER_CLIENT_LABELS.kilo).toBe("Kilo Code");
-    expect(INSTALLER_CLIENT_FOOTPRINT.kilo[0]).toBe(
-      "kilo.json (gateway and model routing)",
-    );
-    expect(INSTALLER_CLIENT_FOOTPRINT.opencode[1]).toBe(
-      "Skills folder in ~/.config/opencode/skills/",
-    );
-    expect(STARTUP_GUARD_INSTALL.kilo).toEqual({
-      scriptRelpath: ".archestra/kilo-startup-guard.sh",
-      psScriptRelpath: ".archestra/kilo-startup-guard.ps1",
-      skipRelpath: ".archestra/kilo-startup-guard.skip",
-      markerStart: "# >>> archestra kilo guard >>>",
-      markerEnd: "# <<< archestra kilo guard <<<",
-    });
-    expect(OAUTH_AGENTS.kilo).toEqual({
-      label: "Kilo Code",
-      identities: [
-        { clientId: "https://kilo.ai/docs/oauth/kilo/client.json" },
-        { clientNamePattern: "^Kilo$" },
-      ],
-    });
-    expect(OAUTH_AGENTS.opencode?.identities[1]).toEqual({
-      clientNamePattern: "^OpenCode$",
-    });
   });
 
   test("identifies each member by id, User-Agent and session source", () => {

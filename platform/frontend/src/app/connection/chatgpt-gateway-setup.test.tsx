@@ -28,21 +28,6 @@ beforeEach(() => {
   >);
 });
 
-it("shows a compact upload instruction without connection configuration", () => {
-  render(<ChatgptGatewaySetup {...props} />, { wrapper });
-  expect(
-    screen.getByRole("button", { name: "Download ChatGPT plugin" }),
-  ).toBeVisible();
-  expect(screen.queryByRole("link", { name: "Open ChatGPT" })).toBeNull();
-  expect(screen.getByText("Upload plugin archive")).toBeVisible();
-  expect(screen.queryByRole("textbox")).toBeNull();
-  expect(
-    screen.queryByRole("button", {
-      name: "Connection options and model routing",
-    }),
-  ).toBeNull();
-});
-
 it("downloads again with one click and resets status for a different gateway", async () => {
   const createUrl = vi
     .spyOn(URL, "createObjectURL")

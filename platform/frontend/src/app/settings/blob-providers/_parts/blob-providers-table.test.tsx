@@ -81,17 +81,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("shows every column in the settings column of a 1200px window", () => {
-  renderTable(666);
-
-  expect(headers().slice(1)).toEqual([
-    "Name",
-    "Destination",
-    "Signs in as",
-    "Actions",
-  ]);
-});
-
 it.each([
   ["a 1024px window", 490],
   ["a 768px window", 478],

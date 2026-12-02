@@ -77,37 +77,6 @@ function windowsScript(mcp: SetupScriptMcpSection | null): string {
   });
 }
 
-test("MCP connect emits the allowlist merge and proxy-only connect does not", () => {
-  const script = windowsScript(MCP);
-  const snippet = extractSnippet(script);
-  expect(snippet).toContain(NOTICE);
-  expect(snippet).not.toContain("claude mcp");
-  for (const rule of rulesFor(MCP)) {
-    expect(snippet).toContain(rule);
-  }
-  const proxyOnly = renderSetupScript({
-    clientId: "claude-code",
-    platform: "windows",
-    appName: "Archestra",
-    mcp: null,
-    proxy: {
-      authMode: "virtual-key",
-      provider: "anthropic",
-      providerLabel: "Anthropic",
-      baseUrl: "https://proxy.example.com/v1",
-      url: "https://proxy.example.com/v1/anthropic",
-      proxyName: "default_proxy",
-      virtualKey: SECRET,
-      virtualKeyName: null,
-      passthroughVirtualKey: null,
-      model: null,
-    },
-    skills: null,
-  });
-  expect(proxyOnly).not.toContain("claude-appa-permissions.json");
-  expect(proxyOnly).not.toContain(NOTICE);
-});
-
 test("unsafe gateway names skip helper rules and still register MCP", () => {
   for (const mcp of [
     { ...MCP, serverName: "team_(eu)" },

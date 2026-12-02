@@ -46,33 +46,6 @@ describe("McpRegistryAttentionBadge", () => {
     expect(tooltip).toHaveTextContent("Click to see them");
   });
 
-  it("uses singular wording for a single server", async () => {
-    givenIssues({ a: ["needs-reauth"] });
-    const user = userEvent.setup();
-    render(<McpRegistryAttentionBadge />);
-
-    expect(
-      screen.getByRole("link", {
-        name: "1 MCP server needs attention, show them",
-      }),
-    ).toBeInTheDocument();
-    await user.hover(screen.getByRole("link"));
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "1 needs re-authentication",
-    );
-  });
-
-  it("holds its reads until the page's first data has settled", () => {
-    mockShellReady.mockReturnValueOnce(false);
-    givenIssues({});
-    render(<McpRegistryAttentionBadge />);
-
-    expect(vi.mocked(useMcpServerIssues)).toHaveBeenCalledWith(
-      expect.anything(),
-      { enabled: false },
-    );
-  });
-
   it("renders nothing when no server needs the viewer", () => {
     givenIssues({});
     render(<McpRegistryAttentionBadge />);

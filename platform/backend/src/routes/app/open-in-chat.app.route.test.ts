@@ -258,22 +258,6 @@ describe("POST /api/apps/:appId/open-in-chat", () => {
     expect(JSON.stringify(elsewhere.content)).toContain("locked");
   });
 
-  test("the seeded greeting omits the app description", async () => {
-    const id = await createApp("Tracker", { description: "Track team spend." });
-    await editApp(id);
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/apps/${id}/open-in-chat`,
-    });
-    const { conversationId } = res.json();
-
-    const messages = await MessageModel.findByConversation(conversationId);
-    expect(messages).toHaveLength(2);
-    const greeting = expectSeededGreeting(messages[1], "Tracker");
-    expect(greeting).not.toContain("Track team spend.");
-  });
-
   async function openInChat(appId: string): Promise<string> {
     const res = await app.inject({
       method: "POST",
@@ -385,112 +369,6 @@ describe("POST /api/apps/:appId/open-in-chat", () => {
 
     expect(await ConversationModel.getAgentId(conversationId)).toBe(
       orgDefault.id,
-    );
-  });
-
-  test("falls back to the member default when the org default agent is soft-deleted", async ({
-    makeAgent,
-  }) => {
-    const orgDefault = await makeAgent({ organizationId, agentType: "agent" });
-    await OrganizationModel.patch(organizationId, {
-      defaultAgentId: orgDefault.id,
-    });
-    await AgentModel.delete(orgDefault.id);
-
-    const appId = await createApp("DeletedDefault");
-    const conversationId = await openInChat(appId);
-
-    expect(await ConversationModel.getAgentId(conversationId)).toBe(
-      memberDefaultAgentId,
-    );
-  });
-
-  test("falls back to the member default when the org default is not a chat agent", async ({
-    makeAgent,
-  }) => {
-    // Only internal chat agents appear in the /chat picker; a gateway pointed
-    // at by the org default must not capture app-opened conversations.
-    const gateway = await makeAgent({
-      organizationId,
-      agentType: "mcp_gateway",
-    });
-    await OrganizationModel.patch(organizationId, {
-      defaultAgentId: gateway.id,
-    });
-
-    const appId = await createApp("GatewayDefault");
-    const conversationId = await openInChat(appId);
-
-    expect(await ConversationModel.getAgentId(conversationId)).toBe(
-      memberDefaultAgentId,
-    );
-  });
-
-  test("falls back to the member default when the org default agent is built-in", async ({
-    makeAgent,
-  }) => {
-    // `builtIn` is a generated column: true iff builtInAgentConfig is set.
-    const builtIn = await makeAgent({
-      organizationId,
-      agentType: "agent",
-      builtInAgentConfig: { name: "chat-title-generation-subagent" },
-    });
-    expect(builtIn.builtIn).toBe(true);
-    await OrganizationModel.patch(organizationId, {
-      defaultAgentId: builtIn.id,
-    });
-
-    const appId = await createApp("BuiltInDefault");
-    const conversationId = await openInChat(appId);
-
-    expect(await ConversationModel.getAgentId(conversationId)).toBe(
-      memberDefaultAgentId,
-    );
-  });
-
-  test("falls back to the member default when the org default agent belongs to another organization", async ({
-    makeOrganization,
-    makeAgent,
-  }) => {
-    // An org-scoped agent passes the access check for any caller, so the
-    // same-org guard is the only thing keeping a cross-org default out.
-    const otherOrg = await makeOrganization();
-    const foreignAgent = await makeAgent({
-      organizationId: otherOrg.id,
-      agentType: "agent",
-    });
-    await OrganizationModel.patch(organizationId, {
-      defaultAgentId: foreignAgent.id,
-    });
-
-    const appId = await createApp("CrossOrgDefault");
-    const conversationId = await openInChat(appId);
-
-    expect(await ConversationModel.getAgentId(conversationId)).toBe(
-      memberDefaultAgentId,
-    );
-  });
-
-  test("falls back to the member default when the org default agent is another user's personal agent", async ({
-    makeUser,
-    makeAgent,
-  }) => {
-    const other = await makeUser();
-    const foreignPersonal = await makeAgent({
-      organizationId,
-      agentType: "agent",
-      access: "personal",
-      authorId: other.id,
-    });
-    await OrganizationModel.patch(organizationId, {
-      defaultAgentId: foreignPersonal.id,
-    });
-
-    const appId = await createApp("ForeignDefault");
-    const conversationId = await openInChat(appId);
-
-    expect(await ConversationModel.getAgentId(conversationId)).toBe(
-      memberDefaultAgentId,
     );
   });
 

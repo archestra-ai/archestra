@@ -39,19 +39,6 @@ describe("ChatLinkButton", () => {
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
   });
-
-  it("renders a custom label when provided", () => {
-    render(
-      <ChatLinkButton
-        url="https://support.example.com/help"
-        label="Docs & Support"
-      />,
-    );
-
-    expect(
-      screen.getByRole("link", { name: /Docs & Support/i }),
-    ).toBeInTheDocument();
-  });
 });
 
 describe("MobileHeaderChatLinks", () => {

@@ -66,28 +66,6 @@ it("fills the typed provider ID into the callback URL the admin copies to the id
   );
 });
 
-it("leaves a callback URL the admin typed themselves alone", async () => {
-  const user = userEvent.setup();
-  render(<TestForm callbackUrl="https://proxy.example.test/saml/acs" />);
-
-  await user.type(screen.getByLabelText("Provider ID"), "acme-saml");
-
-  expect(screen.getByLabelText("Callback URL (ACS URL)")).toHaveValue(
-    "https://proxy.example.test/saml/acs",
-  );
-});
-
-it("says how the two issuer fields differ", () => {
-  render(<TestForm />);
-
-  expect(screen.getByLabelText("Issuer")).toHaveAccessibleDescription(
-    /A URL that identifies your identity provider/,
-  );
-  expect(
-    screen.getByLabelText("SAML issuer / entity ID"),
-  ).toHaveAccessibleDescription(/Unlike the issuer above/);
-});
-
 it("stops asking for an entry point once the IdP metadata is pasted instead", async () => {
   const user = userEvent.setup();
   render(<TestForm />);

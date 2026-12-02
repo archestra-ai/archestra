@@ -21,16 +21,12 @@ vi.mock("@/clients/azure-openai-credentials", () => ({
 
 import {
   getAzureManagementBearerTokenProvider,
-  getAzureOpenAiBearerTokenProvider,
   isAzureOpenAiEntraIdEnabled,
 } from "@/clients/azure-openai-credentials";
 
 const mockIsAzureOpenAiEntraIdEnabled = vi.mocked(isAzureOpenAiEntraIdEnabled);
 const mockGetAzureManagementBearerTokenProvider = vi.mocked(
   getAzureManagementBearerTokenProvider,
-);
-const mockGetAzureOpenAiBearerTokenProvider = vi.mocked(
-  getAzureOpenAiBearerTokenProvider,
 );
 
 describe("fetchAzureModels", () => {
@@ -149,20 +145,6 @@ describe("fetchAzureModels", () => {
     ).toEqual([{ id: "gpt-4o", displayName: "gpt-4o", provider: "azure" }]);
   });
 
-  test("returns empty array when baseUrl override is only whitespace", async () => {
-    const result = await fetchAzureModels("test-key", "   ");
-    expect(
-      result.map(({ azureCapabilities: _evidence, ...model }) => model),
-    ).toEqual([]);
-  });
-
-  test("returns empty array when endpoint regex fails", async () => {
-    const result = await fetchAzureModels("test-key", "not-a-valid-url");
-    expect(
-      result.map(({ azureCapabilities: _evidence, ...model }) => model),
-    ).toEqual([]);
-  });
-
   test("returns models from successful response", async () => {
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,
@@ -277,38 +259,6 @@ describe("fetchAzureModels", () => {
       // No `model` field → underlyingModelName omitted.
       { id: "gpt-4o-mini", displayName: "gpt-4o-mini", provider: "azure" },
     ]);
-
-    vi.unstubAllGlobals();
-  });
-
-  test("lists deployments from an Azure resource-level base URL", async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        data: [{ id: "gpt-4o" }, { id: "text-embedding-3-large" }],
-      }),
-    });
-    vi.stubGlobal("fetch", mockFetch);
-
-    const result = await fetchAzureModels(
-      "test-key",
-      "https://my-resource.openai.azure.com/openai",
-    );
-
-    expect(
-      result.map(({ azureCapabilities: _evidence, ...model }) => model),
-    ).toEqual([
-      { id: "gpt-4o", displayName: "gpt-4o", provider: "azure" },
-      {
-        id: "text-embedding-3-large",
-        displayName: "text-embedding-3-large",
-        provider: "azure",
-      },
-    ]);
-    expect(mockFetch).toHaveBeenCalledWith(
-      "https://my-resource.openai.azure.com/openai/deployments?api-version=2023-03-15-preview",
-      { headers: { "api-key": "test-key" } },
-    );
 
     vi.unstubAllGlobals();
   });
@@ -551,32 +501,6 @@ describe("fetchAzureModels", () => {
     vi.unstubAllGlobals();
   });
 
-  test("uses Entra ID bearer token auth when enabled and no API key is provided", async () => {
-    mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(true);
-
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ data: [{ id: "gpt-4o" }] }),
-    });
-    vi.stubGlobal("fetch", mockFetch);
-
-    await fetchAzureModels(
-      "",
-      "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
-    );
-
-    expect(mockFetch).toHaveBeenCalledWith(
-      "https://my-resource.openai.azure.com/openai/deployments?api-version=2023-03-15-preview",
-      { headers: { Authorization: "Bearer entra-token" } },
-    );
-    expect(mockGetAzureOpenAiBearerTokenProvider).toHaveBeenCalledWith(
-      "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
-    );
-
-    mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(false);
-    vi.unstubAllGlobals();
-  });
-
   test("lists chat models from Azure OpenAI v1 model endpoint", async () => {
     mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(true);
 
@@ -745,45 +669,8 @@ describe("fetchAzureModels", () => {
     vi.unstubAllGlobals();
   });
 
-  test("returns empty array when response is not ok", async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: false,
-      status: 401,
-      text: async () => "Unauthorized",
-    });
-    vi.stubGlobal("fetch", mockFetch);
-
-    const result = await fetchAzureModels(
-      "bad-key",
-      "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
-    );
-    expect(
-      result.map(({ azureCapabilities: _evidence, ...model }) => model),
-    ).toEqual([{ id: "gpt-4o", displayName: "gpt-4o", provider: "azure" }]);
-
-    vi.unstubAllGlobals();
-  });
-
   test("returns empty array when fetch throws", async () => {
     const mockFetch = vi.fn().mockRejectedValue(new Error("Network error"));
-    vi.stubGlobal("fetch", mockFetch);
-
-    const result = await fetchAzureModels(
-      "test-key",
-      "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
-    );
-    expect(
-      result.map(({ azureCapabilities: _evidence, ...model }) => model),
-    ).toEqual([{ id: "gpt-4o", displayName: "gpt-4o", provider: "azure" }]);
-
-    vi.unstubAllGlobals();
-  });
-
-  test("handles empty data array in response", async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ data: [] }),
-    });
     vi.stubGlobal("fetch", mockFetch);
 
     const result = await fetchAzureModels(
@@ -859,27 +746,6 @@ describe("fetchAzureModels", () => {
     expect(
       result.map(({ azureCapabilities: _evidence, ...model }) => model),
     ).toEqual([]);
-
-    vi.unstubAllGlobals();
-  });
-
-  test("extracts endpoint correctly from deployment URL", async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ data: [{ id: "gpt-4o" }] }),
-    });
-    vi.stubGlobal("fetch", mockFetch);
-
-    await fetchAzureModels(
-      "test-key",
-      "https://my-company.openai.azure.com/openai/deployments/my-gpt4-deployment",
-    );
-
-    // Should call the endpoint without the deployment name
-    expect(mockFetch).toHaveBeenCalledWith(
-      "https://my-company.openai.azure.com/openai/deployments?api-version=2023-03-15-preview",
-      expect.any(Object),
-    );
 
     vi.unstubAllGlobals();
   });

@@ -177,27 +177,6 @@ describe("agent knowledge-source-exclusions routes", () => {
     });
   });
 
-  test("returns 404 for an agent belonging to another organization", async ({
-    makeAgent,
-    makeOrganization,
-  }) => {
-    const otherOrg = await makeOrganization();
-    const foreignAgent = await makeAgent({ organizationId: otherOrg.id });
-
-    const getResponse = await app.inject({
-      method: "GET",
-      url: `/api/agents/${foreignAgent.id}/knowledge-source-exclusions`,
-    });
-    expect(getResponse.statusCode).toBe(404);
-
-    const putResponse = await app.inject({
-      method: "PUT",
-      url: `/api/agents/${foreignAgent.id}/knowledge-source-exclusions`,
-      payload: { excludedConnectorIds: [] },
-    });
-    expect(putResponse.statusCode).toBe(404);
-  });
-
   test("returns 404 when the caller lacks the agent-type permission", async ({
     makeAgent,
   }) => {

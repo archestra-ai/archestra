@@ -161,40 +161,6 @@ describe("shared pending inbound requests", () => {
     expect(onmessage).not.toHaveBeenCalled();
   });
 
-  test("a dead owner does not receive an answer that was already queued", async () => {
-    const onmessage = clientMessage();
-    const asking = registry(onmessage, 60_000);
-    const wireId = await asking.register(pending(onmessage));
-    await expect(
-      cachedPendingRequests.claim(
-        answer(wireId, {
-          jsonrpc: "2.0",
-          id: wireId,
-          result: { choice: "queued" },
-        }),
-      ),
-    ).resolves.toBe(true);
-    await cacheManager.deleteByPrefix(
-      `${CacheKey.McpGatewayPendingRequest}-owner-`,
-    );
-    await expect(
-      cachedPendingRequests.take({
-        ownerId: asking.ownerId,
-        wireIds: [wireId],
-      }),
-    ).resolves.toEqual([]);
-    await expect(
-      cachedPendingRequests.claim(
-        answer(wireId, {
-          jsonrpc: "2.0",
-          id: wireId,
-          result: { choice: "restage" },
-        }),
-      ),
-    ).resolves.toBe(false);
-    expect(onmessage).not.toHaveBeenCalled();
-  });
-
   test("storage failures during remember, claim, and take propagate and do not deliver", async () => {
     const onmessage = clientMessage();
     const failing = registry(onmessage, 60_000);

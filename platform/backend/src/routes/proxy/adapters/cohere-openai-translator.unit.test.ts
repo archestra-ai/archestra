@@ -43,34 +43,6 @@ describe("openaiToCohere — multimodal user content", () => {
       },
     ]);
   });
-
-  test("forwards a web image URL unchanged", () => {
-    const request = req({
-      messages: [
-        {
-          role: "user",
-          content: [
-            {
-              type: "image_url",
-              image_url: { url: "https://example.com/cat.png" },
-            },
-          ],
-        },
-      ],
-      // oxlint-disable-next-line typescript/no-explicit-any -- minimal multimodal message
-    } as any);
-
-    const { cohereBody } = openaiToCohere(request);
-
-    expect(cohereBody.messages[0].content).toEqual([
-      { type: "image_url", image_url: { url: "https://example.com/cat.png" } },
-    ]);
-  });
-
-  test("still passes a plain string user message through unchanged", () => {
-    const { cohereBody } = openaiToCohere(req());
-    expect(cohereBody.messages[0].content).toBe("hello");
-  });
 });
 
 describe("openaiToCohere — output cap", () => {

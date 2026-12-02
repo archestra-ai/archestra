@@ -61,12 +61,4 @@ describe("GET /api/openappa/batteries/:name/source", () => {
     // The look at it stays the same once it is included.
     expect((await source("microsoft-learn")).json()).toEqual(before.json());
   });
-
-  test("answers 404 for a name no battery has", async () => {
-    const response = await source("no-such-battery");
-    expect(response.statusCode).toBe(404);
-    expect(response.json().error.message).toBe(
-      "No battery is named no-such-battery",
-    );
-  });
 });

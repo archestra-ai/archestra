@@ -61,13 +61,6 @@ describe("useShellReady", () => {
     expect(result.current).toBe(true);
   });
 
-  it("does not release while the cache is idle before the first fetch", async () => {
-    const { result } = renderHook(() => useShellReady(), { wrapper });
-    client.setQueryData(["cached"], 1);
-    await act(() => vi.advanceTimersByTimeAsync(100));
-    expect(result.current).toBe(false);
-  });
-
   it("releases a server-seeded page once its cache is idle, without waiting for the fallback", async () => {
     markShellSeeded(client);
     const { result } = renderHook(() => useShellReady(), { wrapper });

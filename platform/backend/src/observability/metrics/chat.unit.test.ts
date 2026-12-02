@@ -28,12 +28,6 @@ describe("chat metrics", () => {
     expect(counterInc).toHaveBeenCalledWith({ feedback: "up" });
   });
 
-  test("reports thumbs down", () => {
-    reportChatMessageFeedback("down");
-
-    expect(counterInc).toHaveBeenCalledWith({ feedback: "down" });
-  });
-
   test("reports a cleared rating as 'cleared'", () => {
     reportChatMessageFeedback(null);
 

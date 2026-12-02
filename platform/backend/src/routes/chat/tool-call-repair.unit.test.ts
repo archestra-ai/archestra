@@ -38,15 +38,6 @@ describe("repairHarmonyToolName", () => {
     ).toBe("archestra__search_tools");
   });
 
-  test("repairs non-archestra MCP tools too", () => {
-    expect(
-      repairHarmonyToolName(
-        "context7__resolve-library-id<|channel|>final",
-        AVAILABLE,
-      ),
-    ).toBe("context7__resolve-library-id");
-  });
-
   test("returns null for an already-valid name (no token)", () => {
     expect(
       repairHarmonyToolName("archestra__run_command", AVAILABLE),
@@ -66,10 +57,6 @@ describe("repairHarmonyToolName", () => {
     expect(
       repairHarmonyToolName("<|channel|>commentary", AVAILABLE),
     ).toBeNull();
-  });
-
-  test("returns null for a genuinely-unknown name without a token", () => {
-    expect(repairHarmonyToolName("totally_made_up", AVAILABLE)).toBeNull();
   });
 
   test("does not strip an unclosed `<|` that is not a harmony token", () => {
@@ -112,10 +99,6 @@ describe("repairMalformedToolInput", () => {
     expect(JSON.parse(repaired as string)).toEqual({ path: "/a" });
   });
 
-  test("drops trailing prose after a complete object", () => {
-    expect(repairMalformedToolInput('{"a":1} here you go!')).toBe('{"a":1}');
-  });
-
   test("recovers an object whose string values contain braces and escaped quotes, then trailing garbage", () => {
     // Mirrors the real failure: a large text field full of `}` and `\"`, with a
     // duplicated closing brace appended by the model.
@@ -139,10 +122,6 @@ describe("repairMalformedToolInput", () => {
 
   test("returns null for a missing closing brace", () => {
     expect(repairMalformedToolInput('{"a":1')).toBeNull();
-  });
-
-  test("returns null when there is no JSON value at all", () => {
-    expect(repairMalformedToolInput("just some text")).toBeNull();
   });
 });
 

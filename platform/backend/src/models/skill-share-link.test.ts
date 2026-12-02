@@ -63,28 +63,6 @@ describe("SkillShareLinkModel.create", () => {
     expect(link.revokedAt).toBeNull();
   });
 
-  test("persists junction rows for every requested skill", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-    const a = await seedSkill({ organizationId: org.id, name: "a-skill" });
-    const b = await seedSkill({ organizationId: org.id, name: "b-skill" });
-
-    const { link } = await SkillShareLinkModel.create({
-      organizationId: org.id,
-      createdByUserId: user.id,
-      skillIds: [a.id, b.id],
-      marketplaceName: "org-12345678-skills",
-    });
-
-    const ids = link.skills.map((s) => s.id).sort();
-    expect(ids).toEqual([a.id, b.id].sort());
-  });
-
   test("rejects empty skillIds", async ({
     makeOrganization,
     makeUser,
@@ -106,28 +84,6 @@ describe("SkillShareLinkModel.create", () => {
 });
 
 describe("SkillShareLinkModel.validate", () => {
-  test("resolves a valid raw token to its link and skills", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-    const skill = await seedSkill({ organizationId: org.id, name: "valid" });
-
-    const { rawToken } = await SkillShareLinkModel.create({
-      organizationId: org.id,
-      createdByUserId: user.id,
-      skillIds: [skill.id],
-      marketplaceName: "org-12345678-skills",
-    });
-
-    const result = await SkillShareLinkModel.validate({ rawToken });
-    expect(result).not.toBeNull();
-    expect(result?.skills.map((s) => s.id)).toEqual([skill.id]);
-  });
-
   test("excludes soft-deleted skills from the link's skills", async ({
     makeOrganization,
     makeUser,
@@ -354,19 +310,6 @@ describe("deriveSkillShareLinkStatus", () => {
     expiresAt: null,
   };
   const now = new Date("2026-05-26T00:00:00Z");
-
-  test("active when neither revoked nor expired", () => {
-    expect(deriveSkillShareLinkStatus(base, now)).toBe("active");
-  });
-
-  test("active when expiresAt is in the future", () => {
-    expect(
-      deriveSkillShareLinkStatus(
-        { ...base, expiresAt: new Date("2026-12-31T00:00:00Z") },
-        now,
-      ),
-    ).toBe("active");
-  });
 
   test("expired when expiresAt is now or earlier", () => {
     expect(

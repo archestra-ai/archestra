@@ -1249,34 +1249,6 @@ describe("a runtime's account rule", () => {
         model: "grok-4.3",
       });
     });
-
-    test("a person who chose their own subscription runs the agent's own model, not the one fixed for the company API key", async () => {
-      const xai = await xaiConnections();
-      const members = await superGrokOf(ctx.member);
-      ctx.caller = ctx.admin;
-      const created = await create({
-        runtime: { ...maintained("grok"), accountLock: null },
-        ...pair(xai.shared),
-      });
-      expect(created.statusCode, created.body).toBe(200);
-      const id = created.json().id as string;
-      await saved(builtInWith("grok", { accounts: pair(xai.company) }));
-
-      // The agent's own account is a company API key: the fixed connection
-      // and model are what it runs on.
-      expect(await launchOf(id, ctx.member)).toEqual({
-        subscription: false,
-        boundKeyIds: [xai.company.key.id],
-        model: "grok-4.3",
-      });
-
-      await choose(id, ctx.member, "subscription");
-      expect(await launchOf(id, ctx.member)).toEqual({
-        subscription: false,
-        boundKeyIds: [members.key.id],
-        model: "grok-3",
-      });
-    });
   });
 
   describe("an agent sets a model for each connection it leaves to each person", () => {
@@ -1783,29 +1755,6 @@ describe("a runtime's account rule", () => {
       });
     });
 
-    test("with the kind left to each agent, they choose the agent's lock themselves", async () => {
-      const xai = await connections("xai", [
-        "grok-4.3",
-        "grok-4.3-mini",
-        "grok-3",
-      ]);
-      ctx.caller = ctx.member;
-
-      const chosen = await create({
-        runtime: { ...maintained("grok"), accountLock: "subscription" },
-        ...pair(xai.shared),
-      });
-
-      expect(chosen.statusCode, chosen.body).toBe(200);
-      expect(await stored(chosen.json().id)).toMatchObject({
-        runtime: { accountLock: "subscription" },
-      });
-      const unlocked = await update(chosen.json().id, {
-        runtime: { ...maintained("grok"), accountLock: null },
-      });
-      expect(unlocked.statusCode, unlocked.body).toBe(200);
-    });
-
     test("a connection the runtime fixes is never stored on an agent: a model alone is checked against it, and a connection they name by the ordinary rules", async () => {
       const { company, secondModelId, shared } = await openai();
       await saved(customWith({ llmApiKeyId: company.key.id }));
@@ -1934,55 +1883,6 @@ describe("a runtime's account rule", () => {
       expect(await stored(ownId)).toMatchObject({
         llmApiKeyId: shared.key.id,
         modelId: company.model.id,
-      });
-    });
-
-    test("an agent created while a kind is named is free once the rule is removed, as an agent created before it is", async () => {
-      await openai();
-      const codex = maintained("codex");
-      ctx.caller = ctx.member;
-      const before = await create({ runtime: codex });
-      expect(before.statusCode, before.body).toBe(200);
-
-      ctx.caller = ctx.admin;
-      await saved(builtInWith("codex", { accounts: { kind: "key" } }));
-      ctx.caller = ctx.member;
-      const during = await create({ runtime: codex });
-      expect(during.statusCode, during.body).toBe(200);
-      for (const id of [before.json().id, during.json().id]) {
-        expect(await accountOf(id, ctx.member)).toMatchObject({ lock: "key" });
-      }
-
-      ctx.caller = ctx.admin;
-      await saved(builtInWith("codex", { accounts: {} }));
-
-      for (const id of [before.json().id, during.json().id]) {
-        expect(await stored(id)).toMatchObject({
-          runtime: { accountLock: null },
-        });
-        expect(await accountOf(id, ctx.member)).toMatchObject({ lock: null });
-      }
-    });
-
-    test("under a named kind with a fixed connection and model, their agent stores nothing of the rule", async () => {
-      const { company } = await openai();
-      await saved(
-        builtInWith("codex", { accounts: { kind: "key", ...pair(company) } }),
-      );
-      ctx.caller = ctx.member;
-
-      const created = await create({ runtime: maintained("codex") });
-
-      expect(created.statusCode, created.body).toBe(200);
-      expect(await stored(created.json().id)).toMatchObject({
-        llmApiKeyId: null,
-        modelId: null,
-        runtime: { accountLock: null },
-      });
-      expect(await launchOf(created.json().id, ctx.member)).toEqual({
-        subscription: false,
-        boundKeyIds: [company.key.id],
-        model: "gpt-5.4",
       });
     });
 

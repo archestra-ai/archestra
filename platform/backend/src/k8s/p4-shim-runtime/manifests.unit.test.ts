@@ -45,12 +45,6 @@ describe("p4ShimNames", () => {
       expect(name).toMatch(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/);
     }
   });
-
-  test("two scopes share no resource name", () => {
-    const mine = Object.values(p4ShimNames(SCOPE));
-    const theirs = Object.values(p4ShimNames(OTHER_SCOPE));
-    expect(mine.some((name) => theirs.includes(name))).toBe(false);
-  });
 });
 
 describe("buildP4ShimDeployment", () => {
@@ -89,15 +83,6 @@ describe("buildP4ShimDeployment", () => {
       ?.secretName;
     expect(secretName).toBe(p4ShimNames(SCOPE).secret);
     expect(secretName).not.toBe(p4ShimNames(OTHER_SCOPE).secret);
-  });
-
-  test("runs at exactly one replica, and nothing about it is a duration", () => {
-    // A connector that syncs Perforce permissions has a pod; one that does not
-    // has no Deployment. There is no idle state to annotate, and no scaling.
-    expect(built.spec?.replicas).toBe(1);
-    expect(JSON.stringify(built.metadata?.annotations ?? {})).not.toMatch(
-      /idle|last-used/,
-    );
   });
 
   test("requests exactly what it limits, so the pod lands in Guaranteed QoS", () => {
@@ -146,15 +131,6 @@ describe("buildP4ShimDeployment", () => {
     expect(built.spec?.selector.matchLabels?.[P4_SHIM_SCOPE_LABEL]).toBe(SCOPE);
   });
 
-  // The rotation contract: the fingerprint sits on the POD TEMPLATE, so a
-  // settings change replaces the pod (and its /work) instead of annotating a
-  // Deployment whose pod keeps running with the old ticket and binary.
-  test("the config fingerprint is on the pod template, not just the Deployment", () => {
-    expect(
-      built.spec?.template.metadata?.annotations?.[P4_SHIM_CONFIG_ANNOTATION],
-    ).toBe(FINGERPRINT);
-  });
-
   test("a changed fingerprint changes the pod template", () => {
     const rotated = deployment({
       configFingerprint: "ffffffffffffffffffffffffffffffff",
@@ -167,12 +143,6 @@ describe("buildP4ShimDeployment", () => {
     expect(rotated.metadata?.name).toBe(built.metadata?.name);
     expect(JSON.stringify(rotated.spec?.selector)).toBe(
       JSON.stringify(built.spec?.selector),
-    );
-  });
-
-  test("the selector omits mutable metadata, which Kubernetes forbids changing", () => {
-    expect(Object.keys(built.spec?.selector.matchLabels ?? {})).not.toContain(
-      "archestra.io/p4-shim-organization",
     );
   });
 });

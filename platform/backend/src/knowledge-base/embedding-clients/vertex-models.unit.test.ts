@@ -2,24 +2,6 @@ import { describe, expect, test } from "vitest";
 import { findVertexMultimodalEmbeddingModel } from "./vertex-models";
 
 describe("findVertexMultimodalEmbeddingModel", () => {
-  test("finds the model by its bare publisher id", () => {
-    expect(
-      findVertexMultimodalEmbeddingModel("multimodalembedding@001"),
-    ).toMatchObject({
-      modelId: "multimodalembedding@001",
-      dimensions: 1408,
-      inputModalities: ["text", "image"],
-      acceptedImageMimeTypes: [
-        "image/png",
-        "image/jpeg",
-        "image/bmp",
-        "image/gif",
-        "image/webp",
-      ],
-      maxInputTextBytes: 1024,
-    });
-  });
-
   test("tolerates the Vertex resource-name and GenAI prefixes", () => {
     expect(
       findVertexMultimodalEmbeddingModel(

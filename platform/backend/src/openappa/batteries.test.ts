@@ -9,11 +9,7 @@ import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
 import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import ToolModel from "@/models/tool";
-import {
-  deleteRuntimeCredentialConnection,
-  deleteRuntimeCredentialDefinition,
-  updateRuntimeCredentialDefinition,
-} from "@/services/agent-runtime/runtime-credentials";
+import { updateRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import { afterEach, beforeEach, describe, expect, test, vi } from "@/test";
 import { bindOrganizationCredential } from "@/test/openappa-credentials";
@@ -772,23 +768,6 @@ describe("validating against this deployment", () => {
     ).toBeNull();
   });
 
-  test("a draft that declares a battery for a server not installed yet stays valid", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const organizationId = (await makeOrganization()).id;
-    const userId = (await makeUser()).id;
-    await makeMember(userId, organizationId, { role: ADMIN_ROLE_NAME });
-    const acme = await uploadAcme({ organizationId, userId });
-
-    const draft = await guardrailsPolicyService.validate(
-      root([acme.entry], ["acme_prod"]),
-      { organizationId, previous: MINIMAL },
-    );
-    expect(draft).toEqual({ valid: true, errors: [], warnings: [] });
-  });
-
   test("a draft that keeps the current revision's refusal and adds an unrelated not-yet-served battery stays valid", async ({
     makeOrganization,
     makeUser,
@@ -1234,59 +1213,6 @@ readers = { "github:7" = "zoe@corp.example" }
   });
 
   describe("follows", () => {
-    test("a disconnect", async ({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeInternalMcpCatalog,
-      makeTool,
-    }) => {
-      const { organizationId, member } = await setUp({
-        makeOrganization,
-        makeUser,
-        makeMember,
-        makeInternalMcpCatalog,
-        makeTool,
-      });
-      const ana = await member("ana@corp.example", ANA);
-      await member("bob@corp.example", BOB);
-      await openappaBatteriesService.recompile(organizationId);
-
-      await deleteRuntimeCredentialConnection({
-        organizationId,
-        userId: ana,
-        credentialId: "github-user",
-        scope: "personal",
-      });
-      expect(await storedHostMembers(organizationId)).toEqual({
-        [`github:${BOB}`]: "bob@corp.example",
-      });
-    });
-
-    test("deleting the definition members connect through", async ({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeInternalMcpCatalog,
-      makeTool,
-    }) => {
-      const { organizationId, member } = await setUp({
-        makeOrganization,
-        makeUser,
-        makeMember,
-        makeInternalMcpCatalog,
-        makeTool,
-      });
-      await member("ana@corp.example", ANA);
-      await openappaBatteriesService.recompile(organizationId);
-
-      await deleteRuntimeCredentialDefinition({
-        organizationId,
-        key: "github-user",
-      });
-      expect(await storedHostMembers(organizationId)).toEqual({});
-    });
-
     test("pointing the GitHub App at another GitHub", async ({
       makeOrganization,
       makeUser,

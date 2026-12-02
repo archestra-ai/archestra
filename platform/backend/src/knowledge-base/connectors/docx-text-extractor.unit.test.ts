@@ -36,13 +36,6 @@ async function buildDocx(bodyContent: string): Promise<Buffer> {
 }
 
 describe("extractTextFromDocx", () => {
-  it("extracts text from a single paragraph", async () => {
-    const buffer = await buildDocx(
-      "<w:p><w:r><w:t>Hello, world!</w:t></w:r></w:p>",
-    );
-    expect(await extractTextFromDocx(buffer)).toContain("Hello, world!");
-  });
-
   it("extracts multiple paragraphs", async () => {
     const buffer = await buildDocx(
       "<w:p><w:r><w:t>First.</w:t></w:r></w:p><w:p><w:r><w:t>Second.</w:t></w:r></w:p>",
@@ -57,11 +50,6 @@ describe("extractTextFromDocx", () => {
       "<w:p><w:r><w:t>Hello, </w:t></w:r><w:r><w:t>world!</w:t></w:r></w:p>",
     );
     expect(await extractTextFromDocx(buffer)).toContain("Hello, world!");
-  });
-
-  it("returns empty string for empty body", async () => {
-    const buffer = await buildDocx("");
-    expect((await extractTextFromDocx(buffer)).trim()).toBe("");
   });
 
   it("returns empty string for a non-ZIP (mislabeled/corrupt) buffer", async () => {

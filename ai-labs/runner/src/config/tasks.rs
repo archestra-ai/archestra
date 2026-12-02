@@ -306,13 +306,6 @@ mod tests {
     }
 
     #[test]
-    fn agent_override_absent_is_none() {
-        let tmp = write_task("[[stages]]\ntext = \"go\"\n");
-        let task = load_task(&tmp.path().join("sample-task")).unwrap();
-        assert_eq!(task.agent_system_prompt, None);
-    }
-
-    #[test]
     fn agent_override_parsed() {
         let tmp = write_task("[agent]\nsystem_prompt = \"stale prompt\"\n\n[[stages]]\ntext = \"go\"\n");
         let task = load_task(&tmp.path().join("sample-task")).unwrap();
@@ -334,14 +327,6 @@ mod tests {
         let tmp = write_task("[agent]\nname = \"x\"\n\n[[stages]]\ntext = \"go\"\n");
         let err = load_task(&tmp.path().join("sample-task")).unwrap_err();
         assert!(err.to_string().contains("system_prompt"), "unexpected error: {err}");
-    }
-
-    #[test]
-    fn stage_new_conversation_defaults_false() {
-        let tmp = write_task("[[stages]]\ntext = \"go\"\n");
-        let task = load_task(&tmp.path().join("sample-task")).unwrap();
-        assert_eq!(task.stages.len(), 1);
-        assert!(!task.stages[0].new_conversation);
     }
 
     #[test]

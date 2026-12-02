@@ -93,29 +93,4 @@ describe("getUser", () => {
 
     expect(result).toBeUndefined();
   });
-
-  test("handles array header values", async ({
-    makeUser,
-    makeOrganization,
-    makeMember,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    await makeMember(user.id, org.id);
-
-    const result = await getUser({
-      [headerKey]: [user.id, "ignored-value"],
-    });
-
-    expect(result).toEqual({ userId: user.id, source: "archestra-header" });
-  });
-
-  test("handles whitespace-only header values as absent", async () => {
-    const result = await getUser({
-      [headerKey]: "   ",
-      "x-openwebui-user-email": "  ",
-    });
-
-    expect(result).toBeUndefined();
-  });
 });

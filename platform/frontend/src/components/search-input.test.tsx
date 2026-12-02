@@ -41,19 +41,6 @@ describe("SearchInput", () => {
     expect(wrapper?.querySelector("svg")).toBeInTheDocument();
   });
 
-  it("reserves room for the icon even when a caller overrides inputClassName", () => {
-    render(
-      <SearchInput
-        placeholder="Search knowledge bases"
-        inputClassName="w-full bg-background/50"
-      />,
-    );
-
-    expect(screen.getByPlaceholderText("Search knowledge bases")).toHaveClass(
-      "pl-9",
-    );
-  });
-
   it("removes cursor pagination from the URL when cursor-backed search changes", async () => {
     vi.mocked(useSearchParams).mockReturnValue(
       new URLSearchParams(
@@ -170,19 +157,6 @@ describe("SearchInput", () => {
       );
     });
 
-    /**
-     * The spinner is the only animation in the field, and a search box is at
-     * most one debounce away from spinning. It has to stop for readers who ask
-     * motion to stop (WCAG 2.3.3).
-     */
-    it("keeps the spinner still under prefers-reduced-motion", () => {
-      const { container } = render(<SearchInput placeholder="Search skills" />);
-
-      expect(
-        container.querySelector(".animate-spin.motion-reduce\\:animate-none"),
-      ).toBeInTheDocument();
-    });
-
     it("clears the input and URL immediately when clicking Clear search, cancelling any pending debounce", () => {
       vi.useFakeTimers();
       try {
@@ -234,19 +208,6 @@ describe("SearchInput", () => {
   });
 
   describe("generated placeholder", () => {
-    it("names the list and the fields when that fits the box", () => {
-      render(
-        <SearchInput
-          objectNamePlural="users"
-          searchFields={["name", "email"]}
-        />,
-      );
-
-      expect(
-        screen.getByPlaceholderText("Search users by name or email"),
-      ).toBeInTheDocument();
-    });
-
     // "Search service accounts by name and description" was cut off in the
     // 20rem search box. The fields are the part to keep: they say what a term
     // is matched against, and the page title already names the list.

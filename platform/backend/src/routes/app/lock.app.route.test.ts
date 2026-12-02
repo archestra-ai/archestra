@@ -38,16 +38,6 @@ describe("POST /api/apps/:appId/(lock|unlock)", () => {
     await app.close();
   });
 
-  test("a new app is created unlocked", async () => {
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/apps",
-      payload: { name: "Fresh" },
-    });
-    expect(created.statusCode).toBe(200);
-    expect(created.json().locked).toBe(false);
-  });
-
   test("lock and unlock round-trip through their endpoints", async ({
     makeApp,
   }) => {

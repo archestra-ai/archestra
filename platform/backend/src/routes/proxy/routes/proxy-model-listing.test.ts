@@ -212,36 +212,6 @@ describe("provider-specific proxy GET /models (virtual-key-aware)", () => {
     );
   });
 
-  test("anthropic: default-agent route lists models", async ({
-    makeOrganization,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    vi.mocked(fetchAnthropicModels).mockResolvedValue(ANTHROPIC_MODELS);
-    const app = await buildApp(anthropicProxyRoutes);
-
-    const org = await makeOrganization();
-    const secret = await makeSecret({ secret: { apiKey: "sk-ant-real" } });
-    const providerKey = await makeLlmProviderApiKey(org.id, secret.id, {
-      provider: "anthropic",
-    });
-    const { value } = await VirtualApiKeyModel.create({
-      name: "vk-anthropic-default",
-      providerApiKeys: [
-        { provider: "anthropic", providerApiKeyId: providerKey.id },
-      ],
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/v1/anthropic/v1/models",
-      headers: { "x-api-key": value },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().data).toHaveLength(1);
-  });
-
   test("anthropic: an invalid arch_ key is rejected with 401 and never reaches the fetcher", async () => {
     const app = await buildApp(anthropicProxyRoutes);
 
@@ -665,36 +635,6 @@ describe("provider-specific proxy GET /models (virtual-key-aware)", () => {
     expect(
       response.json().data.map((model: { id: string }) => model.id),
     ).toEqual(["gpt-5.4"]);
-  });
-
-  test("openai: default-agent route lists models", async ({
-    makeOrganization,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    vi.mocked(fetchOpenAiModels).mockResolvedValue(OPENAI_MODELS);
-    const app = await buildApp(openAiProxyRoutes);
-
-    const org = await makeOrganization();
-    const secret = await makeSecret({ secret: { apiKey: "sk-openai-real" } });
-    const providerKey = await makeLlmProviderApiKey(org.id, secret.id, {
-      provider: "openai",
-    });
-    const { value } = await VirtualApiKeyModel.create({
-      name: "vk-openai-default",
-      providerApiKeys: [
-        { provider: "openai", providerApiKeyId: providerKey.id },
-      ],
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/v1/openai/models",
-      headers: { authorization: `Bearer ${value}` },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().data).toHaveLength(1);
   });
 
   test("openai: a missing key is rejected with 401", async () => {

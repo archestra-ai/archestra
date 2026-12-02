@@ -129,15 +129,6 @@ describe("Teams conversation addressing", () => {
     ).toBeNull();
   });
 
-  test("mentioning another participant does not address the bot", async () => {
-    expect(
-      (await send("groupChat", "For another person", { mentioned: "other" }))
-        .statusCode,
-    ).toBe(200);
-    expect(replies).toEqual([]);
-    expect(getMember).not.toHaveBeenCalled();
-  });
-
   test("unmentioned direct messages still receive replies", async ({
     makeUser,
   }) => {

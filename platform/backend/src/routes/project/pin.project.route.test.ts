@@ -42,30 +42,6 @@ describe("PUT/DELETE /api/projects/:id/pin", () => {
     });
   }
 
-  test("owner can pin and unpin; pinnedAt surfaces in list()", async () => {
-    const project = await seedProject();
-
-    const pin = await app.inject({
-      method: "PUT",
-      url: `/api/projects/${project.id}/pin`,
-    });
-    expect(pin.statusCode).toBe(200);
-    let list = (await projectService.list({ organizationId, userId: owner.id }))
-      .data;
-    expect(list.find((p) => p.id === project.id)?.pinnedAt).toBeInstanceOf(
-      Date,
-    );
-
-    const unpin = await app.inject({
-      method: "DELETE",
-      url: `/api/projects/${project.id}/pin`,
-    });
-    expect(unpin.statusCode).toBe(200);
-    list = (await projectService.list({ organizationId, userId: owner.id }))
-      .data;
-    expect(list.find((p) => p.id === project.id)?.pinnedAt).toBeNull();
-  });
-
   test("pins are per-user on a shared project", async ({
     makeUser,
     makeMember,

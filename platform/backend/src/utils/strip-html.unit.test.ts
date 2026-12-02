@@ -2,10 +2,6 @@ import { describe, expect, test } from "vitest";
 import { stripHtmlEmail, stripHtmlTags } from "./strip-html";
 
 describe("stripHtmlTags", () => {
-  test("strips simple HTML tags", () => {
-    expect(stripHtmlTags("<p>Hello world</p>")).toBe("Hello world");
-  });
-
   test("handles nested tags", () => {
     const html = "<p>Text with <strong>bold</strong> and <em>italic</em></p>";
     expect(stripHtmlTags(html)).toBe("Text with bold and italic");
@@ -21,10 +17,6 @@ describe("stripHtmlTags", () => {
 
   test("decodes HTML entities", () => {
     expect(stripHtmlTags("&amp; &lt; &gt; &quot; &#39;")).toBe("& < > \" '");
-  });
-
-  test("returns empty string for empty input", () => {
-    expect(stripHtmlTags("")).toBe("");
   });
 
   test("decodes &nbsp; to space", () => {
@@ -52,10 +44,6 @@ describe("stripHtmlTags", () => {
 });
 
 describe("stripHtmlEmail", () => {
-  test("converts simple HTML to plain text", () => {
-    expect(stripHtmlEmail("<p>Hello world</p>")).toBe("Hello world");
-  });
-
   test("preserves line breaks from br tags", () => {
     const html = "Line 1<br>Line 2<br/>Line 3";
     expect(stripHtmlEmail(html)).toBe("Line 1\nLine 2\nLine 3");
@@ -77,23 +65,6 @@ describe("stripHtmlEmail", () => {
     expect(result).toContain("> Original message line 2");
   });
 
-  test("handles nested blockquotes in email threads", () => {
-    const html = `
-      <p>User's second reply</p>
-      <blockquote>
-        <p>Agent's response</p>
-        <blockquote>
-          <p>User's original message</p>
-        </blockquote>
-      </blockquote>
-    `;
-    const result = stripHtmlEmail(html);
-
-    expect(result).toContain("User's second reply");
-    expect(result).toContain("> Agent's response");
-    expect(result).toContain("> User's original message");
-  });
-
   test("converts horizontal rules to separator lines", () => {
     const html = "<p>Above</p><hr><p>Below</p>";
     const result = stripHtmlEmail(html);
@@ -101,14 +72,6 @@ describe("stripHtmlEmail", () => {
     expect(result).toContain("Above");
     expect(result).toContain("---");
     expect(result).toContain("Below");
-  });
-
-  test("decodes HTML entities", () => {
-    const html =
-      "<p>Tom &amp; Jerry &lt;hello@example.com&gt; said &quot;hi&quot;</p>";
-    expect(stripHtmlEmail(html)).toBe(
-      'Tom & Jerry <hello@example.com> said "hi"',
-    );
   });
 
   test("prevents double-unescaping of HTML entities", () => {

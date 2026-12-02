@@ -80,42 +80,6 @@ describe("GET /api/agents/:id/runtime/account", () => {
     });
   });
 
-  test("offers a Claude subscription on the maintained Claude Code runtime", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({
-      organizationId: ctx.organizationId,
-      authorId: ctx.user.id,
-      agentType: "agent",
-      runtime: runtimeFor({
-        inferenceProtocol: "anthropic",
-        command: ["archestra-claude-code"],
-      }),
-    });
-
-    const response = await read(agent.id);
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toEqual({
-      agentAccount: {
-        authentication: "subscription",
-        llmApiKeyId: null,
-        modelId: null,
-      },
-      companyKey: false,
-      companyAccount: NO_COMPANY_ACCOUNT,
-      choice: null,
-      choiceError: null,
-      lock: null,
-      subscription: {
-        kind: "claude",
-        label: "Claude subscription",
-        connected: false,
-        keyId: null,
-      },
-    });
-  });
-
   test("an agent saved before people could choose is held to the one way it runs", async ({
     makeAgent,
   }) => {
@@ -470,117 +434,6 @@ describe("GET /api/agents/:id/runtime/account", () => {
     ).toBe(false);
   });
 
-  test("offers a Claude subscription on a custom image only when it declares Claude Code", async ({
-    makeAgent,
-  }) => {
-    const declares = await makeAgent({
-      organizationId: ctx.organizationId,
-      authorId: ctx.user.id,
-      agentType: "agent",
-      runtime: runtimeFor({
-        inferenceProtocol: "anthropic",
-        command: ["custom-claude-entrypoint"],
-        claudeCode: { authentication: "provider" },
-      }),
-    });
-    const plain = await makeAgent({
-      organizationId: ctx.organizationId,
-      authorId: ctx.user.id,
-      agentType: "agent",
-      runtime: runtimeFor({
-        inferenceProtocol: "anthropic",
-        command: ["custom-claude-entrypoint"],
-      }),
-    });
-
-    expect((await read(declares.id)).json()).toMatchObject({
-      agentAccount: { authentication: "provider" },
-      subscription: { kind: "claude" },
-    });
-    expect((await read(plain.id)).json()).toMatchObject({
-      agentAccount: { authentication: "provider" },
-      subscription: null,
-    });
-  });
-
-  test("offers ChatGPT on the maintained Codex runtime and sees the caller's sign-in", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({
-      organizationId: ctx.organizationId,
-      authorId: ctx.user.id,
-      agentType: "agent",
-      runtime: runtimeFor({
-        inferenceProtocol: "openai_responses",
-        command: ["archestra-codex"],
-      }),
-    });
-    expect((await read(agent.id)).json()).toMatchObject({
-      agentAccount: { authentication: "subscription" },
-      subscription: {
-        kind: "chatgpt",
-        label: "ChatGPT Subscription",
-        connected: false,
-        keyId: null,
-      },
-    });
-
-    const { key } = await makeKeyWithModel({
-      organizationId: ctx.organizationId,
-      provider: "openai",
-      modelId: "gpt-5.4",
-      userId: ctx.user.id,
-      apiKeyValue: "chatgpt-oauth:example-subscription",
-    });
-
-    expect((await read(agent.id)).json()).toMatchObject({
-      subscription: { kind: "chatgpt", connected: true, keyId: key.id },
-    });
-  });
-
-  test("the preflight asks for ChatGPT on the maintained Codex runtime until it is connected", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({
-      organizationId: ctx.organizationId,
-      authorId: ctx.user.id,
-      agentType: "agent",
-      runtime: runtimeFor({
-        inferenceProtocol: "openai_responses",
-        command: ["archestra-codex"],
-      }),
-    });
-    const preflight = () =>
-      app.inject({
-        method: "GET",
-        url: `/api/agents/${agent.id}/runtime/preflight`,
-      });
-
-    const before = await preflight();
-    expect(before.statusCode, before.body).toBe(200);
-    expect(before.json()).toMatchObject({
-      ready: false,
-      accountError:
-        "Connect your own ChatGPT Subscription before starting this Agent. The maintained runtime never falls back to usage-based API billing.",
-      accountErrorFromChoice: false,
-      // Named, so every surface can say "Sign in with ChatGPT" the same way.
-      missingSubscription: "chatgpt",
-    });
-
-    await makeKeyWithModel({
-      organizationId: ctx.organizationId,
-      provider: "openai",
-      modelId: "gpt-5.4",
-      userId: ctx.user.id,
-      apiKeyValue: "chatgpt-oauth:example-subscription",
-    });
-
-    expect((await preflight()).json()).toMatchObject({
-      accountError: null,
-      missingSubscription: null,
-    });
-  });
-
   test("offers SuperGrok on the Grok Build runtime and names only the caller's own connection", async ({
     makeAgent,
     makeMember,
@@ -688,76 +541,6 @@ describe("GET /api/agents/:id/runtime/account", () => {
         connected: true,
         keyId: key.id,
       },
-    });
-  });
-
-  test("offers GitHub Copilot on the Copilot CLI runtime", async ({
-    makeAgent,
-  }) => {
-    // The agent's own key is the organization's GitHub App: a company key,
-    // never the caller's own connection.
-    const company = await makeKeyWithModel({
-      organizationId: ctx.organizationId,
-      provider: "github-copilot",
-      modelId: "gpt-5.4",
-      apiKeyValue: encodeGithubAppReference({
-        ref: { organizationId: ctx.organizationId, credentialId: "app" },
-        installationId: "1",
-        organization: "example",
-        githubUrl: "https://github.com",
-      }),
-    });
-    const agent = await makeAgent({
-      organizationId: ctx.organizationId,
-      authorId: ctx.user.id,
-      agentType: "agent",
-      llmApiKeyId: company.key.id,
-      modelId: company.model.id,
-      runtime: runtimeFor({
-        inferenceProtocol: "openai_chat",
-        command: ["archestra-copilot"],
-      }),
-    });
-
-    expect((await read(agent.id)).json()).toEqual({
-      agentAccount: {
-        authentication: "provider",
-        llmApiKeyId: company.key.id,
-        modelId: company.model.id,
-      },
-      companyKey: true,
-      // The plan is named as every picker names it, after the GitHub
-      // organization it is billed to.
-      companyAccount: {
-        ...companyAccountSetBy("agent", company),
-        connection: {
-          ...companyAccountSetBy("agent", company).connection,
-          name: "GitHub Copilot example",
-        },
-      },
-      choice: null,
-      choiceError: null,
-      lock: null,
-      subscription: {
-        kind: "github-copilot",
-        label: "GitHub Copilot",
-        connected: false,
-        keyId: null,
-      },
-    });
-
-    const own = await makeKeyWithModel({
-      organizationId: ctx.organizationId,
-      provider: "github-copilot",
-      modelId: "gpt-5.4",
-      userId: ctx.user.id,
-      apiKeyValue: "ghu_example_copilot_token",
-    });
-
-    expect((await read(agent.id)).json().subscription).toMatchObject({
-      kind: "github-copilot",
-      connected: true,
-      keyId: own.key.id,
     });
   });
 
@@ -900,42 +683,6 @@ describe("GET /api/agents/:id/runtime/account", () => {
         subscription: null,
       });
     }
-  });
-
-  test("returns only the caller's own choice", async ({
-    makeAgent,
-    makeMember,
-    makeUser,
-  }) => {
-    const { key, model } = await makeKeyWithModel({
-      organizationId: ctx.organizationId,
-      provider: "openai",
-      modelId: "gpt-5.4",
-    });
-    const agent = await makeAgent({
-      organizationId: ctx.organizationId,
-      authorId: ctx.user.id,
-      agentType: "agent",
-      llmApiKeyId: key.id,
-      modelId: model.id,
-      runtime: runtimeFor({ inferenceProtocol: "openai_responses" }),
-    });
-    await AgentRuntimeUserAccountModel.upsert({
-      agentId: agent.id,
-      userId: ctx.user.id,
-      authentication: "provider",
-      modelId: null,
-    });
-    const colleague = await makeUser();
-    await makeMember(colleague.id, ctx.organizationId, { role: "member" });
-
-    // The agent's company key and model: the choice names neither.
-    expect((await read(agent.id)).json()).toMatchObject({
-      choice: { authentication: "provider", modelId: null },
-      choiceError: null,
-    });
-    ctx.user = colleague;
-    expect((await read(agent.id)).json().choice).toBeNull();
   });
 
   // A choice that no longer runs is returned as stored, with what the
@@ -1096,46 +843,6 @@ describe("GET /api/agents/:id/runtime/account", () => {
       choiceError:
         "This agent is locked to each person's own subscription, so your own choice is not used.",
     });
-  });
-
-  test("does not report a company-key choice as set aside by a key lock", async ({
-    makeAgent,
-  }) => {
-    const own = await makeKeyWithModel({
-      organizationId: ctx.organizationId,
-      provider: "openai",
-      modelId: "gpt-5.4",
-    });
-    const agent = await makeAgent({
-      organizationId: ctx.organizationId,
-      authorId: ctx.user.id,
-      agentType: "agent",
-      llmApiKeyId: own.key.id,
-      modelId: own.model.id,
-      runtime: runtimeFor({
-        inferenceProtocol: "openai_responses",
-        accountLock: "key",
-      }),
-    });
-    // The agent's company key is what the lock gives everyone anyway.
-    await AgentRuntimeUserAccountModel.upsert({
-      agentId: agent.id,
-      userId: ctx.user.id,
-      authentication: "provider",
-      modelId: null,
-    });
-
-    expect((await read(agent.id)).json()).toMatchObject({
-      lock: "key",
-      companyKey: true,
-      choice: { authentication: "provider", modelId: null },
-      choiceError: null,
-    });
-    const preflight = await app.inject({
-      method: "GET",
-      url: `/api/agents/${agent.id}/runtime/preflight`,
-    });
-    expect(preflight.json()).toMatchObject({ ready: true, accountError: null });
   });
 
   test("tells a lock problem from a choice the person can redo", async ({

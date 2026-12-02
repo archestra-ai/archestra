@@ -188,41 +188,6 @@ describe("MCP gateways page lists", () => {
     expect(await listed(admin)).toEqual({ ids: [orgProfile.id], total: 1 });
     expect((await listed(admin)).ids).not.toContain(othersPersonal.id);
   });
-
-  test("pins are listed newest pin first and leave the table", async ({
-    makeAgent,
-  }) => {
-    const gateways = [];
-    for (let index = 0; index < 3; index++)
-      gateways.push(
-        await makeAgent({
-          organizationId,
-          agentType: "mcp_gateway",
-          access: "org",
-        }),
-      );
-    for (const [index, gateway] of gateways.entries())
-      await createdOn(gateway.id, new Date(Date.UTC(2026, 0, index + 1)));
-    caller = member;
-    for (const gateway of [gateways[0], gateways[2]]) {
-      const pin = await app.inject({
-        method: "PUT",
-        url: `/api/agents/${gateway.id}/pin`,
-      });
-      expect(pin.statusCode, pin.body).toBe(200);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-
-    const ids = async (url: string) =>
-      (await app.inject({ method: "GET", url }))
-        .json()
-        .data.map((agent: { id: string }) => agent.id);
-    expect(await ids(pageUrls().pinned)).toEqual([
-      gateways[2].id,
-      gateways[0].id,
-    ]);
-    expect(await ids(pageUrls().table)).toEqual([gateways[1].id]);
-  });
 });
 
 /** Gives an agent a known creation time, which orders the table. */

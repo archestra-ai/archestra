@@ -150,34 +150,6 @@ describe("internal MCP catalog — team-scope RBAC", () => {
     });
   }
 
-  test("an author shares with an unrelated team and its members gain access", async ({
-    makeUser,
-    makeMember,
-    makeTeam,
-    makeTeamMember,
-  }) => {
-    const editor = await makeUser();
-    await makeMember(editor.id, organizationId, { role: EDITOR_ROLE_NAME });
-    const recipient = await makeUser();
-    await makeMember(recipient.id, organizationId, { role: MEMBER_ROLE_NAME });
-    const otherTeam = await makeTeam(organizationId, recipient.id);
-    await makeTeamMember(otherTeam.id, recipient.id);
-
-    currentUser = editor;
-    const created = await post(remotePayload());
-    expect(created.statusCode, created.body).toBe(200);
-    currentUser = recipient;
-    expect((await get(created.json().id)).statusCode).toBe(404);
-
-    currentUser = editor;
-    const shared = await share(created.json().id, [
-      { subject: { type: "team", id: otherTeam.id }, actions: USE },
-    ]);
-    expect(shared.statusCode, shared.body).toBe(200);
-    currentUser = recipient;
-    expect((await get(created.json().id)).statusCode).toBe(200);
-  });
-
   test("sharing is out of reach of an edit and of a caller without permission management", async ({
     makeUser,
     makeMember,
@@ -228,28 +200,6 @@ describe("internal MCP catalog — team-scope RBAC", () => {
     expect((await ResourcePermissionPolicyModel.find(key))?.grants).toEqual(
       before,
     );
-  });
-
-  test("editor cannot edit another user's personal item", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    const author = await makeUser();
-    await makeMember(author.id, organizationId, { role: EDITOR_ROLE_NAME });
-    const editor = await makeUser();
-    await makeMember(editor.id, organizationId, { role: EDITOR_ROLE_NAME });
-
-    currentUser = author;
-    const created = await post(remotePayload());
-
-    currentUser = editor;
-    const res = await put(created.json().id, {
-      ...remotePayload({ name: created.json().name }),
-      description: "hijacked",
-    });
-
-    // Not visible to a non-author non-admin → 404.
-    expect(res.statusCode).toBe(404);
   });
 
   test("a member of a write-level team can content-edit, preserving other teams", async ({

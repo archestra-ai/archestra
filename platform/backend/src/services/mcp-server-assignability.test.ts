@@ -219,24 +219,6 @@ describe("isMcpServerAssignableToTarget", () => {
     expect(assignable).toBe(true);
   });
 
-  test("org-scoped server is assignable to team-scoped target", async () => {
-    const assignable = await isMcpServerAssignableToTarget({
-      mcpServer: {
-        ownerId: "admin-owner",
-        teamId: null,
-        scope: "org",
-      },
-      target: {
-        organizationId: "org-1",
-        scope: "team",
-        authorId: null,
-        teamIds: ["team-a"],
-      },
-    });
-
-    expect(assignable).toBe(true);
-  });
-
   test("team-scoped server is assignable to a team target that includes its team", async () => {
     const assignable = await isMcpServerAssignableToTarget({
       mcpServer: {

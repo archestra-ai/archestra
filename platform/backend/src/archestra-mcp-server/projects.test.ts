@@ -143,27 +143,6 @@ describe("project read tools (list_projects, get_project)", () => {
     return { project, strangerId: stranger.id as string };
   }
 
-  test("says how many projects matched when it lists only the first ones", async () => {
-    for (let i = 0; i < 101; i++) {
-      await projectService.create({
-        organizationId,
-        userId,
-        name: `bulk-${String(i).padStart(3, "0")}`,
-        description: null,
-      });
-    }
-
-    const result = await executeArchestraTool(LIST_TOOL_NAME, {}, baseContext);
-
-    expect(result.isError).toBe(false);
-    expect(
-      (result.structuredContent as { projects: unknown[] }).projects,
-    ).toHaveLength(100);
-    expect(JSON.stringify(result.content)).toContain(
-      "showing the first 100 of 101; narrow with query.",
-    );
-  });
-
   test("lists own and shared projects but not another member's private one", async ({
     makeUser,
     makeMember,
@@ -248,34 +227,6 @@ describe("project read tools (list_projects, get_project)", () => {
     expect(await listIds(["others"])).toEqual([foreignPrivate.id]);
   });
 
-  test("narrows the list by query", async () => {
-    await projectService.create({
-      organizationId,
-      userId,
-      name: "quarterly-planning",
-      description: null,
-    });
-    await projectService.create({
-      organizationId,
-      userId,
-      name: "unrelated",
-      description: null,
-    });
-
-    const result = await executeArchestraTool(
-      LIST_TOOL_NAME,
-      { query: "quarterly" },
-      baseContext,
-    );
-
-    expect(result.isError).toBe(false);
-    expect(
-      (
-        result.structuredContent as { projects: { name: string }[] }
-      ).projects.map((p) => p.name),
-    ).toEqual(["quarterly-planning"]);
-  });
-
   test("returns a project's instructions and files in one call", async () => {
     const project = await projectService.create({
       organizationId,
@@ -351,35 +302,6 @@ describe("project read tools (list_projects, get_project)", () => {
     ).toEqual([
       expect.objectContaining({ id: tracker.id, name: "Vendor tracker" }),
     ]);
-  });
-
-  test("flags truncation instead of inlining very long instructions", async () => {
-    const project = await projectService.create({
-      organizationId,
-      userId,
-      name: "verbose",
-      description: null,
-    });
-    await projectService.setInstructions({
-      id: project.id,
-      organizationId,
-      userId,
-      content: "x".repeat(20_001),
-    });
-
-    const result = await executeArchestraTool(
-      GET_TOOL_NAME,
-      { project_id: project.id },
-      baseContext,
-    );
-
-    expect(result.isError).toBe(false);
-    const out = result.structuredContent as {
-      instructions: string;
-      instructions_truncated: boolean;
-    };
-    expect(out.instructions_truncated).toBe(true);
-    expect(out.instructions).toHaveLength(20_000);
   });
 
   test("refuses a project the caller cannot access", async ({

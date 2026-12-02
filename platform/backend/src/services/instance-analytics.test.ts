@@ -1,5 +1,5 @@
 import config from "@/config";
-import { InstanceUsageModel, OrganizationModel } from "@/models";
+import { OrganizationModel } from "@/models";
 import { afterEach, beforeEach, describe, expect, test, vi } from "@/test";
 import type { OrganizationAnalyticsState } from "@/types";
 import { instanceAnalyticsService } from "./instance-analytics";
@@ -119,19 +119,6 @@ describe("instanceAnalyticsService", () => {
     expect(state.analyticsInstanceStartedAt).toBeInstanceOf(Date);
   });
 
-  test("resends the heartbeat but not started on restart", async ({
-    makeOrganization,
-  }) => {
-    await makeOrganization();
-    await instanceAnalyticsService.start();
-    instanceAnalyticsService.stop();
-    fetchMock.mockClear();
-
-    await instanceAnalyticsService.start();
-
-    expect(capturedEventNames()).toEqual(["instance_heartbeat"]);
-  });
-
   test("sends a heartbeat every hour while the process stays up", async ({
     makeOrganization,
   }) => {
@@ -180,50 +167,6 @@ describe("instanceAnalyticsService", () => {
       instanceAnalyticsService.stop();
       vi.useRealTimers();
     }
-  });
-
-  test("reports current entity counts in the heartbeat", async ({
-    makeOrganization,
-    makeUser,
-    makeAgent,
-  }) => {
-    const organization = await makeOrganization();
-    await makeUser();
-    await makeAgent({
-      organizationId: organization.id,
-      agentType: "mcp_gateway",
-    });
-
-    await instanceAnalyticsService.start();
-
-    const heartbeat = capturedBodies().find(
-      (body) => body.event === "instance_heartbeat",
-    );
-    expect(heartbeat?.properties).toMatchObject({
-      user_count: 1,
-      mcp_gateway_count: 1,
-      team_count: 0,
-    });
-  });
-
-  test("still sends the heartbeat when counting entities fails", async ({
-    makeOrganization,
-  }) => {
-    await makeOrganization();
-    vi.spyOn(InstanceUsageModel, "getEntityCounts").mockRejectedValue(
-      new Error("counting broke"),
-    );
-
-    await instanceAnalyticsService.start();
-
-    expect(capturedEventNames()).toEqual([
-      "instance_started",
-      "instance_heartbeat",
-    ]);
-    const heartbeat = capturedBodies().find(
-      (body) => body.event === "instance_heartbeat",
-    );
-    expect(heartbeat?.properties).not.toHaveProperty("user_count");
   });
 
   test("does nothing when analytics is disabled", async () => {

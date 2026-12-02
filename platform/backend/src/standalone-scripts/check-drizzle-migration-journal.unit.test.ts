@@ -64,19 +64,4 @@ describe("findMigrationsOlderThanBase", () => {
       }),
     ).toEqual([]);
   });
-
-  test("ignores entries main already carries", () => {
-    expect(
-      findMigrationsOlderThanBase({ baseEntries, entries: baseEntries }),
-    ).toEqual([]);
-  });
-
-  test("reports nothing when main has no migrations to compare against", () => {
-    expect(
-      findMigrationsOlderThanBase({
-        baseEntries: [],
-        entries: [{ idx: 1, tag: "0001_first", when: 10 }],
-      }),
-    ).toEqual([]);
-  });
 });

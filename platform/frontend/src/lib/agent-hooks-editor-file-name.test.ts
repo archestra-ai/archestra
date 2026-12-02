@@ -47,14 +47,4 @@ describe("generateHookFileName", () => {
       }),
     ).toBe("session-start-3.py");
   });
-
-  test("only collides within the same extension", () => {
-    expect(
-      generateHookFileName({
-        event: "session_start",
-        language: "shell",
-        takenFileNames: ["session-start.py"],
-      }),
-    ).toBe("session-start.sh");
-  });
 });

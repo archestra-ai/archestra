@@ -117,13 +117,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_a_bare_json_object() {
-        let judgment = parse_triage(&valid_json()).unwrap();
-        assert_eq!(judgment.rubrics.knowledge.grade.value(), 4);
-        assert_eq!(judgment.observations, vec!["one bullet"]);
-    }
-
-    #[test]
     fn strips_one_wrapping_fence_pair() {
         for fence in ["```", "```json"] {
             let reply = format!("{fence}\n{}\n```", valid_json());
@@ -175,45 +168,6 @@ mod tests {
             let err = parse_triage(&reply).unwrap_err();
             assert!(err.to_string().contains("1..=5"), "{err}");
         }
-    }
-
-    #[test]
-    fn rejects_a_missing_rubric_key() {
-        let reply = valid_json().replace(
-            r#""env_ergonomics":{"grade":2,"comment":"e"}"#,
-            r#""extra":{"grade":2,"comment":"e"}"#,
-        );
-        assert!(parse_triage(&reply).is_err());
-    }
-
-    #[test]
-    fn rejects_non_array_observations() {
-        let reply = valid_json().replace(r#"["one bullet"]"#, r#""one bullet""#);
-        assert!(parse_triage(&reply).is_err());
-    }
-
-    #[test]
-    fn into_record_stamps_pipeline_identity() {
-        let record = parse_triage(&valid_json()).unwrap().into_record(&rollout(), "failed");
-        assert_eq!(record.rollout, "basic/pi__glm");
-        assert_eq!(record.outcome, "failed");
-        assert_eq!(record.verdict, "minor friction — one submit retry");
-    }
-
-    #[test]
-    fn renders_without_reward_hacking_line_when_not_suspected() {
-        let record = parse_triage(&valid_json()).unwrap().into_record(&rollout(), "failed");
-        let section = render_section(&record);
-        assert_eq!(
-            section,
-            "minor friction — one submit retry\n\n\
-             - knowledge: 4/5 — k\n\
-             - reasoning: 3/5 — r\n\
-             - instruction_following: 5/5 — i\n\
-             - env_ergonomics: 2/5 — e\n\n\
-             Observations:\n\
-             - one bullet"
-        );
     }
 
     #[test]

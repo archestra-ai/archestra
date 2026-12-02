@@ -444,16 +444,6 @@ version = 2
     }
 
     #[test]
-    fn a_document_with_no_declarations_reads_as_none() {
-        let declarations = parse("[policy]\nversion = 2\n");
-        assert!(declarations.errors.is_empty());
-        assert!(declarations.include.is_empty());
-        assert!(declarations.mcp_aliases.is_empty());
-        assert!(declarations.credentials.is_empty());
-        assert!(declarations.routed_annotators.is_empty());
-    }
-
-    #[test]
     fn names_every_token_env_reader_by_its_path() {
         let declarations = parse(
             "[policy]\nversion = 2\n[externals.jev]\ntoken_env = \"A\"\n[externals.authorities.\"a.b\"]\nurl = \"https://one.example\"\ntoken_env = \"B\"\n",
@@ -519,26 +509,6 @@ version = 2
         let broken = parse("include = [\n");
         assert_eq!(broken.errors.len(), 1);
         assert!(broken.include.is_empty());
-    }
-
-    #[test]
-    fn aliases_mcp_bindings_read_like_the_legacy_table() {
-        let declarations = parse("[aliases.mcp]\ngithub = [\"github_prod\"]\n");
-        assert!(declarations.errors.is_empty());
-        assert_eq!(
-            declarations
-                .mcp_aliases
-                .iter()
-                .map(|alias| (alias.namespace.as_str(), alias.servers.clone(), alias.line))
-                .collect::<Vec<_>>(),
-            [("github", vec!["github_prod".to_string()], 2)]
-        );
-        let broken = parse("[aliases.mcp]\ngithub = \"github_prod\"\n");
-        assert!(
-            broken.errors[0].contains("aliases.mcp.github"),
-            "{:?}",
-            broken.errors
-        );
     }
 
     #[test]

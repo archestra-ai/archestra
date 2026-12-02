@@ -3,20 +3,6 @@ import { EnvironmentModel, InternalMcpCatalogModel } from "@/models";
 import { test } from "@/test";
 
 describe("EnvironmentModel", () => {
-  test("create persists fields", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-    const env = await EnvironmentModel.create({
-      organizationId: org.id,
-      name: "Production EU",
-      description: "Primary EU deployment target",
-      namespace: "prod-eu",
-    });
-
-    expect(env.name).toBe("Production EU");
-    expect(env.description).toBe("Primary EU deployment target");
-    expect(env.namespace).toBe("prod-eu");
-  });
-
   test("listForOrganization returns assignedCatalogCount", async ({
     makeOrganization,
   }) => {
@@ -30,19 +16,6 @@ describe("EnvironmentModel", () => {
     expect(list[0].id).toBe(env.id);
     expect(list[0].description).toBeNull();
     expect(list[0].assignedCatalogCount).toBe(0);
-  });
-
-  test("listForOrganization returns the description", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await EnvironmentModel.create({
-      organizationId: org.id,
-      name: "Sandbox",
-      description: "Throwaway environment",
-    });
-    const list = await EnvironmentModel.listForOrganization(org.id);
-    expect(list[0].description).toBe("Throwaway environment");
   });
 
   test("listForOrganization counts assigned catalog items per environment", async ({

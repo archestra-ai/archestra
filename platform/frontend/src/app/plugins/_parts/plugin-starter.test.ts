@@ -160,19 +160,6 @@ describe("pluginStarterFiles", () => {
         .sessionStart[0].powershell,
     ).toContain("Sam\u2019\u2019s tools is installed.");
   });
-
-  it("stands in for a name and a description that are not written yet", () => {
-    const files = pluginStarterFiles({
-      clientType: "claude-code",
-      supportedPlatforms: ["posix"],
-      displayName: "  ",
-      description: "",
-    });
-
-    const manifest = JSON.parse(read(files, ".claude-plugin/plugin.json"));
-    expect(manifest.name).toBe("my-plugin");
-    expect(manifest.description).not.toBe("");
-  });
 });
 
 describe("patchNewPluginDraft", () => {

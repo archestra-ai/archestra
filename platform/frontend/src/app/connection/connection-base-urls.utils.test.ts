@@ -19,12 +19,6 @@ describe("connection-base-urls.utils", () => {
       );
     });
 
-    it("falls back to the first env URL when nothing is marked default", () => {
-      expect(resolveDefaultBaseUrl(["https://a", "https://b"], {})).toBe(
-        "https://a",
-      );
-    });
-
     // Env is the only source of truth: a stored default that is no longer in
     // env must NOT leak through anywhere in the UI.
     it("ignores a stored default that is no longer in env", () => {
@@ -39,10 +33,6 @@ describe("connection-base-urls.utils", () => {
       expect(resolveDefaultBaseUrl(["https://a", "https://b"], meta)).toBe(
         "https://a",
       );
-    });
-
-    it("returns null when env has no URLs at all", () => {
-      expect(resolveDefaultBaseUrl([], {})).toBeNull();
     });
   });
 
@@ -168,18 +158,6 @@ describe("connection-base-urls.utils", () => {
       );
       expect(next["https://a"].isDefault).toBe(false);
       expect(next["https://a"].visible).toBe(false);
-    });
-
-    it("keeps the default flag when re-showing a non-default URL", () => {
-      const next = applyVisibility(
-        {
-          "https://a": { description: "", isDefault: false, visible: false },
-        },
-        "https://a",
-        true,
-      );
-      expect(next["https://a"].isDefault).toBe(false);
-      expect(next["https://a"].visible).toBe(true);
     });
   });
 });

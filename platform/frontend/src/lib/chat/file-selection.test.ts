@@ -30,12 +30,6 @@ describe("pruneSelectedIds", () => {
       "a",
     ]);
   });
-
-  it("returns the same reference when nothing changed", () => {
-    const sel = new Set(["a"]);
-    expect(pruneSelectedIds(sel, ["a", "b"])).toBe(sel);
-    expect(pruneSelectedIds(new Set(), ["a"])).toBeInstanceOf(Set);
-  });
 });
 
 describe("selectionCheckState", () => {

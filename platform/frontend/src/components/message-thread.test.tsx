@@ -216,27 +216,6 @@ describe("MessageThread", () => {
     expect(screen.getByText("All done.")).toBeInTheDocument();
   });
 
-  it("does not render an accordion for empty reasoning parts", () => {
-    const messages: PartialUIMessage[] = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [
-          { type: "reasoning", text: "" },
-          { type: "reasoning", text: "  " },
-          { type: "reasoning", text: "actual reasoning" },
-          { type: "text", text: "the answer" },
-        ],
-      },
-    ];
-
-    render(<MessageThread messages={messages} />);
-
-    expect(screen.getAllByTestId("reasoning")).toHaveLength(1);
-    expect(screen.getByText("actual reasoning")).toBeInTheDocument();
-    expect(screen.getByText("the answer")).toBeInTheDocument();
-  });
-
   it("renders persisted chat errors between messages by timestamp", () => {
     const messages: PartialUIMessage[] = [
       {

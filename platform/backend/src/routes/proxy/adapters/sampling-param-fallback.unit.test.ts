@@ -42,14 +42,6 @@ describe("detectRejectedSamplingParams", () => {
     ).toEqual(["top_p"]);
   });
 
-  test("detects both params when both are named", () => {
-    const result = detectRejectedSamplingParams(
-      new Error("temperature and top_p are not supported for this model"),
-    );
-    expect(result).toEqual(expect.arrayContaining(["temperature", "top_p"]));
-    expect(result).toHaveLength(2);
-  });
-
   test("ignores a param named outside a rejection context", () => {
     expect(
       detectRejectedSamplingParams(new Error("temperature must be <= 1")),

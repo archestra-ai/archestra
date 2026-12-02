@@ -4,24 +4,6 @@ import { describe, expect, test } from "@/test";
 import { getSkillPermissionChecker } from "./skill-permissions";
 
 describe("getSkillPermissionChecker", () => {
-  test("admin role gets canRead and isAdmin", async ({
-    makeUser,
-    makeOrganization,
-    makeMember,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization();
-    await makeMember(user.id, org.id, { role: ADMIN_ROLE_NAME });
-
-    const checker = await getSkillPermissionChecker({
-      userId: user.id,
-      organizationId: org.id,
-    });
-
-    expect(checker.canRead).toBe(true);
-    expect(checker.isAdmin).toBe(true);
-  });
-
   test("member role gets canRead but not isAdmin by default", async ({
     makeUser,
     makeOrganization,

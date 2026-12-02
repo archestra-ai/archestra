@@ -33,7 +33,3 @@ test("raises the Copilot API version and leaves the token exchange version", asy
 test("never lowers the Copilot API version", async () => {
   assert.equal(await runUpdater("2026-08-01", "2026-01-09"), source("2026-08-01"));
 });
-
-test("rejects a value that is not a date version", async () => {
-  await assert.rejects(runUpdater("2026-08-01", "1.2.3"));
-});

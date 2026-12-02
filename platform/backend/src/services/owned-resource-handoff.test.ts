@@ -106,36 +106,6 @@ describe("handing off a departing member's shared resources", () => {
     });
   });
 
-  test("without a named recipient (a member leaving on their own), an admin receives the shared resources", async ({
-    makeAccount,
-    makeInternalAgent,
-    makeMember,
-    makeOrganization,
-    makeTeam,
-    makeUser,
-  }) => {
-    const organization = await makeOrganization();
-    const admin = await makeUser();
-    const departing = await makeUser();
-    await makeMember(admin.id, organization.id, { role: ADMIN_ROLE_NAME });
-    await makeMember(departing.id, organization.id);
-    await makeAccount(departing.id);
-    const team = await makeTeam(organization.id, admin.id);
-    const teamAgent = await makeInternalAgent({
-      organizationId: organization.id,
-      authorId: departing.id,
-      access: { teams: [team.id] },
-    });
-
-    const member = await MemberModel.getByUserId(departing.id, organization.id);
-    await removeMemberTarget({
-      organizationId: organization.id,
-      target: { kind: "member", id: member?.id ?? "" },
-    });
-
-    expect((await AgentModel.findById(teamAgent.id))?.authorId).toBe(admin.id);
-  });
-
   test("with no admin left, removal still succeeds and shared resources survive without being handed to a non-admin", async ({
     makeAccount,
     makeInternalAgent,

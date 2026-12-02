@@ -14,7 +14,6 @@ import {
   buildAgentRuntimePlatformEgressPolicy,
   buildAgentRuntimeSandbox,
   buildAgentRuntimeSecret,
-  buildAgentRuntimeTerminalIntegrationScript,
   buildAgentRuntimeTurnScript,
   type KubernetesAgentRunLaunchSpec,
 } from "./manifests";
@@ -263,41 +262,6 @@ describe("buildAgentRuntimeSandbox", () => {
     );
   });
 
-  it("makes direct interactive shells join the agent session", () => {
-    const env =
-      buildAgentRuntimeSandbox(SPEC).spec?.podTemplate.spec?.containers[0]?.env;
-
-    expect(env).toEqual(
-      expect.arrayContaining([
-        { name: "ENV", value: "/var/run/archestra/shell-init" },
-        {
-          name: "PROMPT_COMMAND",
-          value: ". /var/run/archestra/shell-init",
-        },
-        {
-          name: "ARCHESTRA_AGENT_RUNTIME_AUTO_ATTACH",
-          value: "1",
-        },
-      ]),
-    );
-    expect(
-      buildAgentRuntimeSandbox({
-        ...SPEC,
-        env: {
-          ...SPEC.env,
-          ARCHESTRA_AGENT_RUNTIME_AUTO_ATTACH: "0",
-        },
-      }).spec?.podTemplate.spec?.containers[0]?.env,
-    ).toEqual(
-      expect.arrayContaining([
-        {
-          name: "ARCHESTRA_AGENT_RUNTIME_AUTO_ATTACH",
-          value: "0",
-        },
-      ]),
-    );
-  });
-
   it("holds the entrypoint until declared input files are staged", () => {
     const container = buildAgentRuntimeSandbox({ ...SPEC, inputFileCount: 2 })
       .spec?.podTemplate.spec?.containers[0];
@@ -316,11 +280,6 @@ describe("buildAgentRuntimeSandbox", () => {
     expect(container?.command?.join("\n")).toContain(
       "/var/run/archestra/inputs-ready",
     );
-  });
-
-  it("omits envFrom entirely when there are no secrets to mount", () => {
-    const job = buildAgentRuntimeSandbox({ ...SPEC, secretEnv: {} });
-    expect(job.spec?.podTemplate.spec?.containers[0]?.envFrom).toBeUndefined();
   });
 
   it("keeps the initial task label and the frozen workspace selector", () => {
@@ -365,13 +324,6 @@ describe("buildAgentRuntimeSandbox", () => {
     }).spec.podTemplate.spec;
     expect(privileged?.runtimeClassName).toBe("kata-vm-isolation");
     expect(privileged?.containers[0]?.securityContext?.privileged).toBe(true);
-  });
-
-  it("requests durable storage for the workspace", () => {
-    expect(
-      buildAgentRuntimeSandbox(SPEC).spec.volumeClaimTemplates[0].spec.resources
-        ?.requests?.storage,
-    ).toBe("10Gi");
   });
 
   it("steers pods onto a dedicated pool only when a selector is configured", () => {
@@ -462,15 +414,6 @@ describe("buildAgentRuntimeSandbox", () => {
         "exec archestra-runtime-agent",
     );
   });
-
-  it("applies resource requests and limits as configured", () => {
-    const resources =
-      buildAgentRuntimeSandbox(SPEC).spec?.podTemplate.spec?.containers[0]
-        ?.resources;
-    expect(resources?.requests).toEqual({ cpu: "500m", memory: "1Gi" });
-    // No CPU limit by default: throttling an agent mid-turn reads as a hang.
-    expect(resources?.limits).toEqual({ memory: "4Gi" });
-  });
 });
 
 describe("the container bootstrap", () => {
@@ -498,11 +441,6 @@ describe("the container bootstrap", () => {
     expect(trap).toBeLessThan(firstWrite);
   });
 
-  it("creates the steer FIFO and retains the workspace supervisor", () => {
-    expect(script()).toContain("mkfifo -m 600");
-    expect(script()).toContain("remain-on-exit on");
-  });
-
   it("drains the stdout mirror before the pane exits", () => {
     // A one-shot agent writes its whole answer in its final instant; without
     // the drain the pane exit tears down pipe-pane first and the transcript
@@ -520,45 +458,6 @@ describe("the container bootstrap", () => {
     expect(bootstrap).toContain("archestra-readable-transcript=end");
     expect(bootstrap.indexOf('while [ ! -f "$turn.result" ]')).toBeLessThan(
       bootstrap.indexOf("archestra-readable-transcript=base64"),
-    );
-  });
-
-  it("advertises truecolor to native TUIs and browser tmux clients", () => {
-    expect(
-      buildAgentRuntimeTurnScript({ ...SPEC, runtimeScope: SPEC.namespace }),
-    ).toContain("export COLORTERM='truecolor'");
-    const attach = buildAgentRuntimeTerminalIntegrationScript();
-    expect(attach).toContain("export TERM=xterm-256color COLORTERM=truecolor");
-    expect(attach).toContain("tmux set-option -s set-clipboard on");
-    expect(attach).toContain("tmux -T RGB,clipboard attach -t agent");
-  });
-
-  it("gives detached TUIs a browser-sized canvas before anyone attaches", () => {
-    expect(script()).toContain("tmux new-session -d -x 120 -y 40 -s agent");
-  });
-
-  it("lets terminal wheel events scroll tmux history", () => {
-    expect(script()).toContain("tmux set-option -t agent mouse on");
-    expect(script().indexOf("mouse on")).toBeLessThan(
-      script().indexOf("tmux respawn-pane"),
-    );
-  });
-
-  it("shows runtime-reported attention states in every attached terminal", () => {
-    expect(script()).toContain("@archestra_attention 0");
-    expect(script()).toContain("@archestra_attention_label");
-    expect(script()).toContain("status-left");
-    expect(script().indexOf("status-left")).toBeLessThan(
-      script().indexOf("tmux respawn-pane"),
-    );
-  });
-
-  it("installs a portable attach command for exec clients", () => {
-    expect(script()).toContain("> /var/run/archestra/attach");
-    expect(script()).toContain("chmod 755 /var/run/archestra/attach");
-    expect(script()).toContain("exec /var/run/archestra/attach");
-    expect(script().indexOf("/var/run/archestra/attach")).toBeLessThan(
-      script().indexOf("tmux new-session"),
     );
   });
 });

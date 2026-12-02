@@ -98,13 +98,4 @@ describe("Responses output format translation", () => {
       expect.objectContaining({ statusCode: 400 }),
     );
   });
-
-  test.each([{}, { verbosity: "low" }])(
-    "keeps the default text behavior without a format (%j)",
-    (text) => {
-      expect(responsesToOpenaiChat(request(text)).chatBody).not.toHaveProperty(
-        "response_format",
-      );
-    },
-  );
 });

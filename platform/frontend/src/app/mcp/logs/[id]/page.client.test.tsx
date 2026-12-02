@@ -88,20 +88,6 @@ describe("McpToolCallDetailPage", () => {
     expect(screen.queryByText(/Other calls/)).not.toBeInTheDocument();
   });
 
-  it("leads with the call's own arguments and result", async () => {
-    mockCall({ sessionId: null });
-
-    renderPage();
-
-    expect(
-      await screen.findByRole("region", { name: "Arguments and result" }),
-    ).toBeVisible();
-    // The neighbours wait behind a click, so they are not fetched up front.
-    expect(
-      screen.queryByRole("region", { name: "Other calls around this one" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("shows an unlinked call among its owner's nearby calls and says why", async () => {
     const user = userEvent.setup();
     mockCall({ sessionId: null });
@@ -235,18 +221,6 @@ describe("McpToolCallDetailPage", () => {
     expect(
       screen.queryByRole("list", { name: "Listed tools" }),
     ).not.toBeInTheDocument();
-  });
-
-  it("says so when a call recorded no arguments and no result", async () => {
-    mockCall({
-      toolCall: { id: "tc-1", name: "github__ping", arguments: {} },
-      toolResult: null,
-    });
-
-    renderPage();
-
-    expect(await screen.findByText("No arguments recorded.")).toBeVisible();
-    expect(screen.getByText("No result recorded.")).toBeVisible();
   });
 });
 

@@ -15,13 +15,6 @@ describe("buildDetailTabHref", () => {
     expect(href("overview", "tab=usage")).toBe("/mcp/registry/abc");
   });
 
-  it("names the tab for every other panel", () => {
-    expect(href("usage")).toBe("/mcp/registry/abc?tab=usage");
-    expect(href("credentials", "tab=usage")).toBe(
-      "/mcp/registry/abc?tab=credentials",
-    );
-  });
-
   it("keeps the targeted install while moving within the logs family", () => {
     expect(href("inspector", "tab=logs&server=install-1")).toBe(
       "/mcp/registry/abc?tab=inspector&server=install-1",

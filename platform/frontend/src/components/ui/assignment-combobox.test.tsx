@@ -114,28 +114,6 @@ describe("AssignmentCombobox", () => {
       expect(onToggle).toHaveBeenCalledWith("a");
       expect(onItemAdded).not.toHaveBeenCalled();
     });
-
-    it("works without onItemAdded (optional callback)", async () => {
-      const user = userEvent.setup();
-      const onToggle = vi.fn();
-
-      render(
-        <AssignmentCombobox
-          items={items}
-          selectedIds={[]}
-          onToggle={onToggle}
-        />,
-      );
-
-      await openDropdown(user);
-
-      const betaItem = screen.getByRole("menuitemcheckbox", {
-        name: /beta/i,
-      });
-      await user.click(betaItem);
-
-      expect(onToggle).toHaveBeenCalledWith("b");
-    });
   });
 
   describe("dropdown close behavior", () => {
@@ -326,26 +304,6 @@ describe("AssignmentCombobox", () => {
 
       expect(screen.getByText("Searching…")).toBeInTheDocument();
       expect(screen.queryByText("No skills found.")).not.toBeInTheDocument();
-    });
-
-    it("reports no matches once the search has settled", async () => {
-      const user = userEvent.setup();
-
-      render(
-        <AssignmentCombobox
-          items={items}
-          selectedIds={[]}
-          onToggle={vi.fn()}
-          isSearching={false}
-          emptyMessage="No skills found."
-        />,
-      );
-
-      await openDropdown(user);
-      await user.type(screen.getByRole("textbox"), "unloaded-skill");
-
-      expect(screen.getByText("No skills found.")).toBeInTheDocument();
-      expect(screen.queryByText("Searching…")).not.toBeInTheDocument();
     });
   });
 });

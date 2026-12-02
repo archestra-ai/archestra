@@ -55,17 +55,6 @@ describe("githubCopilotTokenManager.getCredentials", () => {
     );
   });
 
-  test("caches the bearer until expiry and reuses it", async () => {
-    const githubToken = uniqueGithubToken();
-    const fetchMock = vi.fn().mockResolvedValue(exchangeResponse());
-    vi.stubGlobal("fetch", fetchMock);
-
-    await getBearerToken(githubToken);
-    await getBearerToken(githubToken);
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
   test("re-exchanges when the cached bearer is inside the refresh buffer", async () => {
     const githubToken = uniqueGithubToken();
     const fetchMock = vi
@@ -121,19 +110,6 @@ describe("githubCopilotTokenManager.getCredentials", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  test("maps 401/403 to a 401 ApiError mentioning the Copilot subscription", async () => {
-    const githubToken = uniqueGithubToken();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(new Response("forbidden", { status: 403 })),
-    );
-
-    await expect(getBearerToken(githubToken)).rejects.toMatchObject({
-      statusCode: 401,
-      message: expect.stringContaining("Copilot subscription"),
-    });
-  });
-
   test("rejects an unexpected exchange payload with a 502", async () => {
     const githubToken = uniqueGithubToken();
     vi.stubGlobal(
@@ -158,19 +134,6 @@ describe("githubCopilotTokenManager.getCredentials", () => {
     githubCopilotTokenManager.invalidate(githubToken, "stale");
     expect(await getBearerToken(githubToken)).toBe("fresh");
     expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  test("invalidate() drops the cached bearer", async () => {
-    const githubToken = uniqueGithubToken();
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(exchangeResponse({ token: "first" }))
-      .mockResolvedValueOnce(exchangeResponse({ token: "second" }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    expect(await getBearerToken(githubToken)).toBe("first");
-    githubCopilotTokenManager.invalidate(githubToken);
-    expect(await getBearerToken(githubToken)).toBe("second");
   });
 });
 

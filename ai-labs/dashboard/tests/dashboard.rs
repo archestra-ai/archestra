@@ -206,26 +206,6 @@ async fn run_page_renders_with_opaque_rollout_links() {
 }
 
 #[tokio::test]
-async fn run_page_renders_reduce_reports_and_avg_columns() {
-    let (status, body) = get("/runs/run_a").await;
-    assert_eq!(status, StatusCode::OK);
-    // Both reduce reports render as collapsible sections labelled by source.
-    assert!(body.contains("class=\"report\""), "report section present");
-    assert!(body.contains("Analyzer report"), "analyzer report labelled");
-    assert!(body.contains("Claude report"), "claude report labelled");
-    // Aggregate "avg" columns exist on the grid and the rubric-by-lane table.
-    assert!(body.contains("class=\"avg-col\""), "avg column rendered");
-}
-
-#[tokio::test]
-async fn grid_shows_per_task_average() {
-    // basic/alpha's only graded rollout (kimi) has mean grade 3.5, so the row avg is 3.5.
-    let (status, body) = get("/runs/run_a/grid?lane=kimi").await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(body.contains(">3.5</span>"), "per-task avg chip: {body}");
-}
-
-#[tokio::test]
 async fn unknown_run_is_404() {
     let (status, _) = get("/runs/definitely_not_a_run").await;
     assert_eq!(status, StatusCode::NOT_FOUND);

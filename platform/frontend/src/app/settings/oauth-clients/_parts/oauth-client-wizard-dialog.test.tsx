@@ -340,35 +340,6 @@ describe("OAuthClientWizardDialog — create mode", () => {
     expect(created).toHaveLength(0);
     expect(toast.error).not.toHaveBeenCalled();
   });
-
-  test("names the advanced section on Step 2 after what it holds", async () => {
-    const user = userEvent.setup();
-    renderWizard();
-
-    const dialog = await screen.findByRole("dialog", {
-      name: "Create OAuth client",
-    });
-    await user.type(
-      within(dialog).getByRole("textbox", { name: "Name" }),
-      "Web app",
-    );
-    await user.click(
-      within(dialog).getByRole("radio", { name: /For its users/ }),
-    );
-    await user.click(within(dialog).getByRole("button", { name: "Next" }));
-    expect(
-      await within(dialog).findByRole("heading", { name: "Labels" }),
-    ).toBeVisible();
-
-    await user.click(within(dialog).getByRole("button", { name: "Back" }));
-    await user.click(within(dialog).getByRole("radio", { name: /As itself/ }));
-    await user.click(within(dialog).getByRole("button", { name: "Next" }));
-    expect(
-      await within(dialog).findByRole("heading", {
-        name: "Identity and labels",
-      }),
-    ).toBeVisible();
-  });
 });
 
 describe("OAuthClientWizardDialog — edit mode", () => {

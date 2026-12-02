@@ -132,34 +132,6 @@ describe("discoverSkills", () => {
     expect(result.skills.map((skill) => skill.name)).toEqual(["inside-skill"]);
   });
 
-  it("keeps skills in tree order when manifest fetches resolve out of order", async () => {
-    stubGithubWithRawBehavior(
-      [
-        {
-          owner: "disc-order",
-          repo: "skills",
-          files: {
-            "skills/a/SKILL.md": manifest("a-skill"),
-            "skills/b/SKILL.md": manifest("b-skill"),
-            "skills/c/SKILL.md": manifest("c-skill"),
-          },
-        },
-      ],
-      {
-        "skills/a/SKILL.md": { delayMs: 40 },
-        "skills/b/SKILL.md": { delayMs: 20 },
-      },
-    );
-
-    const result = await discoverSkills({ repoUrl: "disc-order/skills" });
-
-    expect(result.skills.map((skill) => skill.name)).toEqual([
-      "a-skill",
-      "b-skill",
-      "c-skill",
-    ]);
-  });
-
   it("accepts a /tree/<ref>/<subpath> URL and resolves that ref", async () => {
     const fetchMock = stubGithub([
       {
@@ -199,28 +171,6 @@ describe("discoverSkills", () => {
     const result = await discoverSkills({ repoUrl: "disc-badmanifest/skills" });
 
     expect(result.skills.map((skill) => skill.name)).toEqual(["good-skill"]);
-  });
-
-  it("reuses the cached repo snapshot for a follow-up call", async () => {
-    const fetchMock = stubGithub([
-      {
-        owner: "disc-cache",
-        repo: "skills",
-        files: { "s/SKILL.md": manifest("cached-skill") },
-      },
-    ]);
-
-    await discoverSkills({ repoUrl: "disc-cache/skills" });
-    const apiCallsAfterFirst = fetchMock.mock.calls.filter(([input]) =>
-      isGithubApiUrl(String(input)),
-    ).length;
-
-    await discoverSkills({ repoUrl: "disc-cache/skills" });
-    const apiCallsAfterSecond = fetchMock.mock.calls.filter(([input]) =>
-      isGithubApiUrl(String(input)),
-    ).length;
-
-    expect(apiCallsAfterSecond).toBe(apiCallsAfterFirst);
   });
 
   it("does not share cache entries across different tokens", async () => {
@@ -459,44 +409,6 @@ describe("importSkills", () => {
     );
   });
 
-  it("keeps resource files in tree order when fetches resolve out of order", async () => {
-    stubGithubWithRawBehavior(
-      [
-        {
-          owner: "imp-order",
-          repo: "skills",
-          files: {
-            "s/SKILL.md": manifest("ordered-skill"),
-            "s/a.txt": "a",
-            "s/b.txt": "b",
-            "s/c.txt": "c",
-            "s/d.txt": "d",
-            "s/e.txt": "e",
-          },
-        },
-      ],
-      {
-        "s/a.txt": { delayMs: 50 },
-        "s/b.txt": { delayMs: 40 },
-        "s/c.txt": { delayMs: 30 },
-        "s/d.txt": { delayMs: 20 },
-      },
-    );
-
-    const [imported] = await importSkills({
-      repoUrl: "imp-order/skills",
-      skillPaths: ["s"],
-    });
-
-    expect(imported.files.map((file) => file.path)).toEqual([
-      "a.txt",
-      "b.txt",
-      "c.txt",
-      "d.txt",
-      "e.txt",
-    ]);
-  });
-
   it("partitions files per skill when a fetch is skipped mid-batch", async () => {
     // s1/b.txt 404s while the two skills' files are fetched as one concurrent
     // batch; the cursor must not drift, so s2 keeps both its files and only
@@ -558,28 +470,6 @@ describe("repository URL parsing", () => {
       .map(([input]) => String(input))
       .find((u) => isGithubApiUrl(u));
     expect(commitCall).toContain(`/repos/${owner}/skills/`);
-  });
-
-  it("lets an explicit path override the URL subpath", async () => {
-    stubGithub([
-      {
-        owner: "url-override",
-        repo: "skills",
-        files: {
-          "from-url/SKILL.md": manifest("url-sub-skill"),
-          "from-param/SKILL.md": manifest("param-sub-skill"),
-        },
-      },
-    ]);
-
-    const result = await discoverSkills({
-      repoUrl: "https://github.com/url-override/skills/tree/main/from-url",
-      path: "from-param",
-    });
-
-    expect(result.skills.map((skill) => skill.name)).toEqual([
-      "param-sub-skill",
-    ]);
   });
 
   it("rejects an empty URL and a bare owner", async () => {

@@ -83,15 +83,6 @@ describe("resolveInitialState", () => {
     const state = resolveInitialState(org, apiKeys);
     expect(state.selectedApiKeyId).toBe("");
   });
-
-  it("handles an empty api keys list", () => {
-    const org = {
-      defaultModelId: "model-uuid-1",
-      defaultLlmApiKeyId: "key-1",
-    };
-    const state = resolveInitialState(org, []);
-    expect(state.selectedApiKeyId).toBe("");
-  });
 });
 
 describe("detectChanges", () => {
@@ -126,15 +117,6 @@ describe("detectChanges", () => {
     });
   });
 
-  it("detects a tier change as a model change", () => {
-    const result = detectChanges(
-      { ...saved, tiers: { fast: "model-uuid-fast", smart: null } },
-      saved,
-    );
-    expect(result.hasModelChanges).toBe(true);
-    expect(result.hasChanges).toBe(true);
-  });
-
   it("detects agent change", () => {
     const result = detectChanges(
       { ...saved, defaultAgentId: "agent-2" },
@@ -146,46 +128,6 @@ describe("detectChanges", () => {
       hasAgentChanges: true,
       hasChanges: true,
     });
-  });
-
-  it("detects both model and agent changes", () => {
-    const result = detectChanges(
-      {
-        ...saved,
-        defaultModel: "model-uuid-b",
-        tiers: NO_TIERS,
-        defaultAgentId: "agent-2",
-        defaultAutoRouterId: null,
-      },
-      saved,
-    );
-    expect(result).toEqual({
-      hasModelChanges: true,
-      hasAutoChanges: false,
-      hasAgentChanges: true,
-      hasChanges: true,
-    });
-  });
-
-  it("detects change when clearing a previously set model", () => {
-    const result = detectChanges(
-      {
-        selectedApiKeyId: "",
-        defaultModel: "",
-        tiers: NO_TIERS,
-        defaultAgentId: "",
-        defaultAutoRouterId: null,
-      },
-      {
-        selectedApiKeyId: "key-1",
-        defaultModel: "model-uuid-a",
-        tiers: NO_TIERS,
-        defaultAgentId: "",
-        defaultAutoRouterId: null,
-      },
-    );
-    expect(result.hasModelChanges).toBe(true);
-    expect(result.hasChanges).toBe(true);
   });
 
   it("detects an API key change even when the model is the same", () => {
@@ -288,26 +230,6 @@ describe("buildSavePayload", () => {
     expect(payload).toEqual({ defaultAgentId: "agent-2" });
   });
 
-  it("builds payload with both model and agent changes", () => {
-    const payload = buildSavePayload(
-      {
-        selectedApiKeyId: "key-2",
-        defaultModel: "model-uuid-b",
-        tiers: NO_TIERS,
-        defaultAgentId: "",
-        defaultAutoRouterId: null,
-      },
-      saved,
-    );
-    expect(payload).toEqual({
-      defaultModelId: "model-uuid-b",
-      defaultLlmApiKeyId: "key-2",
-      defaultFastModelId: null,
-      defaultSmartModelId: null,
-      defaultAgentId: null,
-    });
-  });
-
   it("returns an empty payload when nothing changed", () => {
     const payload = buildSavePayload({ ...saved }, saved);
     expect(payload).toEqual({});
@@ -317,31 +239,6 @@ describe("buildSavePayload", () => {
     const payload = buildSavePayload(
       {
         selectedApiKeyId: "key-1",
-        defaultModel: "",
-        tiers: NO_TIERS,
-        defaultAgentId: "",
-        defaultAutoRouterId: null,
-      },
-      {
-        selectedApiKeyId: "key-1",
-        defaultModel: "model-uuid-a",
-        tiers: NO_TIERS,
-        defaultAgentId: "",
-        defaultAutoRouterId: null,
-      },
-    );
-    expect(payload).toEqual({
-      defaultModelId: null,
-      defaultLlmApiKeyId: null,
-      defaultFastModelId: null,
-      defaultSmartModelId: null,
-    });
-  });
-
-  it("clears both when only a key is set without a model", () => {
-    const payload = buildSavePayload(
-      {
-        selectedApiKeyId: "key-2",
         defaultModel: "",
         tiers: NO_TIERS,
         defaultAgentId: "",

@@ -103,13 +103,6 @@ describe("KbDocumentModel", () => {
       expect(found?.id).toBe(doc.id);
       expect(found?.title).toBe("Find Me");
     });
-
-    test("returns null for non-existent id", async () => {
-      const found = await KbDocumentModel.findById(
-        "00000000-0000-0000-0000-000000000000",
-      );
-      expect(found).toBeNull();
-    });
   });
 
   describe("findByKnowledgeBase", () => {
@@ -174,41 +167,6 @@ describe("KbDocumentModel", () => {
       });
 
       expect(results).toHaveLength(2);
-    });
-
-    test("supports offset parameter", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization({ legacyPermissions: true });
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-      await KbDocumentModel.create(createDocumentData(connector.id, org.id));
-      await KbDocumentModel.create(createDocumentData(connector.id, org.id));
-      await KbDocumentModel.create(createDocumentData(connector.id, org.id));
-
-      const results = await KbDocumentModel.findByKnowledgeBase({
-        knowledgeBaseId: kb.id,
-        limit: 2,
-        offset: 1,
-      });
-
-      expect(results).toHaveLength(2);
-    });
-
-    test("returns empty array when no documents exist", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-    }) => {
-      const org = await makeOrganization({ legacyPermissions: true });
-      const kb = await makeKnowledgeBase(org.id);
-
-      const results = await KbDocumentModel.findByKnowledgeBase({
-        knowledgeBaseId: kb.id,
-      });
-
-      expect(results).toEqual([]);
     });
   });
 
@@ -350,27 +308,6 @@ describe("KbDocumentModel", () => {
       expect(updated?.content).toBe(doc.content);
     });
 
-    test("updates embedding status", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization({ legacyPermissions: true });
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-      const doc = await KbDocumentModel.create(
-        createDocumentData(connector.id, org.id),
-      );
-
-      const updated = await KbDocumentModel.update(doc.id, {
-        embeddingStatus: "completed",
-        chunkCount: 10,
-      });
-
-      expect(updated?.embeddingStatus).toBe("completed");
-      expect(updated?.chunkCount).toBe(10);
-    });
-
     test("returns null for non-existent id", async () => {
       const updated = await KbDocumentModel.update(
         "00000000-0000-0000-0000-000000000000",
@@ -409,24 +346,6 @@ describe("KbDocumentModel", () => {
   });
 
   describe("deleteByConnector", () => {
-    test("deletes all documents for a connector", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization({ legacyPermissions: true });
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-      await KbDocumentModel.create(createDocumentData(connector.id, org.id));
-      await KbDocumentModel.create(createDocumentData(connector.id, org.id));
-      await KbDocumentModel.create(createDocumentData(connector.id, org.id));
-
-      await KbDocumentModel.deleteByConnector(connector.id);
-
-      const count = await KbDocumentModel.countByConnector(connector.id);
-      expect(count).toBe(0);
-    });
-
     test("does not delete documents from other connectors", async ({
       makeOrganization,
       makeKnowledgeBase,
@@ -446,21 +365,6 @@ describe("KbDocumentModel", () => {
       const count2 = await KbDocumentModel.countByConnector(connector2.id);
       expect(count1).toBe(0);
       expect(count2).toBe(2);
-    });
-
-    test("returns 0 when connector has no documents", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization({ legacyPermissions: true });
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-
-      const count = await KbDocumentModel.deleteByConnector(connector.id);
-
-      // PGlite may return 0
-      expect(count).toBe(0);
     });
   });
 

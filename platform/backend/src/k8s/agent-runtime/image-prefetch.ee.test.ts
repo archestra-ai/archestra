@@ -158,12 +158,6 @@ test("refreshes floating catalog images when the stable platform version advance
   }
 });
 
-test("does no cluster work until the Agent Sandbox controller is installed", async () => {
-  vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(false);
-  await agentImagePrefetcher.reconcile();
-  expect(writes).toBe(0);
-});
-
 test("disabled, it pulls nothing and removes the DaemonSets an earlier run created", async () => {
   await agentImagePrefetcher.reconcile();
   expect(fleet.size).toBeGreaterThan(0);

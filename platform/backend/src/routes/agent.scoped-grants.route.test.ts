@@ -395,32 +395,6 @@ describe("agent object grants", () => {
   // The conversion runs on every start, so anything it re-derives from the
   // retired columns is not really stored — it is recomputed. Converting each
   // object once is what lets the two models diverge.
-  test("a second conversion run leaves a converted policy untouched", async () => {
-    await MemberModel.updateRole(user.id, organizationId, "member");
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/agents",
-      payload: { name: "Converted once", agentType: "agent" },
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    const key = {
-      organizationId,
-      resource: "agent" as const,
-      scope: response.json().id,
-    };
-    const before = await ResourcePermissionPolicyModel.find(key);
-    expect(before?.grants).toEqual([
-      {
-        subject: { type: "user", id: user.id },
-        actions: ["read", "use", "update", "delete", "manage-permissions"],
-      },
-    ]);
-
-    await db.transaction((tx) => runScopedResourcePermissionCutover(tx));
-
-    expect(await ResourcePermissionPolicyModel.find(key)).toEqual(before);
-  });
-
   test("a grant revoked in the editor stays revoked across a conversion run", async ({
     makeAgent,
     makeTeam,

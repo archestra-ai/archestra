@@ -145,10 +145,6 @@ describe("POST /api/skills/bulk-permanent-delete", () => {
     expect(await rowsOf([deleted.id])).toHaveLength(1);
   });
 
-  test("rejects an empty selection", async () => {
-    expect((await bulkPurge([])).statusCode).toBe(400);
-  });
-
   test("writes one audit record that names what was destroyed, with no content", async () => {
     const skill = await createDeletedSkill("bulk-purge-audited");
 

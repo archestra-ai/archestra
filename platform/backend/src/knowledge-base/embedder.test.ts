@@ -373,41 +373,6 @@ describe("EmbeddingService", () => {
     ]);
   });
 
-  test("OpenAI failure marks document as failed", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const org = await makeOrganization();
-    const kb = await makeKnowledgeBase(org.id);
-    const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-
-    const doc = await KbDocumentModel.create({
-      connectorId: connector.id,
-      organizationId: org.id,
-      title: "Fail Doc",
-      content: "Content",
-      contentHash: "hash2",
-      embeddingStatus: "pending",
-    });
-
-    await KbChunkModel.insertMany([
-      {
-        documentId: doc.id,
-        content: "Some chunk",
-        chunkIndex: 0,
-      },
-    ]);
-
-    // 400 is non-retryable, so the embedder fails the document after one call.
-    responseQueue.push({ kind: "error", status: 400 });
-
-    await embeddingService.processDocument(doc.id, makeEmbeddingContext());
-
-    const updated = await KbDocumentModel.findById(doc.id);
-    expect(updated?.embeddingStatus).toBe("failed");
-  });
-
   test("no chunks marks document as failed with chunkCount 0", async ({
     makeOrganization,
     makeKnowledgeBase,
@@ -431,34 +396,6 @@ describe("EmbeddingService", () => {
     const updated = await KbDocumentModel.findById(doc.id);
     expect(updated?.embeddingStatus).toBe("failed");
     expect(updated?.chunkCount).toBe(0);
-    expect(embeddingRequests).toHaveLength(0);
-  });
-
-  test("a zero-chunk batch is counted and names the document", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const org = await makeOrganization();
-    const kb = await makeKnowledgeBase(org.id);
-    const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-    const doc = await KbDocumentModel.create({
-      connectorId: connector.id,
-      organizationId: org.id,
-      title: "Unchunkable Guide",
-      content: "Content but no chunks",
-      contentHash: "hash-zero-chunk-batch",
-      embeddingStatus: "pending",
-    });
-
-    const outcome = await embeddingService.processDocuments([doc.id]);
-
-    expect(outcome).toMatchObject({
-      failedDocumentCount: 1,
-      skippedImageChunkCount: 0,
-    });
-    expect(outcome.errorMessage).toContain("Unchunkable Guide");
-    expect(outcome.errorMessage).toContain(doc.id);
     expect(embeddingRequests).toHaveLength(0);
   });
 

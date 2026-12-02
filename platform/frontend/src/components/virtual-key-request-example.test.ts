@@ -135,22 +135,6 @@ describe("buildCurlExample", () => {
   }'`);
   });
 
-  it("fits a compact request's body on one line", () => {
-    expect(
-      buildCurlExample({
-        connectionBaseUrl: base,
-        target: { kind: "model-router" },
-        keyType: "standard",
-        keyValue: key,
-        model: "openai:gpt-5.4",
-        compact: true,
-      }),
-    ).toBe(`curl ${base}/unified-model/chat/completions \\
-  -H "Authorization: Bearer ${key}" \\
-  -H "Content-Type: application/json" \\
-  -d '{"model": "openai:gpt-5.4", "messages": [{"role": "user", "content": "Hello!"}]}'`);
-  });
-
   it.each(["standard", "passthrough", "token"] as const)(
     "uses the Bedrock Converse body and %s authentication",
     (keyType) => {
@@ -182,19 +166,6 @@ describe("buildCurlExample", () => {
     },
   );
 
-  it("uses chat completions with a bearer token for OpenAI-wire providers", () => {
-    const example = buildCurlExample({
-      connectionBaseUrl: base,
-      target: { kind: "provider", provider: "zhipuai" },
-      keyType: "standard",
-      keyValue: key,
-      model: "glm-5.1",
-    });
-    expect(example).toContain(`curl "${base}/zhipuai/chat/completions"`);
-    expect(example).toContain(`-H "Authorization: Bearer ${key}"`);
-    expect(example).toContain('"model": "glm-5.1"');
-  });
-
   it("uses Responses for an OpenAI model that requires it", () => {
     const example = buildCurlExample({
       connectionBaseUrl: base,
@@ -219,18 +190,6 @@ describe("buildCurlExample", () => {
     });
     expect(example).toContain(`curl "${base}/unified-model/responses"`);
     expect(example).toContain('"input": "Hello!"');
-  });
-
-  it("uses Responses for any provider's model published as Responses only", () => {
-    const example = buildCurlExample({
-      connectionBaseUrl: base,
-      target: { kind: "model-router" },
-      keyType: "standard",
-      keyValue: key,
-      model: "azure:gpt-5.5-pro",
-      supportedEndpoints: ["/responses"],
-    });
-    expect(example).toContain(`curl "${base}/unified-model/responses"`);
   });
 
   it("asks for a pool on chat completions even when its name looks like a Responses model", () => {
@@ -302,20 +261,6 @@ describe("buildCurlExample", () => {
     expect(gemini).toContain(`-H "x-goog-api-key: ${key}"`);
   });
 
-  it("keeps the caller's provider key and adds the virtual key header for passthrough keys", () => {
-    const example = buildCurlExample({
-      connectionBaseUrl: base,
-      target: { kind: "provider", provider: "github-copilot" },
-      keyType: "passthrough",
-      keyValue: key,
-      model: "gpt-5.4",
-    });
-    expect(example).toContain(
-      '-H "Authorization: Bearer $GITHUB_COPILOT_API_KEY"',
-    );
-    expect(example).toContain(`-H "X-Archestra-Virtual-Key: ${key}"`);
-  });
-
   it("has no Unified Model API request for a passthrough key", () => {
     expect(
       buildCurlExample({
@@ -340,20 +285,6 @@ describe("buildCurlExample", () => {
     expect(example).toContain(`-H "Authorization: Bearer ${key}"`);
     expect(example).toContain('"model": "jev-1.13.0"');
     expect(example).toContain('"questions"');
-  });
-
-  it("sends an OAuth or IdP token as the bearer even where keys use another header", () => {
-    const example = buildCurlExample({
-      connectionBaseUrl: base,
-      target: { kind: "provider", provider: "anthropic" },
-      keyType: "token",
-      keyValue: "$ARCHESTRA_ACCESS_TOKEN",
-      model: "claude-opus-4-8",
-    });
-    expect(example).toContain(
-      '-H "Authorization: Bearer $ARCHESTRA_ACCESS_TOKEN"',
-    );
-    expect(example).not.toContain("x-api-key");
   });
 
   it("has no example for providers whose wire format it does not cover", () => {

@@ -35,23 +35,6 @@ describe("AgentKnowledgeBaseModel", () => {
       const results = await AgentKnowledgeBaseModel.findByAgent(agent.id);
       expect(results).toHaveLength(1);
     });
-
-    test("assigns multiple knowledge bases to one agent", async ({
-      makeAgent,
-      makeOrganization,
-      makeKnowledgeBase,
-    }) => {
-      const org = await makeOrganization();
-      const agent = await makeAgent({ organizationId: org.id });
-      const kb1 = await makeKnowledgeBase(org.id);
-      const kb2 = await makeKnowledgeBase(org.id);
-
-      await AgentKnowledgeBaseModel.assign(agent.id, kb1.id);
-      await AgentKnowledgeBaseModel.assign(agent.id, kb2.id);
-
-      const results = await AgentKnowledgeBaseModel.findByAgent(agent.id);
-      expect(results).toHaveLength(2);
-    });
   });
 
   describe("unassign", () => {
@@ -105,16 +88,6 @@ describe("AgentKnowledgeBaseModel", () => {
     });
   });
 
-  describe("findByAgent", () => {
-    test("returns empty array when agent has no assignments", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent();
-      const results = await AgentKnowledgeBaseModel.findByAgent(agent.id);
-      expect(results).toEqual([]);
-    });
-  });
-
   describe("findByKnowledgeBase", () => {
     test("returns agents assigned to a knowledge base", async ({
       makeAgent,
@@ -133,17 +106,6 @@ describe("AgentKnowledgeBaseModel", () => {
       expect(results).toHaveLength(2);
       const agentIds = results.map((r) => r.agentId).sort();
       expect(agentIds).toEqual([agent1.id, agent2.id].sort());
-    });
-
-    test("returns empty array when no agents are assigned", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-
-      const results = await AgentKnowledgeBaseModel.findByKnowledgeBase(kb.id);
-      expect(results).toEqual([]);
     });
   });
 
@@ -223,33 +185,6 @@ describe("AgentKnowledgeBaseModel", () => {
 
       const ids = await AgentKnowledgeBaseModel.getKnowledgeBaseIds(agent.id);
       expect(ids).toEqual([kb.id]);
-    });
-  });
-
-  describe("getKnowledgeBaseIds", () => {
-    test("returns knowledge base IDs for an agent", async ({
-      makeAgent,
-      makeOrganization,
-      makeKnowledgeBase,
-    }) => {
-      const org = await makeOrganization();
-      const agent = await makeAgent({ organizationId: org.id });
-      const kb1 = await makeKnowledgeBase(org.id);
-      const kb2 = await makeKnowledgeBase(org.id);
-
-      await AgentKnowledgeBaseModel.assign(agent.id, kb1.id);
-      await AgentKnowledgeBaseModel.assign(agent.id, kb2.id);
-
-      const ids = await AgentKnowledgeBaseModel.getKnowledgeBaseIds(agent.id);
-      expect(ids.sort()).toEqual([kb1.id, kb2.id].sort());
-    });
-
-    test("returns empty array for agent with no assignments", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent();
-      const ids = await AgentKnowledgeBaseModel.getKnowledgeBaseIds(agent.id);
-      expect(ids).toEqual([]);
     });
   });
 

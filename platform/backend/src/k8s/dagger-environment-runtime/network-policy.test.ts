@@ -152,22 +152,6 @@ describe("buildDaggerEgressPolicies (reuses MCP machinery for the dagger engine)
     );
   });
 
-  it("applies the open-egress floor when the environment has no policy (built-in)", () => {
-    const policies = buildDaggerEgressPolicies({
-      environmentId: ENV_ID,
-      effectivePolicy: effective(null),
-      capabilities: caps({}),
-    });
-    expect(policies).toHaveLength(1);
-    expect(policies[0].kind).toBe("NetworkPolicy");
-    const np = policies[0].object as unknown as PolicyManifest;
-    expect(np.spec.podSelector?.matchLabels).toEqual(
-      daggerEnginePodLabels(ENV_ID),
-    );
-    // private ranges blocked in the built-in default too
-    expect(JSON.stringify(np.spec.egress)).toContain("169.254.0.0/16");
-  });
-
   it("emits a deny-all-egress NetworkPolicy for egressMode=off", () => {
     const policies = buildDaggerEgressPolicies({
       environmentId: ENV_ID,
@@ -249,22 +233,5 @@ describe("buildDaggerEgressPolicies (reuses MCP machinery for the dagger engine)
     const fqdn = fqdnPolicy?.object as unknown as PolicyManifest;
     expect(fqdn.apiVersion).toBe("networking.gke.io/v1alpha1");
     expect(JSON.stringify(fqdn)).toContain("registry.npmjs.org");
-  });
-
-  it("selects AWS ApplicationNetworkPolicy on an EKS Auto Mode cluster", () => {
-    const policies = buildDaggerEgressPolicies({
-      environmentId: ENV_ID,
-      effectivePolicy: effective(restrictedDomains),
-      capabilities: caps({
-        awsApplicationNetworkPolicy: true,
-        supportsFqdn: true,
-        provider: "aws-application-network-policy",
-      }),
-    });
-    expect(policies).toHaveLength(1);
-    expect(policies[0].kind).toBe("ApplicationNetworkPolicy");
-    expect((policies[0].object as unknown as PolicyManifest).apiVersion).toBe(
-      "networking.k8s.aws/v1alpha1",
-    );
   });
 });

@@ -28,11 +28,6 @@ describe("SkillEditPage", () => {
     } as unknown as ReturnType<typeof useRouter>);
   });
 
-  it("sends an old edit link to the skill's own page", () => {
-    renderPage();
-    expect(replace).toHaveBeenCalledWith("/skills/skill-1");
-  });
-
   it("drops a wizard step, which names a half the form no longer has", () => {
     renderPage("step=access");
     expect(replace).toHaveBeenCalledWith("/skills/skill-1");

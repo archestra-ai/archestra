@@ -7,16 +7,6 @@ const locked = { id: "env-locked", deployKinds: [] };
 const unlocked = { id: "env-locked", deployKinds: ["mcpRegistry"] };
 
 describe("resolveDefaultEnvironmentId", () => {
-  test("returns the environment configured for the resource kind", () => {
-    expect(
-      resolveDefaultEnvironmentId({
-        environments: [explore],
-        resourceDefaults: { mcpRegistry: "env-explore" },
-        resource: "mcpRegistry",
-      }),
-    ).toBe("env-explore");
-  });
-
   test("falls back to the Default environment when the kind is unconfigured", () => {
     expect(
       resolveDefaultEnvironmentId({

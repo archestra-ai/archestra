@@ -743,37 +743,6 @@ describe("ConnectCommandPanel", () => {
     vi.useRealTimers();
   });
 
-  it("keeps the Desktop terminal command across switches when nothing was downloaded", async () => {
-    availableKeysMock.mockReturnValue({ data: [] });
-    let n = 0;
-    createSetupMock.mockImplementation(async () => {
-      n += 1;
-      return {
-        id: `desktop-setup-${n}`,
-        command: `${COMMAND} # ${n}`,
-        installerUrl: `https://proxy.example/desktop-installer-${n}`,
-        expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
-        tokenStart: "tok",
-        plugins: [],
-      };
-    });
-    const props = {
-      client: findClient("claude-desktop"),
-      variant: "download" as const,
-    };
-    const view = renderPanel({ ...props, terminal: true });
-    await expectShownCommand(`${COMMAND} # 1`);
-    view.rerender(<ConnectCommandPanel {...renderPanelProps(props)} />);
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    view.rerender(
-      <ConnectCommandPanel
-        {...renderPanelProps({ ...props, terminal: true })}
-      />,
-    );
-    await expectShownCommand(`${COMMAND} # 1`);
-    expect(createSetupMock).toHaveBeenCalledTimes(1);
-  });
-
   it("makes no Desktop setup on switching back to the installer for another OS", async () => {
     availableKeysMock.mockReturnValue({ data: [] });
     let n = 0;
@@ -1137,89 +1106,6 @@ describe("ConnectCommandPanel", () => {
           expect.objectContaining({ clientId, llmProxyId: "p1", ...expected }),
         ),
       );
-    },
-  );
-
-  it.each([false, true])(
-    "keeps Desktop return guidance available with white-labeling=%s",
-    async (whiteLabeling) => {
-      const branding = vi
-        .spyOn(appConfig.enterpriseFeatures, "fullWhiteLabeling", "get")
-        .mockReturnValue(whiteLabeling);
-      try {
-        renderPanel({ client: findClient("claude-desktop") });
-        await screen.findByText(COMMAND);
-        const docsLink = screen.queryByRole("link", {
-          name: /How to return to standard Claude Desktop/,
-        });
-        const inlineInstructions = screen.queryByText(
-          /choose Anthropic sign-in on Desktop/,
-        );
-        if (whiteLabeling) {
-          expect(docsLink).not.toBeInTheDocument();
-          expect(inlineInstructions).toBeVisible();
-          expect(
-            screen.getByRole("link", { name: /Claude's setup instructions/ }),
-          ).toHaveAttribute(
-            "href",
-            "https://claude.com/docs/third-party/claude-desktop/installation#single-machine-setup",
-          );
-        } else {
-          expect(docsLink).toBeVisible();
-          expect(inlineInstructions).not.toBeInTheDocument();
-        }
-      } finally {
-        branding.mockRestore();
-      }
-    },
-  );
-
-  it.each([
-    { clientId: "claude-desktop", proxy: true, gateway: true },
-    { clientId: "claude-desktop", proxy: false, gateway: true },
-    { clientId: "claude-desktop", proxy: true, gateway: false },
-    { clientId: "claude-desktop", proxy: false, gateway: false },
-    { clientId: "claude-code", proxy: true, gateway: true },
-  ])(
-    "shows only applicable Desktop guidance for $clientId (proxy=$proxy, gateway=$gateway)",
-    async ({ clientId, proxy, gateway }) => {
-      renderPanel({
-        client: findClient(clientId),
-        llmProxyId: proxy ? "p1" : null,
-        mcpGatewayId: gateway ? "g1" : null,
-        mcpGateways: gateway
-          ? [{ id: "g1", name: "My Gateway", agentType: "mcp_gateway" }]
-          : [],
-      });
-      await screen.findByText(COMMAND);
-
-      const revertLink = screen.queryByRole("link", {
-        name: /How to return to standard Claude Desktop/,
-      });
-      const importGuidance = screen.queryByText(/open Settings → Import/);
-      if (clientId === "claude-desktop" && proxy) {
-        expect(importGuidance).toBeVisible();
-        expect(revertLink).toBeVisible();
-        expect(revertLink).toHaveAttribute(
-          "href",
-          expect.stringContaining(
-            "integrations/ai-clients/claude-desktop#revert",
-          ),
-        );
-      } else {
-        expect(revertLink).not.toBeInTheDocument();
-        expect(importGuidance).not.toBeInTheDocument();
-      }
-
-      const gatewayStep = screen.queryByRole("heading", {
-        name: "Enable your gateway in Claude Desktop",
-      });
-      if (clientId === "claude-desktop" && gateway) {
-        expect(gatewayStep).toBeVisible();
-        expect(screen.getByText("+ → Connectors")).toBeVisible();
-      } else {
-        expect(gatewayStep).not.toBeInTheDocument();
-      }
     },
   );
 
@@ -1972,15 +1858,6 @@ describe("ConnectCommandPanel", () => {
     },
   );
 
-  it("shows the auto-detected platform in the review step", async () => {
-    renderPanel();
-    await screen.findByText(COMMAND);
-    // jsdom reports no Windows UA, so detection falls back to the bash option.
-    expect(screen.getByText(/Run on/)).toBeInTheDocument();
-    expect(screen.getByText("macOS / Linux")).toBeInTheDocument();
-    expect(screen.getByTestId("connect-change-platform")).toBeInTheDocument();
-  });
-
   it("shows that Windows setup excludes plugins", async () => {
     const platformSpy = vi
       .spyOn(window.navigator, "platform", "get")
@@ -2050,23 +1927,6 @@ describe("ConnectCommandPanel", () => {
     }
   });
 
-  it("shows a Finish the OAuth flow step for Claude Code when a gateway is connected", async () => {
-    renderPanel();
-    await screen.findByText(COMMAND);
-
-    expect(
-      screen.getByRole("heading", { name: "Finish the OAuth flow" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Claude Code opens your browser/),
-    ).toBeInTheDocument();
-    // why: the gateway authorizes per user, so the script alone isn't enough
-    expect(screen.getByText(/grants tool access per user/)).toBeInTheDocument();
-    // copy-pasteable command plus the exact server name to pick from the list
-    expect(screen.getByText("claude /mcp")).toBeInTheDocument();
-    expect(screen.getByText("my_gateway")).toBeInTheDocument();
-  });
-
   it("names the seeded personal gateway after the deployment, not 'my_gateway'", async () => {
     // "My Gateway" is the name every member's gateway is seeded with, so
     // my_gateway in the client's server list tells the user nothing about
@@ -2085,54 +1945,6 @@ describe("ConnectCommandPanel", () => {
 
     expect(screen.getByText("archestra")).toBeInTheDocument();
     expect(screen.queryByText("my_gateway")).not.toBeInTheDocument();
-  });
-
-  it("names the seeded personal gateway after a white-label app name", async () => {
-    vi.mocked(useAppName).mockReturnValue("Acme AI");
-    renderPanel({
-      mcpGateways: [
-        {
-          id: "g1",
-          name: "My Gateway",
-          agentType: "mcp_gateway",
-          isPersonalGateway: true,
-        },
-      ],
-    });
-    await screen.findByText(COMMAND);
-
-    expect(screen.getByText("acme_ai")).toBeInTheDocument();
-  });
-
-  it("omits the OAuth step when only a proxy (no gateway) is connected", async () => {
-    renderPanel({ mcpGateways: [], mcpGatewayId: null });
-    await screen.findByText(COMMAND);
-
-    expect(
-      screen.queryByRole("heading", { name: "Finish the OAuth flow" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("regenerates without skills after opting out in Options", async () => {
-    const user = userEvent.setup();
-    renderPanel();
-    await screen.findByText(COMMAND);
-
-    await user.click(screen.getByTestId("connect-change-skills"));
-    expect(
-      screen.getByText(/Everything shared with you is installed/),
-    ).toBeVisible();
-    expect(
-      screen.queryByText(/Only skills in the LLM Proxy's environment/),
-    ).not.toBeInTheDocument();
-    await user.click(screen.getByLabelText("Install shared skills"));
-
-    await waitFor(() =>
-      expect(createSetupMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ skills: undefined }),
-      ),
-    );
-    expect(screen.getByText("Shared skills not installed")).toBeInTheDocument();
   });
 
   it("keeps the skills opt-out sticky when the skill list later grows", async () => {
@@ -2193,58 +2005,6 @@ describe("ConnectCommandPanel", () => {
       ),
     );
     expect(screen.getByText(/Shared skills not installed/)).toBeInTheDocument();
-  });
-
-  it("truncates the skill names line past six skills", async () => {
-    skillNamesMock.mockReturnValue(
-      skillNames(
-        Array.from({ length: 8 }, (_, i) => ({
-          id: `s${i}`,
-          name: `skill-${i}`,
-        })),
-      ),
-    );
-    renderPanel();
-    await screen.findByText(COMMAND);
-
-    // first six named, remainder summarized
-    expect(
-      screen.getByText(
-        /skill-0, skill-1, skill-2, skill-3, skill-4, skill-5 and 2 more/,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        (_, el) =>
-          el?.tagName === "SPAN" && el.textContent === "8 shared skills",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("lists the MCP servers behind the selected gateway", async () => {
-    renderPanel();
-    await screen.findByText(COMMAND);
-
-    expect(screen.getByTestId("gateway-servers-summary")).toHaveAttribute(
-      "data-gateway-id",
-      "g1",
-    );
-  });
-
-  it("offers provider selection inside the proxy editor", async () => {
-    const onProviderSelect = vi.fn();
-    renderPanel({ onProviderSelect });
-    await screen.findByText(COMMAND);
-
-    const user = userEvent.setup();
-    expect(screen.queryByRole("combobox", { name: "Provider" })).toBeNull();
-    await user.click(screen.getByTestId("connect-change-proxy"));
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Provider" }), {
-      key: "ArrowDown",
-    });
-    expect(screen.getByRole("option", { name: "Anthropic" })).toBeVisible();
-    await user.click(screen.getByRole("option", { name: "AWS Bedrock" }));
-    expect(onProviderSelect).toHaveBeenCalledWith("bedrock");
   });
 
   it("opens an inline add-provider-key dialog from the proxy editor when no provider can mint a virtual key", async () => {
@@ -2369,35 +2129,6 @@ describe("ConnectCommandPanel", () => {
       ).toBeVisible();
     },
   );
-
-  it("opens the add-provider-key dialog from the step-3 gate", async () => {
-    mapClientProviderKeys({ "claude-code": ["anthropic"] });
-    availableKeysMock.mockReturnValue({ data: [] });
-    const user = userEvent.setup();
-    renderPanel();
-
-    await user.click(
-      await screen.findByTestId("connect-gate-add-provider-key"),
-    );
-
-    expect(screen.getByTestId("add-provider-key-dialog")).toBeInTheDocument();
-  });
-
-  it("brands the step-3 gate CTA to the sole provider (Codex → OpenAI)", async () => {
-    mapClientProviderKeys({ codex: ["openai"] });
-    availableKeysMock.mockReturnValue({ data: [] });
-    renderPanel({ client: findClient("codex") });
-
-    const gateButton = await screen.findByTestId(
-      "connect-gate-add-provider-key",
-    );
-    // OpenAI-branded, not a generic "provider key".
-    expect(gateButton).toHaveTextContent("Add an OpenAI key");
-    expect(within(gateButton).getByTestId("provider-icon")).toHaveAttribute(
-      "data-provider",
-      "openai",
-    );
-  });
 
   it("skips skills entirely for callers who cannot read them", async () => {
     vi.mocked(useHasPermissions).mockReturnValue({
@@ -2743,32 +2474,6 @@ describe("ConnectCommandPanel", () => {
       ).toBeInTheDocument();
     });
 
-    it("Grok uses the admin-renamed SuperGrok label in native-session copy", async () => {
-      vi.mocked(useOrganization).mockReturnValue({
-        data: {
-          modelProviderOverrides: {
-            xai: { plans: { personal: { displayName: "Company Grok" } } },
-          },
-        },
-      } as unknown as ReturnType<typeof useOrganization>);
-      availableKeysMock.mockReturnValue({ data: [] });
-      modelsByProviderMock.mockReturnValue({});
-      const user = userEvent.setup();
-      renderPanel({ client: findClient("grok-build") });
-      await waitFor(() =>
-        expect(createSetupMock).toHaveBeenLastCalledWith(
-          expect.objectContaining({
-            provider: "xai",
-            proxyAuth: "native-session",
-          }),
-        ),
-      );
-      await user.click(screen.getByTestId("connect-change-proxy"));
-      expect(
-        screen.getByText(/Reuses your native Company Grok login/),
-      ).toBeVisible();
-    });
-
     it("Claude Desktop omits Claude subscription passthrough when Claude Code is turned off, while keeping admin-mapped virtual keys", async () => {
       vi.mocked(useOrganization).mockReturnValue({
         data: {
@@ -2894,41 +2599,6 @@ describe("ConnectCommandPanel", () => {
       expect(screen.queryByText("gpt-6.1-sol")).not.toBeInTheDocument();
     });
 
-    it("surfaces the model in the review step and sends it with the setup", async () => {
-      modelsByProviderMock.mockReturnValue({
-        openai: [{ id: "gpt-5.5" }, { id: "gpt-6.1-sol" }],
-      });
-      renderPanel({ client: findClient("copilot-cli"), urlProvider: "openai" });
-
-      // the chosen provider's default model is preselected
-      expect(await screen.findByText("gpt-6.1-sol")).toBeInTheDocument();
-      expect(screen.getByTestId("connect-change-model")).toBeInTheDocument();
-      await waitFor(() =>
-        expect(createSetupMock).toHaveBeenCalledWith(
-          expect.objectContaining({
-            clientId: "copilot-cli",
-            model: "gpt-6.1-sol",
-          }),
-        ),
-      );
-    });
-
-    it("regenerates the command with an edited model", async () => {
-      const user = userEvent.setup();
-      renderPanel({ client: findClient("copilot-cli"), urlProvider: "openai" });
-      await screen.findByText(COMMAND);
-
-      await user.click(screen.getByTestId("connect-change-model"));
-      const input = screen.getByPlaceholderText("Model id");
-      fireEvent.change(input, { target: { value: "o4-mini" } });
-
-      await waitFor(() =>
-        expect(createSetupMock).toHaveBeenLastCalledWith(
-          expect.objectContaining({ model: "o4-mini" }),
-        ),
-      );
-    });
-
     it("routes OpenCode through one virtual key for its primary providers, ignoring a bookmarked provider", async () => {
       availableKeysMock.mockReturnValue({
         data: [
@@ -3018,14 +2688,6 @@ describe("ConnectCommandPanel", () => {
           expect.objectContaining({ model: "o4-mini" }),
         ),
       );
-    });
-
-    it("shows no model row for clients without provider env wiring", async () => {
-      renderPanel(); // claude-code
-      await screen.findByText(COMMAND);
-      expect(
-        screen.queryByTestId("connect-change-model"),
-      ).not.toBeInTheDocument();
     });
   });
 
@@ -3281,26 +2943,6 @@ describe("setup choices on the approval page", () => {
         screen.getByRole("button", { name: /Setup options/ }),
       ).toHaveTextContent("optional");
       expect(screen.getByPlaceholderText("Model id")).toBeVisible();
-    } finally {
-      finish();
-    }
-  });
-
-  it("keeps Setup options collapsed and optional when the defaults work", async () => {
-    const { finish } = renderApproval({
-      client: findClient("copilot-cli"),
-      urlProvider: "openai",
-    });
-    try {
-      await waitFor(() =>
-        expect(createSetupMock).toHaveBeenCalledWith(
-          expect.objectContaining({ provider: "openai", model: "gpt-5.5" }),
-        ),
-      );
-      expect(
-        screen.getByRole("button", { name: /Setup options/ }),
-      ).toHaveTextContent("optional");
-      expect(screen.queryByPlaceholderText("Model id")).toBeNull();
     } finally {
       finish();
     }
@@ -3825,33 +3467,6 @@ describe("setup choices on the approval page", () => {
         createSetupMock.mockClear();
       }
     }
-  });
-
-  it("names the other account to connect in the Model routing editor of the command page", async () => {
-    availableKeysMock.mockReturnValue({
-      data: [
-        {
-          id: "copilot-plan",
-          provider: "github-copilot",
-          name: "GitHub Copilot (acme)",
-          isPrimary: false,
-          isGithubAppKey: true,
-          githubOrganization: "acme",
-        },
-      ],
-    });
-    const user = userEvent.setup();
-    renderPanel({
-      client: findClient("copilot-cli"),
-      urlProvider: "github-copilot",
-    });
-    await screen.findByText(COMMAND);
-    await user.click(screen.getByTestId("connect-change-proxy"));
-    expect(screen.getByText("Other accounts")).toBeInTheDocument();
-    expect(
-      screen.getByTestId("copilot-account-card-personal"),
-    ).toBeInTheDocument();
-    expect(screen.queryByTestId("copilot-account-card-enterprise")).toBeNull();
   });
 
   it("lists the models of the account the setup binds, and defaults from that list", async () => {

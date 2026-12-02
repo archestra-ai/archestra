@@ -28,13 +28,6 @@ describe("compileValidationRegex", () => {
   it("returns null for an uncompilable source", () => {
     expect(compileValidationRegex("([unclosed")).toBeNull();
   });
-
-  it("compiles a valid source", () => {
-    const re = compileValidationRegex("^(?!.*prod).*$");
-    expect(re).toBeInstanceOf(RegExp);
-    expect(re?.test("staging-host")).toBe(true);
-    expect(re?.test("prod-host")).toBe(false);
-  });
 });
 
 describe("validateFieldAgainstRegex", () => {

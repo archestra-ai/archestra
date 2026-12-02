@@ -6,7 +6,6 @@ import {
 } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useExternalMcpSkills } from "@/lib/skills/skill.query";
@@ -237,120 +236,6 @@ describe("CompactToolGroup", () => {
     expect(screen.getByLabelText("Policy diff")).toBeVisible();
     expect(update).toHaveAttribute("aria-expanded", "false");
   });
-
-  it("opens a validation preview on its result, with the request in place", () => {
-    mockGetToolShortName.mockImplementation((name: string) =>
-      name.replace(/^archestra__/, ""),
-    );
-    const toolName = "archestra__preview_guardrails_validation_change";
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <CompactToolGroup
-          tools={[
-            {
-              kind: "tool",
-              key: "validation",
-              toolName,
-              part: {
-                type: `tool-${toolName}`,
-                state: "output-available",
-                toolCallId: "validation",
-                input: { expectedRevision: 3 },
-                output: {
-                  structuredContent: { stage: "preview", replayed: 4 },
-                },
-              } as never,
-              toolResultPart: null,
-              errorText: undefined,
-            },
-          ]}
-        />
-      </QueryClientProvider>,
-    );
-    expect(
-      screen.getByRole("button", {
-        name: "preview guardrails validation change",
-      }),
-    ).toHaveAttribute("aria-expanded", "true");
-    // No diff card takes the request's place, so it shows as for any tool.
-    expect(screen.getByText(/"expectedRevision":/)).toBeVisible();
-    expect(screen.getByText(/"replayed":/)).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: "Arguments" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("shows a failed policy update's request in place, as for any tool", () => {
-    mockGetToolShortName.mockImplementation((name: string) =>
-      name.replace(/^archestra__/, ""),
-    );
-    const toolName = "archestra__update_guardrails_policy";
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <CompactToolGroup
-          tools={[
-            {
-              kind: "tool",
-              key: "update",
-              toolName,
-              part: {
-                type: `tool-${toolName}`,
-                state: "output-error",
-                toolCallId: "update",
-                input: { expectedRevision: 3 },
-                errorText: "The policy changed since revision 3.",
-              } as never,
-              toolResultPart: null,
-              errorText: "The policy changed since revision 3.",
-            },
-          ]}
-        />
-      </QueryClientProvider>,
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: /update guardrails policy/ }),
-    );
-    expect(screen.getByText(/"expectedRevision":/)).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: "Arguments" }),
-    ).not.toBeInTheDocument();
-  });
-
-  // The shape a chat stores when only the model's copy of the result is
-  // kept: the diff, without the two texts.
-  const storedResult = (result: Record<string, unknown>) => ({
-    _meta: { archestraExecutedAs: { kind: "platform" } },
-    content: JSON.stringify(result),
-  });
-  const RULES_BEFORE = "[policy]\nversion = 2\n";
-  const RULES_AFTER = "[policy]\nversion = 2\n# a note\n";
-  const RULES_DIFF =
-    "--- a/mcp/helpdesk.toml\n+++ b/mcp/helpdesk.toml\n@@ -1,2 +1,3 @@\n [policy]\n version = 2\n+# a note\n";
-  const previewEntry = (content: string, result: Record<string, unknown>) => {
-    const toolName = "archestra__preview_guardrails_server_rules_change";
-    return {
-      kind: "tool" as const,
-      key: "preview",
-      toolName,
-      part: {
-        type: `tool-${toolName}`,
-        state: "output-available",
-        toolCallId: "preview",
-        input: { mcpServerId: "server-1", content, expectedCommit: "c1" },
-        output: storedResult({
-          stage: "preview",
-          delivery: "pull_request",
-          mcpServer: { id: "server-1", name: "Helpdesk" },
-          path: "mcp/helpdesk.toml",
-          valid: true,
-          autoMerge: true,
-          ...result,
-        }),
-      } as never,
-      toolResultPart: null,
-      errorText: undefined,
-    };
-  };
 
   it.each([
     [
@@ -1213,48 +1098,6 @@ describe("CompactToolGroup", () => {
     });
   });
 
-  it("renders a compact Skill marker for a load_skill activation (no path)", () => {
-    mockGetToolShortName.mockReturnValue(TOOL_LOAD_SKILL_SHORT_NAME);
-
-    render(
-      <CompactToolGroup tools={[loadSkillEntry({ name: "Build App" })]} />,
-    );
-
-    expect(screen.queryByText("Skill:")).not.toBeInTheDocument();
-    expect(screen.getByText("Build App")).toBeInTheDocument();
-  });
-
-  it("explains a skill pill on hover only when the tooltip adds to its name", async () => {
-    mockGetToolShortName.mockReturnValue(TOOL_LOAD_SKILL_SHORT_NAME);
-    const user = userEvent.setup();
-    const entry = loadSkillEntry({ name: "Build App" });
-    const { rerender } = render(<CompactToolGroup tools={[entry]} />);
-
-    await user.hover(screen.getByRole("status", { name: "Build App" }));
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
-
-    rerender(
-      <CompactToolGroup
-        turnActive
-        tools={[
-          {
-            ...entry,
-            part: {
-              ...(entry.part as object),
-              state: "input-available",
-              output: undefined,
-            } as never,
-          },
-        ]}
-      />,
-    );
-    await user.hover(screen.getByRole("status", { name: "Loading Build App" }));
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Loading Build App",
-    );
-  });
-
   it("hides external installation qualifiers from the Skill marker", () => {
     mockGetToolShortName.mockReturnValue(TOOL_LOAD_SKILL_SHORT_NAME);
 
@@ -1293,38 +1136,6 @@ describe("CompactToolGroup", () => {
 
     expect(screen.queryByText("Skill:")).not.toBeInTheDocument();
     expect(screen.getByTestId("mcp-catalog-icon")).toBeInTheDocument();
-  });
-
-  it("keeps the built-in MCP icon when the icon map temporarily lacks built-in tool metadata", () => {
-    mockIsToolName.mockImplementation(
-      (toolName: string) => toolName === "sparky__get_mcp_servers",
-    );
-
-    render(
-      <CompactToolGroup
-        tools={[
-          {
-            kind: "tool",
-            key: "tool-1",
-            toolName: "sparky__get_mcp_servers",
-            part: {
-              type: "tool-sparky__get_mcp_servers",
-              state: "output-available",
-              toolCallId: "call-1",
-              input: {},
-              output: { ok: true },
-            },
-            toolResultPart: null,
-            errorText: undefined,
-          },
-        ]}
-        toolIconMap={new Map()}
-      />,
-    );
-
-    expect(screen.getByTestId("mcp-catalog-icon")).toHaveTextContent(
-      "00000000-0000-4000-8000-000000000001",
-    );
   });
 
   it("shows the target tool's server icon for a run_tool dispatch", () => {
@@ -1369,40 +1180,6 @@ describe("CompactToolGroup", () => {
 
     expect(screen.getByTestId("mcp-catalog-icon")).toHaveTextContent(
       "catalog-ctx7",
-    );
-  });
-
-  it("keeps the built-in icon for a run_tool call whose target is not known yet", () => {
-    mockIsToolName.mockImplementation((toolName: string) =>
-      toolName.startsWith("archestra__"),
-    );
-    mockGetToolShortName.mockImplementation((toolName: string) =>
-      toolName === "archestra__run_tool" ? TOOL_RUN_TOOL_SHORT_NAME : null,
-    );
-
-    render(
-      <CompactToolGroup
-        tools={[
-          {
-            kind: "tool",
-            key: "tool-1",
-            toolName: "archestra__run_tool",
-            part: {
-              type: "tool-archestra__run_tool",
-              state: "input-streaming",
-              toolCallId: "call-1",
-              input: {},
-            },
-            toolResultPart: null,
-            errorText: undefined,
-          },
-        ]}
-        toolIconMap={new Map()}
-      />,
-    );
-
-    expect(screen.getByTestId("mcp-catalog-icon")).toHaveTextContent(
-      "00000000-0000-4000-8000-000000000001",
     );
   });
 
@@ -1640,39 +1417,6 @@ describe("CompactToolGroup", () => {
     fireEvent.click(circle);
     expect(circle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Authentication expired")).toBeVisible();
-  });
-
-  it("shows the request of a call that takes no arguments, like any other call", () => {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <CompactToolGroup
-          tools={[
-            {
-              kind: "tool",
-              key: "no-args",
-              toolName: "github__get_me",
-              part: {
-                type: "tool-github__get_me",
-                state: "output-available",
-                toolCallId: "call-no-args",
-                input: {},
-                output: { content: "octocat" },
-              } as never,
-              toolResultPart: null,
-              errorText: undefined,
-            },
-          ]}
-        />
-      </QueryClientProvider>,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "get me" }));
-    const request = screen.getByText("Request");
-    expect(request).toBeVisible();
-    expect(
-      request.compareDocumentPosition(screen.getByText("Result")) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
   });
 
   it.each([

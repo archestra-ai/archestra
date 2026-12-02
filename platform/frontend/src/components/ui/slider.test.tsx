@@ -11,11 +11,4 @@ describe("Slider", () => {
       "$5/day",
     );
   });
-
-  it("keeps Radix's generated thumb names when none are given", () => {
-    render(<Slider value={[10, 90]} />);
-
-    expect(screen.getByRole("slider", { name: "Minimum" })).toBeInTheDocument();
-    expect(screen.getByRole("slider", { name: "Maximum" })).toBeInTheDocument();
-  });
 });

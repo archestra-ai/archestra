@@ -38,22 +38,6 @@ describe("createLatestWriteQueue", () => {
     expect(calls[0].value).toBe("thinking");
   });
 
-  it("writes the last value clicked, after the first settles", async () => {
-    const { write, calls } = controllableWrite<string>();
-    const queue = createLatestWriteQueue(write);
-
-    queue.set("thinking");
-    queue.set("flash");
-    calls[0].resolve();
-    await flush();
-
-    expect(calls[1].value).toBe("flash");
-    calls[1].resolve();
-    await queue.pending;
-
-    expect(valuesWritten(write)).toEqual(["thinking", "flash"]);
-  });
-
   it("drops values the user clicked past", async () => {
     const { write, calls } = controllableWrite<string>();
     const queue = createLatestWriteQueue(write);

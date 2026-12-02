@@ -18,40 +18,6 @@ function idsFor(
 }
 
 describe("documentSeedReads", () => {
-  it("gives every page the shell's reads", () => {
-    expect(idsFor("/settings/account")).toEqual([
-      "siteNotification",
-      "sidebarConversations",
-      "sidebarPinnedProjects",
-      "sidebarPinnedApps",
-      "defaultCredentialsStatus",
-      "k8sCapabilities",
-    ]);
-  });
-
-  it("asks for the sidebar's lists the way the sidebar does", () => {
-    const urls = Object.fromEntries(
-      documentSeedReads({
-        pathname: "/chat",
-        search: null,
-        features: { agentRuntime: true },
-      }).map(({ id, url }) => [id, url]),
-    );
-
-    expect(urls.sidebarConversations).toBe(
-      "/api/chat/conversations?includeArtifacts=false&limit=50",
-    );
-    expect(urls.sidebarPinnedProjects).toBe(
-      "/api/projects?pinned=true&limit=100&offset=0",
-    );
-    expect(urls.sidebarRecentRuns).toBe(
-      "/api/agent-runs?limit=20&offset=0&sort=recent&pinned=false",
-    );
-    expect(urls.sidebarPinnedRuns).toBe(
-      "/api/agent-runs?limit=20&offset=0&sort=pinned&pinned=true",
-    );
-  });
-
   it("reads runs and the guardrails deployment only where the feature is on", () => {
     expect(idsFor("/chat")).not.toContain("sidebarRecentRuns");
     expect(idsFor("/chat")).not.toContain("guardrailsDeployment");

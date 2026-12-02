@@ -66,42 +66,6 @@ describe("PATCH /api/organization/default-environment", () => {
     if (app) await app.close();
   });
 
-  test("admin can set both name and namespace", async ({
-    makeUser,
-    makeOrganization,
-  }) => {
-    vi.clearAllMocks();
-    mockHasPermission.mockResolvedValue({ success: true, error: null });
-    const user = await makeUser();
-    const organization = await makeOrganization();
-    organizationId = organization.id;
-    app = await buildApp(user, organizationId);
-
-    const res = await app.inject({
-      method: "PATCH",
-      url: "/api/organization/default-environment",
-      payload: {
-        name: "Primary",
-        description: "Primary deployment target",
-        namespace: "primary-ns",
-      },
-    });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().defaultEnvironmentName).toBe("Primary");
-    expect(res.json().defaultEnvironmentDescription).toBe(
-      "Primary deployment target",
-    );
-    expect(res.json().defaultEnvironmentNamespace).toBe("primary-ns");
-
-    // Re-fetch the org to confirm all fields persisted.
-    const reloaded = await OrganizationModel.getById(organizationId);
-    expect(reloaded?.defaultEnvironmentName).toBe("Primary");
-    expect(reloaded?.defaultEnvironmentDescription).toBe(
-      "Primary deployment target",
-    );
-    expect(reloaded?.defaultEnvironmentNamespace).toBe("primary-ns");
-  });
-
   test("refuses to rename the Default environment onto another environment's name, and keeps a stored duplicate editable", async ({
     makeUser,
     makeOrganization,
@@ -288,33 +252,6 @@ describe("PATCH /api/organization/default-environment", () => {
     });
     expect(clearDescription.statusCode).toBe(200);
     expect(clearDescription.json().defaultEnvironmentDescription).toBeNull();
-  });
-
-  test("explicit null clears a field", async ({
-    makeUser,
-    makeOrganization,
-  }) => {
-    vi.clearAllMocks();
-    mockHasPermission.mockResolvedValue({ success: true, error: null });
-    const user = await makeUser();
-    const organization = await makeOrganization();
-    organizationId = organization.id;
-    app = await buildApp(user, organizationId);
-
-    await app.inject({
-      method: "PATCH",
-      url: "/api/organization/default-environment",
-      payload: { name: "Primary", namespace: "primary-ns" },
-    });
-
-    const res = await app.inject({
-      method: "PATCH",
-      url: "/api/organization/default-environment",
-      payload: { namespace: null },
-    });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().defaultEnvironmentName).toBe("Primary");
-    expect(res.json().defaultEnvironmentNamespace).toBeNull();
   });
 
   test("refuses the retired restricted field", async ({

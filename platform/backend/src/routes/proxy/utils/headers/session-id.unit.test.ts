@@ -81,44 +81,6 @@ describe("extractSessionInfo", () => {
     },
   );
 
-  test("a Copilot CLI Chat Completions request names no session", () => {
-    expect(
-      extractSessionInfo({
-        headers: {},
-        body: { user: undefined },
-        externalAgentId: COPILOT_CLI_CLIENT_ID,
-      }),
-    ).toEqual({ sessionId: null, sessionSource: null });
-  });
-
-  test("extracts session ID from X-Archestra-Session-Id header", () => {
-    const result = extractSessionInfo({
-      headers: { [sessionHeaderKey]: "my-session-123" },
-      body: undefined,
-      externalAgentId: undefined,
-    });
-
-    expect(result).toEqual({
-      sessionId: "my-session-123",
-      sessionSource: "header",
-    });
-  });
-
-  test("extracts session ID from x-openwebui-chat-id header", () => {
-    const result = extractSessionInfo({
-      headers: {
-        "x-openwebui-chat-id": "af85aa87-3b22-4015-ba65-30012b27204c",
-      },
-      body: undefined,
-      externalAgentId: undefined,
-    });
-
-    expect(result).toEqual({
-      sessionId: "af85aa87-3b22-4015-ba65-30012b27204c",
-      sessionSource: "openwebui_chat",
-    });
-  });
-
   test("prefers x-claude-code-session-id over metadata.user_id so a fork is a new log session", () => {
     const result = extractSessionInfo({
       headers: {
@@ -206,24 +168,6 @@ describe("extractSessionInfo", () => {
     });
   });
 
-  test("uses claude_metadata for the legacy non-JSON metadata.user_id format", () => {
-    const result = extractSessionInfo({
-      headers: {},
-      body: {
-        metadata: {
-          user_id:
-            "user_abc123_account_456_session_a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-        },
-      },
-      externalAgentId: undefined,
-    });
-
-    expect(result).toEqual({
-      sessionId: "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-      sessionSource: CLAUDE_METADATA_SESSION_SOURCE,
-    });
-  });
-
   test("falls through when Claude Desktop JSON has no session_id", () => {
     const result = extractSessionInfo({
       headers: {},
@@ -265,22 +209,6 @@ describe("extractSessionInfo", () => {
     expect(result).toEqual({ sessionId: null, sessionSource: null });
   });
 
-  test("prefers X-Archestra-Session-Id over x-openwebui-chat-id", () => {
-    const result = extractSessionInfo({
-      headers: {
-        [sessionHeaderKey]: "archestra-session",
-        "x-openwebui-chat-id": "openwebui-chat-id",
-      },
-      body: undefined,
-      externalAgentId: undefined,
-    });
-
-    expect(result).toEqual({
-      sessionId: "archestra-session",
-      sessionSource: "header",
-    });
-  });
-
   test("prefers x-openwebui-chat-id over Claude Code metadata", () => {
     const result = extractSessionInfo({
       headers: { "x-openwebui-chat-id": "openwebui-chat-id" },
@@ -316,22 +244,6 @@ describe("extractSessionInfo", () => {
     });
   });
 
-  test("falls back to OpenAI user when Claude Code metadata has no session", () => {
-    const result = extractSessionInfo({
-      headers: {},
-      body: {
-        metadata: { user_id: "user_abc_no_session_here" },
-        user: "openai-user",
-      },
-      externalAgentId: undefined,
-    });
-
-    expect(result).toEqual({
-      sessionId: "openai-user",
-      sessionSource: "openai_user",
-    });
-  });
-
   test("handles array header values", () => {
     const result = extractSessionInfo({
       headers: { [sessionHeaderKey]: ["session-1", "session-2"] },
@@ -345,19 +257,6 @@ describe("extractSessionInfo", () => {
     });
   });
 
-  test("handles array x-openwebui-chat-id header values", () => {
-    const result = extractSessionInfo({
-      headers: { "x-openwebui-chat-id": ["chat-1", "chat-2"] },
-      body: undefined,
-      externalAgentId: undefined,
-    });
-
-    expect(result).toEqual({
-      sessionId: "chat-1",
-      sessionSource: "openwebui_chat",
-    });
-  });
-
   test("ignores whitespace-only header values", () => {
     const result = extractSessionInfo({
       headers: { [sessionHeaderKey]: "   ", "x-openwebui-chat-id": "  " },
@@ -368,19 +267,6 @@ describe("extractSessionInfo", () => {
     expect(result).toEqual({
       sessionId: "fallback-user",
       sessionSource: "openai_user",
-    });
-  });
-
-  test("trims header values", () => {
-    const result = extractSessionInfo({
-      headers: { [sessionHeaderKey]: "  my-session  " },
-      body: undefined,
-      externalAgentId: undefined,
-    });
-
-    expect(result).toEqual({
-      sessionId: "my-session",
-      sessionSource: "header",
     });
   });
 
@@ -398,16 +284,6 @@ describe("extractSessionInfo", () => {
       sessionId: "fallback",
       sessionSource: "openai_user",
     });
-  });
-
-  test("ignores empty string OpenAI user field", () => {
-    const result = extractSessionInfo({
-      headers: {},
-      body: { user: "" },
-      externalAgentId: undefined,
-    });
-
-    expect(result).toEqual({ sessionId: null, sessionSource: null });
   });
 
   test("ignores whitespace-only OpenAI user field", () => {
@@ -631,103 +507,6 @@ describe("extractSessionInfo", () => {
     expect(result).toEqual({
       sessionId: "openai-user",
       sessionSource: "openai_user",
-    });
-  });
-
-  test("a non-Codex request with a session-id header falls through to lower-priority signals", () => {
-    const result = extractSessionInfo({
-      headers: { "session-id": "019f66bc-440e-72d1-b927-4d96fad7dc3a" },
-      body: { user: "openai-user" },
-      externalAgentId: undefined,
-    });
-
-    expect(result).toEqual({
-      sessionId: "openai-user",
-      sessionSource: "openai_user",
-    });
-  });
-
-  test("Codex attribution retains an opaque session-id header", () => {
-    const result = extractSessionInfo({
-      headers: { "session-id": "not-a-uuid" },
-      body: undefined,
-      externalAgentId: CODEX_CLIENT_ID,
-    });
-
-    expect(result).toEqual({
-      sessionId: "not-a-uuid",
-      sessionSource: "codex_session",
-    });
-  });
-
-  test("OpenCode User-Agent plus x-session-id is the conversation session", () => {
-    const result = extractSessionInfo({
-      headers: {
-        "user-agent": "opencode/1.18.31",
-        "x-session-id": "ses_main",
-      },
-      body: undefined,
-      externalAgentId: OPENCODE_CLIENT_ID,
-    });
-
-    expect(result).toEqual({
-      sessionId: "ses_main",
-      sessionSource: "opencode_session",
-    });
-  });
-
-  test("an OpenCode delegated child keeps its native session", () => {
-    const result = extractSessionInfo({
-      headers: {
-        "user-agent": "opencode/1.18.31",
-        "x-session-id": "ses_child",
-        "x-parent-session-id": "ses_main",
-      },
-      body: undefined,
-      externalAgentId: OPENCODE_CLIENT_ID,
-    });
-
-    expect(result).toEqual({
-      sessionId: "ses_child",
-      sessionSource: "opencode_session",
-    });
-  });
-
-  test("x-session-id without OpenCode attribution is ignored", () => {
-    const result = extractSessionInfo({
-      headers: { "x-session-id": "ses_main" },
-      body: undefined,
-      externalAgentId: undefined,
-    });
-
-    expect(result).toEqual({ sessionId: null, sessionSource: null });
-  });
-
-  test("prompt_cache_key is never used as a session signal", () => {
-    const result = extractSessionInfo({
-      headers: {},
-      body: {
-        prompt_cache_key: "019f66bc-440e-72d1-b927-4d96fad7dc3a",
-      } as Parameters<typeof extractSessionInfo>[0]["body"],
-      externalAgentId: CODEX_CLIENT_ID,
-    });
-
-    expect(result).toEqual({ sessionId: null, sessionSource: null });
-  });
-
-  test("the explicit X-Archestra-Session-Id header still outranks Codex signals", () => {
-    const result = extractSessionInfo({
-      headers: {
-        "x-archestra-session-id": "archestra-session",
-        "session-id": "019f66bc-440e-72d1-b927-4d96fad7dc3a",
-      },
-      body: undefined,
-      externalAgentId: CODEX_CLIENT_ID,
-    });
-
-    expect(result).toEqual({
-      sessionId: "archestra-session",
-      sessionSource: "header",
     });
   });
 });

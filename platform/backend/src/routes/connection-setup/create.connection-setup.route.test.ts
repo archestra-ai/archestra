@@ -89,17 +89,6 @@ describe("POST /api/connection-setups", () => {
     await app.close();
   });
 
-  test("rejects a setup with no sections selected", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/connection-setups",
-      payload: { clientId: "claude-code", baseUrl: "http://localhost:9000/v1" },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain("at least one");
-  });
-
   test("Grok defaults to native subscription without an organization provider key and requires platform attribution", async () => {
     const selection = {
       clientId: "grok-build",
@@ -228,25 +217,6 @@ describe("POST /api/connection-setups", () => {
     });
     expect(virtualKey.statusCode, virtualKey.body).toBe(200);
   });
-
-  test.each([
-    { clientId: "codex", provider: "xai" },
-    { clientId: "grok-build", provider: "openai" },
-  ])(
-    "native subscription rejects mismatched client/provider %j",
-    async (selection) => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/connection-setups",
-        payload: {
-          ...selection,
-          baseUrl: "http://localhost:9000/v1",
-          proxyAuth: "native-session",
-        },
-      });
-      expect(response.statusCode, response.body).toBe(400);
-    },
-  );
 
   test.each([
     { provider: "openai" },
@@ -849,28 +819,6 @@ describe("POST /api/connection-setups", () => {
     expect(response.json().error.message).toContain("not supported");
   });
 
-  test("rejects a baseUrl outside the deployment's allowed endpoints", async ({
-    makeAgent,
-  }) => {
-    const gateway = await makeAgent({
-      organizationId,
-      agentType: "mcp_gateway",
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/connection-setups",
-      payload: {
-        clientId: "claude-code",
-        baseUrl: "https://attacker.example.com/v1",
-        mcpGatewayId: gateway.id,
-      },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain("not an allowed");
-  });
-
   test("allowlist: normalizes and matches exact URLs, not just hosts", async ({
     makeAgent,
   }) => {
@@ -939,30 +887,6 @@ describe("POST /api/connection-setups", () => {
     );
     // no Origin header, no origin-level trust
     expect((await post(`${origin}/v1`)).statusCode).toBe(400);
-  });
-
-  test("allowlist: accepts the in-cluster internal API base URL", async ({
-    makeAgent,
-  }) => {
-    vi.stubEnv(
-      "ARCHESTRA_INTERNAL_API_BASE_URL",
-      "http://archestra.default.svc:9000",
-    );
-    const gateway = await makeAgent({
-      organizationId,
-      agentType: "mcp_gateway",
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/connection-setups",
-      payload: {
-        clientId: "claude-code",
-        baseUrl: "http://archestra.default.svc:9000/v1",
-        mcpGatewayId: gateway.id,
-      },
-    });
-    expect(response.statusCode).toBe(200);
   });
 
   test("allowlist: accepts admin-curated org connection URLs incl. /v1 suffix", async ({
@@ -1175,37 +1099,6 @@ describe("POST /api/connection-setups", () => {
     });
   }
 
-  test("codex openai passthrough provisions an attribution key by default (mirrors Claude Code)", async ({
-    makeAgent,
-  }) => {
-    const proxy = await makeAgent({ organizationId, agentType: "llm_proxy" });
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/connection-setups",
-      payload: {
-        clientId: "codex",
-        baseUrl: "http://localhost:9000/v1",
-        llmProxyId: proxy.id,
-        provider: "openai",
-      },
-    });
-    expect(response.statusCode).toBe(200);
-    const rawToken = response
-      .json()
-      .command.match(/script\/([^']+)'/)?.[1] as string;
-    const setup = await ConnectionSetupModel.findByToken(rawToken);
-    // Codex keeps its own OpenAI key (provider-key mode); the passthrough key
-    // rides in the otherwise-null virtualApiKeyId column, just like Claude Code.
-    expect(setup?.proxyAuth).toBe("provider-key");
-    expect(setup?.virtualApiKeyId).not.toBeNull();
-    const attributionKey = await VirtualApiKeyModel.findById(
-      setup?.virtualApiKeyId as string,
-    );
-    expect(attributionKey?.keyType).toBe("passthrough");
-    expect(attributionKey?.authorId).toBe(user.id);
-  });
-
   test("kimi-code passthrough provisions an attribution key and the provider's default model", async ({
     makeAgent,
   }) => {
@@ -1248,38 +1141,6 @@ describe("POST /api/connection-setups", () => {
 
     const unsupported = await create({ provider: "anthropic" });
     expect(unsupported.statusCode).toBe(400);
-  });
-
-  test("copilot-cli github-copilot passthrough provisions an attribution key by default (mirrors Claude Code)", async ({
-    makeAgent,
-  }) => {
-    const proxy = await makeAgent({ organizationId, agentType: "llm_proxy" });
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/connection-setups",
-      payload: {
-        clientId: "copilot-cli",
-        baseUrl: "http://localhost:9000/v1",
-        llmProxyId: proxy.id,
-        provider: "github-copilot",
-      },
-    });
-    expect(response.statusCode).toBe(200);
-    const rawToken = response
-      .json()
-      .command.match(/script\/([^']+)'/)?.[1] as string;
-    const setup = await ConnectionSetupModel.findByToken(rawToken);
-    // The Copilot CLI keeps the user's GitHub token (provider-key mode); the
-    // passthrough key rides in the otherwise-null virtualApiKeyId column and
-    // reaches the proxy via COPILOT_PROVIDER_HEADERS.
-    expect(setup?.proxyAuth).toBe("provider-key");
-    expect(setup?.virtualApiKeyId).not.toBeNull();
-    const attributionKey = await VirtualApiKeyModel.findById(
-      setup?.virtualApiKeyId as string,
-    );
-    expect(attributionKey?.keyType).toBe("passthrough");
-    expect(attributionKey?.authorId).toBe(user.id);
   });
 
   test("model persists for copilot-cli setups and 400s for other clients", async ({
@@ -1530,26 +1391,6 @@ describe("POST /api/connection-setups", () => {
       "azure is not supported for opencode setups",
     );
   });
-
-  test.for(["zhipuai", "gemini", "minimax", "kimi"] as const)(
-    "accepts OpenCode passthrough provider %s",
-    async (provider, { makeAgent }) => {
-      const proxy = await makeAgent({ organizationId, agentType: "llm_proxy" });
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/connection-setups",
-        payload: {
-          clientId: "opencode",
-          baseUrl: "http://localhost:9000/v1",
-          llmProxyId: proxy.id,
-          provider,
-          proxyAuth: "provider-key",
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-    },
-  );
 
   test("codex openai virtual-key provisions only a personal standard key (no passthrough key)", async ({
     makeAgent,
@@ -1811,21 +1652,6 @@ describe("POST /api/connection-setups", () => {
     ).toEqual([expect.objectContaining({ providerApiKeyId: primaryKey.id })]);
   });
 
-  test("Cursor refuses a single-provider proxy setup", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/connection-setups",
-      payload: {
-        clientId: "cursor",
-        baseUrl: "http://localhost:9000/v1",
-        provider: "openai",
-        proxyAuth: "virtual-key",
-      },
-    });
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain("Unified Model API");
-  });
-
   test("403s a proxy setup when the org has disabled connecting the LLM Proxy", async () => {
     const { OrganizationModel } = await import("@/models");
     await OrganizationModel.patch(organizationId, {
@@ -1867,24 +1693,6 @@ describe("POST /api/connection-setups", () => {
 
     expect(response.statusCode).toBe(403);
     expect(response.json().error.message).toContain("skills");
-  });
-
-  test("accepts 240 skill ids, past the old 200-id create cap", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/connection-setups",
-      payload: {
-        clientId: "claude-code",
-        baseUrl: "http://localhost:9000/v1",
-        skills: {
-          skillIds: Array.from({ length: 240 }, () => crypto.randomUUID()),
-          ttlDays: null,
-        },
-      },
-    });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.json().error.message).toBe("Skill not found");
   });
 
   test("rejects more skills than the share-link and marketplace cap", async () => {

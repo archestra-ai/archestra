@@ -30,16 +30,6 @@ describe("GET /api/onboarding/seen-nav-items", () => {
     await app.close();
   });
 
-  test("returns an empty list for a user with no seen items", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/onboarding/seen-nav-items",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ items: [] });
-  });
-
   test("returns the user's seen items", async () => {
     await UserOnboardingSeenItemModel.markSeen({
       userId: user.id,

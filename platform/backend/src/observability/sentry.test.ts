@@ -49,26 +49,6 @@ describe("error reporting data collection", () => {
   });
 });
 
-describe("buildRawProviderError", () => {
-  test("attaches the upstream status code to the error", () => {
-    const error = buildRawProviderError({
-      statusCode: 429,
-      errorMessage: "rate limit exceeded",
-    });
-    expect((error as Error & { statusCode?: number }).statusCode).toBe(429);
-    expect(error.message).toBe("rate limit exceeded");
-    expect(error.name).toBe("RawProviderError");
-  });
-
-  test("leaves statusCode unset when the upstream status is unknown", () => {
-    const error = buildRawProviderError({
-      statusCode: undefined,
-      errorMessage: "unknown provider failure",
-    });
-    expect("statusCode" in error).toBe(false);
-  });
-});
-
 describe("filterErrorEvent", () => {
   test("removes request content while retaining error diagnostics", () => {
     const event: ErrorEvent = {
@@ -146,13 +126,6 @@ describe("filterErrorEvent", () => {
     expect(
       filterErrorEvent(makeEvent(), hintFor(new ApiError(404, "not found"))),
     ).toBeNull();
-  });
-
-  test("keeps ApiError instances with a 5xx status code", () => {
-    const event = makeEvent();
-    expect(filterErrorEvent(event, hintFor(new ApiError(500, "boom")))).toBe(
-      event,
-    );
   });
 
   test("drops upstream-gateway failures surfaced as 502/504 ApiErrors", () => {

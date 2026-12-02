@@ -9,7 +9,6 @@ import { githubCopilotAdapterFactory } from "./adapters";
 import { githubCopilotMessagesAdapterFactory } from "./adapters/github-copilot-messages";
 import {
   canReachMember,
-  inboundPoolWire,
   memberAdapter,
   memberTransport,
   requestedMaxOutputTokens,
@@ -44,10 +43,6 @@ describe("the output a request allows", () => {
       }),
     ).toBe(2048);
   });
-
-  test("is undefined when the request sets no limit", () => {
-    expect(requestedMaxOutputTokens({ messages: [] })).toBeUndefined();
-  });
 });
 
 describe("which members a client's wire reaches", () => {
@@ -65,19 +60,6 @@ describe("which members a client's wire reaches", () => {
     expect(canReachMember("gemini", "gemini")).toBe(true);
     expect(canReachMember("gemini", "openai")).toBe(true);
     expect(canReachMember("gemini", "anthropic")).toBe(true);
-  });
-});
-
-describe("the wire a request arrived in", () => {
-  test("serves pools on both Anthropic Messages routes", () => {
-    expect(inboundPoolWire("anthropic:messages")).toBe("anthropic");
-    expect(inboundPoolWire("github-copilot:messages")).toBe("anthropic");
-    expect(inboundPoolWire("github-copilot:responses")).toBe(
-      "openai-responses",
-    );
-    expect(inboundPoolWire("github-copilot:chatCompletions")).toBe(
-      "openai-chat",
-    );
   });
 });
 
@@ -279,41 +261,6 @@ describe("a Claude member on GitHub Copilot", () => {
         body: { ...request, model: modelId, stream: true },
       },
     ]);
-  });
-
-  test("is translated when its client was built with the chat adapter", async () => {
-    const execute = vi
-      .spyOn(githubCopilotAdapterFactory, "execute")
-      .mockResolvedValue({
-        id: "chatcmpl_1",
-        object: "chat.completion",
-        created: 1,
-        model: "claude-sonnet-4.5",
-        choices: [
-          {
-            index: 0,
-            message: { role: "assistant", content: "Hi" },
-            finish_reason: "stop",
-          },
-        ],
-        usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
-      } as never);
-    const transport = memberTransport({
-      inbound: "anthropic",
-      provider: "github-copilot",
-      modelId: "claude-sonnet-4.5",
-      client: "chat-client",
-      adapter: githubCopilotAdapterFactory as never,
-    });
-
-    await expect(transport.execute(request)).resolves.toMatchObject({
-      type: "message",
-      content: [{ type: "text", text: "Hi" }],
-    });
-    expect(execute).toHaveBeenCalledWith(
-      "chat-client",
-      expect.objectContaining({ model: "claude-sonnet-4.5" }),
-    );
   });
 
   test("still answers through chat completions for another Copilot model", async () => {

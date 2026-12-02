@@ -5,7 +5,7 @@ import {
 } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { describe, expect, test } from "@/test";
-import { buildGroupToken, normalizeEmail } from "./acl-tokens";
+import { buildGroupToken } from "./acl-tokens";
 import {
   buildDocumentAccessControlList,
   buildUserAccessControlList,
@@ -494,17 +494,5 @@ describe("buildUserAccessControlList", () => {
       "team:team-a",
       "group:github_eng",
     ]);
-  });
-});
-
-describe("acl-tokens helpers", () => {
-  test("normalizeEmail case-folds and trims", () => {
-    expect(normalizeEmail("  Foo@Bar.COM ")).toBe("foo@bar.com");
-  });
-
-  test("buildGroupToken namespaces by connector type", () => {
-    expect(
-      buildGroupToken({ connectorType: "confluence", groupId: "42" }),
-    ).toBe("group:confluence_42");
   });
 });

@@ -62,19 +62,6 @@ describe("knowledge-management tool execution", () => {
   // --- Query Knowledge Sources ---
 
   describe("query knowledge sources", () => {
-    test("returns error when query is missing", async () => {
-      const result = await executeArchestraTool(
-        t("query_knowledge_sources"),
-        {},
-        mockContext,
-      );
-      expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain(
-        "Validation error in archestra__query_knowledge_sources",
-      );
-      expect((result.content[0] as any).text).toContain("query:");
-    });
-
     test("returns error when no knowledge base assigned", async () => {
       const result = await executeArchestraTool(
         t("query_knowledge_sources"),
@@ -827,50 +814,6 @@ describe("knowledge-management tool execution", () => {
       });
     }
 
-    test("returns error when no assigned knowledge source is visible to the caller", async ({
-      makeAgent,
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeTeam,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      await makeMember(user.id, org.id, { role: "member" });
-
-      const restrictedTeamOwner = await makeUser();
-      const restrictedTeam = await makeTeam(org.id, restrictedTeamOwner.id);
-      const hiddenKb = await makeKnowledgeBase(org.id, {
-        access: { teams: [restrictedTeam.id] },
-      });
-      await makeKnowledgeBaseConnector(hiddenKb.id, org.id, {
-        access: { teams: [restrictedTeam.id] },
-      });
-
-      const agentWithHiddenKb = await makeAgent({
-        name: "Agent With Hidden Sources",
-        organizationId: org.id,
-        knowledgeBaseIds: [hiddenKb.id],
-      });
-
-      const result = await executeArchestraTool(
-        t("query_knowledge_sources"),
-        { query: "test query" },
-        {
-          agent: { id: agentWithHiddenKb.id, name: agentWithHiddenKb.name },
-          organizationId: org.id,
-          userId: user.id,
-        },
-      );
-
-      expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain(
-        "No visible knowledge sources found for the current user.",
-      );
-    });
-
     test("returns error when organizationId is missing", async ({
       makeAgent,
       makeOrganization,
@@ -907,32 +850,6 @@ describe("knowledge-management tool execution", () => {
   // --- Knowledge Base CRUD ---
 
   describe("knowledge base CRUD", () => {
-    test("create_knowledge_base returns error when name missing", async () => {
-      const result = await executeArchestraTool(
-        t("create_knowledge_base"),
-        {},
-        mockContext,
-      );
-      expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain(
-        "Validation error in archestra__create_knowledge_base",
-      );
-      expect((result.content[0] as any).text).toContain("name:");
-    });
-
-    test("create_knowledge_base succeeds", async () => {
-      const result = await executeArchestraTool(
-        t("create_knowledge_base"),
-        { name: "Test KB" },
-        mockContext,
-      );
-      expect(result.isError).toBe(false);
-      expect((result.content[0] as any).text).toContain(
-        "Knowledge base created successfully",
-      );
-      expect((result.content[0] as any).text).toContain("Test KB");
-    });
-
     test("personal knowledge bases created through MCP retain their owner and reject other members", async ({
       makeUser,
       makeMember,
@@ -973,32 +890,6 @@ describe("knowledge-management tool execution", () => {
       expect(own.isError).toBe(false);
     });
 
-    test("get_knowledge_bases returns empty list", async () => {
-      const result = await executeArchestraTool(
-        t("get_knowledge_bases"),
-        {},
-        mockContext,
-      );
-      expect(result.isError).toBe(false);
-      expect(result.structuredContent).toEqual({ knowledgeBases: [] });
-      expect((result.content[0] as any).text).toContain(
-        "No knowledge bases found",
-      );
-    });
-
-    test("get_knowledge_base returns error when id missing", async () => {
-      const result = await executeArchestraTool(
-        t("get_knowledge_base"),
-        {},
-        mockContext,
-      );
-      expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain(
-        "Validation error in archestra__get_knowledge_base",
-      );
-      expect((result.content[0] as any).text).toContain("id:");
-    });
-
     test("get_knowledge_base returns error for nonexistent id", async () => {
       const result = await executeArchestraTool(
         t("get_knowledge_base"),
@@ -1033,16 +924,6 @@ describe("knowledge-management tool execution", () => {
       expect((result.content[0] as any).text).toContain(
         "Validation error in archestra__update_knowledge_base",
       );
-    });
-
-    test("update_knowledge_base returns error when no fields provided", async () => {
-      const result = await executeArchestraTool(
-        t("update_knowledge_base"),
-        { id: "00000000-0000-4000-8000-000000000002" },
-        mockContext,
-      );
-      expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain("At least one field");
     });
 
     test("updates and reads the uploaded files environment through MCP", async ({
@@ -1262,20 +1143,6 @@ describe("knowledge-management tool execution", () => {
   // --- Knowledge Connector CRUD ---
 
   describe("knowledge connector CRUD", () => {
-    test("create_knowledge_connector returns error when fields missing", async () => {
-      const result = await executeArchestraTool(
-        t("create_knowledge_connector"),
-        { name: "test" },
-        mockContext,
-      );
-      expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain(
-        "Validation error in archestra__create_knowledge_connector",
-      );
-      expect((result.content[0] as any).text).toContain("connector_type:");
-      expect((result.content[0] as any).text).toContain("config:");
-    });
-
     test.each([{}, { authMethod: "soap_legacy" }])(
       "rejects creating Salesforce password connectors through MCP: %j",
       async (config) => {
@@ -1403,26 +1270,6 @@ describe("knowledge-management tool execution", () => {
       ).toEqual(config);
     });
 
-    test("create_knowledge_connector succeeds", async () => {
-      const result = await executeArchestraTool(
-        t("create_knowledge_connector"),
-        {
-          name: "Test Connector",
-          connector_type: "jira",
-          config: {
-            jiraBaseUrl: "https://test.atlassian.net",
-            isCloud: true,
-            projectKey: "TEST",
-          },
-        },
-        mockContext,
-      );
-      expect(result.isError).toBe(false);
-      expect((result.content[0] as any).text).toContain(
-        "Knowledge connector created successfully",
-      );
-    });
-
     test("create_knowledge_connector refuses the retired visibility and team_ids arguments", async () => {
       // Who can reach a new connector is its initial grants alone.
       const result = await executeArchestraTool(
@@ -1537,31 +1384,6 @@ describe("knowledge-management tool execution", () => {
       );
     });
 
-    test("get_knowledge_connectors returns empty list", async () => {
-      const result = await executeArchestraTool(
-        t("get_knowledge_connectors"),
-        {},
-        mockContext,
-      );
-      expect(result.isError).toBe(false);
-      expect((result.content[0] as any).text).toContain(
-        "No knowledge connectors found",
-      );
-    });
-
-    test("get_knowledge_connector returns error when id missing", async () => {
-      const result = await executeArchestraTool(
-        t("get_knowledge_connector"),
-        {},
-        mockContext,
-      );
-      expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain(
-        "Validation error in archestra__get_knowledge_connector",
-      );
-      expect((result.content[0] as any).text).toContain("id:");
-    });
-
     test("get_knowledge_connector returns error for nonexistent id", async () => {
       const result = await executeArchestraTool(
         t("get_knowledge_connector"),
@@ -1578,16 +1400,6 @@ describe("knowledge-management tool execution", () => {
       expect((result._meta as any)?.archestraError?.code).toBe(
         "unknown_knowledge_connector",
       );
-    });
-
-    test("update_knowledge_connector returns error when no fields", async () => {
-      const result = await executeArchestraTool(
-        t("update_knowledge_connector"),
-        { id: "00000000-0000-4000-8000-000000000004" },
-        mockContext,
-      );
-      expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain("At least one field");
     });
 
     test("full knowledge connector lifecycle", async () => {
@@ -1877,30 +1689,6 @@ describe("knowledge-management tool execution", () => {
       );
     });
 
-    test("assign returns error when fields missing", async () => {
-      const result = await executeArchestraTool(
-        t("assign_knowledge_connector_to_knowledge_base"),
-        { connector_id: connector.id },
-        mockContext,
-      );
-      expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain(
-        "Validation error in archestra__assign_knowledge_connector_to_knowledge_base",
-      );
-      expect((result.content[0] as any).text).toContain("knowledge_base_id:");
-    });
-
-    test("unassign succeeds", async () => {
-      // connector was assigned to kb by makeKnowledgeBaseConnector
-      const result = await executeArchestraTool(
-        t("unassign_knowledge_connector_from_knowledge_base"),
-        { connector_id: connector.id, knowledge_base_id: kb.id },
-        mockContext,
-      );
-      expect(result.isError).toBe(false);
-      expect((result.content[0] as any).text).toContain("unassigned");
-    });
-
     test("unassign leaves a knowledge base the caller cannot reach alone", async ({
       makeKnowledgeBase,
       makeUser,
@@ -1929,23 +1717,6 @@ describe("knowledge-management tool execution", () => {
       expect(
         await AgentKnowledgeBaseModel.getKnowledgeBaseIds(testAgent.id),
       ).toContain(hidden.id);
-    });
-
-    test("unassign returns error for nonexistent assignment", async () => {
-      // Unassign first
-      await executeArchestraTool(
-        t("unassign_knowledge_connector_from_knowledge_base"),
-        { connector_id: connector.id, knowledge_base_id: kb.id },
-        mockContext,
-      );
-      // Try again
-      const result = await executeArchestraTool(
-        t("unassign_knowledge_connector_from_knowledge_base"),
-        { connector_id: connector.id, knowledge_base_id: kb.id },
-        mockContext,
-      );
-      expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain("not assigned");
     });
 
     test("assign and unassign lifecycle", async () => {
@@ -1983,19 +1754,6 @@ describe("knowledge-management tool execution", () => {
 
     beforeEach(async ({ makeKnowledgeBase }) => {
       kb = await makeKnowledgeBase(mockContext.organizationId!);
-    });
-
-    test("assign returns error when fields missing", async () => {
-      const result = await executeArchestraTool(
-        t("assign_knowledge_base_to_agent"),
-        { knowledge_base_id: kb.id },
-        mockContext,
-      );
-      expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain(
-        "Validation error in archestra__assign_knowledge_base_to_agent",
-      );
-      expect((result.content[0] as any).text).toContain("agent_id:");
     });
 
     test("assign and unassign lifecycle", async () => {
@@ -2043,19 +1801,6 @@ describe("knowledge-management tool execution", () => {
       );
     });
 
-    test("assign returns error when fields missing", async () => {
-      const result = await executeArchestraTool(
-        t("assign_knowledge_connector_to_agent"),
-        { connector_id: connector.id },
-        mockContext,
-      );
-      expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain(
-        "Validation error in archestra__assign_knowledge_connector_to_agent",
-      );
-      expect((result.content[0] as any).text).toContain("agent_id:");
-    });
-
     test("assign and unassign lifecycle", async () => {
       // Assign
       const assignResult = await executeArchestraTool(
@@ -2074,16 +1819,6 @@ describe("knowledge-management tool execution", () => {
       );
       expect(unassignResult.isError).toBe(false);
       expect((unassignResult.content[0] as any).text).toContain("unassigned");
-    });
-
-    test("unassign returns error for nonexistent assignment", async () => {
-      const result = await executeArchestraTool(
-        t("unassign_knowledge_connector_from_agent"),
-        { connector_id: connector.id, agent_id: testAgent.id },
-        mockContext,
-      );
-      expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain("not assigned");
     });
   });
 

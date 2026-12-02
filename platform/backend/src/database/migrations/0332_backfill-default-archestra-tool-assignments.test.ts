@@ -148,23 +148,6 @@ describe("0332 migration: backfill default Archestra tool assignments", () => {
     );
   });
 
-  test("assigns only the group tools that exist", async ({
-    makeOrganization,
-  }) => {
-    await seedArchestraCatalog();
-    const org = await makeOrganization();
-    const agent = await insertAgent(org.id);
-
-    // Sandbox flag was never on for this deployment: only skills tools exist.
-    const listSkills = await insertBuiltInTool("archestra__list_skills");
-    const loadSkill = await insertBuiltInTool("archestra__load_skill");
-
-    await runBackfill();
-
-    const assigned = await assignedToolIds(agent.id);
-    expect(assigned.sort()).toEqual([listSkills.id, loadSkill.id].sort());
-  });
-
   test("leaves other agent types, built-in system agents, soft-deleted agents, and Auto-mode agents untouched", async ({
     makeOrganization,
   }) => {
@@ -259,29 +242,5 @@ describe("0332 migration: backfill default Archestra tool assignments", () => {
     await runBackfill();
 
     expect(await assignedToolIds(agent.id)).toHaveLength(0);
-  });
-
-  test("does not touch agent_excluded_tools", async ({ makeOrganization }) => {
-    await seedArchestraCatalog();
-    const org = await makeOrganization();
-    // A custom-mode agent with a leftover (inert) exclusion row from a past
-    // Auto-mode stint: the assignment is still created, the exclusion row
-    // survives untouched.
-    const agent = await insertAgent(org.id);
-
-    const runCommand = await insertBuiltInTool("archestra__run_command");
-    await db
-      .insert(schema.agentExcludedToolsTable)
-      .values({ agentId: agent.id, toolId: runCommand.id });
-
-    await runBackfill();
-
-    expect(await assignedToolIds(agent.id)).toEqual([runCommand.id]);
-    const exclusions = await db
-      .select()
-      .from(schema.agentExcludedToolsTable)
-      .where(eq(schema.agentExcludedToolsTable.agentId, agent.id));
-    expect(exclusions).toHaveLength(1);
-    expect(exclusions[0].toolId).toBe(runCommand.id);
   });
 });

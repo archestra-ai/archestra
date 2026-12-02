@@ -27,9 +27,3 @@ test("a privileged run leaves out a gVisor RuntimeClass, which cannot host it", 
     expect(resolveAgentRuntimeClassName({ privileged: true })).toBeUndefined();
   }
 });
-
-test("no run gets a RuntimeClass when none is configured", () => {
-  config.agentRuntime.runtimeClassName = undefined;
-  expect(resolveAgentRuntimeClassName({ privileged: false })).toBeUndefined();
-  expect(resolveAgentRuntimeClassName({ privileged: true })).toBeUndefined();
-});

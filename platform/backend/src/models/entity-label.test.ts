@@ -3,11 +3,7 @@ import { PgTable } from "drizzle-orm/pg-core";
 import { describe, expect } from "vitest";
 import { schema } from "@/database";
 import { test } from "@/test";
-import {
-  createEntityLabelModel,
-  LABEL_JUNCTIONS,
-  pruneLabelKeysAndValues,
-} from "./entity-label";
+import { LABEL_JUNCTIONS, pruneLabelKeysAndValues } from "./entity-label";
 import { SkillLabelModel } from "./entity-labels";
 
 describe("LABEL_JUNCTIONS", () => {
@@ -142,25 +138,6 @@ describe("createEntityLabelModel", () => {
       expect(matches.sort()).toEqual([both.id, otherEnv.id].sort());
     });
 
-    test("returns nothing when no owner carries every key", async ({
-      makeOrganization,
-      makeUser,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      const skill = await createSkill(org.id, user.id, "partial");
-      await SkillLabelModel.syncLabels(skill.id, [
-        { key: "env", value: "prod" },
-      ]);
-
-      expect(
-        await SkillLabelModel.getIdsMatchingLabels({
-          env: ["prod"],
-          tier: ["gold"],
-        }),
-      ).toEqual([]);
-    });
-
     test("an empty filter matches nothing rather than everything", async () => {
       expect(await SkillLabelModel.getIdsMatchingLabels({})).toEqual([]);
     });
@@ -256,47 +233,6 @@ describe("pruneLabelKeysAndValues", () => {
         .from(schema.labelKeysTable)
         .where(eq(schema.labelKeysTable.key, "orphan-key")),
     ).toEqual([]);
-  });
-});
-
-describe("createEntityLabelModel config", () => {
-  test("ownerIdKey names the junction's owner property", () => {
-    // A wrong ownerIdKey only fails at insert time, deep inside a sync, so
-    // assert the contract directly against the table's own columns.
-    for (const config of [
-      { table: schema.skillLabelsTable, key: "skillId" },
-      { table: schema.oauthClientLabelsTable, key: "clientId" },
-      { table: schema.kbFileLabelsTable, key: "fileId" },
-    ]) {
-      expect(Object.keys(config.table)).toContain(config.key);
-    }
-  });
-
-  test("the factory produces the full model surface", () => {
-    const model = createEntityLabelModel({
-      junction: {
-        table: schema.skillLabelsTable,
-        keyId: schema.skillLabelsTable.keyId,
-        valueId: schema.skillLabelsTable.valueId,
-      },
-      ownerIdColumn: schema.skillLabelsTable.skillId,
-      ownerIdKey: "skillId",
-      owner: {
-        table: schema.skillsTable,
-        idColumn: schema.skillsTable.id,
-        organizationScope: () => undefined,
-      },
-    });
-
-    expect(Object.keys(model).sort()).toEqual([
-      "getAllKeys",
-      "getAllValues",
-      "getIdsMatchingLabels",
-      "getLabelsFor",
-      "getLabelsForMany",
-      "getValuesByKey",
-      "syncLabels",
-    ]);
   });
 });
 

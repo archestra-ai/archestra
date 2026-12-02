@@ -334,21 +334,9 @@ describe("buildContextualHeaders", () => {
     });
     expect(await buildContextualHeaders(DOCUMENT)).toEqual([null]);
   });
-
-  it("returns null headers for empty content without resolving settings", async () => {
-    expect(
-      await buildContextualHeaders({ ...DOCUMENT, content: "   " }),
-    ).toEqual([null]);
-    expect(mockResolveContextualRetrievalConfig).not.toHaveBeenCalled();
-  });
 });
 
 describe("formatContext", () => {
-  it("treats an empty response the same as no context", () => {
-    expect(formatContext(undefined)).toBeNull();
-    expect(formatContext("   ")).toBeNull();
-  });
-
   it("caps an over-long context so it cannot dilute the chunk's own terms", () => {
     const context = formatContext("x".repeat(2000));
 

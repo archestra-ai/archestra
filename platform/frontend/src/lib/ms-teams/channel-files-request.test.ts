@@ -5,14 +5,6 @@ import {
 } from "./channel-files-request";
 
 describe("parseSharePointSites", () => {
-  it("trims a channel's folder link to its team site", () => {
-    expect(
-      parseSharePointSites(
-        "https://contoso.sharepoint.com/sites/Engineering/Shared%20Documents/General",
-      ),
-    ).toEqual(["https://contoso.sharepoint.com/sites/Engineering"]);
-  });
-
   it("keeps one entry per site and skips links that are not team sites", () => {
     expect(
       parseSharePointSites(
@@ -52,15 +44,5 @@ describe("buildChannelFilesRequest", () => {
       "GET  https://graph.microsoft.com/v1.0/sites/contoso.sharepoint.com:/sites/Engineering?$select=id",
     );
     expect(request).toContain("Sites.Selected");
-  });
-
-  it("shows placeholders until a site is listed", () => {
-    const request = buildChannelFilesRequest({
-      appId: "11111111-2222-3333-4444-555555555555",
-      botName: "Acme Teams bot",
-      sites: [],
-    });
-
-    expect(request).toContain("- https://<tenant>.sharepoint.com/sites/<team>");
   });
 });

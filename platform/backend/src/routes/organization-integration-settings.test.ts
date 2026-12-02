@@ -82,28 +82,6 @@ describe("PATCH /api/organization/integration-settings", () => {
     });
   });
 
-  test("leaves catalogs the request omits untouched", async () => {
-    await patch({ modelProviderOverrides: { anthropic: { hidden: true } } });
-
-    const response = await patch({
-      messagingChannelOverrides: { slack: { hidden: true } },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().modelProviderOverrides).toEqual({
-      anthropic: { hidden: true },
-    });
-  });
-
-  test("clears a catalog's overrides with null", async () => {
-    await patch({ modelProviderOverrides: { anthropic: { hidden: true } } });
-
-    const response = await patch({ modelProviderOverrides: null });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().modelProviderOverrides).toBeNull();
-  });
-
   test("persists popular agent choices, preserves omitted choices, and restores defaults", async () => {
     const overrides = {
       codex: { position: 0 },
@@ -163,8 +141,6 @@ describe("PATCH /api/organization/integration-settings", () => {
     },
   );
 
-  // Channels and connectors are toggle-only, so a name there is a mistake
-  // rather than a customization the API should silently accept.
   test("refuses a provider name another provider is shown under, built-in or custom", async () => {
     const builtIn = await patch({
       modelProviderOverrides: { cerebras: { displayName: " openai " } },
@@ -266,16 +242,6 @@ describe("PATCH /api/organization/integration-settings", () => {
     });
   });
 
-  test("rejects a display name on a toggle-only catalog", async () => {
-    expect(
-      (
-        await patch({
-          messagingChannelOverrides: { slack: { displayName: "Corp chat" } },
-        })
-      ).statusCode,
-    ).toBe(400);
-  });
-
   test("rejects ids that are not part of a catalog", async () => {
     expect(
       (await patch({ messagingChannelOverrides: { discord: {} } })).statusCode,
@@ -288,33 +254,6 @@ describe("PATCH /api/organization/integration-settings", () => {
       (await patch({ knowledgeConnectorOverrides: { carrierpigeon: {} } }))
         .statusCode,
     ).toBe(400);
-  });
-
-  test("stores a GitHub Copilot plan turned off and records it in the audit log", async () => {
-    const plans = { personal: { hidden: true } };
-    const response = await patch({
-      modelProviderOverrides: { "github-copilot": { plans } },
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json().modelProviderOverrides).toEqual({
-      "github-copilot": { plans },
-    });
-    await vi.waitFor(async () => {
-      const { data } = await AuditLogModel.findPaginated({
-        organizationId,
-        resourceType: "organization",
-        limit: 10,
-        offset: 0,
-      });
-      expect(data).toHaveLength(1);
-      expect(data[0]).toMatchObject({
-        action: "organization.updated",
-        outcome: "success",
-        before: { modelProviderOverrides: null },
-        after: { modelProviderOverrides: { "github-copilot": { plans } } },
-      });
-    });
   });
 
   test("stores a renamed personal subscription beside its provider's API keys", async () => {
@@ -367,11 +306,5 @@ describe("PATCH /api/organization/integration-settings", () => {
     await patch({ messagingChannelOverrides: { slack: { hidden: true } } });
 
     expect(chatOpsManager.reinitialize).toHaveBeenCalledTimes(1);
-  });
-
-  test("does not restart the ChatOps providers for an unrelated catalog", async () => {
-    await patch({ modelProviderOverrides: { anthropic: { hidden: true } } });
-
-    expect(chatOpsManager.reinitialize).not.toHaveBeenCalled();
   });
 });

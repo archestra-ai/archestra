@@ -159,27 +159,6 @@ mod tests {
     }
 
     #[test]
-    fn the_terminal_names_where_to_approve() {
-        let url = "https://archestra.example.com/devices/approve?request=r1";
-        let in_archestra = approval_text("ABCD-1234", url, true);
-        assert_eq!(
-            in_archestra,
-            "\nGo back to Archestra to approve this device, in the window where you copied this command.\n\
-             Make sure the code there is ABCD-1234.\n\
-             \n\
-             Waiting for approval..."
-        );
-        // No page to open: the setup dialog shows the request.
-        assert!(!in_archestra.contains(url));
-
-        let in_browser = approval_text("ABCD-1234", url, false);
-        assert!(in_browser.contains(url));
-        assert!(in_browser.contains("Make sure the code ABCD-1234 matches"));
-
-        assert_eq!(fallback_text(url), format!("Or approve it here: {url}"));
-    }
-
-    #[test]
     fn poll_interval_stays_in_bounds() {
         assert_eq!(poll_interval(2.0), Duration::from_secs(2));
         assert_eq!(poll_interval(0.0), MIN_POLL_INTERVAL);

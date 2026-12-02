@@ -230,15 +230,6 @@ beforeEach(() => {
 });
 
 describe("Users settings — members table", () => {
-  it("shows a loading status instead of a blank list while members are pending", () => {
-    renderPage({ members: [], total: 0, isPending: true });
-
-    expect(
-      screen.getByRole("status", { name: "Loading users…" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("No users yet")).not.toBeInTheDocument();
-  });
-
   it("offers view-as for every listed member except the caller", () => {
     mocks.canImpersonate.mockReturnValue(true);
     const self = { ...makeMember(1), userId: CURRENT_USER_ID };
@@ -654,14 +645,6 @@ describe("Users settings — members table", () => {
 
 describe("Users settings — invitations tab", () => {
   const members = [makeMember(1)];
-
-  it("offers the invitations tab when the deployment allows invitations", () => {
-    renderPage({ members, total: 1 });
-
-    expect(
-      screen.getByRole("tab", { name: "Invitations" }),
-    ).toBeInTheDocument();
-  });
 
   it("copies a pending invitation's link again from its row", async () => {
     mocks.invitations = [

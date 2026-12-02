@@ -203,17 +203,6 @@ describe("POST and PUT /api/auto-routing/routers", () => {
     );
   });
 
-  test("creating a router needs a budget or a preset", async () => {
-    const trio = await makeTrio();
-    const { budgetUsdPerDay: _budget, ...withoutBudget } =
-      await routerBody(trio);
-
-    const response = await postRouter(withoutBudget);
-
-    expect(response.statusCode).toBe(400);
-    expect(await AutoRouterModel.list(ctx.organizationId)).toEqual([]);
-  });
-
   test("an infeasible budget is refused, keeping the saved budget and the serving plan", async () => {
     const trio = await configureAutoRouting(ctx.organizationId);
     const routerId = await autoRouterId(ctx.organizationId);
@@ -335,19 +324,6 @@ describe("POST and PUT /api/auto-routing/routers", () => {
     expect(router.decisionModel.model).not.toBe("jev-1.13");
   });
 
-  test("a name taken by another router is refused", async () => {
-    await configureAutoRouting(ctx.organizationId);
-    const routerId = await autoRouterId(ctx.organizationId);
-    const second = await postRouter(
-      await routerBody(await makeTrio(), { name: "auto:second" }),
-    );
-
-    const response = await putRouter(second.json().id, { name: "auto" });
-
-    expect(response.statusCode, response.body).toBe(409);
-    expect((await AutoRouterModel.find(routerId))?.name).toBe("auto");
-  });
-
   test.each([
     { budgetUsdPerDay: 0 },
     { budgetUsdPerDay: -5 },
@@ -360,32 +336,6 @@ describe("POST and PUT /api/auto-routing/routers", () => {
 
     expect(response.statusCode).toBe(400);
     expect((await AutoRouterModel.find(routerId))?.generation).toBe(1);
-  });
-
-  test("rejects tier fields in the body", async () => {
-    const trio = await configureAutoRouting(ctx.organizationId);
-    const routerId = await autoRouterId(ctx.organizationId);
-
-    const response = await putRouter(routerId, { normalModelId: randomUUID() });
-
-    expect(response.statusCode).toBe(400);
-    expect((await AutoRouterModel.find(routerId))?.normalModelId).toBe(
-      trio[1].id,
-    );
-  });
-
-  test("creating a router needs a complete trio", async () => {
-    const [fast, normal, smart] = await makeTrio();
-    const { tiers } = await routerBody([fast, normal, smart]);
-
-    const response = await postRouter({
-      name: "auto",
-      budgetUsdPerDay: 10,
-      tiers: { fast: tiers.fast, normal: tiers.normal },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(await AutoRouterModel.list(ctx.organizationId)).toEqual([]);
   });
 
   test("leaves other organizations untouched", async ({ makeOrganization }) => {

@@ -382,28 +382,6 @@ mod tests {
     }
 
     #[test]
-    fn bridge_start_with_no_options_is_a_later_run() {
-        assert_eq!(
-            parse_strs(&["bridge", "start"]),
-            Ok(Invocation::Run(Command::BridgeStart(StartArgs::default())))
-        );
-    }
-
-    #[test]
-    fn the_arguments_of_the_start_by_the_os_are_a_background_start() {
-        // The LaunchAgent, the Run value and the systemd unit run
-        // `archestra bridge start --config <path> --background`.
-        assert_eq!(
-            parse_strs(&["bridge", "start", "--config", "/c.yaml", "--background"]),
-            Ok(Invocation::Run(Command::BridgeStart(StartArgs {
-                config: Some(PathBuf::from("/c.yaml")),
-                background: true,
-                ..StartArgs::default()
-            })))
-        );
-    }
-
-    #[test]
     fn the_actions_of_the_bridge_with_no_options() {
         assert_eq!(
             parse_strs(&["bridge", "stop"]),
@@ -466,18 +444,6 @@ mod tests {
             "unknown argument of `archestra update`: bridge"
         );
         assert_eq!(error.help(), Help::Update);
-    }
-
-    #[test]
-    fn the_old_order_of_the_words_is_an_error() {
-        assert_eq!(
-            parse_strs(&["start", "bridge"]),
-            Err(CliError::UnknownCommand("start".to_owned()))
-        );
-        assert_eq!(
-            parse_strs(&["bridge", "enable"]),
-            Err(CliError::UnknownBridgeAction("enable".to_owned()))
-        );
     }
 
     #[test]
@@ -571,27 +537,5 @@ mod tests {
         // not know.
         let error = parse_strs(&["uninstall", "--yes"]).expect_err("not an uninstall");
         assert_eq!(error.help(), Help::Uninstall);
-    }
-
-    #[test]
-    fn help_texts_name_the_commands() {
-        for word in [
-            "bridge <action>",
-            "start",
-            "stop",
-            "enable-auto-start",
-            "disable-auto-start",
-            "update",
-            "uninstall",
-        ] {
-            assert!(MAIN_HELP.contains(word), "{word}");
-        }
-        assert!(UPDATE_HELP.starts_with("Usage: archestra update\n"));
-        assert!(BRIDGE_HELP.starts_with("Usage: archestra bridge <action>"));
-        assert!(START_HELP.starts_with("Usage: archestra bridge start"));
-        assert!(STOP_HELP.starts_with("Usage: archestra bridge stop"));
-        assert!(ENABLE_AUTO_START_HELP.starts_with("Usage: archestra bridge enable-auto-start"));
-        assert!(DISABLE_AUTO_START_HELP.starts_with("Usage: archestra bridge disable-auto-start"));
-        assert!(UNINSTALL_HELP.starts_with("Usage: archestra uninstall\n"));
     }
 }

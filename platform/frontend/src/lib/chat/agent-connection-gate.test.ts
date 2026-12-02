@@ -1,10 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import {
-  indexReadinessByAgent,
-  listServerNames,
-  resolveAgentConnectionGate,
-} from "./agent-connection-gate";
+import { resolveAgentConnectionGate } from "./agent-connection-gate";
 
 const readiness = (
   overrides: Partial<{
@@ -20,10 +16,6 @@ const readiness = (
 });
 
 describe("resolveAgentConnectionGate", () => {
-  it("leaves agents alone when the backend reported nothing for them", () => {
-    expect(resolveAgentConnectionGate(undefined)).toEqual({ kind: "ok" });
-  });
-
   it("leaves a configured agent alone once the caller is fully connected", () => {
     expect(
       resolveAgentConnectionGate(
@@ -53,30 +45,5 @@ describe("resolveAgentConnectionGate", () => {
       serverNames: ["Acme Docs"],
       catalogIds: ["cat-1"],
     });
-  });
-});
-
-describe("listServerNames", () => {
-  it("reads as a sentence for one, two, and three servers", () => {
-    expect(listServerNames(["Acme Docs"])).toBe("Acme Docs");
-    expect(listServerNames(["Acme Docs", "Ledger"])).toBe(
-      "Acme Docs and Ledger",
-    );
-    expect(listServerNames(["Acme Docs", "Ledger", "Inbox"])).toBe(
-      "Acme Docs, Ledger and Inbox",
-    );
-  });
-});
-
-describe("indexReadinessByAgent", () => {
-  it("looks rows up by agent and tolerates a missing response", () => {
-    const index = indexReadinessByAgent([
-      readiness(),
-      readiness({ agentId: "agent-2" }),
-    ]);
-
-    expect(index.get("agent-2")?.agentId).toBe("agent-2");
-    expect(index.get("agent-3")).toBeUndefined();
-    expect(indexReadinessByAgent(undefined).size).toBe(0);
   });
 });

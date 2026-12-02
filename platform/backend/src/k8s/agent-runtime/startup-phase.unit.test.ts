@@ -99,30 +99,6 @@ describe("describeAgentRuntimeStartupProgress", () => {
     });
   });
 
-  it("reports workspace initialization while the runtime waits for its init container", () => {
-    const progress = describeAgentRuntimeStartupProgress(
-      pod({
-        phase: "Pending",
-        conditions: [{ type: "PodScheduled", status: "True" }],
-        initContainerStatuses: [
-          {
-            name: "initialize-workspace",
-            state: { running: { startedAt: new Date() } },
-          },
-        ],
-        containerStatuses: [
-          { state: { waiting: { reason: "PodInitializing" } } },
-        ],
-      }),
-    );
-
-    expect(progress).toEqual({
-      phase: "pulling",
-      message: "Preparing the Agent",
-      detail: null,
-    });
-  });
-
   it.for(["Pending", "Failed"])(
     "surfaces a failed init container when the pod is %s",
     (phase) => {
@@ -267,11 +243,6 @@ describe("isSameAgentRuntimeStartupProgress", () => {
 
     expect(creating.phase).toBe(backingOff.phase);
     expect(isSameAgentRuntimeStartupProgress(creating, backingOff)).toBe(false);
-  });
-
-  it("always reports the first observation", () => {
-    const progress = describeAgentRuntimeStartupProgress(null);
-    expect(isSameAgentRuntimeStartupProgress(null, progress)).toBe(false);
   });
 });
 

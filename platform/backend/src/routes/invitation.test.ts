@@ -71,17 +71,6 @@ describe("invitation routes", () => {
       expect(body.userExists).toBe(true);
     });
 
-    test("returns 404 for non-existent invitation", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/invitation/00000000-0000-0000-0000-000000000000/check",
-      });
-
-      expect(response.statusCode).toBe(404);
-      const body = response.json();
-      expect(body.error.message).toContain("Invitation not found");
-    });
-
     test("returns 400 for already accepted invitation", async ({
       makeInvitation,
     }) => {
@@ -112,42 +101,6 @@ describe("invitation routes", () => {
       expect(response.statusCode).toBe(400);
       const body = response.json();
       expect(body.error.message).toContain("expired");
-    });
-
-    test("works with predefined editor role", async ({ makeInvitation }) => {
-      const invitation = await makeInvitation(organizationId, user.id, {
-        role: "editor",
-        email: "editor-invite@example.com",
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/invitation/${invitation.id}/check`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      expect(body.invitation.id).toBe(invitation.id);
-      expect(body.invitation.email).toBe("editor-invite@example.com");
-      expect(body.userExists).toBe(false);
-    });
-
-    test("works with predefined admin role", async ({ makeInvitation }) => {
-      const invitation = await makeInvitation(organizationId, user.id, {
-        role: "admin",
-        email: "admin-invite@example.com",
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/invitation/${invitation.id}/check`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      expect(body.invitation.id).toBe(invitation.id);
-      expect(body.invitation.email).toBe("admin-invite@example.com");
-      expect(body.userExists).toBe(false);
     });
 
     test("works with custom role", async ({

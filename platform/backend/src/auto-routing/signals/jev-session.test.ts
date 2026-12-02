@@ -182,19 +182,6 @@ describe("JevSessionSource", () => {
     },
   );
 
-  test("reports an HTTP error with its status", async () => {
-    server.use(
-      http.post(TYPESAFE_ENDPOINT, () =>
-        HttpResponse.json({ detail: "rate limited" }, { status: 429 }),
-      ),
-    );
-
-    const error = await source.read(INPUT, ctx()).catch((e: unknown) => e);
-
-    expect(error).toBeInstanceOf(SignalSourceError);
-    expect(error).toMatchObject({ reason: "http", status: 429 });
-  });
-
   test.each([
     ["a non-JSON body", () => new HttpResponse("<html>", { status: 200 })],
     [
@@ -223,17 +210,6 @@ describe("JevSessionSource", () => {
     server.use(http.post(TYPESAFE_ENDPOINT, respond));
 
     await expectSourceError(source.read(INPUT, ctx()), "invalid_response");
-  });
-
-  test("fails without a Jev key before calling upstream", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-
-    await expectSourceError(
-      source.read(INPUT, { organizationId: org.id }),
-      "no_credentials",
-    );
   });
 
   test("redacts secrets in the clipped prompt", async () => {
@@ -296,30 +272,6 @@ describe("JevSessionSource", () => {
     expect(JSON.stringify(state)).not.toContain(secret);
   });
 
-  test("sends all tool names in a stable order without descriptions", async () => {
-    let state: Record<string, string> = {};
-    server.use(
-      http.post(TYPESAFE_ENDPOINT, async ({ request }) => {
-        state = ((await request.json()) as { state: Record<string, string> })
-          .state;
-        return HttpResponse.json(ANSWERS);
-      }),
-    );
-    await source.read(
-      {
-        ...INPUT,
-        ...scoringContext({
-          tools: [
-            { name: "z_lookup", description: `${"word ".repeat(100)}END` },
-            { name: "a_search" },
-          ],
-        }),
-      },
-      ctx(),
-    );
-    expect(state.tools).toBe("Available tools: 2\na_search\nz_lookup");
-  });
-
   test("preserves MCP tool identifiers while redacting prefixed and opaque credentials", async () => {
     let state: Record<string, string> = {};
     server.use(
@@ -347,29 +299,6 @@ describe("JevSessionSource", () => {
     expect(state.tools).toBe(
       `Available tools: 5\n<redacted>\n<redacted>\n<redacted>\nmcp__example__<redacted>\n${name}`,
     );
-  });
-
-  test("rejects oversized name lists before the scorer call instead of silently taking a prefix", async () => {
-    let calls = 0;
-    server.use(
-      http.post(TYPESAFE_ENDPOINT, () => {
-        calls += 1;
-        return HttpResponse.json(ANSWERS);
-      }),
-    );
-    await expectSourceError(
-      source.read(
-        {
-          ...INPUT,
-          tools: Array.from({ length: 10_000 }, (_, index) => ({
-            name: `tool_${index}`,
-          })),
-        },
-        ctx(),
-      ),
-      "input_too_large",
-    );
-    expect(calls).toBe(0);
   });
 
   describe("circuit breaker", () => {

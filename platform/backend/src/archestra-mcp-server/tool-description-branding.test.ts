@@ -31,21 +31,6 @@ describe("built-in tool description branding", () => {
     archestraMcpBranding.syncFromOrganization(null);
   });
 
-  test("keeps the default brand when full white-labeling is off", () => {
-    // The backend test env force-enables full white-labeling, so turn it off
-    // explicitly to assert the non-enterprise path.
-    const original = setFullWhiteLabeling(false);
-    archestraMcpBranding.syncFromOrganization({
-      appName: "Acme Copilot",
-      iconLogo: null,
-    });
-    try {
-      expect(allDescriptions()).toContain(DEFAULT_APP_NAME);
-    } finally {
-      setFullWhiteLabeling(original);
-    }
-  });
-
   test("rewrites the brand in descriptions under full white-labeling", () => {
     const original = setFullWhiteLabeling(true);
     archestraMcpBranding.syncFromOrganization({

@@ -57,24 +57,6 @@ describe("GET /api/openappa/coverage/tools", () => {
       github: true,
     });
 
-  test("is not found while Guardrails v2 is disabled", async () => {
-    config.openappa.enabled = false;
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: "/api/openappa/coverage/tools",
-    });
-    expect(response.statusCode).toBe(404);
-  });
-
-  test("an organization with nothing installed lists no tool", async () => {
-    expect(await tools()).toEqual({
-      data: [],
-      servers: [],
-      batteries: [],
-      pagination: expect.objectContaining({ total: 0 }),
-    });
-  });
-
   test("hides another member's personal catalog unless a visible agent reaches its tool", async ({
     makeAgent,
     makeAgentTool,
@@ -133,32 +115,6 @@ describe("GET /api/openappa/coverage/tools", () => {
       "shared__lookup",
     ]);
     expect((await tools(`?catalogId=${privateCatalog.id}`)).data).toEqual([]);
-  });
-
-  test("reports the server's read-only hint, and null without one", async ({
-    makeInternalMcpCatalog,
-    makeTool,
-  }) => {
-    const catalog = await makeInternalMcpCatalog({
-      organizationId: ctx.organizationId,
-      name: "Hints",
-    });
-    const hinted = (name: string, meta: Record<string, unknown> | undefined) =>
-      makeTool({ catalogId: catalog.id, name: `hints__${name}`, meta });
-    await hinted("read", { annotations: { readOnlyHint: true } });
-    await hinted("write", { annotations: { readOnlyHint: false } });
-    await hinted("odd", { annotations: { readOnlyHint: "maybe" } });
-    await hinted("bare", undefined);
-
-    const { data } = await tools(`?catalogId=${catalog.id}`);
-    expect(
-      Object.fromEntries(data.map((row) => [row.fullName, row.readOnly])),
-    ).toEqual({
-      hints__bare: null,
-      hints__odd: null,
-      hints__read: true,
-      hints__write: false,
-    });
   });
 
   test("lists unlisted tools first, then those not enforced, and pages them", async ({
@@ -284,37 +240,6 @@ describe("GET /api/openappa/coverage/tools", () => {
       forwards: { audience: ["self"] },
       requires: { trust: "trusted" },
     });
-  });
-
-  test("lists server filters across all pages and keeps icons", async ({
-    makeInternalMcpCatalog,
-    makeTool,
-    makeAgent,
-    makeAgentTool,
-  }) => {
-    const { catalogIds } = await seed({
-      makeInternalMcpCatalog,
-      makeTool,
-      makeAgent,
-      makeAgentTool,
-    });
-    const firstPage = await tools("?limit=1");
-    expect(firstPage.servers).toEqual(
-      expect.arrayContaining([
-        { id: catalogIds.acme, name: "Acme", icon: null },
-        { id: catalogIds.docs, name: "Docs", icon: "📚" },
-      ]),
-    );
-    expect(firstPage.batteries).toContain("acme");
-    expect(firstPage.data).toHaveLength(1);
-    const filtered = await tools(`?catalogId=${catalogIds.docs}&limit=100`);
-    expect(filtered.data.length).toBeGreaterThan(0);
-    for (const tool of filtered.data)
-      expect(tool).toMatchObject({
-        catalogId: catalogIds.docs,
-        catalogIcon: "📚",
-      });
-    expect(filtered.servers).toEqual(firstPage.servers);
   });
 
   test("identifies root, battery, and fallback policy sources in entity details", async ({

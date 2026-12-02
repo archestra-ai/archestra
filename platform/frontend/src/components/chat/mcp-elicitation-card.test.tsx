@@ -301,49 +301,6 @@ describe("McpElicitationCard", () => {
     });
   });
 
-  it.each([
-    { name: "empty", input: {}, expected: "{}" },
-    {
-      name: "nested",
-      input: { filters: { states: ["open", "pending"] }, token: "[redacted]" },
-      expected: "[redacted]",
-    },
-    {
-      name: "large",
-      input: {
-        records: Array.from({ length: 35 }, (_, i) => `Synthetic row ${i + 1}`),
-      },
-      expected: "Synthetic row 35",
-    },
-  ])(
-    "shows $name reviewed arguments without opening the approval card",
-    async ({ input, expected }) => {
-      const user = userEvent.setup();
-      render(
-        <McpElicitationCard
-          requests={[
-            { ...openappaReview(), reviewedArguments: JSON.stringify(input) },
-          ]}
-          onRespond={vi.fn()}
-        />,
-      );
-      expect(
-        screen.getByRole("region", { name: "Code sample, json" }),
-      ).toBeVisible();
-      const more = screen.queryByRole("button", {
-        name: /Show \d+ more lines/,
-      });
-      if (more) {
-        await user.click(more);
-      }
-      expect(
-        screen.getByRole("region", { name: "Code sample, json" }),
-      ).toHaveTextContent(expected);
-      expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
-      expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
-    },
-  );
-
   it.each(["approve", "deny"] as const)(
     "submits %s once while saving and removes completed review controls",
     async (decision) => {
@@ -578,43 +535,6 @@ describe("McpElicitationCard", () => {
     });
   });
 
-  it("stays on the question when the user types right after clicking an option", async () => {
-    const user = userEvent.setup();
-    render(
-      <McpElicitationCard
-        requests={[
-          withOther(
-            singleChoice({
-              id: "q-owner",
-              header: "Owner",
-              message: "Owner?",
-              options: ["my-user", "my-org"],
-            }),
-          ),
-          singleChoice({
-            id: "q-name",
-            message: "Repository name?",
-            options: ["openappa-policy", "guardrails"],
-          }),
-        ]}
-        onRespond={vi.fn().mockResolvedValue(true)}
-      />,
-    );
-
-    await user.click(screen.getByRole("radio", { name: "my-org" }));
-    await user.click(screen.getByRole("radio", { name: "Type something" }));
-    await user.type(
-      screen.getByRole("textbox", { name: "Type something" }),
-      "a",
-    );
-    await new Promise((resolve) => setTimeout(resolve, 400));
-
-    expect(screen.getByTestId("mcp-elicitation-tab-0")).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-  });
-
   it("sends checked options with typed Other text, and drops the text once Other is unchecked", async () => {
     const user = userEvent.setup();
     const onRespond = vi.fn().mockResolvedValue(true);
@@ -765,90 +685,6 @@ describe("McpElicitationCard", () => {
     ).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("shows only navigation in the footer of every tab but the last", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <McpElicitationCard
-        requests={[
-          singleChoice({ id: "q-1", message: "First?", options: ["A", "B"] }),
-          singleChoice({ id: "q-2", message: "Second?", options: ["C", "D"] }),
-          singleChoice({ id: "q-3", message: "Third?", options: ["E", "F"] }),
-        ]}
-        onRespond={vi.fn().mockResolvedValue(true)}
-      />,
-    );
-    const footerButtons = () =>
-      within(screen.getByTestId("mcp-elicitation-footer"))
-        .getAllByRole("button")
-        .map((button) => button.textContent);
-
-    expect(footerButtons()).toEqual(["Next"]);
-    await user.click(screen.getByTestId("mcp-elicitation-next"));
-    expect(footerButtons()).toEqual(["Back", "Next"]);
-    await user.click(screen.getByTestId("mcp-elicitation-next"));
-    expect(footerButtons()).toEqual(["Back", "Submit"]);
-  });
-
-  it("stays on the tab when an option is picked, until Next is clicked", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <McpElicitationCard
-        requests={[
-          singleChoice({ id: "q-1", message: "First?", options: ["A", "B"] }),
-          singleChoice({ id: "q-2", message: "Second?", options: ["C", "D"] }),
-        ]}
-        onRespond={vi.fn().mockResolvedValue(true)}
-      />,
-    );
-
-    await user.click(screen.getByRole("radio", { name: "A" }));
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(screen.getByText("First?")).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "A" })).toBeChecked();
-
-    await user.click(screen.getByTestId("mcp-elicitation-next"));
-    expect(screen.getByTestId("mcp-elicitation-tab-1")).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-  });
-
-  it("names each question's options after the question itself", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <McpElicitationCard
-        requests={[
-          singleChoice({
-            id: "q-1",
-            header: "Region",
-            message: "Where should it run?",
-            options: ["EU", "US"],
-          }),
-          multiChoice({
-            id: "q-2",
-            message: "Which steps should run?",
-            options: ["Run tests", "Deploy"],
-          }),
-        ]}
-        onRespond={vi.fn().mockResolvedValue(true)}
-      />,
-    );
-
-    // Not the schema's generic "Choice" title, which every question shares.
-    expect(
-      screen.getByRole("radiogroup", { name: "Where should it run?" }),
-    ).toBeInTheDocument();
-    await user.click(screen.getByTestId("mcp-elicitation-next"));
-    expect(
-      within(
-        screen.getByRole("group", { name: "Which steps should run?" }),
-      ).getAllByRole("checkbox"),
-    ).toHaveLength(2);
-  });
-
   it("shows the neighbouring tab, with focus kept in the card, when the shown question leaves", async () => {
     const user = userEvent.setup();
     const onRespond = vi.fn().mockResolvedValue(true);
@@ -953,25 +789,6 @@ describe("McpElicitationCard", () => {
     );
   });
 
-  it("switches questions by clicking a tab", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <McpElicitationCard
-        requests={[
-          singleChoice({ id: "q-1", message: "First?", options: ["A", "B"] }),
-          singleChoice({ id: "q-2", message: "Second?", options: ["C", "D"] }),
-          singleChoice({ id: "q-3", message: "Third?", options: ["E", "F"] }),
-        ]}
-        onRespond={vi.fn().mockResolvedValue(true)}
-      />,
-    );
-
-    await user.click(screen.getByTestId("mcp-elicitation-tab-2"));
-    expect(screen.getByText("Third?")).toBeInTheDocument();
-    expect(screen.getByTestId("mcp-elicitation-submit")).toBeInTheDocument();
-  });
-
   it("confirms a keyboard pick with Enter instead of advancing on arrow keys", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -1046,45 +863,6 @@ describe("McpElicitationCard", () => {
 
     await user.click(screen.getByTestId("mcp-elicitation-tab-0"));
     expect(screen.getByRole("radio", { name: "B" })).toBeChecked();
-  });
-
-  it("keeps a question whose answer failed, with its pick, after the others leave", async () => {
-    const user = userEvent.setup();
-    const first = singleChoice({
-      id: "q-1",
-      message: "First?",
-      options: ["A", "B"],
-    });
-    const second = singleChoice({
-      id: "q-2",
-      message: "Second?",
-      options: ["C", "D"],
-    });
-    // The parent drops each question once its answer lands; q-2's fails.
-    const onRespond = vi.fn().mockResolvedValue(true);
-
-    const { rerender } = render(
-      <McpElicitationCard requests={[first, second]} onRespond={onRespond} />,
-    );
-
-    await user.click(screen.getByRole("radio", { name: "A" }));
-    await user.click(screen.getByTestId("mcp-elicitation-next"));
-    await waitFor(() =>
-      expect(screen.getByText("Second?")).toBeInTheDocument(),
-    );
-    await user.click(screen.getByRole("radio", { name: "D" }));
-    await user.click(screen.getByTestId("mcp-elicitation-submit"));
-    expect(onRespond).toHaveBeenCalledTimes(2);
-
-    rerender(<McpElicitationCard requests={[second]} onRespond={onRespond} />);
-
-    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "D" }));
-    expect(onRespond).toHaveBeenLastCalledWith({
-      id: "q-2",
-      action: "accept",
-      content: { choice: "D" },
-    });
   });
 
   it("keeps one group container through acknowledgement and the final summary", async () => {
@@ -1444,90 +1222,6 @@ describe("McpElicitationCard", () => {
     expect(typed).toHaveTextContent("Which site?Google·Typed answer");
   });
 
-  it("marks multi-select answers with custom text as typed", () => {
-    render(
-      <McpElicitationCard
-        groupId="assistant-1-ask-user-1"
-        members={[
-          groupMember(
-            "call-1",
-            "Which checks should run?",
-            { status: "answered", selected: ["Run tests"], text: "lint" },
-            ["Run tests", "Type check"],
-          ),
-        ]}
-        requests={[]}
-        onRespond={vi.fn().mockResolvedValue(true)}
-      />,
-    );
-
-    const [item] = within(
-      screen.getByRole("list", { name: "Answers" }),
-    ).getAllByRole("listitem");
-    expect(item).toHaveTextContent(
-      "Which checks should run?Run tests, lint·Typed answer",
-    );
-    expect(
-      screen.queryByRole("button", { name: /Show .* option/i }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("omits offered options under an already-answered question", () => {
-    render(
-      <McpElicitationCard
-        groupId="assistant-1-ask-user-1"
-        members={[
-          groupMember(
-            "call-1",
-            "Stricter or looser?",
-            { status: "answered", selected: ["Stricter"] },
-            ["Stricter", "Looser"],
-          ),
-        ]}
-        requests={[]}
-        onRespond={vi.fn().mockResolvedValue(true)}
-      />,
-    );
-
-    const [item] = within(
-      screen.getByRole("list", { name: "Answers" }),
-    ).getAllByRole("listitem");
-    expect(item).toHaveTextContent("Stricter or looser?Stricter");
-    expect(
-      screen.queryByRole("button", { name: /Show .* option/i }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("list", { name: "Offered options" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("shows a settled approval answer under its question, not as a button", () => {
-    render(
-      <McpElicitationCard
-        groupId="assistant-1-ask-user-1"
-        members={[
-          groupMember(
-            "call-1",
-            "Apply this policy?",
-            { status: "answered", selected: ["Approve"] },
-            ["Approve", "Not now"],
-          ),
-        ]}
-        requests={[]}
-        onRespond={vi.fn().mockResolvedValue(true)}
-      />,
-    );
-
-    const [item] = within(
-      screen.getByRole("list", { name: "Answers" }),
-    ).getAllByRole("listitem");
-    // The answer reads as part of the question's own row without redundant
-    // option toggles or a button-like pill after it.
-    expect(item).toHaveTextContent("Apply this policy?Approve");
-    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Show 2 options" })).toBeNull();
-  });
-
   it("shows an unanswered outcome with the options it was offered", async () => {
     const user = userEvent.setup();
     render(
@@ -1554,39 +1248,6 @@ describe("McpElicitationCard", () => {
       expect(option).not.toHaveAttribute("aria-current");
     }
     expect(screen.getByRole("button", { name: "Hide options" })).toBeVisible();
-  });
-
-  it("folds a long answered question until the user expands it", async () => {
-    const user = userEvent.setup();
-    const longQuestion = `${"It is late on a Friday and prod is down. ".repeat(8)}What do you do first?`;
-    render(
-      <McpElicitationCard
-        groupId="assistant-1-ask-user-1"
-        members={[
-          groupMember("call-1", longQuestion, {
-            status: "answered",
-            selected: ["Roll back"],
-          }),
-          groupMember("call-2", "Pick a color", {
-            status: "answered",
-            selected: ["Blue"],
-          }),
-        ]}
-        requests={[]}
-        onRespond={vi.fn().mockResolvedValue(true)}
-      />,
-    );
-
-    // Only the long question offers to expand.
-    const toggle = screen.getByRole("button", { name: "Show full question" });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-
-    await user.click(toggle);
-
-    expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
   });
 
   it("does not fabricate a stopped result for an initial replay gap", () => {

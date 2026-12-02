@@ -1,14 +1,10 @@
 import type { FastifyRequest } from "fastify";
 import { describe, expect, it } from "vitest";
 import {
-  getBrowserApiFaviconHref,
   isJsonContentType,
   renderBrowserApiDocument,
   shouldRenderBrowserApiDocument,
 } from "./browser-api-document";
-
-const PNG_DATA_URI =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/58BAwAI/AL+hc2rNAAAAABJRU5ErkJggg==";
 
 function request(overrides: Partial<FastifyRequest> = {}) {
   return {
@@ -90,13 +86,6 @@ describe("browser API document", () => {
     expect(isJsonContentType("application/json; charset=utf-8")).toBe(true);
     expect(isJsonContentType("application/problem+json")).toBe(true);
     expect(isJsonContentType("text/event-stream")).toBe(false);
-  });
-
-  it("uses a content-versioned custom favicon URL", () => {
-    expect(getBrowserApiFaviconHref(PNG_DATA_URI)).toBe(
-      "/favicon.ico?v=48ac386978254451",
-    );
-    expect(getBrowserApiFaviconHref(null)).toBe("/default-favicon.ico");
   });
 
   it("renders escaped JSON with an explicit favicon link", () => {

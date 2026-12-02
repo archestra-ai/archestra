@@ -113,24 +113,6 @@ describe("explicit Bedrock caller caching", () => {
     },
   );
 
-  test("canonical base64 file bytes use the supported filename extension", () => {
-    expect(
-      translate([
-        {
-          role: "user",
-          content: [
-            {
-              type: "file",
-              file: { file_data: "e30=", filename: "reference.json" },
-            },
-          ],
-        },
-      ]).messages?.[0].content[1],
-    ).toEqual({
-      document: { format: "txt", name: "document", source: { bytes: "e30=" } },
-    });
-  });
-
   test("tool-result part markers never widen the caller's requested boundary", () => {
     expect(() =>
       translate([

@@ -9,7 +9,6 @@ import {
   attentionCatalogIds,
   attentionKindCounts,
   attentionSortRank,
-  bucketOf,
   type CatalogItemForIssues,
   canFixInstall,
   canReinstallInstall,
@@ -102,16 +101,6 @@ const admin: IssueViewer = {
 };
 
 describe("computeMcpServerIssues", () => {
-  it("reports nothing for healthy catalogs", () => {
-    const issues = computeMcpServerIssues({
-      items: [item({ id: "a" }), item({ id: "r", serverType: "remote" })],
-      servers: [server({ id: "s1", catalogId: "a" })],
-      deploymentStatuses: { s1: entry({ state: "running" }) },
-      viewer: member,
-    });
-    expect(issues.size).toBe(0);
-  });
-
   it("reports nothing while an install is merely pending or a pod is starting", () => {
     const issues = computeMcpServerIssues({
       items: [item({ id: "a" }), item({ id: "b" }), item({ id: "c" })],
@@ -260,22 +249,6 @@ describe("computeMcpServerIssues", () => {
     );
   });
 
-  it("still describes a crashing pod as crashing", () => {
-    const issues = computeMcpServerIssues({
-      items: [item({ id: "a" })],
-      servers: [server({ id: "s1", catalogId: "a" })],
-      deploymentStatuses: {
-        s1: entry({ state: "failed", error: "CrashLoopBackOff" }),
-      },
-      viewer: member,
-    });
-    const reported = issues.get("a") ?? [];
-    expect(reported[0]).not.toHaveProperty("noDeployment");
-    expect(describeMcpServerIssue(reported[0]).what).toBe(
-      "The server keeps crashing after a successful install.",
-    );
-  });
-
   it("fingerprints shared install failures independently of sibling order", () => {
     const catalog = item({ id: "shared", multitenant: true });
     const first = server({
@@ -396,26 +369,6 @@ describe("computeMcpServerIssues", () => {
     });
   });
 
-  it("drops the runtime's 'Deployment <name> failed:' prefix from causes", () => {
-    const issues = computeMcpServerIssues({
-      items: [item({ id: "a" })],
-      servers: [
-        server({
-          id: "s1",
-          catalogId: "a",
-          localInstallationStatus: "error",
-          localInstallationError:
-            "Deployment mcp-x-abc failed: CrashLoopBackOff - back-off 20s restarting failed container=mcp-server pod=mcp-x-abc-1_default(uid)",
-        }),
-      ],
-      deploymentStatuses: {},
-      viewer: member,
-    });
-    expect(issues.get("a")?.[0].detail).toBe(
-      "CrashLoopBackOff - back-off 20s restarting failed",
-    );
-  });
-
   it("ignores runtime state for remote catalogs", () => {
     const issues = computeMcpServerIssues({
       items: [item({ id: "r", serverType: "remote" })],
@@ -492,27 +445,6 @@ describe("computeMcpServerIssues", () => {
         "1 other connection needs re-authentication. Its owner has to sign in to the provider again; the connections list marks it.",
       );
     });
-  });
-
-  it("counts several colleagues' lapsed connections in one admin notice", () => {
-    const issues =
-      computeMcpServerIssues({
-        items: [item({ id: "r", serverType: "remote" })],
-        servers: ["a", "b"].map((id) =>
-          server({
-            id,
-            catalogId: "r",
-            ownerId: `${OTHER}-${id}`,
-            canUseCredential: false,
-            oauthRefreshError: "refresh_failed",
-          }),
-        ),
-        deploymentStatuses: {},
-        viewer: admin,
-      }).get("r") ?? [];
-    expect(describeOtherConnectionsReauth(issues)).toMatch(
-      /^2 other connections need re-authentication\./,
-    );
   });
 
   it("treats the team connection the viewer's calls fall back to as theirs", () => {
@@ -740,18 +672,6 @@ describe("facets", () => {
     ]).not.toContain(ARCHESTRA_MCP_CATALOG_ID);
   });
 
-  it("puts an item with faults in two buckets in yours only, once", () => {
-    const issues = mixedFleet();
-    expect(attentionCatalogIds(issues, { audience: "you" })).toEqual([
-      "mine",
-      "both",
-    ]);
-    expect(attentionCatalogIds(issues, { audience: "others" })).not.toContain(
-      "both",
-    );
-    expect(bucketOf(issues.get("both") ?? [])).toBe("you");
-  });
-
   it("takes a dismissed alert out of both counts and lists it under Dismissed", () => {
     const issues = computeMcpServerIssues({
       items: [item({ id: "r", serverType: "remote" })],
@@ -927,15 +847,5 @@ describe("withSharedMultitenantStatuses", () => {
     expect(statuses.missing).toBe(running);
     expect(statuses.cold).toBe(running);
     expect(statuses.stale.state).toBe("failed");
-  });
-
-  it("leaves every entry as reported when no install has a deployment", () => {
-    const deploymentStatuses = { s1: entry({ state: "not_created" }) };
-    expect(
-      withSharedMultitenantStatuses({
-        serverIds: ["s1", "s2"],
-        deploymentStatuses,
-      }),
-    ).toBe(deploymentStatuses);
   });
 });

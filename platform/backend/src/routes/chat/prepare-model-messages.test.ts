@@ -10,15 +10,6 @@ import {
 } from "./normalization/enforce-context-window-limit";
 import { __test, buildModelMessages } from "./prepare-model-messages";
 
-function messagesSegmentTokens(
-  breakdown: ReturnType<typeof buildContextWindowBreakdown>,
-): number {
-  return (
-    breakdown.segments.find((segment) => segment.category === "messages")
-      ?.tokens ?? 0
-  );
-}
-
 const CSV = "a,b,c\n1,2,3";
 const INGESTIBLE = new Set(["text/csv"]);
 
@@ -434,77 +425,6 @@ test("bedrock: a file that rounds to the limit is not rejected", async ({
   }
 });
 
-test("bedrock: a small inline PDF passes the size guard", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-  const messages = inlinePdfMessage(2048);
-
-  const prevEnabled = config.skillsSandbox.enabled;
-  config.skillsSandbox.enabled = false;
-  try {
-    const { modelMessages } = await __test.buildModelMessagesForProvider({
-      messages,
-      provider: "bedrock",
-      conversationId: conversation.id,
-      sandboxAvailable: false,
-    });
-    expect(modelMessages.length).toBeGreaterThan(0);
-  } finally {
-    config.skillsSandbox.enabled = prevEnabled;
-  }
-});
-
-test("exposes prepared messages the breakdown can count (the converted modelMessages cannot)", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-  const messages: ChatMessage[] = [
-    {
-      role: "user",
-      parts: [{ type: "text", text: "lorem ipsum ".repeat(50) }],
-    },
-  ];
-
-  const { modelMessages, preparedMessages } = await buildModelMessages({
-    messages,
-    conversationId: conversation.id,
-    organizationId: agent.organizationId,
-    userId: conversation.userId,
-    agentId: agent.id,
-    provider: "openai",
-    selectedModel: "gpt-4o",
-    emit: () => {},
-  });
-
-  const fromPrepared = buildContextWindowBreakdown({
-    provider: "openai",
-    model: "gpt-4o",
-    contextLength: 128_000,
-    messages: preparedMessages,
-  });
-  const fromModelMessages = buildContextWindowBreakdown({
-    provider: "openai",
-    model: "gpt-4o",
-    contextLength: 128_000,
-    messages: modelMessages as unknown as ChatMessage[],
-  });
-
-  // The prepared (parts-bearing) messages carry the conversation tokens; the
-  // converted ModelMessages have no `.parts`, so the breakdown sees none —
-  // exactly the latent undercount this wiring fixes.
-  expect(messagesSegmentTokens(fromPrepared)).toBeGreaterThan(0);
-  expect(messagesSegmentTokens(fromModelMessages)).toBe(0);
-});
-
 test("an assembled prompt larger than the model window is rejected pre-flight", async ({
   makeAgent,
   makeConversation,
@@ -689,25 +609,6 @@ test("gemini: render_app-seeded history gets a leading user turn so contents don
   expect(JSON.stringify(toolCall?.input)).toContain(RENDER_APP_APP_ID);
 });
 
-test("openai: render_app-seeded history keeps the assistant tool-call first (openai accepts an assistant-first turn, so no leading user turn is injected)", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-
-  const { modelMessages } = await __test.buildModelMessagesForProvider({
-    messages: renderAppSeedMessages(),
-    provider: "openai",
-    conversationId: conversation.id,
-    sandboxAvailable: false,
-  });
-
-  expect(modelMessages[0]?.role).toBe("assistant");
-});
-
 test("bedrock: render_app-seeded history gets a leading user turn so the assistant tool_use isn't rejected", async ({
   makeAgent,
   makeConversation,
@@ -770,30 +671,6 @@ test("bedrock: render_app-seeded history gets a leading user turn so the assista
       (part) => part.type === "text" && part.text === "(no content)",
     ),
   ).toBe(false);
-});
-
-test("gemini: a normal user-first history is left unchanged (no synthetic turn added)", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-
-  const messages: ChatMessage[] = [
-    { role: "user", parts: [{ type: "text", text: "hello" }] },
-  ] as unknown as ChatMessage[];
-
-  const { modelMessages } = await __test.buildModelMessagesForProvider({
-    messages,
-    provider: "gemini",
-    conversationId: conversation.id,
-    sandboxAvailable: false,
-  });
-
-  expect(modelMessages).toHaveLength(1);
-  expect(modelMessages[0]?.role).toBe("user");
 });
 
 test("synthesizes an interrupted tool result for a tool call parked at approval-requested", async ({

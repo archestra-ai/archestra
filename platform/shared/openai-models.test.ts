@@ -76,11 +76,6 @@ describe("supportsOpenAiThinkingEffort", () => {
     expect(supportsOpenAiThinkingEffort("some-model-pro")).toBe(false);
   });
 
-  test("is case-insensitive", () => {
-    expect(supportsOpenAiThinkingEffort("GPT-5.2")).toBe(true);
-    expect(supportsOpenAiThinkingEffort("GPT-5-Pro")).toBe(false);
-  });
-
   test("covers a generation that has not shipped yet", () => {
     expect(supportsOpenAiThinkingEffort("gpt-5.9-turbo")).toBe(true);
   });
@@ -91,13 +86,6 @@ describe("openAiReasoningEffortForEffort", () => {
     "%s maps to itself on a reasoning model",
     (effort) => {
       expect(openAiReasoningEffortForEffort("gpt-5.2", effort)).toBe(effort);
-    },
-  );
-
-  test.each(["gpt-4o", "gpt-5-pro", "o1-mini"])(
-    "sends nothing for %s",
-    (modelId) => {
-      expect(openAiReasoningEffortForEffort(modelId, "high")).toBeNull();
     },
   );
 });

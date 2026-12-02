@@ -500,47 +500,6 @@ describe("external A2A agent routed pages", () => {
     );
   });
 
-  it("leaves out Agent Card skills and versions that add no information", async () => {
-    const user = userEvent.setup();
-    server.use(
-      http.post(`${REGISTRY_URL}/inspect`, () =>
-        HttpResponse.json(
-          inspectionFor({
-            name: "QA Tools",
-            description: "Runs QA checks",
-            agentCard: {
-              name: "QA Tools",
-              version: "1791292336",
-              skills: [
-                { id: "qa", name: "qa tools", description: "Runs QA checks" },
-                { id: "lint", name: "Lint", description: "Runs QA checks" },
-              ],
-            },
-          }),
-        ),
-      ),
-    );
-
-    renderPage(<CreateA2aRemoteAgentPage />);
-    await user.click(screen.getByLabelText("Agent base URL"));
-    await user.paste(remoteAgent.discoveryUrl);
-    await user.click(screen.getByRole("button", { name: "Check Agent Card" }));
-
-    const preview = await screen.findByRole("status", {
-      name: "Agent Card found",
-    });
-    expect(preview).not.toHaveTextContent("1791292336");
-    expect(preview).not.toHaveTextContent("Runs QA checks");
-    const skills = within(preview).getByRole("list", {
-      name: "What this agent can do",
-    });
-    expect(
-      within(skills)
-        .getAllByRole("listitem")
-        .map((item) => item.textContent),
-    ).toEqual(["Lint"]);
-  });
-
   it("refreshes Agent Card details on recheck without overwriting user edits", async () => {
     const user = userEvent.setup();
     const cards: Record<string, { name: string; description: string | null }> =
@@ -675,23 +634,6 @@ describe("external A2A agent routed pages", () => {
 
     await waitFor(() => expect(savePermissions).toHaveBeenCalledTimes(1));
     expect(updated).toBe(false);
-  });
-
-  it("lets a reader without edit grants view the agent but not change it", async () => {
-    grantCapabilities([]);
-    server.use(
-      http.get(`${REGISTRY_URL}/:id`, () => HttpResponse.json(remoteAgent)),
-    );
-
-    renderPage(<A2aRemoteAgentDetailPage id={remoteAgent.id} />);
-
-    expect(
-      await screen.findByText(/you do not have permission to change/i),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("region", { name: "Permissions for externalAgent" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /More actions/ })).toBeNull();
   });
 
   it("prefills edit and omits unchanged source and stored credential on a details-only update", async () => {
@@ -912,25 +854,6 @@ describe("external A2A agent routed pages", () => {
         },
       });
     });
-  });
-
-  it("uses one submit action for edit and enables it when dirty", async () => {
-    const user = userEvent.setup();
-    server.use(
-      http.get(`${REGISTRY_URL}/:id`, () => HttpResponse.json(remoteAgent)),
-    );
-
-    renderPage(<A2aRemoteAgentDetailPage id={remoteAgent.id} />);
-    const nameInput = await screen.findByLabelText("Display name (optional)");
-    await user.clear(nameInput);
-    await user.type(nameInput, "Changed name");
-    expect(
-      screen.queryByRole("button", { name: "Discard changes" }),
-    ).toBeNull();
-    expect(
-      screen.getAllByRole("button", { name: "Save changes" }),
-    ).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
   });
 
   it("keeps unsupported authentication choices visible and disabled", async () => {

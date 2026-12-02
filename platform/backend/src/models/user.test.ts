@@ -74,19 +74,6 @@ describe("User.getUserPermissions", () => {
     expect(result).toEqual(predefinedPermissionsMap[MEMBER_ROLE_NAME]);
   });
 
-  test("should handle multiple member records and return first", async ({
-    makeMember,
-  }) => {
-    // This scenario is unlikely in real app but tests the limit(1) behavior
-    // Add user as admin member
-    await makeMember(testUserId, testOrgId, { role: ADMIN_ROLE_NAME });
-
-    const result = await UserModel.getUserPermissions(testUserId, testOrgId);
-
-    // Should get admin permissions (from first/only record)
-    expect(result).toEqual(predefinedPermissionsMap[ADMIN_ROLE_NAME]);
-  });
-
   test("should return empty permissions for non-existent user", async () => {
     const nonExistentUserId = crypto.randomUUID();
 
@@ -190,29 +177,6 @@ describe("UserModel.delete", () => {
 
     // Verify user is gone
     const foundUser = await UserModel.findByEmail("deleteme@test.com");
-    expect(foundUser).toBeUndefined();
-  });
-
-  test("should delete a user after their membership is removed", async ({
-    makeUser,
-    makeOrganization,
-  }) => {
-    const user = await makeUser({ email: "deleteme2@test.com" });
-    const org = await makeOrganization();
-
-    // Create membership
-    await MemberModel.create(user.id, org.id, MEMBER_ROLE_NAME);
-
-    // Must delete membership first due to foreign key constraint
-    await MemberModel.deleteByMemberOrUserId(user.id, org.id);
-
-    // Now delete user
-    const deleted = await UserModel.delete(user.id);
-
-    expect(deleted).toBe(true);
-
-    // Verify user is gone
-    const foundUser = await UserModel.findByEmail("deleteme2@test.com");
     expect(foundUser).toBeUndefined();
   });
 

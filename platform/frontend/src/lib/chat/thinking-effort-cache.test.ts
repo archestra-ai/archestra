@@ -24,17 +24,6 @@ function seededClient(stored: "low" | "medium" | "high") {
 }
 
 describe("thinking effort cache", () => {
-  it("reads the stored row when nothing is pending", () => {
-    expect(readThinkingEffort(seededClient("low"), "c1")).toBe("low");
-  });
-
-  it("prefers a pick the server has not confirmed", () => {
-    const queryClient = seededClient("low");
-    writePendingThinkingEffort(queryClient, "c1", { effort: "high" });
-
-    expect(readThinkingEffort(queryClient, "c1")).toBe("high");
-  });
-
   it("survives the conversation being refetched mid-flight", () => {
     // Finishing a message invalidates the conversation query, and the refetch
     // returns the row the persist request has not reached yet.

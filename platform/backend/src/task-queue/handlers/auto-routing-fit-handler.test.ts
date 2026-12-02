@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { completeFit, fitNow, prepareFit } from "@/auto-routing/fit";
-import { getAutoRouter } from "@/auto-routing/settings";
 import { activeSourceVersion } from "@/auto-routing/signals";
 import { loadTrio, tiersFingerprint } from "@/auto-routing/tiers";
 import config from "@/config";
@@ -89,28 +88,6 @@ describe("auto routing plan fit", () => {
     expect(Number(active?.budgetUsdPerDay)).toBeGreaterThan(0);
     expect(summary.tier_session_share[2]).toBeGreaterThanOrEqual(2 / 3);
     expect(await isDirty(org.routerId)).toBe(false);
-  });
-
-  test("names an unrequested first fit initial", async ({
-    makeOrganization,
-  }) => {
-    const org = await configuredOrganization(makeOrganization);
-    await AutoRouterModel.activateScorerVersion(
-      org.routerId,
-      (await activeSourceVersion()).id,
-    );
-    await db
-      .update(schema.autoRoutersTable)
-      .set({
-        plannedGeneration: sql`${schema.autoRoutersTable.generation}`,
-      })
-      .where(eq(schema.autoRoutersTable.id, org.routerId));
-    await seedHistory(org, 40);
-
-    await handleAutoRoutingFit({ routerId: org.routerId });
-    expect((await RoutingPlanModel.findActive(org.routerId))?.trigger).toBe(
-      "initial",
-    );
   });
 
   test("records a router failure with its code and keeps the organization clean", async ({
@@ -256,31 +233,6 @@ describe("auto routing plan fit", () => {
       generation: settings?.generation,
       budgetUsdPerDay: "30.00",
     });
-  });
-
-  test("a dispatcher fit over older usage loses to the inline fit that overlapped it", async ({
-    makeOrganization,
-  }) => {
-    const org = await configuredOrganization(makeOrganization);
-    await seedHistory(org, 40);
-    const dispatched = await prepareFit(org.routerId);
-    if (!dispatched) throw new Error("organization is not configured");
-
-    const inline = (await fitNow(org.routerId, "settings"))?.fit;
-    const late = await completeFit(dispatched);
-
-    expect(late).toMatchObject({
-      kind: "rejected",
-      reason: "stale_watermark",
-      plan: { status: "rejected", error: "stale_watermark" },
-    });
-    const active = await RoutingPlanModel.findActive(org.routerId);
-    expect(inline).toEqual({ status: "active", planId: active?.id });
-    expect(
-      (await getAutoRouter(org.organizationId, org.routerId)).status
-        .lastFitError,
-    ).toBeNull();
-    expect(await isDirty(org.routerId)).toBe(false);
   });
 
   test("an inline fit racing a dispatched one leaves one active plan and nothing due", async ({

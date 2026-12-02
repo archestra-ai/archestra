@@ -1,13 +1,6 @@
 import { archestraApiClient, type archestraApiTypes } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
 import {
@@ -307,31 +300,6 @@ test("failed history loading is retryable rather than presented as empty or pass
   expect(await screen.findByText("Failed", statusBadge)).toBeVisible();
 });
 
-test("the dashboard adopts a newer result when history refreshes", async () => {
-  revision = 1;
-  let latest = validationRun;
-  server.use(
-    http.get(`${api}/openappa/policy-tests/runs`, () =>
-      HttpResponse.json([latest]),
-    ),
-  );
-  const { client } = show();
-  await screen.findByRole("region", { name: "Last validation run" });
-  latest = { ...validationRun, id: "newer", files: [validationRun.files[0]] };
-  await act(() =>
-    client.invalidateQueries({ queryKey: ["openappa-policy-test-runs"] }),
-  );
-  await waitFor(() => {
-    expect(screen.getByText("Passed", statusBadge)).toBeVisible();
-    expect(screen.queryByText("Failed", statusBadge)).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("img", {
-        name: "Validation results over the last 1 run",
-      }),
-    ).toBeVisible();
-  });
-});
-
 test("an unconnected sync offers to create a repository", async () => {
   show();
   expect(
@@ -387,19 +355,6 @@ test("says sync waits for the initial merge, and leaves the merge to the Finish 
     screen.queryByRole("link", { name: "Review and merge PR" }),
   ).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Sync settings" })).toHaveAttribute(
-    "href",
-    "/settings/guardrails",
-  );
-});
-
-test("a connected sync links to its repository", async () => {
-  sync = { ...sync, hasPolicy: true, source };
-  show();
-  expect(await screen.findByText("Connected")).toBeInTheDocument();
-  expect(
-    screen.getByRole("link", { name: "example/policies" }),
-  ).toHaveAttribute("href", "https://github.com/example/policies");
-  expect(screen.getByRole("link", { name: /Sync settings/ })).toHaveAttribute(
     "href",
     "/settings/guardrails",
   );

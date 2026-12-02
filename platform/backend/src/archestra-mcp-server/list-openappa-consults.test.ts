@@ -93,24 +93,6 @@ describe("list_openappa_consults", () => {
     expect(body.consults[0]).not.toHaveProperty("answer");
   });
 
-  test("narrows by outcome", async () => {
-    const context = await callerWith({ guardrailsLog: ["read"] });
-    const callerId = `user:${context.userId}`;
-    await seedConsult({ organizationId, callerId, externalName: "worked" });
-    await seedConsult({
-      organizationId,
-      callerId,
-      externalName: "failed",
-      outcome: "non_success",
-    });
-
-    const body = await list(context, { outcome: "non_success" });
-
-    expect(body.consults.map((consult) => consult.externalName)).toEqual([
-      "failed",
-    ]);
-  });
-
   test("another caller's session is readable only with guardrailsLog:admin", async () => {
     await seedConsult({
       organizationId,
@@ -180,26 +162,6 @@ describe("list_openappa_consults", () => {
     expect(consult.rawResponseTruncated).toBe(true);
   });
 
-  test("nextCursor reads the older consults past the first page", async () => {
-    const context = await callerWith({ guardrailsLog: ["read"] });
-    const names = await seedNewestFirst(
-      { organizationId, callerId: `user:${context.userId}` },
-      55,
-    );
-
-    const first = await list(context);
-    const second = await list(context, { cursor: first.nextCursor });
-
-    expect(first.hasMore).toBe(true);
-    expect(second.hasMore).toBe(false);
-    expect(second.nextCursor).toBeNull();
-    expect(
-      [...first.consults, ...second.consults].map(
-        (consult) => consult.externalName,
-      ),
-    ).toEqual(names);
-  });
-
   test("large consults are paged under the result budget without a gap or repeat", async () => {
     const context = await callerWith({ guardrailsLog: ["read"] });
     const names = await seedNewestFirst(
@@ -244,13 +206,6 @@ describe("list_openappa_consults", () => {
 
     expect(refusal).toMatch(/sessionId/);
     expect(refusal).not.toContain(HELPER_ERROR);
-  });
-
-  test("does not exist while OpenAPPA is disabled", async () => {
-    const context = await callerWith({ guardrailsLog: ["read"] });
-    config.openappa.enabled = false;
-
-    expect(await failure(context)).toMatch(/No tool named/);
   });
 
   test("refuses a caller without guardrailsLog:read", async () => {

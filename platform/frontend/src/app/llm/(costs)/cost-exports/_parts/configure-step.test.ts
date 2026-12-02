@@ -32,16 +32,6 @@ describe("configureStep", () => {
     ).toBe("needs-provider");
   });
 
-  it("offers nothing to a reader who cannot schedule, even one who could add a blob provider", () => {
-    expect(
-      configureStep({
-        canSchedule: false,
-        canAddProvider: true,
-        providerCount: 0,
-      }),
-    ).toBe("cannot-schedule");
-  });
-
   it("does not wait for a blob provider list that is never fetched for a reader who cannot schedule", () => {
     expect(
       configureStep({

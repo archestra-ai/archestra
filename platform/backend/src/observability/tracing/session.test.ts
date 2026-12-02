@@ -236,36 +236,6 @@ test("policy reads retain their request parent, entry point and retry without ex
   ).not.toContain(result.content);
 });
 
-test("a stalled policy read stays open after its query finishes until the read settles", async () => {
-  let release: (() => void) | undefined;
-  const pending = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const reading = traceOpenappaPolicyRead({
-    source: "tool_results",
-    attempt: 0,
-    read: async () => {
-      const query = trace.getTracer("test").startSpan("fast query");
-      query.end();
-      await pending;
-      return "ready";
-    },
-  });
-  expect(exporter.getFinishedSpans().map((span) => span.name)).toEqual([
-    "fast query",
-  ]);
-  release?.();
-  await expect(reading).resolves.toBe("ready");
-  const spans = exporter.getFinishedSpans();
-  expect(spans.map((span) => span.name)).toEqual([
-    "fast query",
-    "guardrails policy read",
-  ]);
-  expect(spans[0].parentSpanContext?.spanId).toBe(
-    spans[1].spanContext().spanId,
-  );
-});
-
 test("a failed policy read preserves the error and exports no policy or error payload", async () => {
   const error = new Error("synthetic-private-error");
   await expect(

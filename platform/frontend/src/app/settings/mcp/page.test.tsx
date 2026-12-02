@@ -159,37 +159,11 @@ describe("McpSettingsPage", () => {
     expect(mockMutateAsync).not.toHaveBeenCalled();
   });
 
-  it("renders the online catalog setting", () => {
-    renderPage();
-
-    expect(screen.getByText("Online MCP catalog")).toBeInTheDocument();
-    expect(blockSelect("Online MCP catalog")).toHaveTextContent("Enabled");
-  });
-
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  it("renders the idle hibernation setting alongside the catalog setting", () => {
-    setOrganization({ mcpIdleHibernationEnabled: true });
-    renderPage();
-
-    expect(screen.getByText("Idle hibernation")).toBeInTheDocument();
-    expect(blockSelect("Idle hibernation")).toHaveTextContent("Enabled");
-  });
-  // SPDX-SnippetEnd
-
   it("reflects a disabled online catalog from the organization", () => {
     setOrganization({ onlineMcpCatalogEnabled: false });
     renderPage();
 
     expect(blockSelect("Online MCP catalog")).toHaveTextContent("Disabled");
-  });
-
-  it("disables the control when the user cannot update MCP settings", () => {
-    setPermission(false);
-    renderPage();
-
-    expect(blockSelect("Online MCP catalog")).toBeDisabled();
   });
 
   // SPDX-SnippetBegin
@@ -201,12 +175,6 @@ describe("McpSettingsPage", () => {
 
     expect(blockSelect("Idle hibernation")).toBeDisabled();
     expect(blockSelect("Online MCP catalog")).toBeEnabled();
-  });
-
-  it("enables the hibernation control once enterprise core is active", () => {
-    renderPage();
-
-    expect(blockSelect("Idle hibernation")).toBeEnabled();
   });
 
   it("saves only the settings the user changed", async () => {

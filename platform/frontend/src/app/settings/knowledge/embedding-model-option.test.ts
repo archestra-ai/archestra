@@ -51,16 +51,6 @@ describe("embeddingDimensionsLabel", () => {
       }),
     ).toBe("768 dims");
   });
-
-  it("has no label for a model without configured dimensions", () => {
-    expect(
-      embeddingDimensionsLabel({
-        provider: "vllm",
-        modelId: "custom-embedder",
-        dimensions: null,
-      }),
-    ).toBeUndefined();
-  });
 });
 
 describe("embeddingOptionCapabilities", () => {

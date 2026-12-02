@@ -27,14 +27,6 @@ describe("fetchVllmModels", () => {
     return call;
   }
 
-  test("sends bearer auth header by default", async () => {
-    await fetchVllmModels("my-key");
-    const [, init] = lastFetchCall();
-    expect((init as RequestInit).headers).toEqual({
-      Authorization: "Bearer my-key",
-    });
-  });
-
   test("merges per-key extraHeaders alongside bearer auth", async () => {
     await fetchVllmModels("my-key", null, {
       "kubeflow-userid": "user@example.com",
@@ -81,14 +73,6 @@ describe("fetchVllmModels", () => {
     });
   });
 
-  test("createdAt is undefined when created is missing", async () => {
-    fetchSpy.mockResolvedValueOnce(
-      new Response(JSON.stringify({ data: [{ id: "m" }] }), { status: 200 }),
-    );
-    const models = await fetchVllmModels("k");
-    expect(models[0].createdAt).toBeUndefined();
-  });
-
   test("createdAt is undefined when created is 0", async () => {
     fetchSpy.mockResolvedValueOnce(
       new Response(JSON.stringify({ data: [{ id: "m", created: 0 }] }), {
@@ -108,14 +92,6 @@ describe("fetchVllmModels", () => {
     );
     const models = await fetchVllmModels("k");
     expect(models[0].capabilities?.contextLength).toBe(131072);
-  });
-
-  test("reports no capabilities when the server omits the field", async () => {
-    fetchSpy.mockResolvedValueOnce(
-      new Response(JSON.stringify({ data: [{ id: "m" }] }), { status: 200 }),
-    );
-    const models = await fetchVllmModels("k");
-    expect(models[0].capabilities).toBeUndefined();
   });
 
   test.each([

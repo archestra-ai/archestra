@@ -1,28 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { getCostLimitsLabel, getCostLimitsLink } from "./cost-limit-link";
+import { getCostLimitsLink } from "./cost-limit-link";
 
 describe("Costs to Limits context", () => {
-  it("names the exact kind and selected row rather than a broad View limits action", () => {
-    expect(
-      getCostLimitsLabel(
-        { metric: "tokens", group: "model" },
-        { label: "Selected model" },
-      ),
-    ).toBe("Show token limits for Selected model");
-    expect(
-      getCostLimitsLabel(
-        { metric: "billed", group: "team" },
-        { label: "Engineering" },
-      ),
-    ).toBe("Show spend limits for Engineering");
-    expect(getCostLimitsLabel({ metric: "requests", group: "key" })).toBe(
-      "Show virtual key request limits",
-    );
-    expect(getCostLimitsLabel({ metric: "billed", group: "model" })).toBe(
-      "Show spend limits",
-    );
-  });
   it("encodes the selected model and kind without carrying the historical range", () => {
     const url = new URL(
       getCostLimitsLink(

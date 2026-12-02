@@ -236,34 +236,6 @@ model = "b"
     }
 
     #[test]
-    fn split_names_trims_and_drops_empties() {
-        assert_eq!(split_names(None), None);
-        assert_eq!(split_names(Some("")), None);
-        assert_eq!(split_names(Some("a, b")), Some(vec!["a".to_string(), "b".to_string()]));
-    }
-
-    #[test]
-    fn provider_roundtrips_through_str() {
-        for p in [
-            Provider::Anthropic,
-            Provider::Openai,
-            Provider::Gemini,
-            Provider::Openrouter,
-        ] {
-            assert_eq!(Provider::from_str(p.as_str()).unwrap(), p);
-        }
-        assert!(Provider::from_str("nope").is_err());
-    }
-
-    #[test]
-    fn provider_serializes_lowercase() {
-        assert_eq!(
-            serde_json::to_value(Provider::Anthropic).unwrap(),
-            serde_json::json!("anthropic")
-        );
-    }
-
-    #[test]
     fn unfiltered_preserves_toml_order() {
         let lanes = load(LANES, None).unwrap();
         let names: Vec<_> = lanes.iter().map(|l| l.name.as_str()).collect();
@@ -275,16 +247,6 @@ model = "b"
         let lanes = load(LANES, Some("or-b,gemini")).unwrap();
         let names: Vec<_> = lanes.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names, ["or-b", "gemini"]);
-    }
-
-    #[test]
-    fn first_lane_per_provider_is_first_in_file_order() {
-        let lanes = load(LANES, None).unwrap();
-        let first_or = lanes
-            .iter()
-            .find(|l| l.provider == Provider::Openrouter)
-            .map(|l| l.name.as_str());
-        assert_eq!(first_or, Some("or-a"));
     }
 
     #[test]

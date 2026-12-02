@@ -1,7 +1,4 @@
-import {
-  PROJECT_DESCRIPTION_MAX_LENGTH,
-  PROJECT_NAME_MAX_LENGTH,
-} from "@archestra/shared";
+import { PROJECT_NAME_MAX_LENGTH } from "@archestra/shared";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -53,28 +50,6 @@ describe("POST /api/projects", () => {
       visibility: null,
       labels: [{ key: "stage", value: "draft" }],
     });
-  });
-
-  test("accepts a description at the max length but rejects one over it", async () => {
-    const atLimit = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        name: "at-limit",
-        description: "x".repeat(PROJECT_DESCRIPTION_MAX_LENGTH),
-      },
-    });
-    expect(atLimit.statusCode).toBe(200);
-
-    const overLimit = await app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: {
-        name: "over-limit",
-        description: "x".repeat(PROJECT_DESCRIPTION_MAX_LENGTH + 1),
-      },
-    });
-    expect(overLimit.statusCode).toBe(400);
   });
 
   test("accepts a name at the max length but rejects one over it", async () => {

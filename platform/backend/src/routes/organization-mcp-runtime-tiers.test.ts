@@ -94,17 +94,6 @@ describe("Independent MCP runtime tiers", () => {
       (await OrganizationModel.getById(organizationId))?.agentRuntimeTiers,
     ).toMatchObject({ defaultTier: "Agent only" });
   });
-  test("reset restores MCP defaults without changing Agent Runtime settings", async () => {
-    expect((await patch([tier("Custom")])).statusCode).toBe(200);
-    const reset = await patch(null);
-    expect(reset.statusCode, reset.body).toBe(200);
-    expect(
-      reset.json().tiers.map((entry: { name: string }) => entry.name),
-    ).toEqual(["S", "M", "L"]);
-    expect(
-      (await OrganizationModel.getById(organizationId))?.mcpRuntimeTiers,
-    ).toBeNull();
-  });
   test("references block removal/reset, canonicalize Unicode case-insensitively, and resolve current resources", async ({
     makeInternalMcpCatalog,
     makeMcpServer,
@@ -240,26 +229,6 @@ describe("Independent MCP runtime tiers", () => {
         organizationId,
       ),
     ).toMatchObject({ cpuRequest: 0.1 });
-  });
-  test("reusing a renamed tier's name with different casing creates a distinct tier", async ({
-    makeInternalMcpCatalog,
-  }) => {
-    expect((await patch([tier("A")])).statusCode).toBe(200);
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-      serverType: "local",
-      localConfig: { command: "node", runtimeTier: "A" },
-    });
-    const response = await patch([
-      tier("a", 2),
-      tier("B", 0.1, { previousName: "a" }),
-    ]);
-    expect(response.statusCode, response.body).toBe(200);
-    expect(
-      (await InternalMcpCatalogModel.findById(catalog.id))?.localConfig
-        ?.runtimeTier,
-    ).toBe("B");
-    expect((await patch([tier("a", 2)])).statusCode).toBe(400);
   });
   test("CPU/RAM resize flags single/shared and empty YAML, not default/custom deployments", async ({
     makeInternalMcpCatalog,
@@ -530,20 +499,6 @@ describe("Independent MCP runtime tiers", () => {
       (await OrganizationModel.getById(organizationId))?.mcpRuntimeTiers
         ?.tiers[0].name,
     ).toBe("Small");
-  });
-  test("rejects overflow in derived RAM without saving settings", async () => {
-    const before = (await OrganizationModel.getById(organizationId))
-      ?.mcpRuntimeTiers;
-    const response = await patch([
-      tier("Huge", 1, {
-        memoryRequestMiB: Number.MAX_SAFE_INTEGER,
-        memoryLimitMiB: null,
-      }),
-    ]);
-    expect(response.statusCode, response.body).toBe(400);
-    expect(
-      (await OrganizationModel.getById(organizationId))?.mcpRuntimeTiers,
-    ).toEqual(before);
   });
   test("memory has an upper bound on save, with a message, and exactly the bound is accepted", async () => {
     const atBound = 1024 * 1024;

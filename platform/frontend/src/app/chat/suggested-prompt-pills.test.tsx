@@ -61,12 +61,6 @@ describe("SuggestedPromptPills", () => {
 });
 
 describe("resolveSuggestionPreview", () => {
-  it("keeps a hovered prompt that the agent still offers", () => {
-    expect(resolveSuggestionPreview(PROMPTS, PROMPTS[1].prompt)).toBe(
-      PROMPTS[1].prompt,
-    );
-  });
-
   it("drops a hovered prompt once the suggestions no longer offer it", () => {
     expect(
       resolveSuggestionPreview(

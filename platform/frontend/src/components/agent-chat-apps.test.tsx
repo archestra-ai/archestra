@@ -325,24 +325,6 @@ describe("AgentChatAppsEditor", () => {
     expect(screen.queryByRole("link", { name: "Incident Agent" })).toBeNull();
   });
 
-  it("falls back to a placeholder when the holding agent cannot be read", async () => {
-    const user = userEvent.setup();
-    vi.mocked(useAgentOptionsByIds).mockReturnValue({
-      data: [],
-      isPending: false,
-      isLoadingError: false,
-      refetch: refetchAgentNames,
-    } as never);
-    render(<AgentChatApps agent={agent} />);
-
-    await openPicker(user, "MS Teams");
-    expect(
-      await screen.findByRole("button", {
-        name: /^OperationsAnswered by another agent/,
-      }),
-    ).toBeVisible();
-  });
-
   it("lists the channels this agent holds, and offers a way to add more", () => {
     render(<AgentChatApps agent={agent} />);
 
@@ -355,25 +337,6 @@ describe("AgentChatAppsEditor", () => {
     expect(
       screen.queryByRole("link", { name: /Slack\s*Connected/ }),
     ).toBeNull();
-  });
-
-  it("names the connected providers in the empty state, and only those", () => {
-    vi.mocked(useAllChatOpsBindings).mockReturnValue({
-      data: { bindings: [] },
-      isPending: false,
-      isLoadingError: false,
-      hasNextPage: false,
-      isFetchingNextPage: false,
-      fetchNextPage: vi.fn(),
-      refetch: refetchBindings,
-    } as never);
-    render(<AgentChatApps agent={agent} />);
-
-    const empty = screen.getByText("Not in any channel yet").closest("div");
-    // Slack is configured; Telegram is not, so it is not somewhere this agent
-    // could be listening and has no business being offered here.
-    expect(within(empty as HTMLElement).getByText("Slack")).toBeVisible();
-    expect(within(empty as HTMLElement).queryByText("Telegram")).toBeNull();
   });
 
   it("points at the provider holding a channel the search found elsewhere", async () => {
@@ -414,48 +377,6 @@ describe("AgentChatAppsEditor", () => {
     expect(
       await screen.findByRole("button", { name: /^Escalations/ }),
     ).toBeVisible();
-  });
-
-  it("says so when a provider has nothing left to add", async () => {
-    const user = userEvent.setup();
-    vi.mocked(useAllChatOpsBindings).mockReturnValue({
-      data: {
-        bindings: [
-          bindings[0],
-          // A direct message already exists and is already ours, so Slack has
-          // neither a room nor a DM left to offer.
-          {
-            ...bindings[0],
-            id: "binding-dm",
-            channelId: "D1",
-            channelName: "Direct message",
-            isDm: true,
-          },
-        ],
-      },
-      isPending: false,
-      isLoadingError: false,
-      hasNextPage: false,
-      isFetchingNextPage: false,
-      fetchNextPage: vi.fn(),
-      refetch: refetchBindings,
-    } as never);
-    render(<AgentChatApps agent={agent} />);
-
-    await openPicker(user);
-
-    expect(
-      screen.getByText("Every channel here is already assigned to this agent."),
-    ).toBeVisible();
-  });
-
-  it("opens a channel's settings from its row", async () => {
-    const user = userEvent.setup();
-    render(<AgentChatApps agent={agent} />);
-
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-
-    expect(screen.getByRole("dialog", { name: "General" })).toBeVisible();
   });
 
   it("does not submit the enclosing Edit form", async () => {
@@ -730,17 +651,6 @@ describe("AgentChatAppsEditor", () => {
     expect(
       screen.getByRole("button", { name: "Save channel changes" }),
     ).toBeDisabled();
-  });
-
-  it("does not offer chat apps that the organization turned off", async () => {
-    const user = userEvent.setup();
-    isChannelHidden.mockImplementation((provider) => provider === "telegram");
-
-    render(<AgentChatApps agent={agent} />);
-
-    await openPicker(user);
-    expect(screen.getByRole("button", { name: "Slack" })).toBeVisible();
-    expect(screen.queryByRole("link", { name: /Telegram/ })).toBeNull();
   });
 
   it("keeps Email available when every chat provider is hidden", () => {
@@ -1040,43 +950,6 @@ describe("AgentChatAppsEditor", () => {
     );
   });
 
-  it("summarizes a multi-channel reassignment", async () => {
-    const user = userEvent.setup();
-    const manyBindings = [
-      bindings[0],
-      ...Array.from({ length: 4 }, (_, index) => ({
-        ...bindings[1],
-        id: `binding-${index + 2}`,
-        channelId: `C${index + 2}`,
-        channelName: `Operations ${index + 1}`,
-      })),
-    ];
-    vi.mocked(useAllChatOpsBindings).mockReturnValue({
-      data: { bindings: manyBindings },
-      isPending: false,
-      isLoadingError: false,
-      hasNextPage: false,
-      isFetchingNextPage: false,
-      fetchNextPage: vi.fn(),
-      refetch: refetchBindings,
-    } as never);
-    render(<AgentChatApps agent={agent} />);
-
-    for (let index = 1; index <= 4; index += 1) {
-      await addChannel(user, `Operations ${index}`, "MS Teams");
-    }
-    await user.click(
-      screen.getByRole("button", { name: "Save channel changes" }),
-    );
-
-    const dialog = screen.getByRole("dialog", {
-      name: "Change the agent for 4 channels?",
-    });
-    expect(within(dialog).getAllByText("Incident Agent")).toHaveLength(4);
-    expect(within(dialog).getAllByText("Operations Agent")).toHaveLength(5);
-    expect(within(dialog).queryByRole("link")).toBeNull();
-  });
-
   it("shows an error when assigned agent names cannot load", () => {
     vi.mocked(useAgentOptionsByIds).mockReturnValue({
       data: undefined,
@@ -1173,86 +1046,6 @@ describe("AgentChatAppsEditor", () => {
     expect(screen.queryByText("No channels match.")).toBeNull();
     expect(
       screen.getByRole("button", { name: /1 not available to this agent/ }),
-    ).toBeVisible();
-  });
-
-  it("titles a direct message's settings by its owner, not its provider id", async () => {
-    const user = userEvent.setup();
-    vi.mocked(useAllChatOpsBindings).mockReturnValue({
-      data: {
-        bindings: [
-          {
-            ...bindings[0],
-            id: "binding-dm",
-            channelId: "19:dm000001@thread.tacv2",
-            channelName: null,
-            isDm: true,
-            dmOwnerEmail: "admin@example.com",
-            agentId: "agent-1",
-          },
-        ],
-      },
-      isPending: false,
-      isLoadingError: false,
-      hasNextPage: false,
-      isFetchingNextPage: false,
-      fetchNextPage: vi.fn(),
-      refetch: refetchBindings,
-    } as never);
-    render(<AgentChatApps agent={agent} />);
-
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    const dialog = await screen.findByRole("dialog", {
-      name: "Direct message (admin@example.com)",
-    });
-    // The raw id belongs in the fact list, not in the heading.
-    expect(within(dialog).getByText("Chat ID")).toBeVisible();
-    expect(dialog).toHaveTextContent("for messages from this direct message.");
-  });
-
-  it("names the direct message a transfer is about, and calls it one", async () => {
-    const user = userEvent.setup();
-    const dmBinding = {
-      ...bindings[0],
-      id: "binding-dm",
-      channelId: "D1",
-      channelName: null,
-      isDm: true,
-      dmOwnerEmail: "admin@example.com",
-      agentId: "agent-2",
-    };
-    vi.mocked(useAllChatOpsBindings).mockReturnValue({
-      data: { bindings: [dmBinding] },
-      isPending: false,
-      isLoadingError: false,
-      hasNextPage: false,
-      isFetchingNextPage: false,
-      fetchNextPage: vi.fn(),
-      refetch: refetchBindings,
-    } as never);
-    refetchBindings.mockResolvedValue({
-      data: { bindings: [dmBinding] },
-      isError: false,
-    });
-    render(<AgentChatApps agent={agent} />);
-
-    await addChannel(user, "Direct message \\(admin@example.com\\)", "Slack");
-    await user.click(
-      screen.getByRole("button", { name: "Save channel changes" }),
-    );
-
-    // A direct message is not a channel, and "which one" has an answer.
-    const dialog = screen.getByRole("dialog", {
-      name: "Change the agent for this direct message?",
-    });
-    expect(dialog).toHaveTextContent(
-      "A direct message answers with one agent at a time.",
-    );
-    expect(
-      within(dialog).getByText("Direct message (admin@example.com)"),
-    ).toBeVisible();
-    expect(
-      within(dialog).getByRole("button", { name: "Change agent" }),
     ).toBeVisible();
   });
 

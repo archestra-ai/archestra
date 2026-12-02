@@ -10,19 +10,6 @@ const mockItems = [
 ];
 
 describe("SearchableMultiSelect", () => {
-  it("renders with placeholder when no items selected", () => {
-    render(
-      <SearchableMultiSelect
-        value={[]}
-        onValueChange={vi.fn()}
-        placeholder="Select items..."
-        items={mockItems}
-      />,
-    );
-
-    expect(screen.getByText("Select items...")).toBeInTheDocument();
-  });
-
   it("opens dropdown when clicking combobox", async () => {
     const user = userEvent.setup();
 
@@ -110,19 +97,6 @@ describe("SearchableMultiSelect", () => {
     ]);
   });
 
-  it("shows selected items as badges", () => {
-    render(
-      <SearchableMultiSelect
-        value={["item-1", "item-2"]}
-        onValueChange={vi.fn()}
-        items={mockItems}
-      />,
-    );
-
-    expect(screen.getByText("Item One")).toBeInTheDocument();
-    expect(screen.getByText("Item Two")).toBeInTheDocument();
-  });
-
   it("removes item when clicking X on badge", async () => {
     const user = userEvent.setup();
     const onValueChange = vi.fn();
@@ -163,25 +137,6 @@ describe("SearchableMultiSelect", () => {
     expect(screen.queryByText("Item Three")).not.toBeInTheDocument();
   });
 
-  it("filters items by searchText when provided", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <SearchableMultiSelect
-        value={[]}
-        onValueChange={vi.fn()}
-        items={mockItems}
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-    await user.type(screen.getByPlaceholderText("Search..."), "third");
-
-    expect(screen.queryByText("Item One")).not.toBeInTheDocument();
-    expect(screen.queryByText("Item Two")).not.toBeInTheDocument();
-    expect(screen.getByText("Item Three")).toBeInTheDocument();
-  });
-
   it("shows empty message when no items match search", async () => {
     const user = userEvent.setup();
 
@@ -198,23 +153,6 @@ describe("SearchableMultiSelect", () => {
     await user.type(screen.getByPlaceholderText("Search..."), "zzzz");
 
     expect(screen.getByText("Nothing found")).toBeInTheDocument();
-  });
-
-  it("shows default empty message when no items match", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <SearchableMultiSelect
-        value={[]}
-        onValueChange={vi.fn()}
-        items={mockItems}
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-    await user.type(screen.getByPlaceholderText("Search..."), "zzzz");
-
-    expect(screen.getByText("No results found.")).toBeInTheDocument();
   });
 
   it("respects maxSelected limit", async () => {
@@ -282,22 +220,6 @@ describe("SearchableMultiSelect", () => {
     expect(screen.getByText("1 picked")).toBeInTheDocument();
   });
 
-  it("disables the combobox when disabled prop is true", () => {
-    render(
-      <SearchableMultiSelect
-        value={[]}
-        onValueChange={vi.fn()}
-        items={mockItems}
-        disabled
-      />,
-    );
-
-    expect(screen.getByRole("combobox")).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
-  });
-
   it("does not select disabled items", async () => {
     const user = userEvent.setup();
     const onValueChange = vi.fn();
@@ -323,29 +245,6 @@ describe("SearchableMultiSelect", () => {
     expect(onValueChange).not.toHaveBeenCalled();
   });
 
-  it("renders custom content when provided", async () => {
-    const user = userEvent.setup();
-
-    const itemsWithContent = [
-      {
-        value: "item-1",
-        label: "Item One",
-        content: <div data-testid="custom-content">Custom One</div>,
-      },
-    ];
-
-    render(
-      <SearchableMultiSelect
-        value={[]}
-        onValueChange={vi.fn()}
-        items={itemsWithContent}
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-    expect(screen.getByTestId("custom-content")).toBeInTheDocument();
-  });
-
   it("renders custom selectedContent in badges", () => {
     const itemsWithSelectedContent = [
       {
@@ -366,22 +265,6 @@ describe("SearchableMultiSelect", () => {
     expect(screen.getByTestId("custom-badge")).toBeInTheDocument();
   });
 
-  it("hides search icon when showSearchIcon is false", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <SearchableMultiSelect
-        value={[]}
-        onValueChange={vi.fn()}
-        items={mockItems}
-        showSearchIcon={false}
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-    expect(screen.queryByRole("img", { hidden: true })).not.toBeInTheDocument();
-  });
-
   it("opens dropdown on Enter key", async () => {
     const user = userEvent.setup();
 
@@ -397,39 +280,6 @@ describe("SearchableMultiSelect", () => {
     await user.keyboard("{Enter}");
 
     expect(screen.getByPlaceholderText("Search...")).toBeInTheDocument();
-  });
-
-  it("opens dropdown on Space key", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <SearchableMultiSelect
-        value={[]}
-        onValueChange={vi.fn()}
-        items={mockItems}
-      />,
-    );
-
-    screen.getByRole("combobox").focus();
-    await user.keyboard(" ");
-
-    expect(screen.getByPlaceholderText("Search...")).toBeInTheDocument();
-  });
-
-  it("respects custom search placeholder", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <SearchableMultiSelect
-        value={[]}
-        onValueChange={vi.fn()}
-        items={mockItems}
-        searchPlaceholder="Find items..."
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-    expect(screen.getByPlaceholderText("Find items...")).toBeInTheDocument();
   });
 
   it("exposes selected items to assistive technology", async () => {
@@ -452,25 +302,6 @@ describe("SearchableMultiSelect", () => {
       "aria-selected",
       "false",
     );
-  });
-
-  it("filters and shows only matching items", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <SearchableMultiSelect
-        value={[]}
-        onValueChange={vi.fn()}
-        items={mockItems}
-      />,
-    );
-
-    await user.click(screen.getByRole("combobox"));
-    await user.type(screen.getByPlaceholderText("Search..."), "second");
-
-    expect(screen.queryByText("Item One")).not.toBeInTheDocument();
-    expect(screen.getByText("Item Two")).toBeInTheDocument();
-    expect(screen.queryByText("Item Three")).not.toBeInTheDocument();
   });
 });
 

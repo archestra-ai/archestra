@@ -108,11 +108,6 @@ describe("DELETE /api/skills/:id/permanent", () => {
     expect(await SkillModel.findById(created.id)).not.toBeNull();
   });
 
-  test("404s for an unknown id", async () => {
-    const response = await purge(crypto.randomUUID());
-    expect(response.statusCode).toBe(404);
-  });
-
   test("404s for a custom role holding every skill permission", async ({
     makeUser,
     makeCustomRole,

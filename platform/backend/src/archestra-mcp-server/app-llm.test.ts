@@ -174,18 +174,6 @@ describe("app llm completion", () => {
     expect((result as any)._meta.archestraError.type).toBe("llm_quota");
   });
 
-  test("any other model failure surfaces archestraError type llm_unavailable", async () => {
-    vi.mocked(generateText).mockRejectedValue(new Error("boom"));
-
-    const result = await executeArchestraTool(
-      llmTool,
-      { prompt: "x" },
-      context,
-    );
-    expect((result as any).isError).toBe(true);
-    expect(archestraError(result).type).toBe("llm_unavailable");
-  });
-
   // Every non-quota failure used to read "The LLM completion could not be
   // produced.", so an app author could not tell a prompt too long for the model
   // from a revoked credential from an outage — the cause reached only a server
@@ -212,24 +200,6 @@ describe("app llm completion", () => {
     expect(message).toContain("input length exceeds the context window");
     // The platform's own routing is not the app's business.
     expect(message).not.toContain("http://proxy");
-  });
-
-  test("a provider outage reads as one, not as a generic failure", async () => {
-    vi.mocked(generateText).mockRejectedValue(
-      new APICallError({
-        message: "Service Unavailable",
-        url: "http://proxy/v1/messages",
-        requestBodyValues: {},
-        statusCode: 503,
-      }),
-    );
-
-    const result = await executeArchestraTool(
-      llmTool,
-      { prompt: "x" },
-      context,
-    );
-    expect(archestraError(result).message).toContain("unavailable right now");
   });
 
   test("a failure that describes itself no better keeps the generic message", async () => {

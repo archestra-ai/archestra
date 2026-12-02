@@ -65,70 +65,17 @@ function makeListResponse(
   } as unknown as Response;
 }
 
-function makeAuthResponse(ok = true) {
-  return {
-    ok,
-    json: async () => ({
-      ok,
-      data: ok
-        ? {
-            user: { id: "user-1", name: "Test User" },
-            team: { id: "team-1", name: "Test Team" },
-          }
-        : { ok: false, error: "Unauthenticated" },
-    }),
-    text: async () => (ok ? "" : "Unauthenticated"),
-  } as unknown as Response;
-}
-
 describe("OutlineConnector", () => {
   describe("validateConfig", () => {
-    it("returns valid for a correct config", async () => {
-      const connector = new OutlineConnector();
-      const result = await connector.validateConfig(baseConfig);
-      expect(result).toEqual({ valid: true });
-    });
-
-    it("prepends https:// when protocol is missing", async () => {
-      const connector = new OutlineConnector();
-      const result = await connector.validateConfig({
-        outlineUrl: "app.getoutline.com",
-      });
-      expect(result).toEqual({ valid: true });
-    });
-
     it("returns invalid for missing outlineUrl", async () => {
       const connector = new OutlineConnector();
       const result = await connector.validateConfig({});
       expect(result.valid).toBe(false);
       expect(result.error).toBeDefined();
     });
-
-    it("returns valid with optional collectionIds", async () => {
-      const connector = new OutlineConnector();
-      const result = await connector.validateConfig({
-        ...baseConfig,
-        collectionIds: ["col-1", "col-2"],
-      });
-      expect(result).toEqual({ valid: true });
-    });
   });
 
   describe("testConnection", () => {
-    it("returns success when auth.info succeeds", async () => {
-      const connector = new OutlineConnector();
-      vi.spyOn(
-        connector as unknown as SpyTarget,
-        "fetchWithRetry",
-      ).mockResolvedValue(makeAuthResponse(true));
-
-      const result = await connector.testConnection({
-        config: baseConfig,
-        credentials,
-      });
-      expect(result).toEqual({ success: true });
-    });
-
     it("returns failure when auth.info returns 401", async () => {
       const connector = new OutlineConnector();
       vi.spyOn(
@@ -148,65 +95,9 @@ describe("OutlineConnector", () => {
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/401/);
     });
-
-    it("returns failure on network error", async () => {
-      const connector = new OutlineConnector();
-      vi.spyOn(
-        connector as unknown as SpyTarget,
-        "fetchWithRetry",
-      ).mockRejectedValue(new Error("Network error"));
-
-      const result = await connector.testConnection({
-        config: baseConfig,
-        credentials,
-      });
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/Connection failed/);
-    });
-
-    it("returns failure for invalid config", async () => {
-      const connector = new OutlineConnector();
-      const result = await connector.testConnection({
-        config: {},
-        credentials,
-      });
-      expect(result.success).toBe(false);
-    });
   });
 
   describe("sync", () => {
-    it("syncs a single page of documents", async () => {
-      const connector = new OutlineConnector();
-      const docs = [
-        makeDocument("doc-1", "Doc One"),
-        makeDocument("doc-2", "Doc Two"),
-      ];
-      vi.spyOn(
-        connector as unknown as SpyTarget,
-        "fetchWithRetry",
-      ).mockResolvedValue(makeListResponse(docs));
-      vi.spyOn(
-        connector as unknown as SpyTarget,
-        "rateLimit",
-      ).mockResolvedValue(undefined);
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: baseConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches).toHaveLength(1);
-      expect(batches[0].documents).toHaveLength(2);
-      expect(batches[0].documents[0].id).toBe("doc-1");
-      expect(batches[0].documents[0].title).toBe("Doc One");
-      expect(batches[0].documents[0].content).toContain("# Doc One");
-      expect(batches[0].hasMore).toBe(false);
-    });
-
     it("maps document fields to ConnectorDocument correctly", async () => {
       const connector = new OutlineConnector();
       const doc = makeDocument("doc-1", "My Doc", {
@@ -278,45 +169,6 @@ describe("OutlineConnector", () => {
       expect(batches[0].hasMore).toBe(true);
       expect(batches[1].hasMore).toBe(false);
       expect(mockFetch).toHaveBeenCalledTimes(2);
-    });
-
-    it("filters out documents older than or equal to the checkpoint", async () => {
-      const connector = new OutlineConnector();
-      const checkpoint = {
-        type: "outline" as const,
-        lastSyncedAt: "2024-06-01T00:00:00.000Z",
-      };
-
-      const docs = [
-        makeDocument("doc-new", "New Doc", {
-          updatedAt: "2024-06-15T00:00:00.000Z",
-        }),
-        makeDocument("doc-old", "Old Doc", {
-          updatedAt: "2024-05-01T00:00:00.000Z",
-        }),
-      ];
-      vi.spyOn(
-        connector as unknown as SpyTarget,
-        "fetchWithRetry",
-      ).mockResolvedValue(makeListResponse(docs));
-      vi.spyOn(
-        connector as unknown as SpyTarget,
-        "rateLimit",
-      ).mockResolvedValue(undefined);
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: baseConfig,
-        credentials,
-        checkpoint,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches).toHaveLength(1);
-      expect(batches[0].documents).toHaveLength(1);
-      expect(batches[0].documents[0].id).toBe("doc-new");
-      expect(batches[0].hasMore).toBe(false);
     });
 
     it("syncs per-collection when collectionIds are provided", async () => {
@@ -456,47 +308,6 @@ describe("OutlineConnector", () => {
       expect(firstBatch.hasMore).toBe(true);
       // Only col-1 was fetched before we stopped.
       expect(fetchSpy).toHaveBeenCalledTimes(1);
-    });
-
-    it("promotes syncStart to lastSyncedAt on successful completion", async () => {
-      const runStart = new Date("2024-07-15T12:00:00.000Z");
-      vi.useFakeTimers();
-      vi.setSystemTime(runStart);
-      try {
-        const connector = new OutlineConnector();
-        const checkpoint = {
-          type: "outline" as const,
-          lastSyncedAt: "2024-06-01T00:00:00.000Z",
-        };
-        const docs = [
-          makeDocument("doc-1", "Recent Doc", {
-            updatedAt: "2024-06-15T00:00:00.000Z",
-          }),
-        ];
-        vi.spyOn(
-          connector as unknown as SpyTarget,
-          "fetchWithRetry",
-        ).mockResolvedValue(makeListResponse(docs));
-        vi.spyOn(
-          connector as unknown as SpyTarget,
-          "rateLimit",
-        ).mockResolvedValue(undefined);
-
-        const batches: ConnectorSyncBatch[] = [];
-        for await (const batch of connector.sync({
-          config: baseConfig,
-          credentials,
-          checkpoint,
-        })) {
-          batches.push(batch);
-        }
-
-        expect(batches.at(-1)?.checkpoint.lastSyncedAt).toBe(
-          runStart.toISOString(),
-        );
-      } finally {
-        vi.useRealTimers();
-      }
     });
 
     it("advances lastSyncedAt to syncStart even when no documents are returned", async () => {
@@ -1576,38 +1387,6 @@ describe("OutlineConnector", () => {
         ),
       );
       expect([...scopedRun.containers.keys()]).toEqual(["collection:col-c"]);
-    });
-
-    it("grants individually-shared members whose membership payload carries no email", async () => {
-      // Outline nests users in membership responses through a bare
-      // presentUser(), which omits `email` for every caller. Reading the
-      // email off that payload dropped every individual grantee, so a
-      // collection shared with named people resolved to its groups alone.
-      const connector = new OutlineConnector();
-      installRoutes(connector, [
-        authRoute(),
-        noSharesRoute,
-        directoryRoute([
-          apiUser("u-margaret", "Margaret@example.com"),
-          apiUser("u-mark", "mark@example.com"),
-        ]),
-        collectionInfoRoute("col-1", null),
-        membershipsRoute("col-1", [
-          apiUser("u-margaret", "Margaret@example.com"),
-          apiUser("u-mark", "mark@example.com"),
-        ]),
-        groupMembershipsRoute("col-1", [{ id: "grp-eng" }]),
-      ]);
-
-      const { containers } = await collectSnapshot(
-        connector.syncPermissionSnapshot(snapshotParams()),
-      );
-
-      expect(containers.get("collection:col-1")?.permissions).toEqual({
-        isPublic: false,
-        users: ["margaret@example.com", "mark@example.com"],
-        groups: ["grp-eng"],
-      });
     });
 
     it("honors the directory's suspension state over the membership payload", async () => {

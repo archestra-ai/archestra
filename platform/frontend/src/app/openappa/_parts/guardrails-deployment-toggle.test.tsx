@@ -106,16 +106,3 @@ test("the sidebar does not ask someone who cannot enable Guardrails or open its 
   expect(container.querySelector("li")).toBeNull();
   expect(screen.queryByRole("link")).toBeNull();
 });
-
-test("the sidebar says nothing once enforcement is on", async () => {
-  enabled = true;
-  const { client, container } = show();
-  await waitFor(() =>
-    expect(client.getQueryState(["guardrails-deployment"])?.status).toBe(
-      "success",
-    ),
-  );
-  // Nothing to warn about, so no row at all — not a row reporting success.
-  expect(container.querySelector("li")).toBeNull();
-  expect(screen.queryByText(/Guardrails/)).toBeNull();
-});

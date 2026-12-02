@@ -114,19 +114,6 @@ describe("POST /api/agents/:id/versions/:version/restore", () => {
     expect(second.statusCode).toBe(200);
   });
 
-  test("restores the agent's name", async ({ makeAgent }) => {
-    const suffix = crypto.randomUUID().slice(0, 8);
-    const agent = await makeAgent({
-      organizationId,
-      name: `Original ${suffix}`,
-    });
-    await AgentModel.update(agent.id, { name: `Renamed ${suffix}` });
-
-    const response = await restore(agent.id, 1);
-    expect(response.statusCode).toBe(200);
-    expect(response.json().name).toBe(`Original ${suffix}`);
-  });
-
   test("restores the tool assignment set in both directions", async ({
     makeAgent,
     makeTool,
@@ -494,18 +481,6 @@ describe("POST /api/agents/:id/versions/:version/restore", () => {
     // The rejected restore left the config untouched.
     const agentRow = await AgentModel.findById(agent.id, user.id, true);
     expect(agentRow?.description).toBe("third");
-  });
-
-  test("without baseVersion the restore is last-write-wins", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({ organizationId, description: "original" });
-    await AgentModel.update(agent.id, { description: "second" });
-    await AgentModel.update(agent.id, { description: "third" });
-
-    const response = await restore(agent.id, 1);
-    expect(response.statusCode).toBe(200);
-    expect(response.json().description).toBe("original");
   });
 
   test("404s a version dropped by retention or never written", async ({

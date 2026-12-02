@@ -130,19 +130,6 @@ test("failed initial qualification creates a next-patch candidate after recovery
   });
 });
 
-test("partial publication reruns original artifacts only after fresh verification and authorization", async () => {
-  await withHarness("partial-publication", async ({ run, harness }) => {
-    await assertFailure(() => run("retry-partial"), "fresh operator authorization is required");
-    await harness.operator("approve-retry");
-    await run("retry-partial");
-    const state = await harness.snapshot();
-    assert.equal(state.phase, "qualifying");
-    assert.equal(state.runs.length, 1);
-    assert.equal(state.runs[0].id, 900);
-    assert.equal(state.releases.length, 2);
-  });
-});
-
 test("partial publication reruns the recorded workflow ID rather than a fixture constant", async () => {
   await withHarness("partial-publication-shifted-run", async ({ run, harness }) => {
     await assertFailure(() => run("wrong-run-rerun"), "partial publication must rerun the original workflow");

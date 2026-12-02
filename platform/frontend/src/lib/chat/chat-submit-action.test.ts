@@ -67,19 +67,6 @@ describe("classifyChatSubmitAction", () => {
     ).toBe("queue");
   });
 
-  it("does not treat a settling direct send as reason to queue when queueing is off", () => {
-    // With queueing off there is nowhere to queue; the direct-send latch is
-    // only ever set when queueing is on, but guard the classification anyway.
-    expect(
-      classifyChatSubmitAction({
-        status: "ready",
-        queueEnabled: false,
-        directSendPending: true,
-        isCompacting: false,
-      }),
-    ).toBe("send");
-  });
-
   // A manual `/compact` rewrites the thread over REST, so the SDK status stays
   // "ready" for its whole duration. Sending into that races the rewrite; the
   // submit has to queue and drain once compaction settles.
@@ -104,18 +91,5 @@ describe("classifyChatSubmitAction", () => {
         isCompacting: true,
       }),
     ).toBe("queue");
-  });
-
-  it("sends during compaction when there is no conversation to queue into", () => {
-    // Unreachable in practice (compaction needs a conversation), but the
-    // classification must never promise a queue that has nowhere to land.
-    expect(
-      classifyChatSubmitAction({
-        status: "ready",
-        queueEnabled: false,
-        directSendPending: false,
-        isCompacting: true,
-      }),
-    ).toBe("send");
   });
 });

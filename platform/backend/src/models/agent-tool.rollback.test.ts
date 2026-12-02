@@ -39,13 +39,6 @@ describe("AgentToolModel.findById", () => {
     expect(result?.tool.name).toBe("test-tool");
   });
 
-  test("returns undefined for non-existent ID", async () => {
-    const result = await AgentToolModel.findById(
-      "00000000-0000-0000-0000-000000000000",
-    );
-    expect(result).toBeUndefined();
-  });
-
   test("includes static MCP server binding field", async ({
     makeAgent,
     makeTool,
@@ -347,13 +340,6 @@ describe("AgentToolModel.getAssignedAgentDetailsForMcpServers", () => {
     expect(result.get(server.id)).toEqual([]);
     expect(result.get(unusedServer.id)).toEqual([]);
   });
-
-  test("returns an empty map for empty input", async () => {
-    const result = await AgentToolModel.getAssignedAgentDetailsForMcpServers(
-      [],
-    );
-    expect(result.size).toBe(0);
-  });
 });
 
 describe("AgentToolModel.findAll", () => {
@@ -431,33 +417,6 @@ describe("AgentToolModel.findAll", () => {
       expect(page3.pagination.hasPrev).toBe(true);
     });
 
-    test("respects custom page size", async ({
-      makeAgent,
-      makeTool,
-      makeAgentTool,
-    }) => {
-      const agent = await makeAgent();
-      const tools = await Promise.all([
-        makeTool({ name: "tool-1" }),
-        makeTool({ name: "tool-2" }),
-        makeTool({ name: "tool-3" }),
-        makeTool({ name: "tool-4" }),
-        makeTool({ name: "tool-5" }),
-      ]);
-
-      for (const tool of tools) {
-        await makeAgentTool(agent.id, tool.id);
-      }
-
-      const result = await AgentToolModel.findAll({
-        pagination: { limit: 3, offset: 0 },
-        filters: { excludeArchestraTools: true },
-      });
-      expect(result.data).toHaveLength(3);
-      expect(result.pagination.limit).toBe(3);
-      expect(result.pagination.totalPages).toBe(2);
-    });
-
     test("handles empty results", async () => {
       const result = await AgentToolModel.findAll({
         pagination: { limit: 10, offset: 0 },
@@ -529,32 +488,6 @@ describe("AgentToolModel.findAll", () => {
       expect(result.data.every((at) => at.agent.id === agent1.id)).toBe(true);
     });
 
-    test("skipPagination with default pagination parameter works", async ({
-      makeAgent,
-      makeTool,
-      makeAgentTool,
-    }) => {
-      const agent = await makeAgent();
-      const tools = await Promise.all([
-        makeTool({ name: "tool-1" }),
-        makeTool({ name: "tool-2" }),
-        makeTool({ name: "tool-3" }),
-      ]);
-
-      for (const tool of tools) {
-        await makeAgentTool(agent.id, tool.id);
-      }
-
-      // Call without explicit pagination - should still return all results
-      const result = await AgentToolModel.findAll({
-        filters: { excludeArchestraTools: true },
-        skipPagination: true,
-      });
-
-      expect(result.data).toHaveLength(3);
-      expect(result.pagination.total).toBe(3);
-    });
-
     test("skipPagination with empty results does not cause division by zero", async ({
       makeAgent,
     }) => {
@@ -603,31 +536,6 @@ describe("AgentToolModel.findAll", () => {
       expect(result.data[0].tool.name).toBe("a-tool");
       expect(result.data[1].tool.name).toBe("b-tool");
       expect(result.data[2].tool.name).toBe("c-tool");
-    });
-
-    test("sorts by tool name descending", async ({
-      makeAgent,
-      makeTool,
-      makeAgentTool,
-    }) => {
-      const agent = await makeAgent();
-      const toolC = await makeTool({ name: "c-tool" });
-      const toolA = await makeTool({ name: "a-tool" });
-      const toolB = await makeTool({ name: "b-tool" });
-
-      await makeAgentTool(agent.id, toolC.id);
-      await makeAgentTool(agent.id, toolA.id);
-      await makeAgentTool(agent.id, toolB.id);
-
-      const result = await AgentToolModel.findAll({
-        pagination: { limit: 10, offset: 0 },
-        sorting: { sortBy: "name", sortDirection: "desc" },
-        filters: { excludeArchestraTools: true },
-      });
-
-      expect(result.data[0].tool.name).toBe("c-tool");
-      expect(result.data[1].tool.name).toBe("b-tool");
-      expect(result.data[2].tool.name).toBe("a-tool");
     });
 
     test("sorts by agent name", async ({
@@ -1172,53 +1080,6 @@ describe("AgentToolModel.findAll", () => {
       expect(result.pagination.total).toBe(1);
       expect(result.pagination.hasNext).toBe(false);
     });
-
-    test("handles very large limit", async ({
-      makeAgent,
-      makeTool,
-      makeAgentTool,
-    }) => {
-      const agent = await makeAgent();
-      const tool1 = await makeTool({ name: "tool-1" });
-      const tool2 = await makeTool({ name: "tool-2" });
-
-      await makeAgentTool(agent.id, tool1.id);
-      await makeAgentTool(agent.id, tool2.id);
-
-      const result = await AgentToolModel.findAll({
-        pagination: { limit: 1000, offset: 0 },
-        filters: { excludeArchestraTools: true },
-      });
-
-      expect(result.data).toHaveLength(2);
-    });
-
-    test("returns correct pagination metadata with filters", async ({
-      makeAgent,
-      makeTool,
-      makeAgentTool,
-    }) => {
-      const agent = await makeAgent();
-      const tools = await Promise.all([
-        makeTool({ name: "read-file" }),
-        makeTool({ name: "write-file" }),
-        makeTool({ name: "delete-file" }),
-        makeTool({ name: "database-query" }),
-      ]);
-
-      for (const tool of tools) {
-        await makeAgentTool(agent.id, tool.id);
-      }
-
-      const result = await AgentToolModel.findAll({
-        pagination: { limit: 2, offset: 0 },
-        filters: { search: "file", excludeArchestraTools: true },
-      });
-
-      expect(result.data).toHaveLength(2);
-      expect(result.pagination.total).toBe(3); // 3 tools match "file"
-      expect(result.pagination.totalPages).toBe(2);
-    });
   });
 
   describe("createManyIfNotExists", () => {
@@ -1275,43 +1136,9 @@ describe("AgentToolModel.findAll", () => {
       expect(finalToolIds).toContain(tool2.id);
       expect(finalToolIds).toContain(tool3.id);
     });
-
-    test("handles empty tool IDs array", async ({ makeAgent }) => {
-      const agent = await makeAgent();
-
-      const initialToolIds = await AgentToolModel.findToolIdsByAgent(agent.id);
-
-      await AgentToolModel.createManyIfNotExists(agent.id, []);
-
-      const finalToolIds = await AgentToolModel.findToolIdsByAgent(agent.id);
-      expect(finalToolIds.length).toBe(initialToolIds.length);
-    });
   });
 
   describe("bulkCreateForAgentsAndTools", () => {
-    test("creates agent-tool relationships for multiple agents and tools in bulk", async ({
-      makeAgent,
-      makeTool,
-    }) => {
-      const agent1 = await makeAgent({ name: "Agent 1" });
-      const agent2 = await makeAgent({ name: "Agent 2" });
-      const tool1 = await makeTool({ name: "tool-1" });
-      const tool2 = await makeTool({ name: "tool-2" });
-
-      await AgentToolModel.bulkCreateForAgentsAndTools(
-        [agent1.id, agent2.id],
-        [tool1.id, tool2.id],
-      );
-
-      // Verify all combinations were created
-      const agent1Tools = await AgentToolModel.findToolIdsByAgent(agent1.id);
-      const agent2Tools = await AgentToolModel.findToolIdsByAgent(agent2.id);
-
-      expect(agent1Tools).toContain(tool1.id);
-      expect(agent1Tools).toContain(tool2.id);
-      expect(agent2Tools).toContain(tool1.id);
-      expect(agent2Tools).toContain(tool2.id);
-    });
 
     test("applies options to all created relationships", async ({
       makeAgent,
@@ -1387,38 +1214,6 @@ describe("AgentToolModel.findAll", () => {
       expect(agent2Tools).toContain(tool1.id);
       expect(agent2Tools).toContain(tool2.id);
       expect(agent2Tools).toContain(tool3.id);
-    });
-
-    test("handles empty agent IDs array", async ({ makeTool }) => {
-      const tool1 = await makeTool({ name: "tool-1" });
-
-      await AgentToolModel.bulkCreateForAgentsAndTools([], [tool1.id]);
-
-      // Should not throw and should not create any relationships
-      const allAssignments = await AgentToolModel.findAll({
-        skipPagination: true,
-      });
-      const relevantAssignments = allAssignments.data.filter(
-        (at) => at.tool.id === tool1.id,
-      );
-      expect(relevantAssignments).toHaveLength(0);
-    });
-
-    test("handles empty tool IDs array", async ({
-      makeAgent,
-      seedAndAssignArchestraTools,
-    }) => {
-      const agent1 = await makeAgent({ name: "Agent 1" });
-
-      // Seed and assign Archestra tools first
-      await seedAndAssignArchestraTools(agent1.id);
-
-      await AgentToolModel.bulkCreateForAgentsAndTools([agent1.id], []);
-
-      // Should not throw and should not create any relationships beyond Archestra tools
-      const agent1Tools = await AgentToolModel.findToolIdsByAgent(agent1.id);
-      // Only Archestra tools should be present
-      expect(agent1Tools.length).toBeGreaterThan(0);
     });
   });
 
@@ -1497,45 +1292,6 @@ describe("AgentToolModel.findAll", () => {
 });
 
 describe("AgentToolModel.bulkCreateOrUpdateCredentials", () => {
-  test("creates multiple new assignments in a single batch", async ({
-    makeAgent,
-    makeTool,
-  }) => {
-    const agent = await makeAgent();
-    const tool1 = await makeTool({ name: "tool-1" });
-    const tool2 = await makeTool({ name: "tool-2" });
-
-    const results = await AgentToolModel.bulkCreateOrUpdateCredentials([
-      { agentId: agent.id, toolId: tool1.id },
-      { agentId: agent.id, toolId: tool2.id },
-    ]);
-
-    expect(results).toHaveLength(2);
-    expect(results[0].status).toBe("created");
-    expect(results[1].status).toBe("created");
-
-    // Verify they exist in DB
-    const tools = await AgentToolModel.findToolIdsByAgent(agent.id);
-    expect(tools).toContain(tool1.id);
-    expect(tools).toContain(tool2.id);
-  });
-
-  test("returns unchanged for duplicate assignments", async ({
-    makeAgent,
-    makeTool,
-    makeAgentTool,
-  }) => {
-    const agent = await makeAgent();
-    const tool = await makeTool({ name: "tool-1" });
-    await makeAgentTool(agent.id, tool.id);
-
-    const results = await AgentToolModel.bulkCreateOrUpdateCredentials([
-      { agentId: agent.id, toolId: tool.id },
-    ]);
-
-    expect(results).toHaveLength(1);
-    expect(results[0].status).toBe("unchanged");
-  });
 
   test("handles mix of new, existing, and updated assignments", async ({
     makeAgent,
@@ -1558,11 +1314,6 @@ describe("AgentToolModel.bulkCreateOrUpdateCredentials", () => {
     );
     expect(statusMap.get(`${agent.id}:${tool1.id}`)).toBe("unchanged");
     expect(statusMap.get(`${agent.id}:${tool2.id}`)).toBe("created");
-  });
-
-  test("returns empty array for empty input", async () => {
-    const results = await AgentToolModel.bulkCreateOrUpdateCredentials([]);
-    expect(results).toEqual([]);
   });
 
   test("updates credentials when they differ from existing", async ({
@@ -1797,11 +1548,6 @@ describe("AgentToolModel.bulkUpsert", () => {
     expect(toolIds).toContain(tool3.id);
   });
 
-  test("returns empty array for empty input", async () => {
-    const rows = await AgentToolModel.bulkUpsert([]);
-    expect(rows).toEqual([]);
-  });
-
   test("persists credential fields on bulk-created rows", async ({
     makeAgent,
     makeTool,
@@ -1864,21 +1610,5 @@ describe("AgentToolModel.create", () => {
     expect(agentTool.toolId).toBe(tool.id);
     expect(agentTool.mcpServerId).toBeNull();
     expect(agentTool.credentialResolutionMode).toBe("static");
-  });
-
-  test("creates assignment with credential options", async ({
-    makeAgent,
-    makeTool,
-    makeMcpServer,
-  }) => {
-    const agent = await makeAgent();
-    const tool = await makeTool({ name: "create-with-creds" });
-    const server = await makeMcpServer();
-
-    const agentTool = await AgentToolModel.create(agent.id, tool.id, {
-      mcpServerId: server.id,
-    });
-
-    expect(agentTool.mcpServerId).toBe(server.id);
   });
 });

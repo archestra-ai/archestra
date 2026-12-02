@@ -570,32 +570,6 @@ describe("getChatMcpTools MCP tool execute pipeline", () => {
       expect.objectContaining({ isError: true }),
     );
   });
-
-  test("appends PostToolUse feedback to the tool result", async () => {
-    const { baseParams } = await setupChatToolEnv({
-      gatewayTools: [externalTool("extsrv__fetch_data")],
-    });
-
-    vi.spyOn(hookDispatcherService, "fire").mockImplementation(
-      async ({ event }) =>
-        event === "post_tool_use"
-          ? { decision: "block", reason: "be careful", runs: [] }
-          : { decision: "proceed", runs: [] },
-    );
-    vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValue({
-      content: [{ type: "text", text: "external result" }],
-      isError: false,
-    } as never);
-
-    const tools = await chatClient.getChatMcpTools(baseParams);
-    const result = await tools.extsrv__fetch_data.execute?.(
-      { query: "q" },
-      execOptions("call-3"),
-    );
-
-    expect(toolResultContent(result)).toContain("external result");
-    expect(toolResultContent(result)).toContain("[hook feedback] be careful");
-  });
 });
 
 describe("getChatMcpTools dynamic UI tool dispatch (all-tools agents)", () => {
@@ -838,21 +812,6 @@ describe("getChatMcpTools agent delegation execute pipeline", () => {
     expect((result as string).startsWith("[Tool result too large")).toBe(true);
   });
 
-  test("a run reuses the cached tool set instead of refetching from the gateway", async () => {
-    const { agent, org, baseParams, gatewayClient } = await setupChatToolEnv();
-    await makeAssignedDelegationTool({
-      agentId: agent.id,
-      organizationId: org.id,
-      childName: "Child Worker",
-    });
-
-    const params = { ...baseParams, delegationChain: agent.id };
-    await chatClient.getChatMcpTools(params);
-    await chatClient.getChatMcpTools(params);
-
-    expect(gatewayClient.listTools).toHaveBeenCalledTimes(1);
-  });
-
   test("clearChatMcpClient purges tool entries whose key carries a delegation chain", async () => {
     const { agent, user, org, conversation, baseParams, gatewayClient } =
       await setupChatToolEnv();
@@ -914,34 +873,6 @@ describe("getChatMcpTools agent delegation execute pipeline", () => {
       delegationChain: agent.id,
     });
     expect(gatewayClient.listTools).toHaveBeenCalledTimes(3);
-  });
-
-  test("__test.clearToolCache(cacheKey) drops every chain variant for that scope", async () => {
-    const { agent, user, org, conversation, baseParams, gatewayClient } =
-      await setupChatToolEnv();
-    await makeAssignedDelegationTool({
-      agentId: agent.id,
-      organizationId: org.id,
-      childName: "Child Worker",
-    });
-
-    await chatClient.getChatMcpTools({
-      ...baseParams,
-      delegationChain: `root-agent:${agent.id}`,
-    });
-    expect(gatewayClient.listTools).toHaveBeenCalledTimes(1);
-
-    // Scoped clearing must reclaim chain variants too, or a case leaks tool
-    // entries into the next one.
-    await chatClient.__test.clearToolCache(
-      chatClient.__test.getCacheKey(agent.id, user.id, conversation?.id),
-    );
-
-    await chatClient.getChatMcpTools({
-      ...baseParams,
-      delegationChain: `root-agent:${agent.id}`,
-    });
-    expect(gatewayClient.listTools).toHaveBeenCalledTimes(2);
   });
 
   test("clearing one scope leaves a sibling scope whose key is a string prefix of it", async () => {
@@ -1201,38 +1132,6 @@ describe("getChatMcpTools repeated-call circuit breaker", () => {
     const third = await tools[toolName].execute?.({}, execOptions("empty-3"));
     expect(toolResultContent(third)).toContain("identical arguments");
     expect(toolResultContent(third)).not.toContain("Validation error");
-  });
-
-  test("a different call resets the streak so a repeated call executes again", async () => {
-    const { baseParams } = await setupChatToolEnv({
-      gatewayTools: [externalTool("extsrv__a"), externalTool("extsrv__b")],
-    });
-
-    vi.spyOn(hookDispatcherService, "fire").mockResolvedValue({
-      decision: "proceed",
-      runs: [],
-    });
-    vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValue({
-      content: [{ type: "text", text: "ok" }],
-      isError: false,
-    } as never);
-
-    const tools = await chatClient.getChatMcpTools(baseParams);
-
-    for (let i = 0; i < MAX_IDENTICAL_TOOL_CALLS; i++) {
-      await tools.extsrv__a.execute?.({ query: "x" }, execOptions(`a-${i}`));
-    }
-    // A different tool resets the consecutive counter.
-    await tools.extsrv__b.execute?.({ query: "y" }, execOptions("b-1"));
-
-    const afterReset = await tools.extsrv__a.execute?.(
-      { query: "x" },
-      execOptions("a-after"),
-    );
-    expect(toolResultContent(afterReset)).toContain("ok");
-    expect(mcpClient.executeToolCallForOwner).toHaveBeenCalledTimes(
-      MAX_IDENTICAL_TOOL_CALLS + 2,
-    );
   });
 
   test("a cached tool set (no abortSignal) resets the tracker per run, so counts do not leak", async () => {

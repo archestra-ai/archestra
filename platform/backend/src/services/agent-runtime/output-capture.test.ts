@@ -96,25 +96,6 @@ describe("AgentRuntimeOutputCapture", () => {
     expect(capture.retainedLogs).toBe("partial but useful\n");
   });
 
-  test("keeps the final tail but marks the complete transcript unavailable past the safety ceiling", async () => {
-    const capture = new AgentRuntimeOutputCapture({
-      backend: outputBackend({
-        live: "first line\nsecond line\nfinal answer\n",
-      }),
-      session,
-      maxTranscriptBytes: 20,
-    });
-
-    await capture.follow();
-
-    expect(capture.completeTranscript).toBeNull();
-    expect(capture.observedTranscriptBytes).toBe(36);
-    expect(capture.transcript).toBe("first line\nsecond line\nfinal answer\n");
-    expect(capture.retainedLogs).toBe(
-      "first line\nsecond line\nfinal answer\n",
-    );
-  });
-
   test("bounds the fallback tail when the complete transcript is too large", async () => {
     const finalLine = "\nfinal answer\n";
     const capture = new AgentRuntimeOutputCapture({

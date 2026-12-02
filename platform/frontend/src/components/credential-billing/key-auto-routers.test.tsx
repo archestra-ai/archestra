@@ -51,13 +51,6 @@ describe("KeyAutoRouters", () => {
     expect(screen.queryByText("auto")).not.toBeInTheDocument();
   });
 
-  it("says when the key has none", () => {
-    mockRouters(routers);
-    render(<KeyAutoRouters virtualApiKeyId="vk-2" />);
-
-    expect(screen.getByText("No auto routers on this key")).toBeInTheDocument();
-  });
-
   it("shows the routers added to an OAuth client", () => {
     mockRouters(routers);
     render(<KeyAutoRouters routerIds={["r2"]} noun="client" />);

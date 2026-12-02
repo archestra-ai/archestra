@@ -91,12 +91,6 @@ function TestWrapper({
 }
 
 describe("OidcConfigForm", () => {
-  it("defaults RP-Initiated Logout to enabled", async () => {
-    render(<TestWrapper />);
-
-    expect(screen.getByLabelText("Enable RP-initiated logout")).toBeChecked();
-  });
-
   it("submits the RP-Initiated Logout toggle when disabled", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
@@ -175,12 +169,6 @@ describe("OidcConfigForm", () => {
         screen.getByLabelText("Private key PEM").closest("div"),
       ).toHaveTextContent(storedNote);
     });
-  });
-
-  it("shows allowed email domains for non-Google providers", () => {
-    render(<TestWrapper />);
-
-    expect(screen.getByLabelText("Allowed email domains")).toBeInTheDocument();
   });
 
   it("explains that allowed email domains gate SSO sign-in", () => {

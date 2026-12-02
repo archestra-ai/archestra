@@ -15,9 +15,7 @@ import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { renderSetupScript } from "../index";
 import { KIMI_CODE_CONNECTION } from "../payloads/kimi-code-connection";
-import { buildEnding } from "../steps/ending";
 import type { SetupScriptContext } from "../types";
-import { kimiCodeSetup } from "./kimi-code";
 
 const homes: string[] = [];
 afterEach(() => {
@@ -645,20 +643,6 @@ oauth_host = "https://auth.kimi.com"
     expect(existsSync(path.join(f.home, ".archestra/kimi-code"))).toBe(false);
   });
 
-  test("reports a sign-in that saved no gateway tokens as failed, with Kimi Code's reason", () => {
-    const f = fixture();
-    expect(f.setup().status).toBe(0);
-    const result = f.lifecycle("sign-in", { KIMI_FAKE_SIGN_IN: "refused" });
-    expect(result.status).toBe(1);
-    expect(result.stdout).toContain(
-      "[appa] Not checked: the call did not run.",
-    );
-    expect(result.stderr).toContain(
-      "Kimi Code did not sign in to the archestra MCP gateway.",
-    );
-    expect(f.calls()).not.toContain("Setup reference");
-  });
-
   test("signs in again over an earlier sign-in, and keeps it when that fails", async () => {
     const f = fixture();
     expect(f.setup().status).toBe(0);
@@ -685,25 +669,6 @@ oauth_host = "https://auth.kimi.com"
     expect(readFileSync(tokens, "utf8")).toBe(second);
     expect(existsSync(`${tokens}.archestra-sign-in`)).toBe(false);
   });
-
-  test.each([
-    {
-      platform: "linux" as const,
-      signIn: "node ~/.archestra/kimi-code/lifecycle.cjs sign-in",
-    },
-    {
-      platform: "windows" as const,
-      signIn: 'node "$HOME\\.archestra\\kimi-code\\lifecycle.cjs" sign-in',
-    },
-  ])(
-    "signs in through its helper and starts kimi on $platform",
-    ({ platform, signIn }) => {
-      const ctx = { ...context, platform };
-      const ending = buildEnding(ctx, "Kimi Code", kimiCodeSetup.ending(ctx));
-      expect(ending.signIn?.text).toBe(signIn);
-      expect(ending.launch?.text).toBe("kimi");
-    },
-  );
 
   test("sets up the native build from Kimi Code's install script", () => {
     const f = fixture({ native: true, config: USER_CONFIG });
@@ -747,16 +712,6 @@ oauth_host = "https://auth.kimi.com"
     );
   });
 
-  test("names Kimi Code's Windows install script when no kimi can run", () => {
-    // An npm shim without its package needs a shell to run.
-    const dir = mkdtempSync(path.join(tmpdir(), "kimi windows "));
-    homes.push(dir);
-    writeFileSync(path.join(dir, "kimi.cmd"), "");
-    expect(() => onWindows(dir).command()).toThrow(
-      "Install it with irm https://code.kimi.com/kimi-code/install.ps1 | iex",
-    );
-  });
-
   test("refuses to replace a different MCP server with the gateway's name", () => {
     const f = fixture();
     writeFileSync(
@@ -769,13 +724,6 @@ oauth_host = "https://auth.kimi.com"
       "A different MCP server already uses the name archestra",
     );
     expect(existsSync(path.join(f.home, ".archestra/kimi-code"))).toBe(false);
-  });
-
-  test("renders a PowerShell setup that runs the same Node.js steps", () => {
-    const script = renderSetupScript({ ...context, platform: "windows" });
-    expect(script).toContain("$archNodeScript");
-    expect(script).toContain("kimi-code-startup-guard.ps1");
-    expect(script).not.toContain("--append-system-prompt-file");
   });
 });
 

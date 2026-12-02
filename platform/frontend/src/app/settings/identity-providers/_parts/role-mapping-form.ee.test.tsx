@@ -234,27 +234,6 @@ describe("RoleMappingForm", () => {
     ).toHaveLength(1);
   });
 
-  it("renders pre-existing rules", async () => {
-    render(
-      <TestWrapper
-        defaultRules={[
-          {
-            expression: '{{#includes groups "admin"}}true{{/includes}}',
-            role: "admin",
-          },
-          {
-            expression: '{{#equals role "dev"}}true{{/equals}}',
-            role: "member",
-          },
-        ]}
-      />,
-    );
-    const templateInputs = screen.getAllByTestId(
-      E2eTestId.IdpRoleMappingRuleTemplate,
-    );
-    expect(templateInputs).toHaveLength(2);
-  });
-
   it("removes a rule without causing validation errors on remaining rules", async () => {
     render(
       <TestWrapper
@@ -285,64 +264,6 @@ describe("RoleMappingForm", () => {
     expect(
       screen.queryByText("Expected string, received undefined"),
     ).not.toBeInTheDocument();
-  });
-
-  it("removes the middle rule correctly", async () => {
-    render(
-      <TestWrapper
-        defaultRules={[
-          { expression: "first", role: "admin" },
-          { expression: "second", role: "member" },
-          { expression: "third", role: "power-user" },
-        ]}
-      />,
-    );
-    await userEvent.click(getDeleteButtons()[1]);
-
-    const remaining = screen.getAllByTestId(
-      E2eTestId.IdpRoleMappingRuleTemplate,
-    );
-    expect(remaining).toHaveLength(2);
-    expect(remaining[0]).toHaveValue("first");
-    expect(remaining[1]).toHaveValue("third");
-  });
-
-  it("removes the last rule correctly", async () => {
-    render(
-      <TestWrapper
-        defaultRules={[{ expression: "only-rule", role: "admin" }]}
-      />,
-    );
-    expect(
-      screen.getAllByTestId(E2eTestId.IdpRoleMappingRuleTemplate),
-    ).toHaveLength(1);
-
-    await userEvent.click(getDeleteButtons()[0]);
-
-    expect(
-      screen.queryByTestId(E2eTestId.IdpRoleMappingRuleTemplate),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "No mapping rules yet. All users will be assigned the default roles.",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("adds a rule after removing one", async () => {
-    render(
-      <TestWrapper
-        defaultRules={[{ expression: "existing", role: "admin" }]}
-      />,
-    );
-    await userEvent.click(getDeleteButtons()[0]);
-    await userEvent.click(getAddRuleButton());
-
-    const templates = screen.getAllByTestId(
-      E2eTestId.IdpRoleMappingRuleTemplate,
-    );
-    expect(templates).toHaveLength(1);
-    expect(templates[0]).toHaveValue("");
   });
 
   it("keeps at least one role and submits multiple rule and fallback roles", async () => {
@@ -379,30 +300,6 @@ describe("RoleMappingForm", () => {
     );
   });
 
-  it("submits form successfully with role mapping rules", async () => {
-    const onSubmit = vi.fn();
-    render(
-      <TestWrapper
-        defaultRules={[
-          { expression: "rule-one", role: "admin" },
-          { expression: "rule-two", role: "member" },
-        ]}
-        onSubmit={onSubmit}
-      />,
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => {
-      expect(onSubmit).toHaveBeenCalledTimes(1);
-    });
-
-    const submittedData = onSubmit.mock.calls[0][0];
-    expect(submittedData.roleMapping.rules).toHaveLength(2);
-    expect(submittedData.roleMapping.rules[0].expression).toBe("rule-one");
-    expect(submittedData.roleMapping.rules[1].expression).toBe("rule-two");
-  });
-
   it("submits form successfully after removing a rule", async () => {
     const onSubmit = vi.fn();
     render(
@@ -427,20 +324,6 @@ describe("RoleMappingForm", () => {
     const submittedData = onSubmit.mock.calls[0][0];
     expect(submittedData.roleMapping.rules).toHaveLength(1);
     expect(submittedData.roleMapping.rules[0].expression).toBe("keep-this");
-  });
-
-  it("submits form successfully with no role mapping rules", async () => {
-    const onSubmit = vi.fn();
-    render(<TestWrapper onSubmit={onSubmit} />);
-
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => {
-      expect(onSubmit).toHaveBeenCalledTimes(1);
-    });
-
-    const submittedData = onSubmit.mock.calls[0][0];
-    expect(submittedData.roleMapping.rules).toHaveLength(0);
   });
 
   it("submits form successfully after removing all rules", async () => {

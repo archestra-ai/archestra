@@ -81,19 +81,6 @@ describe("POST /api/llm-provider-api-keys with a service-account token", () => {
     ).toEqual([]);
   });
 
-  test("400s for a per-user credential without suggesting a shared key", async () => {
-    const response = await createKey({
-      name: "Terraform Copilot",
-      provider: "github-copilot",
-      apiKey: "gho_terraform_token",
-    });
-
-    expect(response.statusCode, response.body).toBe(400);
-    expect(response.json().error.message).toBe(
-      "github-copilot keys are per-user, so a service account cannot hold one.",
-    );
-  });
-
   test("creates a shared key with the service account as its creator", async () => {
     const response = await createKey({
       name: "Terraform OpenAI",

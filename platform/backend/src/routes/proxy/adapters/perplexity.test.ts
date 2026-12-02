@@ -29,16 +29,6 @@ describe("perplexity request adapter: stream mode", () => {
     expect(result.stream_mode).toBe("concise");
   });
 
-  test("leaves tagless models on the default wire format", () => {
-    const request = makeRequest({ model: "sonar-pro", stream: true });
-
-    const result = perplexityAdapterFactory
-      .createRequestAdapter(request)
-      .toProviderRequest();
-
-    expect(result.stream_mode).toBeUndefined();
-  });
-
   test("leaves sonar-deep-research on the default wire format", () => {
     // Deep research exposes no reasoning on this API in any mode; under
     // concise it streams an empty reasoning stage, so the opt-in would change

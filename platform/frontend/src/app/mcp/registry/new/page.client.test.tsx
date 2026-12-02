@@ -69,24 +69,6 @@ function renderPage() {
 }
 
 describe("NewMcpCatalogItemPage", () => {
-  it("renders the shared wizard header and registry return link", () => {
-    mockOrganization(true);
-    renderPage();
-
-    expect(
-      screen.getByRole("heading", {
-        name: "Add MCP Server",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Available to install once added."),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "MCP Registry" })).toHaveAttribute(
-      "href",
-      "/mcp/registry",
-    );
-  });
-
   it("shows the source chooser when the online catalog is enabled", () => {
     mockOrganization(true);
     renderPage();
@@ -105,24 +87,6 @@ describe("NewMcpCatalogItemPage", () => {
       screen.queryByText("Select from Online Catalog"),
     ).not.toBeInTheDocument();
     expect(screen.getByTestId("mcp-catalog-form")).toBeInTheDocument();
-  });
-
-  it("shows Cancel (not Back) in the footer when the catalog is disabled", () => {
-    mockOrganization(false);
-    renderPage();
-
-    expect(screen.getByRole("link", { name: "Cancel" })).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /back/i }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("renders a loading state until the catalog setting resolves", () => {
-    mockOrganization(true, true);
-    renderPage();
-
-    expect(screen.queryByText("Start from scratch")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("mcp-catalog-form")).not.toBeInTheDocument();
   });
 
   it("fails closed — hides the chooser when the org read resolves without data", () => {

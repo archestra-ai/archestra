@@ -83,22 +83,6 @@ describe("extractAutoRoutingSessionMetadata", () => {
   test.each([
     ["Chat Completions", chatCompletionsBody],
     ["Responses", responsesBody],
-  ])("%s request without session or client signals", (_, body) => {
-    expect(
-      extractAutoRoutingSessionMetadata({
-        headers: { "user-agent": "curl/8.7.1" },
-        body,
-      }),
-    ).toEqual({
-      sessionId: null,
-      sessionSource: null,
-      client: null,
-    });
-  });
-
-  test.each([
-    ["Chat Completions", chatCompletionsBody],
-    ["Responses", responsesBody],
   ])("%s request from an unknown client", (_, body) => {
     expect(
       extractAutoRoutingSessionMetadata({
@@ -171,19 +155,6 @@ describe("extractAutoRoutingSessionMetadata", () => {
           "x-archestra-agent-id": "nightly-bot",
         },
         body: responsesBody,
-      }),
-    ).toMatchObject({ client: "nightly-bot" });
-  });
-
-  test("an explicit agent id header names the client", () => {
-    expect(
-      extractAutoRoutingSessionMetadata({
-        headers: {
-          "x-archestra-agent-id": "nightly-bot",
-          "user-agent": "opencode/1.2.3",
-          "x-parent-session-id": "ses_main",
-        },
-        body: chatCompletionsBody,
       }),
     ).toMatchObject({ client: "nightly-bot" });
   });

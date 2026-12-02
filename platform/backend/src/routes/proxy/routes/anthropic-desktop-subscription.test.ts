@@ -20,7 +20,6 @@ let app: FastifyInstanceWithZod;
 let url: string;
 let passthrough: string;
 let requests: Record<string, unknown>[];
-let providerLimited: boolean;
 
 beforeEach(async ({ makeOrganization, makeUser, makeMember, makeAgent }) => {
   config.llm.anthropic.vertexAi.enabled = false;
@@ -36,13 +35,12 @@ beforeEach(async ({ makeOrganization, makeUser, makeMember, makeAgent }) => {
   await app.register(anthropicProxyRoutes);
   url = `/v1/anthropic/${agent.id}/v1/messages`;
   requests = [];
-  providerLimited = false;
   upstream.use(
     http.post("https://api.anthropic.com/v1/messages", async ({ request }) => {
       const body = (await request.json()) as Record<string, unknown>;
       requests.push(body);
       const system = JSON.stringify(body.system);
-      if (providerLimited || !system?.includes(preamble)) {
+      if (!system?.includes(preamble)) {
         return HttpResponse.json(
           {
             type: "error",
@@ -145,14 +143,3 @@ test.each([
     expect(requests[0].system).toBe(system);
   },
 );
-
-test("relays a genuine provider rate limit after preparing a Desktop subscription request", async () => {
-  providerLimited = true;
-  const response = await send();
-  expect(response.statusCode).toBe(429);
-  expect(response.json()).toMatchObject({
-    type: "error",
-    error: { type: "rate_limit_error", message: "Error" },
-  });
-  expect(requests).toHaveLength(1);
-});

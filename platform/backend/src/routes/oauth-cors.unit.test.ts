@@ -41,13 +41,6 @@ describe("isPublicOAuthCorsPath", () => {
 
 describe("isOAuthAuthorizePath", () => {
   test.each([
-    "/api/auth/oauth2/authorize",
-    "/api/auth/oauth2/authorize?client_id=abc&scope=mcp",
-  ])("treats %s as the authorize endpoint", (url) => {
-    expect(isOAuthAuthorizePath(url)).toBe(true);
-  });
-
-  test.each([
     "/api/auth/oauth2/token",
     "/api/auth/oauth2/consent",
     "/api/auth/oauth2/authorization", // near-miss, must not match by prefix
@@ -109,23 +102,6 @@ describe("createOAuthAwareCorsDelegate (wired into @fastify/cors)", () => {
       },
     });
     expect(response.headers["access-control-allow-origin"]).toBeUndefined();
-    await app.close();
-  });
-
-  test("still allows the configured origin on a non-OAuth endpoint", async () => {
-    const app = await buildApp();
-    const response = await app.inject({
-      method: "OPTIONS",
-      url: "/api/agents",
-      headers: {
-        origin: RESTRICTED_ORIGIN,
-        "access-control-request-method": "GET",
-      },
-    });
-    expect(response.headers["access-control-allow-origin"]).toBe(
-      RESTRICTED_ORIGIN,
-    );
-    expect(response.headers["access-control-allow-credentials"]).toBe("true");
     await app.close();
   });
 

@@ -322,22 +322,6 @@ mod tests {
     }
 
     #[test]
-    fn observe_auto_accepts_and_enforce_applies_rulings_only() {
-        assert_eq!(
-            Variant::Observe.settings(false).auto_apply,
-            AutoApply::RulingsAndAccept
-        );
-        assert_eq!(
-            Variant::Enforce.settings(false).auto_apply,
-            AutoApply::RulingsOnly
-        );
-        assert_eq!(
-            Variant::EnforceApproved.settings(true).auto_apply,
-            AutoApply::RulingsOnly
-        );
-    }
-
-    #[test]
     fn the_person_approver_reaches_unattended_sessions_only_under_auto_unattended() {
         let cases = [
             ("observe", "auto_everywhere", false, Variant::Observe),

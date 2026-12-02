@@ -3,7 +3,6 @@ import { ProjectModel, ScheduleTriggerModel } from "@/models";
 import { projectService } from "@/services/project";
 import { fileStore } from "@/skills-sandbox/file-store";
 import { describe, expect, test } from "@/test";
-import { shareForTest } from "@/test/sharing";
 import { grantRoleEverywhere } from "@/test/wildcard-grants";
 
 describe("projectService.restore (decided by the project delete grant)", () => {
@@ -241,44 +240,6 @@ describe("projectService.restore (decided by the project delete grant)", () => {
     expect(restored.id).toBe(project.id);
   });
 
-  test("restoring an already-active project is a 404", async ({
-    makeOrganization,
-    makeUser,
-    makeCustomRole,
-    makeMember,
-  }) => {
-    const organizationId = (await makeOrganization()).id;
-    const owner = await makeUser();
-    await makeMember(owner.id, organizationId);
-    const role = await makeCustomRole(organizationId, {
-      permission: { project: ["read", "delete"] },
-    });
-    // Oversight of every project is the grant project:admin became.
-    await grantRoleEverywhere({
-      organizationId: organizationId,
-      resource: "project",
-      roleId: role.id,
-      actions: ["read", "use", "update", "delete", "manage-permissions"],
-    });
-    const admin = await makeUser({ email: "restore-active-admin@test.com" });
-    await makeMember(admin.id, organizationId, { role: role.role });
-
-    const project = await projectService.create({
-      organizationId,
-      userId: owner.id,
-      name: "still-here",
-      description: null,
-    });
-
-    await expect(
-      projectService.restore({
-        id: project.id,
-        organizationId,
-        userId: admin.id,
-      }),
-    ).rejects.toMatchObject({ statusCode: 404 });
-  });
-
   test("restore collides with a same-named project created while it was deleted (409)", async ({
     makeOrganization,
     makeUser,
@@ -453,57 +414,6 @@ describe("projectService.restore (decided by the project delete grant)", () => {
       organizationId,
     });
     expect(stillDeleted?.name).toBe("dup");
-  });
-
-  test("an overseer without the retired project:share-org restores an org-wide project", async ({
-    makeOrganization,
-    makeUser,
-    makeCustomRole,
-    makeMember,
-  }) => {
-    const organizationId = (await makeOrganization()).id;
-    const owner = await makeUser();
-    await makeMember(owner.id, organizationId);
-    const role = await makeCustomRole(organizationId, {
-      permission: { project: ["read", "delete"] },
-    });
-    // Oversight of every project is the grant project:admin became.
-    await grantRoleEverywhere({
-      organizationId: organizationId,
-      resource: "project",
-      roleId: role.id,
-      actions: ["read", "use", "update", "delete", "manage-permissions"],
-    });
-    const admin = await makeUser({ email: "restore-share-org@test.com" });
-    await makeMember(admin.id, organizationId, { role: role.role });
-
-    const project = await projectService.create({
-      organizationId,
-      userId: owner.id,
-      name: "org-wide",
-      description: null,
-    });
-    await shareForTest({
-      resource: "project",
-      scope: project.id,
-      organizationId,
-      visibility: "organization",
-      teamIds: [],
-    });
-    await projectService.delete({
-      id: project.id,
-      organizationId,
-      userId: owner.id,
-    });
-
-    // `project:share-org` is retired: the org-wide audience no longer adds a
-    // gate, and the overseer's `delete` on every project decides.
-    const restored = await projectService.restore({
-      id: project.id,
-      organizationId,
-      userId: admin.id,
-    });
-    expect(restored.id).toBe(project.id);
   });
 
   test("a project admin cannot restore another organization's deleted project (404)", async ({

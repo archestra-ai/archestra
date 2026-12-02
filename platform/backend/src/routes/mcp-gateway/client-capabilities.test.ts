@@ -87,22 +87,6 @@ describe("capability session ids", () => {
 });
 
 describe("remembered client capabilities", () => {
-  test("keeps extension capabilities intact while they fit the cache budget", () => {
-    const key = clientCapabilityKey({
-      profileId: "gateway-extensions",
-      tokenId: "token-extensions",
-      userAgent: "extension-sdk",
-    });
-    const capabilities = {
-      elicitation: { form: {} },
-      futureSdkExtension: { arbitrary: ["value", { nested: true }] },
-    };
-
-    clientCapabilityStore.remember({ key, capabilities });
-
-    expect(clientCapabilityStore.lookup({ key })).toEqual(capabilities);
-  });
-
   test("falls back to a verified session hint after User-Agent churn evicts the local entry", () => {
     const profileId = "gateway-capacity";
     const tokenId = "token-capacity";

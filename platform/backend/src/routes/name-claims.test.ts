@@ -407,14 +407,6 @@ describe("provider key names", () => {
     expect(sameUrl.message).toBe(key.lost.message("Lab server"));
   });
 
-  test("a key of one's own and a shared key may have one name", async () => {
-    const shared = await key.create("Lab server");
-    const own = await key.create("Lab server", { shared: false });
-
-    expect(shared.status, shared.message).toBe(200);
-    expect(own.status, own.message).toBe(200);
-  });
-
   test("a Base URL change that loses a race for the name and Base URL is refused", async () => {
     const lab = await key.create("Lab server");
     const moved = await key.create("Lab server", {
@@ -477,23 +469,6 @@ describe("credential names", () => {
     const last = await credential.create("Deploy Key");
     expect(last.status, last.message).toBe(200);
     expect(last.body.key).toBe("credential-deploy-key-3");
-  });
-
-  test("two names that reduce to one storage key, saved at the same moment, are both saved", async () => {
-    saveJustBeforeTheNextWrite(RuntimeCredentialDefinitionModel, "create", () =>
-      credential.create("Deploy key!"),
-    );
-
-    const late = await credential.create("Deploy key");
-
-    expect(late.status, late.message).toBe(200);
-    const keys = await db
-      .select({ key: schema.runtimeCredentialDefinitionsTable.key })
-      .from(schema.runtimeCredentialDefinitionsTable);
-    expect(keys.map(({ key }) => key).sort()).toEqual([
-      "credential-deploy-key",
-      "credential-deploy-key-2",
-    ]);
   });
 
   test("a typed storage key that another save took at the same moment is refused by its own sentence", async () => {

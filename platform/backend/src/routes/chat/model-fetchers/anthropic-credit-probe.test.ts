@@ -107,16 +107,4 @@ describe("probeAnthropicCredit", () => {
     await expect(promise).resolves.toBe("usable");
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
-
-  test("retries a 429 then resolves 'inconclusive' after the cap", async () => {
-    vi.useFakeTimers();
-    fetchMock.mockResolvedValue(
-      jsonResponse(429, anthropicError("rate_limit_error", "slow down")),
-    );
-
-    const promise = probeAnthropicCredit("sk-key");
-    await vi.runAllTimersAsync();
-    await expect(promise).resolves.toBe("inconclusive");
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-  });
 });

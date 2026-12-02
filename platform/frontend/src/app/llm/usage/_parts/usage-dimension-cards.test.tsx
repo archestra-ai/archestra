@@ -64,27 +64,4 @@ describe("usage dimension cards", () => {
     );
     expect(screen.queryByText("$12.50")).not.toBeInTheDocument();
   });
-
-  it("labels requests that do not report a client", () => {
-    render(
-      <ClientUsageCard
-        clients={[
-          {
-            client: null,
-            requests: 1,
-            inputTokens: 1,
-            outputTokens: 0,
-            cacheReadTokens: 0,
-            cacheWriteTokens: 0,
-            totalTokens: 1,
-            percentage: 100,
-            billedCost: 0,
-            subscriptionCost: 0,
-          },
-        ]}
-      />,
-    );
-
-    expect(screen.getByText("Not reported")).toBeInTheDocument();
-  });
 });

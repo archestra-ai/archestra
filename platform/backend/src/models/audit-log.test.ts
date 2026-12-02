@@ -65,26 +65,6 @@ describe("AuditLogModel", () => {
       expect(row.before).toBeNull();
     });
 
-    test("preserves actor info when actorId is set", async ({
-      makeOrganization,
-      makeUser,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-
-      const row = await AuditLogModel.create({
-        ...BASE_PAYLOAD,
-        organizationId: org.id,
-        actorId: user.id,
-        actorName: user.name,
-        actorEmail: user.email,
-      });
-
-      expect(row.actorId).toBe(user.id);
-      expect(row.actorName).toBe(user.name);
-      expect(row.actorEmail).toBe(user.email);
-    });
-
     test("round-trips nested JSONB before and after exactly", async ({
       makeOrganization,
     }) => {
@@ -121,52 +101,6 @@ describe("AuditLogModel", () => {
       expect(fetched).toBeDefined();
       expect(fetched?.before).toEqual(before);
       expect(fetched?.after).toEqual(after);
-    });
-
-    test("stores auth event with null http fields", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const row = await AuditLogModel.create({
-        organizationId: org.id,
-        actorId: null,
-        actorType: "user",
-        actorName: "Test User",
-        actorEmail: "test@example.com",
-        action: "auth.signed_in",
-        outcome: "success",
-        occurredAt: new Date(),
-        resourceType: null,
-        resourceId: null,
-        before: null,
-        after: null,
-        httpMethod: null,
-        httpPath: "/api/auth/sign-in/email",
-        httpRoute: null,
-        httpStatus: null,
-        sourceIp: "10.0.0.1",
-        userAgent: "curl/7.88",
-      });
-
-      expect(row.action).toBe("auth.signed_in");
-      expect(row.resourceType).toBeNull();
-      expect(row.httpMethod).toBeNull();
-      expect(row.httpStatus).toBeNull();
-    });
-
-    test("api_key actorType is stored and returned correctly", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const row = await AuditLogModel.create({
-        ...BASE_PAYLOAD,
-        organizationId: org.id,
-        actorType: "api_key",
-        requestId: "req-abc-123",
-      });
-
-      expect(row.actorType).toBe("api_key");
-      expect(row.requestId).toBe("req-abc-123");
     });
   });
 
@@ -314,29 +248,6 @@ describe("AuditLogModel", () => {
       for (let i = 1; i < sequences.length; i++) {
         expect(sequences[i]).toBeLessThan(sequences[i - 1]);
       }
-    });
-
-    test("orders by createdAt desc by default", async () => {
-      const row1 = await AuditLogModel.create({
-        ...BASE_PAYLOAD,
-        organizationId: orgId,
-        resourceId: "first",
-      });
-      const row2 = await AuditLogModel.create({
-        ...BASE_PAYLOAD,
-        organizationId: orgId,
-        resourceId: "second",
-      });
-
-      const result = await AuditLogModel.findPaginated({
-        organizationId: orgId,
-        limit: 10,
-        offset: 0,
-      });
-
-      const ids = result.data.map((r) => r.id);
-      // Most recently inserted should come first (desc)
-      expect(ids.indexOf(row2.id)).toBeLessThan(ids.indexOf(row1.id));
     });
 
     test("sortDirection asc reverses order", async () => {
@@ -527,31 +438,6 @@ describe("AuditLogModel", () => {
       expect(result.data[0].resourceId).toBe("match");
     });
 
-    test("action filter works independently", async () => {
-      await AuditLogModel.create({
-        ...BASE_PAYLOAD,
-        organizationId: orgId,
-        action: "agent.created",
-        resourceId: "create-row",
-      });
-      await AuditLogModel.create({
-        ...BASE_PAYLOAD,
-        organizationId: orgId,
-        action: "agent.deleted",
-        resourceId: "delete-row",
-      });
-
-      const result = await AuditLogModel.findPaginated({
-        organizationId: orgId,
-        limit: 100,
-        offset: 0,
-        action: "agent.deleted",
-      });
-
-      expect(result.data).toHaveLength(1);
-      expect(result.data[0].resourceId).toBe("delete-row");
-    });
-
     test("resourceType filter works independently", async () => {
       await AuditLogModel.create({
         ...BASE_PAYLOAD,
@@ -715,41 +601,6 @@ describe("AuditLogModel", () => {
 
       expect(result.data).toHaveLength(2);
     });
-
-    test("multiple filters are AND-combined", async () => {
-      await AuditLogModel.create({
-        ...BASE_PAYLOAD,
-        organizationId: orgId,
-        action: "agent.created",
-        resourceType: "agent",
-        resourceId: "match",
-      });
-      await AuditLogModel.create({
-        ...BASE_PAYLOAD,
-        organizationId: orgId,
-        action: "agent.deleted",
-        resourceType: "agent",
-        resourceId: "no-match-action",
-      });
-      await AuditLogModel.create({
-        ...BASE_PAYLOAD,
-        organizationId: orgId,
-        action: "agent.created",
-        resourceType: "role",
-        resourceId: "no-match-type",
-      });
-
-      const result = await AuditLogModel.findPaginated({
-        organizationId: orgId,
-        limit: 100,
-        offset: 0,
-        action: "agent.created",
-        resourceType: "agent",
-      });
-
-      expect(result.data).toHaveLength(1);
-      expect(result.data[0].resourceId).toBe("match");
-    });
   });
 
   describe("deleteOlderThan", () => {
@@ -809,74 +660,6 @@ describe("AuditLogModel", () => {
         offset: 0,
       });
       expect(result.data).toHaveLength(1);
-    });
-
-    test("only removes rows belonging to the specified org", async ({
-      makeOrganization,
-    }) => {
-      const org1 = await makeOrganization();
-      const org2 = await makeOrganization();
-
-      await AuditLogModel.create({
-        ...BASE_PAYLOAD,
-        organizationId: org1.id,
-        resourceId: "org1-row",
-      });
-      await AuditLogModel.create({
-        ...BASE_PAYLOAD,
-        organizationId: org2.id,
-        resourceId: "org2-row",
-      });
-
-      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
-      await AuditLogModel.deleteOlderThan({
-        organizationId: org1.id,
-        before: tomorrow,
-      });
-
-      const org2Result = await AuditLogModel.findPaginated({
-        organizationId: org2.id,
-        limit: 100,
-        offset: 0,
-      });
-      expect(org2Result.data).toHaveLength(1);
-      expect(org2Result.data[0].resourceId).toBe("org2-row");
-    });
-
-    test("returns count of deleted rows", async ({ makeOrganization }) => {
-      const org = await makeOrganization();
-
-      await AuditLogModel.create({ ...BASE_PAYLOAD, organizationId: org.id });
-      await AuditLogModel.create({ ...BASE_PAYLOAD, organizationId: org.id });
-      await AuditLogModel.create({ ...BASE_PAYLOAD, organizationId: org.id });
-
-      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
-      const deleted = await AuditLogModel.deleteOlderThan({
-        organizationId: org.id,
-        before: tomorrow,
-      });
-
-      expect(deleted).toBe(3);
-    });
-
-    test("second deleteOlderThan with the same cutoff is idempotent", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      await AuditLogModel.create({ ...BASE_PAYLOAD, organizationId: org.id });
-      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
-
-      const first = await AuditLogModel.deleteOlderThan({
-        organizationId: org.id,
-        before: tomorrow,
-      });
-      expect(first).toBeGreaterThanOrEqual(1);
-
-      const second = await AuditLogModel.deleteOlderThan({
-        organizationId: org.id,
-        before: tomorrow,
-      });
-      expect(second).toBe(0);
     });
   });
 

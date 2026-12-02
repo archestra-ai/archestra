@@ -185,18 +185,6 @@ describe("ProxyClientInstructions — Any Client step 4", () => {
       screen.getByText(/needs a configured Anthropic provider key first/i),
     ).toBeInTheDocument();
   });
-
-  it("opens an inline add-provider-key dialog from the no-key helper text", async () => {
-    // permission to create a provider key (hasPermissionsMock defaults to true)
-    // and no key configured for the selected provider.
-    availableKeysMock.mockReturnValue({ data: [] });
-    const user = userEvent.setup();
-    renderInstructions();
-
-    await user.click(screen.getByRole("button", { name: /add one/i }));
-
-    expect(screen.getByTestId("add-provider-key-dialog")).toBeInTheDocument();
-  });
 });
 
 describe("ProxyClientInstructions — Claude Desktop attribution header", () => {

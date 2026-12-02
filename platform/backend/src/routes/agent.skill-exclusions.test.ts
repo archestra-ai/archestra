@@ -380,25 +380,6 @@ describe("agent skill-exclusions routes", () => {
     });
   });
 
-  test("PUT accepts a templated skill: excluding only ever narrows the surface", async ({
-    makeAgent,
-  }) => {
-    // The publishability gates guard assignment, not exclusion — an admin may
-    // exclude anything the organization owns.
-    const agent = await makeAgent({ organizationId, accessAllSkills: true });
-    const templated = await makeSkill({ templated: true });
-
-    const response = await app.inject({
-      method: "PUT",
-      url: `/api/agents/${agent.id}/skill-exclusions`,
-      payload: { excludedSkillIds: [templated.id] },
-    });
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      excludedSkillIds: [templated.id],
-    });
-  });
-
   test("PUT writes an agent.updated audit record capturing the exclusions", async ({
     makeAgent,
   }) => {

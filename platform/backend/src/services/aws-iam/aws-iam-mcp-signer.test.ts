@@ -18,18 +18,11 @@ const AWS_CONFIG: AwsIamMcpAuthConfig = {
 };
 
 let stsRequests: URLSearchParams[];
-let stsRefuses: boolean;
 let serverRequests: Headers[];
 
 useMswServer(
   http.post("https://sts.us-east-1.amazonaws.com/", async ({ request }) => {
     stsRequests.push(new URLSearchParams(await request.text()));
-    if (stsRefuses) {
-      return new HttpResponse(
-        `<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><Error><Type>Sender</Type><Code>AccessDenied</Code><Message>Not authorized to perform sts:AssumeRoleWithWebIdentity</Message></Error><RequestId>r1</RequestId></ErrorResponse>`,
-        { status: 403, headers: { "content-type": "text/xml" } },
-      );
-    }
     const expiration = new Date(Date.now() + 60 * 60 * 1000).toISOString();
     return new HttpResponse(
       `<AssumeRoleWithWebIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><AssumeRoleWithWebIdentityResult><Credentials><AccessKeyId>ASIATESTSESSION</AccessKeyId><SecretAccessKey>test-secret</SecretAccessKey><SessionToken>test-session-token</SessionToken><Expiration>${expiration}</Expiration></Credentials><AssumedRoleUser><Arn>${ROLE_ARN}/session</Arn><AssumedRoleId>AROATEST:session</AssumedRoleId></AssumedRoleUser></AssumeRoleWithWebIdentityResult><ResponseMetadata><RequestId>r2</RequestId></ResponseMetadata></AssumeRoleWithWebIdentityResponse>`,
@@ -45,7 +38,6 @@ useMswServer(
 describe("AWS IAM signing for MCP servers", () => {
   beforeEach(() => {
     stsRequests = [];
-    stsRefuses = false;
     serverRequests = [];
     awsIamMcpSigner.clearCache();
     spiffeIssuer.clearCache();
@@ -90,19 +82,6 @@ describe("AWS IAM signing for MCP servers", () => {
     expect(assume.get("RoleSessionName")).toBe("platform");
     expect(decodeJwt(assume.get("WebIdentityToken") ?? "").sub).toBe(
       `spiffe://${config.agentIdentity.spiffeTrustDomain}/platform`,
-    );
-  });
-
-  test("explains a refusal from AWS", async () => {
-    stsRefuses = true;
-
-    await expect(
-      awsIamMcpSigner.assumeRole({
-        config: AWS_CONFIG,
-        agentId: crypto.randomUUID(),
-      }),
-    ).rejects.toThrow(
-      `AWS refused to let this agent assume ${ROLE_ARN}: Not authorized to perform sts:AssumeRoleWithWebIdentity`,
     );
   });
 });

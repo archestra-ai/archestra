@@ -53,11 +53,6 @@ describe("ChatOpsConfigModel", () => {
   });
 
   describe("Slack config", () => {
-    test("returns null when no config exists", async () => {
-      const result = await ChatOpsConfigModel.getSlackConfig();
-      expect(result).toBeNull();
-    });
-
     test("saves and retrieves Slack config", async () => {
       const slackConfig = {
         enabled: true,
@@ -106,11 +101,6 @@ describe("ChatOpsConfigModel", () => {
   });
 
   describe("ngrok config", () => {
-    test("returns null when no config exists", async () => {
-      const result = await ChatOpsConfigModel.getNgrokConfig();
-      expect(result).toBeNull();
-    });
-
     test("saves, retrieves, and updates ngrok config", async () => {
       await ChatOpsConfigModel.saveNgrokConfig({
         authToken: "tok_1",

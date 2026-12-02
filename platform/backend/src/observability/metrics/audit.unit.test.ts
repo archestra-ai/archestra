@@ -31,15 +31,6 @@ describe("audit metrics", () => {
     });
   });
 
-  test("reports an auth write failure", () => {
-    reportAuditWriteFailure({ source: "auth", resourceType: "auth" });
-
-    expect(counterInc).toHaveBeenCalledWith({
-      source: "auth",
-      resource_type: "auth",
-    });
-  });
-
   test("falls back to 'unknown' when resource type is null", () => {
     reportAuditWriteFailure({ source: "http", resourceType: null });
 

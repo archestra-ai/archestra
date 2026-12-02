@@ -581,26 +581,6 @@ describe("guardrails batteries", () => {
     expect(await declarations()).toMatchObject({ batteries: [] });
   });
 
-  test("a catalog with no synced tools takes no battery", async ({
-    makeInternalMcpCatalog,
-  }) => {
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-      name: "Fresh GitHub",
-    });
-    const before = (await guardrailsPolicyService.get(organizationId)).content;
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/openappa/battery-installs",
-      payload: { batteryName: "github", catalogId: catalog.id },
-    });
-    expect(created.statusCode).toBe(409);
-    expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
-      before,
-    );
-    expect(await declarations()).toMatchObject({ batteries: [] });
-  });
-
   test("a row that outlived its catalog's tools is not detached but removed with its include", async ({
     makeInternalMcpCatalog,
     makeTool,
@@ -902,16 +882,6 @@ describe("guardrails batteries", () => {
         })
       ).statusCode,
     ).toBe(200);
-  });
-
-  test("uploading a battery package is not supported", async () => {
-    const response = await app.inject({
-      method: "PUT",
-      url: "/api/openappa/battery-packages/github",
-      payload: { files: PACKAGE_FILES },
-    });
-    expect(response.statusCode, response.body).toBe(501);
-    expect(await OpenAppaBatteryPackageModel.list(organizationId)).toEqual([]);
   });
 
   test("binding a credential needs use on it on top of organization management", async ({

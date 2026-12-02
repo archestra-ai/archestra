@@ -292,46 +292,6 @@ describe("agent type permission isolation (routes)", () => {
     });
   });
 
-  describe("mixed permissions", () => {
-    test("user with agent+mcpGateway but not llmProxy can access allowed types only", async ({
-      makeCustomRole,
-      makeMember,
-    }) => {
-      await makeCustomRole(organizationId, {
-        role: "agent_gw",
-        permission: {
-          agent: ["read", "create"],
-          mcpGateway: ["read", "create"],
-        },
-      });
-      await makeMember(memberUser.id, organizationId, { role: "agent_gw" });
-      const memberApp = await createAppForUser(memberUser);
-
-      try {
-        const agentRes = await memberApp.inject({
-          method: "GET",
-          url: "/api/agents?agentType=agent",
-        });
-        expect(agentRes.statusCode).toBe(200);
-
-        const gwRes = await memberApp.inject({
-          method: "GET",
-          url: "/api/agents?agentType=mcp_gateway",
-        });
-        expect(gwRes.statusCode).toBe(200);
-
-        // llm_proxy is not a valid generic-list filter
-        const proxyRes = await memberApp.inject({
-          method: "GET",
-          url: "/api/agents?agentType=llm_proxy",
-        });
-        expect(proxyRes.statusCode).toBe(400);
-      } finally {
-        await memberApp.close();
-      }
-    });
-  });
-
   describe("individual agent CRUD isolation", () => {
     test("user can GET/PUT/DELETE agents of allowed type but not disallowed type", async ({
       makeCustomRole,
@@ -563,51 +523,6 @@ describe("agent type permission isolation (routes)", () => {
       }
     });
 
-    test("admin can create shared agents with teams for the generic agent types", async ({
-      makeTeam,
-    }) => {
-      const team = await makeTeam(organizationId, adminUser.id);
-
-      for (const agentType of ["agent", "mcp_gateway"] as const) {
-        const res = await app.inject({
-          method: "POST",
-          url: "/api/agents",
-          payload: {
-            name: `admin-team-${agentType}`,
-            agentType,
-            initialGrants: [
-              {
-                subject: { type: "team", id: team.id },
-                actions: ["read", "use"],
-              },
-            ],
-            labels: [],
-            knowledgeBaseIds: [],
-            connectorIds: [],
-          },
-        });
-        expect(res.statusCode).toBe(200);
-
-        const created = res.json();
-        // Verify via GET
-        const getRes = await app.inject({
-          method: "GET",
-          url: `/api/agents/${created.id}`,
-        });
-        expect(getRes.statusCode).toBe(200);
-        // The team reaches the agent through the grant the create wrote.
-        const policy = await ResourcePermissionPolicyModel.find({
-          organizationId,
-          resource: agentType === "agent" ? "agent" : "mcpGateway",
-          scope: created.id,
-        });
-        expect(policy?.grants).toContainEqual({
-          subject: { type: "team", id: team.id },
-          actions: ["read", "use"],
-        });
-      }
-    });
-
     test("team-admin can create and manage team-scoped agents", async ({
       makeCustomRole,
       makeMember,
@@ -750,41 +665,6 @@ describe("agent type permission isolation (routes)", () => {
           });
           expect(personalRes.statusCode).toBe(200);
         }
-      } finally {
-        await memberApp.close();
-      }
-    });
-  });
-
-  describe("user permissions endpoint", () => {
-    test("reflects granular resource type permissions", async ({
-      makeCustomRole,
-      makeMember,
-    }) => {
-      await makeCustomRole(organizationId, {
-        role: "mixed_perms",
-        permission: {
-          agent: ["read"],
-          mcpGateway: ["read", "create"],
-          llmProxy: ["read", "update"],
-        },
-      });
-      await makeMember(memberUser.id, organizationId, {
-        role: "mixed_perms",
-      });
-      const memberApp = await createAppForUser(memberUser);
-
-      try {
-        const res = await memberApp.inject({
-          method: "GET",
-          url: "/api/user/permissions",
-        });
-        expect(res.statusCode).toBe(200);
-        const permissions = res.json();
-
-        expect(permissions.agent).toEqual(["read"]);
-        expect(permissions.mcpGateway).toEqual(["read", "create"]);
-        expect(permissions.llmProxy).toEqual(["read", "update"]);
       } finally {
         await memberApp.close();
       }

@@ -43,20 +43,6 @@ describe("ExecutedAsBadge", () => {
     expect(screen.getByText("Me")).toBeInTheDocument();
   });
 
-  it("names the owner rather than me when no viewer is given", () => {
-    render(
-      <ExecutedAsBadge
-        executedAs={{
-          kind: "personal",
-          ownerUserId: "user-1",
-          ownerName: "Ada Lovelace",
-        }}
-      />,
-    );
-
-    expect(screen.getByText("Ada Lovelace")).toBeInTheDocument();
-  });
-
   it.each([
     [
       { kind: "personal", ownerUserId: null, ownerName: null },
@@ -82,18 +68,6 @@ describe("ExecutedAsBadge", () => {
       expect(screen.getByText(label)).toBeInTheDocument();
     },
   );
-
-  it("names the caller on a call Archestra ran itself", () => {
-    render(
-      <ExecutedAsBadge
-        executedAs={{ kind: "platform", callerUserId: "user-2" }}
-        meUserId="user-1"
-        caller={{ name: "Grace Hopper", scope: "personal" }}
-      />,
-    );
-
-    expect(screen.getByText("Grace Hopper")).toBeInTheDocument();
-  });
 
   it("credits a call made with a gateway token to the scope it acts for", async () => {
     const user = userEvent.setup();

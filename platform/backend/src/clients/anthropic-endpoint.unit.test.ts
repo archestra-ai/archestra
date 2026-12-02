@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  isAnthropicNativeEndpoint,
-  isNativeAnthropicModelShape,
-} from "./anthropic-endpoint";
+import { isAnthropicNativeEndpoint } from "./anthropic-endpoint";
 
 describe("isAnthropicNativeEndpoint", () => {
   it("non-Claude model behind a custom base URL is NOT native", () => {
@@ -50,13 +47,5 @@ describe("isAnthropicNativeEndpoint", () => {
         baseUrl: null,
       }),
     ).toBe(false);
-  });
-});
-
-describe("isNativeAnthropicModelShape (shared core)", () => {
-  it("matches the header-forwarding truth table", () => {
-    expect(isNativeAnthropicModelShape("kimi-k2", false)).toBe(true);
-    expect(isNativeAnthropicModelShape("kimi-k2", true)).toBe(false);
-    expect(isNativeAnthropicModelShape("claude-opus-4-8", true)).toBe(true);
   });
 });

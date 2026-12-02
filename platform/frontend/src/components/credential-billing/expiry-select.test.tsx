@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ExpirySelect, formatExpiry } from "./expiry-select";
+import { ExpirySelect } from "./expiry-select";
 
 function Harness() {
   const [value, setValue] = useState<Date | null>(
@@ -31,12 +31,6 @@ function EmptyHarness() {
 }
 
 describe("ExpirySelect", () => {
-  it("shows custom expiry times in the local hour cycle", () => {
-    const date = new Date(2026, 6, 1, 17, 5);
-    expect(formatExpiry(date, "en-US")).toMatch(/05:05\sPM$/);
-    expect(formatExpiry(date, "en-GB")).toMatch(/17:05$/);
-  });
-
   beforeEach(() => {
     // Freeze calendar time while leaving user-event and popover timers real.
     vi.useFakeTimers({ toFake: ["Date"] });

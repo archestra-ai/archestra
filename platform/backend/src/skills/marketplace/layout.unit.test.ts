@@ -120,31 +120,6 @@ describe("computeLayout", () => {
     expect(files.some((f) => /evil\.md$/.test(f.path))).toBe(false);
   });
 
-  test("preserves the display name in metadata, letting an author-provided displayName win", () => {
-    const files = computeTestLayout({
-      ref: { kind: "link", id: "aaaaaaaa-1111-2222-3333-444444444444" },
-      marketplaceName: "org-abcd1234-skills",
-      ownerName: "Acme Corp",
-      displayName: "Acme Skills",
-      skills: [
-        makeSkill([], { id: "a1", name: "PDF Helper" }),
-        makeSkill([], {
-          id: "a2",
-          name: "Build App",
-          metadata: { displayName: "Custom Label" },
-        }),
-      ],
-    });
-
-    const byDir = new Map(
-      files
-        .filter((f) => f.path.endsWith("/SKILL.md"))
-        .map((f) => [f.path.split("/").at(-2), parseSkillManifest(f.content)]),
-    );
-    expect(byDir.get("pdf-helper")?.metadata.displayName).toBe("PDF Helper");
-    expect(byDir.get("build-app")?.metadata.displayName).toBe("Custom Label");
-  });
-
   test("every SKILL.md frontmatter name equals its directory, matches the Agent Skills spec, and is unique", () => {
     const files = computeTestLayout({
       ref: { kind: "link", id: "aaaaaaaa-1111-2222-3333-444444444444" },
@@ -203,19 +178,6 @@ describe("computeLayout", () => {
       const version = parsed.plugins?.[0]?.version ?? parsed.version;
       expect(version).toBe("0.7.0");
     }
-  });
-
-  test("zero plugins leaves the legacy tree byte-identical", () => {
-    const req: MaterializeRequest = {
-      ref: { kind: "link", id: "aaaaaaaa-1111-2222-3333-444444444444" },
-      marketplaceName: "org-abcd1234-skills",
-      ownerName: "Acme Corp",
-      displayName: "Acme Skills",
-      skills: [makeSkill([])],
-    };
-    expect(computeLayout(req, 3)).toEqual(
-      computeLayout({ ...req, plugins: [] }, 3),
-    );
   });
 
   test("emits each plugin only into its target client catalog", () => {

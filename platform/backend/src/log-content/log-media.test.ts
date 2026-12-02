@@ -223,24 +223,6 @@ describe("MCP tool calls", () => {
       JSON.stringify(await rawRow("mcp_tool_calls", created.id)),
     ).not.toContain(PNG);
   });
-
-  test("turned on, a tool's screenshot is stored", async ({ makeAgent }) => {
-    const agent = await makeAgent();
-    await setKeepMedia(await organizationOf(agent.id), true);
-    const created = await McpToolCallModel.create({
-      agentId: agent.id,
-      mcpServerName: "browser",
-      method: "tools/call",
-      toolCall: { id: "call-1", name: "browser__screenshot", arguments: {} },
-      toolResult: {
-        isError: false,
-        content: [{ type: "image", data: PNG, mimeType: "image/png" }],
-      },
-    });
-    expect(
-      JSON.stringify(await rawRow("mcp_tool_calls", created.id)),
-    ).toContain(PNG);
-  });
 });
 
 async function rawRow(

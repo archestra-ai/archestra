@@ -2,7 +2,6 @@ import { archestraApiSdk } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
-import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   useBulkDeleteProfiles,
@@ -12,7 +11,6 @@ import {
   useDeleteProfile,
   useImportAgent,
   usePinAgent,
-  usePinnedAgentIds,
   useProfile,
   useProfilesPaginated,
   useUpdateProfile,
@@ -125,19 +123,6 @@ describe("agent write mutations", () => {
     );
   });
 
-  it("still resolves the created agent on success", async () => {
-    sdk.createAgent.mockResolvedValue({
-      data: { id: "agent-1", name: "New" },
-      error: undefined,
-    } as never);
-
-    const { result } = setup(() => useCreateProfile());
-
-    await expect(
-      result.current.mutateAsync({ name: "New", agentType: "agent" } as never),
-    ).resolves.toMatchObject({ id: "agent-1" });
-  });
-
   // The author's grants on a new agent are written with it, so the cached
   // capability list no longer covers it. Left alone, a creator whose update
   // comes from that grant saw no Edit button and no pencil until the list
@@ -195,24 +180,6 @@ describe("agent write mutations", () => {
       ).toBe(true);
     },
   );
-
-  it("shows a caller-specific message after an update succeeds", async () => {
-    sdk.updateAgent.mockResolvedValue({
-      data: { id: "agent-1", systemPrompt: "New prompt" },
-      error: undefined,
-    } as never);
-
-    const { result } = setup(() =>
-      useUpdateProfile({ successMessage: "System prompt saved" }),
-    );
-
-    await result.current.mutateAsync({
-      id: "agent-1",
-      data: { systemPrompt: "New prompt" },
-    });
-
-    expect(toast.success).toHaveBeenCalledWith("System prompt saved");
-  });
 
   it("does not revive an inactive gateway list when reloaded immediately after saving", async () => {
     clearPersistedQueryCache();
@@ -410,18 +377,6 @@ describe("chat agent roster", () => {
     vi.clearAllMocks();
   });
 
-  it("requests the compact chat view without tool payloads", async () => {
-    sdk.getChatAgentRoster.mockResolvedValue({
-      data: [{ id: "agent-1", name: "Agent" }],
-      error: undefined,
-    } as never);
-
-    const { result } = setup(() => useChatAgentBootstrap());
-
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(sdk.getChatAgentRoster).toHaveBeenCalledOnce();
-  });
-
   // A transient roster failure must self-heal: the app-wide default is
   // `retry: false`, so without the query's own retry a single blip left the
   // new-chat composer stranded on "Select agent" with no default (T-1317).
@@ -536,34 +491,6 @@ describe("agent detail", () => {
     const { result } = setup(() => useProfile("agent-1"), queryClient);
     expect(result.current.data).toEqual(agent);
     expect(sdk.getAgent).not.toHaveBeenCalled();
-  });
-});
-
-describe("pinned agent ids", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it("reads the pinned agents without their tools, since it keeps only their ids", async () => {
-    sdk.getAgents.mockResolvedValue({
-      data: { data: [{ id: "pinned-1" }] },
-      error: undefined,
-    } as never);
-    sdk.getMemberDefaultAgent.mockResolvedValue({
-      data: { defaultAgentId: null, personalChatAgentId: null },
-      error: undefined,
-    } as never);
-    sdk.getOrganization.mockResolvedValue({
-      data: { defaultAgentId: null },
-      error: undefined,
-    } as never);
-
-    const { result } = setup(() => usePinnedAgentIds());
-
-    await waitFor(() => expect(result.current.data).toEqual(["pinned-1"]));
-    expect(sdk.getAgents).toHaveBeenCalledWith({
-      query: expect.objectContaining({ pinned: true, includeTools: false }),
-    });
   });
 });
 

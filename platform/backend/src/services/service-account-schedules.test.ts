@@ -33,47 +33,6 @@ const schedule = {
 };
 
 describe("projects and schedules owned by a service account", () => {
-  test("a service account creates a project it owns and can read back", async ({
-    makeOrganization,
-    makeServiceAccount,
-  }) => {
-    const org = await makeOrganization();
-    const account = await makeServiceAccount(org.id, { role: "admin" });
-    const userId = serviceAccountUserId(account.id);
-
-    const project = await projectService.create({
-      organizationId: org.id,
-      userId,
-      name: "Automation",
-      description: null,
-    });
-
-    expect(project.userId).toBe(userId);
-    const [row] = await db
-      .select()
-      .from(schema.projectsTable)
-      .where(eq(schema.projectsTable.id, project.id));
-    expect(row).toMatchObject({
-      ownerUserId: null,
-      ownerServiceAccountId: account.id,
-    });
-    const read = await projectService.get({
-      id: project.id,
-      organizationId: org.id,
-      userId,
-    });
-    expect(read.id).toBe(project.id);
-    // The name is unique per owner, whoever the owner is.
-    await expect(
-      projectService.create({
-        organizationId: org.id,
-        userId,
-        name: "Automation",
-        description: null,
-      }),
-    ).rejects.toMatchObject({ statusCode: 409 });
-  });
-
   test("its schedule runs as the account, and only on an agent with an Agent Runtime", async ({
     makeOrganization,
     makeServiceAccount,

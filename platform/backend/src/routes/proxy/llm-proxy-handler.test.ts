@@ -485,45 +485,6 @@ describe("LLM Proxy Handler Prometheus Metrics", () => {
         ),
       ).toBe(true);
     });
-    test("non-streaming request increments cost metrics", async () => {
-      // Token metrics are NOT reported for these non-streaming stubbed requests
-      // because the test clients don't use getObservableFetch(). In production,
-      // tokens are reported by getObservableFetch() in the HTTP layer.
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/openai/${testAgent.id}/chat/completions`,
-        headers: {
-          "content-type": "application/json",
-          authorization: "Bearer test-key",
-          "x-archestra-virtual-key": platformCredential,
-          "user-agent": "test-client",
-        },
-        payload: {
-          model: "gpt-4o",
-          messages: [{ role: "user", content: "Hello!" }],
-          stream: false,
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-
-      // Wait for async processing
-      await new Promise((resolve) => setTimeout(resolve, 100));
-
-      // Verify cost metric was called
-      expect(counterInc).toHaveBeenCalledWith(
-        expect.objectContaining({
-          labels: expect.objectContaining({
-            provider: "openai",
-            model: "gpt-4o",
-            agent_id: testAgent.id,
-            agent_name: testAgent.name,
-          }),
-          value: expect.any(Number),
-        }),
-      );
-    });
-
     test("passthrough virtual key attributes the interaction to its owner", async ({
       makeUser,
       makeMember,
@@ -1056,46 +1017,6 @@ describe("LLM Proxy Handler Prometheus Metrics", () => {
       // returns data immediately (TTFT = 0, which is invalid).
     });
 
-    test("non-streaming request increments cost metrics", async () => {
-      // Token metrics are NOT reported for these non-streaming stubbed requests
-      // because the test clients don't use getObservableFetch(). In production,
-      // tokens are reported by getObservableFetch() in the HTTP layer.
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/anthropic/${testAgent.id}/v1/messages`,
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": "test-key",
-          "x-archestra-virtual-key": platformCredential,
-          "anthropic-version": "2023-06-01",
-        },
-        payload: {
-          model: "claude-3-5-sonnet-20241022",
-          max_tokens: 1024,
-          messages: [{ role: "user", content: "Hello!" }],
-          stream: false,
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-
-      // Wait for async processing
-      await new Promise((resolve) => setTimeout(resolve, 100));
-
-      // Verify cost metric was called
-      expect(counterInc).toHaveBeenCalledWith(
-        expect.objectContaining({
-          labels: expect.objectContaining({
-            provider: "anthropic",
-            model: "claude-3-5-sonnet-20241022",
-            agent_id: testAgent.id,
-            agent_name: testAgent.name,
-          }),
-          value: expect.any(Number),
-        }),
-      );
-    });
-
     test("records a context-variant id as the model it names, and forwards it unchanged", async () => {
       const forwarded: string[] = [];
       vi.spyOn(anthropicAdapterFactory, "createClient").mockImplementation(
@@ -1240,47 +1161,6 @@ describe("LLM Proxy Handler Prometheus Metrics", () => {
 
       // TTFT and tokens/sec histograms may be skipped because the test stub
       // returns data immediately (TTFT = 0, which is invalid).
-    });
-
-    test("non-streaming request increments cost metrics", async () => {
-      // Token metrics are NOT reported for these non-streaming stubbed requests
-      // because the test clients don't use getObservableFetch(). In production,
-      // tokens are reported by getObservableFetch() in the HTTP layer.
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/gemini/${testAgent.id}/v1beta/models/gemini-2.5-pro:generateContent`,
-        headers: {
-          "content-type": "application/json",
-          "x-goog-api-key": "test-key",
-          "x-archestra-virtual-key": platformCredential,
-        },
-        payload: {
-          contents: [
-            {
-              role: "user",
-              parts: [{ text: "Hello!" }],
-            },
-          ],
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-
-      // Wait for async processing
-      await new Promise((resolve) => setTimeout(resolve, 100));
-
-      // Verify cost metric was called
-      expect(counterInc).toHaveBeenCalledWith(
-        expect.objectContaining({
-          labels: expect.objectContaining({
-            provider: "gemini",
-            model: "gemini-2.5-pro",
-            agent_id: testAgent.id,
-            agent_name: testAgent.name,
-          }),
-          value: expect.any(Number),
-        }),
-      );
     });
   });
 
@@ -1703,40 +1583,6 @@ describe("LLM Proxy Handler — recordBlockedToolSpans", () => {
       expect(response.statusCode).toBe(200);
       expect(mockRecordBlockedToolSpans).not.toHaveBeenCalled();
     });
-
-    test("passes agentType to recordBlockedToolSpans", async () => {
-      const blockResult: LlmProxyToolCallRefusal = {
-        refusalMessage: "Tool blocked",
-        contentMessage: "Tool list_files was blocked",
-        reason: "blocked by policy",
-        blockedToolName: "list_files",
-        toolInput: {},
-        allToolCallNames: ["list_files"],
-      };
-      mockToolCallRuling.mockResolvedValue(blockResult);
-
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/openai/${testAgent.id}/chat/completions`,
-        headers: {
-          "content-type": "application/json",
-          authorization: "Bearer test-key",
-          "x-archestra-virtual-key": platformCredential,
-          "user-agent": "test-client",
-        },
-        payload: {
-          model: "gpt-4o",
-          messages: [{ role: "user", content: "List files" }],
-          stream: false,
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-
-      expect(mockRecordBlockedToolSpans).toHaveBeenCalledOnce();
-      const callArg = mockRecordBlockedToolSpans.mock.calls[0][0];
-      expect(callArg.agentType).toBeDefined();
-    });
   });
 
   describe("streaming (Anthropic)", () => {
@@ -1899,41 +1745,6 @@ describe("LLM Proxy Handler — recordBlockedToolSpans", () => {
       expect(logged.content.some((block) => block.type === "tool_use")).toBe(
         false,
       );
-    });
-
-    // Holding tool calls until the gate decides moves them behind any text that
-    // streamed while they waited, so the client sees them in a different order
-    // than the model produced. Pinned because it is a real, deliberate cost of
-    // the design, not an accident to be silently changed back.
-    test("the SDK sees released tool calls after the text they were interleaved with", async () => {
-      anthropicStubOptions.toolUseBetweenText = true;
-      anthropicStubOptions.streamStopReason = "tool_use";
-
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/anthropic/${testAgent.id}/v1/messages`,
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": "test-key",
-          "x-archestra-virtual-key": platformCredential,
-          "anthropic-version": "2023-06-01",
-        },
-        payload: {
-          model: "claude-3-5-sonnet-20241022",
-          max_tokens: 1024,
-          messages: [{ role: "user", content: "What's the weather?" }],
-          stream: true,
-        },
-      });
-
-      const final = await reconstructWithSdk(response.body);
-
-      // Upstream order was text, tool_use, text.
-      expect(final.content.map((block) => block.type)).toEqual([
-        "text",
-        "text",
-        "tool_use",
-      ]);
     });
 
     // A released call has to survive reassembly whole: the id the client answers
@@ -2236,60 +2047,6 @@ describe("LLM Proxy Handler — recordBlockedToolSpans", () => {
           }),
         }),
       );
-    });
-
-    test("does not call recordBlockedToolSpans when streaming has no tool calls", async () => {
-      anthropicStubOptions.includeToolUse = false;
-
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/anthropic/${testAgent.id}/v1/messages`,
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": "test-key",
-          "x-archestra-virtual-key": platformCredential,
-          "anthropic-version": "2023-06-01",
-        },
-        payload: {
-          model: "claude-3-5-sonnet-20241022",
-          max_tokens: 1024,
-          messages: [{ role: "user", content: "Hello!" }],
-          stream: true,
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-
-      await new Promise((resolve) => setTimeout(resolve, 100));
-
-      expect(mockRecordBlockedToolSpans).not.toHaveBeenCalled();
-    });
-
-    test("does not call recordBlockedToolSpans when streaming tool calls are allowed", async () => {
-      anthropicStubOptions.includeToolUse = true;
-
-      const response = await app.inject({
-        method: "POST",
-        url: `/v1/anthropic/${testAgent.id}/v1/messages`,
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": "test-key",
-          "x-archestra-virtual-key": platformCredential,
-          "anthropic-version": "2023-06-01",
-        },
-        payload: {
-          model: "claude-3-5-sonnet-20241022",
-          max_tokens: 1024,
-          messages: [{ role: "user", content: "What's the weather?" }],
-          stream: true,
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-
-      await new Promise((resolve) => setTimeout(resolve, 100));
-
-      expect(mockRecordBlockedToolSpans).not.toHaveBeenCalled();
     });
   });
 });

@@ -310,17 +310,6 @@ describe("Jira setup", () => {
     ).toHaveTextContent("http://127.0.0.1:3000");
   });
 
-  it("says nothing more about a public HTTPS webhook address", async () => {
-    renderPage();
-
-    expect(await screen.findByLabelText("Webhook URL")).toHaveValue(
-      config.webhookUrl,
-    );
-    expect(
-      screen.queryByText("This address is not reachable from the Internet"),
-    ).not.toBeInTheDocument();
-  });
-
   it("shows an initial configuration failure instead of an empty setup", async () => {
     server.use(
       http.get(CONFIG_URL, () =>

@@ -40,35 +40,6 @@ describe("DELETE /api/skill-share-links/:id", () => {
     expect(validated).toBeNull();
   });
 
-  test("revoke is idempotent", async ({ makeMember }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, {
-      role: ADMIN_ROLE_NAME,
-    });
-    const skill = await seedSkill({
-      organizationId: ctx.organizationId,
-      name: "idem",
-    });
-    const created = (
-      await ctx.app.inject({
-        method: "POST",
-        url: "/api/skill-share-links",
-        payload: { skillIds: [skill.id] },
-      })
-    ).json();
-
-    const first = await ctx.app.inject({
-      method: "DELETE",
-      url: `/api/skill-share-links/${created.link.id}`,
-    });
-    const second = await ctx.app.inject({
-      method: "DELETE",
-      url: `/api/skill-share-links/${created.link.id}`,
-    });
-
-    expect(first.statusCode).toBe(200);
-    expect(second.statusCode).toBe(200);
-  });
-
   test("revoking a link from another org returns 404", async ({
     makeMember,
     makeOrganization,

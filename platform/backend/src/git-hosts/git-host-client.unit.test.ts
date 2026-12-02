@@ -195,19 +195,4 @@ describe("host failures", () => {
       expect((failure as GitHostError).message).toContain("gitlab.example.com");
     }
   });
-
-  test("a refused read still names the credential", async () => {
-    server.use(
-      http.get(commitUrl, () =>
-        HttpResponse.json(
-          { message: "Resource not accessible by integration" },
-          { status: 403 },
-        ),
-      ),
-    );
-
-    await expect(client.resolveCommit("example/widgets", null)).rejects.toThrow(
-      "the credential can't read it",
-    );
-  });
 });

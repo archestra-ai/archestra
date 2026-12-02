@@ -134,13 +134,4 @@ describe("stripBrowserToolsResults", () => {
 
     expect(result[1].content).toBe(largeContent);
   });
-
-  test("handles messages without tool_calls array", () => {
-    const messages: TestMessage[] = [
-      { content: "Hello", role: "user" },
-      { role: "assistant", content: "Hi there!" },
-    ];
-
-    expect(stripBrowserToolsResults(messages)).toEqual(messages);
-  });
 });

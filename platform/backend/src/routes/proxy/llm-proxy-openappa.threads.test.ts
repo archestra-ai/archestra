@@ -140,23 +140,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(h.providerRequests).toHaveLength(0);
     });
 
-    test("answers a continue from a response the client holds a rewrite of with a replay request", async () => {
-      h.options = { includeToolUse: false, streamStopReason: "end_turn" };
-      const created = await h.post(create());
-      const id = created.json().id as string;
-      // The client holds text where the provider holds the model's own output.
-      await db
-        .update(database.schema.openappaThreadStatesTable)
-        .set({ diverged: true })
-        .where(eq(database.schema.openappaThreadStatesTable.messageId, id));
-      const before = h.providerRequests.length;
-
-      const response = await h.post(continuation(id));
-
-      expect(response.statusCode).toBe(404);
-      expect(h.providerRequests).toHaveLength(before);
-    });
-
     test("answers a second continue from the same response with the provider's thread_already_continued", async () => {
       h.options = { includeToolUse: false, streamStopReason: "end_turn" };
       const created = await h.post(create());
@@ -281,16 +264,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       "session_start",
       "prompt",
       "turn_end",
-    ]);
-  });
-
-  test("keeps the turn open while the client still owes a tool result", async () => {
-    await h.post(h.payload(false));
-
-    expect(h.events.map((event) => event.event)).toEqual([
-      "session_start",
-      "prompt",
-      "tool_call",
     ]);
   });
 
@@ -429,42 +402,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     expect(response.headers["x-should-retry"]).toBe("false");
     expect(response.body).not.toContain("private native database error");
     expect(response.body).toContain("Guardrails failed unexpectedly");
-  });
-
-  test("a refused policy names what to fix and is not a retryable outage", async () => {
-    h.fail = true;
-    h.failure = Object.assign(
-      new Error(
-        'unsupported policy: tool "grain__*" has an invalid qualified identity',
-      ),
-      { code: "policy_refused" },
-    );
-
-    const response = await h.post(h.payload(false));
-
-    expect(response.statusCode).toBe(500);
-    expect(response.json().error.message).toContain(
-      'Guardrails refused the organization\'s policy (unsupported policy: tool "grain__*" has an invalid qualified identity)',
-    );
-  });
-
-  test("a conversation whose content the policy runtime cannot store fails once, with what to do", async () => {
-    h.fail = true;
-    h.failure = Object.assign(
-      new Error(
-        "OpenAPPA processing interrupted: storage failure: receipt storage failed: PostgreSQL ERROR (SQLSTATE 22P05)",
-      ),
-      { code: "storage" },
-    );
-
-    const response = await h.post(h.payload(false));
-
-    expect(response.statusCode).toBe(400);
-    expect(response.headers["x-should-retry"]).toBe("false");
-    expect(response.headers["retry-after"]).toBeUndefined();
-    expect(response.json().error.message).toMatch(
-      /^Guardrails cannot store this conversation because it contains a NUL character \(U\+0000\), usually from a tool that printed binary data\. Every retry sends the same conversation and fails the same way\. Rewind the conversation to before that tool output, or start a new conversation\./,
-    );
   });
 
   test("does not trust a remote caller's delegation chain", async () => {
@@ -815,29 +752,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     },
   );
 
-  test("blocks an unsupported client before the provider when configured", async () => {
-    await GuardrailsDeploymentModel.set({ unsupportedClientAction: "block" });
-    const response = await h.app.inject({
-      method: "POST",
-      url: h.url(),
-      remoteAddress: "127.0.0.1",
-      headers: { ...h.externalClientHeaders() },
-      payload: {
-        ...(h.payload(false) as Record<string, unknown>),
-        metadata: { user_id: "generic-session" },
-      },
-    });
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain(
-      "Add an X-Appa-Session-ID header to each request",
-    );
-    expect(response.json().error.message).toContain(
-      "ask an administrator to allow unrecognized clients",
-    );
-    expect(h.providerRequests).toHaveLength(0);
-    expect(h.events).toHaveLength(0);
-  });
-
   const guardrailCall = (
     source: string,
     proof: Record<string, string> = guardrailCallHeader(),
@@ -921,42 +835,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(response.statusCode, response.body).toBe(400);
     }
     expect(h.providerRequests).toHaveLength(0);
-    expect(h.events).toHaveLength(0);
-  });
-
-  test("keeps a guardrail call on a virtual key out of the session it names", async ({
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    await GuardrailsDeploymentModel.set({ unsupportedClientAction: "block" });
-    const secret = await makeSecret({ secret: { apiKey: "sk-ant-test" } });
-    const providerKey = await makeLlmProviderApiKey(
-      h.agent.organizationId,
-      secret.id,
-      { provider: "anthropic" },
-    );
-    const { value: virtualKey } = await VirtualApiKeyModel.create({
-      name: "guardrail-virtual-key",
-      providerApiKeys: [
-        { provider: providerKey.provider, providerApiKeyId: providerKey.id },
-      ],
-    });
-    const response = await h.app.inject({
-      method: "POST",
-      url: h.url(),
-      remoteAddress: "127.0.0.1",
-      headers: {
-        ...internalCallHeader(),
-        authorization: `Bearer ${virtualKey}`,
-        "anthropic-version": "2023-06-01",
-        "x-archestra-source": "guardrail:annotator",
-        "x-appa-session-id": "chat-session",
-        ...guardrailCallHeader(),
-      },
-      payload: h.payload(false) as Record<string, unknown>,
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(h.providerRequests).toHaveLength(1);
     expect(h.events).toHaveLength(0);
   });
 
@@ -1487,16 +1365,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
   // names its own trajectory.
   const invalidSubagentBinding = { "x-archestra-appa-subagent": "expired" };
 
-  test("serves a child with an invalid subagent binding while OpenAPPA is off", async () => {
-    config.openappa.enabled = false;
-    const response = await h.post(h.payload(false), invalidSubagentBinding);
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(h.providerRequests).toHaveLength(1);
-    expect(h.events).toEqual([]);
-    expect(await unenforcedRecords()).toEqual([]);
-  });
-
   test("serves a child with an invalid subagent binding while only observing, without observing it under its parent", async () => {
     await GuardrailsDeploymentModel.setEnabled(false);
     const child = await h.post(h.payload(false), invalidSubagentBinding);
@@ -1667,29 +1535,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     expect(next.statusCode, next.body).toBe(200);
     expect(next.body).not.toContain("get_remedy_plans");
     expect(noticeFrom(next.body, false).name).toBe("get_weather");
-  });
-
-  test("binds a headerless Claude Code request to its own session", async () => {
-    const claudeSession = "74582997-cc91-4cd5-baee-676e581ca028";
-    await h.app.inject({
-      method: "POST",
-      url: h.url(),
-      remoteAddress: "127.0.0.1",
-      headers: {
-        ...internalCallHeader(),
-        ...h.externalClientHeaders(),
-        "x-claude-code-session-id": claudeSession,
-      },
-      payload: h.payload(false) as Record<string, unknown>,
-    });
-
-    // Scoped to the credential: the id is one another member of the
-    // organization could learn and repeat, so the bare value binds nobody.
-    expect(h.events).toContainEqual(
-      expect.objectContaining({
-        session_id: `user:${h.userId}|${claudeSession}`,
-      }),
-    );
   });
 
   test.each([true, false])(

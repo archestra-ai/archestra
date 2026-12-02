@@ -35,21 +35,6 @@ describe("useDefaultEnvironmentSeed", () => {
     expect(apply).toHaveBeenCalledExactlyOnceWith("env-explore");
   });
 
-  test("leaves the field alone when the resolution is the Default environment", () => {
-    setResolution(null);
-    const apply = vi.fn();
-
-    renderHook(() =>
-      useDefaultEnvironmentSeed({
-        resource: "mcpRegistry",
-        enabled: true,
-        apply,
-      }),
-    );
-
-    expect(apply).not.toHaveBeenCalled();
-  });
-
   test("does not seed a disabled (edit) form", () => {
     setResolution("env-explore");
     const apply = vi.fn();

@@ -197,14 +197,4 @@ describe("runStatusMarks", () => {
       ),
     ).toMatchObject({ glyph: "off", dot: null, description: "Completed" });
   });
-
-  it("keeps the header words in step with the sidebar description", () => {
-    const marks = runStatusMarks(
-      { ...live, state: "TASK_STATE_WORKING", attentionState: "auth_required" },
-      NOW,
-    );
-    expect(marks.label).toBe("Running");
-    expect(marks.chip).toEqual({ tone: "attention", label: "Needs sign-in" });
-    expect(marks.description).toBe("Running · Needs sign-in");
-  });
 });

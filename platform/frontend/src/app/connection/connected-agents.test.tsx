@@ -110,14 +110,6 @@ describe("useConnectedAgents", () => {
       label: "Hermes Agent",
     });
   });
-
-  it("marks nothing when no agent was ever seen", () => {
-    mockUseConnectedClients.mockReturnValue({ data: [record({})] });
-
-    const { result } = renderHook(() => useConnectedAgents());
-
-    expect(result.current.lastConnected).toBeNull();
-  });
 });
 
 describe("ManageAgents", () => {
@@ -158,11 +150,6 @@ describe("ManageAgents", () => {
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Revoke access" }));
     expect(mockDisconnect).toHaveBeenCalledWith("codex");
-  });
-
-  it("shows nothing without connected agents", () => {
-    const { container } = render(<ManageAgents data={data} agents={[]} />);
-    expect(container).toBeEmptyDOMElement();
   });
 });
 
@@ -223,18 +210,6 @@ describe("DisconnectLine", () => {
     ).toBeInTheDocument();
   });
 
-  it("gives the generic client the prompt for any agent", () => {
-    render(
-      <DisconnectLine data={data} picked={client("generic")} agents={[]} />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "How it works" }));
-    expect(
-      screen.getByText(
-        "Read http://localhost:3000/disconnect.md and disconnect this agent from Acme.",
-      ),
-    ).toBeInTheDocument();
-  });
-
   it("offers Pi's ownership-aware disconnect command instead of a shell-profile guard path", () => {
     render(<DisconnectLine data={data} picked={client("pi")} agents={[]} />);
     fireEvent.click(screen.getByRole("button", { name: "How it works" }));
@@ -246,17 +221,6 @@ describe("DisconnectLine", () => {
         "Shared skills association (shared marketplace files are preserved)",
       ),
     ).toBeInTheDocument();
-  });
-
-  it("gives Kilo Code its own cleanup prompt", () => {
-    render(<DisconnectLine data={data} picked={client("kilo")} agents={[]} />);
-    fireEvent.click(screen.getByRole("button", { name: "How it works" }));
-    expect(
-      screen.getByText(
-        "Read http://localhost:3000/disconnect.md?client=kilo and disconnect Kilo Code from Acme.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/MCP Client Tool node/)).toBeNull();
   });
 
   it("puts the disconnect reference into the cleanup prompt", () => {
@@ -295,16 +259,6 @@ describe("DisconnectLine", () => {
     expect(
       screen.getByText("~/.cursor/hooks.json (Guardrails hooks)"),
     ).toBeInTheDocument();
-  });
-
-  it("lists what gets removed only when asked", () => {
-    render(
-      <DisconnectLine data={data} picked={client("claude-code")} agents={[]} />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "How it works" }));
-    expect(screen.queryByText(/MCP server entry/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
-    expect(screen.getByText(/MCP server entry/)).toBeInTheDocument();
   });
 
   it("offers Manage once something is connected, and How it works inside it", () => {

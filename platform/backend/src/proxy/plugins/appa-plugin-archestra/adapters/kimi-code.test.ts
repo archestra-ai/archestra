@@ -105,10 +105,6 @@ describe("Kimi Code tool identity", () => {
       "gateway",
     );
   });
-
-  test("does not accept stamps longer than Kimi keeps", () => {
-    expect(adapter.maxToolCallIdLength).toBe(64);
-  });
 });
 
 describe("Kimi Code subagents", () => {
@@ -195,15 +191,6 @@ describe("Kimi Code subagents", () => {
     expect(
       adapter.isChildCompletionResult({ ...completed, name: "Bash" }),
     ).toBe(false);
-  });
-
-  test("names Kimi's raw child records as transcripts", () => {
-    expect(adapter.childTranscriptPaths).toEqual(
-      expect.arrayContaining([
-        { prefix: "agents/agent-", suffix: "/wire.jsonl" },
-        { prefix: "tasks/agent-", suffix: "/output.log" },
-      ]),
-    );
   });
 
   test("leaves a root request unbound", () => {

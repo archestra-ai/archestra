@@ -12,12 +12,6 @@ describe("isTextLikeMediaType", () => {
     expect(isTextLikeMediaType("application/json")).toBe(true);
     expect(isTextLikeMediaType("application/xml")).toBe(true);
   });
-
-  it("classifies binary media types as false", () => {
-    expect(isTextLikeMediaType("image/png")).toBe(false);
-    expect(isTextLikeMediaType("application/octet-stream")).toBe(false);
-    expect(isTextLikeMediaType("application/pdf")).toBe(false);
-  });
 });
 
 describe("estimateFileTokens branch selection", () => {

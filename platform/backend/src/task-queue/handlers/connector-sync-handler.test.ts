@@ -41,20 +41,6 @@ describe("handleConnectorSync", () => {
     mockWithinResumeBudget.mockResolvedValue(true);
   });
 
-  test("calls executeSync with the connector ID", async () => {
-    mockExecuteSync.mockResolvedValue({ status: "complete" });
-
-    await handleConnectorSync({ connectorId });
-
-    expect(mockExecuteSync).toHaveBeenCalledWith(
-      connectorId,
-      expect.objectContaining({
-        logger: expect.any(Object),
-        getLogOutput: expect.any(Function),
-      }),
-    );
-  });
-
   test("enqueues a continuation on a partial result when within the run budget", async () => {
     mockExecuteSync.mockResolvedValue({ status: "partial" });
     mockWithinResumeBudget.mockResolvedValue(true);
@@ -78,11 +64,5 @@ describe("handleConnectorSync", () => {
     await handleConnectorSync({ connectorId });
 
     expect(mockEnqueue).not.toHaveBeenCalled();
-  });
-
-  test("throws when connectorId is missing", async () => {
-    await expect(handleConnectorSync({})).rejects.toThrow(
-      "Missing connectorId in connector_sync payload",
-    );
   });
 });

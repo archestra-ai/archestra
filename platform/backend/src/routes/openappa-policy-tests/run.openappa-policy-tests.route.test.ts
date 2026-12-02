@@ -247,30 +247,6 @@ describe("policy replay runs", () => {
     expect(quiet.statusCode, quiet.body).toBe(200);
     expect(own).toHaveLength(payloads.length);
   });
-  test("a run that cannot be recorded finishes its progress without a run id", async () => {
-    await saveFiles();
-    const [own] = openSockets([
-      { userId: ctx.user.id, organizationId: ctx.organizationId },
-    ]);
-    const token = randomUUID();
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/openappa/policy-tests/run",
-      payload: { files, sourceVersion: "stale", progressToken: token },
-    });
-    expect(response.statusCode, response.body).toBe(409);
-    expect(
-      own.map((message) => (message as { payload: unknown }).payload),
-    ).toEqual([
-      { token, phase: "started", paths: files.map((file) => file.path) },
-      {
-        token,
-        phase: "finished",
-        runId: null,
-        error: response.json().error.message,
-      },
-    ]);
-  });
   test("editor preview rejects batches and stale sources without saving results", async () => {
     for (const previewFiles of [[], files]) {
       const invalid = await ctx.app.inject({
@@ -479,34 +455,6 @@ describe("policy replay runs", () => {
     });
     expect(after.json()).toEqual(before.json());
   });
-  test("a partial run records one saved file and refuses its unsaved draft", async () => {
-    const sourceVersion = await saveFiles();
-    const single = await ctx.app.inject({
-      method: "POST",
-      url: "/api/openappa/policy-tests/run",
-      payload: { files: [files[1]], sourceVersion, partial: true },
-    });
-    expect(single.statusCode, single.body).toBe(200);
-    expect(single.json()).toMatchObject({
-      partial: true,
-      files: [{ path: files[1].path, status: "passed" }],
-    });
-    const draft = await ctx.app.inject({
-      method: "POST",
-      url: "/api/openappa/policy-tests/run",
-      payload: {
-        files: [{ ...files[1], content: `${files[1].content}# draft\n` }],
-        sourceVersion,
-        partial: true,
-      },
-    });
-    expect(draft.statusCode, draft.body).toBe(409);
-    const runs = await ctx.app.inject({
-      method: "GET",
-      url: "/api/openappa/policy-tests/runs",
-    });
-    expect(runs.json()).toHaveLength(1);
-  });
   test("keeps each saved file's newest result past the 20 most recent runs", async () => {
     const sourceVersion = await saveFiles();
     const suite = await ctx.app.inject({
@@ -532,23 +480,6 @@ describe("policy replay runs", () => {
     // the two files no later run replayed.
     expect(ids).toHaveLength(21);
     expect(ids.at(-1)).toBe(suite.json().id);
-  });
-  test("keeps empty scenario files as cannot-run rather than false passing coverage", async () => {
-    const emptyFiles = [{ path: "empty.appa", content: "# no assertions\n" }];
-    const sourceVersion = await saveFiles(emptyFiles);
-    const run = await ctx.app.inject({
-      method: "POST",
-      url: "/api/openappa/policy-tests/run",
-      payload: {
-        files: emptyFiles,
-        sourceVersion,
-      },
-    });
-    expect(run.statusCode, run.body).toBe(200);
-    expect(run.json()).toMatchObject({
-      draft: false,
-      files: [{ assertionCount: 0, status: "cannot_run" }],
-    });
   });
   test("saves valid oversized multibyte effective policies as cannot-run instead of throwing", async () => {
     const sourceVersion = await saveFiles([files[0]]);

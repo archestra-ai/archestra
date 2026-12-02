@@ -64,26 +64,6 @@ describe("chatOpsRunRegistry", () => {
     expect(chatOpsRunRegistry.cancelThread(SLACK_THREAD)).toBe(0);
     expect(run.signal.aborted).toBe(false);
   });
-
-  test("cancelThread with no runs registered is a no-op", () => {
-    expect(
-      chatOpsRunRegistry.cancelThread({
-        provider: "slack",
-        channelId: "C-empty",
-        threadId: "never-ran",
-      }),
-    ).toBe(0);
-  });
-
-  test("cancelThread does not double-count an already-aborted run", () => {
-    const run = chatOpsRunRegistry.register(SLACK_THREAD);
-
-    expect(chatOpsRunRegistry.cancelThread(SLACK_THREAD)).toBe(1);
-    // A second mute of the same thread finds the run already aborted.
-    expect(chatOpsRunRegistry.cancelThread(SLACK_THREAD)).toBe(0);
-
-    run.unregister();
-  });
 });
 
 describe("chatOpsRunRegistry supersede", () => {

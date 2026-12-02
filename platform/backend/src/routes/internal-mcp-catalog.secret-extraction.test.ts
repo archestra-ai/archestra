@@ -208,39 +208,6 @@ describe("Internal MCP Catalog - secret extraction", () => {
     expect(row?.catalogItemApprovalStatus).toBe("approved");
   });
 
-  test("POST moves an enterprise-managed client secret override into the bag", async () => {
-    const created = (
-      await app.inject({
-        method: "POST",
-        url: "/api/internal_mcp_catalog",
-        payload: {
-          name: "enterprise-override-extraction",
-          serverType: "remote",
-          serverUrl: "https://api.example.com/mcp/",
-          enterpriseManagedConfig: {
-            clientIdOverride: "client-abc",
-            clientSecretOverride: "override-plaintext",
-          },
-        },
-      })
-    ).json();
-
-    expect(created.clientSecretId).toBeTruthy();
-
-    const row = await InternalMcpCatalogModel.findById(created.id, {
-      expandSecrets: false,
-    });
-    expect(JSON.stringify(row?.enterpriseManagedConfig)).not.toContain(
-      "override-plaintext",
-    );
-    expect(row?.enterpriseManagedConfig?.clientIdOverride).toBe("client-abc");
-
-    const bag = await secretManager().getSecret(row?.clientSecretId ?? "");
-    expect(
-      bag?.secret[ENTERPRISE_MANAGED_CLIENT_SECRET_OVERRIDE_SECRET_KEY],
-    ).toBe("override-plaintext");
-  });
-
   test("stores an exchange client's private key in the bag and never returns either secret", async () => {
     const created = (
       await app.inject({

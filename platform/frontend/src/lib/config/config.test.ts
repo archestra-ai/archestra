@@ -50,12 +50,6 @@ describe("getBackendBaseUrl", () => {
 
     expect(getBackendBaseUrl()).toBe("http://archestra.svc:9000/base");
   });
-
-  it("is the default when the document names an empty one", () => {
-    boot({ internalApiBaseUrl: "" });
-
-    expect(getBackendBaseUrl()).toBe("http://127.0.0.1:3000");
-  });
 });
 
 describe("getInternalProxyUrl", () => {

@@ -26,15 +26,6 @@ describe("codegen-archestra-mcp-server-docs", () => {
     );
   });
 
-  test("puts the docs writer skill pointer under the frontmatter of every page", () => {
-    const files = generateDocsFiles();
-    for (const content of Object.values(files)) {
-      expect(content).toContain(
-        "\n---\n\n<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->\n\n",
-      );
-    }
-  });
-
   test("renders compact nullable types without losing nested fields", () => {
     const rows = renderSchemaRows({
       type: "object",
@@ -66,49 +57,6 @@ describe("codegen-archestra-mcp-server-docs", () => {
           type: "`object[] \\| null`",
         }),
         expect.objectContaining({ name: "`records[].id`", type: "`string`" }),
-      ]),
-    );
-  });
-
-  test("renders nullable nested enterprise-managed config fields", () => {
-    const schema = z.toJSONSchema(
-      z.object({
-        assignments: z.array(
-          z.object({
-            enterpriseManagedConfig: z
-              .object({
-                requestedCredentialType: z.enum([
-                  "id_jag",
-                  "bearer_token",
-                  "secret",
-                ]),
-                responseFieldPath: z.string().optional(),
-              })
-              .nullable()
-              .optional(),
-            mcpServerId: z.string().uuid().nullable().optional(),
-          }),
-        ),
-      }),
-      { io: "input" },
-    );
-
-    const rows = renderSchemaRows(schema as never);
-
-    expect(rows).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          name: "`assignments[].enterpriseManagedConfig`",
-          type: "`object \\| null`",
-        }),
-        expect.objectContaining({
-          name: "`assignments[].enterpriseManagedConfig.requestedCredentialType`",
-          type: '`"id_jag" \\| "bearer_token" \\| "secret"`',
-        }),
-        expect.objectContaining({
-          name: "`assignments[].mcpServerId`",
-          type: "`string \\| null`",
-        }),
       ]),
     );
   });

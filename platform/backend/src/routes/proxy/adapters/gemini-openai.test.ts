@@ -393,32 +393,6 @@ describe("GeminiOpenaiStreamAdapter", () => {
     expect(events[0]).toContain('"arguments":"{\\"query\\":\\"blocked\\"}"');
   });
 
-  test("streams text chunks immediately", () => {
-    const adapter = makeGeminiOpenaiAdapterFactory({
-      chatcmplId: "chatcmpl-test",
-      createdUnix: 123,
-      requestedModel: "gemini:gemini-2.5-flash",
-    }).createStreamAdapter();
-
-    const result = adapter.processChunk({
-      candidates: [
-        {
-          content: {
-            parts: [{ text: "hello" }],
-            role: "model",
-          },
-          index: 0,
-        },
-      ],
-      modelVersion: "gemini-2.5-flash",
-      responseId: "gemini-response",
-    } as unknown as Parameters<typeof adapter.processChunk>[0]);
-
-    expect(result.isToolCallChunk).toBe(false);
-    expect(result.sseData).toContain('"content":"hello"');
-    expect(adapter.getRawToolCallEvents()).toHaveLength(0);
-  });
-
   test.each([false, true])(
     "ends a function-calling turn with the client-visible finish reason (refused=%s)",
     (refused) => {

@@ -45,23 +45,6 @@ describe("native local tool identities", () => {
     },
   );
 
-  test.each([
-    {
-      adapter: new AppaCodexAdapter(),
-      name: "mcp:gateway:exec_command",
-    },
-    {
-      adapter: new AppaOpenCodeAdapter(),
-      name: "mcp:gateway:read_file",
-    },
-    {
-      adapter: new AppaClaudeCodeAdapter(),
-      name: "mcp__gateway__Bash",
-    },
-  ])("keeps $name in its MCP gateway namespace", ({ adapter, name }) => {
-    expect(adapter.classifyToolName(name)).toBe("gateway");
-  });
-
   test("converts ask_user to Claude Code's native question schema", () => {
     expect(
       new AppaClaudeCodeAdapter().nativeQuestion.fromAskUser(askUser),

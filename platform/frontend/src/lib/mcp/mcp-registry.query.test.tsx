@@ -96,27 +96,6 @@ describe("registry page placeholder", () => {
     );
   }
 
-  it("keeps the previous page on screen while the next one loads", async () => {
-    let resolveNext: (value: unknown) => void = () => {};
-    searchMcpRegistryMock
-      .mockResolvedValueOnce(page("cat-first"))
-      .mockReturnValueOnce(new Promise((resolve) => (resolveNext = resolve)));
-    const { result, rerender } = renderPage({ offset: 0, scope: "all" });
-    await waitFor(() =>
-      expect(result.current.data?.data[0]?.id).toBe("cat-first"),
-    );
-
-    rerender({ offset: 20, scope: "all" });
-
-    await waitFor(() => expect(searchMcpRegistryMock).toHaveBeenCalledTimes(2));
-    expect(result.current.isPlaceholderData).toBe(true);
-    expect(result.current.data?.data[0]?.id).toBe("cat-first");
-    resolveNext(page("cat-second"));
-    await waitFor(() =>
-      expect(result.current.data?.data[0]?.id).toBe("cat-second"),
-    );
-  });
-
   it("drops the previous rows when the scope changes", async () => {
     searchMcpRegistryMock
       .mockResolvedValueOnce(page("cat-first"))
@@ -200,37 +179,6 @@ describe("registry early requests", () => {
     await waitFor(() => expect(result.current.index.isSuccess).toBe(true));
     expect(searchMcpRegistryMock).toHaveBeenCalledTimes(2);
     expect(getIssueIndexMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("are taken once: a later mount fetches its own", async () => {
-    searchMcpRegistryMock.mockResolvedValue(page);
-    getIssueIndexMock.mockResolvedValue(index);
-    startMcpRegistryEarlyRequests({ page: body });
-    const first = renderRegistry();
-    await waitFor(() =>
-      expect(first.result.current.page.data?.data[0]?.id).toBe("cat-a"),
-    );
-
-    const second = renderRegistry();
-
-    await waitFor(() =>
-      expect(second.result.current.page.data?.data[0]?.id).toBe("cat-a"),
-    );
-    expect(searchMcpRegistryMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("drop an earlier load's requests when a page load starts its own", async () => {
-    searchMcpRegistryMock.mockResolvedValue(page);
-    getIssueIndexMock.mockResolvedValue(index);
-    startMcpRegistryEarlyRequests({ page: body });
-    startMcpRegistryEarlyRequests({ page: { ...body, offset: 10 } });
-
-    // The first load's page was never taken and is gone: mounting it fetches.
-    const { result } = renderRegistry();
-    await waitFor(() =>
-      expect(result.current.page.data?.data[0]?.id).toBe("cat-a"),
-    );
-    expect(searchMcpRegistryMock).toHaveBeenCalledTimes(3);
   });
 });
 

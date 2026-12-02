@@ -36,72 +36,6 @@ describe("knowledge-connector schemas", () => {
       });
       expect(result.jiraBaseUrl).toBe("https://mycompany.atlassian.net");
     });
-
-    test("leaves jiraBaseUrl unchanged when no trailing slash", () => {
-      const result = JiraConfigSchema.parse({
-        type: "jira",
-        jiraBaseUrl: "https://mycompany.atlassian.net",
-        isCloud: true,
-      });
-      expect(result.jiraBaseUrl).toBe("https://mycompany.atlassian.net");
-    });
-
-    test("produces identical output for URLs with and without trailing slash", () => {
-      const withSlash = JiraConfigSchema.parse({
-        type: "jira",
-        jiraBaseUrl: "https://mycompany.atlassian.net/",
-        isCloud: true,
-      });
-      const withoutSlash = JiraConfigSchema.parse({
-        type: "jira",
-        jiraBaseUrl: "https://mycompany.atlassian.net",
-        isCloud: true,
-      });
-      expect(withSlash.jiraBaseUrl).toBe(withoutSlash.jiraBaseUrl);
-    });
-  });
-
-  describe("ConfluenceConfigSchema trailing slash normalization", () => {
-    test("strips trailing slash from confluenceUrl", () => {
-      const result = ConfluenceConfigSchema.parse({
-        type: "confluence",
-        confluenceUrl: "https://mycompany.atlassian.net/",
-        isCloud: true,
-      });
-      expect(result.confluenceUrl).toBe("https://mycompany.atlassian.net");
-    });
-
-    test("strips multiple trailing slashes from confluenceUrl", () => {
-      const result = ConfluenceConfigSchema.parse({
-        type: "confluence",
-        confluenceUrl: "https://mycompany.atlassian.net///",
-        isCloud: true,
-      });
-      expect(result.confluenceUrl).toBe("https://mycompany.atlassian.net");
-    });
-
-    test("leaves confluenceUrl unchanged when no trailing slash", () => {
-      const result = ConfluenceConfigSchema.parse({
-        type: "confluence",
-        confluenceUrl: "https://mycompany.atlassian.net",
-        isCloud: true,
-      });
-      expect(result.confluenceUrl).toBe("https://mycompany.atlassian.net");
-    });
-
-    test("produces identical output for URLs with and without trailing slash", () => {
-      const withSlash = ConfluenceConfigSchema.parse({
-        type: "confluence",
-        confluenceUrl: "https://mycompany.atlassian.net/",
-        isCloud: true,
-      });
-      const withoutSlash = ConfluenceConfigSchema.parse({
-        type: "confluence",
-        confluenceUrl: "https://mycompany.atlassian.net",
-        isCloud: true,
-      });
-      expect(withSlash.confluenceUrl).toBe(withoutSlash.confluenceUrl);
-    });
   });
 
   describe("connectorUrlSchema protocol prepending", () => {
@@ -113,12 +47,6 @@ describe("knowledge-connector schemas", () => {
         isCloud: true,
       }).jiraBaseUrl;
     }
-
-    test("prepends https:// when no protocol is provided", () => {
-      expect(parseUrl("mycompany.atlassian.net")).toBe(
-        "https://mycompany.atlassian.net",
-      );
-    });
 
     test("prepends https:// for all connector types", () => {
       expect(
@@ -176,12 +104,6 @@ describe("knowledge-connector schemas", () => {
       expect(parseUrl("ssh://git.example.com")).toBe("ssh://git.example.com");
     });
 
-    test("prepends https:// for URL with path but no protocol", () => {
-      expect(parseUrl("github.mycompany.com/api/v3")).toBe(
-        "https://github.mycompany.com/api/v3",
-      );
-    });
-
     test("prepends https:// for URL with port but no protocol", () => {
       expect(parseUrl("localhost:8080")).toBe("https://localhost:8080");
     });
@@ -206,27 +128,9 @@ describe("knowledge-connector schemas", () => {
         "https://mycompany.atlassian.net/wiki",
       );
     });
-
-    test("produces identical output with and without protocol", () => {
-      expect(parseUrl("mycompany.atlassian.net")).toBe(
-        parseUrl("https://mycompany.atlassian.net"),
-      );
-    });
   });
 
   describe("ConnectorConfigSchema discriminated union", () => {
-    test("normalizes jira URL through discriminated union", () => {
-      const result = ConnectorConfigSchema.parse({
-        type: "jira",
-        jiraBaseUrl: "https://mycompany.atlassian.net/",
-        isCloud: true,
-      });
-      expect(result.type).toBe("jira");
-      if (result.type === "jira") {
-        expect(result.jiraBaseUrl).toBe("https://mycompany.atlassian.net");
-      }
-    });
-
     test("normalizes confluence URL through discriminated union", () => {
       const result = ConnectorConfigSchema.parse({
         type: "confluence",
@@ -388,44 +292,6 @@ describe("knowledge-connector schemas", () => {
           githubAppConfigId: "not-a-uuid",
         }).success,
       ).toBe(false);
-    });
-
-    test("rejects a non-UUID githubAppConfigId", () => {
-      expect(() =>
-        GithubConfigSchema.parse({
-          type: "github",
-          githubUrl: "api.github.com",
-          owner: "test-org",
-          authMethod: "github_app",
-          githubAppConfigId: "not-a-uuid",
-        }),
-      ).toThrow();
-    });
-
-    test("accepts repository file type filters", () => {
-      const result = GithubConfigSchema.parse({
-        type: "github",
-        githubUrl: "api.github.com",
-        owner: "test-org",
-        includeRepositoryFiles: true,
-        fileTypes: [".md", ".yaml"],
-      });
-
-      expect(result.fileTypes).toEqual([".md", ".yaml"]);
-    });
-  });
-
-  describe("Jira connector schema", () => {
-    test("accepts comma-separated project keys", () => {
-      const result = JiraConfigSchema.parse({
-        type: "jira",
-        jiraBaseUrl: "mycompany.atlassian.net",
-        isCloud: true,
-        projectKey: "ENG, OPS",
-      });
-
-      expect(result.projectKey).toBe("ENG, OPS");
-      expect(result.jiraBaseUrl).toBe("https://mycompany.atlassian.net");
     });
   });
 

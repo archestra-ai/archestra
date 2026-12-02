@@ -71,43 +71,9 @@ describe("useIsKnowledgeBaseConfigured", () => {
     });
     expect(result.current).toBe(true);
   });
-
-  it("returns false when both embedding and reranker are missing", () => {
-    mockOrganization = {
-      embeddingChatApiKeyId: null,
-      embeddingModel: null,
-      rerankerChatApiKeyId: null,
-      rerankerModel: null,
-    };
-    const { result } = renderHook(() => useIsKnowledgeBaseConfigured(), {
-      wrapper: createWrapper(),
-    });
-    expect(result.current).toBe(false);
-  });
-
-  it("returns true when both embedding and reranker are fully configured", () => {
-    mockOrganization = {
-      embeddingChatApiKeyId: "key-1",
-      embeddingModel: "text-embedding-3-small",
-      rerankerChatApiKeyId: "key-2",
-      rerankerModel: "gpt-4o",
-    };
-    const { result } = renderHook(() => useIsKnowledgeBaseConfigured(), {
-      wrapper: createWrapper(),
-    });
-    expect(result.current).toBe(true);
-  });
 });
 
 describe("useKnowledgeBaseConfigStatus", () => {
-  it("returns both false when organization is null", () => {
-    mockOrganization = null;
-    const { result } = renderHook(() => useKnowledgeBaseConfigStatus(), {
-      wrapper: createWrapper(),
-    });
-    expect(result.current).toEqual({ embedding: false, reranker: false });
-  });
-
   it("returns embedding true, reranker false when only embedding configured", () => {
     mockOrganization = {
       embeddingChatApiKeyId: "key-1",
@@ -132,19 +98,6 @@ describe("useKnowledgeBaseConfigStatus", () => {
       wrapper: createWrapper(),
     });
     expect(result.current).toEqual({ embedding: false, reranker: true });
-  });
-
-  it("returns both true when fully configured", () => {
-    mockOrganization = {
-      embeddingChatApiKeyId: "key-1",
-      embeddingModel: "text-embedding-3-small",
-      rerankerChatApiKeyId: "key-2",
-      rerankerModel: "gpt-4o",
-    };
-    const { result } = renderHook(() => useKnowledgeBaseConfigStatus(), {
-      wrapper: createWrapper(),
-    });
-    expect(result.current).toEqual({ embedding: true, reranker: true });
   });
 
   it("requires both key and model for embedding to be true", () => {

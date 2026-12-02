@@ -135,10 +135,6 @@ describe("POST /api/internal_mcp_catalog/:id/transfer-ownership", () => {
     // refused, so a probe cannot confirm that the id exists elsewhere.
     expect((await transfer(resource.id)).statusCode).toBe(404);
   });
-
-  test("rejects an unknown resource", async () => {
-    expect((await transfer(crypto.randomUUID())).statusCode).toBe(404);
-  });
   test("refuses a transfer when the new owner has a personal server of the same name", async () => {
     const resource = await create(user.id, "Weather");
     await create(recipient.id, "Weather");

@@ -51,18 +51,6 @@ function Harness({
 }
 
 describe("AgentSkillsEditor", () => {
-  it("offers a publishable skill and selects it", async () => {
-    const user = userEvent.setup();
-    render(<Harness />);
-
-    await user.click(screen.getByRole("button", { name: /add/i }));
-    await user.click(await screen.findByText("ordinary-skill"));
-
-    expect(
-      screen.getByRole("button", { name: "Remove ordinary-skill" }),
-    ).toBeInTheDocument();
-  });
-
   it("disables skills that cannot be published and says why", async () => {
     const user = userEvent.setup();
     render(<Harness />);

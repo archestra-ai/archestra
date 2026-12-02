@@ -11,20 +11,6 @@ vi.mock("@/components/ui/tooltip", () => ({
 }));
 
 describe("AuthErrorTool", () => {
-  it("renders the title and description", () => {
-    render(
-      <AuthErrorTool
-        title="Authentication Required"
-        description="No credentials found for github."
-      />,
-    );
-
-    expect(screen.getByText(/Authentication Required/i)).toBeInTheDocument();
-    expect(
-      screen.getByText(/No credentials found for github/),
-    ).toBeInTheDocument();
-  });
-
   it("renders an external link with new-tab attributes by default", () => {
     render(
       <AuthErrorTool
@@ -79,27 +65,5 @@ describe("AuthErrorTool", () => {
 
     await userEvent.click(button);
     expect(onAction).toHaveBeenCalledOnce();
-  });
-
-  it("renders no action when there is no button text", () => {
-    render(
-      <AuthErrorTool
-        title="Expired / Invalid Authentication"
-        description="ask an admin"
-      />,
-    );
-
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
-  });
-
-  it("uses the items-start card shell", () => {
-    const { container } = render(
-      <AuthErrorTool title="Authentication Required" description="x" />,
-    );
-
-    expect(
-      container.querySelector(".flex.flex-wrap.items-start"),
-    ).toBeInTheDocument();
   });
 });

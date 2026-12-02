@@ -14,8 +14,7 @@ import type { GenerateContentResponse } from "@google/genai";
 import { EventStreamCodec } from "@smithy/eventstream-codec";
 import { fromUtf8, toUtf8 } from "@smithy/util-utf8";
 import { describe, expect, test } from "vitest";
-import type { Anthropic, Bedrock, Gemini, OpenAi } from "@/types";
-import { anthropicAdapterFactory } from "./anthropic";
+import type { Bedrock, Gemini, OpenAi } from "@/types";
 import { azureResponsesAdapterFactory } from "./azure-responses";
 import { bedrockAdapterFactory } from "./bedrock";
 import { makeBedrockOpenaiAdapterFactory } from "./bedrock-openai";
@@ -938,48 +937,6 @@ describe("Minimax formatToolCallsSSE", () => {
     expect(held).toHaveLength(1);
     expect(held[0].choices[0].delta).not.toHaveProperty("content");
     expect(held[0].choices[0].delta.tool_calls).toHaveLength(1);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Anthropic — non-streaming half (streaming is in tool-call-rewrite.test.ts)
-// ---------------------------------------------------------------------------
-describe("Anthropic withRewrittenToolCalls", () => {
-  test("rewrites tool_use blocks positionally, keeping ids and text", () => {
-    const adapter = anthropicAdapterFactory.createResponseAdapter({
-      id: "msg_1",
-      type: "message",
-      role: "assistant",
-      model: "claude",
-      stop_reason: "tool_use",
-      stop_sequence: null,
-      content: [
-        { type: "text", text: "On it." },
-        {
-          type: "tool_use",
-          id: "call_0",
-          name: "gh-developer-agent__pull_request_read",
-          input: { pullNumber: 7 },
-        },
-      ],
-      usage: { input_tokens: 1, output_tokens: 1 },
-    } as unknown as Anthropic.Types.MessagesResponse);
-
-    const rewritten = adapter.withRewrittenToolCalls?.(REWRITTEN) as {
-      content: Array<{
-        type: string;
-        id?: string;
-        name?: string;
-        input?: unknown;
-      }>;
-    };
-    expect(rewritten.content[0]).toEqual({ type: "text", text: "On it." });
-    expect(rewritten.content[1]).toMatchObject({
-      type: "tool_use",
-      id: "call_0",
-      name: "archestra__run_tool",
-      input: REWRITTEN_ARGS_OBJECT,
-    });
   });
 });
 

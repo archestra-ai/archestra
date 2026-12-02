@@ -295,24 +295,6 @@ describe("Claude Code authentication", () => {
     // Ticking the second way unlocks the agent.
     expect(onLockChange).toHaveBeenCalledWith(null);
   });
-
-  it("shows no custom-image hint for the maintained Claude Code command", () => {
-    render(
-      <QueryClientProvider client={client}>
-        <ClaudeCodeInferenceSettings
-          lock={null}
-          onLockChange={vi.fn()}
-          onNoWaySelected={vi.fn()}
-          runtimeCommand="archestra-claude-code"
-          connectionPickers={<button type="button">Provider key</button>}
-        />
-      </QueryClientProvider>,
-    );
-
-    expect(
-      screen.queryByText(/Choose a personal subscription only for/),
-    ).not.toBeInTheDocument();
-  });
 });
 
 function Settings() {

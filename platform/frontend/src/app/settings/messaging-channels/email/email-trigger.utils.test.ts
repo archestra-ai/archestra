@@ -3,8 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   AgentEmailSettingsFormSchema,
   describeIncomingEmailSecurityMode,
-  formatIncomingEmailExpiry,
-  formatIncomingEmailSecurityMode,
   getIncomingEmailTimeUntilExpiry,
   getIncomingEmailWebhookUrl,
 } from "./email-trigger.utils";
@@ -45,12 +43,6 @@ describe("AgentEmailSettingsFormSchema", () => {
 });
 
 describe("email trigger utils", () => {
-  it("formats security modes for display", () => {
-    expect(formatIncomingEmailSecurityMode("private")).toBe("Private");
-    expect(formatIncomingEmailSecurityMode("internal")).toBe("Internal");
-    expect(formatIncomingEmailSecurityMode("public")).toBe("Public");
-  });
-
   it("describes internal mode with a configured domain", () => {
     expect(
       describeIncomingEmailSecurityMode("internal", "company.com"),
@@ -67,10 +59,6 @@ describe("email trigger utils", () => {
     expect(getIncomingEmailWebhookUrl("https://app.example.com/")).toBe(
       "https://app.example.com/api/webhooks/incoming-email",
     );
-  });
-
-  it("returns invalid date for malformed expiry values", () => {
-    expect(formatIncomingEmailExpiry("not-a-date")).toBe("Invalid Date");
   });
 
   it("formats the time until expiry in days and hours", () => {

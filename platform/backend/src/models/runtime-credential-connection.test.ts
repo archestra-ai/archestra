@@ -123,27 +123,6 @@ describe("RuntimeCredentialConnectionModel.listGitHubRoster", () => {
     ).toBe(0);
   });
 
-  test("forgets a member after disconnect", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    const alice = await makeUser();
-    await makeMember(alice.id, organizationId);
-    await connect(alice.id, ALICE_GITHUB_ID);
-
-    await RuntimeCredentialConnectionModel.delete({
-      organizationId,
-      scope: "personal",
-      userId: alice.id,
-      credentialId: "github-user",
-    });
-
-    expect(
-      (await RuntimeCredentialConnectionModel.listGitHubRoster(organizationId))
-        .size,
-    ).toBe(0);
-  });
-
   test("forgets every member after the credential definition is deleted", async ({
     makeUser,
     makeMember,

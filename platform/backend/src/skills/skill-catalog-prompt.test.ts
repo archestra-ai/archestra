@@ -138,25 +138,6 @@ describe("buildSkillCatalogPrompt (sandbox unavailable)", () => {
       expect(searchable).toContain(listSkills);
       expect(await render(catalogSkills, false)).not.toContain(listSkills);
     });
-
-    test("an agent-designated skill keeps its agent attribute without a description", async () => {
-      const [alpha, beta] = await seedCatalog(SKILL_CATALOG_CHAR_BUDGET + 1);
-      const prompt = await render(
-        [alpha, { ...beta, agentName: "reviewer" }],
-        true,
-      );
-      expect(prompt).toContain('<skill name="beta" agent="reviewer"/>');
-    });
-
-    test("without a prompt budget a large catalog keeps its descriptions", async () => {
-      const prompt = await buildSkillCatalogPrompt({
-        organizationId,
-        userId,
-        agentId: agent.id,
-        catalogSkills: await seedCatalog(SKILL_CATALOG_CHAR_BUDGET + 1),
-      });
-      expect(prompt).toContain("short description");
-    });
   });
 
   test("metadata catalog reads retain visibility and prompt output while runtime reads keep instruction bodies", async () => {

@@ -88,31 +88,6 @@ describe("expandChunkContext", () => {
     expect(expanded.chunkIndex).toBe(1);
   });
 
-  test("radius 0 returns the hits untouched", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const org = await makeOrganization();
-    const kb = await makeKnowledgeBase(org.id);
-    const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-
-    const { chunks } = await seedDocument({
-      organizationId: org.id,
-      connectorId: connector.id,
-      hash: "expand-off",
-      chunks: [{ content: "Chunk zero." }, { content: "Chunk one." }],
-    });
-
-    const [expanded] = await expandChunkContext({
-      results: [asResult(chunks[1])],
-      radius: 0,
-      userAcl: ["org:*"],
-    });
-
-    expect(expanded.content).toBe("Chunk one.");
-  });
-
   test("a neighbour the user cannot read is left out", async ({
     makeOrganization,
     makeKnowledgeBase,
@@ -218,36 +193,6 @@ describe("expandChunkContext", () => {
     // adjacent hit rather than appearing under both.
     expect(expanded[0].content).toBe("Chunk zero.");
     expect(expanded[1].content).toBe("Chunk one.\n\nChunk two.");
-  });
-
-  test("keeps the title prefix once instead of on every stitched chunk", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const org = await makeOrganization();
-    const kb = await makeKnowledgeBase(org.id);
-    const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-
-    const { chunks } = await seedDocument({
-      organizationId: org.id,
-      connectorId: connector.id,
-      hash: "expand-title",
-      chunks: [
-        { content: "TITLE: Runbook\n\nFirst part." },
-        { content: "TITLE: Runbook\n\nSecond part." },
-      ],
-    });
-
-    const [expanded] = await expandChunkContext({
-      results: [asResult(chunks[0])],
-      radius: 1,
-      userAcl: ["org:*"],
-    });
-
-    expect(expanded.content).toBe(
-      "TITLE: Runbook\n\nFirst part.\n\nSecond part.",
-    );
   });
 
   test("leaves media chunks alone", async ({

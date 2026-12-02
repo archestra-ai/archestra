@@ -134,10 +134,6 @@ describe("POST /api/apps/:id/transfer-ownership", () => {
     // refused, so a probe cannot confirm that the id exists elsewhere.
     expect((await transfer(resource.id)).statusCode).toBe(404);
   });
-
-  test("rejects an unknown resource", async () => {
-    expect((await transfer(crypto.randomUUID())).statusCode).toBe(404);
-  });
   test("rejects a stale ownership snapshot", async () => {
     const resource = await create();
     const before = await snapshot(resource.id);

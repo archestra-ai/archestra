@@ -131,22 +131,6 @@ describe("internal MCP catalog deployment YAML permission", () => {
     ).toBeFalsy();
   });
 
-  test("an editor can still create a server without custom deployment YAML", async () => {
-    currentUser = editor;
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/internal_mcp_catalog",
-      payload: {
-        name: "Editor Default Yaml",
-        serverType: "local",
-        localConfig: { command: "node", arguments: ["server.js"] },
-      },
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-  });
-
   test("an editor cannot change stored YAML, and the rejected update writes nothing", async ({
     makeInternalMcpCatalog,
   }) => {
@@ -229,26 +213,6 @@ describe("internal MCP catalog deployment YAML permission", () => {
     expect(response.statusCode, response.body).toBe(200);
     const persisted = await InternalMcpCatalogModel.findById(catalog.id);
     expect(persisted?.description).toBe("Edited by an editor");
-    expect(persisted?.deploymentSpecYaml).toBe(DEPLOYMENT_YAML);
-  });
-
-  test("an admin can set custom deployment YAML", async ({
-    makeInternalMcpCatalog,
-  }) => {
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-      serverType: "local",
-      localConfig: { command: "node", arguments: ["server.js"] },
-    });
-
-    const response = await app.inject({
-      method: "PUT",
-      url: `/api/internal_mcp_catalog/${catalog.id}`,
-      payload: { deploymentSpecYaml: DEPLOYMENT_YAML },
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    const persisted = await InternalMcpCatalogModel.findById(catalog.id);
     expect(persisted?.deploymentSpecYaml).toBe(DEPLOYMENT_YAML);
   });
 

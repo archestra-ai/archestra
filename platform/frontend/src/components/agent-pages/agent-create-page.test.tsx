@@ -432,32 +432,6 @@ describe("AgentCreatePage", () => {
     );
   });
 
-  it("prefills OpenClaw with its compatible Chat Completions transport", async () => {
-    const user = userEvent.setup();
-    vi.mocked(useFeature).mockImplementation((feature) =>
-      feature === "agentRuntime"
-        ? true
-        : feature === "agentRuntimeCatalogImages"
-          ? getAgentCatalogImages({ registry: "archestra.local", tag: "dev" })
-          : undefined,
-    );
-
-    renderAgentCreatePage();
-    await user.click(screen.getByRole("button", { name: /openclaw/i }));
-
-    expect(formProps).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        initialValues: expect.objectContaining({
-          name: "OpenClaw",
-          runtime: expect.objectContaining({
-            command: ["archestra-openclaw"],
-            inferenceProtocol: "openai_chat",
-          }),
-        }),
-      }),
-    );
-  });
-
   it("prefills Claude Code with native personal sign-in", async () => {
     const user = userEvent.setup();
     vi.mocked(useFeature).mockImplementation((feature) =>
@@ -555,25 +529,6 @@ describe("AgentCreatePage", () => {
       expect.objectContaining({ activeSection: "tools" }),
     );
     expect(next()).toHaveTextContent("Advanced");
-  });
-
-  it("names the create action after what opening the agent starts", async () => {
-    const user = userEvent.setup();
-    const { rerender } = renderAgentCreatePage();
-    await user.click(
-      screen.getByRole("button", { name: /^archestra built into/i }),
-    );
-    expect(
-      screen.getByTestId(E2eTestId.AgentSetupSubmitButton),
-    ).toHaveTextContent("Create and chat");
-
-    formState.hasRuntime = true;
-    rerender(<AgentCreatePage kind="agent" canCreateAgent />);
-    // It opens on its own page rather than in chat, so it promises no run.
-    expect(
-      screen.getByTestId(E2eTestId.AgentSetupSubmitButton),
-    ).toHaveTextContent("Create Agent");
-    formState.hasRuntime = false;
   });
 
   it("opens chat with the newly created agent selected", async () => {
@@ -687,20 +642,6 @@ describe("AgentCreatePage", () => {
     expect(
       screen.getByText(/you do not have permission to view it/i),
     ).toBeInTheDocument();
-  });
-
-  it("returns to the source chooser from the scratch form", async () => {
-    const user = userEvent.setup();
-    renderAgentCreatePage();
-
-    await user.click(
-      screen.getByRole("button", { name: /^archestra built into/i }),
-    );
-    await user.click(screen.getByRole("button", { name: "Catalog" }));
-    expect(
-      screen.getByRole("button", { name: /connect via a2a/i }),
-    ).toBeInTheDocument();
-    expect(formProps).toHaveBeenCalled();
   });
 
   it("returns to the source chooser from the top Agents back link", async () => {

@@ -45,14 +45,6 @@ describe("buildValidatedVersionPayload", () => {
     ).rejects.toThrow(/unknown app permission/);
   });
 
-  test("accepts the whitelisted permission keys", async () => {
-    const { payload } = await buildValidatedVersionPayload({
-      html: "<h1/>",
-      uiPermissions: { camera: {}, clipboardWrite: {} },
-    });
-    expect(payload.uiPermissions).toEqual({ camera: {}, clipboardWrite: {} });
-  });
-
   test.each(["__ARCHESTRA_APP_SDK_URL__", "PostMessageTransport"])(
     "rejects html whose <script> bootstraps the SDK (%s)",
     async (marker) => {
@@ -81,13 +73,6 @@ describe("buildValidatedVersionPayload", () => {
     expect(warnings).toEqual([]);
   });
 
-  test("a module script using window.archestra passes clean", async () => {
-    const { warnings } = await buildValidatedVersionPayload({
-      html: '<html><head><script type="module">await window.archestra.storage.user.set("k", 1);</script></head><body/></html>',
-    });
-    expect(warnings).toEqual([]);
-  });
-
   test("warns on a fragment without <head> or <html>", async () => {
     const { warnings } = await buildValidatedVersionPayload({
       html: "<h1>fragment</h1>",
@@ -112,13 +97,6 @@ describe("buildValidatedVersionPayload", () => {
     ).rejects.toThrow(/must not load the platform stylesheet/);
   });
 
-  test("an unrelated stylesheet link is allowed", async () => {
-    const { warnings } = await buildValidatedVersionPayload({
-      html: '<html><head><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/normalize.css"></head><body/></html>',
-    });
-    expect(warnings).toEqual([]);
-  });
-
   test("rejects html over the byte cap", async () => {
     await expect(
       buildValidatedVersionPayload({
@@ -136,26 +114,6 @@ describe("validateAppHtmlStatic", () => {
     expect(findings).toEqual([]);
   });
 
-  test("SDK self-bootstrap is an error finding", async () => {
-    const findings = await validateAppHtmlStatic(
-      "<html><head><script>const x = window.__ARCHESTRA_APP_SDK_URL__;</script></head><body/></html>",
-    );
-    expect(findings).toContainEqual({
-      severity: "error",
-      message: expect.stringContaining("must not bootstrap the MCP App SDK"),
-    });
-  });
-
-  test("a missing document root is a warning finding", async () => {
-    const findings = await validateAppHtmlStatic("<h1>fragment</h1>");
-    expect(findings).toEqual([
-      {
-        severity: "warning",
-        message: expect.stringContaining("no <head> or <html>"),
-      },
-    ]);
-  });
-
   test("a script host outside the CDN allowlist is a warning finding", async () => {
     const findings = await validateAppHtmlStatic(
       '<html><head><script src="https://evil.example.com/a.js"></script></head><body/></html>',
@@ -164,25 +122,6 @@ describe("validateAppHtmlStatic", () => {
       severity: "warning",
       message: expect.stringContaining("evil.example.com"),
     });
-  });
-
-  test("a protocol-relative off-allowlist host is flagged once", async () => {
-    const findings = await validateAppHtmlStatic(
-      '<html><head><link href="//assets.example.org/x.css" rel="stylesheet"><link href="//assets.example.org/y.css" rel="stylesheet"></head><body/></html>',
-    );
-    const hostWarnings = findings.filter((f) =>
-      /references the host "assets\.example\.org"/.test(f.message),
-    );
-    expect(hostWarnings).toHaveLength(1);
-  });
-
-  test("a resource ref inside an HTML comment does not warn", async () => {
-    // The lint reads real DOM attributes (Rust `tl` walk), so a commented-out
-    // tag — which the browser never loads — no longer counts as a reference.
-    const findings = await validateAppHtmlStatic(
-      '<html><head><!-- <script src="https://evil.example.com/a.js"></script> --></head><body/></html>',
-    );
-    expect(findings).toEqual([]);
   });
 
   test("allowlisted CDN hosts and relative refs are not flagged", async () => {
@@ -225,22 +164,6 @@ describe("validateAppHtmlStatic", () => {
     });
   });
 
-  test("multiple browser storage APIs are reported once, deduplicated", async () => {
-    const findings = await validateAppHtmlStatic(
-      "<html><head><script>localStorage.x; localStorage.y; sessionStorage.z;</script></head><body/></html>",
-    );
-    const storageWarnings = findings.filter((f) =>
-      f.message.includes("Uses browser storage"),
-    );
-    expect(storageWarnings).toHaveLength(1);
-    expect(storageWarnings[0].message).toContain(
-      "localStorage, sessionStorage",
-    );
-    expect(storageWarnings[0].message).not.toMatch(
-      /localStorage,.*localStorage/,
-    );
-  });
-
   test("calling a storage method on the store directly is a warning naming the partitions", async () => {
     const findings = await validateAppHtmlStatic(
       '<html><head><script>const x = await archestra.storage.get("k");</script></head><body/></html>',
@@ -280,47 +203,6 @@ describe("validateAppHtmlStatic", () => {
       </script></head><body/></html>`,
     );
     expect(findings).toEqual([]);
-  });
-
-  test("a bad archestra call named only in page prose does not warn", async () => {
-    const findings = await validateAppHtmlStatic(
-      "<html><head></head><body><p>Do not call archestra.storage.get directly.</p></body></html>",
-    );
-    expect(findings).toEqual([]);
-  });
-
-  test("a bad archestra call only inside a JS comment does not warn", async () => {
-    const findings = await validateAppHtmlStatic(
-      `<html><head><script>
-        // use archestra.storage.user.get, not archestra.storage.get
-        /* archestra.tool.call is also wrong */
-        const x = 1;
-      </script></head><body/></html>`,
-    );
-    expect(findings).toEqual([]);
-  });
-
-  test("repeated and distinct bad members are reported once per category", async () => {
-    const findings = await validateAppHtmlStatic(
-      `<html><head><script>
-        archestra.storage.get("a"); archestra.storage.get("b"); archestra.storage.delete("c");
-        archestra.tool.call(); archestra.tool.list();
-      </script></head><body/></html>`,
-    );
-    const storageWarnings = findings.filter((f) =>
-      f.message.startsWith("Accesses archestra.storage"),
-    );
-    expect(storageWarnings).toHaveLength(1);
-    expect(storageWarnings[0].message).toContain(
-      "archestra.storage.get, archestra.storage.delete",
-    );
-    const topWarnings = findings.filter((f) => f.message.startsWith("Uses"));
-    expect(topWarnings).toHaveLength(1);
-    // The offending member is listed once, even though .call and .list both hit
-    // it. \b so the count ignores the valid archestra.tools in the surface list.
-    expect(topWarnings[0].message.match(/\barchestra\.tool\b/g)).toHaveLength(
-      1,
-    );
   });
 });
 

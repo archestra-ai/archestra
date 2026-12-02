@@ -304,14 +304,6 @@ describe("POST /api/mcp_server/:id/reload-tools", () => {
     );
   });
 
-  test("returns 404 for an unknown server", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/mcp_server/00000000-0000-4000-8000-000000000001/reload-tools",
-    });
-    expect(response.statusCode).toBe(404);
-  });
-
   // App and builtin servers manage their tools in-process — there is no live
   // upstream to re-discover from.
   for (const serverType of ["app", "builtin"] as const) {

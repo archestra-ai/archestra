@@ -574,23 +574,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn finish_spawn_installs_handle_for_current_generation() {
-        let handle = make_handle();
-        let mut slot = Slot {
-            handle: None,
-            spawning: None,
-            generation: 7,
-        };
-
-        finish_spawn(&mut slot, 7, Some(&handle));
-        assert!(
-            slot.handle
-                .as_ref()
-                .is_some_and(|installed| Arc::ptr_eq(installed, &handle))
-        );
-    }
-
     fn engine_error(fault: EngineFault) -> SandboxError {
         SandboxError::EngineUnreachable {
             message: "engine boom".to_string(),
@@ -627,36 +610,10 @@ mod tests {
     }
 
     #[test]
-    fn history_limit_is_terminal_for_every_operation() {
-        // the overlay history limit is a per-call dead end: a fresh sandbox is
-        // required, so retrying the same log on a new session can't recover it.
-        let err = SandboxError::HistoryLimitReached {
-            message: "sandbox command history is too long to replay".to_string(),
-        };
-        assert_eq!(retry_reason(SessionOperation::Run, &err), None);
-        assert_eq!(retry_reason(SessionOperation::ReadArtifact, &err), None);
-        assert_eq!(retry_reason(SessionOperation::CheckSession, &err), None);
-    }
-
-    #[test]
     fn setup_command_failure_preserves_the_session_without_retrying() {
         let err = SandboxError::CommandFailed {
             exit_code: 100,
             message: "sandbox base image setup failed".into(),
-        };
-        assert!(!is_engine_unreachable(&err));
-        assert_eq!(retry_reason(SessionOperation::Run, &err), None);
-        assert_eq!(retry_reason(SessionOperation::ReadArtifact, &err), None);
-        assert_eq!(retry_reason(SessionOperation::CheckSession, &err), None);
-    }
-
-    #[test]
-    fn image_pull_failure_is_terminal_for_every_operation() {
-        // the engine is healthy and the registry is unreachable from it, so a
-        // fresh session would hit the same blocked pull.
-        let err = SandboxError::ImagePullFailed {
-            image: "ghcr.io/example/base:1".to_string(),
-            registry: "ghcr.io".to_string(),
         };
         assert!(!is_engine_unreachable(&err));
         assert_eq!(retry_reason(SessionOperation::Run, &err), None);

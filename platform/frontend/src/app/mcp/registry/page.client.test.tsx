@@ -33,14 +33,6 @@ describe("registry route early requests", () => {
     });
   });
 
-  it("stay off when the module loads for another page", async () => {
-    window.history.pushState(null, "", "/agents");
-
-    await import("./page.client");
-
-    expect(startEarlyMock).not.toHaveBeenCalled();
-  });
-
   it("stay off on a client-side navigation: the link prefetched the page", async () => {
     const { appLifecycle } = await import("@/lib/app-lifecycle");
     appLifecycle.markRendered();

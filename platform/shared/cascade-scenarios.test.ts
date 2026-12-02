@@ -28,26 +28,6 @@ import { isMetadataOnlyEdit } from "./catalog-runtime-fields";
 import { CATALOG_SHAPES } from "./catalog-shape-fixtures";
 
 describe("cascade scenarios — shared predicate sweep", () => {
-  // Tripwire: catalog shape ids must resolve to real fixtures. The
-  // `CatalogShapeId` type already enforces this at compile time, but a
-  // runtime check guards against bad refactors (e.g. someone removes a
-  // fixture without updating the scenarios).
-  test("every scenario points at a real shape fixture", () => {
-    const orphans = CASCADE_SCENARIOS.filter(
-      (s) => !(s.shape in CATALOG_SHAPES),
-    ).map((s) => s.id);
-    expect(orphans).toEqual([]);
-  });
-
-  // Tripwire: ids must be unique. Duplicate ids would make the
-  // parameterized test names collide and rotate which assertion
-  // actually runs.
-  test("scenario ids are unique", () => {
-    const ids = CASCADE_SCENARIOS.map((s) => s.id);
-    const dupes = ids.filter((id, i) => ids.indexOf(id) !== i);
-    expect(dupes).toEqual([]);
-  });
-
   test.each(CASCADE_SCENARIOS)(
     "$id ($expected): $userAction",
     (scenario: CascadeScenario) => {

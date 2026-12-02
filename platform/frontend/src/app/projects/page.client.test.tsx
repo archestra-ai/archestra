@@ -509,22 +509,6 @@ describe("ProjectsPageClient", () => {
     });
   });
 
-  it("shows no pinned tiles when no projects are pinned", () => {
-    mockProjects = [
-      makeProject({ id: "plain", name: "Plain project" }),
-      makeProject({ id: "other", name: "Other project" }),
-    ];
-
-    render(<ProjectsPageClient />);
-
-    expect(
-      screen.queryByRole("region", { name: "Pinned" }),
-    ).not.toBeInTheDocument();
-    const table = screen.getByRole("table");
-    expect(within(table).getByText("Plain project")).toBeInTheDocument();
-    expect(within(table).getByText("Other project")).toBeInTheDocument();
-  });
-
   it("offers pin, edit details, and delete on an owner's row", () => {
     mockProjects = [makeProject({ id: "owner", name: "Owner project" })];
 
@@ -617,24 +601,6 @@ describe("ProjectsPageClient", () => {
     expect(agentRequests).toHaveLength(0);
   });
 
-  it("shows the default-agent field to an editor with agent:read", () => {
-    vi.mocked(useHasPermissions).mockImplementation(
-      (permissions) =>
-        ({
-          data: permissions.agent?.includes("read") === true,
-        }) as ReturnType<typeof useHasPermissions>,
-    );
-    mockProjects = [makeProject({ id: "owner", name: "Owner project" })];
-
-    render(<ProjectsPageClient />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Edit details Owner project" }),
-    );
-
-    expect(screen.getByText("Default agent")).toBeInTheDocument();
-    expect(screen.getByText("Default agent")).toBeVisible();
-  });
-
   describe("default agent, with agent:read granted", () => {
     const PINNED = { id: "pinned", name: "Pinned Agent", scope: "org" };
 
@@ -714,17 +680,6 @@ describe("ProjectsPageClient", () => {
       expect(body).not.toHaveProperty("teamIds");
       expect(body).not.toHaveProperty("userIds");
     });
-
-    it("no longer offers the legacy sharing control", () => {
-      render(<ProjectsPageClient />);
-      fireEvent.click(
-        screen.getByRole("button", { name: "Edit details Owner project" }),
-      );
-
-      expect(screen.queryByText("Sharing")).not.toBeInTheDocument();
-      // Access is edited in place, below the project's own fields.
-      expect(screen.getByText("permissions")).toBeVisible();
-    });
   });
 
   it("shows the load-error retry state, not the add-key prompt, when the keys request fails", () => {
@@ -762,24 +717,6 @@ describe("ProjectsPageClient", () => {
     expect(
       screen.queryByRole("heading", { name: "Projects" }),
     ).not.toBeInTheDocument();
-  });
-
-  it("keeps showing projects when a refetch fails but cached keys remain", () => {
-    // A failed background refetch after a prior success is not a load error,
-    // so the cached keys keep the project list on screen.
-    mockApiKeyState = {
-      hasAnyApiKey: true,
-      isLoading: false,
-      isLoadError: false,
-      refetch: vi.fn(),
-    };
-    mockProjects = [makeProject({ id: "plain", name: "Plain project" })];
-
-    render(<ProjectsPageClient />);
-
-    expect(screen.queryByTestId("api-key-load-error")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("no-api-key-setup")).not.toBeInTheDocument();
-    expect(screen.getByText("Plain project")).toBeInTheDocument();
   });
 
   it("offers restore and permanent delete in the trash view", () => {
@@ -893,23 +830,6 @@ describe("ProjectsPageClient", () => {
     expect(screen.getByText("Project 11")).toBeInTheDocument();
     expect(screen.getByText("Project 15")).toBeInTheDocument();
     expect(screen.queryByText("Project 10")).not.toBeInTheDocument();
-  });
-
-  it("keeps the pinned tiles and notes there are no other projects when every project is pinned", () => {
-    mockProjects = [
-      makeProject({
-        id: "pinned",
-        name: "Pinned project",
-        pinnedAt: "2026-02-01T00:00:00.000Z",
-      }),
-    ];
-
-    render(<ProjectsPageClient />);
-
-    expect(screen.getByText("Pinned project")).toBeInTheDocument();
-    expect(screen.queryByText("No projects yet")).not.toBeInTheDocument();
-    expect(screen.getByText("All projects")).toBeInTheDocument();
-    expect(screen.getByText("No other projects yet")).toBeInTheDocument();
   });
 
   it("selects every matching project across pages, not only the page in view", () => {

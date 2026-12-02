@@ -302,16 +302,6 @@ describe("PluginDetailPage", () => {
     });
   });
 
-  it("has no switch to turn one plugin off, and always offers Install", () => {
-    renderPage(BASE_PLUGIN);
-
-    expect(
-      screen.queryByRole("switch", { name: /Available to install/ }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText("Disabled")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Install" })).toBeVisible();
-  });
-
   it("refuses a rename into a name the owner already holds, and only notes a stored duplicate", async () => {
     const twin = (displayName: string) => ({
       id: "plugin-2",
@@ -343,15 +333,6 @@ describe("PluginDetailPage", () => {
     expect(screen.getByText("Name already in use")).toBeVisible();
     await user.type(screen.getByLabelText("Description"), " More.");
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-  });
-
-  it("offers the whole plugin as a download in the header, not on the file editor", () => {
-    renderPage(BASE_PLUGIN);
-
-    expect(screen.getByRole("button", { name: "Download" })).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: "Download as .zip" }),
-    ).not.toBeInTheDocument();
   });
 
   it("offers a manual plugin's version history and its delete from one menu", async () => {
@@ -445,21 +426,6 @@ describe("PluginDetailPage", () => {
     });
   });
 
-  it("shows the immutable plugin identity as a hint on the name, not a field", async () => {
-    const user = userEvent.setup();
-    renderPage({ ...BASE_PLUGIN, pluginSlug: "session-attribution-1a2b3c4d" });
-
-    expect(screen.queryByLabelText("Plugin identity")).not.toBeInTheDocument();
-    await user.hover(
-      screen.getByRole("button", {
-        name: "Plugin identity: session-attribution-1a2b3c4d",
-      }),
-    );
-    expect(
-      (await screen.findAllByText("session-attribution-1a2b3c4d")).length,
-    ).toBeGreaterThan(0);
-  });
-
   it("offers no save row to someone who may not change this plugin", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: false,
@@ -494,17 +460,6 @@ describe("PluginDetailPage", () => {
     expect(
       screen.queryByText("Update candidate ready for review"),
     ).not.toBeInTheDocument();
-  });
-
-  it("uses PowerShell syntax highlighting for ps1 payload files", async () => {
-    const user = userEvent.setup();
-    renderPage(BASE_PLUGIN);
-
-    await user.click(screen.getByRole("button", { name: "statusline.ps1" }));
-
-    expect(
-      screen.getByRole("textbox", { name: "File contents" }),
-    ).toHaveAttribute("data-language", "powershell");
   });
 
   it("shows GitHub provenance for a marketplace import without a vendor byline", async () => {

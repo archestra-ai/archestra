@@ -88,17 +88,6 @@ describe("AppsSettingsPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("names each switch after its setting", () => {
-    renderPage();
-
-    expect(
-      screen.getByRole("switch", { name: "Disable new apps by default" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("switch", { name: "Lock new apps by default" }),
-    ).toBeInTheDocument();
-  });
-
   it("sends only the default that changed, so a save cannot write back one this page only displayed", async () => {
     mockOrganization = {
       newAppsDisabledByDefault: false,

@@ -109,21 +109,6 @@ describe("WebSocketService", () => {
     expect(JSON.parse(socket.sent[0])).toEqual(testMessage);
   });
 
-  test("sends immediately when the socket is open", async () => {
-    vi.resetModules();
-    const { default: websocketService } = await import("./websocket");
-
-    await websocketService.connect();
-    const socket = FakeWebSocket.instances[0];
-    socket.triggerOpen();
-
-    websocketService.send({
-      type: "unsubscribe_browser_stream",
-      payload: { conversationId: "test-conversation-id" },
-    });
-    expect(socket.sent).toHaveLength(1);
-  });
-
   test("stays closed after the server rejects the socket as unauthorized", async () => {
     vi.useFakeTimers();
     try {

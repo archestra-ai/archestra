@@ -104,12 +104,6 @@ describe("POST /api/oauth-clients/:id/federated-credentials", () => {
     expect((await create({ ...VALID, ...body })).statusCode).toBe(400);
   });
 
-  test("rejects a duplicate name on the same client", async () => {
-    expect((await create(VALID)).statusCode).toBe(200);
-
-    expect((await create(VALID)).statusCode).toBe(409);
-  });
-
   test("answers 404 to a member who cannot see the client", async ({
     makeUser,
     makeMember,

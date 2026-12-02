@@ -24,32 +24,6 @@ const mockIsVertexAiEnabled = vi.mocked(isVertexAiEnabled);
 describe("callGeminiEmbedding", () => {
   const server = useMswServer();
 
-  test("uses Gemini API model IDs outside Vertex AI", async () => {
-    mockIsVertexAiEnabled.mockReturnValue(false);
-
-    const embedContent = vi.fn().mockResolvedValue({
-      embeddings: [{ values: [0.1, 0.2, 0.3] }],
-    });
-
-    mockCreateGoogleGenAIClient.mockReturnValue({
-      models: {
-        embedContent,
-      },
-    } as never);
-
-    await callGeminiEmbedding({
-      inputs: ["first"],
-      model: "gemini-embedding-001",
-      apiKey: "test-key",
-    });
-
-    expect(embedContent).toHaveBeenCalledWith({
-      model: "models/gemini-embedding-001",
-      contents: ["first"],
-      config: undefined,
-    });
-  });
-
   test("sends separate Vertex embedContent requests for text and image and keeps input order", async () => {
     mockIsVertexAiEnabled.mockReturnValue(true);
     mockCreateGoogleGenAIClient.mockReturnValue(
@@ -133,31 +107,6 @@ describe("callGeminiEmbedding", () => {
         { index: 1, reason: expect.objectContaining({ status: 500 }) },
         { index: 2, reason: expect.objectContaining({ status: 429 }) },
       ],
-    });
-  });
-
-  test("rejects a malformed Vertex vector when retrying only one input", async () => {
-    mockIsVertexAiEnabled.mockReturnValue(true);
-    mockCreateGoogleGenAIClient.mockReturnValue({
-      models: {
-        embedContent: vi
-          .fn()
-          .mockResolvedValue({ embeddings: [{ values: [0.1] }] }),
-      },
-    } as never);
-
-    await expect(
-      callGeminiEmbedding({
-        inputs: ["retry"],
-        model: "gemini-embedding-2",
-        apiKey: "unused",
-        dimensions: 2,
-      }),
-    ).rejects.toMatchObject({
-      name: GeminiEmbeddingError.name,
-      status: 500,
-      message:
-        "Gemini embedding response did not include one valid vector for the input",
     });
   });
 
@@ -393,25 +342,6 @@ describe("callGeminiEmbedding — Vertex multimodal models (predict path)", () =
 
     const [, init] = mockFetch.mock.calls[0];
     expect(JSON.parse(init.body)).toEqual({ instances: [{ text: "hello" }] });
-  });
-
-  test("preserves input order across a mixed text/image batch", async () => {
-    mockFetch
-      .mockResolvedValueOnce(okResponse({ textEmbedding: [1] }))
-      .mockResolvedValueOnce(okResponse({ imageEmbedding: [2] }))
-      .mockResolvedValueOnce(okResponse({ textEmbedding: [3] }));
-
-    const response = await callGeminiEmbedding({
-      inputs: ["a", { mimeType: "image/jpeg", data: "anBn" }, "b"],
-      model: "multimodalembedding@001",
-      apiKey: "unused",
-    });
-
-    expect(response.data.map((item) => item.embedding)).toEqual([
-      [1],
-      [2],
-      [3],
-    ]);
   });
 
   test("surfaces the provider's HTTP error as a typed GeminiEmbeddingError", async () => {

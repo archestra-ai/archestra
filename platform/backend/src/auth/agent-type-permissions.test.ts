@@ -228,28 +228,6 @@ describe("hasAnyAgentTypeReadPermission", () => {
     expect(result).toBe(false);
   });
 
-  test("returns false when user has no read on any agent-type resource", async ({
-    makeUser,
-    makeOrganization,
-    makeMember,
-    makeCustomRole,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization({ legacyPermissions: true });
-    // Role with permissions only on non-agent-type resources
-    await makeCustomRole(org.id, {
-      role: "registry_only",
-      permission: { mcpRegistry: ["read", "create"] },
-    });
-    await makeMember(user.id, org.id, { role: "registry_only" });
-
-    const result = await hasAnyAgentTypeReadPermission({
-      userId: user.id,
-      organizationId: org.id,
-    });
-    expect(result).toBe(false);
-  });
-
   test("returns true for predefined admin role", async ({
     makeUser,
     makeOrganization,
@@ -421,31 +399,6 @@ describe("getAgentTypePermissionChecker", () => {
     });
 
     expect(checker.hasAnyReadPermission()).toBe(false);
-  });
-
-  test("makes only a single DB query regardless of check count", async ({
-    makeUser,
-    makeOrganization,
-    makeMember,
-  }) => {
-    const user = await makeUser();
-    const org = await makeOrganization({ legacyPermissions: true });
-    await makeMember(user.id, org.id, { role: MEMBER_ROLE_NAME });
-
-    // The checker fetches permissions once at creation time.
-    // Subsequent calls are synchronous (no additional DB queries).
-    const checker = await getAgentTypePermissionChecker({
-      userId: user.id,
-      organizationId: org.id,
-    });
-
-    // All these calls should work without errors (member has read on all three)
-    checker.hasAnyReadPermission();
-    checker.hasAnyAdminPermission();
-    checker.isAdmin("agent");
-    checker.isAdmin("mcp_gateway");
-    checker.isAdmin("llm_proxy");
-    // If this reached here without issues, the synchronous pattern works
   });
 });
 

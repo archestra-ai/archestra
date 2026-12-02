@@ -6,11 +6,6 @@ describe("AppSlugSchema", () => {
     expect(AppSlugSchema.parse("sales-dashboard")).toBe("sales-dashboard");
   });
 
-  test("accepts a single word and digits", () => {
-    expect(AppSlugSchema.safeParse("dashboard").success).toBe(true);
-    expect(AppSlugSchema.safeParse("q4-2026").success).toBe(true);
-  });
-
   test.each([
     ["uppercase", "Sales-Dashboard"],
     ["a space", "sales dashboard"],

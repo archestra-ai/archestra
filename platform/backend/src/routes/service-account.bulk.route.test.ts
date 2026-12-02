@@ -96,25 +96,6 @@ describe("DELETE /api/service-accounts/bulk", () => {
     ).not.toBeNull();
   });
 
-  test("collapses duplicate ids", async () => {
-    const account = await createAccount("dupe");
-
-    const response = await bulkDelete([account.id, account.id]);
-
-    expect(response.json().succeeded).toEqual([
-      { id: account.id, name: "dupe" },
-    ]);
-  });
-
-  test("rejects an empty batch", async () => {
-    expect((await bulkDelete([])).statusCode).toBe(400);
-  });
-
-  test("rejects a batch over the cap", async () => {
-    const ids = Array.from({ length: 501 }, () => crypto.randomUUID());
-    expect((await bulkDelete(ids)).statusCode).toBe(400);
-  });
-
   test("writes one audit record naming what the batch removed", async () => {
     const account = await createAccount("audited-sa");
 

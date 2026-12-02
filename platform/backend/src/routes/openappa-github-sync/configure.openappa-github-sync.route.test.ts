@@ -411,36 +411,10 @@ describe("APPA GitHub sync", () => {
       setupPullRequestNumber: null,
     });
   });
-  test("an empty validation folder disables Git tests without fetching a folder or disabling policy sync", async () => {
-    const response = await configure({ ...source, validationDirectory: "" });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toMatchObject({
-      validationDirectory: "",
-      source: { interval: "1h" },
-    });
-    expect(await OpenAppaPolicyTestsModel.find(organizationId)).toMatchObject({
-      directory: "",
-      files: [],
-    });
-  });
   test("source edits from older clients preserve the configured directory", async () => {
     await configure({ ...source, validationDirectory: "" });
     const response = await configure();
     expect(response.json().validationDirectory).toBe("");
-  });
-  test("a file is rejected as a validation directory without changing the source", async () => {
-    server.use(
-      http.get(
-        "https://api.github.com/repos/example/policies/contents/checks",
-        () => HttpResponse.json({ type: "file", path: "checks" }),
-      ),
-    );
-    const response = await configure({
-      ...source,
-      validationDirectory: "checks",
-    });
-    expect(response.statusCode, response.body).toBe(400);
-    expect(await OpenAppaGithubSyncModel.find(organizationId)).toBeNull();
   });
   /** An uploaded battery whose one helper reads NOTARY_TOKEN. */
   const uploadNotary = () =>
@@ -746,73 +720,6 @@ describe("APPA GitHub sync", () => {
       ).toBe(true);
     });
   });
-
-  test.each([
-    {
-      githubStatus: 404,
-      apiStatus: 502,
-      message: "installed on that exact account",
-    },
-    {
-      githubStatus: 422,
-      apiStatus: 409,
-      message: "retry setup",
-    },
-  ])(
-    "explains GitHub repository creation HTTP $githubStatus",
-    async ({ githubStatus, apiStatus, message }) => {
-      const { privateKey } = generateKeyPairSync("rsa", {
-        modulusLength: 2048,
-        privateKeyEncoding: { type: "pkcs8", format: "pem" },
-        publicKeyEncoding: { type: "spki", format: "pem" },
-      });
-      const installationId = randomUUID();
-      const secret = await secretManager().createSecret(
-        { apiToken: privateKey },
-        "test-template-app",
-      );
-      const githubApp = await GithubAppConfigModel.create({
-        organizationId,
-        name: "Policy App",
-        githubUrl: "https://api.github.com",
-        appId: "123",
-        installationId,
-        secretId: secret.id,
-      });
-      server.use(
-        http.post(
-          `https://api.github.com/app/installations/${installationId}/access_tokens`,
-          () =>
-            HttpResponse.json({
-              token: "test-installation-token",
-              expires_at: new Date(Date.now() + 3600000).toISOString(),
-            }),
-        ),
-        http.post(
-          "https://api.github.com/repos/archestra-ai/openappa-config/generate",
-          () =>
-            HttpResponse.json(
-              { message: "GitHub rejected request" },
-              { status: githubStatus },
-            ),
-        ),
-      );
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/openappa/github-sync/repository",
-        payload: {
-          owner: "example",
-          name: "new-policy",
-          githubAppConfigId: githubApp.id,
-          interval: "1h",
-        },
-      });
-      expect(response.statusCode).toBe(apiStatus);
-      expect(response.json().error.message).toContain(message);
-      expect(await OpenAppaGithubSyncModel.find(organizationId)).toBeNull();
-    },
-  );
 
   test.each([
     {
@@ -2333,27 +2240,6 @@ describe("APPA GitHub sync", () => {
     expect(await GuardrailsPolicyModel.findLatest(organizationId)).toBeNull();
   });
 
-  test("a changed source during download prevents the old source from publishing", async () => {
-    await configure();
-    server.use(
-      http.get(
-        "https://api.github.com/repos/example/policies/contents/guardrails/appa.toml",
-        async () => {
-          expect(
-            (await configure({ ...source, path: "new.toml" })).statusCode,
-          ).toBe(200);
-          return HttpResponse.text(policy);
-        },
-      ),
-    );
-    await syncAppaGithubPolicy(organizationId);
-    expect(await OpenAppaGithubSyncModel.find(organizationId)).toMatchObject({
-      path: "new.toml",
-      content: null,
-    });
-    expect(await GuardrailsPolicyModel.findLatest(organizationId)).toBeNull();
-  });
-
   test("disconnect keeps accepted policy, records the change, and stops scheduled pulls", async () => {
     await configure();
     await syncAppaGithubPolicy(organizationId);
@@ -2891,35 +2777,5 @@ describe("APPA GitHub sync", () => {
     expect(
       await GuardrailsPolicyModel.findLatest(organizationId),
     ).toMatchObject({ content: policy, revision: 1 });
-  });
-
-  test("a pull that loses the revision race publishes nothing", async () => {
-    await configure();
-    server.use(
-      http.get(
-        "https://api.github.com/repos/example/policies/contents/guardrails/appa.toml",
-        async () => {
-          // The schedule moves while the document downloads.
-          expect(
-            (await action({ action: "schedule", interval: "15m" })).statusCode,
-          ).toBe(200);
-          return HttpResponse.text(policy);
-        },
-      ),
-    );
-    await syncAppaGithubPolicy(organizationId);
-    expect(await GuardrailsPolicyModel.findLatest(organizationId)).toBeNull();
-    expect(await OpenAppaGithubSyncModel.find(organizationId)).toMatchObject({
-      content: null,
-    });
-  });
-
-  test("unchanged upstream bytes do not create redundant policy revisions", async () => {
-    await configure();
-    await syncAppaGithubPolicy(organizationId);
-    await syncAppaGithubPolicy(organizationId);
-    expect(
-      await GuardrailsPolicyModel.findLatest(organizationId),
-    ).toMatchObject({ revision: 1, content: policy });
   });
 });

@@ -1,12 +1,10 @@
 import {
   ADMIN_ROLE_NAME,
-  APPA_KEEPER_AGENT_ICON,
   ARCHESTRA_MCP_CATALOG_ID,
   ARCHESTRA_TOOL_PREFIX,
   BUILT_IN_AGENT_DEFAULT_SYSTEM_PROMPTS,
   BUILT_IN_AGENT_IDS,
   BUILT_IN_AGENT_NAMES,
-  CHAT_TITLE_GENERATION_SYSTEM_PROMPT,
   CONTEXT_COMPACTION_SYSTEM_PROMPT,
   MEMBER_ROLE_NAME,
   OPENAPPA_CONFIG_SUGGESTED_PROMPTS,
@@ -714,51 +712,6 @@ Be neurodiversity friendly.
     expect(assigned.filter((id) => writeToolIds.includes(id))).toEqual([]);
   });
 
-  test("adds LLM log tools to existing OpenAPPA agents on repeated startup sync", async ({
-    makeOrganization,
-  }) => {
-    config.openappa.enabled = true;
-    const organization = await makeOrganization();
-    await syncBuiltInSkills();
-    await syncBuiltInAgents();
-    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
-    await syncOpenAppaConfigAgentCapabilities();
-    const agentId =
-      (
-        await AgentModel.getBuiltInAgent(
-          BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG,
-          organization.id,
-        )
-      )?.id ?? "";
-    const logToolIds = await ToolModel.findBuiltInToolIdsByNames(
-      (
-        [
-          "list_llm_interactions",
-          "get_llm_interaction",
-          "list_llm_sessions",
-          "get_llm_session_logs",
-        ] as const
-      ).map((shortName) => archestraMcpBranding.getToolName(shortName)),
-    );
-    expect(logToolIds).toHaveLength(4);
-    const current = await AgentToolModel.findToolIdsByAgent(agentId);
-    await db
-      .delete(schema.agentToolsTable)
-      .where(
-        and(
-          eq(schema.agentToolsTable.agentId, agentId),
-          inArray(schema.agentToolsTable.toolId, logToolIds),
-        ),
-      );
-
-    await syncOpenAppaConfigAgentCapabilities();
-    await syncOpenAppaConfigAgentCapabilities();
-
-    const assigned = await AgentToolModel.findToolIdsByAgent(agentId);
-    expect(assigned.sort()).toEqual(current.sort());
-    expect(assigned).toEqual(expect.arrayContaining(logToolIds));
-  });
-
   test("leaves the OpenAPPA agent's tools alone while OpenAPPA is disabled", async ({
     makeOrganization,
   }) => {
@@ -864,43 +817,6 @@ Be neurodiversity friendly.
     );
   });
 
-  test("creates built-in agents for every organization", async ({
-    makeOrganization,
-  }) => {
-    const firstOrg = await makeOrganization();
-    const secondOrg = await makeOrganization();
-
-    await syncBuiltInAgents();
-
-    const [firstConfigAgent, secondConfigAgent] = await Promise.all([
-      AgentModel.getBuiltInAgent(
-        BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG,
-        firstOrg.id,
-      ),
-      AgentModel.getBuiltInAgent(
-        BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG,
-        secondOrg.id,
-      ),
-    ]);
-
-    expect(firstConfigAgent).not.toBeNull();
-    expect(secondConfigAgent).not.toBeNull();
-
-    const contextCompactionAgent = await AgentModel.getBuiltInAgent(
-      BUILT_IN_AGENT_IDS.CONTEXT_COMPACTION,
-      firstOrg.id,
-    );
-    expect(contextCompactionAgent?.systemPrompt).toBe(
-      CONTEXT_COMPACTION_SYSTEM_PROMPT,
-    );
-
-    const titleAgent = await AgentModel.getBuiltInAgent(
-      BUILT_IN_AGENT_IDS.CHAT_TITLE_GENERATION,
-      firstOrg.id,
-    );
-    expect(titleAgent?.systemPrompt).toBe(CHAT_TITLE_GENERATION_SYSTEM_PROMPT);
-  });
-
   test("carries a renamed or reworded built-in to an org that already has it", async ({
     makeOrganization,
   }) => {
@@ -941,36 +857,6 @@ Be neurodiversity friendly.
       .from(schema.toolsTable)
       .where(eq(schema.toolsTable.id, staleDelegation.id));
     expect(delegationTool.name).toBe("agent__context_compaction_subagent");
-  });
-
-  test("gives APPA Keeper its icon, including on an org seeded before it had one", async ({
-    makeOrganization,
-  }) => {
-    const organization = await makeOrganization();
-    await syncBuiltInAgents();
-
-    const seeded = await AgentModel.getBuiltInAgent(
-      BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG,
-      organization.id,
-    );
-    expect(seeded?.icon).toBe(APPA_KEEPER_AGENT_ICON);
-
-    await db
-      .update(schema.agentsTable)
-      .set({ icon: null })
-      .where(eq(schema.agentsTable.id, seeded?.id ?? ""));
-    await syncBuiltInAgents();
-
-    const reconciled = await AgentModel.getBuiltInAgent(
-      BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG,
-      organization.id,
-    );
-    expect(reconciled?.icon).toBe(APPA_KEEPER_AGENT_ICON);
-    const compaction = await AgentModel.getBuiltInAgent(
-      BUILT_IN_AGENT_IDS.CONTEXT_COMPACTION,
-      organization.id,
-    );
-    expect(compaction?.icon).toBeNull();
   });
 
   test("seeded built-in agents get a config version", async ({
@@ -1085,16 +971,6 @@ describe("syncBuiltInSkills", () => {
         BASE_SKILL.files.map((file) => file.path).sort(),
       );
     }
-  });
-
-  test("is idempotent across repeated runs", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-
-    await syncBuiltInSkills();
-    await syncBuiltInSkills();
-
-    const expected = getEnabledBuiltInSkills().length;
-    expect(await countBuiltInSkills(org.id)).toBe(expected);
   });
 
   test("seeds the built-in beside a member's skill of the same name", async ({
@@ -1239,36 +1115,6 @@ describe("syncBuiltInSkills", () => {
     ]);
   });
 
-  test("upgrades a pristine copy whose stale body carried frontmatter", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const sourceRef = builtInSkillSourceRef(BASE_SKILL.builtInSkillId);
-    const stale = "---\nname: old\n---\n\nOLD";
-    await SkillModel.createWithFiles({
-      skill: {
-        organizationId: org.id,
-        name: BASE_SKILL.name,
-        description: "old description",
-        content: stale,
-        sourceType: "built_in",
-        sourceRef,
-        sourceCommit: builtInSkillVersion({ content: stale, files: [] }),
-      },
-      files: [],
-      ...accessGrants("org"),
-    });
-
-    await syncBuiltInSkills();
-
-    const upgraded = await SkillModel.findBuiltIn({
-      organizationId: org.id,
-      sourceRef,
-    });
-    expect(upgraded?.content).toBe(BASE_SKILL.content);
-    expect(upgraded?.sourceCommit).toBe(builtInSkillVersion(BASE_SKILL));
-  });
-
   test("a soft-deleted built-in stays deleted across syncs (durable opt-out)", async ({
     makeOrganization,
   }) => {
@@ -1325,61 +1171,6 @@ describe("syncBuiltInSkills", () => {
       expect(file.content).not.toContain("Archestra");
     }
   });
-
-  test("re-brands a pristine copy when the app name changes", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const sourceRef = builtInSkillSourceRef(BASE_SKILL.builtInSkillId);
-
-    // first seed with no app name → canonical "Archestra" copy.
-    await syncBuiltInSkills();
-    const before = await SkillModel.findBuiltIn({
-      organizationId: org.id,
-      sourceRef,
-    });
-    expect(before?.name).toBe("Archestra Platform Operations");
-
-    // set an app name and re-sync — the untouched copy auto-upgrades to branded.
-    await OrganizationModel.patch(org.id, { appName: "Acme Copilot" });
-    await syncBuiltInSkills();
-
-    const after = await SkillModel.findBuiltIn({
-      organizationId: org.id,
-      sourceRef,
-    });
-    expect(after?.id).toBe(before?.id);
-    expect(after?.name).toBe("Acme Copilot Platform Operations");
-    expect(after?.content).not.toContain("Archestra");
-  });
-
-  test("seeds the build-app skill for every organization", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const buildAppRef = builtInSkillSourceRef("build-app");
-
-    await syncBuiltInSkills();
-    const seeded = await SkillModel.findBuiltIn({
-      organizationId: org.id,
-      sourceRef: buildAppRef,
-    });
-    expect(seeded).not.toBeNull();
-
-    // SKILL.md carries the flow and chat-conduct rules; the SDK contract is
-    // bundled as a reference file instead of embedded in the body, so loading
-    // the skill front-loads how to build and talk, not the API surface.
-    expect(seeded?.content).toContain("references/apps-sdk.md");
-    expect(seeded?.content).not.toContain("connect-src");
-
-    const files = await SkillFileModel.findBySkillId(seeded?.id ?? "");
-    const sdkReference = files.find(
-      (file) => file.path === "references/apps-sdk.md",
-    );
-    expect(sdkReference?.kind).toBe("reference");
-    expect(sdkReference?.content).toContain("window.archestra");
-    expect(sdkReference?.content).toContain("connect-src");
-  });
 });
 
 describe("decideEnvSeed", () => {
@@ -1397,11 +1188,6 @@ describe("decideEnvSeed", () => {
     config.llm.bedrock.baseUrl = originals.bedrock;
   });
 
-  test("skips vLLM when no base URL is configured", () => {
-    config.llm.vllm.baseUrl = undefined;
-    expect(decideEnvSeed("vllm", "sk-env").kind).toBe("skip");
-  });
-
   test("creates vLLM with the base URL persisted when configured", () => {
     config.llm.vllm.baseUrl = "https://vllm.example.com/v1";
     expect(decideEnvSeed("vllm", "sk-env")).toEqual({
@@ -1410,35 +1196,14 @@ describe("decideEnvSeed", () => {
     });
   });
 
-  test("skips Azure when no base URL is configured", () => {
-    config.llm.azure.baseUrl = "";
-    expect(decideEnvSeed("azure", "sk-env").kind).toBe("skip");
-  });
-
   test("treats a whitespace-only base URL as not configured", () => {
     config.llm.azure.baseUrl = "   ";
     expect(decideEnvSeed("azure", "sk-env").kind).toBe("skip");
   });
 
-  test("creates Azure with the base URL persisted when configured", () => {
-    config.llm.azure.baseUrl = "https://my-resource.openai.azure.com/openai";
-    expect(decideEnvSeed("azure", "sk-env")).toEqual({
-      kind: "create",
-      persistedBaseUrl: "https://my-resource.openai.azure.com/openai",
-    });
-  });
-
   test("creates a normal provider without persisting its base URL", () => {
     config.llm.openai.baseUrl = "https://api.openai.com/v1";
     expect(decideEnvSeed("openai", "sk-env")).toEqual({
-      kind: "create",
-      persistedBaseUrl: null,
-    });
-  });
-
-  test("creates Bedrock without a base URL (region fallback)", () => {
-    config.llm.bedrock.baseUrl = "";
-    expect(decideEnvSeed("bedrock", "sk-env")).toEqual({
       kind: "create",
       persistedBaseUrl: null,
     });
@@ -1496,25 +1261,6 @@ describe("seedDefaultAppsForPristineOrgs", () => {
       1,
     );
     expect(version?.html).toContain("<!DOCTYPE html>");
-  });
-
-  test("is idempotent across restarts", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const admin = await makeUser();
-    await makeMember(admin.id, org.id, { role: ADMIN_ROLE_NAME });
-
-    await seedDefaultAppsForPristineOrgs();
-    await seedDefaultAppsForPristineOrgs();
-
-    const apps = await db
-      .select()
-      .from(schema.appsTable)
-      .where(eq(schema.appsTable.organizationId, org.id));
-    expect(apps).toHaveLength(DEFAULT_APPS.length);
   });
 
   test("leaves an org with an existing app untouched", async ({

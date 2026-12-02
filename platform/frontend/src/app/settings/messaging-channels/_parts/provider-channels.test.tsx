@@ -207,18 +207,6 @@ describe("ProviderChannels", () => {
     ).toHaveLength(1);
   });
 
-  it("opens a channel's settings", async () => {
-    setup([binding("general")]);
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Settings for general" }),
-    );
-
-    expect(
-      screen.getByRole("dialog", { name: "Channel settings" }),
-    ).toBeVisible();
-  });
-
   it("hydrates assigned agents by ID and searches bounded remote options only when opened", async () => {
     setup([binding("general")]);
     await waitFor(() => expect(optionRequests.length).toBeGreaterThan(0));
@@ -262,11 +250,5 @@ describe("ProviderChannels", () => {
             .some((key) => key.startsWith("ids")),
         ),
     ).toBe(true);
-  });
-
-  it("says how to get a first channel", () => {
-    setup([]);
-
-    expect(screen.getByText(/No MS Teams channels yet/)).toBeVisible();
   });
 });

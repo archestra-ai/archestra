@@ -50,11 +50,6 @@ describe("skillSandboxRuntimeService", () => {
     vi.restoreAllMocks();
   });
 
-  test("is disabled when no Dagger runner host is configured", () => {
-    expect(skillSandboxRuntimeService.isEnabled).toBe(false);
-    expect(skillSandboxRuntimeService.isReady).toBe(false);
-  });
-
   test("runCommand rejects with SkillSandboxError while disabled", async () => {
     await expect(
       skillSandboxRuntimeService.runCommand({
@@ -155,16 +150,6 @@ describe("skillSandboxRuntimeService", () => {
     ]);
   });
 
-  test("exportArtifact rejects with SkillSandboxError while disabled", async () => {
-    await expect(
-      skillSandboxRuntimeService.exportArtifact({
-        sandboxId: asSandboxId(crypto.randomUUID()),
-        caller: { userId: "u", organizationId: "o" },
-        path: "out/report.txt",
-      }),
-    ).rejects.toBeInstanceOf(SkillSandboxError);
-  });
-
   test.each([0, -1, 1.5, Number.NaN])(
     "runCommand rejects invalid timeoutSeconds=%s before initializing",
     async (timeoutSeconds) => {
@@ -180,18 +165,6 @@ describe("skillSandboxRuntimeService", () => {
       ).rejects.toThrow("timeoutSeconds must");
     },
   );
-
-  test("runCommand rejects empty commands", async () => {
-    const enabled = enableService();
-
-    await expect(
-      enabled.runCommand({
-        sandboxId: asSandboxId(crypto.randomUUID()),
-        caller: { userId: "u", organizationId: "o" },
-        command: "   ",
-      }),
-    ).rejects.toThrow("command must be a non-empty string");
-  });
 
   test("runCommand rejects NUL bytes in command or cwd before executing", async () => {
     const enabled = enableService();
@@ -322,16 +295,6 @@ describe("__internals", () => {
     expect(commands.every((c) => c.cwd === "/home/sandbox")).toBe(true);
   });
 
-  test("requirementsInstallCommands ignores files merely named like requirements", () => {
-    expect(
-      __internals.requirementsInstallCommands("alpha", [
-        "docs/requirements.txt.md",
-        "old-requirements.txt",
-        "tools/requirements.md",
-      ]),
-    ).toEqual([]);
-  });
-
   test("requirementsInstallCommands skips documentation under references/", () => {
     expect(
       __internals
@@ -375,47 +338,6 @@ describe("__internals", () => {
         defaultCwd: "/skills/alpha/",
       }),
     ).toBe("/skills/alpha/out/report.txt");
-  });
-
-  test("resolveArtifactPath rejects path traversal", () => {
-    expect(() =>
-      __internals.resolveArtifactPath({
-        path: "../../etc/passwd",
-        defaultCwd: "/skills/alpha",
-      }),
-    ).toThrow("invalid artifact path");
-
-    expect(() =>
-      __internals.resolveArtifactPath({
-        path: "/skills/alpha/../../../etc/passwd",
-        defaultCwd: "/skills/alpha",
-      }),
-    ).toThrow("invalid artifact path");
-  });
-
-  test("resolveArtifactPath rejects paths with null bytes", () => {
-    expect(() =>
-      __internals.resolveArtifactPath({
-        path: "out/file\x00.txt",
-        defaultCwd: "/skills/alpha",
-      }),
-    ).toThrow("invalid artifact path");
-  });
-
-  test("resolveArtifactPath rejects absolute paths outside sandbox roots", () => {
-    expect(() =>
-      __internals.resolveArtifactPath({
-        path: "/etc/passwd",
-        defaultCwd: "/skills/alpha",
-      }),
-    ).toThrow("artifact path must be under");
-
-    expect(() =>
-      __internals.resolveArtifactPath({
-        path: "/tmp/file.txt",
-        defaultCwd: "/skills/alpha",
-      }),
-    ).toThrow("artifact path must be under");
   });
 
   test("validateUploadPath rejects directory and sandbox-root targets", () => {

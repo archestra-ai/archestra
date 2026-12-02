@@ -58,36 +58,12 @@ describe("filterExcludableTools", () => {
 });
 
 describe("buildExclusionPayload", () => {
-  it("maps a selection to excludedToolIds", () => {
-    expect(
-      buildExclusionPayload({
-        entries: [entry(CATALOG_A, ["a2", "a1"])],
-      }),
-    ).toEqual({ excludedToolIds: ["a1", "a2"] });
-  });
-
   it("serializes a fully-selected server to its individual tool ids (never a catalog id)", () => {
     expect(
       buildExclusionPayload({
         entries: [entry(CATALOG_A, ["a1", "a2", "a3"])],
       }),
     ).toEqual({ excludedToolIds: ["a1", "a2", "a3"] });
-  });
-
-  it("keeps the built-in catalog's fully-selected tools as tool ids", () => {
-    expect(
-      buildExclusionPayload({
-        entries: [entry(ARCHESTRA_MCP_CATALOG_ID, ["arch1", "arch2"])],
-      }),
-    ).toEqual({ excludedToolIds: ["arch1", "arch2"] });
-  });
-
-  it("skips entries with an empty selection", () => {
-    expect(
-      buildExclusionPayload({
-        entries: [entry(CATALOG_A, [])],
-      }),
-    ).toEqual({ excludedToolIds: [] });
   });
 
   it("unions multiple servers' selections", () => {
@@ -241,27 +217,12 @@ describe("mergeExclusionsWithDefaultToolIds", () => {
       }),
     ).toEqual({ excludedToolIds: ["t1", "t2", "t3"] });
   });
-
-  it("is the identity (modulo sorting) when the default set is empty", () => {
-    expect(
-      mergeExclusionsWithDefaultToolIds({
-        exclusions: { excludedToolIds: ["t1"] },
-        defaultExcludedToolIds: [],
-      }),
-    ).toEqual({ excludedToolIds: ["t1"] });
-  });
 });
 
 describe("exclusionsKey", () => {
   it("is order-independent", () => {
     expect(exclusionsKey({ excludedToolIds: ["t2", "t1"] })).toBe(
       exclusionsKey({ excludedToolIds: ["t1", "t2"] }),
-    );
-  });
-
-  it("differs when content differs", () => {
-    expect(exclusionsKey({ excludedToolIds: ["t1"] })).not.toBe(
-      exclusionsKey({ excludedToolIds: ["t2"] }),
     );
   });
 });

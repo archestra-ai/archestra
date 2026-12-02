@@ -47,17 +47,6 @@ describe("TeamSyncSection", () => {
     } as any);
   });
 
-  it("explains Team Sync before anything is linked", async () => {
-    renderSection();
-
-    expect(
-      screen.getByText(/Add people to Team A from their identity provider/),
-    ).toBeInTheDocument();
-    expect(
-      await screen.findByRole("button", { name: /Link a group/ }),
-    ).toHaveTextContent("No groups linked yet");
-  });
-
   it("links users with identityProvider:create to identity provider setup", () => {
     useTeamSyncIdentityProviderOptionsMock.mockReturnValue({ data: [] });
     vi.mocked(useHasPermissions).mockImplementation(

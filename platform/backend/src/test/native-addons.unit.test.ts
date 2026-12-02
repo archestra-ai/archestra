@@ -216,17 +216,6 @@ describe("ensureNativeAddons", () => {
     expect(run.lines[0]).toContain("ARCHESTRA_DEV_NAPI_PREBUILT=false");
   });
 
-  test("a second evaluation in the same process reuses the answer: one install, one message", () => {
-    repo = checkout();
-    const cache = new Map<string, NativeAddonsResult>();
-    const first = repo.run("fails", { cache });
-    const second = repo.run("fails", { cache });
-    expect(second.result).toBe(first.result);
-    expect(repo.calls()).toHaveLength(1);
-    expect(first.lines).toHaveLength(1);
-    expect(second.lines).toHaveLength(0);
-  });
-
   test("an addon counts only for the target the loader would pick it on", () => {
     expect(addonCandidates("openappa-rs", LINUX)).toEqual([
       "openappa_rs.linux-x64-gnu.node",

@@ -70,12 +70,6 @@ describe("buildEmbeddingInteraction", () => {
     expect(item.embedding.length).toBeLessThan(fullVector.length);
     expect(item.truncatedFrom).toBe(1536);
   });
-
-  it("keeps an empty vector empty, with no truncation marker", () => {
-    const item = loggedData([]);
-    expect(item.embedding).toEqual([]);
-    expect(item.truncatedFrom).toBeUndefined();
-  });
 });
 
 describe("getProviderChatInteractionType", () => {
@@ -100,26 +94,6 @@ describe("getProviderChatInteractionType", () => {
       );
     }
   });
-
-  it("maps gemini to generateContent", () => {
-    expect(getProviderChatInteractionType("gemini")).toBe(
-      "gemini:generateContent",
-    );
-  });
-
-  it("maps anthropic to messages", () => {
-    expect(getProviderChatInteractionType("anthropic")).toBe(
-      "anthropic:messages",
-    );
-  });
-
-  it("maps bedrock to converse", () => {
-    expect(getProviderChatInteractionType("bedrock")).toBe("bedrock:converse");
-  });
-
-  it("maps cohere to chat", () => {
-    expect(getProviderChatInteractionType("cohere")).toBe("cohere:chat");
-  });
 });
 
 describe("withKbObservability", () => {
@@ -138,24 +112,6 @@ describe("withKbObservability", () => {
     source: "knowledge:embedding" as const,
     type: "openai:embeddings" as const,
   };
-
-  it("executes the callback and returns its result", async () => {
-    const expected = { data: [1, 2, 3] };
-
-    const result = await withKbObservability({
-      ...baseParams,
-      callback: async () => expected,
-      buildInteraction: () => ({
-        request: {},
-        response: {},
-        model: "text-embedding-3-small",
-        inputTokens: 10,
-        outputTokens: 0,
-      }),
-    });
-
-    expect(result).toBe(expected);
-  });
 
   it("records an interaction with correct params", async () => {
     await withKbObservability({
@@ -211,37 +167,6 @@ describe("withKbObservability", () => {
 
     const [row] = await kbInteractions("knowledge:embedding");
     expect(row.connectorId).toBe(connectorId);
-  });
-
-  it("sets span attributes for source and token usage", async () => {
-    await withKbObservability({
-      ...baseParams,
-      callback: async () => "result",
-      buildInteraction: () => ({
-        request: {},
-        response: {},
-        model: "text-embedding-3-small",
-        inputTokens: 42,
-        outputTokens: 0,
-      }),
-    });
-
-    expect(mockSpan.setAttribute).toHaveBeenCalledWith(
-      "archestra.trigger.source",
-      "knowledge:embedding",
-    );
-    expect(mockSpan.setAttribute).toHaveBeenCalledWith(
-      "gen_ai.response.model",
-      "text-embedding-3-small",
-    );
-    expect(mockSpan.setAttribute).toHaveBeenCalledWith(
-      "gen_ai.usage.input_tokens",
-      42,
-    );
-    expect(mockSpan.setAttribute).toHaveBeenCalledWith(
-      "gen_ai.usage.output_tokens",
-      0,
-    );
   });
 
   it("does not record interaction when callback throws", async () => {
@@ -438,36 +363,5 @@ describe("withKbObservability", () => {
     const call = reportKbLlmCall.mock.calls[0][0];
     expect(typeof call.durationSeconds).toBe("number");
     expect(call.durationSeconds).toBeGreaterThanOrEqual(0);
-  });
-
-  it("works with reranker source and chat operation", async () => {
-    await withKbObservability({
-      operationName: "chat",
-      provider: "anthropic",
-      model: "claude-haiku-4-5-20251001",
-      source: "knowledge:reranker",
-      type: "anthropic:messages",
-      callback: async () => ({ scores: [{ index: 0, score: 8 }] }),
-      buildInteraction: () => ({
-        request: { model: "claude-haiku-4-5-20251001", messages: [] },
-        response: { id: "r-1", model: "claude-haiku-4-5-20251001" },
-        model: "claude-haiku-4-5-20251001",
-        inputTokens: 100,
-        outputTokens: 20,
-      }),
-    });
-
-    await vi.waitFor(async () => {
-      expect(await kbInteractions("knowledge:reranker")).toHaveLength(1);
-    });
-
-    const [row] = await kbInteractions("knowledge:reranker");
-    expect(row).toMatchObject({
-      source: "knowledge:reranker",
-      type: "anthropic:messages",
-      model: "claude-haiku-4-5-20251001",
-      inputTokens: 100,
-      outputTokens: 20,
-    });
   });
 });

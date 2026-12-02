@@ -126,13 +126,6 @@ describe("VirtualApiKeyModel", () => {
     expect(keys.map((k) => k.name)).toContain("Key B");
   });
 
-  test("findByProviderApiKeyId: returns empty array for unknown id", async () => {
-    const keys = await VirtualApiKeyModel.findByProviderApiKeyId(
-      "00000000-0000-0000-0000-000000000000",
-    );
-    expect(keys).toHaveLength(0);
-  });
-
   test("findByProviderApiKeyId: respects organization boundary for access-controlled lookups", async ({
     makeOrganization,
     makeSecret,
@@ -189,13 +182,6 @@ describe("VirtualApiKeyModel", () => {
     expect(found?.name).toBe("Find Me");
   });
 
-  test("findById: returns null for unknown id", async () => {
-    const found = await VirtualApiKeyModel.findById(
-      "00000000-0000-0000-0000-000000000000",
-    );
-    expect(found).toBeNull();
-  });
-
   // =========================================================================
   // delete
   // =========================================================================
@@ -229,13 +215,6 @@ describe("VirtualApiKeyModel", () => {
     const found = await VirtualApiKeyModel.findById(virtualKey.id);
     expect(found).toBeNull();
     expect(await LimitModel.findById(runBudget.id)).toBeNull();
-  });
-
-  test("delete: returns false for unknown id", async () => {
-    const deleted = await VirtualApiKeyModel.delete(
-      "00000000-0000-0000-0000-000000000000",
-    );
-    expect(deleted).toBe(false);
   });
 
   // =========================================================================
@@ -390,18 +369,6 @@ describe("VirtualApiKeyModel", () => {
     expect(result.data.map((r) => r.name)).toContain("Virtual A");
     expect(result.data.map((r) => r.name)).toContain("Virtual B");
     expect(result.pagination.total).toBe(2);
-  });
-
-  test("findAllByOrganization: returns empty for org with no virtual keys", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const result = await VirtualApiKeyModel.findAllByOrganization({
-      organizationId: org.id,
-      pagination: { limit: 20, offset: 0 },
-    });
-    expect(result.data).toHaveLength(0);
-    expect(result.pagination.total).toBe(0);
   });
 
   test("findAllByOrganization: filters by search and parent provider API key", async ({

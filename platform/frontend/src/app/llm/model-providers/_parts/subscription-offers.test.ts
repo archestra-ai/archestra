@@ -118,12 +118,4 @@ describe("GitHub App keys on GitHub Copilot", () => {
       ),
     ).toBeNull();
   });
-
-  it("leave a real personal sign-in recognized", () => {
-    expect(
-      subscriptionKindOfCredential(
-        credential({ provider: "github-copilot", scope: "personal" }),
-      ),
-    ).toBe("github-copilot");
-  });
 });

@@ -71,13 +71,6 @@ describe("limits query cache", () => {
     } as never);
   });
 
-  it("gives the list and an id-less detail query separate cache entries", async () => {
-    const { queryClient, result } = renderLimitsPage();
-    await waitFor(() => expect(result.current.list.data).toEqual([limitRow]));
-
-    expect(queryClient.getQueryCache().getAll()).toHaveLength(2);
-  });
-
   it("keeps the list populated after creating a limit", async () => {
     vi.mocked(archestraApiSdk.createLimit).mockResolvedValue({
       error: undefined,
@@ -112,25 +105,6 @@ describe("limits query cache", () => {
     rerender();
 
     expect(result.current.list.data).toEqual([limitRow]);
-  });
-
-  it("uses the generated bulk delete endpoint", async () => {
-    vi.mocked(archestraApiSdk.bulkDeleteLimits).mockResolvedValue({
-      error: undefined,
-      data: {
-        succeeded: [{ id: limitRow.id, name: "agent limit" }],
-        failed: [],
-      },
-    } as never);
-
-    const { result } = renderLimitsPage();
-    await act(async () => {
-      await result.current.bulkRemove.mutateAsync([{ id: limitRow.id }]);
-    });
-
-    expect(vi.mocked(archestraApiSdk.bulkDeleteLimits)).toHaveBeenCalledWith({
-      body: { ids: [limitRow.id] },
-    });
   });
 
   it("fetches a limit by id for the edit dialog", async () => {

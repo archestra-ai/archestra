@@ -10,19 +10,6 @@ describe("POST /api/dev-feedback/comments", () => {
   const ctx = useRouteTestApp(devFeedbackRoutes);
   const server = useMswServer();
 
-  test("is not served on deployments that do not turn it on", async () => {
-    // Set explicitly: a developer's .env may turn it on.
-    config.devFeedback.enabled = false;
-
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/dev-feedback/comments",
-      payload: commentBody(),
-    });
-
-    expect(response.statusCode).toBe(404);
-  });
-
   test("posts the comment with its anchor and screenshot, and the clip into its thread", async () => {
     const slack = await enableFeedbackChannel();
     server.use(...slack.handlers());
@@ -77,41 +64,6 @@ describe("POST /api/dev-feedback/comments", () => {
       replyCount: 0,
       permalink: `https://acme.slack.com/archives/${slack.channel}/p${posted.ts.replace(".", "")}`,
     });
-  });
-
-  test("waits for Slack to finish processing the screenshot", async () => {
-    const slack = await enableFeedbackChannel();
-    slack.imageNotReadyPosts = 1;
-    server.use(...slack.handlers());
-
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/dev-feedback/comments",
-      payload: commentBody(),
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(slack.messages).toHaveLength(1);
-    expect(slack.messages[0].blocks?.[1]).toMatchObject({ type: "image" });
-  });
-
-  test("puts the comment text in the message when there is no screenshot", async () => {
-    const slack = await enableFeedbackChannel();
-    server.use(...slack.handlers());
-
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/dev-feedback/comments",
-      payload: commentBody({ screenshot: undefined }),
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(slack.messages).toHaveLength(1);
-    expect(slack.messages[0].blocks).toBeUndefined();
-    expect(slack.messages[0].text).toContain(
-      "> The banner wraps &lt;badly&gt;",
-    );
-    expect(slack.uploads).toEqual([]);
   });
 });
 

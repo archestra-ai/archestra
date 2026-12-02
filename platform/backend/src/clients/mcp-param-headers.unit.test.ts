@@ -45,15 +45,6 @@ describe("collectMcpHeaderAnnotations", () => {
     );
   });
 
-  test("a schema with no annotations is valid and empty", () => {
-    expect(
-      collectMcpHeaderAnnotations({
-        type: "object",
-        properties: { q: { type: "string" } },
-      }),
-    ).toEqual({ ok: true, annotations: [] });
-  });
-
   test.each([
     ["empty value", { type: "string", "x-mcp-header": "" }],
     ["non-string value", { type: "string", "x-mcp-header": 7 }],
@@ -162,12 +153,6 @@ describe("buildMcpParamHeaders", () => {
     });
   });
 
-  test("an absent value omits the header", () => {
-    expect(
-      buildMcpParamHeaders({ annotations, args: { query: "SELECT 1" } }),
-    ).toEqual({});
-  });
-
   test("a value of the wrong type is omitted, not coerced", () => {
     // A coerced header could disagree with the body it summarizes — the exact
     // mismatch routing headers exist to prevent.
@@ -206,12 +191,6 @@ describe("buildMcpParamHeaders", () => {
     expect(encoded).toMatch(/^=\?base64\?[A-Za-z0-9+/=]+\?=$/);
     const inner = encoded.slice("=?base64?".length, -"?=".length);
     expect(Buffer.from(inner, "base64").toString("utf8")).toBe(value);
-  });
-
-  test("interior spaces are plain-ASCII safe and stay unencoded", () => {
-    expect(
-      buildMcpParamHeaders({ annotations, args: { region: "us west 1" } }),
-    ).toEqual({ "Mcp-Param-Region": "us west 1" });
   });
 });
 

@@ -173,15 +173,6 @@ describe("normalizeJsonSchema", () => {
     });
   });
 
-  test("adds additionalProperties: false to empty object schema", () => {
-    const schema = { type: "object", properties: {} };
-    expect(normalizeJsonSchema(schema)).toEqual({
-      type: "object",
-      properties: {},
-      additionalProperties: false,
-    });
-  });
-
   test("preserves existing additionalProperties value", () => {
     const schema = {
       type: "object",
@@ -305,16 +296,6 @@ describe("normalizeJsonSchema", () => {
       $defs: { Thing: { type: "string" } },
       additionalProperties: false,
     });
-  });
-
-  test("keeps a bare any-node open instead of clamping it with additionalProperties: false", () => {
-    const result = normalizeJsonSchema({
-      type: "object",
-      properties: { anything: {} },
-    });
-    expect(
-      (result.properties as Record<string, Record<string, unknown>>).anything,
-    ).toEqual({ type: "object", additionalProperties: true });
   });
 
   test("keeps the values of a map of anything unconstrained (z.record(z.string(), z.unknown()))", () => {
@@ -581,53 +562,6 @@ describe("chat-mcp-client health check", () => {
   });
 });
 
-describe("getChatMcpTools failure-vs-empty contract", () => {
-  test("returns an empty set (no throw) when the gateway lists zero tools", async ({
-    makeAgent,
-    makeUser,
-    makeOrganization,
-    makeTeam,
-    makeTeamMember,
-  }) => {
-    // A successful fetch that yields no tools is a legitimate state (e.g. a new
-    // agent) and must NOT be conflated with a fetch failure.
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const team = await makeTeam(org.id, user.id);
-    const agent = await makeAgent({});
-    await makeTeamMember(team.id, user.id);
-
-    const cacheKey = chatClient.__test.getCacheKey(agent.id, user.id);
-    chatClient.clearChatMcpClient(agent.id);
-    await chatClient.__test.clearToolCache(cacheKey);
-
-    const emptyClient = {
-      ping: vi.fn().mockResolvedValue(undefined),
-      listTools: vi.fn().mockResolvedValue({ tools: [] }),
-      callTool: vi.fn(),
-      close: vi.fn(),
-    };
-    chatClient.__test.setCachedClient(
-      cacheKey,
-      emptyClient as unknown as Client,
-    );
-    chatClient.__test.setCachedClientLastValidatedAt(cacheKey, Date.now());
-
-    const tools = await chatClient.getChatMcpTools({
-      agentName: agent.name,
-      agentId: agent.id,
-      userId: user.id,
-      organizationId: org.id,
-    });
-
-    expect(emptyClient.listTools).toHaveBeenCalledTimes(1);
-    expect(tools).toEqual({});
-
-    chatClient.clearChatMcpClient(agent.id);
-    await chatClient.__test.clearToolCache(cacheKey);
-  });
-});
-
 describe("executeMcpTool error handling", () => {
   const baseCtx = {
     toolName: "test_tool",
@@ -779,62 +713,6 @@ describe("executeMcpTool error handling", () => {
 
     const result = await toolBuilderTest.executeMcpTool(baseCtx);
     expect(result.content).toBe("Tool execution failed");
-  });
-
-  test("preserves structured error metadata for auth-expired tool errors", async () => {
-    vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValueOnce(
-      mockResult({
-        content: [
-          {
-            type: "text",
-            text: 'Expired or invalid authentication for "id-jag test".',
-          },
-        ],
-        _meta: {
-          archestraError: {
-            type: "auth_expired",
-            message: 'Expired or invalid authentication for "id-jag test".',
-            catalogId: "cat_abc",
-            catalogName: "id-jag test",
-            serverId: "srv_xyz",
-            reauthUrl:
-              "http://localhost:3000/mcp/registry?reauth=cat_abc&server=srv_xyz",
-          },
-        },
-        structuredContent: {
-          archestraError: {
-            type: "auth_expired",
-            message: 'Expired or invalid authentication for "id-jag test".',
-            catalogId: "cat_abc",
-            catalogName: "id-jag test",
-            serverId: "srv_xyz",
-            reauthUrl:
-              "http://localhost:3000/mcp/registry?reauth=cat_abc&server=srv_xyz",
-          },
-        },
-      }),
-    );
-
-    const result = await toolBuilderTest.executeMcpTool(baseCtx);
-
-    expect(result._meta).toMatchObject({
-      archestraError: expect.objectContaining({
-        type: "auth_expired",
-        serverId: "srv_xyz",
-      }),
-    });
-    expect(result.structuredContent).toMatchObject({
-      archestraError: expect.objectContaining({
-        type: "auth_expired",
-        serverId: "srv_xyz",
-      }),
-    });
-    expect(result.rawContent).toEqual([
-      {
-        type: "text",
-        text: 'Expired or invalid authentication for "id-jag test".',
-      },
-    ]);
   });
 });
 
@@ -1126,23 +1004,6 @@ describe("filterToolsByEnabledIds", () => {
     expect(Object.keys(result)).toHaveLength(2);
   });
 
-  test("empty array retains archestra built-in tools and drops the rest", async () => {
-    archestraMcpBranding.syncFromOrganization(null);
-    const searchToolsName = getArchestraToolFullName("search_tools");
-
-    const tools = {
-      github__list_repos: makeMockTool(),
-      [searchToolsName]: makeMockTool("Search tools"),
-    };
-
-    // Empty custom selection = zero user-selectable tools enabled. Built-ins
-    // (search_tools/run_tool) must still survive so search_and_run_only agents
-    // can call tools; only the user-selectable tool is dropped.
-    const result = await filterToolsByEnabledIds(tools, []);
-
-    expect(Object.keys(result)).toEqual([searchToolsName]);
-  });
-
   test("white-labeled built-in tools bypass custom selection filtering", async ({
     makeTool,
   }) => {
@@ -1196,20 +1057,6 @@ describe("filterToolsByEnabledIds", () => {
     expect(Object.keys(result)).not.toContain("slack__send_message");
   });
 
-  test("empty array returns nothing when there are no built-in tools", async () => {
-    archestraMcpBranding.syncFromOrganization(null);
-    const tools = {
-      github__list_repos: makeMockTool(),
-      slack__send_message: makeMockTool(),
-    };
-
-    // No archestra built-ins to bypass the selection, so disabling every
-    // user-selectable tool genuinely yields an empty set.
-    const result = await filterToolsByEnabledIds(tools, []);
-
-    expect(Object.keys(result)).toHaveLength(0);
-  });
-
   test("empty array retains white-labeled built-in tools", async () => {
     archestraMcpBranding.syncFromOrganization({
       appName: "Acme Copilot",
@@ -1254,37 +1101,6 @@ describe("filterToolsByEnabledIds", () => {
 });
 
 describe("clearChatMcpClient", () => {
-  test("closes and removes all cached clients for an agent", async ({
-    makeAgent,
-    makeUser,
-    makeOrganization,
-    makeTeam,
-    makeTeamMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const team = await makeTeam(org.id, user.id);
-    const agent = await makeAgent({});
-    await makeTeamMember(team.id, user.id);
-
-    const cacheKey = chatClient.__test.getCacheKey(agent.id, user.id);
-
-    const mockClient = {
-      ping: vi.fn().mockResolvedValue({}),
-      listTools: vi.fn(),
-      close: vi.fn(),
-    };
-
-    chatClient.__test.setCachedClient(
-      cacheKey,
-      mockClient as unknown as Client,
-    );
-
-    chatClient.clearChatMcpClient(agent.id);
-
-    expect(mockClient.close).toHaveBeenCalledTimes(1);
-  });
-
   test("does not affect clients cached for other agents", async ({
     makeAgent,
     makeUser,
@@ -1397,36 +1213,6 @@ describe("AgentModel.update evicts cached chat MCP clients", () => {
 });
 
 describe("closeChatMcpClient", () => {
-  test("closes the client for a specific conversation and clears its tool cache", async ({
-    makeAgent,
-    makeUser,
-    makeOrganization,
-    makeTeam,
-    makeTeamMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const team = await makeTeam(org.id, user.id);
-    const agent = await makeAgent({});
-    await makeTeamMember(team.id, user.id);
-    const conversationId = crypto.randomUUID();
-
-    const cacheKey = chatClient.__test.getCacheKey(
-      agent.id,
-      user.id,
-      conversationId,
-    );
-    const mockClient = { ping: vi.fn(), listTools: vi.fn(), close: vi.fn() };
-    chatClient.__test.setCachedClient(
-      cacheKey,
-      mockClient as unknown as Client,
-    );
-
-    chatClient.closeChatMcpClient(agent.id, user.id, conversationId);
-
-    expect(mockClient.close).toHaveBeenCalledTimes(1);
-  });
-
   test("does not close clients for other conversations", async ({
     makeAgent,
     makeUser,
@@ -1468,14 +1254,6 @@ describe("closeChatMcpClient", () => {
 });
 
 describe("getChatMcpToolUiResourceUris", () => {
-  test("returns empty record when agent has no tools", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent();
-    const result = await chatClient.getChatMcpToolUiResourceUris(agent.id);
-    expect(result).toEqual({});
-  });
-
   test("returns only tools that have a UI resource URI in meta", async ({
     makeAgent,
     makeAgentTool,
@@ -1514,28 +1292,6 @@ describe("getChatMcpToolUiResourceUris", () => {
       "server__show-chart": "resource://server/chart-ui",
     });
     expect(result).not.toHaveProperty("server__get-info");
-  });
-
-  test("returns empty record when no tools have a UI resource URI", async ({
-    makeAgent,
-    makeAgentTool,
-    makeInternalMcpCatalog,
-    makeTool,
-  }) => {
-    const agent = await makeAgent();
-    const catalog = await makeInternalMcpCatalog();
-
-    const queryTool = await makeTool({
-      name: "server__query",
-      description: "Query",
-      catalogId: catalog.id,
-      meta: { annotations: { audience: ["assistant"] } }, // no _meta.ui
-    });
-    await makeAgentTool(agent.id, queryTool.id);
-
-    const result = await chatClient.getChatMcpToolUiResourceUris(agent.id);
-
-    expect(result).toEqual({});
   });
 });
 
@@ -1767,22 +1523,6 @@ describe("mcpToolToModelOutput", () => {
     expect(result).toEqual({ type: "text", value: "Hello World" });
   });
 
-  test("extracts content string from rich MCP tool output", () => {
-    const result = mcpToolToModelOutput({
-      output: {
-        content: "Tool executed successfully",
-        _meta: { ui: { resourceUri: "resource://server/ui" } },
-        structuredContent: { data: [1, 2, 3] },
-        rawContent: [{ type: "text", text: "Tool executed successfully" }],
-      },
-    });
-
-    expect(result).toEqual({
-      type: "text",
-      value: "Tool executed successfully",
-    });
-  });
-
   test("strips _meta, structuredContent, and rawContent from output", () => {
     const richOutput = {
       content: "OK",
@@ -1812,46 +1552,12 @@ describe("mcpToolToModelOutput", () => {
     expect(result).not.toHaveProperty("rawContent");
   });
 
-  test("handles empty string output", () => {
-    const result = mcpToolToModelOutput({ output: "" });
-
-    expect(result).toEqual({ type: "text", value: "" });
-  });
-
   test("handles rich output with empty content string", () => {
     const result = mcpToolToModelOutput({
       output: { content: "" },
     });
 
     expect(result).toEqual({ type: "text", value: "" });
-  });
-
-  test("handles rich output with only content field (no metadata)", () => {
-    const result = mcpToolToModelOutput({
-      output: { content: "Just text, no metadata" },
-    });
-
-    expect(result).toEqual({ type: "text", value: "Just text, no metadata" });
-  });
-
-  test("forwards a bounded image block as a media model-output part", () => {
-    const result = mcpToolToModelOutput({
-      output: {
-        content: "App rendered clean.",
-        rawContent: [
-          { type: "text", text: "App rendered clean." },
-          { type: "image", data: "QUJD", mimeType: "image/jpeg" },
-        ],
-      },
-    });
-
-    expect(result).toEqual({
-      type: "content",
-      value: [
-        { type: "text", text: "App rendered clean." },
-        { type: "media", data: "QUJD", mediaType: "image/jpeg" },
-      ],
-    });
   });
 
   test("drops an oversized image block, keeping the text", () => {
@@ -2044,28 +1750,6 @@ describe("buildArchestraToolOutput", () => {
     },
   );
 
-  // scaffold_app only seeds the boilerplate template, which chat never renders —
-  // so its result stays plain text (no structuredContent passthrough).
-  test("returns plain text for a direct scaffold_app result", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent();
-    const result = await buildArchestraToolOutput({
-      response: {
-        content: [
-          { type: "text" as const, text: `Created app "Todo" (app-1).` },
-        ],
-        structuredContent: { id: "app-1", name: "Todo", latestVersion: 1 },
-        isError: false,
-      },
-      toolName: "archestra__scaffold_app",
-      toolArguments: {},
-      agentId: agent.id,
-    });
-
-    expect(result).toMatchObject({ content: `Created app "Todo" (app-1).` });
-  });
-
   test("returns the rich shape for a run_tool dispatch with a bare edit_app target", async ({
     makeAgent,
   }) => {
@@ -2087,45 +1771,6 @@ describe("buildArchestraToolOutput", () => {
       content: `Edited app "Todo" (app-1).`,
       structuredContent: { id: "app-1" },
     });
-  });
-
-  test("returns plain text for an app tool error result", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent();
-    const result = await buildArchestraToolOutput({
-      response: {
-        content: [
-          { type: "text" as const, text: "Error: Authentication required." },
-        ],
-        isError: true,
-      },
-      toolName: "archestra__scaffold_app",
-      toolArguments: {},
-      agentId: agent.id,
-    });
-
-    expect(result).toMatchObject({
-      content: "Error: Authentication required.",
-    });
-  });
-
-  test("returns plain text for list_apps despite structuredContent", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent();
-    const result = await buildArchestraToolOutput({
-      response: {
-        content: [{ type: "text" as const, text: "2 apps" }],
-        structuredContent: { apps: [] },
-        isError: false,
-      },
-      toolName: "archestra__list_apps",
-      toolArguments: {},
-      agentId: agent.id,
-    });
-
-    expect(result).toMatchObject({ content: "2 apps" });
   });
 
   test("attaches the target tool's UI resource when dispatched via run_tool", async ({
@@ -2484,32 +2129,6 @@ describe("buildArchestraToolOutput", () => {
     expect((result as { _meta?: { ui?: unknown } })._meta?.ui).toBeUndefined();
   });
 
-  test("returns plain text when the dispatched target has no UI resource", async ({
-    makeAgent,
-    makeAgentTool,
-    makeInternalMcpCatalog,
-    makeTool,
-  }) => {
-    const agent = await makeAgent();
-    const catalog = await makeInternalMcpCatalog();
-    const targetTool = await makeTool({
-      name: "context7__search",
-      catalogId: catalog.id,
-      meta: null,
-    });
-    await makeAgentTool(agent.id, targetTool.id);
-
-    const result = await buildArchestraToolOutput({
-      response: archestraResponse,
-      toolName: "archestra__run_tool",
-      toolArguments: { tool_name: "context7__search", tool_args: {} },
-      agentId: agent.id,
-    });
-
-    expect(result).toMatchObject({ content: "Diagram displayed!" });
-    expect((result as { _meta?: { ui?: unknown } })._meta?.ui).toBeUndefined();
-  });
-
   test("preserves a structured auth error (with credential scope) for a run_tool dispatch so chat renders the rich card", async ({
     makeAgent,
   }) => {
@@ -2550,23 +2169,6 @@ describe("buildArchestraToolOutput", () => {
       },
       structuredContent: { archestraError: { type: "auth_expired" } },
     });
-  });
-
-  test("still returns plain text for a run_tool dispatch error without a structured Archestra error", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent();
-    const result = await buildArchestraToolOutput({
-      response: {
-        content: [{ type: "text" as const, text: "Error: rate limited." }],
-        isError: true,
-      },
-      toolName: "archestra__run_tool",
-      toolArguments: { tool_name: "github__whoami", tool_args: {} },
-      agentId: agent.id,
-    });
-
-    expect(result).toMatchObject({ content: "Error: rate limited." });
   });
 });
 

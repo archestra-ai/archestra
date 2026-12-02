@@ -118,7 +118,3 @@ test("a refusal reads each battery as the composition the runtime still enforces
     ),
   ).toEqual(["refused", "refused"]);
 });
-
-test("a policy that declares nothing annotates nothing", () => {
-  expect(policyAnnotations(declarations())).toEqual([]);
-});

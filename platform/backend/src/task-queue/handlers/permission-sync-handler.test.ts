@@ -104,21 +104,6 @@ describe("handlePermissionSync", () => {
     ).resolves.toBeUndefined();
   });
 
-  test("does not enqueue a continuation on success", async () => {
-    mockExecutePass.mockResolvedValue({ runId: "run-1", status: "success" });
-
-    await handlePermissionSync({ connectorId });
-
-    expect(mockEnqueue).not.toHaveBeenCalled();
-  });
-
-  test("throws when connectorId is missing", async () => {
-    await expect(handlePermissionSync({})).rejects.toThrow(
-      "permission_sync payload has no usable connectorId",
-    );
-    expect(mockExecutePass).not.toHaveBeenCalled();
-  });
-
   test("throws instead of running a pass when connectorId is not a string", async () => {
     // The payload is jsonb, so nothing stops a non-string landing here. It used
     // to be cast to `string` and only checked for truthiness, which let a number

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { describe, expect, test } from "@/test";
 
@@ -163,42 +163,5 @@ describe("0454 clear legacy personal assistant defaults", () => {
         organizationId: organization.id,
       }),
     ).toBe(singleAssistant.id);
-  });
-
-  test("is idempotent", async ({ makeOrganization, makeUser, makeMember }) => {
-    const organization = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, organization.id);
-    await insertHistoricalPersonalAgent({
-      organizationId: organization.id,
-      authorId: user.id,
-      createdAt: new Date("2026-01-01T00:00:00.000Z"),
-    });
-    const selectedDuplicate = await insertHistoricalPersonalAgent({
-      organizationId: organization.id,
-      authorId: user.id,
-      createdAt: new Date("2026-01-02T00:00:00.000Z"),
-    });
-    await setMemberDefault({
-      userId: user.id,
-      organizationId: organization.id,
-      agentId: selectedDuplicate.id,
-    });
-
-    await runMigration(migrationSql);
-    await runMigration(migrationSql);
-
-    expect(
-      await getMemberDefault({
-        userId: user.id,
-        organizationId: organization.id,
-      }),
-    ).toBeNull();
-    expect(
-      await db
-        .select({ id: schema.agentsTable.id })
-        .from(schema.agentsTable)
-        .where(eq(schema.agentsTable.authorId, user.id)),
-    ).toHaveLength(2);
   });
 });

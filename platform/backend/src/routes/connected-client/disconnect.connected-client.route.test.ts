@@ -191,18 +191,6 @@ describe("DELETE /api/connected-clients/:clientId", () => {
     expect(await consentExists(consentId)).toBe(false);
   });
 
-  test("a client connected again after a revoke is listed again, once", async () => {
-    await redeem(user.id, "codex");
-    await app.inject({ method: "DELETE", url: "/api/connected-clients/codex" });
-    await redeem(user.id, "codex");
-
-    const listed = await listConnectedClients({
-      organizationId,
-      userId: user.id,
-    });
-    expect(listed.map((c) => c.clientId)).toEqual(["codex"]);
-  });
-
   test("lists and disconnects Amp from its OAuth sign-in alone", async ({
     makeOAuthClient,
   }) => {

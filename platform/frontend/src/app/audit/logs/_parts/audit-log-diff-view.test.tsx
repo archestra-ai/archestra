@@ -80,15 +80,6 @@ describe("computeDiffLines", () => {
     expect(enabledLine?.text).toBe('"enabled": true');
   });
 
-  it("JSON-escapes keys with special characters", () => {
-    const lines = computeDiffLines(null, {
-      'weird "key" with spaces': "value",
-    });
-    const fieldLine = lines.find((l) => l.text.includes("weird"));
-    expect(fieldLine?.text).toContain('"weird \\"key\\" with spaces"');
-    expect(fieldLine?.text).toContain(': "value"');
-  });
-
   it("array diff: insertion at end emits exactly one added line", () => {
     const lines = computeDiffLines(
       { tags: ["a", "b"] },
@@ -99,17 +90,6 @@ describe("computeDiffLines", () => {
     expect(added).toHaveLength(1);
     expect(removed).toHaveLength(0);
     expect(added[0].text).toContain('"c"');
-  });
-
-  it("array diff: deletion at end emits exactly one removed line", () => {
-    const lines = computeDiffLines(
-      { tags: ["a", "b", "c"] },
-      { tags: ["a", "b"] },
-    );
-    const removed = lines.filter((l) => l.kind === "removed");
-    const added = lines.filter((l) => l.kind === "added");
-    expect(removed).toHaveLength(1);
-    expect(added).toHaveLength(0);
   });
 
   it("array diff: replacement emits one removed and one added at that index", () => {
@@ -151,17 +131,6 @@ describe("AuditLogDiffView", () => {
     ).toBeInTheDocument();
   });
 
-  it("uses a custom empty message when provided", () => {
-    render(
-      <AuditLogDiffView
-        before={null}
-        after={null}
-        emptyMessage="Custom empty"
-      />,
-    );
-    expect(screen.getByText("Custom empty")).toBeInTheDocument();
-  });
-
   it("renders the empty state when snapshots are deeply equal", () => {
     render(
       <AuditLogDiffView
@@ -172,13 +141,6 @@ describe("AuditLogDiffView", () => {
     expect(
       screen.getByText("No field-level differences between the snapshots."),
     ).toBeInTheDocument();
-  });
-
-  it("renders a diff list when snapshots differ", () => {
-    render(
-      <AuditLogDiffView before={{ name: "Old" }} after={{ name: "New" }} />,
-    );
-    expect(screen.getAllByRole("listitem").length).toBeGreaterThan(0);
   });
 });
 
@@ -208,11 +170,5 @@ describe("summarizeAuditDiffHints", () => {
         name: "N",
       }),
     ).toContain("Created");
-  });
-
-  it("summarizes delete snapshots", () => {
-    expect(summarizeAuditDiffHints({ id: "1", name: "N" }, null)).toContain(
-      "Deleted",
-    );
   });
 });

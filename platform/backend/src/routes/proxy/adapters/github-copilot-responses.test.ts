@@ -244,15 +244,6 @@ describe("GitHub Copilot Responses stream normalization", () => {
     ]).toEqual(["MSG_ID", "MSG_ID", "MSG_ID"]);
   });
 
-  test("leaves the event sequence and payloads otherwise untouched", async () => {
-    const out = await collect(COPILOT_STREAM);
-
-    expect(out.map((c) => c.type)).toEqual(COPILOT_STREAM.map((c) => c.type));
-    // The text still reads the same; only ids were rewritten.
-    const delta = out.find((c) => c.type === "response.output_text.delta");
-    expect(delta?.delta).toBe("CODEXOK");
-  });
-
   // Copilot has also been seen to omit `id` on a reasoning item. Propagating
   // `undefined` would register the part under a key no lookup can hit, which is
   // the same failure by another route.

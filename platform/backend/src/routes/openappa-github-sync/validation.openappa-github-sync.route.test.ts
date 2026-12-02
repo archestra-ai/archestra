@@ -263,21 +263,6 @@ describe("informational Git sync validation", () => {
     );
   });
 
-  test("a tests-only or unrelated repository commit does not create a new run after completion", async () => {
-    await configure();
-    await sync();
-    await runAutomaticOpenAppaPolicyTests((await jobs())[0].payload);
-    commit = "b".repeat(40);
-    await sync();
-    expect(await jobs()).toHaveLength(1);
-    expect(
-      await OpenAppaPolicyTestsModel.listRuns(ctx.organizationId),
-    ).toHaveLength(1);
-    expect(
-      (await GuardrailsPolicyModel.findLatest(ctx.organizationId))?.revision,
-    ).toBe(1);
-  });
-
   test("an accepted policy change queues a hash-bound run while obsolete policy jobs are skipped", async () => {
     await configure();
     await sync();

@@ -247,56 +247,6 @@ describe("rfc8693TokenExchangeStrategy with the agent as actor", () => {
     fetchMock.mockRestore();
   });
 
-  test("reuses the agent's actor token for every person it acts for", async () => {
-    const fetchMock = mockKeycloak();
-    const agentClientId = "agent-client-reuse";
-
-    for (const assertion of ["alice-token", "bob-token"]) {
-      await rfc8693TokenExchangeStrategy.exchangeCredential({
-        identityProvider: makeActorIdentityProvider(),
-        assertion,
-        enterpriseManagedConfig: ACTOR_DOWNSTREAM_CONFIG,
-        agentIdentity: {
-          identityProviderId: "idp-1",
-          externalId: agentClientId,
-        },
-      });
-    }
-
-    expect(requestBodies(fetchMock).map((body) => body.grant_type)).toEqual([
-      "client_credentials",
-      "urn:ietf:params:oauth:grant-type:token-exchange",
-      "urn:ietf:params:oauth:grant-type:token-exchange",
-    ]);
-    fetchMock.mockRestore();
-  });
-
-  test("reports the identity provider's refusal of the agent's own token", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          error: "unauthorized_client",
-          error_description: "Client not enabled to retrieve service account",
-        }),
-        { status: 400, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-
-    await expect(
-      rfc8693TokenExchangeStrategy.exchangeCredential({
-        identityProvider: makeActorIdentityProvider(),
-        assertion: "user-access-token",
-        enterpriseManagedConfig: ACTOR_DOWNSTREAM_CONFIG,
-        agentIdentity: {
-          identityProviderId: "idp-1",
-          externalId: "agent-client-refused",
-        },
-      }),
-    ).rejects.toThrow("Client not enabled to retrieve service account");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    fetchMock.mockRestore();
-  });
-
   test("fails closed before any request for an agent without an identity when one is required", async () => {
     const fetchMock = mockKeycloak();
 

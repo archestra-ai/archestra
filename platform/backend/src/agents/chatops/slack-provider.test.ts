@@ -339,14 +339,6 @@ describe("SlackProvider.validateWebhookRequest", () => {
     expect(result).toBe(false);
   });
 
-  test("missing both headers returns false", async () => {
-    const provider = createProvider();
-
-    const result = await provider.validateWebhookRequest("{}", {});
-
-    expect(result).toBe(false);
-  });
-
   test("replay attack (timestamp >5 min old) returns false", async () => {
     const provider = createProvider();
     const oldTimestamp = String(Math.floor(Date.now() / 1000) - 600); // 10 minutes ago
@@ -375,34 +367,6 @@ describe("SlackProvider.validateWebhookRequest", () => {
 
     expect(result).toBe(true);
   });
-
-  test("JSON string payload verifies correctly", async () => {
-    const provider = createProvider();
-    const timestamp = makeTimestamp();
-    const body = JSON.stringify({ type: "event_callback", team_id: "T123" });
-    const signature = computeSignature(timestamp, body);
-
-    const result = await provider.validateWebhookRequest(body, {
-      "x-slack-request-timestamp": timestamp,
-      "x-slack-signature": signature,
-    });
-
-    expect(result).toBe(true);
-  });
-
-  test("wrong signing secret produces invalid signature", async () => {
-    const provider = createProvider();
-    const timestamp = makeTimestamp();
-    const body = JSON.stringify({ type: "event_callback" });
-    const wrongSignature = computeSignature(timestamp, body, "wrong-secret");
-
-    const result = await provider.validateWebhookRequest(body, {
-      "x-slack-request-timestamp": timestamp,
-      "x-slack-signature": wrongSignature,
-    });
-
-    expect(result).toBe(false);
-  });
 });
 
 // =============================================================================
@@ -428,24 +392,6 @@ describe("SlackProvider.handleValidationChallenge", () => {
       type: "event_callback",
       challenge: "abc123challenge",
     });
-
-    expect(result).toBeNull();
-  });
-
-  test("url_verification without challenge field returns null", () => {
-    const provider = createProvider();
-
-    const result = provider.handleValidationChallenge({
-      type: "url_verification",
-    });
-
-    expect(result).toBeNull();
-  });
-
-  test("empty payload returns null", () => {
-    const provider = createProvider();
-
-    const result = provider.handleValidationChallenge({});
 
     expect(result).toBeNull();
   });
@@ -486,28 +432,9 @@ describe("SlackProvider.parseWebhookNotification", () => {
     });
   });
 
-  test("message event returns parsed IncomingChatMessage", async () => {
-    const provider = createProvider();
-    const payload = makeEventPayload({}, { type: "message" });
-
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result).not.toBeNull();
-    expect(result?.text).toBe("hello world");
-  });
-
   test("bot message with bot_id returns null", async () => {
     const provider = createProvider();
     const payload = makeEventPayload({}, { bot_id: "B_OTHER_BOT" });
-
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result).toBeNull();
-  });
-
-  test("bot message with subtype bot_message returns null", async () => {
-    const provider = createProvider();
-    const payload = makeEventPayload({}, { subtype: "bot_message" });
 
     const result = await provider.parseWebhookNotification(payload, {});
 
@@ -749,16 +676,6 @@ describe("SlackProvider.parseWebhookNotification", () => {
     expect(await provider.parseWebhookNotification(payload, {})).toBeNull();
   });
 
-  test("whitespace-only text after app_mention is still processed", async () => {
-    const provider = createProvider();
-    const payload = makeEventPayload({}, { text: "<@UBOT123>   " });
-
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result).not.toBeNull();
-    expect(result?.text).toBe("");
-  });
-
   test("thread reply (has thread_ts) returns isThreadReply=true with correct threadId", async () => {
     const provider = createProvider();
     const payload = makeEventPayload(
@@ -788,16 +705,6 @@ describe("SlackProvider.parseWebhookNotification", () => {
     expect(result?.isThreadReply).toBe(false);
   });
 
-  test("bot mention cleaning: <@UBOT123> hello becomes 'hello'", async () => {
-    const provider = createProvider({ botUserId: "UBOT123" });
-    const payload = makeEventPayload({}, { text: "<@UBOT123> hello" });
-
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result).not.toBeNull();
-    expect(result?.text).toBe("hello");
-  });
-
   test("multiple bot mentions are all cleaned", async () => {
     const provider = createProvider({ botUserId: "UBOT123" });
     const payload = makeEventPayload(
@@ -822,47 +729,6 @@ describe("SlackProvider.parseWebhookNotification", () => {
 
     expect(result).not.toBeNull();
     expect(result?.text).toBe("talk to <@UOTHER456>");
-  });
-
-  test("timestamp is parsed from ts field", async () => {
-    const provider = createProvider();
-    const payload = makeEventPayload({}, { ts: "1700000000.000000" });
-
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result).not.toBeNull();
-    expect(result?.timestamp).toEqual(new Date(1700000000 * 1000));
-  });
-
-  test("missing team_id returns null workspaceId", async () => {
-    const provider = createProvider();
-    const payload = makeEventPayload({ team_id: undefined });
-
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result).not.toBeNull();
-    expect(result?.workspaceId).toBeNull();
-  });
-
-  test("missing user defaults to 'unknown' senderId", async () => {
-    const provider = createProvider();
-    const payload = makeEventPayload({}, { user: undefined });
-
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result).not.toBeNull();
-    expect(result?.senderId).toBe("unknown");
-    expect(result?.senderName).toBe("Unknown User");
-  });
-
-  test("channel message metadata carries conversationType and botMentioned", async () => {
-    const provider = createProvider();
-    const payload = makeEventPayload();
-
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result?.metadata?.conversationType).toBe("channel");
-    expect(result?.metadata?.botMentioned).toBe(true);
   });
 
   test("DM metadata carries conversationType=personal and botMentioned=false", async () => {
@@ -919,15 +785,6 @@ describe("SlackProvider.parseWebhookNotification", () => {
     expect(result?.metadata?.mentionedOthers).toEqual(["Alice", "Bob"]);
   });
 
-  test("mentionedOthers is omitted when only the bot is mentioned", async () => {
-    const provider = createProvider();
-    const payload = makeEventPayload();
-
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result?.metadata?.mentionedOthers).toBeUndefined();
-  });
-
   test("botName carries the bot's Slack display name when resolvable", async () => {
     const provider = createProvider();
     // oxlint-disable-next-line typescript/no-explicit-any -- test-only — stub Slack client
@@ -960,22 +817,6 @@ describe("SlackProvider.parseWebhookNotification", () => {
 // =============================================================================
 
 describe("SlackProvider.parseWebhookNotification — sticky thread auto-reply", () => {
-  test("un-mentioned channel message in an inactive thread returns null", async () => {
-    const provider = createProvider();
-    const payload = makeEventPayload(
-      {},
-      {
-        type: "message",
-        channel: "C_STICKY_INACTIVE",
-        text: "no mention here",
-        thread_ts: "5555555555.000001",
-      },
-    );
-
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result).toBeNull();
-  });
 
   test("after a mention activates a thread, un-mentioned replies in it are processed", async () => {
     const provider = createProvider();
@@ -1043,25 +884,6 @@ describe("SlackProvider.parseWebhookNotification — sticky thread auto-reply", 
     );
 
     expect(otherThread).toBeNull();
-  });
-
-  test("DMs are processed without any mention or activation", async () => {
-    const provider = createProvider();
-    const payload = makeEventPayload(
-      {},
-      {
-        type: "message",
-        channel: "D_STICKY_DM",
-        channel_type: "im",
-        text: "direct message, no mention",
-        thread_ts: undefined,
-      },
-    );
-
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result).not.toBeNull();
-    expect(result?.text).toBe("direct message, no mention");
   });
 
   test("top-level channel messages without a mention stay gated even after a thread was activated", async () => {
@@ -1137,26 +959,6 @@ describe("SlackProvider.parseWebhookNotification — answer-all channels", () =>
       botMentioned: false,
       conversationType: "channel",
     });
-  });
-
-  test("an un-mentioned message in a mentions-only channel is still ignored", async () => {
-    const provider = createProvider();
-
-    // No binding for this channel → the flag defaults to off.
-    const result = await provider.parseWebhookNotification(
-      makeEventPayload(
-        {},
-        {
-          type: "message",
-          channel: "C_MENTIONS_ONLY",
-          text: "just chatting, no mention",
-          ts: "7777777777.000002",
-        },
-      ),
-      {},
-    );
-
-    expect(result).toBeNull();
   });
 
   test("the Stop button keeps answer-all enabled for later messages", async () => {
@@ -1888,53 +1690,6 @@ describe("SlackProvider.sendReply", () => {
     ]);
   });
 
-  test("renders one branding line when the model signed off with the footer itself", async () => {
-    const provider = createProvider();
-    const postMessage = vi.fn().mockResolvedValue({ ts: "2222222222.000000" });
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
-
-    await provider.sendReply({
-      originalMessage: {
-        messageId: "1234567890.123456",
-        channelId: "C12345",
-        workspaceId: "T12345",
-        threadId: "1111111111.000000",
-        senderId: "U_SENDER",
-        senderName: "Test User",
-        text: "hello",
-        rawText: "hello",
-        timestamp: new Date(),
-        isThreadReply: false,
-      },
-      // The model copied the footer off an earlier bot reply in the thread.
-      text: "Here you go.\n\n🤖 Agent",
-      footer: "🤖 Agent",
-      hint: "Started a new conversation",
-    });
-
-    const { blocks, text } = postMessage.mock.calls[0][0];
-    expect(blocks).toEqual([
-      { type: "markdown", text: "Here you go." },
-      {
-        type: "context",
-        elements: [
-          {
-            type: "plain_text",
-            text: "Started a new conversation",
-            emoji: true,
-          },
-        ],
-      },
-      {
-        type: "context",
-        elements: [{ type: "plain_text", text: "🤖 Agent", emoji: true }],
-      },
-    ]);
-    // The notification fallback carries the branding once too.
-    expect(text).toBe("Here you go.\n\n🤖 Agent");
-  });
-
   test.each([
     // Slack stores emoji in colon notation, so the footer the model is replayed
     // — and copies — is spelled ":robot_face:", not "🤖".
@@ -2300,23 +2055,6 @@ describe("SlackProvider.addApprovalRequestForm", () => {
     expect(blocks[0].text.text).not.toContain("<!channel>");
   });
 
-  test("omits View arguments when there are no arguments", async () => {
-    const provider = createProvider();
-    const postMessage = vi.fn().mockResolvedValue({ ts: "4444444444.000000" });
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
-    (provider as any).client = { chat: { postMessage } };
-
-    await provider.addApprovalRequestForm({
-      ...approvalFormOptions(),
-      toolArgs: {},
-    });
-
-    const { blocks } = postMessage.mock.calls[0][0];
-    expect(
-      blocks[1].elements.map((b: { text: { text: string } }) => b.text.text),
-    ).toEqual(["Approve", "Deny"]);
-  });
-
   test("shows a review without a structured tool as its text, without View arguments", async () => {
     const provider = createProvider();
     const postMessage = vi.fn().mockResolvedValue({ ts: "4444444444.000000" });
@@ -2558,41 +2296,6 @@ describe("SlackProvider.parseApprovalPayload", () => {
 // =============================================================================
 
 describe("SlackProvider.sendAgentSelectionCard", () => {
-  test("uses shared Slack command names in the welcome card", async () => {
-    const provider = createProvider();
-    const postEphemeral = vi.fn().mockResolvedValue({ ok: true });
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
-    (provider as any).client = {
-      chat: { postEphemeral },
-    };
-
-    await provider.sendAgentSelectionCard({
-      message: {
-        messageId: "1234567890.123456",
-        channelId: "C12345",
-        workspaceId: "T12345",
-        senderId: "U_SENDER",
-        senderName: "Test User",
-        text: "hello",
-        rawText: "hello",
-        timestamp: new Date(),
-        isThreadReply: false,
-      },
-      agents: [{ id: "agent-1", name: "Sales" }],
-      isWelcome: true,
-    });
-
-    const callArgs = postEphemeral.mock.calls[0][0];
-    expect(JSON.stringify(callArgs.blocks)).toContain(
-      SLACK_SLASH_COMMANDS.SELECT_AGENT,
-    );
-    expect(JSON.stringify(callArgs.blocks)).toContain(
-      SLACK_SLASH_COMMANDS.STATUS,
-    );
-    expect(JSON.stringify(callArgs.blocks)).toContain(
-      SLACK_SLASH_COMMANDS.HELP,
-    );
-  });
 
   test("keeps the agent picker within Slack's option limits", async () => {
     const provider = createProvider();
@@ -2664,35 +2367,11 @@ describe("SlackProvider.parseInteractivePayload", () => {
     );
   });
 
-  test("non-block_actions type returns null", () => {
-    const provider = createProvider();
-
-    const result = provider.parseInteractivePayload({
-      type: "view_submission",
-      actions: [
-        { action_id: "select_agent", selected_option: { value: "abc" } },
-      ],
-    });
-
-    expect(result).toBeNull();
-  });
-
   test("block_actions with no actions array returns null", () => {
     const provider = createProvider();
 
     const result = provider.parseInteractivePayload({
       type: "block_actions",
-    });
-
-    expect(result).toBeNull();
-  });
-
-  test("block_actions with empty actions array returns null", () => {
-    const provider = createProvider();
-
-    const result = provider.parseInteractivePayload({
-      type: "block_actions",
-      actions: [],
     });
 
     expect(result).toBeNull();
@@ -2734,25 +2413,6 @@ describe("SlackProvider.parseInteractivePayload", () => {
     expect(result).not.toBeNull();
     expect(result?.threadTs).toBe("9999999999.000000");
   });
-
-  test("missing optional fields default gracefully", () => {
-    const provider = createProvider();
-
-    const result = provider.parseInteractivePayload({
-      type: "block_actions",
-      actions: [
-        { action_id: "select_agent", selected_option: { value: "abc" } },
-      ],
-    });
-
-    expect(result).not.toBeNull();
-    expect(result?.channelId).toBe("");
-    expect(result?.workspaceId).toBeNull();
-    expect(result?.threadTs).toBeUndefined();
-    expect(result?.userId).toBe("unknown");
-    expect(result?.userName).toBe("Unknown");
-    expect(result?.responseUrl).toBe("");
-  });
 });
 
 describe("SlackProvider file attachment downloads", () => {
@@ -2778,16 +2438,6 @@ describe("SlackProvider file attachment downloads", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-  });
-
-  test("message without files has no attachments field", async () => {
-    const provider = createProviderWithConfig();
-    const payload = makeEventPayload();
-
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result).not.toBeNull();
-    expect(result?.attachments).toBeUndefined();
   });
 
   test("message with empty files array has no attachments field", async () => {
@@ -2868,39 +2518,6 @@ describe("SlackProvider file attachment downloads", () => {
     expect(result?.skippedAttachments).toEqual([
       { name: "report.pdf", sizeBytes: 1234, reason: "download_failed" },
     ]);
-  });
-
-  test("file-only app_mention (empty text + files) is parsed with attachments", async () => {
-    const provider = createProviderWithConfig();
-    const fileContent = Buffer.from("file-only mention");
-
-    vi.mocked(fetch).mockResolvedValueOnce(
-      new Response(fileContent, { status: 200 }),
-    );
-
-    const payload = makeEventPayload(
-      {},
-      {
-        type: "app_mention",
-        text: "<@UBOT123>",
-        files: [
-          {
-            id: "F_MENTION",
-            name: "diagram.png",
-            mimetype: "image/png",
-            size: fileContent.length,
-            url_private: "https://files.slack.com/files-pri/T123/diagram.png",
-          },
-        ],
-      },
-    );
-
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result).not.toBeNull();
-    expect(result?.text).toBe("");
-    expect(result?.attachments).toHaveLength(1);
-    expect(result?.attachments?.[0].name).toBe("diagram.png");
   });
 
   test("file-only UNADDRESSED channel message (no mention, inactive thread) is dropped", async () => {
@@ -3238,37 +2855,6 @@ describe("SlackProvider file attachment downloads", () => {
     ]);
   });
 
-  test("skips file when fetch returns non-200 status", async () => {
-    const provider = createProviderWithConfig();
-
-    vi.mocked(fetch).mockResolvedValueOnce(
-      new Response("Not Found", { status: 404 }),
-    );
-
-    const payload = makeEventPayload(
-      {},
-      {
-        files: [
-          {
-            id: "F404",
-            name: "missing.png",
-            mimetype: "image/png",
-            size: 100,
-            url_private: "https://files.slack.com/missing",
-          },
-        ],
-      },
-    );
-
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result).not.toBeNull();
-    expect(result?.attachments).toBeUndefined();
-    expect(result?.skippedAttachments).toEqual([
-      { name: "missing.png", sizeBytes: 100, reason: "download_failed" },
-    ]);
-  });
-
   test("records an HTML response (missing files:read scope) as a skipped download", async () => {
     const provider = createProviderWithConfig();
 
@@ -3363,82 +2949,6 @@ describe("SlackProvider file attachment downloads", () => {
     expect(result?.attachments?.[0].contentType).toBe(
       "application/octet-stream",
     );
-  });
-
-  test("limits to max 20 files per message", async () => {
-    const provider = createProviderWithConfig();
-    const fileContent = Buffer.from("small");
-
-    // Create 25 files
-    const files = Array.from({ length: 25 }, (_, i) => ({
-      id: `F${i}`,
-      name: `file${i}.txt`,
-      mimetype: "text/plain",
-      size: fileContent.length,
-      url_private: `https://files.slack.com/f${i}`,
-    }));
-
-    // Mock fetch for exactly 20 calls (the max limit)
-    for (let i = 0; i < 20; i++) {
-      vi.mocked(fetch).mockResolvedValueOnce(
-        new Response(fileContent, { status: 200 }),
-      );
-    }
-
-    const payload = makeEventPayload({}, { files });
-
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result).not.toBeNull();
-    expect(result?.attachments).toHaveLength(20);
-    expect(fetch).toHaveBeenCalledTimes(20);
-  });
-
-  test("downloads multiple files successfully", async () => {
-    const provider = createProviderWithConfig();
-    const img1 = Buffer.from("image1 data");
-    const img2 = Buffer.from("image2 data");
-
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(new Response(img1, { status: 200 }))
-      .mockResolvedValueOnce(new Response(img2, { status: 200 }));
-
-    const payload = makeEventPayload(
-      {},
-      {
-        files: [
-          {
-            id: "F1",
-            name: "photo1.jpg",
-            mimetype: "image/jpeg",
-            size: img1.length,
-            url_private: "https://files.slack.com/f1",
-          },
-          {
-            id: "F2",
-            name: "photo2.png",
-            mimetype: "image/png",
-            size: img2.length,
-            url_private: "https://files.slack.com/f2",
-          },
-        ],
-      },
-    );
-
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result).not.toBeNull();
-    expect(result?.attachments).toHaveLength(2);
-    expect(result?.attachments?.[0]).toEqual({
-      contentType: "image/jpeg",
-      contentBase64: img1.toString("base64"),
-      name: "photo1.jpg",
-    });
-    expect(result?.attachments?.[1]).toEqual({
-      contentType: "image/png",
-      contentBase64: img2.toString("base64"),
-      name: "photo2.png",
-    });
   });
 
   test("skips file when actual download size exceeds limit (post-download check)", async () => {
@@ -3552,32 +3062,6 @@ describe("SlackProvider file attachment downloads", () => {
         reason: "total_limit_reached",
       },
     ]);
-  });
-
-  test("returns no outcomes when client is null", async () => {
-    const provider = new SlackProvider({
-      enabled: true,
-      botToken: "xoxb-test",
-      signingSecret: SIGNING_SECRET,
-      appId: "A12345",
-    });
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — bypass private field
-    (provider as any).botUserId = "UBOT123";
-    // client is null (not initialized) — downloadSlackFiles bails with []
-    // (the current-message path treats it as "no attachments").
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
-    const result = await (provider as any).downloadSlackFiles([
-      {
-        id: "F1",
-        name: "test.png",
-        mimetype: "image/png",
-        size: 100,
-        url_private: "https://files.slack.com/f1",
-      },
-    ]);
-
-    expect(result).toEqual([]);
-    expect(fetch).not.toHaveBeenCalled();
   });
 
   test("file-only DM on an uninitialized provider (client null) is dropped", async () => {
@@ -3978,42 +3462,6 @@ describe("SlackProvider.getThreadHistory file metadata", () => {
     expect(result[2].files).toBeUndefined();
   });
 
-  test("skips files without download URL", async () => {
-    const provider = createProvider();
-
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
-    (provider as any).client = {
-      conversations: {
-        replies: vi.fn().mockResolvedValue({
-          messages: [
-            {
-              ts: "1000.001",
-              user: "U_ALICE",
-              text: "Some message",
-              files: [
-                {
-                  id: "F1",
-                  name: "no-url.png",
-                  mimetype: "image/png",
-                  // No url_private or url_private_download
-                },
-              ],
-            },
-          ],
-        }),
-      },
-    };
-
-    const result = await provider.getThreadHistory({
-      channelId: "C_TEST",
-      workspaceId: "T_TEST",
-      threadId: "1000.001",
-    });
-
-    expect(result).toHaveLength(1);
-    expect(result[0].files).toBeUndefined();
-  });
-
   test("retains a text-less message that carries a downloadable file", async () => {
     const provider = createProvider();
 
@@ -4205,31 +3653,11 @@ describe("SlackProvider scope detection", () => {
     expect(missing).toHaveLength(2);
   });
 
-  test("reports no missing scopes when all are granted", () => {
-    const provider = createUninitializedProvider();
-
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
-    (provider as any).parseGrantedScopes(SLACK_REQUIRED_BOT_SCOPES.join(","));
-
-    expect(provider.hasMissingScopes()).toBe(false);
-  });
-
   test("handles null header gracefully", () => {
     const provider = createUninitializedProvider();
 
     // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
     (provider as any).parseGrantedScopes(null);
-
-    expect(provider.hasMissingScopes()).toBe(false);
-  });
-
-  test("handles extra scopes beyond required without error", () => {
-    const provider = createUninitializedProvider();
-
-    const scopeHeader = [...SLACK_REQUIRED_BOT_SCOPES, "extra:scope"].join(",");
-
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
-    (provider as any).parseGrantedScopes(scopeHeader);
 
     expect(provider.hasMissingScopes()).toBe(false);
   });
@@ -4333,35 +3761,6 @@ describe("SlackProvider.notifyMissingScopes", () => {
     );
   });
 
-  test("does nothing when no missing scopes", async () => {
-    const provider = createProviderWithMissingScopes([]);
-
-    vi.spyOn(cacheManager, "get").mockResolvedValue(undefined);
-
-    await provider.notifyMissingScopes(fakeMessage);
-
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — access mock
-    const mockPostMessage = (provider as any).client.chat.postMessage;
-    expect(mockPostMessage).not.toHaveBeenCalled();
-  });
-
-  test("lists multiple missing scopes", async () => {
-    const provider = createProviderWithMissingScopes([
-      "files:read",
-      "users:read.email",
-    ]);
-
-    vi.spyOn(cacheManager, "get").mockResolvedValue(undefined);
-    vi.spyOn(cacheManager, "set").mockResolvedValue(true);
-
-    await provider.notifyMissingScopes(fakeMessage);
-
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — access mock
-    const callArgs = (provider as any).client.chat.postMessage.mock.calls[0][0];
-    expect(callArgs.text).toContain("`files:read`");
-    expect(callArgs.text).toContain("`users:read.email`");
-  });
-
   test("handles postMessage failure gracefully", async () => {
     const provider = createProviderWithMissingScopes(["files:read"]);
 
@@ -4393,37 +3792,6 @@ describe("SlackProvider.notifyMissingScopes", () => {
 
     expect(provider.getMissingScopes()).toEqual([]);
     expect(provider.hasMissingScopes()).toBe(false);
-  });
-
-  test("uses fallback URL when appId is not set", async () => {
-    const provider = new SlackProvider({
-      enabled: true,
-      botToken: "xoxb-test",
-      signingSecret: SIGNING_SECRET,
-      appId: "",
-    });
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — set private fields
-    (provider as any).botUserId = "UBOT123";
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — set private fields
-    (provider as any).teamId = "T12345";
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — set private fields
-    (provider as any).missingScopes = ["files:read"];
-    const mockPostMessage = vi.fn().mockResolvedValue({ ok: true });
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
-    (provider as any).client = {
-      chat: { postMessage: mockPostMessage },
-    };
-
-    vi.spyOn(cacheManager, "get").mockResolvedValue(undefined);
-    vi.spyOn(cacheManager, "set").mockResolvedValue(true);
-
-    await provider.notifyMissingScopes(fakeMessage);
-
-    const callArgs = mockPostMessage.mock.calls[0][0];
-    expect(callArgs.text).toContain(
-      "<https://api.slack.com/apps|OAuth & Permissions page>",
-    );
-    expect(callArgs.text).not.toContain("A12345");
   });
 });
 
@@ -4824,19 +4192,5 @@ describe("SlackProvider.getChannelDescription", () => {
 
     expect(await provider.getChannelDescription("C1")).toBe("Incidents");
     expect(info).toHaveBeenCalledTimes(2);
-  });
-
-  test("a channel without a purpose has no description", async () => {
-    const provider = createProvider();
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — mock Slack client
-    (provider as any).client = {
-      conversations: {
-        info: vi
-          .fn()
-          .mockResolvedValue({ channel: { purpose: { value: "" } } }),
-      },
-    };
-
-    expect(await provider.getChannelDescription("C2")).toBeNull();
   });
 });

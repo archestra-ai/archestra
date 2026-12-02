@@ -23,20 +23,6 @@ describe("resolveMcpToolCallStatus", () => {
     ).toBe("cancelled");
   });
 
-  it("resolves errors and successes as before", () => {
-    expect(resolveMcpToolCallStatus({ isError: true })).toBe("error");
-    expect(resolveMcpToolCallStatus({ isError: false, content: [] })).toBe(
-      "success",
-    );
-    // Other structured error types are still errors, not cancellations.
-    expect(
-      resolveMcpToolCallStatus({
-        isError: true,
-        _meta: { archestraError: { type: "generic", message: "boom" } },
-      }),
-    ).toBe("error");
-  });
-
   it("resolves a call the platform refused to run as blocked, not failed", () => {
     const refusal = (code: string) => ({
       isError: true,

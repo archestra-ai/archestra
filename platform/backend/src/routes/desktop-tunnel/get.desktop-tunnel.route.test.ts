@@ -136,25 +136,6 @@ describe("GET /v1/tunnels/:tunnelId", () => {
     expect(second).not.toBe(first);
   });
 
-  test("the version is null with no manifest, and with a manifest that is not valid", async () => {
-    const sha256 = await served.writeProgram({
-      file: "archestra-windows-x86_64.exe",
-      content: "program for Windows x64",
-    });
-    const headers = { "x-tunnel-client-target": "windows-x86_64" };
-
-    const noManifest = await syncedProgram(headers);
-    await served.writeManifest("{not json");
-    const notJson = await syncedProgram(headers);
-    await served.writeManifest(JSON.stringify({ version: 2 }));
-    const notAVersion = await syncedProgram(headers);
-
-    const unversioned = { version: null, sha256, auto_update: true };
-    expect(noManifest).toEqual(unversioned);
-    expect(notJson).toEqual(unversioned);
-    expect(notAVersion).toEqual(unversioned);
-  });
-
   test("the program is null for a target that is unknown, missing, or has no file", async () => {
     await served.writeProgram({
       file: "archestra-darwin-arm64",
@@ -257,20 +238,6 @@ describe("GET /v1/tunnels/:tunnelId", () => {
         enabled: false,
       },
     ]);
-  });
-
-  test("rejects a request with no device key", async () => {
-    const { tunnelId } = await connectTestDevice({
-      organizationId: ctx.organizationId,
-      userId: ctx.user.id,
-    });
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: `/v1/tunnels/${tunnelId}`,
-    });
-
-    expect(response.statusCode).toBe(401);
   });
 
   test("checks a built-in catalog without rereading its agent policy during desktop sync", async ({

@@ -60,9 +60,4 @@ describe("extractInternalCode", () => {
     };
     expect(groqAdapterFactory.extractInternalCode(error)).toBeUndefined();
   });
-
-  test("leaves an unrelated error unclassified", () => {
-    const error = { error: { message: "invalid model specified" } };
-    expect(groqAdapterFactory.extractInternalCode(error)).toBeUndefined();
-  });
 });

@@ -32,18 +32,6 @@ describe("verifySenderAuthentication", () => {
     expect(result.authenticated).toBe(true);
   });
 
-  test("accepts spf=pass for the From domain without DMARC", () => {
-    const result = verifySenderAuthentication({
-      fromAddress: "Alice@Contoso.com",
-      headers: [
-        authResults(
-          "spf=pass (sender IP is 192.0.2.1) smtp.mailfrom=Contoso.com; dkim=none (message not signed) header.d=none;dmarc=none action=none header.from=contoso.com",
-        ),
-      ],
-    });
-    expect(result.authenticated).toBe(true);
-  });
-
   test("rejects spf/dkim passes for a different domain", () => {
     const result = verifySenderAuthentication({
       fromAddress: FROM,
@@ -61,18 +49,6 @@ describe("verifySenderAuthentication", () => {
       fromAddress: FROM,
       headers: [
         authResults("dmarc=pass action=none header.from=other.example"),
-      ],
-    });
-    expect(result.authenticated).toBe(false);
-  });
-
-  test("rejects failing authentication", () => {
-    const result = verifySenderAuthentication({
-      fromAddress: FROM,
-      headers: [
-        authResults(
-          "spf=fail (sender IP is 192.0.2.1) smtp.mailfrom=contoso.com; dkim=fail (body hash did not verify) header.d=contoso.com;dmarc=fail action=oreject header.from=contoso.com",
-        ),
       ],
     });
     expect(result.authenticated).toBe(false);

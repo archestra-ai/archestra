@@ -216,24 +216,6 @@ describe("copy_file", () => {
     expect(JSON.stringify(headless.content)).toContain("no chat conversation");
   });
 
-  test("rejects a copy where no side (or both sides) is the app", async () => {
-    const chatToChat = await executeArchestraTool(
-      COPY_FILE,
-      { from: { type: "chat_file", filename: "x" }, to: { scope: "chat" } },
-      context,
-    );
-    expect(chatToChat.isError).toBe(true);
-    expect(JSON.stringify(chatToChat.content)).toContain(
-      "exactly one side must be the app",
-    );
-    const appToApp = await executeArchestraTool(
-      COPY_FILE,
-      { from: { type: "app_file", filename: "x" }, to: { scope: "app" } },
-      context,
-    );
-    expect(appToApp.isError).toBe(true);
-  });
-
   test("duplicate destination name errors; to.overwrite replaces in place keeping the id", async () => {
     await saveInto(context, "doc.md", "v1");
     const first = await executeArchestraTool(

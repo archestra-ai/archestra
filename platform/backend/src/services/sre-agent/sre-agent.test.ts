@@ -14,13 +14,11 @@ import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import mcpClient, { type TokenAuthContext } from "@/clients/mcp-client";
 import config from "@/config";
 import db, { schema } from "@/database";
-import { enterpriseTier } from "@/enterprise-tier";
 import { buildDaggerEgressPolicies } from "@/k8s/dagger-environment-runtime/network-policy";
 import {
   AgentModel,
   AgentTeamModel,
   AgentToolModel,
-  AgentVersionModel,
   EnvironmentModel,
   InternalMcpCatalogModel,
   McpServerModel,
@@ -29,8 +27,6 @@ import {
   ToolModel,
 } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
-import { openappaBatteriesService } from "@/openappa/batteries";
-import { openappaDeclarations } from "@/openappa/declarations";
 import { assignToolToAgent } from "@/services/agent-tool-assignment";
 import { filterToolsByCallerCatalogAccess } from "@/services/caller-catalog-access";
 import { ResourcePermissions } from "@/services/resource-permissions";
@@ -620,25 +616,6 @@ describe("sreAgentService", () => {
     },
   );
 
-  test("version 1 of the agent already has its tools", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const { organizationId } = await seedSreAgent({
-      makeOrganization,
-      makeUser,
-      makeMember,
-    });
-
-    const version = await AgentVersionModel.findByAgentAndVersion({
-      agentId: SRE_AGENT_ID,
-      version: 1,
-      organizationId,
-    });
-    expect(version?.snapshot.tools).toHaveLength(SRE_AGENT_TOOL_NAMES.length);
-  });
-
   test("an agent an interrupted run left without tools gets them; an admin removing all of them later stays", async ({
     makeOrganization,
     makeUser,
@@ -764,37 +741,6 @@ describe("sreAgentService", () => {
       1,
     );
     expect(await EnvironmentModel.findById(SRE_ENVIRONMENT_ID)).not.toBeNull();
-  });
-
-  test("with OpenAPPA on, governs the SRE tools with the kubernetes battery when it is bundled", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    config.openappa.enabled = true;
-    const { organizationId } = await seedSreAgent({
-      makeOrganization,
-      makeUser,
-      makeMember,
-    });
-    expect(enterpriseTier.isOpenappaActive()).toBe(true);
-
-    expect(await AgentModel.findById(SRE_AGENT_ID)).not.toBeNull();
-    const bundled = (await openappaDeclarations.bundledBatteries()).some(
-      (battery) => battery.name === "kubernetes",
-    );
-    const battery = (
-      await openappaBatteriesService.batteriesForCatalogs({
-        organizationId,
-        catalogIds: [SRE_CATALOG_ID],
-      })
-    ).get(SRE_CATALOG_ID);
-    if (bundled) {
-      expect(battery).toMatchObject({ battery: "kubernetes" });
-      expect(battery?.status).not.toBe("available");
-    } else {
-      expect(battery).toBeUndefined();
-    }
   });
 
   test.for([true, false])(

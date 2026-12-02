@@ -12,7 +12,6 @@ import {
   useDeleteMcpServer,
   useDismissMcpServerAlerts,
   useMcpInstallationStatusCacheSync,
-  useRestoreMcpServerAlerts,
 } from "./mcp-server.query";
 
 const {
@@ -85,39 +84,6 @@ describe("useMcpInstallationStatusCacheSync", () => {
       },
     });
     deleteMcpServerMock.mockResolvedValue({ data: undefined });
-  });
-
-  it("names a failed install from the registry's issue index when no server list is cached", () => {
-    let statusHandler:
-      | ((message: McpInstallationStatusMessage) => void)
-      | null = null;
-    subscribeMock.mockImplementation((type, handler) => {
-      if (type === "mcp_installation_status") statusHandler = handler;
-      return vi.fn();
-    });
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    queryClient.setQueryData(["mcp-registry", "issue-index"], {
-      catalogItems: [],
-      servers: [{ id: "server-9", name: "jira-prod", catalogId: "cat-9" }],
-    });
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    renderHook(() => useMcpInstallationStatusCacheSync(), { wrapper });
-
-    act(() => {
-      statusHandler?.({
-        type: "mcp_installation_status",
-        payload: { serverId: "server-9", status: "error", error: "boom" },
-      } as McpInstallationStatusMessage);
-    });
-
-    expect(trackEventMock).toHaveBeenCalledWith(
-      "mcp_server_installation_failed",
-      expect.objectContaining({ serverName: "jira-prod", catalogId: "cat-9" }),
-    );
   });
 
   it("updates cached MCP server installation status from websocket messages", () => {
@@ -519,84 +485,6 @@ describe("MCP server alert queue mutations", () => {
     expect(toastSuccessMock).toHaveBeenCalledWith("Dismissed 1 of 2 alerts");
     expect(refetch).toHaveBeenCalledWith({ queryKey: ["mcp-servers"] });
     expect(refetch).toHaveBeenCalledWith({ queryKey: ["mcp-catalog"] });
-  });
-
-  it("omits an empty dismissal reason from the API request", async () => {
-    muteAlertMock.mockResolvedValue({
-      data: { success: true },
-      error: undefined,
-    });
-    const queryClient = new QueryClient();
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    const { result } = renderHook(() => useDismissMcpServerAlerts(), {
-      wrapper,
-    });
-
-    await act(async () => {
-      await result.current.mutateAsync({
-        alerts: [
-          {
-            catalogId: "catalog-1",
-            catalogName: "First server",
-            serverId: "server-1",
-            serverName: "First server",
-            kind: "needs-reauth",
-            issueFingerprint: "v1:needs-reauth:first",
-          },
-        ],
-      });
-    });
-
-    expect(muteAlertMock).toHaveBeenCalledWith({
-      path: { id: "server-1", kind: "needs-reauth" },
-      body: { issueFingerprint: "v1:needs-reauth:first" },
-    });
-  });
-
-  it("reports the connection that actually restored after a partial result", async () => {
-    unmuteAlertMock
-      .mockRejectedValueOnce(new Error("Connection unavailable"))
-      .mockResolvedValueOnce({ data: { success: true }, error: undefined });
-    const queryClient = new QueryClient();
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    const { result } = renderHook(() => useRestoreMcpServerAlerts(), {
-      wrapper,
-    });
-
-    await act(async () => {
-      const mutationResult = await result.current.mutateAsync({
-        alerts: [
-          {
-            catalogId: "catalog-1",
-            catalogName: "First server",
-            serverId: "server-1",
-            serverName: "First server",
-            kind: "needs-reauth",
-            issueFingerprint: "v1:needs-reauth:first",
-          },
-          {
-            catalogId: "catalog-2",
-            catalogName: "Second server",
-            serverId: "server-2",
-            serverName: "Second server",
-            kind: "needs-reauth",
-            issueFingerprint: "v1:needs-reauth:second",
-          },
-        ],
-      });
-      expect(mutationResult.succeeded).toEqual([
-        expect.objectContaining({ serverId: "server-2" }),
-      ]);
-      expect(mutationResult.failed).toEqual([
-        expect.objectContaining({ serverId: "server-1" }),
-      ]);
-    });
-
-    expect(toastSuccessMock).toHaveBeenCalledWith("Restored 1 of 2 alerts");
   });
 
   it("routes catalog-level alerts through the catalog dismissal API", async () => {

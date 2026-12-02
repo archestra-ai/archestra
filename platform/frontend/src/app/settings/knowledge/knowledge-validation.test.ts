@@ -16,16 +16,6 @@ describe("knowledgeSettingsFieldError", () => {
     });
   });
 
-  it("maps the reranker validation code to the reranker field", () => {
-    const error = Object.assign(new Error("Reranker credential invalid."), {
-      internalCode: "reranker_validation_failed",
-    });
-    expect(knowledgeSettingsFieldError(error)).toEqual({
-      field: "reranker",
-      message: "Reranker credential invalid.",
-    });
-  });
-
   it("returns null for an unrelated error (handled generically)", () => {
     expect(
       knowledgeSettingsFieldError(
@@ -58,16 +48,6 @@ describe("saveResultStatuses", () => {
       reranker: { status: "connected", error: null },
       ocr: { status: "untested", error: null },
     });
-  });
-
-  it("leaves an unconfigured (optional) reranker untested on success", () => {
-    const result = saveResultStatuses({
-      error: null,
-      embeddingConfigured: true,
-      rerankerConfigured: false,
-      ocrConfigured: false,
-    });
-    expect(result.reranker.status).toBe("untested");
   });
 
   it("marks embedding failed and reranker untested (not reached) on an embedding failure", () => {

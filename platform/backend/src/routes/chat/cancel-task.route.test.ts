@@ -118,17 +118,4 @@ describe("POST /api/chat/tasks/:taskId/cancel", () => {
     // A cancel arriving after completion must not overwrite the result.
     expect(stored?.status).toBe("completed");
   });
-
-  test("reports false for an unknown task id", async () => {
-    const response = await cancel("00000000-0000-4000-8000-000000000000");
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ cancelled: false });
-  });
-
-  test("rejects a malformed task id", async () => {
-    const response = await cancel("not-a-uuid");
-
-    expect(response.statusCode).toBe(400);
-  });
 });

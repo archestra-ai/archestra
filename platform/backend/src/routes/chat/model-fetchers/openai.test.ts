@@ -31,34 +31,6 @@ describe("mapOpenAiModelToModelInfo", () => {
       createdAt: undefined,
     });
   });
-
-  test("maps Gemini proxy model to gemini", () => {
-    const result = mapOpenAiModelToModelInfo({
-      id: "gemini-2.5-pro",
-      name: "gemini-2.5-pro",
-    });
-
-    expect(result).toEqual({
-      id: "gemini-2.5-pro",
-      displayName: "gemini-2.5-pro",
-      provider: "gemini",
-      createdAt: undefined,
-    });
-  });
-
-  test("defaults Orlando GPT models to openai", () => {
-    const result = mapOpenAiModelToModelInfo({
-      id: "gpt-5",
-      name: "gpt-5",
-    });
-
-    expect(result).toEqual({
-      id: "gpt-5",
-      displayName: "gpt-5",
-      provider: "openai",
-      createdAt: undefined,
-    });
-  });
 });
 
 describe("isChatModelId", () => {

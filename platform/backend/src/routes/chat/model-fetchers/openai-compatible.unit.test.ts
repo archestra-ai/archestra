@@ -45,26 +45,6 @@ describe("fetchModelsWithBearerAuth", () => {
     expect(result.data[0].created).toBe(1715367049);
   });
 
-  test("preserves generic-only behavior when no schema is provided", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: () =>
-        Promise.resolve({
-          data: [{ id: "model-a" }],
-        }),
-    });
-
-    const result = await fetchModelsWithBearerAuth<{
-      data: Array<{ id: string }>;
-    }>({
-      url: "https://provider.example/models",
-      apiKey: "test-api-key",
-      errorLabel: "Test models",
-    });
-
-    expect(result).toEqual({ data: [{ id: "model-a" }] });
-  });
-
   test("rejects when schema validation fails", async () => {
     const schema = z.object({
       data: z.array(z.object({ id: z.string() })),

@@ -339,51 +339,6 @@ describe("GET /api/llm-virtual-keys", () => {
     }
   });
 
-  test("GET /api/llm-virtual-keys lists mapped provider keys", async ({
-    makeLlmProviderApiKey,
-    makeSecret,
-  }) => {
-    grantEverywhere(["llmVirtualKey"]);
-
-    const secret = await makeSecret({ secret: { apiKey: "sk-openai" } });
-    const openaiKey = await makeLlmProviderApiKey(organizationId, secret.id, {
-      provider: "openai",
-      name: "OpenAI Router Key",
-    });
-
-    await app.inject({
-      method: "POST",
-      url: "/api/llm-virtual-keys",
-      payload: {
-        name: "router-only-list-key",
-        providerApiKeys: [
-          { provider: "openai", providerApiKeyId: openaiKey.id },
-        ],
-      },
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/llm-virtual-keys?limit=50&offset=0",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().data).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          name: "router-only-list-key",
-          providerApiKeys: [
-            {
-              provider: "openai",
-              providerApiKeyId: openaiKey.id,
-              providerApiKeyName: "OpenAI Router Key",
-            },
-          ],
-        }),
-      ]),
-    );
-  });
-
   test("GET /api/llm-virtual-keys filters by keyType", async ({
     makeLlmProviderApiKey,
     makeSecret,

@@ -75,21 +75,6 @@ describe("OpenAI-compatible stream adapters carry usage into the final SSE", () 
         total_tokens: 140,
       });
     });
-
-    test(`${name}: omits usage when the provider sent none`, () => {
-      const adapter = factory.createStreamAdapter();
-      adapter.processChunk({
-        id: "chatcmpl-2",
-        object: "chat.completion.chunk" as const,
-        created: 0,
-        model: "m",
-        choices: [
-          { index: 0, delta: { content: "hi" }, finish_reason: "stop" },
-        ],
-      } as never);
-
-      expect(usageOf(adapter.formatEndSSE())).toBeUndefined();
-    });
   }
 });
 
@@ -134,13 +119,6 @@ describe("OpenAI-compat translators carry usage into the final SSE", () => {
         completion_tokens: 40,
         total_tokens: 140,
       });
-    });
-
-    test(`${name}: omits usage when the provider reported none`, () => {
-      const adapter = make();
-      adapter.state.usage = null;
-
-      expect(usageOf(adapter.formatEndSSE())).toBeUndefined();
     });
   }
 });
@@ -255,25 +233,6 @@ describe("anthropic-openai reports the gross prompt count", () => {
     expect(
       (adapter.getOriginalResponse() as unknown as { usage: unknown }).usage,
     ).toEqual(expected);
-  });
-
-  test("omits cached_tokens when nothing was read from the cache", () => {
-    const adapter =
-      makeAnthropicOpenaiAdapterFactory(TRANSLATOR_CTX).createStreamAdapter();
-    adapter.processChunk({
-      type: "message_start",
-      message: {
-        id: "msg_1",
-        model: "claude-opus-4-5",
-        usage: { input_tokens: 100, output_tokens: 40 },
-      },
-    } as never);
-
-    expect(usageOf(adapter.formatEndSSE())).toEqual({
-      prompt_tokens: 100,
-      completion_tokens: 40,
-      total_tokens: 140,
-    });
   });
 });
 

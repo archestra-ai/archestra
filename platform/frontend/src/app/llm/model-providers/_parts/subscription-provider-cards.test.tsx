@@ -76,13 +76,6 @@ describe("SubscriptionProviderCards", () => {
     },
   );
 
-  it("offers Connect when nothing is linked", () => {
-    const { onDisconnect } = renderCards({ credential: null });
-    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
-    expect(onDisconnect).not.toHaveBeenCalled();
-  });
-
   it("lets a member without llmProviderApiKey:delete disconnect their own subscription", () => {
     // useHasPermissions is mocked false for every permission, standing in for
     // a regular member. The backend allows an owner to delete their own

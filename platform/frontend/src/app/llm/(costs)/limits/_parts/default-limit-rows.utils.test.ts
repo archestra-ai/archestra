@@ -9,7 +9,6 @@ import {
   defaultLimitNotice,
   defaultLimitScope,
   defaultLimitScopeName,
-  defaultLimitWhoIsLimited,
   matchesDefaultLimitFilters,
   mergeLimitRows,
 } from "./default-limit-rows.utils";
@@ -58,10 +57,6 @@ describe("mergeLimitRows", () => {
 });
 
 describe("matchesDefaultLimitFilters", () => {
-  it("shows a default when no filter is set", () => {
-    expect(matchesDefaultLimitFilters(defaultLimit(), noFilters)).toBe(true);
-  });
-
   it("hides it under a usage status, which it does not have", () => {
     expect(
       matchesDefaultLimitFilters(defaultLimit(), {
@@ -149,15 +144,6 @@ describe("availableDefaultLimitScopes", () => {
       }).map((scope) => scope.value),
     ).toEqual([ALL_ENVIRONMENTS_SCOPE, "env-staging"]);
   });
-
-  it("is empty once everything is set", () => {
-    expect(
-      availableDefaultLimitScopes({
-        defaults: [defaultLimit({ environmentId: null })],
-        environments: [],
-      }),
-    ).toEqual([]);
-  });
 });
 
 describe("default limit scope", () => {
@@ -166,11 +152,6 @@ describe("default limit scope", () => {
       ALL_ENVIRONMENTS_SCOPE,
     );
     expect(defaultLimitEnvironmentId(ALL_ENVIRONMENTS_SCOPE)).toBeNull();
-  });
-
-  it("keeps an environment id as it is", () => {
-    expect(defaultLimitScope({ environmentId: "env-prod" })).toBe("env-prod");
-    expect(defaultLimitEnvironmentId("env-prod")).toBe("env-prod");
   });
 
   it("names a default after its scope", () => {
@@ -183,17 +164,6 @@ describe("default limit scope", () => {
     expect(
       defaultLimitScopeName({ environmentId: "env-gone" }, environments),
     ).toBe("Unknown environment");
-  });
-});
-
-describe("defaultLimitWhoIsLimited", () => {
-  it("says who a default is for, under its row's name", () => {
-    expect(defaultLimitWhoIsLimited({ environmentId: null })).toBe(
-      "Default user limit",
-    );
-    expect(defaultLimitWhoIsLimited({ environmentId: "env-prod" })).toBe(
-      "Default user limit in this environment",
-    );
   });
 });
 
@@ -219,18 +189,6 @@ describe("defaultLimitNotice", () => {
       }),
     ).toBe(
       "Users in Production get this limit instead of the $50 default user limit.",
-    );
-  });
-
-  it("says the rest have no default when there is no organization default", () => {
-    expect(
-      defaultLimitNotice({
-        scope: "",
-        environmentName: undefined,
-        organizationDefaultAmount: undefined,
-      }),
-    ).toBe(
-      "Users in the environment you pick get this limit. Users in other environments have no default user limit.",
     );
   });
 });

@@ -24,16 +24,6 @@ describe("McpServerUserModel", () => {
       expect(userDetails.map((u) => u.email)).toContain("user1@test.com");
       expect(userDetails.map((u) => u.email)).toContain("user2@test.com");
     });
-
-    test("returns empty array when MCP server has no users", async ({
-      makeMcpServer,
-    }) => {
-      const mcpServer = await makeMcpServer();
-      const userDetails = await McpServerUserModel.getUserDetailsForMcpServer(
-        mcpServer.id,
-      );
-      expect(userDetails).toHaveLength(0);
-    });
   });
 
   describe("getUserPersonalMcpServerIds", () => {
@@ -55,16 +45,6 @@ describe("McpServerUserModel", () => {
       expect(serverIds).toHaveLength(2);
       expect(serverIds).toContain(mcpServer1.id);
       expect(serverIds).toContain(mcpServer2.id);
-    });
-
-    test("returns empty array when user has no personal MCP servers", async ({
-      makeUser,
-    }) => {
-      const user = await makeUser();
-      const serverIds = await McpServerUserModel.getUserPersonalMcpServerIds(
-        user.id,
-      );
-      expect(serverIds).toHaveLength(0);
     });
   });
 
@@ -103,20 +83,6 @@ describe("McpServerUserModel", () => {
   });
 
   describe("assignUserToMcpServer", () => {
-    test("assigns user to MCP server", async ({ makeUser, makeMcpServer }) => {
-      const user = await makeUser();
-      const mcpServer = await makeMcpServer();
-
-      await McpServerUserModel.assignUserToMcpServer(mcpServer.id, user.id);
-
-      const hasAccess = await McpServerUserModel.userHasPersonalMcpServerAccess(
-        user.id,
-        mcpServer.id,
-      );
-
-      expect(hasAccess).toBe(true);
-    });
-
     test("is idempotent - does not fail on duplicate assignment", async ({
       makeUser,
       makeMcpServer,

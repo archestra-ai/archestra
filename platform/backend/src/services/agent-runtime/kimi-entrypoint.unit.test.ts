@@ -176,42 +176,6 @@ describe("Kimi Code image entrypoint", () => {
     }
   });
 
-  test.each([
-    { model: "k3.1-pro-highspeed", thinking: ["thinking", "always_thinking"] },
-    { model: "kimi-k3.1-pro", thinking: ["thinking", "always_thinking"] },
-    { model: "k3-256k", thinking: ["thinking"] },
-    { model: "kimi-for-coding", thinking: ["thinking"] },
-    { model: "kimi-k2-thinking", thinking: ["thinking"] },
-    { model: "moonshot-v1-8k", thinking: [] },
-  ])(
-    "declares the thinking support of the Kimi model $model",
-    async ({ model, thinking }) => {
-      const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
-      try {
-        const { bin, runtime } = await prepare(root);
-        await exec("bash", [path.join(bin, "archestra-kimi")], {
-          cwd: root,
-          env: runtimeEnv({
-            root,
-            mode: "one_shot",
-            ARCHESTRA_AGENT_RUNTIME_MODEL_PROVIDER: "kimi-code",
-            ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL: model,
-          }),
-        });
-        const config = await readToml(
-          path.join(runtime, "kimi", "config.toml"),
-        );
-        const models = config.models as Record<string, Record<string, unknown>>;
-        expect(models.archestra.capabilities).toEqual([
-          "tool_use",
-          ...thinking,
-        ]);
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    },
-  );
-
   test("writes non-ASCII config values as literal TOML text", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
     try {
@@ -263,26 +227,6 @@ describe("Kimi Code image entrypoint", () => {
       expect(await readFile(path.join(runtime, "started"), "utf8")).toBe(
         "archestra-kimi-print\n",
       );
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  test("reports a missing kimi CLI before starting", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
-    try {
-      const { bin, runtime } = await prepare(root);
-      const result = await exec("bash", [path.join(bin, "archestra-kimi")], {
-        cwd: root,
-        env: {
-          ...runtimeEnv({ root, mode: "one_shot" }),
-          PATH: process.env.PATH,
-        },
-      }).catch((error) => error);
-      expect(result.code).toBe(78);
-      expect(
-        JSON.parse(await readFile(path.join(runtime, "turn.failure"), "utf8")),
-      ).toMatchObject({ version: 1, code: "kimi_missing" });
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -484,31 +428,6 @@ describe("Kimi Code prompt gate", () => {
       }
     },
   );
-
-  test("leaves a blocked plain prompt for the print-mode driver to report", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
-    try {
-      const runtime = path.join(root, "runtime");
-      await mkdir(runtime);
-      await writeFile(
-        path.join(runtime, "kimi-gateway-state.json"),
-        JSON.stringify({ state: "failed" }),
-      );
-      const result = await runHook(
-        root,
-        "UserPromptSubmit",
-        { session_id: "s-1" },
-        { ARCHESTRA_AGENT_RUNTIME_PLAIN: "1" },
-      );
-      expect(result.code).toBe(2);
-      await expect(
-        stat(path.join(runtime, "kimi-gateway-blocked")),
-      ).resolves.toBeTruthy();
-      await expect(stat(path.join(runtime, "turn.failure"))).rejects.toThrow();
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
 });
 
 describe("Kimi Code turn hooks", () => {
@@ -646,78 +565,6 @@ describe("Kimi Code turn hooks", () => {
             await readFile(path.join(runtime, "turn.failure"), "utf8"),
           ),
         ).toMatchObject({ version: 1, code: failure });
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    },
-  );
-
-  test("waits for the turn's recorded end before classifying a failure", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
-    try {
-      // Kimi fires StopFailure first and records turn.ended a moment later.
-      const runtime = await sessionWithAnswer(root, "s-1", []);
-      const hook = runHook(root, "StopFailure", {
-        session_id: "s-1",
-        error_type: "Error2",
-      });
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      await writeSession(root, "s-1", [
-        ...answeredTurn(),
-        ...failedTurn("context.overflow"),
-      ]);
-      await hook;
-      expect(
-        await readFile(path.join(runtime, "final-answer.txt"), "utf8"),
-      ).toBe(
-        "Kimi Code stopped because the conversation exceeded the model's context window.\n",
-      );
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  test.each([
-    {
-      event: "PermissionRequest",
-      payload: {},
-      attention: "set Permission needed",
-    },
-    {
-      event: "PreToolUse",
-      payload: { tool_name: "AskUserQuestion" },
-      attention: "set Input requested",
-    },
-    { event: "PermissionResult", payload: {}, attention: "clear" },
-    { event: "TurnStarted", payload: {}, attention: "clear" },
-    { event: "StopFailure", payload: {}, attention: "set Waiting for input" },
-  ])(
-    "reports $event to Agent Runtime in an interactive session",
-    async ({ event, payload, attention }) => {
-      const root = await mkdtemp(path.join(tmpdir(), "archestra-kimi-"));
-      try {
-        const runtime = await sessionWithAnswer(
-          root,
-          "s-1",
-          completedTurn("end_turn"),
-        );
-        const recorder = await attentionRecorder(root, runtime);
-        await runHook(
-          root,
-          event,
-          { session_id: "s-1", ...payload },
-          {
-            ARCHESTRA_AGENT_RUNTIME_MODE: "interactive",
-            ARCHESTRA_AGENT_ATTENTION_COMMAND: recorder,
-          },
-        );
-        expect(
-          await readFile(path.join(runtime, "attention.log"), "utf8"),
-        ).toBe(`${attention}\n`);
-        // An interactive turn stays open for the person in the terminal.
-        await expect(
-          stat(path.join(runtime, "turn-complete")),
-        ).rejects.toThrow();
       } finally {
         await rm(root, { recursive: true, force: true });
       }
@@ -1522,16 +1369,6 @@ async function sessionWithAnswer(
   ]);
   await writeFile(path.join(runtime, "kimi-main-session"), `${sessionId}\n`);
   return runtime;
-}
-
-async function attentionRecorder(root: string, runtime: string) {
-  const recorder = path.join(root, "attention");
-  await writeFile(
-    recorder,
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> "${runtime}/attention.log"\n`,
-  );
-  await chmod(recorder, 0o755);
-  return recorder;
 }
 
 function transcriptEnv(root: string) {

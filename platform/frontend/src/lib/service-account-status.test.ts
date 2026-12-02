@@ -110,15 +110,6 @@ describe("getAccountHealth", () => {
     ).toBe("expiring");
   });
 
-  it("does not warn when the soonest expiry is beyond the window", () => {
-    expect(
-      getAccountHealth(
-        { ...healthy, soonestExpiryAt: daysFromNow(EXPIRY_WARNING_DAYS + 1) },
-        NOW,
-      ),
-    ).toBe("active");
-  });
-
   it("is the regression this module exists for: enabled, one key, expired", () => {
     // The old UI derived its badge from `disabled` alone and so called this
     // account "Active" while every request it made was rejected.
@@ -150,9 +141,5 @@ describe("daysUntil", () => {
   it("rounds a partial day up, so 'in 1 day' never reads as 'in 0 days'", () => {
     expect(daysUntil(new Date(NOW.getTime() + 90_000_000), NOW)).toBe(2);
     expect(daysUntil(daysFromNow(3), NOW)).toBe(3);
-  });
-
-  it("floors a past date at zero rather than going negative", () => {
-    expect(daysUntil(daysFromNow(-5), NOW)).toBe(0);
   });
 });

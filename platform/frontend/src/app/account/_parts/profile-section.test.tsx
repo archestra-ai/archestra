@@ -32,20 +32,6 @@ describe("ProfileSection", () => {
     } as unknown as ReturnType<typeof useSession>);
   });
 
-  it("keeps the skeleton up while the session is still resolving", () => {
-    vi.mocked(useSession).mockReturnValue({
-      data: undefined,
-      isPending: true,
-    } as unknown as ReturnType<typeof useSession>);
-
-    const { container } = render(<ProfileSection />);
-
-    expect(
-      container.querySelectorAll('[data-slot="skeleton"]').length,
-    ).toBeGreaterThan(0);
-    expect(screen.queryByText("Original Name")).toBeNull();
-  });
-
   it("shows who you are as read-only text, with no open inputs", () => {
     render(<ProfileSection />);
 

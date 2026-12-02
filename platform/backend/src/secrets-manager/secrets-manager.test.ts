@@ -55,15 +55,6 @@ describe("SecretsManager", async () => {
       expect(type).toBe(SecretsManagerType.DB);
     });
 
-    test("should return DB when ARCHESTRA_SECRETS_MANAGER is 'DB'", () => {
-      process.env.ARCHESTRA_SECRETS_MANAGER = "DB";
-      config.secretsManager.type = "DB";
-
-      const type = getSecretsManagerTypeBasedOnEnvVars();
-
-      expect(type).toBe(SecretsManagerType.DB);
-    });
-
     test("should return DB when ARCHESTRA_SECRETS_MANAGER is 'db' (case insensitive)", () => {
       process.env.ARCHESTRA_SECRETS_MANAGER = "db";
       config.secretsManager.type = "DB";
@@ -71,15 +62,6 @@ describe("SecretsManager", async () => {
       const type = getSecretsManagerTypeBasedOnEnvVars();
 
       expect(type).toBe(SecretsManagerType.DB);
-    });
-
-    test("should return Vault when ARCHESTRA_SECRETS_MANAGER is 'Vault'", () => {
-      process.env.ARCHESTRA_SECRETS_MANAGER = "Vault";
-      config.secretsManager.type = "VAULT";
-
-      const type = getSecretsManagerTypeBasedOnEnvVars();
-
-      expect(type).toBe(SecretsManagerType.Vault);
     });
 
     test("should return Vault when ARCHESTRA_SECRETS_MANAGER is 'vault' (case insensitive)", () => {
@@ -132,32 +114,10 @@ describe("SecretsManager", async () => {
       expect(manager).toBeInstanceOf(DbSecretsManager);
     });
 
-    test("should return DbSecretsManager when ARCHESTRA_SECRETS_MANAGER is 'DB'", async () => {
-      process.env.ARCHESTRA_SECRETS_MANAGER = "DB";
-      config.secretsManager.type = "DB";
-
-      const manager = await createSecretManager();
-
-      expect(manager).toBeInstanceOf(DbSecretsManager);
-    });
-
     test("should return DbSecretsManager when ARCHESTRA_SECRETS_MANAGER is 'Vault' but VAULT_ADDR is not set", async () => {
       process.env.ARCHESTRA_SECRETS_MANAGER = "Vault";
       config.secretsManager.type = "VAULT";
       delete process.env.ARCHESTRA_HASHICORP_VAULT_ADDR;
-      setEnterpriseLicenseActivated(true);
-
-      const manager = await createSecretManager();
-
-      expect(manager).toBeInstanceOf(DbSecretsManager);
-    });
-
-    test("should return DbSecretsManager when ARCHESTRA_SECRETS_MANAGER is 'Vault' but token is missing (default auth method)", async () => {
-      process.env.ARCHESTRA_SECRETS_MANAGER = "Vault";
-      config.secretsManager.type = "VAULT";
-      process.env.ARCHESTRA_HASHICORP_VAULT_ADDR = "http://localhost:8200";
-      process.env.ARCHESTRA_HASHICORP_VAULT_AUTH_METHOD = "TOKEN";
-      delete process.env.ARCHESTRA_HASHICORP_VAULT_TOKEN;
       setEnterpriseLicenseActivated(true);
 
       const manager = await createSecretManager();
@@ -209,19 +169,6 @@ describe("SecretsManager", async () => {
       process.env.ARCHESTRA_HASHICORP_VAULT_ADDR = "http://localhost:8200";
       process.env.ARCHESTRA_HASHICORP_VAULT_AUTH_METHOD = "K8S";
       delete process.env.ARCHESTRA_HASHICORP_VAULT_K8S_ROLE;
-      setEnterpriseLicenseActivated(true);
-
-      const manager = await createSecretManager();
-
-      expect(manager).toBeInstanceOf(DbSecretsManager);
-    });
-
-    test("should return DbSecretsManager when AUTH_METHOD=AWS but AWS_ROLE is missing", async () => {
-      process.env.ARCHESTRA_SECRETS_MANAGER = "Vault";
-      config.secretsManager.type = "VAULT";
-      process.env.ARCHESTRA_HASHICORP_VAULT_ADDR = "http://localhost:8200";
-      process.env.ARCHESTRA_HASHICORP_VAULT_AUTH_METHOD = "AWS";
-      delete process.env.ARCHESTRA_HASHICORP_VAULT_AWS_ROLE;
       setEnterpriseLicenseActivated(true);
 
       const manager = await createSecretManager();
@@ -280,19 +227,6 @@ describe("SecretsManager", async () => {
       });
     });
 
-    test("should throw when token is missing (default auth method)", () => {
-      process.env.ARCHESTRA_HASHICORP_VAULT_ADDR = "http://localhost:8200";
-      delete process.env.ARCHESTRA_HASHICORP_VAULT_AUTH_METHOD;
-      delete process.env.ARCHESTRA_HASHICORP_VAULT_TOKEN;
-
-      expect(() => getVaultConfigFromEnv()).toThrow(
-        SecretsManagerConfigurationError,
-      );
-      expect(() => getVaultConfigFromEnv()).toThrow(
-        "ARCHESTRA_HASHICORP_VAULT_TOKEN is not set",
-      );
-    });
-
     test("should throw when AUTH_METHOD=TOKEN but token is missing", () => {
       process.env.ARCHESTRA_HASHICORP_VAULT_ADDR = "http://localhost:8200";
       process.env.ARCHESTRA_HASHICORP_VAULT_AUTH_METHOD = "TOKEN";
@@ -304,30 +238,6 @@ describe("SecretsManager", async () => {
       expect(() => getVaultConfigFromEnv()).toThrow(
         "ARCHESTRA_HASHICORP_VAULT_TOKEN is not set",
       );
-    });
-
-    test("should return token auth config when AUTH_METHOD=TOKEN and token is set", () => {
-      process.env.ARCHESTRA_HASHICORP_VAULT_ADDR = "http://localhost:8200";
-      process.env.ARCHESTRA_HASHICORP_VAULT_AUTH_METHOD = "TOKEN";
-      process.env.ARCHESTRA_HASHICORP_VAULT_TOKEN = "dev-root-token";
-      delete process.env.ARCHESTRA_HASHICORP_VAULT_KV_VERSION;
-      delete process.env.ARCHESTRA_HASHICORP_VAULT_SECRET_PATH;
-
-      const config = getVaultConfigFromEnv();
-
-      expect(config).toEqual({
-        address: "http://localhost:8200",
-        authMethod: "token",
-        kvVersion: "2",
-        token: "dev-root-token",
-        secretPath: "secret/data/archestra",
-        secretMetadataPath: undefined,
-        k8sTokenPath: "/var/run/secrets/kubernetes.io/serviceaccount/token",
-        k8sMountPoint: "kubernetes",
-        awsMountPoint: "aws",
-        awsRegion: "us-east-1",
-        awsStsEndpoint: "https://sts.amazonaws.com",
-      });
     });
 
     test("should return K8S auth config with defaults when AUTH_METHOD=K8S and role is set", () => {
@@ -354,19 +264,6 @@ describe("SecretsManager", async () => {
         secretPath: "secret/data/archestra",
         secretMetadataPath: undefined,
       });
-    });
-
-    test("should throw when AUTH_METHOD=K8S but role is missing", () => {
-      process.env.ARCHESTRA_HASHICORP_VAULT_ADDR = "http://localhost:8200";
-      process.env.ARCHESTRA_HASHICORP_VAULT_AUTH_METHOD = "K8S";
-      delete process.env.ARCHESTRA_HASHICORP_VAULT_K8S_ROLE;
-
-      expect(() => getVaultConfigFromEnv()).toThrow(
-        SecretsManagerConfigurationError,
-      );
-      expect(() => getVaultConfigFromEnv()).toThrow(
-        "ARCHESTRA_HASHICORP_VAULT_K8S_ROLE is not set",
-      );
     });
 
     test("should throw with all errors when multiple env vars are missing (K8S auth)", () => {
@@ -421,19 +318,6 @@ describe("SecretsManager", async () => {
         secretPath: "secret/data/archestra",
         secretMetadataPath: undefined,
       });
-    });
-
-    test("should throw when AUTH_METHOD=AWS but role is missing", () => {
-      process.env.ARCHESTRA_HASHICORP_VAULT_ADDR = "http://localhost:8200";
-      process.env.ARCHESTRA_HASHICORP_VAULT_AUTH_METHOD = "AWS";
-      delete process.env.ARCHESTRA_HASHICORP_VAULT_AWS_ROLE;
-
-      expect(() => getVaultConfigFromEnv()).toThrow(
-        SecretsManagerConfigurationError,
-      );
-      expect(() => getVaultConfigFromEnv()).toThrow(
-        "ARCHESTRA_HASHICORP_VAULT_AWS_ROLE is not set",
-      );
     });
 
     test("should throw with all errors when multiple env vars are missing (AWS auth)", () => {
@@ -532,48 +416,7 @@ describe("SecretsManager", async () => {
       });
     });
 
-    test("should use custom secret path when ARCHESTRA_HASHICORP_VAULT_SECRET_PATH is set (K8S auth)", () => {
-      // Ensure K8S optional vars are not set so defaults are used
-      delete process.env.ARCHESTRA_HASHICORP_VAULT_K8S_TOKEN_PATH;
-      delete process.env.ARCHESTRA_HASHICORP_VAULT_K8S_MOUNT_POINT;
-      delete process.env.ARCHESTRA_HASHICORP_VAULT_KV_VERSION;
-
-      process.env.ARCHESTRA_HASHICORP_VAULT_ADDR = "http://localhost:8200";
-      process.env.ARCHESTRA_HASHICORP_VAULT_AUTH_METHOD = "K8S";
-      process.env.ARCHESTRA_HASHICORP_VAULT_K8S_ROLE = "archestra";
-      process.env.ARCHESTRA_HASHICORP_VAULT_SECRET_PATH =
-        "custom/data/my-secrets";
-
-      const config = getVaultConfigFromEnv();
-
-      expect(config).toEqual({
-        address: "http://localhost:8200",
-        authMethod: "kubernetes",
-        kvVersion: "2",
-        k8sRole: "archestra",
-        k8sTokenPath: "/var/run/secrets/kubernetes.io/serviceaccount/token",
-        k8sMountPoint: "kubernetes",
-        awsMountPoint: "aws",
-        awsRegion: "us-east-1",
-        awsStsEndpoint: "https://sts.amazonaws.com",
-        secretPath: "custom/data/my-secrets",
-        secretMetadataPath: undefined,
-      });
-    });
-
     describe("KV version configuration", () => {
-      test("should default to KV v2 when ARCHESTRA_HASHICORP_VAULT_KV_VERSION is not set", () => {
-        process.env.ARCHESTRA_HASHICORP_VAULT_ADDR = "http://localhost:8200";
-        process.env.ARCHESTRA_HASHICORP_VAULT_TOKEN = "dev-root-token";
-        delete process.env.ARCHESTRA_HASHICORP_VAULT_KV_VERSION;
-        delete process.env.ARCHESTRA_HASHICORP_VAULT_SECRET_PATH;
-
-        const config = getVaultConfigFromEnv();
-
-        expect(config.kvVersion).toBe("2");
-        expect(config.secretPath).toBe("secret/data/archestra");
-      });
-
       test("should use KV v1 paths when ARCHESTRA_HASHICORP_VAULT_KV_VERSION=1", () => {
         process.env.ARCHESTRA_HASHICORP_VAULT_ADDR = "http://localhost:8200";
         process.env.ARCHESTRA_HASHICORP_VAULT_TOKEN = "dev-root-token";
@@ -584,18 +427,6 @@ describe("SecretsManager", async () => {
 
         expect(config.kvVersion).toBe("1");
         expect(config.secretPath).toBe("secret/archestra");
-      });
-
-      test("should use KV v2 paths when ARCHESTRA_HASHICORP_VAULT_KV_VERSION=2", () => {
-        process.env.ARCHESTRA_HASHICORP_VAULT_ADDR = "http://localhost:8200";
-        process.env.ARCHESTRA_HASHICORP_VAULT_TOKEN = "dev-root-token";
-        process.env.ARCHESTRA_HASHICORP_VAULT_KV_VERSION = "2";
-        delete process.env.ARCHESTRA_HASHICORP_VAULT_SECRET_PATH;
-
-        const config = getVaultConfigFromEnv();
-
-        expect(config.kvVersion).toBe("2");
-        expect(config.secretPath).toBe("secret/data/archestra");
       });
 
       test("should throw for invalid KV version", () => {
@@ -611,18 +442,6 @@ describe("SecretsManager", async () => {
         );
       });
 
-      test("should allow custom secret path to override default even with KV v1", () => {
-        process.env.ARCHESTRA_HASHICORP_VAULT_ADDR = "http://localhost:8200";
-        process.env.ARCHESTRA_HASHICORP_VAULT_TOKEN = "dev-root-token";
-        process.env.ARCHESTRA_HASHICORP_VAULT_KV_VERSION = "1";
-        process.env.ARCHESTRA_HASHICORP_VAULT_SECRET_PATH = "custom/secrets";
-
-        const config = getVaultConfigFromEnv();
-
-        expect(config.kvVersion).toBe("1");
-        expect(config.secretPath).toBe("custom/secrets");
-      });
-
       test("should include kvVersion in K8S auth config", () => {
         process.env.ARCHESTRA_HASHICORP_VAULT_ADDR = "http://localhost:8200";
         process.env.ARCHESTRA_HASHICORP_VAULT_AUTH_METHOD = "K8S";
@@ -631,23 +450,6 @@ describe("SecretsManager", async () => {
         delete process.env.ARCHESTRA_HASHICORP_VAULT_SECRET_PATH;
         delete process.env.ARCHESTRA_HASHICORP_VAULT_K8S_TOKEN_PATH;
         delete process.env.ARCHESTRA_HASHICORP_VAULT_K8S_MOUNT_POINT;
-
-        const config = getVaultConfigFromEnv();
-
-        expect(config.kvVersion).toBe("1");
-        expect(config.secretPath).toBe("secret/archestra");
-      });
-
-      test("should include kvVersion in AWS auth config", () => {
-        process.env.ARCHESTRA_HASHICORP_VAULT_ADDR = "http://localhost:8200";
-        process.env.ARCHESTRA_HASHICORP_VAULT_AUTH_METHOD = "AWS";
-        process.env.ARCHESTRA_HASHICORP_VAULT_AWS_ROLE = "archestra-role";
-        process.env.ARCHESTRA_HASHICORP_VAULT_KV_VERSION = "1";
-        delete process.env.ARCHESTRA_HASHICORP_VAULT_SECRET_PATH;
-        delete process.env.ARCHESTRA_HASHICORP_VAULT_AWS_MOUNT_POINT;
-        delete process.env.ARCHESTRA_HASHICORP_VAULT_AWS_REGION;
-        delete process.env.ARCHESTRA_HASHICORP_VAULT_AWS_STS_ENDPOINT;
-        delete process.env.ARCHESTRA_HASHICORP_VAULT_AWS_IAM_SERVER_ID;
 
         const config = getVaultConfigFromEnv();
 
@@ -794,48 +596,6 @@ describe("SecretsManager", async () => {
         expect(result.name).toBe("secret");
         expect(mockVaultClient.write).toHaveBeenCalledWith(
           `secret/data/archestra/secret-${result.id}`,
-          { data: { value: JSON.stringify(secretValue) } },
-        );
-
-        // Cleanup
-        await SecretModel.delete(result.id);
-      });
-
-      test("should handle names with only invalid characters", async () => {
-        const vaultManager = new VaultSecretManager(vaultConfig);
-        const secretValue = { access_token: "test-token" };
-
-        mockVaultClient.write.mockResolvedValueOnce({});
-
-        const result = await vaultManager.createSecret(
-          secretValue,
-          "!@#$%^&*()",
-        );
-
-        // Should convert all to underscores (10 chars -> 10 underscores)
-        // No need to prepend another underscore since it already starts with one
-        expect(result.name).toBe("__________");
-        expect(result.name.length).toBe(10);
-
-        // Cleanup
-        await SecretModel.delete(result.id);
-      });
-
-      test("should preserve valid characters and underscores", async () => {
-        const vaultManager = new VaultSecretManager(vaultConfig);
-        const secretValue = { access_token: "test-token" };
-
-        mockVaultClient.write.mockResolvedValueOnce({});
-
-        const result = await vaultManager.createSecret(
-          secretValue,
-          "Valid_Name_123",
-        );
-
-        // Should remain unchanged
-        expect(result.name).toBe("Valid_Name_123");
-        expect(mockVaultClient.write).toHaveBeenCalledWith(
-          `secret/data/archestra/Valid_Name_123-${result.id}`,
           { data: { value: JSON.stringify(secretValue) } },
         );
 

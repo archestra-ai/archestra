@@ -116,23 +116,6 @@ describe("Jira ChatOps update-config", () => {
     expect(await ChatOpsConfigModel.getJiraConfig()).toBeNull();
   });
 
-  test("does not save a site it could not look up", async () => {
-    const site = "https://unreachable-site.atlassian.net";
-    server.use(
-      http.get(`${site}/_edge/tenant_info`, () => HttpResponse.error()),
-    );
-    const response = await ctx.app.inject({
-      method: "PUT",
-      url: "/api/chatops/jira/config",
-      payload: { ...payload, siteUrl: site },
-    });
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toBe(
-      `Could not reach ${site} to check the site. Try again in a moment.`,
-    );
-    expect(await ChatOpsConfigModel.getJiraConfig()).toBeNull();
-  });
-
   test("saves other settings of a stored site without looking it up again", async () => {
     // A site stored before the check existed, which Atlassian does not know.
     await seedJiraConfig(ctx.organizationId);

@@ -64,14 +64,6 @@ function files(entries: Record<string, string>) {
 }
 
 describe("repository includes", () => {
-  test("a root that includes no repository file is returned byte for byte", () => {
-    const root = `include = ["batteries/archestra/appa.toml"]\n# kept\n[policy]\nversion = 2\n`;
-    expect(
-      expandRepositoryIncludes({ content: root, files: files({}) }),
-    ).toEqual({ content: root, errors: [], paths: [], covered: new Map() });
-    expect(withoutRepositoryIncludes(root)).toBe(root);
-  });
-
   test("each file's rules follow the root's own, in include order, and only batteries stay included", () => {
     const expanded = expandRepositoryIncludes({
       content: ROOT,

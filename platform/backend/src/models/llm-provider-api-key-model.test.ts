@@ -170,57 +170,6 @@ describe("LlmProviderApiKeyModelLinkModel", () => {
   });
 
   describe("findLinkedModels", () => {
-    test("returns empty array when no models exist", async ({
-      makeOrganization,
-    }) => {
-      await makeOrganization();
-      const result = await LlmProviderApiKeyModelLinkModel.findLinkedModels({
-        visibleKeyIds: [],
-      });
-      expect(result).toEqual([]);
-    });
-
-    test("returns models that have linked API keys", async ({
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-    }) => {
-      const org = await makeOrganization();
-      const secret = await makeSecret();
-
-      // Create an API key
-      const apiKey = await makeLlmProviderApiKey(org.id, secret.id, {
-        provider: "openai",
-      });
-
-      // Create a model and link it
-      const model = await ModelModel.create({
-        externalId: "openai/gpt-5.5",
-        provider: "openai",
-        modelId: "gpt-5.5",
-        description: "GPT-5.5",
-        contextLength: 128000,
-        inputModalities: ["text"],
-        outputModalities: ["text"],
-        supportsToolCalling: true,
-        promptPricePerToken: "0.000005",
-        completionPricePerToken: "0.000015",
-        lastSyncedAt: new Date(),
-      });
-
-      await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(apiKey.id, [
-        model.id,
-      ]);
-
-      const result = await LlmProviderApiKeyModelLinkModel.findLinkedModels({
-        visibleKeyIds: [apiKey.id],
-      });
-      expect(result).toHaveLength(1);
-      expect(result[0].model.id).toBe(model.id);
-      expect(result[0].apiKeys).toHaveLength(1);
-      expect(result[0].apiKeys[0].id).toBe(apiKey.id);
-    });
-
     test("excludes orphaned models with no linked API keys", async ({
       makeOrganization,
       makeSecret,

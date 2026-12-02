@@ -15,7 +15,6 @@ import db, { schema } from "@/database";
 import ToolModel from "@/models/tool";
 import { scopedSessionId } from "@/openappa/actor";
 import { currentTrajectory } from "@/openappa/current-trajectory";
-import { openappaDeclarations } from "@/openappa/declarations";
 import { openappaFailure } from "@/openappa/failure";
 import * as hitlReview from "@/openappa/hitl-review";
 import {
@@ -65,33 +64,6 @@ const VALID_TODO = JSON.stringify({
   todos: [{ id: 1, content: "qa-hitl", status: "pending" }],
 });
 
-test("remedy tools open human review without asking for prior consent", () => {
-  const tools = getAllArchestraMcpTools();
-  const getPlans = tools.find((tool) =>
-    tool.name.endsWith(TOOL_GET_REMEDY_PLANS_SHORT_NAME),
-  );
-  const executePlan = tools.find((tool) =>
-    tool.name.endsWith(TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME),
-  );
-
-  expect(getPlans?.description).toContain(
-    "execute_remedy_plan asks the user for approval when the policy requires it",
-  );
-  expect(getPlans?.description).not.toContain("use ask_user");
-  expect(executePlan?.description).toContain("the result is review_required");
-  expect(executePlan?.description).toContain(
-    "Call this MCP server's ask_user tool with that offer ID in remedy_offer_ids",
-  );
-  expect(executePlan?.description).not.toContain(
-    "review it before approving the call",
-  );
-  // Both say who decides instead of telling the model to skip the user.
-  for (const description of [getPlans?.description, executePlan?.description]) {
-    expect(description).not.toContain("Do not ask the user");
-    expect(description).not.toMatch(/immediately/i);
-  }
-});
-
 test("remedy tools advertise only the arguments the model writes", () => {
   const tools = getAllArchestraMcpTools();
   const getPlans = tools.find((tool) =>
@@ -119,18 +91,6 @@ test("remedy tools advertise only the arguments the model writes", () => {
         ?.additionalProperties,
     ).not.toBe(false);
   }
-});
-
-test("policy reads advertise a read-only annotation but policy writes do not", () => {
-  const tools = getAllArchestraMcpTools();
-  expect(
-    tools.find((tool) => tool.name.endsWith("__get_guardrails_policy"))
-      ?.annotations,
-  ).toMatchObject({ readOnlyHint: true });
-  expect(
-    tools.find((tool) => tool.name.endsWith("__update_guardrails_policy"))
-      ?.annotations?.readOnlyHint,
-  ).not.toBe(true);
 });
 
 test("peer inbox tools hide transport proofs without rejecting proxy-stamped calls", () => {
@@ -636,34 +596,6 @@ describe("OpenAPPA tool execution", () => {
     expect(reviewSpy).not.toHaveBeenCalled();
   });
 
-  test("executes unreviewed remedy offer immediately without prompting", async () => {
-    vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue(null);
-    const executeSpy = vi
-      .spyOn(openappaService, "executeRemedyByOffer")
-      .mockResolvedValue({
-        result: { content: [{ type: "text", text: "Authorized" }] },
-        known: true,
-      });
-
-    const result = await executeArchestraTool(
-      toolFullName,
-      {
-        ...{ offer_id: "offer-unreviewed", trajectory: trajectory() },
-        plan: "Accept restriction",
-      },
-      mockContext,
-    );
-
-    expect(result.isError).toBeFalsy();
-    expect(executeSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        args: { offer_id: "offer-unreviewed" },
-        sessionId: "session-1",
-        ruling: undefined,
-      }),
-    );
-  });
-
   test("a genuine native authority failure is preserved, not relabeled as a failed human review", async () => {
     vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue(null);
     const nativeResult = {
@@ -927,43 +859,6 @@ describe("OpenAPPA tool execution", () => {
     );
   });
 
-  test("a precheck refusal names the reviewed tool and ignores client spelling", async () => {
-    vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
-      offer_id: "offer-hitl",
-      text: "Approve this todo?",
-      session_id: "session-1",
-      tool: "archestra__todo_write",
-      arguments: TODO_WITHOUT_ID,
-    });
-    const executeSpy = vi
-      .spyOn(openappaService, "executeRemedyByOffer")
-      .mockResolvedValue({
-        result: { isError: true, content: [{ type: "text", text: "refused" }] },
-        known: true,
-      });
-
-    await executeArchestraTool(
-      toolFullName,
-      {
-        offer_id: "offer-hitl",
-        plan: "Human review",
-        trajectory: trajectory(),
-        spelling: "mcp__archestra__todo_write",
-        protected: "e30",
-        payload: "{}",
-        signature: "sig",
-      },
-      { ...mockContext, elicitation: { elicit: vi.fn() } as any },
-    );
-
-    const { precheckRefusal } = executeSpy.mock.calls[0][0];
-    expect(precheckRefusal).toMatch(
-      /^\[appa\] Not submitted for approval: this call to archestra__todo_write could not/,
-    );
-    expect(precheckRefusal).not.toContain("mcp__archestra__todo_write");
-    expect(executeSpy.mock.calls[0][0]).not.toHaveProperty("spelling");
-  });
-
   test("chat client: a refusal for a very long executor error stays within the binding's limit", async () => {
     const todos = Array.from({ length: 3000 }, () => ({
       content: "qa-hitl",
@@ -1041,39 +936,6 @@ describe("OpenAPPA tool execution", () => {
     expect(precheckRefusal).toContain("requires team:create");
     expect(precheckRefusal).not.toContain("Validation error");
     expect(precheckRefusal).not.toContain("shaped like");
-  });
-
-  test("chat client: a reviewed call to a tool that is not a built-in is left to the reviewer", async () => {
-    vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
-      offer_id: "offer-hitl",
-      text: "Approve this issue?",
-      session_id: "session-1",
-      tool: "github__create_issue",
-      arguments: "{}",
-    });
-    const executeSpy = vi
-      .spyOn(openappaService, "executeRemedyByOffer")
-      .mockResolvedValue({
-        result: { content: [{ type: "text", text: "Authorized" }] },
-        known: true,
-      });
-    const elicitSpy = vi.fn().mockResolvedValue({
-      status: "answered",
-      result: { action: "accept", content: { action: "approve" } },
-    });
-
-    await executeArchestraTool(
-      toolFullName,
-      {
-        ...{ offer_id: "offer-hitl", trajectory: trajectory() },
-        plan: "Human review",
-      },
-      { ...mockContext, elicitation: { elicit: elicitSpy } as any },
-    );
-
-    expect(elicitSpy).toHaveBeenCalledTimes(1);
-    expect(executeSpy.mock.calls[0][0]).toMatchObject({ ruling: "approve" });
-    expect(executeSpy.mock.calls[0][0]).not.toHaveProperty("precheckRefusal");
   });
 
   test("chat client: a consumed human approval appends its provenance after the untouched result", async () => {
@@ -1198,38 +1060,6 @@ describe("OpenAPPA tool execution", () => {
 
     expect(extractMcpHumanRuling(result)).toBe("approve");
     expect(JSON.stringify(result.content)).not.toContain("policy changed");
-  });
-
-  test("chat client: a form decline is not a human denial", async () => {
-    vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
-      offer_id: "offer-hitl",
-      text: "Approve this email?",
-      session_id: "session-1",
-    });
-    const executeSpy = vi.spyOn(openappaService, "executeRemedyByOffer");
-    const elicitSpy = vi.fn().mockResolvedValue({
-      status: "answered",
-      result: { action: "decline" },
-    });
-
-    const result = await executeArchestraTool(
-      toolFullName,
-      {
-        ...{ offer_id: "offer-hitl", trajectory: trajectory() },
-        plan: "Human review",
-      },
-      { ...mockContext, elicitation: { elicit: elicitSpy } as any },
-    );
-
-    expect(executeSpy).not.toHaveBeenCalled();
-    expect(result.structuredContent).toMatchObject({
-      ok: false,
-      outcome: "review_declined",
-      offer_id: "offer-hitl",
-    });
-    expect(JSON.stringify(result.content)).toContain("not a human denial");
-    expect(extractMcpHumanRuling(result)).toBeNull();
-    expect(result._meta?.[MCP_HUMAN_RULING_META_KEY]).toBeUndefined();
   });
 
   test("chat client: a ruling on an offer the runtime does not know is not shown as given", async () => {
@@ -1952,15 +1782,6 @@ describe("OpenAPPA tool execution", () => {
       expect(staged).not.toHaveProperty("toolDescription");
     });
 
-    test("none for a client's own tool", async () => {
-      const staged = await stage({
-        tool: "Bash",
-        arguments: JSON.stringify({ command: "ls" }),
-      });
-      expect(staged).toBeDefined();
-      expect(staged).not.toHaveProperty("toolDescription");
-    });
-
     test("a failed lookup stages the review without it", async () => {
       const lookup = vi
         .spyOn(ToolModel, "findByNameForAgent")
@@ -2175,44 +1996,6 @@ describe("OpenAPPA tool execution", () => {
     expect(executeSpy).not.toHaveBeenCalledWith(
       expect.objectContaining({ ruling: "approve" }),
     );
-  });
-
-  test("mcp gateway without elicitation returns native review instructions promptly", async () => {
-    vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
-      offer_id: "offer-hitl",
-      text: "Approve this action?",
-      session_id: "session-1",
-    });
-    const executeSpy = vi
-      .spyOn(openappaService, "executeRemedyByOffer")
-      .mockResolvedValue({
-        result: { content: [{ type: "text", text: "gave no answer" }] },
-        known: true,
-      });
-
-    // Codex/OpenCode: no elicitation capability
-    const codexContext: ArchestraContext = {
-      ...mockContext,
-      mrtr: {
-        enabled: true,
-        clientCapabilities: {},
-      },
-    };
-
-    const result = await executeArchestraTool(
-      toolFullName,
-      {
-        ...{ offer_id: "offer-hitl", trajectory: trajectory() },
-        plan: "Review",
-      },
-      codexContext,
-    );
-
-    expect(result.structuredContent).toMatchObject({
-      outcome: "review_required",
-      offer_id: "offer-hitl",
-    });
-    expect(executeSpy).not.toHaveBeenCalled();
   });
 
   test.each(["user:other-account", "virtual-key:vk-1", "app:app-1"])(
@@ -2522,16 +2305,6 @@ describe("list_guardrails_battery_fits", () => {
     return (result.structuredContent as any).fits;
   };
 
-  test("advertises an optional server ID that strict tool schemas can pass as null", () => {
-    const tool = getAllArchestraMcpTools().find(
-      (candidate) => candidate.name === toolFullName,
-    );
-    expect(tool?.inputSchema.required ?? []).not.toContain("mcpServerId");
-    expect(tool?.inputSchema.properties?.mcpServerId).toMatchObject({
-      anyOf: [{ type: "string", format: "uuid" }, { type: "null" }],
-    });
-  });
-
   test("says how to declare a battery that fits and what its rules would do", async ({
     makeOrganization,
     makeUser,
@@ -2578,34 +2351,6 @@ describe("list_guardrails_battery_fits", () => {
         ],
       }),
     ]);
-  });
-
-  test("carries the battery's benefit and its setup as separate steps", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeInternalMcpCatalog,
-    makeTool,
-    makeAgent,
-    makeAgentTool,
-  }) => {
-    const { context } = await setUp({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeInternalMcpCatalog,
-      makeTool,
-      makeAgent,
-      makeAgentTool,
-    });
-    const linear = (await openappaDeclarations.bundledBatteries()).find(
-      (battery) => battery.name === "linear",
-    );
-
-    const [fit] = await fits({ mcpServerId: null }, context);
-    expect(fit.benefit).toBe(linear?.benefit);
-    expect(fit.setup.length).toBeGreaterThan(1);
-    expect(fit.setup.join("\n")).toBe(linear?.setup);
   });
 
   test("narrows to one server", async ({

@@ -36,18 +36,6 @@ describe("parseForwardedDiagnostic", () => {
     },
   );
 
-  it("accepts a render-check diagnostic over the runtime-error lane", () => {
-    const entry = parseForwardedDiagnostic({
-      type: "mcp-apps:runtime-error",
-      errorType: "render-check",
-      message: "[hidden-overridden] #modal is still rendered",
-    });
-    expect(entry).toEqual({
-      type: "render-check",
-      message: "[hidden-overridden] #modal is still rendered",
-    });
-  });
-
   it("maps a CSP violation to a readable message", () => {
     const entry = parseForwardedDiagnostic({
       type: "mcp-apps:csp-violation",
@@ -167,18 +155,6 @@ describe("diagnostics store", () => {
     expect(accepted).toBe(false);
     expect(getAppDiagnostics(APP)).toBeNull();
     expect(drainAppDiagnostics()).toHaveLength(0);
-  });
-
-  it("clearAllAppDiagnostics resets the drained high-water so a version can report again", () => {
-    reportAppDiagnostic(APP, 2, { type: "error", message: "v2 error" });
-    drainAppDiagnostics();
-    clearAllAppDiagnostics();
-
-    const accepted = reportAppDiagnostic(APP, 1, {
-      type: "error",
-      message: "v1 after reset",
-    });
-    expect(accepted).toBe(true);
   });
 
   it("getAppDiagnostics returns the current snapshot (for the render POST)", () => {

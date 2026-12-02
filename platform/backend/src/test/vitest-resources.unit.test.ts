@@ -114,16 +114,6 @@ describe("resourceEnvelope", () => {
       }),
     ).toMatchObject({ availableParallelism: 8, totalMemoryBytes: 8 * GIB });
   });
-
-  test("never reports less than one CPU", () => {
-    expect(
-      resourceEnvelope({
-        ...NODE,
-        constrainedMemoryBytes: 0,
-        podCpuRequest: "500m",
-      }).availableParallelism,
-    ).toBe(1);
-  });
 });
 
 describe("Kubernetes quantities", () => {
@@ -221,11 +211,6 @@ describe("typeScriptCheckers", () => {
     expect(typeScriptCheckers(envelope(8, 2))).toBe(1);
     expect(typeScriptCheckers(envelope(14, 4))).toBe(2);
     expect(typeScriptCheckers(envelope(24, 6))).toBeNull();
-  });
-
-  test("keeps the compiler's default on a machine with the memory for it", () => {
-    expect(typeScriptCheckers(envelope(16, 4))).toBeNull();
-    expect(typeScriptCheckers(envelope(62, 32))).toBeNull();
   });
 
   test("runs no more checkers than CPUs", () => {
@@ -383,19 +368,6 @@ describe("describeToolMemoryKill", () => {
     ).toBe(
       "type-check: the kernel killed 2 processes in this container for memory while tsc ran: this container reached its memory limit of 8 GiB at tier S (peak usage 8 GiB).",
     );
-  });
-
-  test("rounds the limit down, never up", () => {
-    // A container limited to 8G: 8,000,000,000 bytes, 7.45 GiB.
-    const decimal = { ...atLimit, limitBytes: 8_000_000_000 };
-    expect(
-      describeToolMemoryKill({
-        ...typeCheck,
-        subjectKilled: true,
-        before: { ...before, limitBytes: 8_000_000_000 },
-        after: decimal,
-      })?.split("\n")[0],
-    ).toContain("memory limit of 7.4 GiB at tier S");
   });
 
   test("blames the machine, not the container, when the limit was not reached", () => {

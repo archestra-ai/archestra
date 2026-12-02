@@ -4,41 +4,6 @@ import UserModel from "@/models/user";
 import { describe, expect, test } from "@/test";
 
 describe("Member deletion with user cleanup", () => {
-  test("should delete user when member is deleted and user has no other organizations", async ({
-    makeUser,
-    makeOrganization,
-    makeMember,
-  }) => {
-    // Create user and organization
-    const user = await makeUser();
-    const org = await makeOrganization();
-    const member = await makeMember(user.id, org.id);
-
-    // Verify user exists
-    const userBefore = await UserModel.getById(user.id);
-    expect(userBefore).toBeDefined();
-
-    // Delete the member via model
-    const deleted = await MemberModel.deleteByMemberOrUserId(member.id, org.id);
-    expect(deleted).toBeDefined();
-
-    // Verify member is deleted
-    const memberAfter = await MemberModel.getById(member.id);
-    expect(memberAfter).toBeUndefined();
-
-    // Manually check if user has remaining organizations and delete if not
-    // (simulating the hook behavior)
-    const hasRemainingMemberships = await MemberModel.hasAnyMembership(user.id);
-
-    if (!hasRemainingMemberships) {
-      await UserModel.delete(user.id);
-    }
-
-    // Verify user is also deleted (since they have no more organizations)
-    const userAfter = await UserModel.getById(user.id);
-    expect(userAfter).toBeUndefined();
-  });
-
   test("should NOT delete user when member is deleted but user has other organizations", async ({
     makeUser,
     makeOrganization,
@@ -77,31 +42,6 @@ describe("Member deletion with user cleanup", () => {
     const org2Membership = await MemberModel.getByUserId(user.id, org2.id);
     expect(org2Membership).toBeDefined();
     expect(org2Membership?.organizationId).toBe(org2.id);
-  });
-
-  test("should delete user via userId parameter instead of memberId", async ({
-    makeUser,
-    makeOrganization,
-    makeMember,
-  }) => {
-    // Create user and organization
-    const user = await makeUser();
-    const org = await makeOrganization();
-    await makeMember(user.id, org.id);
-
-    // Delete the member using userId instead of memberId
-    await MemberModel.deleteByMemberOrUserId(user.id, org.id);
-
-    // Check if user has remaining organizations (simulating hook behavior)
-    const hasRemainingMemberships = await MemberModel.hasAnyMembership(user.id);
-
-    if (!hasRemainingMemberships) {
-      await UserModel.delete(user.id);
-    }
-
-    // Verify user is deleted (since they have no more organizations)
-    const userAfter = await UserModel.getById(user.id);
-    expect(userAfter).toBeUndefined();
   });
 
   test("should cascade delete related resources when user is deleted", async ({

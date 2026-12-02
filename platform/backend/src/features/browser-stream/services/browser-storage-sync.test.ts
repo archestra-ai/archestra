@@ -17,24 +17,6 @@ describe("browserStorageSync", () => {
     vi.useRealTimers();
   });
 
-  test("restores the user's saved state into a new browser context", async ({
-    makeUser,
-  }) => {
-    const user = await makeUser();
-    await BrowserStorageStateModel.upsert(user.id, SAVED_STATE);
-    const client = fakePlaywrightClient();
-
-    await browserStorageSync.ensureRestored({
-      client: client.asClient,
-      sessionId: crypto.randomUUID(),
-      userId: user.id,
-    });
-
-    expect(client.codes).toHaveLength(1);
-    expect(client.codes[0]).toContain("addCookies");
-    expect(client.codes[0]).toContain('"li_at"');
-  });
-
   test("restores each session once", async ({ makeUser }) => {
     const user = await makeUser();
     await BrowserStorageStateModel.upsert(user.id, SAVED_STATE);

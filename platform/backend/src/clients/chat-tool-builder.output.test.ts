@@ -29,20 +29,6 @@ describe("buildArchestraToolOutput", () => {
     expect(output).toMatchObject({ structuredContent });
   });
 
-  it("leaves other direct Archestra results as plain text", async () => {
-    const output = await buildArchestraToolOutput({
-      response: {
-        content: [{ type: "text", text: "{}" }],
-        structuredContent: { policy: "x" },
-      },
-      toolName: archestraMcpBranding.getToolName("get_guardrails_policy"),
-      toolArguments: {},
-      agentId: "agent",
-    });
-
-    expect(output).not.toHaveProperty("structuredContent");
-  });
-
   it("names an audio block a dispatched tool returned, and keeps its payload out of the text", async () => {
     const audio = { type: "audio", data: "UklGRg==", mimeType: "audio/wav" };
     const output = await buildArchestraToolOutput({

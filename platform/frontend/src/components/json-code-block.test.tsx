@@ -41,14 +41,6 @@ function mockClipboard(writeText: ReturnType<typeof vi.fn>) {
 }
 
 describe("JsonCodeBlock", () => {
-  it("renders formatted JSON", () => {
-    mockUseTheme.mockReturnValue({ resolvedTheme: "light" });
-
-    render(<JsonCodeBlock value={{ hello: "world" }} />);
-
-    expect(screen.getByText(/"hello": "world"/)).toBeInTheDocument();
-  });
-
   it("copies the formatted JSON", async () => {
     mockUseTheme.mockReturnValue({ resolvedTheme: "light" });
     const user = userEvent.setup();

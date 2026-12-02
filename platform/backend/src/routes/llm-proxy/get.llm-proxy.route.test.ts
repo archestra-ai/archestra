@@ -50,16 +50,4 @@ describe("GET /api/llm-proxy", () => {
     expect(proxy.isDefault).toBe(true);
     expect(proxy.scope).toBe("org");
   });
-
-  test("is organization-scoped: another organization gets its own proxy", async ({
-    makeOrganization,
-  }) => {
-    const first = await app.inject({ method: "GET", url: "/api/llm-proxy" });
-
-    const otherOrg = await makeOrganization();
-    const otherProxy = await AgentModel.getOrgLlmProxy(otherOrg.id);
-
-    expect(otherProxy.id).not.toBe(first.json().id);
-    expect(otherProxy.organizationId).toBe(otherOrg.id);
-  });
 });

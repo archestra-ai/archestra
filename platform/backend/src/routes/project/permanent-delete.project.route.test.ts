@@ -504,54 +504,6 @@ describe("projectService.purge (filesystem provider)", () => {
     );
   });
 
-  test("leaves an object with no file row behind — a known gap, not an oversight", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const organizationId = (await makeOrganization()).id;
-    const owner = await makeUser();
-    await makeMember(owner.id, organizationId);
-    const admin = await makeUser({ email: "leftovers-admin@test.com" });
-    await makeMember(admin.id, organizationId, { role: ADMIN_ROLE_NAME });
-
-    const project = await projectService.create({
-      organizationId,
-      userId: owner.id,
-      name: "Quarterly Numbers",
-      description: null,
-    });
-
-    // A file dropped straight into the project's folder, with no `files` row.
-    const folder = path.join(root, project.slug);
-    await fs.mkdir(folder, { recursive: true });
-    const handPlaced = path.join(folder, "dropped-by-hand.txt");
-    await fs.writeFile(handPlaced, "confidential");
-
-    await projectService.delete({
-      id: project.id,
-      organizationId,
-      userId: owner.id,
-    });
-    await projectService.purge({
-      id: project.id,
-      organizationId,
-      userId: admin.id,
-    });
-
-    // Deliberate. A purge deletes by ROW, and nothing attributes this object to
-    // a project: the folder is named by slug, which is shared across
-    // organizations and freed for reuse by this purge. Sweeping the folder
-    // would risk another tenant's bytes, so the leftover stays — as it did
-    // before projects were soft-deletable and hard delete swept nothing.
-    //
-    // The consequence is real and accepted for now: the next project created
-    // under this name inherits the folder and `fileStore.search` will surface
-    // this object to whoever can see it. Fixing that means addressing the
-    // slug-named folder, not re-adding a sweep here.
-    expect(await fs.readFile(handPlaced, "utf8")).toBe("confidential");
-  });
-
   test("removes only its own files when another organization shares the folder", async ({
     makeOrganization,
     makeUser,

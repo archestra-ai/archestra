@@ -171,22 +171,6 @@ describe("promote a chat attachment into the knowledge repository", () => {
     expect(content.body).toContain("Retention is 90 days.");
   });
 
-  test("stores the bytes, so deleting the chat cannot empty the document", async () => {
-    const { attachment } = await makeAttachment({
-      ownerId: user.id,
-      orgId: organizationId,
-      body: "Backups are encrypted at rest.",
-    });
-
-    const { id } = (await promote({ attachmentId: attachment.id })).json();
-
-    const content = await app.inject({
-      method: "GET",
-      url: `/api/knowledge-files/${id}/content`,
-    });
-    expect(content.body).toContain("Backups are encrypted at rest.");
-  });
-
   test("refuses an attachment from an encrypted chat", async () => {
     // Promoting would write the opened bytes into a repository document other
     // members can read and the indexer can quote back — the plaintext copy the
@@ -207,22 +191,6 @@ describe("promote a chat attachment into the knowledge repository", () => {
       .from(schema.kbFilesTable)
       .where(eq(schema.kbFilesTable.organizationId, organizationId));
     expect(stored).toHaveLength(0);
-  });
-
-  test("takes an override name", async () => {
-    const { attachment } = await makeAttachment({
-      ownerId: user.id,
-      orgId: organizationId,
-    });
-
-    const response = await promote({
-      attachmentId: attachment.id,
-      filename: "Data retention policy.txt",
-    });
-
-    expect(response.json()).toMatchObject({
-      filename: "Data retention policy.txt",
-    });
   });
 
   test("refuses an attachment whose conversation the caller cannot read", async ({

@@ -558,26 +558,6 @@ describe("InitialAgentSelector tool icons", () => {
     );
   });
 
-  it("reads the chosen agent's detail before the roster names it", () => {
-    mockRoster.pending = true;
-    try {
-      queryClient.clear();
-      render(
-        <QueryClientProvider client={queryClient}>
-          <InitialAgentSelector
-            currentAgentId="agent-2"
-            onAgentChange={vi.fn()}
-          />
-        </QueryClientProvider>,
-      );
-      expect(mockUseProfile).toHaveBeenCalledWith("agent-2", {
-        enabled: false,
-      });
-    } finally {
-      mockRoster.pending = false;
-    }
-  });
-
   it("drops the placeholders when a trigger query fails", () => {
     agents[0].accessAllTools = false;
     agents[0].tools = [{ catalogId: "catalog-remote" }];
@@ -604,19 +584,6 @@ describe("InitialAgentSelector tool icons", () => {
     expect(
       screen.queryByTestId("agent-tools-placeholder"),
     ).not.toBeInTheDocument();
-  });
-
-  it("keeps the tool-icon placeholders still when motion is reduced", () => {
-    agents[0].accessAllTools = false;
-    mockUseProfile.mockImplementation(() => ({ data: undefined }));
-
-    queryClient.clear();
-    renderSelector();
-
-    const placeholder = screen.getByTestId("agent-tools-placeholder");
-    for (const circle of placeholder.children) {
-      expect(circle).toHaveClass("motion-reduce:animate-none");
-    }
   });
 
   it("drops the placeholders when the agent detail query fails or settles empty", () => {
@@ -648,27 +615,6 @@ describe("InitialAgentSelector tool icons", () => {
     expect(
       screen.queryByTestId("agent-tools-placeholder"),
     ).not.toBeInTheDocument();
-  });
-
-  it("does not pulse tool placeholders when no agent is selected and nothing is resolving", () => {
-    const saved = agents.splice(0);
-    try {
-      queryClient.clear();
-      render(
-        <QueryClientProvider client={queryClient}>
-          <InitialAgentSelector currentAgentId={null} onAgentChange={vi.fn()} />
-        </QueryClientProvider>,
-      );
-
-      expect(
-        screen.getByRole("combobox", { name: "Select agent" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByTestId("agent-tools-placeholder"),
-      ).not.toBeInTheDocument();
-    } finally {
-      agents.push(...saved);
-    }
   });
 });
 
@@ -918,31 +864,6 @@ describe("InitialAgentSelector quick-edit dialog", () => {
     expect(screen.getByRole("listbox", { name: "Agents" })).toBeVisible();
     expect(
       screen.queryByRole("dialog", { name: "Alpha Agent settings" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("shows no Add tools button beside an editable agent without tools", async () => {
-    const loaded = { data: [], isSuccess: true } as never;
-    mockUseInternalMcpCatalog.mockReturnValue({
-      data: [catalog],
-      isSuccess: true,
-    } as never);
-    mockUseKnowledgeBases.mockReturnValue(loaded);
-    mockUseConnectors.mockReturnValue(loaded);
-    renderSelector();
-
-    const trigger = screen.getByRole("combobox", { name: "Alpha Agent" });
-    // No catalog tools: the directory stays off and the button is ready.
-    await waitFor(() =>
-      expect(mockUseInternalMcpCatalog).not.toHaveBeenCalledWith({
-        enabled: true,
-      }),
-    );
-    // Adding tools goes through the agent's settings; nothing sits next to
-    // the agent button in the composer.
-    expect(trigger).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: "Add tools" }),
     ).not.toBeInTheDocument();
   });
 

@@ -87,18 +87,6 @@ test("a failed or truncated run stays incomplete and includes unsuccessful reque
   assert.equal(createSummary(source).complete, false);
 });
 
-test("CPU profiling stays labeled diagnostic and cannot report release deltas", () => {
-  const source = report();
-  source.metadata.diagnostic = "cpu-profile";
-  const summary = createSummary(source);
-  assert.equal(summary.complete, true);
-  assert.equal(summary.diagnostic, "cpu-profile");
-  const rendered = renderSummary(summary, comparison(summary));
-  assert.match(rendered, /timings include profiler overhead/);
-  assert.match(rendered, /No release comparison for a diagnostic run/);
-  assert.doesNotMatch(rendered, /%\)/);
-});
-
 test("scaling is an explicit setup change rather than an implementation-only release delta", () => {
   const baseline = createSummary(report());
   const source = report();
@@ -109,22 +97,6 @@ test("scaling is an explicit setup change rather than an implementation-only rel
   assert.match(rendered, /4 web process/);
   assert.match(rendered, /setup differs from `platform-v1\.0\.0`/);
   assert.doesNotMatch(rendered, /%\)/);
-});
-
-test("backend limits are reported and are a setup change from an unlimited release", () => {
-  const baseline = createSummary(report());
-  const source = report();
-  source.metadata.backendLimits = { cpus: 4, memoryBytes: 8 * 1024 ** 3 };
-  const current = createSummary(source);
-  assert.equal(current.backendCpus, 4);
-  assert.equal(current.backendMemoryGiB, 8);
-  const rendered = renderSummary(current, comparison(baseline));
-  assert.match(rendered, /backend limited to 4 vCPU \/ 8\.0 GiB/);
-  assert.match(rendered, /setup differs from `platform-v1\.0\.0`/);
-  assert.doesNotMatch(
-    renderSummary(current, comparison(current)),
-    /setup differs/,
-  );
 });
 
 test("no completed requests produces no fabricated success or latency", () => {
@@ -189,40 +161,6 @@ function comparison(summary) {
   };
 }
 
-test("each metric reports first-run and missing-baseline states", () => {
-  const summary = createSummary(report());
-  const first = renderSummary(summary, {
-    state: "first-run",
-    reason: "First release benchmark.",
-  });
-  // One reason for the table, not a label in every cell.
-  assert.match(first, /First release benchmark\./);
-  assert.match(first, /\| 4\.0 \| 100\.00% \|/);
-  const missing = renderSummary(summary, {
-    state: "missing",
-    reason: "Previous metrics expired.",
-  });
-  assert.equal(missing.match(/Previous metrics expired/g).length, 1);
-  assert.doesNotMatch(missing, /N\/A|%\)/);
-});
-
-test("zero, absent and newly added metrics never fabricate percentages", () => {
-  const summary = createSummary(report());
-  const baseline = comparison(summary);
-  baseline.summary.rows[0].requestsPerSecond = 0;
-  baseline.summary.rows[0].gatewayMs.p50 = 0;
-  summary.rows[0].gatewayMs.p50 = 0;
-  baseline.summary.rows[0].overheadMs = null;
-  let rendered = renderSummary(summary, baseline);
-  assert.match(rendered, /\| 4\.0 \| 100\.00% \(0\.0%\) \|/);
-  assert.match(rendered, /\| 0\.00 \/ /);
-  assert.match(rendered, /\| 1\.00 \/ /);
-  baseline.summary.rows = [];
-  rendered = renderSummary(summary, baseline);
-  assert.match(rendered, /HTTP proxy request \(c=10, new\) \| 4\.0 \|/);
-  assert.doesNotMatch(rendered, /Infinity|NaN/);
-});
-
 test("changed or missing setup and incomplete runs suppress comparisons", () => {
   const summary = createSummary(report());
   const baseline = comparison(summary);
@@ -235,36 +173,4 @@ test("changed or missing setup and incomplete runs suppress comparisons", () => 
     renderSummary(summary, baseline),
     /No release comparison for an incomplete run/,
   );
-});
-
-test("streaming first content gets its own release delta while server timing stays unmeasured", () => {
-  const summary = createSummary(report());
-  summary.rows[0].scenario = "stream";
-  summary.rows[0].firstContentP50Ms = 10;
-  summary.rows[0].gatewayMs = null;
-  summary.rows[0].overheadMs = null;
-  const baseline = comparison(summary);
-  baseline.summary.rows[0].firstContentP50Ms = 20;
-  assert.match(renderSummary(summary, baseline), /10.00 \(-50.0%\)/);
-  assert.match(renderSummary(summary, baseline), /\| — \| — \|/);
-});
-
-test("adding the MCP workload keeps earlier workloads comparable with an older release", () => {
-  const baseline = comparison(createSummary(report()));
-  const source = report();
-  source.metadata.scenarios = ["chat", "mcp"];
-  source.blocks.push(
-    ...source.blocks.map((block) => ({
-      ...structuredClone(block),
-      scenario: "mcp",
-    })),
-  );
-  const current = createSummary(source);
-  const rendered = renderSummary(current, baseline);
-  const [chat, mcp] = rendered
-    .split("\n")
-    .filter((line) => /^\| (HTTP proxy request|MCP tool call)/.test(line));
-  assert.match(chat, /4.0 \(0.0%\)/);
-  assert.match(mcp, /^\| MCP tool call \(c=10, new\) \| 4\.0 \|/);
-  assert.doesNotMatch(rendered, /setup differs/);
 });

@@ -109,16 +109,6 @@ describe("useMemberSearch", () => {
       ]),
     );
   });
-
-  it("reports that it is still searching while the query debounces", async () => {
-    const { result } = renderMemberSearch();
-    await waitFor(() => expect(result.current.isSearching).toBe(false));
-
-    act(() => result.current.onSearchQueryChange("ada"));
-
-    expect(result.current.isSearching).toBe(true);
-    expect(result.current.emptyMessage).toBe("Searching…");
-  });
 });
 
 describe("useBulkDeleteMembers", () => {

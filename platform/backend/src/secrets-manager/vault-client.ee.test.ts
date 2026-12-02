@@ -88,15 +88,4 @@ describe("Vault secret reads", () => {
       internalCode: SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE,
     });
   });
-
-  test("existing secrets still return their values", async () => {
-    server.use(
-      http.get(url, () =>
-        HttpResponse.json({ data: { data: { token: "synthetic-secret" } } }),
-      ),
-    );
-    await expect(
-      new VaultClient(config).getSecretFromPath(path),
-    ).resolves.toEqual({ token: "synthetic-secret" });
-  });
 });

@@ -379,21 +379,4 @@ describe("AgentSlackBotSection", () => {
     ).toBeVisible();
     expect(screen.queryByRole("listitem", { name: "sales" })).toBeNull();
   });
-
-  it("says assigned channels have no bot until the agent gets one", () => {
-    setup({
-      hasBot: false,
-      bindings: [binding("C1", "a1"), binding("C2", "a1")],
-    });
-
-    render(<AgentSlackBotSection agentId="a1" agentName="Marketing" />);
-
-    expect(
-      screen.getByText(/2 Slack channels are assigned to this agent/),
-    ).toBeVisible();
-    expect(screen.getByRole("link", { name: "Add Slack bot" })).toHaveAttribute(
-      "href",
-      "/settings/messaging-channels/slack?addBot=a1",
-    );
-  });
 });

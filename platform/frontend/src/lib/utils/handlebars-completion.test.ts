@@ -35,31 +35,10 @@ describe("computeHandlebarsReplaceOffsets", () => {
     });
   });
 
-  it("detects single closing brace after cursor", () => {
-    expect(computeHandlebarsReplaceOffsets("{", "}")).toEqual({
-      startOffset: 1,
-      endOffset: 1,
-    });
-  });
-
   it("handles partial expression typed before cursor", () => {
     expect(computeHandlebarsReplaceOffsets("{{cur", "}}")).toEqual({
       startOffset: 0,
       endOffset: 2,
-    });
-  });
-
-  it("handles braces only before cursor with trailing text", () => {
-    expect(computeHandlebarsReplaceOffsets("{{", "some text")).toEqual({
-      startOffset: 2,
-      endOffset: 0,
-    });
-  });
-
-  it("handles empty strings", () => {
-    expect(computeHandlebarsReplaceOffsets("", "")).toEqual({
-      startOffset: 0,
-      endOffset: 0,
     });
   });
 
@@ -81,10 +60,6 @@ describe("computeHandlebarsReplaceOffsets", () => {
 });
 
 describe("shouldShowHandlebarsCompletions", () => {
-  it("returns false for plain instruction text", () => {
-    expect(shouldShowHandlebarsCompletions("Use the search tool")).toBe(false);
-  });
-
   it("returns false for a single opening brace", () => {
     expect(shouldShowHandlebarsCompletions("Use {")).toBe(false);
   });

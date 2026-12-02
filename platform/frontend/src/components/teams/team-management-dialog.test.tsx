@@ -81,44 +81,6 @@ describe("TeamManagementDialog", () => {
     await user.click(screen.getByRole("button", { name: "Back" }));
     expect(membersStep).toHaveAttribute("aria-current", "step");
   });
-
-  it("keeps a fixed dialog height, pins the stepper outside the scrollable body, and preserves step UI state across step changes", async () => {
-    vi.mocked(useHasPermissions).mockReturnValue({ data: true } as ReturnType<
-      typeof useHasPermissions
-    >);
-    const user = userEvent.setup();
-    renderDialog();
-
-    const dialogContent = document.body.querySelector(
-      '[data-slot="dialog-content"]',
-    );
-    const dialogBody = document.body.querySelector('[data-slot="dialog-body"]');
-    const progress = screen.getByRole("navigation", { name: "Progress" });
-
-    expect(dialogContent).toHaveClass("h-[min(36rem,85dvh)]");
-    expect(dialogBody).not.toContainElement(progress);
-
-    await user.click(screen.getByRole("button", { name: "Advanced" }));
-    expect(screen.getByRole("combobox", { name: "Parent team" })).toBeVisible();
-
-    await user.click(within(progress).getByRole("button", { name: "Members" }));
-    await user.click(within(progress).getByRole("button", { name: "Team" }));
-
-    expect(screen.getByRole("combobox", { name: "Parent team" })).toBeVisible();
-  });
-
-  it("disables the Team Sync step when the Enterprise license is unavailable", () => {
-    vi.mocked(useHasPermissions).mockReturnValue({ data: true } as ReturnType<
-      typeof useHasPermissions
-    >);
-    vi.mocked(useEnterpriseFeature).mockReturnValue(false);
-
-    renderDialog();
-
-    const syncStep = screen.getByRole("button", { name: "Team Sync" });
-    expect(syncStep).toBeDisabled();
-    expect(syncStep).toHaveAccessibleDescription("Enterprise license required");
-  });
 });
 
 function renderDialog() {

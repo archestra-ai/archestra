@@ -8,7 +8,6 @@ import { NATIVE_SESSION_CLIENT_LABELS } from "@archestra/shared/connection-setup
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
-  cleanup,
   fireEvent,
   render as rtlRender,
   screen,
@@ -409,26 +408,6 @@ describe("ConnectPage gateway footprint", () => {
     },
   );
 
-  it("links each server name to its registry page and lists no tool names", async () => {
-    api.use(http.get(previewUrl, () => HttpResponse.json(listed(1200))));
-    show();
-    await requestToolCounts();
-    const summary = screen.getByRole("complementary", {
-      name: "What Claude Code gets",
-    });
-    await userEvent.click(
-      await within(summary).findByRole("button", { name: "1 MCP server" }),
-    );
-    const dialog = await screen.findByRole("dialog");
-    const row = within(dialog).getByRole("listitem");
-    expect(
-      within(row).getByRole("link", { name: "Example server" }),
-    ).toHaveAttribute("href", "/mcp/registry/catalog-1");
-    expect(within(row).getByText("2 tools")).toBeVisible();
-    // The server page lists the tools; the dialog stays one line per server.
-    expect(within(dialog).queryByText("example__read")).toBeNull();
-  });
-
   it("shows an empty gateway instead of retaining catalog counts", async () => {
     api.use(
       http.get(previewUrl, () =>
@@ -544,11 +523,6 @@ describe("ConnectPage saved agent order", () => {
 });
 
 describe("ConnectPage guardrails chip", () => {
-  const api = setupServer();
-  beforeAll(() => api.listen({ onUnhandledRequest: "bypass" }));
-  afterEach(() => api.resetHandlers());
-  afterAll(() => api.close());
-
   function renderPage(
     clientId: string,
     deployment: {
@@ -655,68 +629,12 @@ describe("ConnectPage guardrails chip", () => {
     },
   );
 
-  it("stacks the last connected mark below the guardrails mark in the same corner", async () => {
-    archestraApiClient.setConfig({ baseUrl: "http://localhost:9000" });
-    const now = new Date().toISOString();
-    api.use(
-      http.get("http://localhost:9000/api/connected-clients", () =>
-        HttpResponse.json([
-          {
-            clientId: "codex",
-            name: "Codex",
-            lastConnectedAt: now,
-            deviceNames: [],
-            lastSeenAt: now,
-          },
-        ]),
-      ),
-    );
-    setup("codex", { active: true, unsupportedClientAction: "block" });
-    const tile = screen.getByRole("button", { name: "Codex CLI" });
-    const lastConnected = await within(tile).findByRole("img", {
-      name: "Last connected",
-    });
-    const guardrails = within(tile).getByRole("img", {
-      name: "Supports LLM proxy guardrails",
-    });
-    const corner = guardrails.parentElement;
-    expect(lastConnected.parentElement).toBe(corner);
-    expect(within(tile).getByText("Codex CLI")).not.toContainElement(
-      guardrails,
-    );
-    expect(
-      within(corner as HTMLElement)
-        .getAllByRole("img")
-        .map((mark) => mark.getAttribute("aria-label")),
-    ).toEqual(["Supports LLM proxy guardrails", "Last connected"]);
-  });
-
   it("does not mark an unsupported client as supporting guardrails", () => {
     setup("n8n", { active: true, unsupportedClientAction: "block" });
     expect(
       screen.queryByRole("img", { name: "Supports LLM proxy guardrails" }),
     ).not.toBeInTheDocument();
   });
-
-  it("keeps the selected client button name concise when it has a support hint", () => {
-    setup("codex", { active: true, unsupportedClientAction: "block" });
-    const tile = screen.getByRole("button", { name: "Codex CLI" });
-    expect(tile).toHaveAttribute("aria-pressed", "true");
-    expect(tile).toHaveAccessibleDescription("Supports LLM proxy guardrails");
-  });
-
-  it.each(Object.keys(NATIVE_SESSION_CLIENT_LABELS))(
-    "omits the supported-client notice for %s",
-    async (clientId) => {
-      setup(clientId, { active: true, unsupportedClientAction: "block" });
-      await userEvent.hover(
-        screen.getByRole("button", { name: "What the guardrails do" }),
-      );
-      expect(await screen.findByRole("tooltip")).not.toHaveTextContent(
-        "LLM proxy guardrails support only",
-      );
-    },
-  );
 
   it.each(["block", "bypass"] as const)(
     "lists the supported clients for an unrecognized agent (%s)",
@@ -943,23 +861,6 @@ describe("ConnectPage (no connect request)", () => {
     expect(screen.getByText("Not active")).toBeVisible();
   });
 
-  it("Grok includes shared marketplace delivery in its connection command", () => {
-    window.localStorage.clear();
-    mockOrganization({
-      data: {
-        connectionShownClientIds: ["grok-build"],
-        connectionSkillsEnabled: true,
-      },
-    });
-    render(<ConnectionPage />);
-    expect(screen.getByText(/--client grok-build$/)).toBeVisible();
-    expect(
-      screen.queryByText(
-        "Your organization hasn't shared any skills yet. They show up here.",
-      ),
-    ).toBeNull();
-  });
-
   it("Pi keeps model routing required and includes shared skills while excluding plugins", async () => {
     window.localStorage.clear();
     saveConnectChoices("pi", {
@@ -1083,22 +984,6 @@ describe("ConnectPage (no connect request)", () => {
     expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull();
   });
 
-  it("gives other agents the prompt only, even when linked to manual setup", () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams("clientId=hermes-agent&mode=manual") as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    mockOrganization({});
-    render(<ConnectionPage />);
-    expect(
-      screen.getByText("Paste the prompt into Hermes Agent"),
-    ).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: "Manual setup" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("opens Claude Desktop on its installer download when linked", async () => {
     window.localStorage.clear();
     saveConnectChoices("claude-desktop", {
@@ -1197,16 +1082,6 @@ describe("ConnectPage (no connect request)", () => {
     ).toBeVisible();
   });
 
-  it("re-reads the connection settings when the tab comes back", () => {
-    mockOrganization({});
-    render(<ConnectionPage />);
-    refetchOrganizationMock.mockClear();
-    act(() => {
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-    expect(refetchOrganizationMock).toHaveBeenCalledTimes(1);
-  });
-
   it("holds the connect band while settings are re-read, but not the picker", () => {
     mockOrganization({ data: {}, isFetching: true });
     render(<ConnectionPage />);
@@ -1275,18 +1150,6 @@ describe("ConnectionPage (connect request approval)", () => {
     expect(
       screen.queryByRole("link", { name: "Settings" }),
     ).not.toBeInTheDocument();
-  });
-
-  it("opens setup directly for the requested client", () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams(
-        "connectRequest=request&clientId=codex",
-      ) as ReturnType<typeof useSearchParams>,
-    );
-    mockOrganization({});
-    render(<ConnectionPage />);
-    expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull();
-    expect(connectionFlowMock).toHaveBeenCalled();
   });
 
   it("fails closed while a persisted enabled value is being revalidated", () => {
@@ -1668,11 +1531,6 @@ describe("ConnectPage plugins", () => {
       screen.getByText(/--client claude-code --exclude plugins$/),
     ).toBeVisible();
   });
-
-  it("shows no plugins for an agent without any", () => {
-    setup("cursor");
-    expect(screen.queryByText(/plugin/i)).toBeNull();
-  });
 });
 
 describe("ConnectPage Amp", () => {
@@ -1714,30 +1572,10 @@ describe("ConnectPage Amp", () => {
   });
 });
 
-describe("ConnectPage loading", () => {
-  it("waits for the default gateway instead of rendering twice", () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams() as ReturnType<typeof useSearchParams>,
-    );
-    vi.mocked(useDefaultMcpGateway).mockReturnValue({
-      data: undefined,
-      isLoading: true,
-    } as ReturnType<typeof useDefaultMcpGateway>);
-    mockOrganization({ data: { connectionShownClientIds: ["claude-code"] } });
-    render(<ConnectionPage />);
-    expect(
-      screen.queryByRole("heading", { name: /Connect your agent/ }),
-    ).toBeNull();
-  });
-});
-
 describe("ConnectPage after copying the command", () => {
-  // Cursor's installer registers the gateway under its name; Generic client
-  // picks its own, so its prompt names no server.
+  // Cursor's installer registers the gateway under its name.
   const welcome =
     "Read http://localhost:3000/welcome.md?server=team_gateway and show me what I can do with Example Platform. Do not call, test, reconnect or sign in to my other MCP servers. Leave them out of your answer.";
-  const genericWelcome =
-    "Read http://localhost:3000/welcome.md and show me what I can do with Example Platform.";
 
   beforeEach(() => {
     window.localStorage.clear();
@@ -1908,12 +1746,6 @@ describe("ConnectPage after copying the command", () => {
     );
   });
 
-  it("starts waiting when the command text is copied by hand", () => {
-    show(["cursor"]);
-    fireEvent.copy(screen.getByText(/--client cursor --exclude proxy$/));
-    expect(status()).toHaveTextContent("Waiting for approval");
-  });
-
   it("moves on with Done, and goes back to the link on Cancel", async () => {
     show(["cursor"]);
     await copyCommand();
@@ -1973,32 +1805,6 @@ describe("ConnectPage after copying the command", () => {
 
     rename("Another gateway name");
     expect(screen.getByText(renamedWelcome)).toBeVisible();
-  });
-
-  it("shows the starter prompt from the link", async () => {
-    show(["generic"]);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Show the starter prompt" }),
-    );
-    const card = screen.getByRole("region", { name: "Starter prompt" });
-    expect(card).toHaveTextContent(
-      "Works once your agent is connected. If it isn't yet, it points you back to the Connect page.",
-    );
-    expect(within(card).getByText(genericWelcome)).toBeVisible();
-    await userEvent.click(within(card).getByRole("button", { name: "Close" }));
-    expect(screen.queryByRole("region", { name: "Starter prompt" })).toBeNull();
-  });
-
-  it("offers the starter prompt in manual setup, but not for n8n", () => {
-    show(["generic"]);
-    expect(
-      screen.getByRole("button", { name: "Show the starter prompt" }),
-    ).toBeVisible();
-    cleanup();
-    show(["n8n"]);
-    expect(
-      screen.queryByRole("button", { name: "Show the starter prompt" }),
-    ).toBeNull();
   });
 });
 

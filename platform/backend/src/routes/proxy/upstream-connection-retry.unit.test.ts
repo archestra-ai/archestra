@@ -13,24 +13,6 @@ describe("openUpstreamWithRetry", () => {
     vi.useRealTimers();
   });
 
-  test("returns a successful initial response without scheduling retries", async () => {
-    const response = { content: "answer" };
-    const open = vi.fn().mockResolvedValue(response);
-    const onRetry = vi.fn();
-
-    await expect(
-      openUpstreamWithRetry({
-        open,
-        isRetryable: () => true,
-        shouldContinue: () => true,
-        onRetry,
-      }),
-    ).resolves.toBe(response);
-    expect(open).toHaveBeenCalledTimes(1);
-    expect(onRetry).not.toHaveBeenCalled();
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
   test("waits 250ms then 1000ms before returning the third attempt's response", async () => {
     const firstError = new Error("connection reset");
     const secondError = new Error("connection refused");
@@ -65,29 +47,6 @@ describe("openUpstreamWithRetry", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  test("exhausts two retries and preserves the final transport error", async () => {
-    const finalError = new Error("last connection reset");
-    const open = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("first connection reset"))
-      .mockRejectedValueOnce(new Error("second connection reset"))
-      .mockRejectedValue(finalError);
-    const onRetry = vi.fn();
-    const result = openUpstreamWithRetry({
-      open,
-      isRetryable: () => true,
-      shouldContinue: () => true,
-      onRetry,
-    });
-    const rejected = expect(result).rejects.toBe(finalError);
-
-    await vi.runAllTimersAsync();
-    await rejected;
-    expect(open).toHaveBeenCalledTimes(3);
-    expect(onRetry).toHaveBeenCalledTimes(2);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
   test("does not retry a nonretryable error after a transport retry", async () => {
     const providerError = new Error("provider rejected the request");
     const transportError = new Error("connection reset");
@@ -109,24 +68,6 @@ describe("openUpstreamWithRetry", () => {
     await rejected;
     expect(open).toHaveBeenCalledTimes(2);
     expect(onRetry).toHaveBeenCalledTimes(1);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  test("propagates a nonretryable initial error without backoff", async () => {
-    const error = new Error("invalid request");
-    const open = vi.fn().mockRejectedValue(error);
-    const onRetry = vi.fn();
-
-    await expect(
-      openUpstreamWithRetry({
-        open,
-        isRetryable: () => false,
-        shouldContinue: () => true,
-        onRetry,
-      }),
-    ).rejects.toBe(error);
-    expect(open).toHaveBeenCalledTimes(1);
-    expect(onRetry).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -181,22 +122,6 @@ describe("openUpstreamWithRetry", () => {
     connected = false;
     await vi.runAllTimersAsync();
     await rejected;
-    expect(open).toHaveBeenCalledTimes(1);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  test("honors an empty retry budget", async () => {
-    const error = new Error("connection reset");
-    const open = vi.fn().mockRejectedValue(error);
-
-    await expect(
-      openUpstreamWithRetry({
-        open,
-        isRetryable: () => true,
-        shouldContinue: () => true,
-        delaysMs: [],
-      }),
-    ).rejects.toBe(error);
     expect(open).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
   });

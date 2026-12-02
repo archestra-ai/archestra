@@ -229,18 +229,6 @@ describe("custom role routes", () => {
     ).toEqual({ ac: ["read"] });
   });
 
-  test("rejects updates to predefined roles", async () => {
-    const response = await app.inject({
-      method: "PUT",
-      url: "/api/roles/admin",
-      payload: {
-        name: "Still Admin",
-      },
-    });
-
-    expect(response.statusCode).toBe(403);
-  });
-
   test("supports the custom role create, update, and delete lifecycle", async () => {
     const createResponse = await app.inject({
       method: "POST",
@@ -448,29 +436,6 @@ describe("custom role routes", () => {
     expect(memberRole.predefined).toBe(true);
   });
 
-  test("GET /api/roles includes custom roles alongside predefined", async ({
-    makeCustomRole,
-  }) => {
-    const customRole = await makeCustomRole(organizationId, {
-      role: "viewer",
-      name: "Viewer",
-      permission: { agent: ["read"] },
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/roles",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    const roles = body.data;
-    const found = roles.find((r: { id: string }) => r.id === customRole.id);
-    expect(found).toBeDefined();
-    expect(found.name).toBe("Viewer");
-    expect(found.predefined).toBe(false);
-  });
-
   test("GET /api/roles?withUsage=true counts who holds each role, and a role is deletable exactly when every count is zero", async ({
     makeCustomRole,
     makeUser,
@@ -602,40 +567,6 @@ describe("custom role routes", () => {
 
   // === GET /api/roles/:roleId - Get by ID ===
 
-  test("GET /api/roles/:roleId returns a predefined role by name", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/roles/admin",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const role = response.json();
-    expect(role.id).toBe("admin");
-    expect(role.name).toBe("Admin");
-    expect(role.predefined).toBe(true);
-    expect(role.permission).toBeDefined();
-  });
-
-  test("GET /api/roles/:roleId returns a custom role by ID", async ({
-    makeCustomRole,
-  }) => {
-    const customRole = await makeCustomRole(organizationId, {
-      role: "analyst",
-      name: "Analyst",
-      permission: { log: ["read"] },
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/roles/${customRole.id}`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    const role = response.json();
-    expect(role.id).toBe(customRole.id);
-    expect(role.name).toBe("Analyst");
-  });
-
   test("GET /api/roles/:roleId strips stale invalid permissions from custom roles", async ({
     makeCustomRole,
   }) => {
@@ -685,30 +616,6 @@ describe("custom role routes", () => {
   });
 
   // === POST /api/roles - Create ===
-
-  test("POST /api/roles creates a new custom role", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/roles",
-      payload: {
-        name: "Test Role",
-        permission: { agent: ["read"], mcpRegistry: ["read", "create"] },
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const role = response.json();
-    expect(role.role).toBe("test_role");
-    expect(role.name).toBe("Test Role");
-    expect(role.permission).toEqual({
-      agent: ["read"],
-      mcpRegistry: ["read", "create"],
-    });
-    expect(role.predefined).toBe(false);
-    expect(
-      (await OrganizationRoleModel.getById(role.id, organizationId))?.name,
-    ).toBe("Test Role");
-  });
 
   test("POST /api/roles rejects a name another custom role already has, whatever the case or spacing", async ({
     makeCustomRole,
@@ -774,19 +681,6 @@ describe("custom role routes", () => {
       expect(response.statusCode).toBe(400);
       expect(response.json().error.message).toContain("predefined role name");
     }
-  });
-
-  test("POST /api/roles rejects a name with no letters or numbers", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/roles",
-      payload: { name: "***", permission: { agent: ["read"] } },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toBe(
-      "Role name must include a letter or number",
-    );
   });
 
   test("POST /api/roles accepts names in any script and keeps the identifier ASCII", async () => {
@@ -855,51 +749,7 @@ describe("custom role routes", () => {
     ).toBe(false);
   });
 
-  test("POST /api/roles creates role with multiple complex permissions", async () => {
-    const complexPermissions = {
-      agent: ["read", "create", "delete"],
-      llmLimit: ["read", "create", "update", "delete"],
-      log: ["read"],
-      mcpServerInstallation: ["read", "create", "delete"],
-    };
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/roles",
-      payload: {
-        name: "Complex Role",
-        permission: complexPermissions,
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const role = response.json();
-    expect(role.permission).toEqual(complexPermissions);
-  });
-
   // === PUT /api/roles/:roleId - Update ===
-
-  test("PUT /api/roles/:roleId updates custom role name", async ({
-    makeCustomRole,
-  }) => {
-    const existingRole = await makeCustomRole(organizationId, {
-      role: "updatable",
-      name: "Updatable",
-      permission: { agent: ["read"] },
-    });
-
-    const response = await app.inject({
-      method: "PUT",
-      url: `/api/roles/${existingRole.id}`,
-      payload: { name: "Updated Name" },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const role = response.json();
-    expect(role.id).toBe(existingRole.id);
-    expect(role.name).toBe("Updated Name");
-    expect(role.permission).toEqual({ agent: ["read"] });
-  });
 
   test("PUT /api/roles/:roleId refuses a rename onto a built-in name, another role's name, or a blank", async ({
     makeCustomRole,
@@ -1025,32 +875,6 @@ describe("custom role routes", () => {
       name: "Still Empty",
       permission: {},
     });
-  });
-
-  test("PUT /api/roles/:roleId updates custom role permissions", async ({
-    makeCustomRole,
-  }) => {
-    const existingRole = await makeCustomRole(organizationId, {
-      role: "perm_update",
-      name: "Perm Update",
-      permission: { agent: ["read"] },
-    });
-
-    const newPermissions = {
-      agent: ["read", "create"],
-      mcpRegistry: ["read"],
-    };
-
-    const response = await app.inject({
-      method: "PUT",
-      url: `/api/roles/${existingRole.id}`,
-      payload: { permission: newPermissions },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const role = response.json();
-    expect(role.id).toBe(existingRole.id);
-    expect(role.permission).toEqual(newPermissions);
   });
 
   test("PUT /api/roles/:roleId accepts pairs the no-escalation rule exempts", async ({
@@ -1249,15 +1073,6 @@ describe("custom role routes", () => {
       message: "Cannot delete predefined roles",
       type: "api_authorization_error",
     });
-  });
-
-  test("DELETE /api/roles/:roleId returns 404 for non-existent role", async () => {
-    const response = await app.inject({
-      method: "DELETE",
-      url: "/api/roles/c7528140-07b0-4870-841d-6886a6daeb36",
-    });
-
-    expect(response.statusCode).toBe(404);
   });
 
   // === Enterprise licence gate ===

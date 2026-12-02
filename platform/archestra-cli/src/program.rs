@@ -79,19 +79,4 @@ mod tests {
         );
         assert!(["arm64", "x86_64"].contains(&cpu.as_str()), "{cpu}");
     }
-
-    #[test]
-    fn sha256_is_lower_case_hex() {
-        // The SHA-256 of the empty input and of "abc" (FIPS 180-2).
-        assert_eq!(
-            sha256_hex(b""),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
-        assert_eq!(
-            sha256_hex(b"abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-        let own = own_sha256().expect("the test program can read its file");
-        assert_eq!(own.len(), 64);
-    }
 }

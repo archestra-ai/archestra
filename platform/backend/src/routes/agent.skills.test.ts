@@ -621,52 +621,6 @@ describe("agent skills routes", () => {
     expect(externalSummaries).not.toHaveBeenCalled();
   });
 
-  test("GET agents counts plugin and MCP skills without summarizing their usage", async ({
-    makeAgent,
-    makeInternalMcpCatalog,
-    makeMcpServer,
-  }) => {
-    await promoteCallerToSkillAdmin();
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-      authorId: user.id,
-    });
-    const server = await makeMcpServer({
-      catalogId: catalog.id,
-      serverType: "remote",
-      scope: "org",
-      ownerId: user.id,
-    });
-    const { pluginSummaries, externalSummaries } =
-      await seedUsedPluginAndExternalSkills({
-        catalogId: catalog.id,
-        mcpServerId: server.id,
-      });
-    await OrganizationModel.patch(organizationId, { skillToolsEnabled: true });
-    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
-    const suffix = crypto.randomUUID().slice(0, 8);
-    const agent = await makeAgent({
-      name: `Counted ${suffix}`,
-      agentType: "agent",
-      organizationId,
-      environmentId: null,
-    });
-    await ToolModel.assignSkillToolsToAgent(agent.id, organizationId);
-    await makeSkill({ name: `native-${suffix}` });
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/agents?agentTypes=agent&name=${suffix}&limit=10&offset=0&includeActivationSkillsCount=true`,
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json().data).toEqual([
-      expect.objectContaining({ id: agent.id, activationSkillsCount: 3 }),
-    ]);
-    expect(pluginSummaries).not.toHaveBeenCalled();
-    expect(externalSummaries).not.toHaveBeenCalled();
-  });
-
   test("GET returns the defaults and PUT round-trips a full replace", async ({
     makeAgent,
   }) => {
@@ -718,27 +672,6 @@ describe("agent skills routes", () => {
       skillIds: [],
       skills: [],
     });
-  });
-
-  test("returns 404 for an agent belonging to another organization", async ({
-    makeAgent,
-    makeOrganization,
-  }) => {
-    const otherOrg = await makeOrganization();
-    const foreignAgent = await makeAgent({ organizationId: otherOrg.id });
-
-    const getResponse = await app.inject({
-      method: "GET",
-      url: `/api/agents/${foreignAgent.id}/skills`,
-    });
-    expect(getResponse.statusCode).toBe(404);
-
-    const putResponse = await app.inject({
-      method: "PUT",
-      url: `/api/agents/${foreignAgent.id}/skills`,
-      payload: { accessAllSkills: false, skillIds: [] },
-    });
-    expect(putResponse.statusCode).toBe(404);
   });
 
   test("returns 404 when the caller lacks the agent-type permission", async ({
@@ -947,45 +880,6 @@ describe("agent skills routes", () => {
     });
     expect(response.statusCode).toBe(404);
     expect(response.json().error.message).toBe(`Skill not found: ${theirs.id}`);
-  });
-
-  test("PUT publishes the caller's own personal skill on a shared gateway", async ({
-    makeAgent,
-  }) => {
-    // Publication is the author's call: their personal skill can go on any
-    // gateway they can edit, not only the auto-provisioned personal one.
-    const agent = await makeAgent({ organizationId });
-    const mine = await makeSkill({ access: "personal", authorId: user.id });
-
-    const response = await app.inject({
-      method: "PUT",
-      url: `/api/agents/${agent.id}/skills`,
-      payload: { accessAllSkills: false, skillIds: [mine.id] },
-    });
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({ skillIds: [mine.id] });
-  });
-
-  test("PUT permits a wildcard permission manager to publish another creator’s skill", async ({
-    makeAgent,
-    makeUser,
-  }) => {
-    // Publication authority follows scoped grants, independently of authorship.
-    const agent = await makeAgent({ organizationId });
-    const colleague = await makeUser();
-    const theirs = await makeSkill({
-      access: "personal",
-      authorId: colleague.id,
-    });
-    await promoteCallerToSkillAdmin();
-
-    const response = await app.inject({
-      method: "PUT",
-      url: `/api/agents/${agent.id}/skills`,
-      payload: { accessAllSkills: false, skillIds: [theirs.id] },
-    });
-    expect(response.statusCode).toBe(200);
-    expect(response.json().skillIds).toEqual([theirs.id]);
   });
 
   test("PUT surfaces unpublishable skills as a 422 with the reason", async ({

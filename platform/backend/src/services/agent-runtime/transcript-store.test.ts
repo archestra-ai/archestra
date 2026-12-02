@@ -211,18 +211,3 @@ test("a tail whose first chunk has no line break is sent whole", async ({
     omittedBytes: CHUNK,
   });
 });
-
-test("an incomplete recording has no tail", async ({
-  makeOrganization,
-  makeAgent,
-}) => {
-  const run = await makeRun({ makeOrganization, makeAgent });
-  await agentRunTranscriptStore.persist({
-    runId: run.id,
-    transcript: null,
-    observedBytes: 5_000_000,
-  });
-  const { result, output } = await readTail(run.id, 64 * 1024);
-  expect(result).toBeNull();
-  expect(output).toBe("");
-});

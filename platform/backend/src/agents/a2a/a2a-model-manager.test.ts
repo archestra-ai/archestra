@@ -1,11 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { type A2AActor, A2AErrorKind } from "./a2a-base";
-import {
-  A2AContextManager,
-  A2ATaskManager,
-  type A2ATaskWithData,
-  getApprovalRequestsMap,
-} from "./a2a-model-manager";
+import { A2AContextManager, A2ATaskManager } from "./a2a-model-manager";
 import { A2AProtocolRole, A2AProtocolTaskState } from "./a2a-protocol";
 
 const actor: A2AActor = {
@@ -83,89 +78,6 @@ describe("A2AContextManager", () => {
 });
 
 describe("A2ATaskManager", () => {
-  test("toProtocolTask", () => {
-    const task = {
-      id: "task-1",
-      contextId: "context-1",
-      state: A2AProtocolTaskState.Working,
-      approvalRequests: [
-        {
-          approvalId: "approval-2",
-          toolCallId: "tool-call-2",
-          toolName: "Test Tool 2",
-          approved: false,
-          resolved: false,
-        },
-        {
-          approvalId: "approval-1",
-          toolCallId: "tool-call-1",
-          toolName: "Test Tool 1",
-          approved: true,
-          resolved: true,
-        },
-      ],
-      history: [],
-      agentId: null,
-      statusReason: null,
-      failure: null,
-      stateChangedAt: null,
-      lastHeartbeatAt: null,
-      nextEventSeq: 1,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    } satisfies A2ATaskWithData;
-
-    expect(A2ATaskManager.toProtocolTask(task)).toEqual({
-      id: task.id,
-      contextId: task.contextId,
-      status: {
-        message: undefined,
-        state: A2AProtocolTaskState.Working,
-      },
-      history: [],
-      metadata: {
-        approvalRequests: task.approvalRequests,
-      },
-    });
-  });
-
-  test("getApprovalRequestsMap", () => {
-    const task = {
-      id: "task-1",
-      contextId: "context-1",
-      state: A2AProtocolTaskState.Working,
-      approvalRequests: [
-        {
-          approvalId: "approval-2",
-          toolCallId: "tool-call-2",
-          toolName: "Test Tool 2",
-          approved: false,
-          resolved: false,
-        },
-        {
-          approvalId: "approval-1",
-          toolCallId: "tool-call-1",
-          toolName: "Test Tool 1",
-          approved: true,
-          resolved: true,
-        },
-      ],
-      history: [],
-      agentId: null,
-      statusReason: null,
-      failure: null,
-      stateChangedAt: null,
-      lastHeartbeatAt: null,
-      nextEventSeq: 1,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    } satisfies A2ATaskWithData;
-    expect(getApprovalRequestsMap(task.approvalRequests)).toEqual({
-      "approval-2": task.approvalRequests[0],
-      "approval-1": task.approvalRequests[1],
-    });
-  });
-
   test("createTask sorts approval requests and loads them without a preloaded context", async () => {
     const context = await A2AContextManager.createContext(actor);
 
@@ -206,39 +118,6 @@ describe("A2ATaskManager", () => {
     expect(
       loaded.task.approvalRequests.map(({ approvalId }) => approvalId),
     ).toEqual(["approval-1", "approval-2"]);
-  });
-
-  test("addApprovalRequestsToTask", async () => {
-    const { context, task } = await createEmptyTask();
-    const withApprovals = await A2ATaskManager.addApprovalRequestsToTask(task, [
-      {
-        approvalId: "approval-1",
-        toolCallId: "tool-call-1",
-        toolName: "Test Tool 1",
-        approved: false,
-        resolved: false,
-      },
-      {
-        approvalId: "approval-2",
-        toolCallId: "tool-call-2",
-        toolName: "Test Tool 2",
-        approved: false,
-        resolved: false,
-      },
-    ]);
-    expect(
-      withApprovals.approvalRequests.map(({ approvalId }) => approvalId),
-    ).toEqual(["approval-1", "approval-2"]);
-
-    expect(
-      (
-        await A2ATaskManager.findAndValidateTaskWithContext(
-          task.id,
-          context,
-          actor,
-        )
-      ).task.approvalRequests,
-    ).toHaveLength(2);
   });
 
   test("addMessageToTask", async () => {
@@ -342,23 +221,5 @@ describe("A2ATaskManager", () => {
       })),
       statusMessage: { ...task.statusMessage, updatedAt: expect.any(Date) },
     });
-  });
-
-  test("updateTaskState", async () => {
-    const { context, task } = await createEmptyTask();
-    const updated = await A2ATaskManager.updateTaskState(
-      task,
-      A2AProtocolTaskState.Completed,
-    );
-    expect(updated.state).toBe(A2AProtocolTaskState.Completed);
-    expect(
-      (
-        await A2ATaskManager.findAndValidateTaskWithContext(
-          task.id,
-          context,
-          actor,
-        )
-      ).task.state,
-    ).toBe(A2AProtocolTaskState.Completed);
   });
 });

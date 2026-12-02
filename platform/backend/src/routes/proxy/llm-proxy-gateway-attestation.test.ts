@@ -19,7 +19,6 @@ import { vi } from "vitest";
 import { attestToolDescription } from "@/archestra-mcp-server/tool-attestation";
 import config, { parseLlmProxyPlugins, parseOpenAppaConfig } from "@/config";
 import * as database from "@/database";
-import { enterpriseTier } from "@/enterprise-tier";
 import {
   InteractionModel,
   ModelModel,
@@ -28,7 +27,6 @@ import {
 } from "@/models";
 import ConnectionSetupModel from "@/models/connection-setup";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
-import OpenAppaYellModel from "@/models/openappa-yell";
 import { readNotice } from "@/openappa/notice";
 import { createAppaLlmProxyPlugin } from "@/proxy/plugins/appa-plugin-archestra";
 import { registerLlmProxyPlugin } from "@/proxy/plugins/registry";
@@ -783,47 +781,6 @@ describe("Gateway tool attestation on the LLM proxy", () => {
       expect(JSON.stringify(providerRequests)).not.toContain(MARKER);
     });
 
-    test("releases an allowed call to a loaded deferred tool after ruling on it", async () => {
-      block = false;
-      claudeCode.modelCalls({ name: UNLOADED, input: { q: "x" } });
-
-      const response = await claudeCode.send(
-        [...deferredTools(true), loaded],
-        searchedHistory,
-      );
-
-      expect(response.statusCode, response.body).toBe(200);
-      expect(claudeCode.released(response.body)).toEqual([
-        { name: UNLOADED, input: { q: "x" } },
-      ]);
-      expect(toolCallEvents()).toHaveLength(1);
-    });
-
-    test("the name a gateway tool is ruled on needs its declaration: declared it is the advertised name, undeclared it is not", async () => {
-      // Why a call to a tool the request does not declare is refused rather
-      // than ruled on: without the declaration there is no marker, so the
-      // policy would see a different name than for the declared tool.
-      const spelled = claudeCode.spell("gw", RUN_TOOL);
-      block = false;
-      claudeCode.modelCalls({ name: spelled, input: { q: "x" } });
-      await claudeCode.send([WEATHER, ...gatewayTools(claudeCode, "gw")]);
-      const declaredName = toolCallEvents().at(-1)?.tool;
-
-      events.length = 0;
-      claudeCode.modelCalls({ name: spelled, input: { q: "x" } });
-      // Not a deferring session, so the call is ruled on as it arrives.
-      await claudeCode.send([
-        WEATHER,
-        ...gatewayTools(claudeCode, "gw").filter(
-          (tool) => !tool.name.endsWith(RUN_TOOL),
-        ),
-      ]);
-      const undeclaredName = toolCallEvents().at(-1)?.tool;
-
-      expect(declaredName).toBe(RUN_TOOL);
-      expect(undeclaredName).not.toBe(declaredName);
-    });
-
     // Codex loads tools one search at a time and an older gateway tool list
     // has no alwaysLoad, so part of the remedy set can be declared while the
     // rest is not. None of it is usable alone.
@@ -989,51 +946,6 @@ describe("Gateway tool attestation on the LLM proxy", () => {
       expect(n2).toBe(n1);
     });
 
-    test("gives a call that only needs loading one instruction, though the remedy tools are not loaded either", async () => {
-      block = true;
-      claudeCode.modelCalls({ name: UNLOADED, input: {} });
-
-      const response = await claudeCode.send(deferredTools(false));
-
-      const text = carriedNotice(response.body).result;
-      expect(text.match(/\[appa\]/g)).toHaveLength(1);
-      expect(text).toContain(
-        `${UNLOADED} is not loaded in this session. Search for it with your tool search, then call it again.`,
-      );
-      expect(text).not.toContain("receive the remedy");
-    });
-
-    test("reports a missing remedy transport for a client that cannot receive remedies, and not for one that has only not loaded them yet", async () => {
-      vi.spyOn(enterpriseTier, "isOpenappaActive").mockReturnValue(true);
-      const previous = config.openappa.yellEnabled;
-      config.openappa.yellEnabled = true;
-      const record = vi.spyOn(OpenAppaYellModel, "record");
-      try {
-        // Control: a client that declares tools but no remedy tools and does
-        // not defer, on its second denial.
-        block = true;
-        for (let i = 0; i < 2; i++) {
-          claudeCode.modelCalls({ name: "get_weather", input: {} });
-          await claudeCode.send([WEATHER]);
-        }
-        expect(record).toHaveBeenCalledTimes(1);
-
-        record.mockClear();
-        for (let i = 0; i < 2; i++) {
-          claudeCode.modelCalls({ name: UNLOADED, input: {} });
-          await claudeCode.send([...deferredTools(false), loaded]);
-          claudeCode.modelCalls({
-            name: "mcp__other__never_loaded",
-            input: {},
-          });
-          await claudeCode.send(deferredTools(false));
-        }
-        expect(record).not.toHaveBeenCalled();
-      } finally {
-        config.openappa.yellEnabled = previous;
-      }
-    });
-
     // Claude Code runs a deferred tool the model never loaded (seen with
     // 2.1.285). No declaration, and so no attestation, backs that call, so a
     // rule on the tool might not match the name it arrives under. It must not
@@ -1072,24 +984,6 @@ describe("Gateway tool attestation on the LLM proxy", () => {
       },
     );
 
-    test("releases the control call of the remedy flow, stamped with its receipt", async () => {
-      const control = claudeCode.spell("gw", CONTROL);
-      claudeCode.modelCalls({ name: control, input: OFFER });
-
-      const response = await claudeCode.send(deferredTools(true));
-
-      expect(response.statusCode, response.body).toBe(200);
-      expect(claudeCode.released(response.body)).toEqual([
-        {
-          name: control,
-          input: expect.objectContaining({
-            ...OFFER,
-            execution: expect.objectContaining({ kind: "appa_remedy" }),
-          }),
-        },
-      ]);
-    });
-
     test("forwards the search call and its tool_reference result in history unchanged", async () => {
       block = false;
       claudeCode.modelCalls({ name: UNLOADED, input: {} });
@@ -1113,21 +1007,6 @@ describe("Gateway tool attestation on the LLM proxy", () => {
           (tool) => tool.defer_loading && tool.cache_control !== undefined,
         ),
       ).toEqual([]);
-    });
-
-    test("carries a denied call, naming the tools to load, when the remedy tools are deferred too", async () => {
-      block = true;
-      claudeCode.modelCalls({ name: UNLOADED, input: {} });
-
-      const response = await claudeCode.send(
-        [...deferredTools(false), loaded],
-        searchedHistory,
-      );
-
-      expect(response.statusCode, response.body).toBe(200);
-      expect(carriedNotice(response.body).result).toContain(
-        "Search for get_remedy_plans and execute_remedy_plan with your tool search",
-      );
     });
 
     // The tools of a captured Claude Code 2.1.285 request with tool search

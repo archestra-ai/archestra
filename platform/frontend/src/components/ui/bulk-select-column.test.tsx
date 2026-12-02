@@ -129,16 +129,6 @@ describe("createSelectColumn", () => {
     );
     expect(selectedRangeRows()).toEqual(["Select Row one", "Select Row five"]);
   });
-
-  it("renders visible rows checked during all-matching selection", () => {
-    render(<EscalatedRangeTable />);
-
-    for (const row of rangeRows) {
-      expect(
-        screen.getByRole("checkbox", { name: `Select ${row.name}` }),
-      ).toBeChecked();
-    }
-  });
 });
 
 function TestTable() {

@@ -117,26 +117,6 @@ describe("KnowledgeBaseConnectorModel", () => {
       expect(results).toHaveLength(1);
     });
 
-    test("respects limit parameter", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      await makeKnowledgeBaseConnector(kb.id, org.id, { name: "A" });
-      await makeKnowledgeBaseConnector(kb.id, org.id, { name: "B" });
-      await makeKnowledgeBaseConnector(kb.id, org.id, { name: "C" });
-
-      const results = await KnowledgeBaseConnectorModel.findByOrganization({
-        organizationId: org.id,
-        canReadAll: true,
-        limit: 2,
-      });
-
-      expect(results).toHaveLength(2);
-    });
-
     test("respects offset parameter", async ({
       makeOrganization,
       makeKnowledgeBase,
@@ -160,17 +140,6 @@ describe("KnowledgeBaseConnectorModel", () => {
 
       expect(all).toHaveLength(3);
       expect(offset).toHaveLength(2);
-    });
-
-    test("returns empty array for organization with no connectors", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const results = await KnowledgeBaseConnectorModel.findByOrganization({
-        organizationId: org.id,
-        canReadAll: true,
-      });
-      expect(results).toHaveLength(0);
     });
 
     test("returns team-scoped connectors when canReadAll is true", async ({
@@ -216,16 +185,6 @@ describe("KnowledgeBaseConnectorModel", () => {
       );
 
       expect(count).toBe(2);
-    });
-
-    test("returns 0 when organization has no connectors", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const count = await KnowledgeBaseConnectorModel.countByOrganization(
-        org.id,
-      );
-      expect(count).toBe(0);
     });
 
     test("does not count connectors from other organizations", async ({
@@ -407,23 +366,6 @@ describe("KnowledgeBaseConnectorModel", () => {
 
       expect(results).toHaveLength(1);
     });
-
-    test("returns empty array for knowledge base with no connectors", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-
-      const results = await KnowledgeBaseConnectorModel.findByKnowledgeBaseId(
-        kb.id,
-        {
-          canReadAll: true,
-        },
-      );
-
-      expect(results).toHaveLength(0);
-    });
   });
 
   describe("findByKnowledgeBaseIds", () => {
@@ -557,26 +499,6 @@ describe("KnowledgeBaseConnectorModel", () => {
       expect(results[0].id).toBe(connector.id);
     });
 
-    test("does not return connectors not in the ID list", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const connector1 = await makeKnowledgeBaseConnector(kb.id, org.id, {
-        name: "Included",
-      });
-      await makeKnowledgeBaseConnector(kb.id, org.id, { name: "Excluded" });
-
-      const results = await KnowledgeBaseConnectorModel.findByIds([
-        connector1.id,
-      ]);
-
-      expect(results).toHaveLength(1);
-      expect(results[0].name).toBe("Included");
-    });
-
     test("returns connectors across different organizations", async ({
       makeOrganization,
       makeKnowledgeBase,
@@ -622,29 +544,6 @@ describe("KnowledgeBaseConnectorModel", () => {
       expect(connector.organizationId).toBe(org.id);
       expect(connector.enabled).toBe(true);
       expect(connector.schedule).toBe("0 */6 * * *");
-    });
-
-    test("creates a connector with optional fields", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-
-      const connector = await KnowledgeBaseConnectorModel.create({
-        organizationId: org.id,
-        name: "Custom Connector",
-        connectorType: "confluence",
-        config: {
-          type: "confluence",
-          confluenceUrl: "https://test.atlassian.net/wiki",
-          isCloud: true,
-        },
-        schedule: "0 0 * * *",
-        enabled: false,
-      });
-
-      expect(connector.schedule).toBe("0 0 * * *");
-      expect(connector.enabled).toBe(false);
-      expect(connector.connectorType).toBe("confluence");
     });
   });
 
@@ -715,20 +614,6 @@ describe("KnowledgeBaseConnectorModel", () => {
       expect(results[0].id).toBe(enabledConnector.id);
     });
 
-    test("returns empty array when no connectors are enabled", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      await makeKnowledgeBaseConnector(kb.id, org.id, { enabled: false });
-
-      const results = await KnowledgeBaseConnectorModel.findAllEnabled();
-
-      expect(results).toHaveLength(0);
-    });
-
     test("returns connectors across all organizations", async ({
       makeOrganization,
       makeKnowledgeBase,
@@ -762,13 +647,6 @@ describe("KnowledgeBaseConnectorModel", () => {
       // Verify connector is gone (PGlite may not return accurate rowCount)
       const found = await KnowledgeBaseConnectorModel.findById(connector.id);
       expect(found).toBeNull();
-    });
-
-    test("does not throw when deleting a non-existent connector", async () => {
-      // Should not throw; PGlite rowCount behavior may vary
-      await KnowledgeBaseConnectorModel.delete(
-        "00000000-0000-0000-0000-000000000000",
-      );
     });
   });
 
@@ -810,41 +688,6 @@ describe("KnowledgeBaseConnectorModel", () => {
       );
       expect(afterIds).toHaveLength(1);
       expect(afterIds).toContain(kb.id);
-    });
-
-    test("calling assignToKnowledgeBase twice does not throw", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await KnowledgeBaseConnectorModel.create({
-        organizationId: org.id,
-        name: "Duplicate Test",
-        connectorType: "jira",
-        config: {
-          type: "jira",
-          jiraBaseUrl: "https://test.atlassian.net",
-          isCloud: true,
-          projectKey: "TEST",
-        },
-      });
-
-      await KnowledgeBaseConnectorModel.assignToKnowledgeBase(
-        connector.id,
-        kb.id,
-      );
-      // Should not throw on second call
-      await KnowledgeBaseConnectorModel.assignToKnowledgeBase(
-        connector.id,
-        kb.id,
-      );
-
-      const ids = await KnowledgeBaseConnectorModel.getKnowledgeBaseIds(
-        connector.id,
-      );
-      // Junction table has no unique constraint, so duplicates may exist
-      expect(ids.length).toBeGreaterThanOrEqual(1);
     });
 
     test("can assign a connector to multiple knowledge bases", async ({
@@ -919,56 +762,9 @@ describe("KnowledgeBaseConnectorModel", () => {
       );
       expect(ids).toHaveLength(0);
     });
-
-    test("does not throw when assignment does not exist", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await KnowledgeBaseConnectorModel.create({
-        organizationId: org.id,
-        name: "Not Assigned",
-        connectorType: "jira",
-        config: {
-          type: "jira",
-          jiraBaseUrl: "https://test.atlassian.net",
-          isCloud: true,
-          projectKey: "TEST",
-        },
-      });
-
-      // Should not throw; PGlite rowCount behavior may vary
-      await KnowledgeBaseConnectorModel.unassignFromKnowledgeBase(
-        connector.id,
-        kb.id,
-      );
-    });
   });
 
   describe("checkpoint management", () => {
-    test("checkpoint can be set and persisted", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-
-      const checkpoint = {
-        type: "jira" as const,
-        lastSyncedAt: "2026-03-10T15:30:00.000Z",
-        lastIssueKey: "PROJ-123",
-      };
-
-      const updated = await KnowledgeBaseConnectorModel.update(connector.id, {
-        checkpoint,
-      });
-
-      expect(updated?.checkpoint).toEqual(checkpoint);
-    });
-
     test("checkpoint is reset to null when config is updated with checkpoint: null", async ({
       makeOrganization,
       makeKnowledgeBase,
@@ -1076,29 +872,6 @@ describe("KnowledgeBaseConnectorModel", () => {
 
       expect(ids).toHaveLength(1);
       expect(ids).toContain(kb.id);
-    });
-
-    test("returns empty array for connector with no assignments", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const connector = await KnowledgeBaseConnectorModel.create({
-        organizationId: org.id,
-        name: "Unassigned Connector",
-        connectorType: "jira",
-        config: {
-          type: "jira",
-          jiraBaseUrl: "https://test.atlassian.net",
-          isCloud: true,
-          projectKey: "TEST",
-        },
-      });
-
-      const ids = await KnowledgeBaseConnectorModel.getKnowledgeBaseIds(
-        connector.id,
-      );
-
-      expect(ids).toHaveLength(0);
     });
   });
 

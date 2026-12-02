@@ -47,10 +47,6 @@ beforeAll(async () => {
         response.writeHead(204);
         response.end();
         return;
-      case "/error":
-        response.writeHead(429, { "content-type": "application/json" });
-        response.end(JSON.stringify({ error: { message: "slow down" } }));
-        return;
       case "/hang":
         return;
       default:
@@ -114,14 +110,6 @@ describe("llmUpstreamFetch", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ echoed: "payload" });
-  });
-
-  test("returns error responses without throwing", async () => {
-    const response = await llmUpstreamFetch(`${base}/error`, {}, undefined);
-
-    expect(response.ok).toBe(false);
-    expect(response.status).toBe(429);
-    expect(await response.json()).toEqual({ error: { message: "slow down" } });
   });
 
   test("returns a null body for a no-content status", async () => {

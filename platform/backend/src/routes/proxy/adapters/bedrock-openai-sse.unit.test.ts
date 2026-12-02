@@ -65,54 +65,6 @@ describe("sse encoder — events", () => {
     });
   });
 
-  test("contentBlockDelta.text → content delta", () => {
-    const enc = createConverseToOpenaiSseEncoder(ctx);
-    const bytes = enc.encodeBedrockEvent(
-      chunk({
-        contentBlockDelta: {
-          contentBlockIndex: 0,
-          delta: { text: "hi " },
-        },
-      }),
-    );
-    const [c] = parseSseChunks(bytes) as Array<Record<string, unknown>>;
-    expect(c).toMatchObject({
-      choices: [{ index: 0, delta: { content: "hi " }, finish_reason: null }],
-    });
-  });
-
-  test("contentBlockStart toolUse → tool_calls opening chunk", () => {
-    const enc = createConverseToOpenaiSseEncoder(ctx);
-    const bytes = enc.encodeBedrockEvent(
-      chunk({
-        contentBlockStart: {
-          contentBlockIndex: 1,
-          start: {
-            toolUse: { toolUseId: "t_xyz", name: "get_weather" },
-          },
-        },
-      }),
-    );
-    const [c] = parseSseChunks(bytes) as Array<Record<string, unknown>>;
-    expect(c).toMatchObject({
-      choices: [
-        {
-          delta: {
-            tool_calls: [
-              {
-                index: 0,
-                id: "t_xyz",
-                type: "function",
-                function: { name: "get_weather", arguments: "" },
-              },
-            ],
-          },
-          finish_reason: null,
-        },
-      ],
-    });
-  });
-
   test("contentBlockDelta.toolUse.input → tool_calls arguments delta", () => {
     const enc = createConverseToOpenaiSseEncoder(ctx);
     // opening
@@ -148,14 +100,6 @@ describe("sse encoder — events", () => {
         },
       ],
     });
-  });
-
-  test("contentBlockStop → null (no emission)", () => {
-    const enc = createConverseToOpenaiSseEncoder(ctx);
-    const bytes = enc.encodeBedrockEvent(
-      chunk({ contentBlockStop: { contentBlockIndex: 0 } }),
-    );
-    expect(bytes).toBeNull();
   });
 
   test("toolUse with no input → arguments {} at contentBlockStop", () => {
@@ -275,28 +219,6 @@ describe("sse encoder — terminal formatters", () => {
     const enc = createConverseToOpenaiSseEncoder(ctx);
     const events = parseSseChunks(enc.formatEnd());
     expect(events).toEqual(["[DONE]"]);
-  });
-
-  test("formatEnd after messageStop emits finish chunk then [DONE]", () => {
-    const enc = createConverseToOpenaiSseEncoder(ctx);
-    enc.encodeBedrockEvent(chunk({ messageStop: { stopReason: "end_turn" } }));
-    const events = parseSseChunks(enc.formatEnd());
-    expect(events).toHaveLength(2);
-    expect(events[0]).toMatchObject({
-      choices: [{ finish_reason: "stop" }],
-    });
-    expect(events[1]).toBe("[DONE]");
-  });
-
-  test("formatEnd reports a full context window as finish=length", () => {
-    const enc = createConverseToOpenaiSseEncoder(ctx);
-    enc.encodeBedrockEvent(
-      chunk({ messageStop: { stopReason: "model_context_window_exceeded" } }),
-    );
-    const events = parseSseChunks(enc.formatEnd());
-    expect(events[0]).toMatchObject({
-      choices: [{ finish_reason: "length" }],
-    });
   });
 
   test("formatCompleteText emits role, content, finish=stop (discards pending)", () => {

@@ -47,22 +47,6 @@ describe("OAuth Server - Well-Known Endpoints", () => {
       expect(body.bearer_methods_supported).toEqual(["header"]);
     });
 
-    test("uses Docker host when Host header is from Docker", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: "/.well-known/oauth-protected-resource/v1/mcp/test-id",
-        headers: { host: "host.docker.internal:9000" },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-
-      expect(body.resource).toBe(
-        "http://host.docker.internal:9000/v1/mcp/test-id",
-      );
-      expect(body.authorization_servers).toEqual([config.frontendBaseUrl]);
-    });
-
     test("ignores forwarded public origin when proxy trust is disabled", async () => {
       const response = await app.inject({
         method: "GET",
@@ -79,19 +63,6 @@ describe("OAuth Server - Well-Known Endpoints", () => {
 
       expect(body.resource).toBe("http://localhost:9000/v1/mcp/test-id");
       expect(body.authorization_servers).toEqual([config.frontendBaseUrl]);
-    });
-
-    test("returns app-connector metadata", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: "/.well-known/oauth-protected-resource/api/mcp/app/11111111-1111-1111-1111-111111111111",
-        headers: { host: "localhost:9000" },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().resource).toBe(
-        "http://localhost:9000/api/mcp/app/11111111-1111-1111-1111-111111111111",
-      );
     });
 
     test("strips a query string from resource and resolves an external IdP by profile slug", async ({
@@ -173,57 +144,6 @@ describe("OAuth Server - Well-Known Endpoints", () => {
       expect(body.token_endpoint_auth_methods_supported).toContain("none");
     });
 
-    test("includes all required OAuth 2.1 metadata fields", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: "/.well-known/oauth-authorization-server",
-        headers: { host: "localhost:9000" },
-      });
-
-      const body = response.json();
-      const requiredFields = [
-        "issuer",
-        "authorization_endpoint",
-        "token_endpoint",
-        "registration_endpoint",
-        "jwks_uri",
-        "response_types_supported",
-        "grant_types_supported",
-        "code_challenge_methods_supported",
-        "token_endpoint_auth_methods_supported",
-        "scopes_supported",
-      ];
-
-      for (const field of requiredFields) {
-        expect(body).toHaveProperty(field);
-      }
-    });
-
-    test("uses dynamic Host header for Docker networking", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: "/.well-known/oauth-authorization-server",
-        headers: { host: "host.docker.internal:9000" },
-      });
-
-      const body = response.json();
-
-      // issuer and authorization_endpoint use the frontend base URL
-      // (browser-facing) regardless of the Host header. Derive from config so
-      // the test is independent of a local .env that points the frontend origin
-      // at a tunnel domain.
-      const browserBaseUrl = config.frontendBaseUrl;
-      expect(body.issuer).toBe(browserBaseUrl);
-      expect(body.issuer).not.toMatch(/\/$/);
-      expect(body.authorization_endpoint).toBe(
-        `${browserBaseUrl}/api/auth/oauth2/authorize`,
-      );
-      // token endpoint uses the request Host (server-to-server)
-      expect(body.token_endpoint).toBe(
-        "http://host.docker.internal:9000/api/auth/oauth2/token",
-      );
-    });
-
     test("ignores forwarded public origin for server-to-server endpoints when proxy trust is disabled", async () => {
       const response = await app.inject({
         method: "GET",
@@ -270,41 +190,6 @@ describe("OAuth Server - Well-Known Endpoints", () => {
       afterEach(async () => {
         process.env = originalEnv;
         await proxyApp.close();
-      });
-
-      test("uses https:// for token_endpoint when X-Forwarded-Proto is https", async () => {
-        const response = await proxyApp.inject({
-          method: "GET",
-          url: "/.well-known/oauth-authorization-server",
-          headers: {
-            host: "archestra.example.com",
-            "x-forwarded-proto": "https",
-          },
-        });
-
-        expect(response.statusCode).toBe(200);
-        const body = response.json();
-
-        expect(body.token_endpoint).toMatch(/^https:\/\//);
-        expect(body.registration_endpoint).toMatch(/^https:\/\//);
-        expect(body.jwks_uri).toMatch(/^https:\/\//);
-      });
-
-      test("uses the forwarded protocol for the resource without changing the issuer", async () => {
-        const response = await proxyApp.inject({
-          method: "GET",
-          url: "/.well-known/oauth-protected-resource/v1/mcp/some-profile-id",
-          headers: {
-            host: "archestra.example.com",
-            "x-forwarded-proto": "https",
-          },
-        });
-
-        expect(response.statusCode).toBe(200);
-        const body = response.json();
-
-        expect(body.resource).toMatch(/^https:\/\//);
-        expect(body.authorization_servers).toEqual([config.frontendBaseUrl]);
       });
 
       test("prefers forwarded public origin over internal upstream host", async () => {

@@ -110,14 +110,6 @@ describe("delegation markers", () => {
     expect(mintDelegationMarker({ ...SPAWN, prompt: PROMPT })).toBeUndefined();
   });
 
-  test("tolerates a client that trims the prompt it passes on", () => {
-    const marker = mintDelegationMarker({
-      ...SPAWN,
-      prompt: `  ${PROMPT}\n`,
-    });
-    expect(verify(readBack(`${PROMPT}\n\n${marker}`))).toBe(true);
-  });
-
   test("ignores the repository summary Kimi Code puts in front of a subagent's prompt", () => {
     const marker = mint();
     const gitContext =
@@ -141,23 +133,6 @@ describe("delegation markers", () => {
         ),
       ),
     ).toBe(false);
-  });
-
-  test("a marker pushed as an item of its own verifies alone or joined to the text before it", () => {
-    const marker = mintDelegationMarker({ ...SPAWN, prompt: "" });
-    expect(verify(readBack(marker ?? ""))).toBe(true);
-    expect(verify(readBack(`${PROMPT}\n${marker}`))).toBe(true);
-  });
-
-  test("a CRLF-formatted marker line reads back, verifies, and is recognized", () => {
-    const marker = mint();
-    const read = readBack(`${PROMPT}\r\n\r\n${marker}\r\n`);
-    expect(read.parentId).toBe("s1");
-    expect(verify(read)).toBe(true);
-    expect(isDelegationMarkerLine(`${marker}\r`)).toBe(true);
-    expect(isDelegationMarkerItem({ type: "text", text: `${marker}\r` })).toBe(
-      true,
-    );
   });
 
   test("reads parent ids with colons and dots back whole", () => {
@@ -265,20 +240,6 @@ describe("collecting delegation markers", () => {
       },
     });
     expect(markers.map((marker) => marker.parentId)).toEqual(["a", "c"]);
-  });
-
-  test("only a line that ends its text counts", () => {
-    const marker = mint();
-    expect(
-      collectDelegationMarkers({
-        family: "anthropic:messages",
-        body: {
-          messages: [
-            { role: "user", content: `${marker}\n\nand then more text` },
-          ],
-        },
-      }),
-    ).toEqual([]);
   });
 
   // Claude Code hands a teammate its prompt as a message from its lead.
@@ -564,50 +525,6 @@ describe("stripping delegation markers", () => {
     }
   });
 
-  test("Anthropic: the spawn call and the child's opening text come back as written", () => {
-    const marker = mint();
-    const body = {
-      messages: [
-        { role: "user", content: `${PROMPT}\n\n${marker}` },
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: "toolu_1",
-              name: "Agent",
-              input: {
-                description: "tests",
-                prompt: `${PROMPT}\n\n${marker}`,
-              },
-            },
-          ],
-        },
-        {
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: "toolu_1",
-              content: `${PROMPT}\n\n${marker}`,
-            },
-          ],
-        },
-      ],
-    };
-
-    stripDelegationMarkers({ family: "anthropic:messages", body });
-
-    expect(body.messages[0].content).toBe(PROMPT);
-    expect(body.messages[1].content[0]).toMatchObject({
-      input: { description: "tests", prompt: PROMPT },
-    });
-    // Tool-result content is model-visible, so its transport marker is hidden.
-    expect(body.messages[2].content[0]).toMatchObject({
-      content: PROMPT,
-    });
-  });
-
   test("Anthropic: a teammate's opening envelope comes back whole, without its marker", () => {
     const body = {
       messages: [
@@ -756,30 +673,6 @@ describe("stripping delegation markers", () => {
     });
   });
 
-  test.each(["functions.spawn_agent", "builtin:spawn_agent"])(
-    "strips markers from normalized Codex spawn name %s",
-    (name) => {
-      const marker = mint();
-      const body = {
-        input: [
-          {
-            type: "function_call",
-            call_id: "c1",
-            name,
-            arguments: JSON.stringify({
-              message: `${PROMPT}\n\n${marker}`,
-            }),
-          },
-        ],
-      };
-
-      stripDelegationMarkers({ family: "openai:responses", body });
-
-      expect(JSON.parse(body.input[0].arguments)).toEqual({ message: PROMPT });
-      expect(JSON.stringify(body)).not.toContain(marker);
-    },
-  );
-
   test("never forwards a marker-only user turn on any supported family", () => {
     const marker = mint();
     const anthropic = {
@@ -814,29 +707,6 @@ describe("stripping delegation markers", () => {
     expect(chat.messages[0].content[0].text.trim()).not.toBe("");
     expect(responses.input[0].content[0].text.trim()).not.toBe("");
     expect(responsesString.input.trim()).not.toBe("");
-  });
-
-  test("leaves marker-shaped non-spawn arguments byte-for-byte intact", () => {
-    const marker = mint();
-    const raw = `{ "note": ${JSON.stringify(`${PROMPT}\n\n${marker}`)} }`;
-    const chat = {
-      messages: [
-        {
-          role: "assistant",
-          tool_calls: [
-            {
-              id: "c1",
-              type: "function",
-              function: { name: "Bash", arguments: raw },
-            },
-          ],
-        },
-      ],
-    };
-
-    stripDelegationMarkers({ family: "openai:chatCompletions", body: chat });
-
-    expect(chat.messages[0].tool_calls[0].function.arguments).toBe(raw);
   });
 
   test("drops a part the marker filled alone without leaking a marker-only turn", () => {

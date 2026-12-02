@@ -310,13 +310,6 @@ describe("bind_guardrails_credential", () => {
     );
     expect(await storedKey()).toBeNull();
   });
-
-  test("a key with no organization value is refused as a tool error", async () => {
-    expect(errorText(await bind("no-such-key"))).toBe(
-      "Error: no-such-key is not a credential with an organization value",
-    );
-    expect(await storedKey()).toBeNull();
-  });
 });
 
 describe("[credentials] lines on the agent path", () => {

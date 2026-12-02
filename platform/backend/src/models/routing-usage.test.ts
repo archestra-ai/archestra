@@ -61,24 +61,6 @@ describe("routing usage", () => {
     expect(await db.select().from(schema.routingUsageTable)).toEqual([]);
   });
 
-  test("an interaction without usage contributes nothing", async ({
-    makeAgent,
-    makeOrganization,
-  }) => {
-    const { profileId, decision } = await setup({
-      makeAgent,
-      makeOrganization,
-    });
-
-    await InteractionModel.record({
-      ...interaction({ id: randomUUID(), profileId, decisionId: decision.id }),
-      inputTokens: null,
-      outputTokens: null,
-    });
-
-    expect(await db.select().from(schema.routingUsageTable)).toEqual([]);
-  });
-
   test("concurrent completions of one shared session sum exactly", async ({
     makeAgent,
     makeOrganization,

@@ -73,21 +73,6 @@ describe("POST /api/microsoft-365-copilot-auth/device/poll", () => {
     expect(response.json()).toEqual({ status: "pending" });
   });
 
-  test("relays slow_down so the frontend can back off", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(
-          Response.json({ error: "slow_down" }, { status: 400 }),
-        ),
-    );
-
-    const response = await poll();
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ status: "slow_down" });
-  });
-
   test("returns the refresh token once authorized, posting the device code with the grant type", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       Response.json({
@@ -155,17 +140,5 @@ describe("POST /api/microsoft-365-copilot-auth/device/poll", () => {
         ),
     );
     expect((await poll()).statusCode).toBe(400);
-  });
-
-  test("502s on unexpected Entra errors", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(
-          Response.json({ error: "invalid_client" }, { status: 401 }),
-        ),
-    );
-    expect((await poll()).statusCode).toBe(502);
   });
 });

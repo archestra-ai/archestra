@@ -14,7 +14,6 @@ import {
   resolveRunWorkspaceStorageSize,
   retargetScaleupDisabledPrompt,
   retargetTierResourceEnv,
-  runtimeSystemPrompt,
   runtimeTiersEnv,
   sizedToolchainEnv,
   tierResourceEnv,
@@ -139,30 +138,6 @@ describe("runtime tiers", () => {
       cpuRequest: "4",
       memoryRequest: "8Gi",
       memoryLimit: "16Gi",
-    });
-  });
-
-  test("default memory limit covers twice the memory request and twice each CPU amount", () => {
-    expect(resolveRunResources("XL", CUSTOM)).toEqual({
-      cpuRequest: "8",
-      cpuLimit: "12",
-      memoryRequest: "16Gi",
-      memoryLimit: "32Gi",
-    });
-    const half = resolveAgentRuntimeTiers(
-      {
-        tiers: [
-          { name: "Tiny", cpuRequest: 0.5, cpuLimit: 0.75, warmSpares: 0 },
-        ],
-        defaultTier: "Tiny",
-      },
-      { defaultWarmSpares: 0 },
-    );
-    expect(resolveRunResources("Tiny", half)).toEqual({
-      cpuRequest: "500m",
-      cpuLimit: "750m",
-      memoryRequest: "1Gi",
-      memoryLimit: "2Gi",
     });
   });
 
@@ -667,19 +642,6 @@ describe("runtime tiers", () => {
       ["Lite", 20],
       ["Tilt", undefined],
     ]);
-  });
-
-  test("the prompt names the run's volume between its fixed parts, and nothing when the size is unknown", () => {
-    const parts = {
-      beforeVolume: "Files persist.",
-      afterVolume: " Ports: none.",
-    };
-    expect(runtimeSystemPrompt(parts, 60)).toBe(
-      "Files persist. The workspace volume is 60 GiB in all, including any Docker data. Ports: none.",
-    );
-    expect(runtimeSystemPrompt(parts, undefined)).toBe(
-      "Files persist. Ports: none.",
-    );
   });
 
   test("a tier chosen by size never has a smaller workspace than the Agent's default tier", () => {

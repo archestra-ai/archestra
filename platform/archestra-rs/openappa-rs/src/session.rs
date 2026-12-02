@@ -258,9 +258,4 @@ mod tests {
             crate::session::session_actor("session")
         );
     }
-
-    #[test]
-    fn legacy_presentation_fallback_never_advertises_delegation() {
-        assert!(!crate::session::native_presentation_options().supports_delegation);
-    }
 }

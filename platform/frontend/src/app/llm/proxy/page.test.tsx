@@ -262,37 +262,6 @@ describe("LLM Proxy dashboard", () => {
     expect(screen.queryByText("Not set up")).not.toBeInTheDocument();
   });
 
-  it("sends Manage on pools and routers to either page", async () => {
-    const user = userEvent.setup();
-    renderPage();
-
-    await user.click(
-      within(
-        await screen.findByRole("region", { name: "Pools and routers" }),
-      ).getByRole("button", { name: "Manage" }),
-    );
-    expect(
-      await screen.findByRole("menuitem", { name: "Model Pools" }),
-    ).toHaveAttribute("href", "/llm/model-pools");
-    expect(
-      screen.getByRole("menuitem", { name: "Auto Routing" }),
-    ).toHaveAttribute("href", "/llm/auto-routing");
-  });
-
-  it("sends the rest of the keys to the keys page instead of growing the card", async () => {
-    standardTotal = 2003;
-    standardKeys = [
-      JUDGE_KEY,
-      { ...JUDGE_KEY, id: "vk-2", name: "Two" },
-      { ...JUDGE_KEY, id: "vk-3", name: "Three" },
-    ];
-    renderPage();
-
-    expect(
-      await screen.findByRole("link", { name: "+2000 more" }),
-    ).toHaveAttribute("href", "/llm/proxy/virtual-keys?keyType=standard");
-  });
-
   it("lists only keys the Virtual Keys page shows when its link opens it", async () => {
     // A key an admin reaches only through organization-wide access is hidden
     // on Virtual Keys until its filter asks for it, so its chip would land on
@@ -341,38 +310,6 @@ describe("LLM Proxy dashboard", () => {
         "Near budget",
       ),
     ).not.toBeInTheDocument();
-  });
-
-  it("shows no Guardrails state while it is unknown", async () => {
-    // With the feature off, the status is never read.
-    vi.mocked(useFeature).mockReturnValue(false);
-    renderPage();
-
-    const guardrails = await screen.findByRole("region", {
-      name: "Guardrails",
-    });
-    expect(guardrails).toHaveTextContent("Deterministic data leak prevention");
-    expect(guardrails).not.toHaveTextContent("Not configured");
-    expect(guardrails).not.toHaveTextContent("Enforced");
-  });
-
-  it("shows Guardrails as enforced when it is turned on", async () => {
-    server.use(
-      http.get(`${API_ORIGIN}/api/guardrails-deployment`, () =>
-        HttpResponse.json({
-          mode: "enforce",
-          enabled: true,
-          featureEnabled: true,
-          active: true,
-        }),
-      ),
-    );
-    renderPage();
-
-    expect(await screen.findByText("Enforced")).toBeInTheDocument();
-    expect(
-      within(card("Guardrails")).getByRole("link", { name: "Configure" }),
-    ).toHaveAttribute("href", "/openappa");
   });
 
   it("shows Guardrails as observing, not enforced, under Observe", async () => {

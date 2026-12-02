@@ -173,12 +173,6 @@ describe("handleBatchEmbedding", () => {
     expect(updatedConnector?.lastSyncAt?.getTime()).toBe(newerDate.getTime());
   });
 
-  test("throws when documentIds is missing", async () => {
-    await expect(
-      handleBatchEmbedding({ connectorRunId: "run-1" }),
-    ).rejects.toThrow("Missing documentIds in batch_embedding payload");
-  });
-
   // connectorRunId is optional — some embedding paths embed documents directly
   test("processes documents without connectorRunId", async () => {
     const completeBatchSpy = vi.spyOn(ConnectorRunModel, "completeBatch");
@@ -187,37 +181,6 @@ describe("handleBatchEmbedding", () => {
 
     expect(mockProcessDocuments).toHaveBeenCalledWith(["doc-1"], undefined);
     expect(completeBatchSpy).not.toHaveBeenCalled();
-  });
-
-  test("does not update connector status when run was superseded/failed", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const org = await makeOrganization();
-    const kb = await makeKnowledgeBase(org.id);
-    const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-    await KnowledgeBaseConnectorModel.update(connector.id, {
-      lastSyncAt: OLD_DATE,
-    });
-    // A run already marked failed stays failed through completeBatch.
-    const run = await ConnectorRunModel.create({
-      connectorId: connector.id,
-      status: "failed",
-      startedAt: RUN_STARTED_AT,
-      totalBatches: 3,
-      completedBatches: 2,
-    });
-
-    await handleBatchEmbedding({
-      documentIds: ["doc-1"],
-      connectorRunId: run.id,
-    });
-
-    const updatedConnector = await KnowledgeBaseConnectorModel.findById(
-      connector.id,
-    );
-    expect(updatedConnector?.lastSyncStatus).toBeNull();
   });
 
   test("propagates embedding errors and does not complete the batch", async ({

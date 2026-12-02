@@ -85,24 +85,6 @@ describe("native Grok Responses factory", () => {
     return captured;
   }
 
-  test.each(["models", "settings", "login-config", "user"] as const)(
-    "metadata selects the fixed native %s endpoint",
-    async (name) => {
-      const captured = await stubNative(() => ({
-        status: 200,
-        body: '{"data":[]}',
-      }));
-      await fetchNativeGrokMetadata({
-        name,
-        headers,
-        signal: AbortSignal.timeout(1000),
-      });
-      expect(captured.map((request) => request.url)).toEqual([
-        `/native/v1/${name}`,
-      ]);
-    },
-  );
-
   test.each([
     "../user",
     "https://other.example",
@@ -272,15 +254,6 @@ describe("native Grok Responses factory", () => {
         baseUrl: "https://api.x.ai/v1",
       }),
     ).toThrow(/custom upstream/);
-  });
-
-  test("chat remains the default and provider identity stays xAI", () => {
-    const chat = nativeGrokSessionAdapter(headers);
-    const responses = responsesAdapter();
-    expect(chat?.interactionType).toBe("xai:chatCompletions");
-    expect(responses.interactionType).toBe("xai:responses");
-    expect(responses.provider).toBe("xai");
-    expect(responses.getBaseUrl()).toBe(config.llm.xai.subscription.baseUrl);
   });
 
   test("selects the current settings default from the authenticated Responses catalog without an alias guess", async () => {

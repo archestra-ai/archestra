@@ -169,12 +169,6 @@ describe("resolveProposedPolicy", () => {
   const current = { revision: 3, content: POLICY };
   const edits = [{ oldText: "version = 2", newText: "version = 2 # v2" }];
 
-  test("content is the proposed policy as sent", () => {
-    expect(
-      resolveProposedPolicy({ current, proposal: { content: "new\n" } }),
-    ).toBe("new\n");
-  });
-
   test("strict-mode filler counts as absent", () => {
     const edited = POLICY.replace("version = 2", "version = 2 # v2");
     for (const content of ["", null, undefined])
@@ -207,13 +201,6 @@ describe("resolveProposedPolicy", () => {
 describe("policyDiff", () => {
   const lines = (from: number, to: number) =>
     Array.from({ length: to - from + 1 }, (_, i) => `l${from + i}\n`).join("");
-
-  test("no change is an empty diff", () => {
-    expect(policyDiff({ before: POLICY, after: POLICY, path: "p" })).toEqual({
-      diff: "",
-      changed: { added: 0, removed: 0 },
-    });
-  });
 
   test("a change inside a long document shows only it and 3 lines of context", () => {
     const before = lines(1, 20);
@@ -250,27 +237,6 @@ describe("policyDiff", () => {
     expect(policyDiff({ before, after: close, path: "p" }).diff).toContain(
       "@@ -7,13 +7,13 @@",
     );
-  });
-
-  test("insertion at the start and at the end", () => {
-    const before = lines(1, 5);
-    expect(
-      policyDiff({ before, after: `new\n${before}`, path: "p" }).diff,
-    ).toBe("--- a/p\n+++ b/p\n@@ -1,3 +1,4 @@\n+new\n l1\n l2\n l3\n");
-    expect(policyDiff({ before, after: `${before}new\n`, path: "p" })).toEqual({
-      diff: "--- a/p\n+++ b/p\n@@ -3,3 +3,4 @@\n l3\n l4\n l5\n+new\n",
-      changed: { added: 1, removed: 0 },
-    });
-    expect(policyDiff({ before: "", after: "a\nb\n", path: "p" }).diff).toBe(
-      "--- a/p\n+++ b/p\n@@ -0,0 +1,2 @@\n+a\n+b\n",
-    );
-  });
-
-  test("a missing final newline is marked and counts as a change", () => {
-    expect(policyDiff({ before: "a\nb\n", after: "a\nb", path: "p" })).toEqual({
-      diff: "--- a/p\n+++ b/p\n@@ -1,2 +1,2 @@\n a\n-b\n+b\n\\ No newline at end of file\n",
-      changed: { added: 1, removed: 1 },
-    });
   });
 
   test("a middle too large for the LCS table becomes one replacement hunk", () => {

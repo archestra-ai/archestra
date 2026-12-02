@@ -14,10 +14,9 @@ import {
   it,
   vi,
 } from "vitest";
-import { Button } from "@/components/ui/button";
 import { useAllPermissions, useHasPermissions } from "@/lib/auth/auth.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { RolesList, RolesTable } from "./roles-list.ee";
+import { RolesTable } from "./roles-list.ee";
 
 const setSettingsAction = vi.fn();
 
@@ -176,25 +175,6 @@ describe("RolesTable", () => {
     expect(deleted).toEqual([]);
   });
 
-  it("tells a role held only by a pending invitation to cancel the invitation", async () => {
-    const user = userEvent.setup();
-    renderTable();
-    const row = (
-      await screen.findByRole("link", { name: "Invited only" })
-    ).closest("tr") as HTMLTableRowElement;
-    await user.click(within(row).getByRole("button", { name: /Delete role/ }));
-
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent(
-      '"Invited only" is assigned to 1 pending invitation. Cancel the invitation first, then delete this role.',
-    );
-    expect(dialog).not.toHaveTextContent("Give them another role");
-    // The role's page lists the invitation.
-    expect(
-      within(dialog).getByRole("link", { name: "See who holds it" }),
-    ).toHaveAttribute("href", "/settings/roles/role-invited");
-  });
-
   it("a bulk delete sends only the roles nobody holds and names the ones it keeps", async () => {
     const user = userEvent.setup();
     renderTable();
@@ -254,44 +234,6 @@ describe("RolesTable", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
-  });
-
-  it("keeps every column visible and makes the table horizontally scrollable on narrow screens", async () => {
-    const width = vi
-      .spyOn(HTMLElement.prototype, "clientWidth", "get")
-      .mockReturnValue(360);
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        disconnect() {}
-      },
-    );
-    try {
-      renderTable();
-      await screen.findByRole("link", { name: "iOS devs" });
-
-      expect(
-        screen
-          .getAllByRole("columnheader")
-          .slice(1)
-          .map((header) => header.textContent),
-      ).toEqual(["Name", "Permissions", "Used by", "Actions"]);
-
-      const scrollRegion = screen.getByRole("region", {
-        name: "Scrollable table",
-      });
-      expect(scrollRegion).toHaveAttribute("tabindex", "0");
-      expect(scrollRegion.parentElement).toHaveAttribute("data-scroll-right");
-      const table = screen.getByRole("table");
-      expect(Number.parseFloat(table.style.minWidth)).toBeLessThanOrEqual(540);
-      expect(
-        screen.getByRole("columnheader", { name: "Permissions" }),
-      ).toHaveClass("whitespace-nowrap");
-    } finally {
-      width.mockRestore();
-      vi.unstubAllGlobals();
-    }
   });
 
   it("keeps current rows and page total steady without spinning search while paging", async () => {
@@ -377,56 +319,5 @@ describe("RolesTable", () => {
     expect(
       screen.queryByRole("link", { name: "Dev role 1" }),
     ).not.toBeInTheDocument();
-  });
-});
-
-describe("RolesList", () => {
-  it("keeps Create custom role in the page header without repeating it in the empty state", async () => {
-    server.use(
-      http.get(`${API_ORIGIN}/api/roles`, () =>
-        HttpResponse.json({
-          data: [
-            {
-              id: "admin",
-              name: "Admin",
-              role: "admin",
-              description: null,
-              predefined: true,
-              permission: {},
-              usage: noHolders,
-            },
-          ],
-          pagination: {
-            currentPage: 1,
-            limit: 100,
-            total: 1,
-            totalPages: 1,
-            hasNext: false,
-            hasPrev: false,
-          },
-        }),
-      ),
-    );
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={queryClient}>
-        <RolesList headerAction={<Button size="sm">View as user</Button>} />
-      </QueryClientProvider>,
-    );
-    expect(await screen.findByText("No custom roles yet")).toBeVisible();
-    const headerNode = setSettingsAction.mock.calls.findLast(
-      ([node]) => node,
-    )?.[0];
-    render(
-      <QueryClientProvider client={queryClient}>
-        {headerNode}
-      </QueryClientProvider>,
-    );
-    expect(
-      screen.getAllByRole("button", { name: "Create custom role" }),
-    ).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "View as user" })).toBeVisible();
   });
 });

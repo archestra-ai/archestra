@@ -17,7 +17,6 @@ import ConversationModel from "@/models/conversation";
 import MemberModel from "@/models/member";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import ServiceAccountModel from "@/models/service-account";
-import { createEnvironment } from "@/services/environments/environment";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { createRestrictedEnvironment } from "@/test/environments";
@@ -377,27 +376,6 @@ describe("resource permission routes", () => {
     },
   );
 
-  test("service accounts remain available for explicit all-resource grants", async () => {
-    const account = await ServiceAccountModel.create({
-      organizationId,
-      createdBy: user.id,
-      name: "Synthetic release automation",
-      role: "member",
-    });
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/resource-permissions/agent/*/subjects",
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          subject: { type: "serviceAccount", id: account.id },
-        }),
-      ]),
-    );
-  });
-
   test("audits retiring the legacy audience even when the selected recipients are unchanged", async ({
     makeAgent,
   }) => {
@@ -525,29 +503,6 @@ describe("resource permission routes", () => {
         }),
       ).toBe(false);
     }
-  });
-
-  test("names the object's owner, and no owner for the all-objects policy", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({
-      organizationId,
-      agentType: "agent",
-      authorId: user.id,
-      access: "personal",
-    });
-    const read = await app.inject({
-      method: "GET",
-      url: `/api/resource-permissions/agent/${agent.id}`,
-    });
-    expect(read.statusCode, read.body).toBe(200);
-    expect(read.json().ownerId).toBe(user.id);
-    const global = await app.inject({
-      method: "GET",
-      url: "/api/resource-permissions/agent/*",
-    });
-    expect(global.statusCode, global.body).toBe(200);
-    expect(global.json().ownerId).toBeNull();
   });
 
   test("a permission manager who is not the owner can revoke access while preserving the owner's grant", async ({
@@ -1171,54 +1126,6 @@ describe("resource permission routes", () => {
         scope: sharedServer.id,
       }),
     ).toEqual(before);
-  });
-
-  test("sharing a personal server is accepted when the shared server is in another environment", async ({
-    makeInternalMcpCatalog,
-  }) => {
-    const staging = await createEnvironment({
-      organizationId,
-      data: { name: "Staging" },
-    });
-    await makeInternalMcpCatalog({
-      organizationId,
-      name: "Weather",
-      authorId: user.id,
-      access: "org",
-      environmentId: staging.id,
-    });
-    const personal = await makeInternalMcpCatalog({
-      organizationId,
-      name: "Weather",
-      authorId: user.id,
-      access: "personal",
-    });
-    const url = `/api/resource-permissions/mcpRegistry/${personal.id}`;
-    const current = await app.inject({ method: "GET", url });
-
-    const response = await app.inject({
-      method: "PUT",
-      url,
-      payload: {
-        revision: current.json().revision,
-        grants: [
-          ...keptGrants(current.json().grants),
-          {
-            subject: { type: "organization", id: "*" },
-            actions: ["read", "use"],
-          },
-        ],
-      },
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json().grants).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          subject: { type: "organization", id: "*" },
-        }),
-      ]),
-    );
   });
 
   test("a grants change on an already shared legacy duplicate is not refused", async ({

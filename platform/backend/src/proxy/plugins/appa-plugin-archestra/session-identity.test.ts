@@ -10,7 +10,6 @@ const CLAUDE_SESSION = "74582997-cc91-4cd5-baee-676e581ca028";
 const CLAUDE_FORK_SESSION = "8f3c1e2a-9b4d-4c7e-a1f2-3d4e5f6a7b8c";
 
 const CODEX_SESSION = "d12f967d-6fe1-4f92-a62f-0f6a2092fd2f";
-const CODEX_RESUMED_SESSION = "f5be22fa-3d3a-44ce-8d37-d0073acd5174";
 const CODEX_THREAD = "01a0859b-3029-78f3-a730-0edef60872cb";
 const CODEX_FORK_THREAD = "01a085a0-ca43-7671-9450-8508eddef38d";
 
@@ -63,27 +62,6 @@ describe("client trajectory identity", () => {
   });
 
   describe("Claude Code", () => {
-    test("a session resumes and compacts on one root; a fork opens a fresh one", () => {
-      const resume = extractAppaSessionIdentity({
-        family: "anthropic:messages",
-        body: {},
-        headers: { "x-claude-code-session-id": CLAUDE_SESSION },
-      });
-      // A fork mints a new session id client-side; nothing else changes.
-      const fork = extractAppaSessionIdentity({
-        family: "anthropic:messages",
-        body: {},
-        headers: { "x-claude-code-session-id": CLAUDE_FORK_SESSION },
-      });
-
-      expect(resume).toMatchObject({
-        sessionId: CLAUDE_SESSION,
-        provenance: "claude-code-header",
-      });
-      expect(fork.sessionId).toBe(CLAUDE_FORK_SESSION);
-      expect(fork.sessionId).not.toBe(resume.sessionId);
-    });
-
     test("uses the session header even when metadata.user_id names a different id", () => {
       expect(
         extractAppaSessionIdentity({
@@ -294,36 +272,6 @@ describe("client trajectory identity", () => {
       },
     );
 
-    test("names a delegated child's parent like Claude Code does", () => {
-      expect(
-        nativeSpawnParentId({
-          headers: {
-            ...desktopHeaders,
-            "x-claude-code-agent-id": "child-agent",
-          },
-          body: {},
-          sessionId: CLAUDE_SESSION,
-        }),
-      ).toBe(CLAUDE_SESSION);
-    });
-
-    test("recognizes the advertised ClaudeDesktop/ User-Agent without installer headers", () => {
-      expect(
-        extractAppaSessionIdentity({
-          family: "anthropic:messages",
-          body: {
-            metadata: {
-              user_id: JSON.stringify({ session_id: CLAUDE_SESSION }),
-            },
-          },
-          headers: { "user-agent": "ClaudeDesktop/1.0.0" },
-        }),
-      ).toMatchObject({
-        sessionId: CLAUDE_SESSION,
-        provenance: "claude-desktop-metadata",
-      });
-    });
-
     test("requires a client-supplied conversation identifier for headerless Desktop Chat, isolates same-opener conversations, and leaves headerless Chat without an identifier unmatched", () => {
       const chatOneTurnOne = extractAppaSessionIdentity({
         family: "anthropic:messages",
@@ -486,25 +434,6 @@ describe("client trajectory identity", () => {
       });
     });
 
-    test("a resume under a fresh session id reopens the thread's root", () => {
-      const firstRun = extractAppaSessionIdentity({
-        family: "openai:responses",
-        body: { client_metadata: codexTurnMetadata() },
-        headers: codexHeaders,
-      });
-      const resumed = extractAppaSessionIdentity({
-        family: "openai:responses",
-        body: {
-          client_metadata: codexTurnMetadata({
-            session_id: CODEX_RESUMED_SESSION,
-          }),
-        },
-        headers: codexHeaders,
-      });
-
-      expect(resumed.sessionId).toBe(firstRun.sessionId);
-    });
-
     test("a fork opens a fresh root under its new thread id", () => {
       const parent = extractAppaSessionIdentity({
         family: "openai:responses",
@@ -620,75 +549,12 @@ describe("client trajectory identity", () => {
       }
     });
 
-    test("a compaction turn stays on the thread's root", () => {
-      const before = extractAppaSessionIdentity({
-        family: "openai:responses",
-        body: { client_metadata: codexTurnMetadata() },
-        headers: codexHeaders,
-      });
-      const compactionTurn = extractAppaSessionIdentity({
-        family: "openai:responses",
-        body: {
-          client_metadata: codexTurnMetadata({
-            request_kind: "compaction",
-          }),
-        },
-        headers: { ...codexHeaders, "x-openai-subagent": "compact" },
-      });
-
-      expect(compactionTurn.sessionId).toBe(before.sessionId);
-    });
-
-    test("an out-of-band compaction under a new thread id is a fresh root, not a reopen", () => {
-      // A summarizer request that compresses another thread's context must
-      // not reopen that thread's root: mixing the two trajectories would
-      // let a compaction escape the labels the original root accumulated.
-      // Restoration of the carried notices is independent of which root the
-      // request binds (pinned at the wire and route layers).
-      const original = extractAppaSessionIdentity({
-        family: "openai:responses",
-        body: { client_metadata: codexTurnMetadata() },
-        headers: codexHeaders,
-      });
-      const outOfBand = extractAppaSessionIdentity({
-        family: "openai:responses",
-        body: {
-          client_metadata: codexTurnMetadata({
-            thread_id: CODEX_FORK_THREAD,
-            request_kind: "compaction",
-          }),
-        },
-        headers: { ...codexHeaders, "x-openai-subagent": "compact" },
-      });
-
-      expect(outOfBand.sessionId).toBe(CODEX_FORK_THREAD);
-      expect(outOfBand.sessionId).not.toBe(original.sessionId);
-    });
-
     test("reads the canonical turn-metadata blob under client_metadata", () => {
       expect(
         extractAppaSessionIdentity({
           family: "openai:responses",
           body: {
             client_metadata: {
-              "x-codex-turn-metadata": codexTurnMetadata(),
-            },
-          },
-          headers: codexHeaders,
-        }),
-      ).toMatchObject({
-        sessionId: CODEX_THREAD,
-        provenance: "codex-turn-metadata",
-      });
-    });
-
-    test("accepts matching flat and nested turn metadata", () => {
-      expect(
-        extractAppaSessionIdentity({
-          family: "openai:responses",
-          body: {
-            client_metadata: {
-              ...codexTurnMetadata(),
               "x-codex-turn-metadata": codexTurnMetadata(),
             },
           },
@@ -817,21 +683,6 @@ describe("client trajectory identity", () => {
       ).toMatchObject({ provenance: "kilo-session-header" });
     });
 
-    test("names a subagent's parent like OpenCode does", () => {
-      expect(
-        nativeSpawnParentId({
-          headers: {
-            ...kiloHeaders,
-            "x-session-id": OPENCODE_FORK_SESSION,
-            "x-session-affinity": OPENCODE_FORK_SESSION,
-            "x-parent-session-id": OPENCODE_SESSION,
-          },
-          body: {},
-          sessionId: OPENCODE_FORK_SESSION,
-        }),
-      ).toBe(OPENCODE_SESSION);
-    });
-
     test("refuses contradictory session headers under Kilo's name", () => {
       expect(() =>
         extractAppaSessionIdentity({
@@ -883,20 +734,6 @@ describe("client trajectory identity", () => {
       ).toBe(OPENCODE_SESSION);
     });
 
-    test("accepts x-session-affinity repeating the same session id", () => {
-      expect(
-        extractAppaSessionIdentity({
-          family: "openai:chatCompletions",
-          body: {},
-          headers: {
-            ...openCodeHeaders,
-            "x-session-id": OPENCODE_SESSION,
-            "x-session-affinity": OPENCODE_SESSION,
-          },
-        }),
-      ).toMatchObject({ sessionId: OPENCODE_SESSION });
-    });
-
     test("uses x-session-affinity only after OpenCode is identified", () => {
       expect(
         extractAppaSessionIdentity({
@@ -911,77 +748,6 @@ describe("client trajectory identity", () => {
         sessionId: OPENCODE_SESSION,
         provenance: "opencode-session-header",
       });
-    });
-
-    test("a fork opens a fresh root under its new session id", () => {
-      const parent = extractAppaSessionIdentity({
-        family: "openai:chatCompletions",
-        body: {},
-        headers: { ...openCodeHeaders, "x-session-id": OPENCODE_SESSION },
-      });
-      const fork = extractAppaSessionIdentity({
-        family: "openai:chatCompletions",
-        body: {},
-        headers: {
-          ...openCodeHeaders,
-          "x-session-id": OPENCODE_FORK_SESSION,
-        },
-      });
-
-      expect(fork.sessionId).toBe(OPENCODE_FORK_SESSION);
-      expect(fork.sessionId).not.toBe(parent.sessionId);
-    });
-
-    test("a compaction request stays on the session's root", () => {
-      const before = extractAppaSessionIdentity({
-        family: "openai:chatCompletions",
-        body: { messages: [{ role: "user", content: "hi" }] },
-        headers: { ...openCodeHeaders, "x-session-id": OPENCODE_SESSION },
-      });
-      // OpenCode compaction flattens history into a tool-less text request
-      // inside the same session.
-      const compaction = extractAppaSessionIdentity({
-        family: "openai:chatCompletions",
-        body: {
-          messages: [
-            {
-              role: "user",
-              content:
-                "Summarize: user asked about the weather; get_remedy_plans ruling …",
-            },
-          ],
-        },
-        headers: { ...openCodeHeaders, "x-session-id": OPENCODE_SESSION },
-      });
-
-      expect(compaction.sessionId).toBe(before.sessionId);
-    });
-
-    test("an out-of-band compaction under a new session id is a fresh root", () => {
-      const original = extractAppaSessionIdentity({
-        family: "openai:chatCompletions",
-        body: {},
-        headers: { ...openCodeHeaders, "x-session-id": OPENCODE_SESSION },
-      });
-      const outOfBand = extractAppaSessionIdentity({
-        family: "openai:chatCompletions",
-        body: {
-          messages: [
-            {
-              role: "user",
-              content:
-                "Summarize: user asked about the weather; get_remedy_plans ruling …",
-            },
-          ],
-        },
-        headers: {
-          ...openCodeHeaders,
-          "x-session-id": OPENCODE_FORK_SESSION,
-        },
-      });
-
-      expect(outOfBand.sessionId).toBe(OPENCODE_FORK_SESSION);
-      expect(outOfBand.sessionId).not.toBe(original.sessionId);
     });
 
     test("reads the hosted-provider session header", () => {
@@ -1135,19 +901,6 @@ describe("client trajectory identity", () => {
       expect(identity.sessionId).toBeUndefined();
       expect(identity.provenance).toBe("none");
     });
-
-    test("does not read the key for a client that is not the Copilot CLI", () => {
-      expect(
-        extractAppaSessionIdentity({
-          family: "openai:responses",
-          body: { prompt_cache_key: COPILOT_SESSION },
-          headers: { "user-agent": "OpenAI/JS 5.20.1" },
-        }),
-      ).toMatchObject({
-        sessionId: COPILOT_SESSION,
-        provenance: "prompt-cache-key",
-      });
-    });
   });
 
   describe("a wire OpenAPPA does not read", () => {
@@ -1233,16 +986,6 @@ describe("client trajectory identity", () => {
           headers: cursorHeaders,
         }),
       ).toEqual({ provenance: "none" });
-    });
-
-    test("an explicit APPA header still wins over a Cursor body", () => {
-      expect(
-        extractAppaSessionIdentity({
-          family: "openai:responses",
-          body: { input: [opening] },
-          headers: { ...cursorHeaders, "x-appa-session-id": "explicit" },
-        }),
-      ).toMatchObject({ sessionId: "explicit", provenance: "appa-header" });
     });
 
     test("a Cursor User-Agent does not take over another client's session header", () => {

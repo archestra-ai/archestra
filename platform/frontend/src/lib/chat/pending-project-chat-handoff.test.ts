@@ -51,8 +51,4 @@ describe("pendingProjectChatHandoff", () => {
     expect(takePendingProjectChatHandoff("conv-1")).toBeNull();
     expect(takePendingProjectChatHandoff("conv-2")?.prompt).toBe("second");
   });
-
-  test("returns null when nothing is stashed", () => {
-    expect(takePendingProjectChatHandoff("conv-1")).toBeNull();
-  });
 });

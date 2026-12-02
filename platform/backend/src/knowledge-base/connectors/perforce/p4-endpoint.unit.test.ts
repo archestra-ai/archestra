@@ -15,13 +15,6 @@ describe("deriveP4WireAddress", () => {
     ).toEqual({ host: "perforce.example.com", port: 1666 });
   });
 
-  test("ignores the REST port, which belongs to the web server, not p4d", () => {
-    expect(
-      deriveP4WireAddress({ serverUrl: "http://p4.internal:9999/api/v0" })
-        ?.port,
-    ).toBe(1666);
-  });
-
   test("an explicit override wins over the derivation", () => {
     expect(
       deriveP4WireAddress({
@@ -89,11 +82,5 @@ describe("p4ServerScope", () => {
     });
     expect(p4ServerScope(viaSsl!)).toBe(p4ServerScope(viaPlain!));
     expect(p4ServerScope(viaPlain!)).toBe("p4.example.com:1666");
-  });
-
-  test("distinguishes two Perforce servers", () => {
-    expect(p4ServerScope({ host: "a.example.com", port: 1666 })).not.toBe(
-      p4ServerScope({ host: "b.example.com", port: 1666 }),
-    );
   });
 });

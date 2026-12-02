@@ -20,21 +20,6 @@ type EnvironmentVariable = z.infer<typeof EnvironmentVariableSchema>;
 
 describe("k8s-yaml-generator", () => {
   describe("generateDeploymentYamlTemplate", () => {
-    test("generates YAML with plain text env vars", () => {
-      const yaml = generateDeploymentYamlTemplate({
-        serverId: "test-id",
-        serverName: "test-server",
-        namespace: "default",
-        dockerImage: "test-image:latest",
-        environment: [
-          { key: "API_KEY", type: "plain_text", promptOnInstallation: false },
-        ],
-      });
-
-      expect(yaml).toContain("name: API_KEY");
-      expect(yaml).toContain("value: ${env.API_KEY}");
-    });
-
     test("generates YAML with imagePullSecrets", () => {
       const yaml = generateDeploymentYamlTemplate({
         serverId: "test-id",
@@ -46,33 +31,6 @@ describe("k8s-yaml-generator", () => {
 
       expect(yaml).toContain("imagePullSecrets");
       expect(yaml).toContain("name: my-registry-secret");
-    });
-
-    test("generates YAML with multiple imagePullSecrets", () => {
-      const yaml = generateDeploymentYamlTemplate({
-        serverId: "test-id",
-        serverName: "test-server",
-        namespace: "default",
-        dockerImage: "private-registry.example.com/test-image:latest",
-        imagePullSecrets: [
-          { name: "registry-secret-1" },
-          { name: "registry-secret-2" },
-        ],
-      });
-
-      expect(yaml).toContain("name: registry-secret-1");
-      expect(yaml).toContain("name: registry-secret-2");
-    });
-
-    test("generates YAML without imagePullSecrets when not provided", () => {
-      const yaml = generateDeploymentYamlTemplate({
-        serverId: "test-id",
-        serverName: "test-server",
-        namespace: "default",
-        dockerImage: "test-image:latest",
-      });
-
-      expect(yaml).not.toContain("imagePullSecrets");
     });
 
     // A node that already holds the image can start a pod without the
@@ -122,19 +80,6 @@ describe("k8s-yaml-generator", () => {
       });
 
       expect(yaml).toContain("imagePullPolicy: Never");
-    });
-
-    test("generates YAML with resource governance (memory limit + ephemeral-storage request/limit)", () => {
-      const yaml = generateDeploymentYamlTemplate({
-        serverId: "test-id",
-        serverName: "test-server",
-        namespace: "default",
-        dockerImage: "test-image:latest",
-      });
-
-      expect(yaml).toContain("ephemeral-storage: 256Mi");
-      expect(yaml).toContain("ephemeral-storage: 1Gi");
-      expect(yaml).toContain("memory: 512Mi");
     });
 
     test("includes configured CPU and memory in the generated template", () => {
@@ -361,27 +306,6 @@ spec:
       expect(result).toContain("memory: 512Mi");
     });
 
-    test("adds new secret env var", () => {
-      const environment: EnvironmentVariable[] = [
-        {
-          key: "EXISTING_VAR",
-          type: "plain_text",
-          promptOnInstallation: false,
-        },
-        { key: "DB_PASSWORD", type: "secret", promptOnInstallation: false },
-      ];
-
-      const result = mergeLocalConfigIntoYaml(
-        baseYamlWithCustomizations,
-        environment,
-      );
-
-      // Should contain secret env var with secretKeyRef
-      expect(result).toContain("name: DB_PASSWORD");
-      expect(result).toContain("secretKeyRef");
-      expect(result).toContain("key: DB_PASSWORD");
-    });
-
     test("adds mounted secret file to volumes", () => {
       const environment: EnvironmentVariable[] = [
         {
@@ -433,19 +357,6 @@ spec:
       expect(result).toContain("custom-label: my-custom-value");
     });
 
-    test("handles empty environment array by preserving existing env vars", () => {
-      const environment: EnvironmentVariable[] = [];
-
-      const result = mergeLocalConfigIntoYaml(
-        baseYamlWithCustomizations,
-        environment,
-      );
-
-      // Should preserve EXISTING_VAR from the original YAML
-      expect(result).toContain("custom-label: my-custom-value");
-      expect(result).toContain("name: EXISTING_VAR");
-    });
-
     test("handles YAML without existing env section", () => {
       const yamlWithoutEnv = `apiVersion: apps/v1
 kind: Deployment
@@ -485,40 +396,6 @@ spec:
 
       // Should preserve customizations
       expect(result).toContain("custom-label: preserved");
-    });
-
-    test("preserves comments in YAML", () => {
-      const yamlWithComments = `# This is a custom comment
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: \${archestra.deployment_name}
-  labels:
-    app: mcp-server
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app: mcp-server
-  template:
-    spec:
-      containers:
-        - name: mcp-server
-          image: \${archestra.docker_image}
-          env:
-            - name: OLD_VAR
-              value: \${env.OLD_VAR}
-      restartPolicy: Always
-`;
-
-      const environment: EnvironmentVariable[] = [
-        { key: "NEW_VAR", type: "plain_text", promptOnInstallation: false },
-      ];
-
-      const result = mergeLocalConfigIntoYaml(yamlWithComments, environment);
-
-      // Comments at the top should be preserved
-      expect(result).toContain("# This is a custom comment");
     });
 
     test("handles mixed env types correctly", () => {

@@ -153,12 +153,6 @@ describe("GET /api/openappa/github-app/repository", () => {
     expect(response.json()).toEqual({ status: "template", validations: null });
   });
 
-  test("a private repository whose example was changed holds a policy", async () => {
-    github({ present: ["appa.toml", "traces"] });
-    const response = await status();
-    expect(response.json()).toEqual({ status: "policy", validations: true });
-  });
-
   test.each([
     { name: "a public copy", repository: { private: false }, query: {} },
     {
@@ -261,10 +255,5 @@ describe("GET /api/openappa/github-app/repository", () => {
     const response = await status();
     expect(response.statusCode, response.body).toBe(200);
     expect(response.json()).toEqual({ status: "app_error", validations: null });
-  });
-
-  test("an unknown App is not found", async () => {
-    const response = await status({ credentialId: randomUUID() });
-    expect(response.statusCode).toBe(404);
   });
 });

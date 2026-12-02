@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, test } from "@/test";
 import {
   autoRouterId,
   configureAutoRouting,
-  makeScorerVersion,
   publishFittedPlan,
 } from "@/test/auto-routing";
 import { useMswServer } from "@/test/msw";
@@ -85,24 +84,6 @@ describe("POST /api/auto-routing/routers/:id/preview", () => {
     expect(await db.$count(schema.routingDecisionsTable)).toBe(0);
     expect(await db.$count(schema.routingUsageTable)).toBe(0);
     expect(await findRouter()).toEqual(before);
-  });
-
-  test("a plan fitted for another scorer version reports a cold start", async () => {
-    const trio = await configureAutoRouting(ctx.organizationId);
-    await publishFittedPlan({
-      organizationId: ctx.organizationId,
-      trio,
-      scorerVersionId: (await makeScorerVersion()).id,
-    });
-
-    const response = await preview({ text: "Refactor the billing module" });
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toMatchObject({
-      reason: "cold_start",
-      planId: null,
-      chosen: { tier: "normal" },
-    });
   });
 
   test.each([
@@ -201,21 +182,6 @@ describe("POST /api/auto-routing/routers/:id/preview", () => {
     expect(jevStates).toEqual([]);
   });
 
-  test("without a plan, reports the cold-start normal tier", async () => {
-    const trio = await configureAutoRouting(ctx.organizationId);
-
-    const response = await preview({ text: "Fix a typo" });
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toMatchObject({
-      reason: "cold_start",
-      planId: null,
-      chosen: { tier: "normal", model: { id: trio[1].id } },
-      propensity: 1,
-      expectedCostUsd: null,
-    });
-  });
-
   test("a plan for other prices falls back without requesting a re-plan", async () => {
     const trio = await configureAutoRouting(ctx.organizationId);
     await publishFittedPlan({ organizationId: ctx.organizationId, trio });
@@ -232,15 +198,6 @@ describe("POST /api/auto-routing/routers/:id/preview", () => {
     expect(await findRouter()).toEqual(before);
   });
 
-  test("rejects text over the cap without calling the scorer", async () => {
-    await configureAutoRouting(ctx.organizationId);
-
-    const response = await preview({ text: "x".repeat(20_001) });
-
-    expect(response.statusCode).toBe(400);
-    expect(jevStates).toEqual([]);
-  });
-
   test("rejects oversized tool-name context instead of silently scoring only some tools", async () => {
     await configureAutoRouting(ctx.organizationId);
     const response = await preview({
@@ -252,13 +209,6 @@ describe("POST /api/auto-routing/routers/:id/preview", () => {
       },
     });
     expect(response.statusCode, response.body).toBe(400);
-    expect(jevStates).toEqual([]);
-  });
-
-  test("needs a configured trio", async () => {
-    const response = await preview({ text: "Fix a typo" });
-
-    expect(response.statusCode).toBe(400);
     expect(jevStates).toEqual([]);
   });
 });

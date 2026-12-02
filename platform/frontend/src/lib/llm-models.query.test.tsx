@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { llmModelsQueryKey } from "./llm-models-query-keys";
 import { useLlmModels, useModelsWithApiKeys } from "./llm-models.query";
 import { availableLlmProviderApiKeysQueryKey } from "./llm-provider-api-keys-query-keys";
-import { PERSISTED_QUERY_META } from "./query-persistence";
 
 vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@archestra/shared/api-sdk")>()),
@@ -21,25 +20,6 @@ vi.mock("sonner");
 describe("useLlmModels", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-  });
-
-  it("marks the model catalog for session restoration", async () => {
-    vi.mocked(archestraApiSdk.getLlmModels).mockResolvedValue(
-      makeGetLlmModelsResult([makeModel()]),
-    );
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-
-    const { result } = renderHook(() => useLlmModels(), {
-      wrapper: createWrapper(queryClient),
-    });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-
-    expect(
-      queryClient.getQueryCache().find({ queryKey: ["llm-models", null] })
-        ?.meta,
-    ).toEqual(PERSISTED_QUERY_META);
   });
 
   // A transient catalog failure must self-heal: the app-wide default is

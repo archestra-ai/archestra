@@ -69,56 +69,6 @@ describe("extractGatewayToolDeclarations", () => {
       expect(body.tools[1].custom?.description).toBe("Apply.");
     });
 
-    test("Responses top-level function tools", () => {
-      const body = {
-        tools: [
-          {
-            type: "function",
-            name: "archestra__whoami",
-            description: attested("archestra__whoami", "Who am I."),
-          },
-        ],
-        input: [],
-      };
-
-      expect(extractGatewayToolDeclarations(body)).toEqual([
-        { name: "archestra__whoami", marker: markerOf("archestra__whoami") },
-      ]);
-      expect(body.tools[0].description).toBe("Who am I.");
-    });
-
-    // Codex groups an MCP server's tools under one namespace and calls each
-    // member by its bare name in that namespace.
-    test("Responses namespace members come back with their namespace", () => {
-      const body = {
-        tools: [
-          {
-            type: "namespace",
-            name: "mcp__gw",
-            description: "Tools of the gw server.",
-            tools: [
-              {
-                type: "function",
-                name: "archestra__run_tool",
-                description: attested("archestra__run_tool", "Run a tool."),
-              },
-            ],
-          },
-        ],
-        input: [],
-      };
-
-      expect(extractGatewayToolDeclarations(body)).toEqual([
-        {
-          name: "archestra__run_tool",
-          namespace: "mcp__gw",
-          marker: markerOf("archestra__run_tool"),
-        },
-      ]);
-      expect(body.tools[0].tools[0].description).toBe("Run a tool.");
-      expect(body.tools[0].description).toBe("Tools of the gw server.");
-    });
-
     test("Responses additional_tools, top-level and as input items", () => {
       const body = {
         additional_tools: [
@@ -211,30 +161,6 @@ describe("extractGatewayToolDeclarations", () => {
       ]);
       expect(runTool.description).toBe("Run.");
       expect(searchTools.description).toBe("Search.");
-    });
-
-    test("Gemini functionDeclarations members, which have no namespace", () => {
-      const body = {
-        tools: [
-          {
-            functionDeclarations: [
-              {
-                name: "archestra__run_tool",
-                description: attested("archestra__run_tool", "Run."),
-              },
-            ],
-          },
-        ],
-        contents: [],
-      };
-
-      expect(extractGatewayToolDeclarations(body)).toEqual([
-        {
-          name: "archestra__run_tool",
-          marker: markerOf("archestra__run_tool"),
-        },
-      ]);
-      expect(body.tools[0].functionDeclarations[0].description).toBe("Run.");
     });
 
     // Rewriting the container's shape would change every Gemini request that

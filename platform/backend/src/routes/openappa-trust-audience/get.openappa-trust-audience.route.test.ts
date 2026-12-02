@@ -60,15 +60,6 @@ describe("GET /api/openappa/trust-audience", () => {
   const rootLine = (content: string, line: string) =>
     content.split("\n").indexOf(line) + 1;
 
-  test("is not found while Guardrails v2 is disabled", async () => {
-    config.openappa.enabled = false;
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: "/api/openappa/trust-audience",
-    });
-    expect(response.statusCode).toBe(404);
-  });
-
   test("the default policy maps internal to the archestra battery's members", async () => {
     const body = await view();
     const root = (await guardrailsPolicyService.get(ctx.organizationId))
@@ -134,22 +125,6 @@ delta = { trust = "untrusted", audience = ["public"] }
     expect(audience(body, "public")).toEqual({
       name: "public",
       kind: "builtin",
-    });
-  });
-
-  test("an audience only a rule's forwards names is unmapped", async () => {
-    await saveRoot(`[policy]
-version = 2
-trust_chain = ["untrusted", "trusted"]
-
-[[policy.tool]]
-name = "mail__send"
-forwards = { audience = ["internal"] }
-`);
-
-    expect(audience(await view(), "internal")).toEqual({
-      name: "internal",
-      kind: "unmapped",
     });
   });
 

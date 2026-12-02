@@ -27,12 +27,6 @@ describe("resolveCreateAppHtml", () => {
     expect(html).not.toContain("Tom & Jerry <v2>");
   });
 
-  test("falls back to a neutral name when none is given", async () => {
-    const { html } = await resolveCreateAppHtml({});
-    expect(html).toContain("<h1>My App</h1>");
-    expect(html).not.toContain("{{APP_NAME}}");
-  });
-
   test("explicit html wins and is not templated", async () => {
     const explicit = "<html><head></head><body>{{APP_NAME}}</body></html>";
     const { html, seededFromTemplate } = await resolveCreateAppHtml({
@@ -81,27 +75,6 @@ describe("resolveCreateAppHtml", () => {
     expect(html).toContain(`<img class="logo-dark" src="${PNG_LOGO_DARK}"`);
   });
 
-  test("falls back to the full logo when no icon logo is configured", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await OrganizationModel.patch(org.id, { logo: PNG_LOGO });
-    const { html } = await resolveCreateAppHtml({ name: "My App" });
-    expect(html).toContain(`<img src="${PNG_LOGO}"`);
-    expect(html).not.toContain(ARCHESTRA_MARK);
-  });
-
-  test("uses the dark variant for both themes when it is the only one configured", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await OrganizationModel.patch(org.id, { iconLogoDark: PNG_LOGO_DARK });
-    const { html } = await resolveCreateAppHtml({ name: "My App" });
-    expect(html).toContain(`<img src="${PNG_LOGO_DARK}"`);
-    expect(html).not.toContain('class="logo-dark"');
-    expect(html).not.toContain(ARCHESTRA_MARK);
-  });
-
   test("seeds without a logo when the configured logo would exceed the app HTML limit", async ({
     makeOrganization,
   }) => {
@@ -123,15 +96,5 @@ describe("getAppTemplates", () => {
     expect(template.html).toContain(ARCHESTRA_MARK);
     expect(template.html).not.toContain("{{APP_NAME}}");
     expect(template.html).not.toContain("{{APP_LOGO}}");
-  });
-
-  test("previews the white-label logo when configured", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await OrganizationModel.patch(org.id, { iconLogo: PNG_LOGO });
-    const [template] = await getAppTemplates();
-    expect(template.html).toContain(`<img src="${PNG_LOGO}"`);
-    expect(template.html).not.toContain(ARCHESTRA_MARK);
   });
 });

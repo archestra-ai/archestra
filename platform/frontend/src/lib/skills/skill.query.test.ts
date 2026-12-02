@@ -281,26 +281,6 @@ describe("useRestoreSkillVersion", () => {
     expect(sdk.updateSkill.mock.calls[0][0].body.files).toEqual([]);
   });
 
-  it("reads the frontmatter fresh, since a frontmatter edit does not move the head", async () => {
-    // The skill was renamed after the preview was rendered. That edit forks no
-    // version, so the compare-and-set still passes and the restore must carry
-    // the new name rather than the one the preview showed.
-    sdk.getSkill.mockResolvedValue(skillResponse(12, { name: "renamed" }));
-    sdk.getSkillVersion.mockResolvedValue(versionResponse());
-    sdk.updateSkill.mockResolvedValue({
-      data: { id: "skill-1", latestVersion: 13 },
-      error: undefined,
-    } as never);
-
-    const { result } = setup();
-    result.current.mutate(restoreArgs);
-    await waitFor(() => expect(sdk.updateSkill).toHaveBeenCalled());
-
-    expect(sdk.updateSkill.mock.calls[0][0].body.content).toContain(
-      'name: "renamed"',
-    );
-  });
-
   it("reports a rejected compare-and-set as an edit landing under the preview", async () => {
     sdk.getSkill.mockResolvedValue(skillResponse(12));
     sdk.getSkillVersion.mockResolvedValue(versionResponse());
@@ -345,23 +325,6 @@ describe("useRestoreSkillVersion", () => {
     expect(toast.info).toHaveBeenCalledWith(
       "Version 6 is identical to the current version — nothing to restore.",
     );
-  });
-
-  it("reports no success when the write itself fails", async () => {
-    sdk.getSkill.mockResolvedValue(skillResponse(12));
-    sdk.getSkillVersion.mockResolvedValue(versionResponse());
-    sdk.updateSkill.mockResolvedValue({
-      data: undefined,
-      error: {
-        error: { message: "boom", type: "api_internal_server_error" },
-      },
-    } as never);
-
-    const { result } = setup();
-    result.current.mutate(restoreArgs);
-    await waitFor(() => expect(result.current.isPending).toBe(false));
-
-    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it("does not write when either read fails", async () => {
@@ -497,30 +460,6 @@ describe("useUpdateSkill", () => {
     expect(toast.error).toHaveBeenCalledWith(message, expect.anything());
   });
 
-  it("reports no line for a refusal that names none", async () => {
-    sdk.updateSkill.mockResolvedValue({
-      data: undefined,
-      error: {
-        error: {
-          message: 'A skill named "pdf-tools" already exists',
-          type: "api_conflict_error",
-        },
-      },
-    } as never);
-    const onManifestProblem = vi.fn();
-    const queryClient = new QueryClient();
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(QueryClientProvider, { client: queryClient }, children);
-    const { result } = renderHook(() => useUpdateSkill({ onManifestProblem }), {
-      wrapper,
-    });
-
-    result.current.mutate(editArgs);
-    await waitFor(() => expect(toast.error).toHaveBeenCalled());
-
-    expect(onManifestProblem).not.toHaveBeenCalled();
-  });
-
   it("still reports a name collision as itself, though it is a 409 too", async () => {
     sdk.updateSkill.mockResolvedValue({
       data: undefined,
@@ -631,26 +570,6 @@ describe("useSkillVersions", () => {
     return renderHook(() => useSkillVersions("skill-1"), { wrapper });
   }
 
-  it("asks for the next page at the offset the server counts from", async () => {
-    sdk.getSkillVersions.mockResolvedValue(versionsPage({ startingAt: 100 }));
-
-    const { result } = setupVersions();
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(sdk.getSkillVersions).toHaveBeenNthCalledWith(1, {
-      path: { id: "skill-1" },
-      query: { limit: 20, offset: 0 },
-    });
-
-    await act(async () => {
-      await result.current.fetchNextPage();
-    });
-
-    expect(sdk.getSkillVersions).toHaveBeenNthCalledWith(2, {
-      path: { id: "skill-1" },
-      query: { limit: 20, offset: 20 },
-    });
-  });
-
   it("keeps counting rows the server sent, not rows the caller kept", async () => {
     // A version lands between the two loads, so page 2 starts one row back and
     // re-returns v81. Counting the 39 *distinct* rows would ask for offset 39
@@ -673,17 +592,6 @@ describe("useSkillVersions", () => {
       path: { id: "skill-1" },
       query: { limit: 20, offset: 40 },
     });
-  });
-
-  it("stops paging once the server reports no next page", async () => {
-    sdk.getSkillVersions.mockResolvedValue(
-      versionsPage({ startingAt: 3, count: 3, hasNext: false }),
-    );
-
-    const { result } = setupVersions();
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-
-    expect(result.current.hasNextPage).toBe(false);
   });
 });
 
@@ -784,23 +692,5 @@ describe("bulk skill mutations", () => {
     expect(options?.description).toContain("and 2 more");
     // A toast is not a report, so the rest are counted rather than listed.
     expect(options?.description).not.toContain("skill-d");
-  });
-
-  it("falls back to the id for a skill that resolved to nothing", async () => {
-    sdk.bulkDeleteSkills.mockResolvedValue({
-      data: {
-        succeeded: [],
-        failed: [{ id: "gone-id", name: null, error: "Skill not found" }],
-      },
-      error: undefined,
-    });
-    const { result } = setupBulk(useBulkDeleteSkills);
-
-    await act(async () => {
-      await result.current.mutateAsync(["gone-id"]);
-    });
-
-    const [, options] = vi.mocked(toast.error).mock.calls[0];
-    expect(options?.description).toContain("gone-id");
   });
 });

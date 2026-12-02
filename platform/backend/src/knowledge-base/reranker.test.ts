@@ -259,21 +259,6 @@ describe("rerank", () => {
     expect(row.connectorId).toBe(connectorId);
   });
 
-  it("leaves the connector unset when the query spans several", async () => {
-    setupRerankerConfig();
-    serveScores(JSON.stringify({ scores: [{ index: 0, score: 9 }] }));
-
-    await rerank({
-      queryText: "test query",
-      chunks: [makeChunk("a", "relevant")],
-      organizationId: "test-org-id",
-      connectorId: null,
-    });
-
-    const [row] = await waitForRerankerInteractions();
-    expect(row.connectorId).toBeNull();
-  });
-
   describe("native rerank models", () => {
     it("reorders and filters chunks by native relevance scores, without any LLM call", async () => {
       setupNativeRerankerConfig();

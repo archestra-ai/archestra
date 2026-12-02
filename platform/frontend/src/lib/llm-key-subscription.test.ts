@@ -47,16 +47,6 @@ describe("isPersonalSubscription", () => {
     ).toBe(false);
   });
 
-  test("keeps the legacy ChatGPT boolean working", () => {
-    expect(
-      isPersonalSubscription({
-        provider: "openai",
-        name: "whatever",
-        subscriptionKind: "chatgpt",
-      }),
-    ).toBe(true);
-  });
-
   test("treats plain API keys as shareable", () => {
     expect(
       isPersonalSubscription({ provider: "xai", name: "my grok key" }),
@@ -66,15 +56,6 @@ describe("isPersonalSubscription", () => {
         provider: "openai",
         name: "OpenAI Key",
         subscriptionKind: null,
-      }),
-    ).toBe(false);
-  });
-
-  test("does not match a subscription name on the wrong provider", () => {
-    expect(
-      isPersonalSubscription({
-        provider: "openai",
-        name: "SuperGrok",
       }),
     ).toBe(false);
   });

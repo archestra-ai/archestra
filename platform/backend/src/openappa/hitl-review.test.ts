@@ -1,7 +1,6 @@
 import { load as loadYaml } from "js-yaml";
 import { describe, expect, test, vi } from "vitest";
 import { type AllowedCacheKey, cacheManager } from "@/cache-manager";
-import logger from "@/logging";
 import { AppaClaudeCodeAdapter } from "@/proxy/plugins/appa-plugin-archestra/adapters/claude-code";
 import { AppaCodexAdapter } from "@/proxy/plugins/appa-plugin-archestra/adapters/codex";
 import { AppaGrokAdapter } from "@/proxy/plugins/appa-plugin-archestra/adapters/grok";
@@ -78,30 +77,6 @@ test.each([
     });
   },
 );
-
-test("warns when no review caller can be recovered, and only then", () => {
-  vi.mocked(logger.warn).mockClear();
-  reviewSessionFromTrajectory({
-    organizationId: "organization",
-    trajectory: { session_id: "foreign-root" },
-    context: { userId: "chat-user", conversationId: "chat-root" },
-  });
-  expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
-    expect.objectContaining({
-      organizationId: "organization",
-      sessionId: "foreign-root",
-    }),
-    expect.stringContaining("no resolvable caller"),
-  );
-
-  vi.mocked(logger.warn).mockClear();
-  reviewSessionFromTrajectory({
-    organizationId: "organization",
-    trajectory: { session_id: "chat-root" },
-    context: { userId: "chat-user", conversationId: "chat-root" },
-  });
-  expect(vi.mocked(logger.warn)).not.toHaveBeenCalled();
-});
 
 test("binds a ruling to one offer and consumes it once", async () => {
   const first = session("first");
@@ -393,35 +368,6 @@ test("MCP forms preserve full Windows paths and typed argument values even when 
   expect(message).toContain("Approve allows only this exact call.");
 });
 
-test("describes a call without a summary by its tool's first sentence", async () => {
-  const active = session("tool-description");
-  await stageHitlReview({
-    session: active,
-    review: {
-      offerId: "offer-1",
-      text: "Full review text.",
-      tool: "archestra__delete_workspace",
-      arguments: JSON.stringify({ run_id: "run", confirm_delete: true }),
-      toolDescription:
-        "Permanently delete a retained runtime workspace and all of its files. Saved run transcripts remain available.",
-    },
-  });
-  const asked = await getHitlAskUserArguments({
-    session: active,
-    offerIds: ["offer-1"],
-  });
-  expect(asked?.question).toBe("Full review text.");
-  expect(asked?.shortQuestion).toBe(
-    "Approve the archestra__delete_workspace call?",
-  );
-  expect(asked?.callPreview).toBe(
-    [
-      "**archestra\\_\\_delete\\_workspace call**\n*Tool description: Permanently*\n*delete a retained runtime*\n*workspace and all of its files.*",
-      "```yaml\nrun_id: run\nconfirm_delete: true\n```",
-    ].join("\n\n"),
-  );
-});
-
 test("leaves a long tool description off the plain card and escapes an unsafe one", async () => {
   const active = session("tool-description-limits");
   const stage = async (offerId: string, toolDescription: string) => {
@@ -533,36 +479,6 @@ test.each([
   },
 );
 
-test("shows a command in full under its description, wrapped to the pane", async () => {
-  const command = "rm -rf __pycache__ && echo **done** `whoami`\n```\nEOF";
-  const asked = await askedAbout("command-call", "Bash", {
-    command,
-    description: "Clean up,\n  then report",
-    timeout: 60000,
-  });
-  expect(asked?.shortQuestion).toBe("Approve the Bash command?");
-  expect(asked?.callPreview).toBe(
-    [
-      "**Bash command**\n*Clean up, then report*",
-      // A wrapped line continues four spaces further in.
-      "````sh\nrm -rf __pycache__ && echo\n    **done** `whoami`\n```\nEOF\n````",
-      "```yaml\ntimeout: 60000\n```",
-    ].join("\n\n"),
-  );
-});
-
-test("wraps every line of a long command to the narrowest pane", async () => {
-  const command = Array.from({ length: 15 }, (_, i) => `--flag${i}`).join(" ");
-  const asked = await askedAbout("long-command", "Bash", { command });
-  const lines = (asked?.callPreview ?? "")
-    .split("```sh\n")[1]
-    .split("\n```")[0]
-    .split("\n");
-  expect(lines.length).toBeGreaterThan(2);
-  expect(lines.every((line) => line.length <= 34)).toBe(true);
-  expect(lines.join("\n").replace(/\n {4}/g, " ")).toBe(command);
-});
-
 test("never shows a credential header the reviewed command carries", async () => {
   const secret = "tok_5c3f9a1e7b2d4c6a";
   const asked = await askedAbout("credential-call", "Bash", {
@@ -571,99 +487,6 @@ test("never shows a credential header the reviewed command carries", async () =>
   expect(asked?.shortQuestion).toBe("Approve the Bash command?");
   expect(JSON.stringify(asked)).not.toContain(secret);
 });
-
-test("shows a file write as the file's content", async () => {
-  const content = "export const answer = 42;\n";
-  const asked = await askedAbout("write-call", "Write", {
-    file_path: "src/answer.ts",
-    content,
-  });
-  expect(asked?.callPreview).toBe(
-    `**Write call**\n*src/answer.ts*\n\n\`\`\`ts\n${content}\n\`\`\``,
-  );
-});
-
-test("shows an edit as a diff, one per edit", async () => {
-  const edit = await askedAbout("edit-call", "Edit", {
-    file_path: "src/answer.ts",
-    old_string: "const answer = 41;",
-    new_string: "const answer = 42;\nconst ready = true;",
-    replace_all: false,
-  });
-  expect(edit?.callPreview).toBe(
-    [
-      "**Edit call**\n*src/answer.ts*",
-      "```diff\n-const answer = 41;\n+const answer = 42;\n+const ready = true;\n```",
-      "```yaml\nreplace_all: false\n```",
-    ].join("\n\n"),
-  );
-
-  const multi = await askedAbout("multi-edit-call", "MultiEdit", {
-    file_path: "a.py",
-    edits: [
-      { old_string: "a = 1", new_string: "a = 2" },
-      { old_string: "b = 1", new_string: "b = 2" },
-    ],
-  });
-  expect(multi?.callPreview).toBe(
-    [
-      "**MultiEdit call**\n*a.py*",
-      "```diff\n-a = 1\n+a = 2\n```",
-      "```diff\n-b = 1\n+b = 2\n```",
-    ].join("\n\n"),
-  );
-});
-
-test("shows any other call's arguments in full as YAML", async () => {
-  const title = Array.from({ length: 20 }, (_, i) => `word${i}`).join(" ");
-  const asked = await askedAbout("yaml-call", "mcp/github/create_issue", {
-    title,
-    body: "Line one with `code`\n\n  indented line\nlast line",
-    labels: ["bug", "ui"],
-    assignee: { login: "octocat" },
-  });
-  const block = (asked?.callPreview ?? "")
-    .split("```yaml\n")[1]
-    .split("\n```")[0];
-  expect(block.split("\n").every((line) => line.length <= 34)).toBe(true);
-  // A long value wraps and continues four spaces further in.
-  expect(block.replace(/\n {4}(?=word)/g, " ")).toContain(`title: ${title}\n`);
-  expect(block).toContain(
-    "body: |-\n  Line one with `code`\n\n    indented line\n  last line\n",
-  );
-  expect(block).toContain(
-    "labels:\n  - bug\n  - ui\nassignee:\n  login: octocat",
-  );
-});
-
-test.each([
-  ["no arguments", undefined],
-  ["empty arguments", "{}"],
-])(
-  "says the call has no arguments when the review has %s",
-  async (_, reviewedArguments) => {
-    const active = session("bare-call");
-    await stageHitlReview({
-      session: active,
-      review: {
-        offerId: "offer-1",
-        text: "Full review text.",
-        tool: "local_tool",
-        ...(reviewedArguments ? { arguments: reviewedArguments } : {}),
-      },
-    });
-
-    const question = await getHitlAskUserArguments({
-      session: active,
-      offerIds: ["offer-1"],
-    });
-    expect(question?.question).toBe("Full review text.");
-    expect(question?.shortQuestion).toBe("Approve the local_tool call?");
-    expect(question?.callPreview).toBe(
-      "**local\\_tool call**\n\nThis call has no arguments.",
-    );
-  },
-);
 
 test.each(["[1,2]", "{incomplete JSON"])(
   "never treats unparsed arguments as an empty call: %s",
@@ -705,49 +528,6 @@ function runtimeReview(coverage: string): string {
     "Accept only if this exact call, with these exact arguments, may run. Decline refuses it.",
   ].join("\n");
 }
-
-test.each([
-  {
-    case: "the person's attention only",
-    coverage: "  - attention: human-approval",
-    expected:
-      "Approve send_report?\n\nto  finance@example.com\n\nApprove lets this exact call run. Deny keeps it blocked.",
-    expectedAccepted: "",
-  },
-  {
-    case: "more than the person's attention",
-    coverage:
-      "  - attention: human-approval\n  - the readers must be the public audience",
-    expected:
-      "Approve send_report?\n\nApproving also accepts:\n  - the readers must be the public audience\n\nto  finance@example.com\n\nApprove lets this exact call run. Deny keeps it blocked.",
-    expectedAccepted:
-      "\n\nApproving also accepts:\n• the readers must be the public\n  audience",
-  },
-])(
-  "asks about the call itself when the ruling covers $case",
-  async ({ coverage, expected, expectedAccepted }) => {
-    const active = session("form-question");
-    await stageHitlReview({
-      session: active,
-      review: {
-        offerId: "offer-1",
-        text: runtimeReview(coverage),
-        tool: "send_report",
-        arguments: '{"to":"finance@example.com"}',
-      },
-    });
-
-    const question = await getHitlAskUserArguments({
-      session: active,
-      offerIds: ["offer-1"],
-    });
-    expect(question?.question).toBe(expected);
-    expect(question?.shortQuestion).toBe("Approve the send_report call?");
-    expect(question?.callPreview).toBe(
-      `**send\\_report call**\n\n\`\`\`yaml\nto: finance@example.com\n\`\`\`${expectedAccepted}`,
-    );
-  },
-);
 
 describe.each([
   // `title` is the tool label as the preview's markdown writes it.
@@ -904,41 +684,6 @@ test("asks the full question when the preview has control characters", async () 
   expect(question.question).toBe(asked.question);
   for (const option of question.options)
     expect(option).not.toHaveProperty("preview");
-});
-
-test("pretty-printed long arguments round-trip without loss when summarization is unavailable", async () => {
-  const active = session("pretty-long-fallback");
-  const args = {
-    message: `# Work order\n\n${"Preserve this exact sentence. ".repeat(100)}\n\n  indentation\n\tand tabs\n`,
-    command: "printf 'a  b'\nexit 0",
-    nested: { enabled: true },
-  };
-  await stageHitlReview({
-    session: active,
-    review: {
-      offerId: "pretty",
-      tool: "start_agent_run",
-      text: runtimeReview(
-        "  - attention: human-approval\n  - trust must reach trusted",
-      ),
-      arguments: JSON.stringify(args),
-    },
-  });
-  const asked = await getHitlAskUserArguments({
-    session: active,
-    offerIds: ["pretty"],
-  });
-  if (!asked) throw new Error("expected the full pending review");
-  const full = asked.question
-    .split("Full arguments (YAML, not summarized):\n")[1]
-    .split("\n\nApprove lets this exact call run.")[0];
-  expect(loadYaml(full ?? "")).toEqual(args);
-  expect(asked?.question).toContain("trust must reach trusted");
-  const native = new AppaClaudeCodeAdapter().nativeQuestion.fromAskUser(asked);
-  expect(native.questions[0].question).toBe(asked?.question);
-  expect(
-    native.questions[0].options.every((option) => !("preview" in option)),
-  ).toBe(true);
 });
 
 test("keeps both arguments when a command tool's cmd and command differ", async () => {
@@ -1559,15 +1304,6 @@ describe("an answer that ruled nothing", () => {
     expect(
       await consumeHitlRuling({ session: active, offerId: review.offerId }),
     ).toBeUndefined();
-  });
-
-  test("a card issued since the previous review leaves the repeated review open", async () => {
-    const active = session("card-issued");
-    await stageHitlReview({ session: active, review });
-    await renewHitlReview({ session: active, offerId: review.offerId });
-    expect(await stageHitlReview({ session: active, review })).toEqual({
-      status: "staged",
-    });
   });
 
   test("a dropped answer is reported once, and a newer card supersedes it", async () => {

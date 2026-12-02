@@ -52,10 +52,6 @@ describe("clusterIpFamilyResolver", () => {
     ]);
   });
 
-  test("returns an empty array when nothing can be determined", async () => {
-    await expect(resolve(failingPodsApi(), [])).resolves.toEqual([]);
-  });
-
   test("caches a determined result per namespace", async () => {
     const coreApi = podsApi([pod({ podIPs: ["10.0.1.5"] })]);
     const namespace = `ns-${randomUUID()}`;

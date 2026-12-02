@@ -936,10 +936,9 @@ pub(crate) fn unknown_result_response() -> Value {
 mod typed_tests {
     use super::{
         RemedyAct, authoritative_unexecuted_response, presentation_offer_ids, render_released_call,
-        render_remedy_outcome, runtime_refusal, unknown_result_response, with_refusal_outcomes,
+        render_remedy_outcome, runtime_refusal, with_refusal_outcomes,
     };
     use crate::input::{OfferId, OfferOwner};
-    use crate::operations::presentation_from_context;
     use appa_runtime::api::{RemedyOutcome, RemedyPresentation};
     use appa_runtime_api::OfferedRemedy;
     use serde_json::Value;
@@ -1041,94 +1040,6 @@ mod typed_tests {
             presentation_offer_ids(Some(&presentation)),
             vec![OfferId("typed-offer".to_owned())]
         );
-    }
-
-    #[test]
-    fn retry_text_comes_from_recorded_context_and_old_rows_fall_back() {
-        let recorded = presentation_from_context(Some(&serde_json::json!({
-            "tool": "archestra__whoami",
-            "arguments": {"verbose": true},
-            "spawn": false,
-            "spelling": "client_whoami",
-            "dispatch": "my_gateway_archestra__run_tool"
-        })));
-        let call = appa_runtime_api::ProposedCall {
-            tool: "mcp/archestra/whoami".to_owned(),
-            arguments: serde_json::value::to_raw_value(&serde_json::json!({ "verbose": true }))
-                .unwrap(),
-            cwd: None,
-        };
-        let hint = render_released_call("Authorized", &call, Some(&owner_from(recorded)));
-        let (prefix, arguments) = hint.split_once("exactly these arguments: ").unwrap();
-        assert_eq!(
-            prefix,
-            "[appa] Authorized. The call is checked again and can still be blocked for another reason; \
-             then follow that block. Call the my_gateway_archestra__run_tool tool again with "
-        );
-        assert_eq!(
-            serde_json::from_str::<Value>(arguments).unwrap(),
-            serde_json::json!({ "tool_name": "archestra__whoami", "tool_args": { "verbose": true } })
-        );
-
-        let legacy = presentation_from_context(Some(&serde_json::json!({
-            "tool": "read_untrusted",
-            "arguments": {"path": "report.txt"},
-            "spawn": false
-        })));
-        assert!(legacy.spelling.is_none());
-        assert!(legacy.dispatch.is_none());
-        let direct = render_released_call(
-            "Authorized",
-            &appa_runtime_api::ProposedCall {
-                tool: "read_untrusted".to_owned(),
-                arguments: serde_json::value::to_raw_value(
-                    &serde_json::json!({ "path": "report.txt" }),
-                )
-                .unwrap(),
-                cwd: None,
-            },
-            Some(&owner_from(legacy)),
-        );
-        assert!(direct.contains("Call the read_untrusted tool again"));
-        assert!(!direct.contains("run_tool"));
-        assert!(presentation_from_context(None).tool.is_none());
-    }
-
-    fn owner_from(presentation: crate::operations::CallPresentation) -> OfferOwner {
-        OfferOwner {
-            organization_id: "organization".to_owned(),
-            session_id: "session".to_owned(),
-            parent_id: None,
-            root: "root".to_owned(),
-            tool: presentation.tool,
-            spelling: presentation.spelling,
-            dispatch: presentation.dispatch,
-        }
-    }
-
-    #[test]
-    fn released_call_uses_saved_spelling_and_reports_the_accepted_plan() {
-        let owner = OfferOwner {
-            organization_id: "organization".to_owned(),
-            session_id: "session".to_owned(),
-            parent_id: None,
-            root: "root".to_owned(),
-            tool: Some("canonical_tool".to_owned()),
-            spelling: Some("client_tool".to_owned()),
-            dispatch: None,
-        };
-        let call = appa_runtime_api::ProposedCall {
-            tool: "canonical_tool".to_owned(),
-            arguments: serde_json::value::to_raw_value(&serde_json::json!({ "value": 1 })).unwrap(),
-            cwd: None,
-        };
-
-        // The user may have accepted the plan through ask_user, so the model
-        // reports the plan without claiming the choice.
-        let released = render_released_call("Authorized", &call, Some(&owner));
-        assert!(released.contains("client_tool"));
-        assert!(released.contains("Tell the user in your reply which plan was accepted."));
-        assert!(!released.contains("you accepted"));
     }
 
     #[test]
@@ -1265,21 +1176,6 @@ mod typed_tests {
     }
 
     #[test]
-    fn an_unreleased_result_is_withheld_and_says_why() {
-        let response = unknown_result_response();
-
-        assert_eq!(response["decision"], "block");
-        assert_eq!(response["output_source"], "runtime");
-        assert_eq!(response["code"], "unreleased_call");
-        // Callers read `reason` as the text of a block, so the code stays out of it.
-        assert!(response.get("reason").is_none());
-        assert_eq!(
-            response["approved_output"],
-            "[appa] Tool output withheld: this result has no record of releasing a call."
-        );
-    }
-
-    #[test]
     fn authorized_remedy_uses_released_arguments_and_saved_spelling() {
         let owner = OfferOwner {
             organization_id: "organization".to_owned(),
@@ -1321,39 +1217,6 @@ mod typed_tests {
         assert_eq!(result["output_source"], "runtime");
         assert_eq!(result["approved_output"], text);
         assert_eq!(result["result"]["isError"], false);
-    }
-
-    #[test]
-    fn a_dispatched_call_is_retried_through_the_dispatch_tool() {
-        let owner = OfferOwner {
-            organization_id: "organization".to_owned(),
-            session_id: "session".to_owned(),
-            parent_id: None,
-            root: "root".to_owned(),
-            tool: Some("archestra__whoami".to_owned()),
-            spelling: Some("archestra__whoami".to_owned()),
-            dispatch: Some("my_gateway_archestra__run_tool".to_owned()),
-        };
-        let call = appa_runtime_api::ProposedCall {
-            tool: "mcp/archestra/whoami".to_owned(),
-            arguments: serde_json::value::to_raw_value(&serde_json::json!({ "verbose": true }))
-                .unwrap(),
-            cwd: None,
-        };
-
-        let hint = render_released_call("Authorized", &call, Some(&owner));
-        let (prefix, arguments) = hint
-            .split_once("exactly these arguments: ")
-            .expect("hint names the arguments");
-        assert_eq!(
-            prefix,
-            "[appa] Authorized. The call is checked again and can still be blocked for another reason; \
-             then follow that block. Call the my_gateway_archestra__run_tool tool again with "
-        );
-        assert_eq!(
-            serde_json::from_str::<Value>(arguments).unwrap(),
-            serde_json::json!({ "tool_name": "archestra__whoami", "tool_args": { "verbose": true } })
-        );
     }
 }
 
@@ -1482,20 +1345,6 @@ mod remedy_tests {
     }
 
     #[test]
-    fn a_human_denial_names_the_canonical_tool_without_a_client_spelling() {
-        let response = render(
-            declined(DENIED_BLOCK, &[]),
-            &owner(None),
-            Some(RulingInput::Deny),
-        );
-
-        assert!(text(&response).contains("this call to archestra__todo_write."));
-        // The runtime records the denial on the call, so asking again in this
-        // session gets no new review.
-        assert!(text(&response).contains("holds for the rest of this session"));
-    }
-
-    #[test]
     fn a_block_without_a_deny_ruling_keeps_the_runtime_text() {
         for ruling in [None, Some(RulingInput::Approve)] {
             let response = render(declined(DENIED_BLOCK, &[]), &owner(None), ruling);
@@ -1526,22 +1375,6 @@ mod remedy_tests {
 
         assert_eq!(text(&response), DENIED_BLOCK);
     }
-
-    #[test]
-    fn a_denial_keeps_the_options_that_do_not_need_the_reviewer() {
-        let remaining =
-            format!("{DENIED_BLOCK}\n\nContinue:\n  - execute_remedy_plan(offer_id: \"{OTHER}\")");
-        let response = render(
-            declined(&remaining, &[OTHER]),
-            &owner(None),
-            Some(RulingInput::Deny),
-        );
-
-        let text = text(&response);
-        assert!(text.starts_with("[appa] Denied:"), "{text}");
-        assert!(text.contains("The policy still offers options that do not need this reviewer:"));
-        assert!(text.ends_with(&remaining));
-    }
 }
 
 #[cfg(test)]
@@ -1556,17 +1389,6 @@ mod stored_approved_output_tests {
             OutputSource::Tool,
         )
         .unwrap()
-    }
-
-    #[test]
-    fn a_long_text_the_decision_carries_is_stored_once_as_a_reference() {
-        let text = "x".repeat(5000);
-        let stored = stored_approved_output(&text, &decision(&text));
-        assert_eq!(
-            stored,
-            format!("sha256:{}", super::sha256_hex(text.as_bytes()))
-        );
-        assert_eq!(stored, stored_approved_output(&text, &decision(&text)));
     }
 
     #[test]

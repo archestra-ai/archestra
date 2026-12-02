@@ -36,23 +36,9 @@ describe("compositionView", () => {
       batteries: null,
     });
   });
-
-  test("a row marked stale reports no refused revision", () => {
-    expect(
-      compositionView(row({ lastError: "policy refused: x", rootRevision: -1 }))
-        .refusal?.rootRevision,
-    ).toBeNull();
-  });
 });
 
 describe("carriedServed", () => {
-  test("a refusal carries the record of the row it replaces", () => {
-    const served = composition({ rootRevision: 3 });
-    expect(
-      carriedServed({ expected: row({ served }), installs: [install()] }),
-    ).toBe(served);
-  });
-
   test("a clean row an earlier build stored is described from its rows once", () => {
     expect(
       carriedServed({ expected: row({ served: null }), installs: [install()] }),

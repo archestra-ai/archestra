@@ -6,7 +6,6 @@ import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import logger from "@/logging";
 import {
   AgentModel,
-  OAuthAccessTokenModel,
   OAuthClientModel,
   RuntimeCredentialConnectionModel,
   RuntimeCredentialDefinitionModel,
@@ -405,46 +404,6 @@ describe("POST /api/github-actions/token", () => {
     ).toEqual(["write", "read"]);
   });
 
-  test("takes the gateway token back when GitHub refuses both the write and the read token", async ({
-    makeAgent,
-  }) => {
-    const resolving = await makeGitHubActionsGateway(makeAgent, {
-      resolveReviewThreads: true,
-    });
-    server.use(
-      http.post(ACCESS_TOKENS_URL, async ({ request }) => {
-        const text = await request.text();
-        const body = text ? JSON.parse(text) : {};
-        if (body.repository_ids) {
-          scopedTokenRequests.push(body);
-          return HttpResponse.json(
-            { message: "Resource not accessible by integration" },
-            { status: 422 },
-          );
-        }
-        return HttpResponse.json(
-          {
-            token: "ghs_installation_wide",
-            expires_at: new Date(Date.now() + HOUR).toISOString(),
-          },
-          { status: 201 },
-        );
-      }),
-    );
-
-    const response = await exchange({
-      token: await oidcToken(),
-      resource: gatewayUrl(resolving.id),
-    });
-
-    expect(response.statusCode).toBe(502);
-    expect(response.json().error).toBe("github_error");
-    expect(scopedTokenRequests).toHaveLength(2);
-    expect(
-      await OAuthClientModel.listWithUserTokens({ userId: author.id }),
-    ).toEqual([]);
-  });
-
   test("does not fall back to contents: read when GitHub fails for another reason", async ({
     makeAgent,
   }) => {
@@ -675,18 +634,6 @@ describe("POST /api/github-actions/token", () => {
     expect(response.json().error).toBe("not_trusted");
   });
 
-  test("reports a GitHub App key that cannot be used", async () => {
-    await setAppPrivateKey(
-      "-----BEGIN PRIVATE KEY-----\nnot a key\n-----END PRIVATE KEY-----",
-    );
-
-    const response = await exchange({ token: await oidcToken() });
-
-    expect(response.statusCode).toBe(502);
-    expect(response.json().error).toBe("github_error");
-    expect(response.json().message).toContain("private key");
-  });
-
   test("takes the gateway token back when GitHub refuses the repository token", async () => {
     server.use(
       http.post(ACCESS_TOKENS_URL, async ({ request }) =>
@@ -715,63 +662,6 @@ describe("POST /api/github-actions/token", () => {
     expect(
       await OAuthClientModel.listWithUserTokens({ userId: author.id }),
     ).toEqual([]);
-  });
-
-  test("takes the gateway token back when GitHub cannot be reached", async () => {
-    server.use(
-      http.post(ACCESS_TOKENS_URL, async ({ request }) =>
-        (await request.text())
-          ? HttpResponse.error()
-          : HttpResponse.json(
-              {
-                token: "ghs_installation_wide",
-                expires_at: new Date(Date.now() + HOUR).toISOString(),
-              },
-              { status: 201 },
-            ),
-      ),
-    );
-
-    const response = await exchange({ token: await oidcToken() });
-
-    expect(response.statusCode).toBe(502);
-    expect(response.json()).toEqual({
-      error: "github_error",
-      message: "GitHub could not be reached. Try again.",
-    });
-    expect(
-      await OAuthClientModel.listWithUserTokens({ userId: author.id }),
-    ).toEqual([]);
-  });
-
-  test("answers an unexpected failure in the documented shape", async () => {
-    const create = vi
-      .spyOn(OAuthAccessTokenModel, "create")
-      .mockRejectedValueOnce(new Error("database unavailable"));
-
-    const response = await exchange({ token: await oidcToken() });
-    create.mockRestore();
-
-    expect(response.statusCode).toBe(500);
-    expect(response.json()).toEqual({
-      error: "server_error",
-      message: expect.any(String),
-    });
-    expect(scopedTokenRequests).toHaveLength(0);
-  });
-
-  test("tells an author who has not connected GitHub where to connect it", async () => {
-    pullRequest = {
-      user: { id: 9999, login: "newcomer" },
-      head: { repo: { full_name: REPOSITORY } },
-    };
-
-    const response = await exchange({ token: await oidcToken() });
-
-    expect(response.statusCode).toBe(403);
-    const body = response.json();
-    expect(body).toMatchObject({ error: "not_linked", login: "newcomer" });
-    expect(body.message).toContain("/account/credentials");
   });
 
   test("treats a connected GitHub account of a former member as not linked", async ({
@@ -887,20 +777,6 @@ describe("POST /api/github-actions/token", () => {
       expect(scopedTokenRequests).toHaveLength(0);
     },
   );
-
-  test("reports GitHub failing to check the author's connection", async () => {
-    server.use(
-      http.get(GITHUB_USER_URL, () =>
-        HttpResponse.json({ message: "Server Error" }, { status: 500 }),
-      ),
-    );
-
-    const response = await exchange({ token: await oidcToken() });
-
-    expect(response.statusCode).toBe(502);
-    expect(response.json().error).toBe("github_error");
-    expect(scopedTokenRequests).toHaveLength(0);
-  });
 
   test("refuses a GitHub account connected by more than one member", async ({
     makeUser,

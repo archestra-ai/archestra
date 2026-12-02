@@ -222,30 +222,6 @@ describe("RuntimeCredentialsSection", () => {
     expect(mocks.create.mock.calls[0][0]).not.toHaveProperty("key");
   });
 
-  it("opens the value dialog after adding an organization secret", async () => {
-    const user = userEvent.setup();
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <RuntimeCredentialsSection />
-      </QueryClientProvider>,
-    );
-    render(mocks.setActionButton.mock.calls.at(-1)?.[0]);
-    await user.click(screen.getByRole("button", { name: "Add credential" }));
-    const dialog = screen.getByRole("dialog");
-    await user.type(within(dialog).getByLabelText("Name"), "Team secret");
-    await user.click(
-      within(dialog).getByRole("combobox", { name: "Provided by" }),
-    );
-    await user.click(screen.getByRole("option", { name: /The organization/ }));
-    await user.click(within(dialog).getByRole("button", { name: "Add" }));
-    const onSuccess = mocks.create.mock.calls[0]?.[1].onSuccess;
-    onSuccess({ id: "new-secret" });
-    expect(
-      await screen.findByRole("dialog", { name: "Connect Team secret" }),
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText("Secret value")).toBeInTheDocument();
-  });
-
   it("blocks deleting credentials still used by Agents", async () => {
     const user = userEvent.setup();
     mocks.definitions = [

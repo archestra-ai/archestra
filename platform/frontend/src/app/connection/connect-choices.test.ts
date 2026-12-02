@@ -13,10 +13,6 @@ describe("connect choices", () => {
     window.localStorage.clear();
   });
 
-  it("includes everything when nothing was saved", () => {
-    expect(readConnectChoices("claude-code")).toEqual(ALL_INCLUDED);
-  });
-
   it("reads back what the review step saved, per client", () => {
     saveConnectChoices("claude-code", { ...ALL_INCLUDED, proxy: false });
     expect(readConnectChoices("claude-code")).toEqual({

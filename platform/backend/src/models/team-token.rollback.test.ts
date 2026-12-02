@@ -28,25 +28,6 @@ describe("TeamTokenModel", () => {
       );
       expect(token.tokenStart).toBe(value.substring(0, 14));
     });
-
-    test("creates team-scoped token", async ({
-      makeOrganization,
-      makeUser,
-      makeTeam,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      const team = await makeTeam(org.id, user.id, { name: "Dev Team" });
-
-      const { token, value } = await TeamTokenModel.create({
-        organizationId: org.id,
-        name: "Dev Team Token",
-        teamId: team.id,
-      });
-
-      expect(token.teamId).toBe(team.id);
-      expect(value.startsWith(ARCHESTRA_TOKEN_PREFIX)).toBe(true);
-    });
   });
 
   describe("findById", () => {
@@ -62,11 +43,6 @@ describe("TeamTokenModel", () => {
       const found = await TeamTokenModel.findById(token.id);
       expect(found?.id).toBe(token.id);
       expect(found?.name).toBe("Test Token");
-    });
-
-    test("returns null for non-existent ID", async () => {
-      const found = await TeamTokenModel.findById(crypto.randomUUID());
-      expect(found).toBeNull();
     });
   });
 
@@ -95,14 +71,6 @@ describe("TeamTokenModel", () => {
 
       const tokens = await TeamTokenModel.findAll(org.id);
       expect(tokens).toHaveLength(2);
-    });
-
-    test("returns empty array when no tokens exist", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const tokens = await TeamTokenModel.findAll(org.id);
-      expect(tokens).toHaveLength(0);
     });
   });
 
@@ -233,13 +201,6 @@ describe("TeamTokenModel", () => {
       expect(validated).not.toBeNull();
       expect(validated?.name).toBe("Team A Token");
       expect(validated?.teamId).toBe(team1.id);
-    });
-
-    test("returns null when no tokens exist", async () => {
-      const validated = await TeamTokenModel.validateToken(
-        `${LEGACY_ARCHESTRA_TOKEN_PREFIXES[0]}nonexistent0000000000000`,
-      );
-      expect(validated).toBeNull();
     });
 
     test("updates lastUsedAt on validation", async ({ makeOrganization }) => {

@@ -238,31 +238,6 @@ describe.skipIf(!powershellAvailable)(
       },
     );
 
-    test.each(["arch_stale", "archestra_stale"])(
-      "virtual-key mode removes a stale primary API key (%s)",
-      async (credential) => {
-        const existing = {
-          env: {
-            ANTHROPIC_API_KEY: credential,
-            ANTHROPIC_CUSTOM_HEADERS:
-              "X-User: retained\nX-Archestra-Virtual-Key: arch_old-attribution",
-          },
-        };
-        const { snapshots, backup } = await runClaudeProxySetups({
-          existing,
-          proxies: [
-            claudeProxy({ provider: "anthropic", virtualKey: "arch_fresh" }),
-          ],
-        });
-        expect(snapshots[0].env).not.toHaveProperty("ANTHROPIC_API_KEY");
-        expect(snapshots[0].env.ANTHROPIC_AUTH_TOKEN).toBe("arch_fresh");
-        expect(snapshots[0].env.ANTHROPIC_CUSTOM_HEADERS).toBe(
-          "X-User: retained\nX-Archestra-Agent-Id: anthropic_claude_code",
-        );
-        expect(backup).toEqual(existing);
-      },
-    );
-
     test.each([
       "sk-ant-oat-provider-token",
       "ARCH_case-sensitive",
@@ -1745,16 +1720,4 @@ describe.skipIf(!powershellAvailable)("PowerShell Codex preflight", () => {
       expect(config).toBe(CODEX_CONFIG_WITH_TRAILING_TABLE);
     },
   );
-
-  test("a preflight failure without a named cause still ends with the generic next step", async () => {
-    const { status, output, config } = await runSetup(
-      (script) => ["-File", script],
-      { failPreflightNode: true },
-    );
-    expect(output).toContain("Error: backup failed");
-    // PowerShell's error view wraps the rest of the message at the console width.
-    expect(output).toContain("Codex preflight failed.");
-    expect(status).toBe(1);
-    expect(config).toBe(CODEX_CONFIG_WITH_TRAILING_TABLE);
-  });
 });

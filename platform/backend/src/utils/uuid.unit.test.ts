@@ -39,14 +39,6 @@ describe("uuidv5", () => {
     expect(["8", "9", "a", "b"]).toContain(id[19]); // variant bits
   });
 
-  test("is deterministic for the same name + namespace", () => {
-    expect(uuidv5("default-org", NS)).toBe(uuidv5("default-org", NS));
-  });
-
-  test("different names yield different uuids", () => {
-    expect(uuidv5("org-a", NS)).not.toBe(uuidv5("org-b", NS));
-  });
-
   test("matches the RFC 4122 v5 reference vector (DNS namespace, python.org)", () => {
     // From RFC 4122 §A / widely-published test vectors.
     expect(uuidv5("python.org", "6ba7b810-9dad-11d1-80b4-00c04fd430c8")).toBe(

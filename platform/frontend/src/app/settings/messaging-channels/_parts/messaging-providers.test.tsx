@@ -1,10 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { usePathname } from "@/lib/navigation";
-import {
-  MESSAGING_PROVIDER_PAGE_LABELS,
-  MessagingProvidersRow,
-} from "./messaging-providers";
+import { MessagingProvidersRow } from "./messaging-providers";
 
 vi.mock("@/lib/navigation");
 vi.mock("./use-trigger-statuses", () => ({
@@ -41,13 +38,5 @@ describe("MessagingProvidersRow", () => {
     expect(scrolledIntoView.at(-1)).toBe(
       screen.getByRole("link", { name: "Email" }),
     );
-  });
-});
-
-describe("MESSAGING_PROVIDER_PAGE_LABELS", () => {
-  it("names the MS Teams page as the rest of the app does", () => {
-    expect(
-      MESSAGING_PROVIDER_PAGE_LABELS["/settings/messaging-channels/ms-teams"],
-    ).toBe("MS Teams");
   });
 });

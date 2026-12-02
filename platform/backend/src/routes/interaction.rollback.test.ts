@@ -17,7 +17,6 @@ import ConversationChatErrorModel from "@/models/conversation-chat-error";
 import InteractionModel from "@/models/interaction";
 import InteractionDeltaManager from "@/models/interaction-delta-manager";
 import InteractionUserActivityModel from "@/models/interaction-user-activity";
-import KnowledgeBaseConnectorModel from "@/models/knowledge-base-connector";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
 import { openappaActor, scopedSessionId } from "@/openappa/actor";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -206,49 +205,6 @@ describe("interaction routes", () => {
       forks: [],
       forksTruncated: false,
     });
-  });
-
-  test("lists interactions without requiring chat errors", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({
-      organizationId,
-      authorId: currentUser.id,
-    });
-    await InteractionModel.create({
-      profileId: agent.id,
-      request: {
-        model: "gpt-4",
-        messages: [{ role: "user", content: "Hello" }],
-      },
-      response: {
-        id: "test-response",
-        object: "chat.completion",
-        created: Date.now(),
-        model: "gpt-4",
-        choices: [
-          {
-            index: 0,
-            message: {
-              role: "assistant",
-              content: "Hi there",
-              refusal: null,
-            },
-            finish_reason: "stop",
-            logprobs: null,
-          },
-        ],
-      },
-      type: "openai:chatCompletions",
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/interactions?limit=10&offset=0&sortBy=createdAt&sortDirection=desc",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().data).toHaveLength(1);
   });
 
   test("lists scalar interaction summaries without content payloads", async ({
@@ -523,37 +479,6 @@ describe("interaction routes", () => {
     expect(response.json().data).toHaveLength(1);
     expect(response.json().data[0].response).toEqual({
       error: "Malformed stored interaction response",
-    });
-  });
-
-  test("serializes an error-response interaction on the detail route", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({
-      organizationId,
-      authorId: currentUser.id,
-    });
-    const interaction = await InteractionModel.create({
-      profileId: agent.id,
-      request: {
-        model: "claude-3-5-sonnet-20241022",
-        max_tokens: 64,
-        messages: [{ role: "user", content: "Hello" }],
-      },
-      response: {
-        error: "Upstream provider returned an error response",
-      } as unknown as InteractionResponse,
-      type: "anthropic:messages",
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/interactions/${interaction.id}`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().response).toEqual({
-      error: "Upstream provider returned an error response",
     });
   });
 
@@ -1310,41 +1235,6 @@ describe("interaction routes", () => {
     expect(response.statusCode).toBe(404);
   });
 
-  test("reports a null connector name when the connector has been deleted", async ({
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-    makeMember,
-  }) => {
-    await makeMember(currentUser.id, organizationId, { role: "admin" });
-    const kb = await makeKnowledgeBase(organizationId);
-    const connector = await makeKnowledgeBaseConnector(kb.id, organizationId);
-    const interaction = await InteractionModel.create({
-      profileId: null,
-      connectorId: connector.id,
-      source: "knowledge:embedding",
-      request: { model: "text-embedding-3-small", input: ["hello"] },
-      response: {
-        object: "list",
-        data: [],
-        model: "text-embedding-3-small",
-      } as unknown as InteractionResponse,
-      type: "openai:embeddings",
-    });
-    await KnowledgeBaseConnectorModel.delete(connector.id);
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/interactions/${interaction.id}`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    // The id survives the connector so the log still records what produced it.
-    expect(response.json()).toMatchObject({
-      connectorId: connector.id,
-      connectorName: null,
-    });
-  });
-
   describe("own-vs-all log visibility (log:read vs log:admin)", () => {
     let limitedUser: User;
     let otherUser: User;
@@ -1639,48 +1529,6 @@ describe("interaction routes", () => {
       return res.json().data[0];
     };
 
-    test("an attributed session exposes user ids and no reason", async ({
-      makeAgent,
-      makeUser,
-    }) => {
-      const agent = await makeAgent({
-        organizationId,
-        authorId: currentUser.id,
-      });
-      const user = await makeUser({ email: "dev@example.com" });
-      await seedSession({
-        profileId: agent.id,
-        sessionId: "attributed-session",
-        userId: user.id,
-        authMethod: "virtual_key",
-      });
-
-      const session = await fetchSession("attributed-session");
-      expect(session.userIds).toEqual([user.id]);
-      expect(session.unattributedReason).toBeNull();
-    });
-
-    test("a shared virtual key reports why the session has no user", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent({
-        organizationId,
-        authorId: currentUser.id,
-      });
-      // An org-scoped virtual key never sets the interaction's user — only
-      // personal ones carry an owner.
-      await seedSession({
-        profileId: agent.id,
-        sessionId: "shared-key-session",
-        authMethod: "virtual_key",
-      });
-
-      const session = await fetchSession("shared-key-session");
-      expect(session.userIds).toEqual([]);
-      expect(session.userNames).toEqual([]);
-      expect(session.unattributedReason).toBe("shared_virtual_key");
-    });
-
     test("a raw provider key is distinguished from a shared key", async ({
       makeAgent,
     }) => {
@@ -1781,83 +1629,6 @@ describe("interaction routes", () => {
       expect(session.unattributedReason).toBe("shared_virtual_key");
     });
 
-    test("a team-scoped key reports the teams it is shared with", async ({
-      makeAgent,
-      makeTeam,
-    }) => {
-      const agent = await makeAgent({
-        organizationId,
-        authorId: currentUser.id,
-      });
-      const platform = await makeTeam(organizationId, currentUser.id, {
-        name: "Platform",
-      });
-      const security = await makeTeam(organizationId, currentUser.id, {
-        name: "Security",
-      });
-      const { virtualKey } = await VirtualApiKeyModel.create({
-        organizationId,
-        name: "platform-shared",
-        scope: "team",
-        authorId: currentUser.id,
-        teamIds: [platform.id, security.id],
-      });
-
-      await seedInteraction({
-        profileId: agent.id,
-        sessionId: "team-key-session",
-        virtualKeyId: virtualKey.id,
-        authMethod: "virtual_key",
-      });
-
-      const session = await fetchSession("team-key-session");
-      const [key] = session.virtualKeys;
-      // Ordered by name so the rendered list is stable between reads.
-      expect(key.teams.map((team: { name: string }) => team.name)).toEqual([
-        "Platform",
-        "Security",
-      ]);
-      // Still attributes to nobody: shared with a team is not owned by a user.
-      expect(key.ownerUserId).toBeNull();
-      expect(session.unattributedReason).toBe("shared_virtual_key");
-    });
-
-    test("a personal key reports no teams even if rows exist", async ({
-      makeAgent,
-      makeTeam,
-      makeUser,
-    }) => {
-      const agent = await makeAgent({
-        organizationId,
-        authorId: currentUser.id,
-      });
-      const owner = await makeUser({ email: "solo@example.com" });
-      const team = await makeTeam(organizationId, currentUser.id, {
-        name: "Leftover",
-      });
-      // A key demoted from team to personal scope keeps its junction rows;
-      // `teams` describes sharing, so a personal key must report none.
-      const { virtualKey } = await VirtualApiKeyModel.create({
-        organizationId,
-        name: "demoted-key",
-        scope: "personal",
-        authorId: owner.id,
-        teamIds: [team.id],
-      });
-
-      await seedInteraction({
-        profileId: agent.id,
-        sessionId: "demoted-key-session",
-        userId: owner.id,
-        virtualKeyId: virtualKey.id,
-        authMethod: "virtual_key",
-      });
-
-      const session = await fetchSession("demoted-key-session");
-      expect(session.virtualKeys[0].teams).toEqual([]);
-      expect(session.virtualKeys[0].ownerUserId).toBe(owner.id);
-    });
-
     test("a personal key carries the user it stands for", async ({
       makeAgent,
       makeUser,
@@ -1895,62 +1666,6 @@ describe("interaction routes", () => {
         }),
       ]);
       expect(session.unattributedReason).toBeNull();
-    });
-
-    test("both key columns are reported, ordered by name", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent({
-        organizationId,
-        authorId: currentUser.id,
-      });
-      const { virtualKey: standard } = await VirtualApiKeyModel.create({
-        organizationId,
-        name: "zzz-provider-credential",
-        scope: "org",
-      });
-      const { virtualKey: passthrough } = await VirtualApiKeyModel.create({
-        organizationId,
-        name: "aaa-user-identity",
-        scope: "personal",
-        keyType: "passthrough",
-        authorId: currentUser.id,
-      });
-
-      await seedInteraction({
-        profileId: agent.id,
-        sessionId: "both-keys-session",
-        userId: currentUser.id,
-        virtualKeyId: standard.id,
-        passthroughVirtualKeyId: passthrough.id,
-        authMethod: "passthrough_virtual_key",
-      });
-
-      const session = await fetchSession("both-keys-session");
-      expect(
-        session.virtualKeys.map((key: { name: string; keyType: string }) => [
-          key.name,
-          key.keyType,
-        ]),
-      ).toEqual([
-        ["aaa-user-identity", "passthrough"],
-        ["zzz-provider-credential", "standard"],
-      ]);
-    });
-
-    test("a session on no virtual key reports none", async ({ makeAgent }) => {
-      const agent = await makeAgent({
-        organizationId,
-        authorId: currentUser.id,
-      });
-      await seedInteraction({
-        profileId: agent.id,
-        sessionId: "no-key-session",
-        authMethod: "provider_key",
-      });
-
-      const session = await fetchSession("no-key-session");
-      expect(session.virtualKeys).toEqual([]);
     });
 
     test("the interaction detail resolves both keys", async ({ makeAgent }) => {

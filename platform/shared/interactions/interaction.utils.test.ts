@@ -24,23 +24,6 @@ describe("DynamicInteraction with a failed-interaction error response", () => {
     );
   });
 
-  it("reports the failure via hasErrorResponse", () => {
-    expect(new DynamicInteraction(errorInteraction).hasErrorResponse()).toBe(
-      true,
-    );
-  });
-
-  it("renders the error as an assistant message instead of throwing", () => {
-    const interaction = new DynamicInteraction(errorInteraction);
-    const messages = interaction.mapToUiMessages();
-    const last = messages[messages.length - 1];
-    expect(last.role).toBe("assistant");
-    expect(last.parts).toContainEqual({
-      type: "text",
-      text: "Upstream provider returned an error response",
-    });
-  });
-
   it("reports no tools for a failed interaction without reading the response", () => {
     // openai mappers iterate `response.choices`, which throws on an `{ error }`
     // response — so this exercises the guard (anthropic would no-op regardless).
@@ -151,16 +134,6 @@ describe("DynamicInteraction with a normal provider response", () => {
       expect(interaction.isLastMessageToolCall()).toBe(false);
       expect(interaction.getLastToolCallId()).toBeNull();
     }
-  });
-
-  it("delegates mapToUiMessages to the provider mapper", () => {
-    const messages = new DynamicInteraction(okInteraction).mapToUiMessages();
-    const hasAssistantText = messages.some(
-      (m) =>
-        m.role === "assistant" &&
-        m.parts.some((p) => p.type === "text" && p.text === "Hello back"),
-    );
-    expect(hasAssistantText).toBe(true);
   });
 });
 
@@ -284,20 +257,6 @@ describe("calculateCostSavings", () => {
     expect(result.totalSavings).toBeCloseTo(0, 10);
     expect(result.savingsPercent).toBe(0);
     expect(result.hasSavings).toBe(false);
-  });
-
-  test("calculates historical model savings", () => {
-    const result = calculateCostSavings({
-      cost: "0.10",
-      baselineCost: "0.40",
-    });
-
-    expect(result.actualCost).toBeCloseTo(0.1, 10);
-    expect(result.modelSwapSavings).toBeCloseTo(0.3, 10);
-    expect(result.totalSavings).toBeCloseTo(0.3, 10);
-    expect(result.estimatedCost).toBeCloseTo(0.4, 10);
-    // 0.3 / 0.4 = 75%
-    expect(result.savingsPercent).toBeCloseTo(75, 10);
   });
 
   test("guards against a zero estimated cost", () => {

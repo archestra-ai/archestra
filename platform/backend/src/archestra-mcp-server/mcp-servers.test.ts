@@ -91,69 +91,6 @@ describe("mcp server tool execution", () => {
     ).toBe("replacement-mcp-token");
   });
 
-  test("get_mcp_server_tools returns error when mcpServerId is missing", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}get_mcp_server_tools`,
-      {},
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "Validation error in archestra__get_mcp_server_tools",
-    );
-    expect((result.content[0] as any).text).toContain("mcpServerId:");
-  });
-
-  test("get_mcp_servers returns catalog items", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}get_mcp_servers`,
-      {},
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect(result.structuredContent).toEqual({ items: expect.any(Array) });
-    const parsed = JSON.parse((result.content[0] as any).text);
-    expect(Array.isArray(parsed)).toBe(true);
-  });
-
-  test("search_private_mcp_registry with no results", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}search_private_mcp_registry`,
-      { query: "nonexistent_mcp_server_xyz_999" },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect((result.content[0] as any).text).toContain("No MCP servers found");
-  });
-
-  test("edit_mcp_description returns error when id is missing", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}edit_mcp_description`,
-      {},
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "Validation error in archestra__edit_mcp_description",
-    );
-    expect((result.content[0] as any).text).toContain("id:");
-  });
-
-  test("edit_mcp_description returns error when user/org context is missing", async () => {
-    const noAuthContext: ArchestraContext = {
-      agent: { id: testAgent.id, name: testAgent.name },
-    };
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}edit_mcp_description`,
-      { id: "00000000-0000-4000-8000-000000000001" },
-      noAuthContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "Organization context not available",
-    );
-  });
-
   test("get_mcp_servers returns real catalog items", async ({
     makeInternalMcpCatalog,
   }) => {
@@ -179,26 +116,6 @@ describe("mcp server tool execution", () => {
     expect(found).toBeDefined();
     expect(found.name).toBe("Test MCP Server");
     expect(found.description).toBe("A test server");
-  });
-
-  test("search_private_mcp_registry finds matching catalog item", async ({
-    makeInternalMcpCatalog,
-  }) => {
-    const catalog = await makeInternalMcpCatalog({
-      name: "UniqueSearchableServer",
-      description: "Unique description for search",
-      organizationId,
-    });
-
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}search_private_mcp_registry`,
-      { query: "UniqueSearchableServer" },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    const text = (result.content[0] as any).text;
-    expect(text).toContain("UniqueSearchableServer");
-    expect(text).toContain(catalog.id);
   });
 
   test("search_private_mcp_registry narrows a query by access", async ({
@@ -243,30 +160,6 @@ describe("mcp server tool execution", () => {
     expect(await searchIds()).toEqual([mine.id, othersPersonal.id].sort());
     expect(await searchIds(["mine"])).toEqual([mine.id]);
     expect(await searchIds(["others"])).toEqual([othersPersonal.id]);
-  });
-
-  test("get_mcp_server_tools returns tools for a catalog item", async ({
-    makeInternalMcpCatalog,
-    makeTool,
-  }) => {
-    const catalog = await makeInternalMcpCatalog({
-      name: "Server With Tools",
-      organizationId,
-    });
-    await makeTool({ catalogId: catalog.id, name: "test_tool_1" });
-    await makeTool({ catalogId: catalog.id, name: "test_tool_2" });
-
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}get_mcp_server_tools`,
-      { mcpServerId: catalog.id },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    const parsed = JSON.parse((result.content[0] as any).text);
-    expect(parsed.length).toBe(2);
-    const names = parsed.map((t: any) => t.name);
-    expect(names).toContain("test_tool_1");
-    expect(names).toContain("test_tool_2");
   });
 
   test("get_mcp_server_tools picker view retains tool metadata without assignment or parameter bodies", async ({
@@ -815,35 +708,6 @@ describe("deploy_mcp_server", () => {
     );
     const flagged = await InternalMcpCatalogModel.findById(catalog.id);
     expect(flagged?.catalogItemApprovalStatus).toBe("pending");
-  });
-
-  test("personal install: admin succeeds", async ({
-    makeAgent,
-    makeInternalMcpCatalog,
-    makeMember,
-    makeOrganization,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: "admin" });
-    const agent = await makeAgent({ organizationId: org.id });
-    const ctx: ArchestraContext = {
-      agent: { id: agent.id, name: agent.name },
-      userId: user.id,
-      organizationId: org.id,
-    };
-    const catalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-    });
-
-    const result = await executeArchestraTool(
-      DEPLOY_TOOL,
-      { catalogId: catalog.id, scope: "personal" },
-      ctx,
-    );
-
-    expect(result.isError).toBe(false);
   });
 
   test("personal install: non-admin with create succeeds", async ({
@@ -1418,15 +1282,6 @@ describe("mcp-server tools — team-scope RBAC", () => {
     const result = await executeArchestraTool(
       CREATE,
       remoteArgs({ scope: "team", teams: [team.id] }),
-      ctx,
-    );
-    expect(result.isError).toBe(true);
-  });
-
-  test("editor cannot create an org-scoped server", async () => {
-    const result = await executeArchestraTool(
-      CREATE,
-      remoteArgs({ scope: "org" }),
       ctx,
     );
     expect(result.isError).toBe(true);

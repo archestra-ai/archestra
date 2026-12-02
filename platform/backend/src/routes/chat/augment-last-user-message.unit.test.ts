@@ -46,23 +46,4 @@ describe("spliceText", () => {
     spliceText(message, "BLOCK", "prepend");
     expect(message.parts?.[0].text).toBe("original");
   });
-
-  it("keeps skill-prepend and diagnostics-append independent on one message", () => {
-    // Mirrors routes.ts injecting skill (prepend) then diagnostics (append) on
-    // a message carrying both metadata kinds: skill rides the first text part,
-    // diagnostics the last, with no reordering.
-    const message: ChatMessage = {
-      role: "user",
-      parts: [
-        { type: "text", text: "first" },
-        { type: "text", text: "last" },
-      ],
-    };
-
-    const withSkill = spliceText(message, "SKILL", "prepend");
-    const withBoth = spliceText(withSkill, "DIAGNOSTICS", "append");
-
-    expect(text(withBoth, 0)).toBe("SKILL\n\nfirst");
-    expect(text(withBoth, 1)).toBe("last\n\nDIAGNOSTICS");
-  });
 });

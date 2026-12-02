@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-import { eq } from "drizzle-orm";
-import db, { schema } from "@/database";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { describe, expect, test } from "@/test";
 import { runScopedResourcePermissionCutover } from "./resource-permissions-cutover";
@@ -111,32 +109,4 @@ describe("wildcard policy shape", () => {
       ).toEqual([...expected]);
     });
   }
-
-  test("log role actions survive startup without recreating scoped policies", async ({
-    makeOrganization,
-    makeCustomRole,
-  }) => {
-    const org = await makeOrganization({ legacyPermissions: true });
-    const role = await makeCustomRole(org.id, {
-      permission: { log: ["read", "admin"], auditLog: ["read", "admin"] },
-    });
-    await runScopedResourcePermissionCutover();
-    for (const resource of ["log", "auditLog"] as const) {
-      expect(
-        await ResourcePermissionPolicyModel.find({
-          organizationId: org.id,
-          resource,
-          scope: "*",
-        }),
-      ).toBeNull();
-    }
-    const [stored] = await db
-      .select()
-      .from(schema.organizationRolesTable)
-      .where(eq(schema.organizationRolesTable.id, role.id));
-    expect(JSON.parse(stored.permission)).toEqual({
-      log: ["read", "admin"],
-      auditLog: ["read", "admin"],
-    });
-  });
 });

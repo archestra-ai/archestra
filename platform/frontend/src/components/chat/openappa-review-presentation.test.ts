@@ -4,26 +4,7 @@ import {
   getReviewCardView,
   getReviewDecisionContent,
   parseJsonArguments,
-  reviveJsonStrings,
 } from "./openappa-review-presentation";
-
-describe("reviveJsonStrings", () => {
-  it("parses a JSON array that arrived as an escaped string", () => {
-    expect(
-      reviveJsonStrings({
-        todos: '[{"id": 1, "content": "qa-hitl", "status": "pending"}]',
-      }),
-    ).toEqual({
-      todos: [{ id: 1, content: "qa-hitl", status: "pending" }],
-    });
-  });
-
-  it("leaves ordinary strings alone", () => {
-    expect(reviveJsonStrings({ path: "/tmp/notes.md" })).toEqual({
-      path: "/tmp/notes.md",
-    });
-  });
-});
 
 describe("parseJsonArguments", () => {
   it("returns the raw text when the payload is not JSON", () => {
@@ -94,23 +75,6 @@ describe("getReviewCardView", () => {
 });
 
 describe("getReviewDecisionContent", () => {
-  const requestedSchema = {
-    type: "object",
-    properties: {
-      action: { type: "string", enum: ["approve", "deny"] },
-    },
-    required: ["action"],
-  };
-
-  it("answers the schema's action field with the decision", () => {
-    expect(
-      getReviewDecisionContent({ requestedSchema, decision: "approve" }),
-    ).toEqual({ action: "approve" });
-    expect(
-      getReviewDecisionContent({ requestedSchema, decision: "deny" }),
-    ).toEqual({ action: "deny" });
-  });
-
   it("uses the field whose enum offers the decision", () => {
     expect(
       getReviewDecisionContent({

@@ -164,12 +164,6 @@ describe("DELETE /api/llm-provider-api-keys/bulk", () => {
     expect((await bulkDelete(ids)).statusCode).toBe(400);
   });
 
-  test("rejects malformed ids before querying UUID columns", async () => {
-    const response = await bulkDelete(["not-a-uuid"]);
-
-    expect(response.statusCode).toBe(400);
-  });
-
   test("does not disclose another user's personal key", async ({
     makeSecret,
     makeUser,

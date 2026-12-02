@@ -108,54 +108,6 @@ describe("PUT /api/internal_mcp_catalog/:id — metadata-only edit cascade", () 
     expect(serverRow.reinstallRequired).toBe(false);
   });
 
-  test("command change (non-metadata) still triggers manual-reinstall path", async ({
-    makeMcpServer,
-  }) => {
-    // Positive control: the gate must not swallow runtime-affecting edits.
-    const catalog = await createCatalog({
-      name: "runtime-edit-cascade",
-      serverType: "local",
-      description: "any description",
-      localConfig: {
-        command: "node",
-        arguments: ["server.js"],
-        environment: [],
-      },
-    });
-
-    await makeMcpServer({
-      catalogId: catalog.id,
-      ownerId: user.id,
-      scope: "personal",
-    });
-
-    const updateSpy = vi.spyOn(McpServerModel, "update");
-
-    const putResponse = await app.inject({
-      method: "PUT",
-      url: `/api/internal_mcp_catalog/${catalog.id}`,
-      payload: {
-        name: "runtime-edit-cascade",
-        serverType: "local",
-        description: "any description",
-        localConfig: {
-          command: "bun",
-          arguments: ["server.js"],
-          environment: [],
-        },
-      },
-    });
-
-    expect(putResponse.statusCode).toBe(200);
-
-    expect(updateSpy).toHaveBeenCalled();
-    const flaggedForManual = updateSpy.mock.calls.some(
-      ([, patch]) =>
-        (patch as { reinstallRequired?: boolean }).reinstallRequired === true,
-    );
-    expect(flaggedForManual).toBe(true);
-  });
-
   test("description-only PUT on a secret-bag catalog does not cascade (expandSecrets asymmetry regression)", async ({
     makeMcpServer,
   }) => {

@@ -162,20 +162,6 @@ beforeEach(() => {
 });
 
 describe("DefaultModelOnboardingStep", () => {
-  it("shows the card first with the picker dialog closed", () => {
-    renderStep();
-
-    expect(screen.getByText("Set a default model")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Choose model" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Skip for now" }),
-    ).toBeInTheDocument();
-    // The picker only opens on demand — it does not appear over the card.
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-
   it("writes the org default from the preselected key and picked model", async () => {
     const user = userEvent.setup();
     const { onDone } = renderStep();

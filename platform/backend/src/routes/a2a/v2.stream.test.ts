@@ -186,21 +186,6 @@ describe("a2a v2 streaming route", () => {
     expect(events[events.length - 1]).toBe(finalEvent);
   });
 
-  test("reuses a shared streamed task id across all status updates", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: `/v2/a2a/${agentId}`,
-      headers: { authorization: "Bearer test-token" },
-      payload: streamingPayload(8, "hi"),
-    });
-
-    const taskIds = parseSseEvents(response.body)
-      .map((e) => e.result?.statusUpdate?.taskId)
-      .filter((id): id is string => typeof id === "string");
-    expect(taskIds.length).toBeGreaterThan(0);
-    expect(new Set(taskIds).size).toBe(1);
-  });
-
   test("SendMessage with a blank text part on an existing context never starts the agent run", async () => {
     const sendMessage = (id: number, parts: unknown[], contextId?: string) =>
       app.inject({

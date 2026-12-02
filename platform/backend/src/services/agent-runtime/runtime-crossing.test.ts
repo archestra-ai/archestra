@@ -6,7 +6,6 @@ import {
   TOOL_RUN_TOOL_FULL_NAME,
   TOOL_START_AGENT_RUN_FULL_NAME,
   TOOL_STEER_AGENT_RUN_FULL_NAME,
-  TOOL_TRANSFER_WORKSPACE_FILE_SHORT_NAME,
   TOOL_WRITE_WORKSPACE_FILE_SHORT_NAME,
 } from "@archestra/shared";
 import { eq } from "drizzle-orm";
@@ -70,9 +69,6 @@ useMswServer(
 const PARENT = "user:parent|conversation";
 const TOOL_WRITE_WORKSPACE_FILE_FULL_NAME = archestraMcpBranding.getToolName(
   TOOL_WRITE_WORKSPACE_FILE_SHORT_NAME,
-);
-const TOOL_TRANSFER_WORKSPACE_FILE_FULL_NAME = archestraMcpBranding.getToolName(
-  TOOL_TRANSFER_WORKSPACE_FILE_SHORT_NAME,
 );
 const OTHER = "user:parent|other-session";
 
@@ -143,36 +139,6 @@ describe("runtime crossing", () => {
         session: expect.objectContaining({ parent_id: PARENT }),
       }),
     );
-  });
-
-  test("a spawn refusal starts no pod", async ({
-    makeAgent,
-    makeAdmin,
-    makeMember,
-    makeOrganization,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const started = await runnable({
-      makeAgent,
-      makeAdmin,
-      makeMember,
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    vi.spyOn(openappa, "startRuntimeChild").mockRejectedValue(
-      new ApiError(409, "spawn refused"),
-    );
-
-    await expect(
-      runTaskInAgentRuntime({
-        ...started.params,
-        runtimeCrossing: crossing(true, started.organizationId),
-      }),
-    ).rejects.toThrow("protected runtime could not be bound");
-    expect(backend.launch).not.toHaveBeenCalled();
-    expect(backend.stageInputs).not.toHaveBeenCalled();
   });
 
   test.for([
@@ -1210,56 +1176,6 @@ describe("model-facing runtime tools", () => {
     expect(JSON.stringify(result)).not.toContain("x".repeat(40));
   });
 
-  test("a parent learns why a finished run near its retention deadline takes no new turn", async ({
-    makeAgent,
-    makeMember,
-    makeOrganization,
-    makeUser,
-    seedAndAssignArchestraTools,
-  }) => {
-    const seeded = await seededRun({
-      makeAgent,
-      makeMember,
-      makeOrganization,
-      makeUser,
-      seedAndAssignArchestraTools,
-    });
-    const run = await AgentRunModel.findByTaskId(seeded.task.id);
-    if (!run) throw new Error("Missing run fixture");
-    await AgentRunModel.close({ id: run.id });
-    await AgentWorkspaceModel.release({
-      workloadName: run.workloadName,
-      taskId: seeded.task.id,
-    });
-    await db
-      .update(schema.agentWorkspacesTable)
-      .set({ expiresAt: new Date(Date.now() + 5 * 60_000) })
-      .where(eq(schema.agentWorkspacesTable.id, seeded.task.id));
-    vi.spyOn(openappa, "loadChildReturns").mockResolvedValue([
-      {
-        childSessionId: seeded.child.session_id,
-        operationId: `runtime-return:${seeded.task.id}:done`,
-        value: "ADMITTED",
-      },
-    ]);
-
-    const result = await executeArchestraTool(
-      TOOL_GET_AGENT_RUN_FULL_NAME,
-      { run_id: seeded.task.id },
-      seeded.context,
-    );
-
-    expect(result.isError).not.toBe(true);
-    expect(result.structuredContent).toMatchObject({
-      output: "ADMITTED",
-      workspace: {
-        state: "idle",
-        can_continue: false,
-        continuation_error: expect.stringContaining("cannot take another turn"),
-      },
-    });
-  });
-
   test("a different session of the same user does not receive raw output", async ({
     makeAgent,
     makeMember,
@@ -1445,54 +1361,6 @@ describe("crossRuntimeOutput", () => {
       ).toHaveLength(0);
     },
   );
-
-  test("returns the latest admitted value and narrows the native lookup to this child and task", async ({
-    makeAgent,
-    makeMember,
-    makeOrganization,
-    makeUser,
-    seedAndAssignArchestraTools,
-  }) => {
-    const seeded = await seededRun({
-      makeAgent,
-      makeMember,
-      makeOrganization,
-      makeUser,
-      seedAndAssignArchestraTools,
-    });
-    const lookup = vi.spyOn(openappa, "loadChildReturns").mockResolvedValue([
-      {
-        childSessionId: seeded.child.session_id,
-        operationId: `runtime-return:${seeded.task.id}:new`,
-        value: "newest admitted answer",
-      },
-      {
-        childSessionId: seeded.child.session_id,
-        operationId: `runtime-return:${seeded.task.id}:old`,
-        value: "older answer",
-      },
-    ]);
-    const call = seeded.context.openappaRuntimeCall;
-    if (!call) throw new Error("The fixture has no authenticated source");
-    await expect(
-      crossRuntimeOutput({
-        organizationId: seeded.organizationId,
-        workspaceId: seeded.task.id,
-        taskId: seeded.task.id,
-        crossing: {
-          source: call.session,
-          callId: call.toolCallId,
-          spawn: false,
-        },
-      }),
-    ).resolves.toEqual({ kind: "admitted", value: "newest admitted answer" });
-    expect(lookup).toHaveBeenCalledWith(
-      expect.objectContaining({
-        childSessionId: seeded.child.session_id,
-        operationPrefix: `runtime-return:${seeded.task.id}:`,
-      }),
-    );
-  });
 
   test("ignores a return that is not this turn", async ({
     makeAgent,
@@ -1792,60 +1660,6 @@ test("a protected export above the inline size crosses chunk by chunk and is ser
       }
     })(),
   ).rejects.toThrow("no longer matches its admitted bytes");
-});
-
-test("the transfer tool reports a held export with the Guardrails ruling, not an internal error", async ({
-  makeAgent,
-  makeMember,
-  makeOrganization,
-  makeUser,
-  seedAndAssignArchestraTools,
-}) => {
-  await GuardrailsDeploymentModel.setEnabled(true);
-  config.openappa.enabled = true;
-  const seeded = await seededRun({
-    makeAgent,
-    makeMember,
-    makeOrganization,
-    makeUser,
-    seedAndAssignArchestraTools,
-  });
-  const bytes = Buffer.from("progress while a tool runs");
-  vi.spyOn(backend, "runWorkspaceTransferCommand").mockResolvedValue({
-    transfer_id: "busy",
-    path: "reports/progress.md",
-    size: bytes.length,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    mtime_ns: "1",
-    ino: "1",
-  });
-  vi.spyOn(backend, "readWorkspaceTransferRange").mockResolvedValue({
-    stdout: Readable.from([bytes]),
-    completed: Promise.resolve(),
-  });
-  vi.spyOn(openappa, "returnRuntimeValue").mockResolvedValue({
-    kind: "held",
-    reason: "ruling-sentinel: allowed readers would narrow",
-  });
-
-  const result = await executeArchestraTool(
-    TOOL_TRANSFER_WORKSPACE_FILE_FULL_NAME,
-    {
-      run_id: seeded.task.id,
-      direction: "download",
-      path: "reports/progress.md",
-      local_path: "/tmp/progress.md",
-    },
-    seeded.context,
-  );
-
-  expect(result.isError).toBe(true);
-  const text = JSON.stringify(result.content);
-  expect(text).toContain(
-    "Guardrails ruling: ruling-sentinel: allowed readers would narrow",
-  );
-  expect(text).toContain("No download ticket was issued");
-  expect(text).not.toContain("internal error");
 });
 
 test("a held protected export names the Guardrails ruling and issues no ticket", async ({

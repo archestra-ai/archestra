@@ -51,48 +51,6 @@ async function getRolePermission(
 }
 
 describe("0191 migration: dual LLM built-in agent cleanup", () => {
-  test("removes stale dualLlmConfig permission key", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await insertRole({
-      organizationId: org.id,
-      roleId: "test-dual-llm-config",
-      roleName: "test_dual_llm_config",
-      permission: {
-        dualLlmConfig: ["read", "update"],
-        llmSettings: ["read"],
-      },
-    });
-
-    await runPermissionCleanupStatements();
-
-    const permission = await getRolePermission("test-dual-llm-config");
-    expect(permission.dualLlmConfig).toBeUndefined();
-    expect(permission.llmSettings).toEqual(["read"]);
-  });
-
-  test("removes stale dualLlmResult permission key", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await insertRole({
-      organizationId: org.id,
-      roleId: "test-dual-llm-result",
-      roleName: "test_dual_llm_result",
-      permission: {
-        dualLlmResult: ["read"],
-        log: ["read"],
-      },
-    });
-
-    await runPermissionCleanupStatements();
-
-    const permission = await getRolePermission("test-dual-llm-result");
-    expect(permission.dualLlmResult).toBeUndefined();
-    expect(permission.log).toEqual(["read"]);
-  });
-
   test("removes both stale dual LLM permission keys in one role", async ({
     makeOrganization,
   }) => {

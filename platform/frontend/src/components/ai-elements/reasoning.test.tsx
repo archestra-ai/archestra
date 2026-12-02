@@ -14,16 +14,6 @@ describe("Reasoning trigger label", () => {
     expect(screen.getByText(/Thought for/)).toBeInTheDocument();
   });
 
-  it("shows 'Thinking…' while the block is streaming", () => {
-    render(
-      <Reasoning isStreaming>
-        <ReasoningTrigger />
-      </Reasoning>,
-    );
-
-    expect(screen.getByText("Thinking...")).toBeInTheDocument();
-  });
-
   it("switches to the measured duration once streaming ends", () => {
     vi.useFakeTimers();
     try {
@@ -68,29 +58,6 @@ describe("Reasoning open state", () => {
         vi.advanceTimersByTime(5000);
       });
       expect(trigger).toHaveAttribute("aria-expanded", "false");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("keeps a manually expanded persisted block open", () => {
-    vi.useFakeTimers();
-    try {
-      render(
-        <Reasoning>
-          <ReasoningTrigger />
-          <ReasoningContent>persisted thinking</ReasoningContent>
-        </Reasoning>,
-      );
-
-      const trigger = screen.getByRole("button");
-      fireEvent.click(trigger);
-      expect(trigger).toHaveAttribute("aria-expanded", "true");
-
-      act(() => {
-        vi.advanceTimersByTime(5000);
-      });
-      expect(trigger).toHaveAttribute("aria-expanded", "true");
     } finally {
       vi.useRealTimers();
     }

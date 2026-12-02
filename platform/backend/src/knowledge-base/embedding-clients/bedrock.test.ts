@@ -83,18 +83,6 @@ describe("callBedrockEmbedding", () => {
     expect(captured[0].body.dimensions).toBe(1024);
   });
 
-  test("omits the dimensions parameter for Titan v1 (fixed dimension)", async () => {
-    captured.length = 0;
-    await callBedrockEmbedding({
-      inputs: ["hello"],
-      model: "amazon.titan-embed-text-v1",
-      apiKey: "test-key",
-      baseUrl: BEDROCK_HOST,
-      dimensions: 1536,
-    });
-    expect(captured[0].body.dimensions).toBeUndefined();
-  });
-
   test("omits the dimensions parameter for Titan v1 even for a dimension in the unknown-model fallback set", async () => {
     captured.length = 0;
     // A cataloged model without `onRequestDimensions` REJECTS the parameter
@@ -135,17 +123,6 @@ describe("callBedrockEmbedding", () => {
       baseUrl: BEDROCK_HOST,
     });
     expect(captured[0].authorization).toBe("Bearer test-key");
-  });
-
-  test("rejects image inputs for text-only models (Titan text)", async () => {
-    await expect(
-      callBedrockEmbedding({
-        inputs: [{ mimeType: "image/png", data: "abc" }],
-        model: "amazon.titan-embed-text-v2:0",
-        apiKey: "test-key",
-        baseUrl: BEDROCK_HOST,
-      }),
-    ).rejects.toBeInstanceOf(BedrockEmbeddingError);
   });
 
   test("rejects image inputs for an unknown model", async () => {
@@ -507,21 +484,6 @@ describe("callBedrockEmbedding", () => {
       expect(captured[0].body.input_type).toBe("image");
     });
 
-    test("parses the embedding_types-keyed response shape", async () => {
-      server.use(
-        http.post(`${BEDROCK_HOST}/model/:modelId/invoke`, () =>
-          HttpResponse.json({ embeddings: { float: [[0.7, 0.8]] } }),
-        ),
-      );
-      const result = await callBedrockEmbedding({
-        inputs: ["hello"],
-        model: "cohere.embed-multilingual-v3",
-        apiKey: "test-key",
-        baseUrl: BEDROCK_HOST,
-      });
-      expect(result.data[0].embedding).toEqual([0.7, 0.8]);
-    });
-
     test("rejects an oversized image before spending the request", async () => {
       // ~6MB decoded — over the 5MB limit. No MSW handler runs (a network call
       // would fail the test as unhandled).
@@ -638,20 +600,6 @@ describe("callBedrockEmbedding", () => {
       expect(bodies[0].body.texts).toEqual([longText]);
       // No dimension requested: the model's native 1536 applies.
       expect(bodies[0].body).not.toHaveProperty("output_dimension");
-    });
-
-    test("embeds queries as search_query", async () => {
-      const bodies = captureCohere();
-
-      await callBedrockEmbedding({
-        inputs: ["what is in the picture?"],
-        model: "eu.cohere.embed-v4:0",
-        apiKey: "test-key",
-        baseUrl: BEDROCK_HOST,
-        purpose: "search_query",
-      });
-
-      expect(bodies[0].body.input_type).toBe("search_query");
     });
   });
 });

@@ -222,17 +222,6 @@ describe("ClaudeCodeSubscriptionCard", () => {
     expect(await screen.findByText("Not connected")).toBeVisible();
   });
 
-  it("shows the name the organization gave Claude Code", async () => {
-    server.use(
-      http.get(accountUrl, () => HttpResponse.json({ state: "disconnected" })),
-    );
-
-    renderCard(true, "Claude for Work");
-
-    expect(await screen.findByText("Claude for Work")).toBeVisible();
-    expect(screen.queryByText("Claude Code")).not.toBeInTheDocument();
-  });
-
   it("hides an unconnected card when Claude Code is turned off, but keeps an existing connection disconnectable", async () => {
     let account: archestraApiTypes.GetMyClaudeCodeAccountResponses["200"] = {
       state: "disconnected",
@@ -261,10 +250,10 @@ describe("ClaudeCodeSubscriptionCard", () => {
   });
 });
 
-function renderCard(canConnect: boolean, name?: string) {
+function renderCard(canConnect: boolean) {
   return render(
     <QueryClientProvider client={queryClient}>
-      <ClaudeCodeSubscriptionCard canConnect={canConnect} name={name} />
+      <ClaudeCodeSubscriptionCard canConnect={canConnect} />
     </QueryClientProvider>,
   );
 }

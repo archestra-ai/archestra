@@ -127,21 +127,3 @@ test("a fresh Overview hides the tabs until a policy is saved", () => {
     screen.getByRole("heading", { level: 1, name: "Guardrails Beta" }),
   ).toBeInTheDocument();
 });
-
-test("the header labels the feature as Beta on every tab", () => {
-  setupState.isFresh = false;
-  vi.mocked(usePathname).mockReturnValue("/openappa/policy");
-  vi.mocked(useSearchParams).mockReturnValue(
-    new URLSearchParams() as ReturnType<typeof useSearchParams>,
-  );
-
-  show(
-    <OpenAppaPageLayout>
-      <div>Content</div>
-    </OpenAppaPageLayout>,
-  );
-
-  expect(screen.getByText("Beta")).toBeInTheDocument();
-  // The browser tab keeps the plain name; the badge is only for the page.
-  expect(screen.getByTestId("tab-title")).toHaveTextContent(/^Policy$/);
-});

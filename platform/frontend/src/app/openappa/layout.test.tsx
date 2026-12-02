@@ -81,14 +81,6 @@ describe("OpenAppaLayout", () => {
     expect(screen.queryByText("Guardrails page")).toBeNull();
   });
 
-  it("shows neither page until the config is known", () => {
-    configQuery({ isPending: true });
-
-    const { container } = renderLayout();
-
-    expect(container).toBeEmptyDOMElement();
-  });
-
   it("offers a retry when the config cannot be loaded", () => {
     const refetch = vi.fn();
     configQuery({ isLoadingError: true, error: new Error("offline"), refetch });

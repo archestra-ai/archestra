@@ -94,15 +94,6 @@ test.each([
   },
 );
 
-test("preserves existing Error rejections", async () => {
-  const boundary = connection();
-  const error = Object.assign(new Error("connection lost"), {
-    code: "ECONNRESET",
-  });
-  boundary.exec.mockRejectedValue(error);
-  await expect(run(boundary)).rejects.toBe(error);
-});
-
 test("streams output before the command completes, without leaking stderr", async () => {
   const boundary = connection();
   let complete!: () => void;

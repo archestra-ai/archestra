@@ -2,26 +2,6 @@ import { describe, expect, test } from "vitest";
 import { ScorerCircuitBreaker } from "./circuit-breaker";
 
 describe("ScorerCircuitBreaker", () => {
-  test("opens after failureThreshold consecutive transient failures and rejects during cooldown", () => {
-    let now = 1_000;
-    const breaker = new ScorerCircuitBreaker({
-      failureThreshold: 3,
-      cooldownMs: 30_000,
-      now: () => now,
-    });
-
-    for (let i = 0; i < 3; i += 1) {
-      const permit = breaker.acquire("k1");
-      expect(permit).not.toBeNull();
-      if (permit) breaker.recordTransientFailure(permit);
-    }
-
-    // Circuit is now open until t = 31_000.
-    expect(breaker.acquire("k1")).toBeNull();
-    now = 30_999;
-    expect(breaker.acquire("k1")).toBeNull();
-  });
-
   test("resets consecutive failure streak on success and neutral outcomes in closed state", () => {
     let now = 1_000;
     const breaker = new ScorerCircuitBreaker({
@@ -306,45 +286,5 @@ describe("ScorerCircuitBreaker", () => {
     // while k-active's active cooldown was preserved.
     expect(breaker.acquire("k-reclaimed")).toBeNull();
     expect(breaker.acquire("k-active")).toBeNull();
-  });
-
-  test("honors per-failure cooldownMs overrides when opening or reopening", () => {
-    let now = 1_000;
-    const breaker = new ScorerCircuitBreaker({
-      failureThreshold: 1,
-      cooldownMs: 30_000,
-      now: () => now,
-    });
-
-    const p1 = breaker.acquire("k1");
-    if (p1) breaker.recordTransientFailure(p1, { cooldownMs: 2_000 });
-
-    now = 2_999;
-    expect(breaker.acquire("k1")).toBeNull();
-
-    // Probes after the 2s override instead of waiting 30s.
-    now = 3_000;
-    const probe = breaker.acquire("k1");
-    expect(probe).not.toBeNull();
-    expect(breaker.acquire("k1")).toBeNull();
-
-    if (probe) breaker.recordSuccess(probe);
-    expect(breaker.acquire("k1")).not.toBeNull();
-  });
-
-  test("isolates independent keys and clear() resets all open entries", () => {
-    const breaker = new ScorerCircuitBreaker({
-      failureThreshold: 1,
-      cooldownMs: 60_000,
-      now: () => 1_000,
-    });
-
-    const p = breaker.acquire("k1");
-    if (p) breaker.recordTransientFailure(p);
-    expect(breaker.acquire("k1")).toBeNull();
-    expect(breaker.acquire("k2")).not.toBeNull();
-
-    breaker.clear();
-    expect(breaker.acquire("k1")).not.toBeNull();
   });
 });

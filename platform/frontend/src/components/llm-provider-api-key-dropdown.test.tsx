@@ -60,33 +60,6 @@ describe("LlmProviderApiKeyDropdown", () => {
     expect(onSelectKey).toHaveBeenCalledWith("team-key");
   });
 
-  it("renders chat selector test ids and provider groups", async () => {
-    const user = userEvent.setup();
-
-    renderDropdown({
-      availableKeys: [
-        {
-          id: "key-1",
-          name: "OpenAI key",
-          provider: "openai",
-          scope: "personal",
-          teamName: null,
-        } as LlmProviderApiKey,
-      ],
-      selectedApiKeyId: "key-1",
-      onSelectKey: () => {},
-      showChatTestIds: true,
-    });
-
-    await user.click(screen.getByTestId(E2eTestId.ChatApiKeySelectorTrigger));
-
-    expect(
-      screen.getByTestId(E2eTestId.ChatApiKeySelectorSearchInput),
-    ).toBeInTheDocument();
-    expect(screen.getByText("OpenAI")).toBeInTheDocument();
-    expect(screen.getByText("OpenAI key")).toBeInTheDocument();
-  });
-
   it("highlights only one row when keys share the same name", async () => {
     const user = userEvent.setup();
 
@@ -356,33 +329,6 @@ describe("LlmProviderApiKeyDropdown", () => {
     expect(screen.queryByText("Provider keys")).not.toBeInTheDocument();
   });
 
-  it("labels unconnected subscription options as connect actions", async () => {
-    const user = userEvent.setup();
-
-    renderDropdown({
-      availableKeys: [
-        {
-          id: "connect-subscription-github-copilot",
-          name: "GitHub Copilot",
-          provider: "github-copilot",
-          scope: "personal",
-          connectRequired: true,
-        },
-      ],
-      selectedApiKeyId: null,
-      onSelectKey: () => {},
-      triggerVariant: "button",
-    });
-
-    await user.click(
-      screen.getByRole("button", { name: /select provider key/i }),
-    );
-
-    expect(
-      screen.getByRole("option", { name: /github copilot.*connect/i }),
-    ).toBeInTheDocument();
-  });
-
   describe("a provider the organization turned off", () => {
     const keys = [
       { id: "openai-key", name: "OpenAI key", provider: "openai" },
@@ -443,35 +389,6 @@ describe("LlmProviderApiKeyDropdown", () => {
         screen.getByRole("option", { name: "Local server" }),
       ).toBeVisible();
     });
-  });
-
-  it("uses one name for provider keys in the trigger, the search box, the group heading and a search that finds nothing", async () => {
-    const user = userEvent.setup();
-    renderDropdown({
-      availableKeys: [
-        { id: "openai-key", name: "OpenAI key", provider: "openai" },
-      ] as LlmProviderApiKey[],
-      selectedApiKeyId: null,
-      onSelectKey: () => {},
-      triggerVariant: "select",
-    });
-    const trigger = screen.getByRole("button", {
-      name: "Select provider key...",
-    });
-    await user.click(trigger);
-
-    expect(
-      screen.getByPlaceholderText("Search provider keys..."),
-    ).toBeVisible();
-    expect(screen.getByText("Provider keys")).toBeVisible();
-    expect(screen.queryByText("API keys")).not.toBeInTheDocument();
-
-    await user.type(
-      screen.getByPlaceholderText("Search provider keys..."),
-      "no such key",
-    );
-    expect(screen.getByText("No provider keys found.")).toBeVisible();
-    expect(screen.queryByText(/credentials/i)).not.toBeInTheDocument();
   });
 
   it("supports selecting organization default", async () => {

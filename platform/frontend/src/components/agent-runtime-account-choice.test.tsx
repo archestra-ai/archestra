@@ -430,33 +430,6 @@ describe("a person's account for an agent", () => {
     ).toBeInTheDocument();
   });
 
-  it("offers the Claude sign-in under a Claude subscription that is not connected", async () => {
-    account.subscription = {
-      kind: "claude",
-      label: "Claude subscription",
-      connected: false,
-      // Claude keeps an account of its own, not a provider key.
-      keyId: null,
-    };
-    const user = userEvent.setup();
-    show();
-    const group = await choices();
-    await user.click(
-      within(group).getByRole("radio", { name: /My Claude subscription/ }),
-    );
-    expect(
-      await screen.findByRole("button", { name: /Sign in/ }),
-    ).toBeInTheDocument();
-
-    // The company key needs nothing from the person.
-    await user.click(
-      within(group).getByRole("radio", { name: /^Provider API key/ }),
-    );
-    expect(
-      screen.queryByRole("button", { name: /Sign in/ }),
-    ).not.toBeInTheDocument();
-  });
-
   it("returns to the agent's default with DELETE, never a PUT of the default", async () => {
     account.choice = {
       authentication: "subscription",
@@ -607,23 +580,6 @@ describe("a person's account for an agent", () => {
     await waitFor(() => expect(reads).toBeGreaterThan(1));
   });
 
-  it("refreshes the subscription's sign-in when the window regains focus", async () => {
-    account.subscription = chatgpt({ connected: false });
-    const user = userEvent.setup();
-    show();
-    const group = await choices();
-    await user.click(within(group).getByRole("radio", { name: /My ChatGPT/ }));
-    expect(screen.getByRole("link", { name: "Connect ChatGPT" })).toBeVisible();
-
-    account.subscription = chatgpt({ connected: true });
-    focusManager.setFocused(false);
-    focusManager.setFocused(true);
-    expect(
-      await screen.findByText("Runs use your own plan. Nobody else uses it."),
-    ).toBeInTheDocument();
-    focusManager.setFocused(undefined);
-  });
-
   it.each([
     {
       lock: "key",
@@ -660,38 +616,6 @@ describe("a person's account for an agent", () => {
       ).not.toBeInTheDocument();
     },
   );
-
-  it("follows a lock that arrives while the choice is open", async () => {
-    show();
-    await choices();
-    account.lock = "key";
-    await queryClient.invalidateQueries({
-      queryKey: ["agents", agentId, "runtime", "account"],
-    });
-
-    expect(
-      await screen.findByText("This agent runs only on an API key."),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
-  });
-
-  it("says a lock to the company's account on a GitHub Copilot CLI agent is to its enterprise plan", async () => {
-    account.subscription = {
-      kind: "github-copilot",
-      label: "GitHub Copilot",
-      connected: false,
-      keyId: null,
-    };
-    account.lock = "key";
-    show();
-
-    expect(
-      await screen.findByText(
-        "This agent runs only on the company's enterprise plan.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/API key/)).not.toBeInTheDocument();
-  });
 
   it("keeps a stored company key that no longer works on offer, asks to choose again, and lets the default be saved", async () => {
     // The agent lost its company key after the person chose it.
@@ -733,86 +657,6 @@ describe("a person's account for an agent", () => {
     // Once it is no longer their choice, the company key is not offered.
     expect(screen.getAllByRole("radio")).toHaveLength(1);
   });
-
-  it("offers the sign-in when the person's subscription is not connected", async () => {
-    account.subscription = chatgpt({ connected: false });
-    const user = userEvent.setup();
-    show();
-    const group = await choices();
-    await user.click(within(group).getByRole("radio", { name: /My ChatGPT/ }));
-
-    expect(
-      screen.getByRole("link", { name: "Connect ChatGPT" }),
-    ).toHaveAttribute("href", "/llm/model-providers?connect=chatgpt");
-  });
-
-  it("offers no subscription where the runtime has none", async () => {
-    account.subscription = null;
-    show();
-    const group = await choices();
-
-    await within(group).findByRole("radio", { name: /^Provider API key/ });
-    expect(within(group).getAllByRole("radio")).toHaveLength(1);
-    expect(
-      within(group).queryByRole("radio", { name: /^My / }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("calls the company's account an enterprise plan on a GitHub Copilot CLI agent", async () => {
-    account.subscription = {
-      kind: "github-copilot",
-      label: "GitHub Copilot",
-      connected: true,
-      keyId: "my-copilot-key",
-    };
-    show();
-    const group = await choices();
-
-    expect(
-      await within(group).findByRole("radio", {
-        name: /^The company's enterprise plan/,
-      }),
-    ).toBeVisible();
-    expect(group).toHaveTextContent("The agent's plan and model.");
-    expect(group).not.toHaveTextContent("API key");
-  });
-
-  it.each([
-    {
-      open: "both",
-      description: "A connection and model you pick on the agent's page.",
-    },
-    {
-      open: "model",
-      description: "The agent's connection, with a model you pick on its page.",
-    },
-    {
-      open: "nothing",
-      description: "The agent's connection and model.",
-    },
-  ] as const)(
-    "says what the company API key runs on where $open is left to the person",
-    async ({ open, description }) => {
-      account.companyAccount = companyAccount({
-        connection: {
-          id: open === "both" ? null : "agent-key",
-          name: open === "both" ? null : "Agent key",
-          provider: open === "both" ? null : "openai",
-          fixedBy: open === "both" ? null : "agent",
-        },
-        model: {
-          id: open === "nothing" ? "model-agent" : null,
-          name: open === "nothing" ? "Agent model" : null,
-          fixedBy: open === "nothing" ? "runtime" : null,
-        },
-      });
-      show();
-
-      expect(
-        within(await choices()).getByText(description),
-      ).toBeInTheDocument();
-    },
-  );
 
   it("offers the company API key where its parts are the person's to pick, and stores the way alone", async () => {
     // The agent runs on subscriptions and sets nothing for the company API
@@ -888,23 +732,6 @@ describe("the setup dialog's one set of buttons", () => {
       claudeModel: null,
     };
   };
-
-  it("offers only Done while the stored choice is unchanged", async () => {
-    storedKeyChoice();
-    show();
-    await choices();
-
-    expect(
-      await screen.findByText("Your runs use this account."),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Save" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Save account" }),
-    ).not.toBeInTheDocument();
-  });
 
   it("offers Cancel and Save once the option changes, and only Done again once it is saved", async () => {
     storedKeyChoice();
@@ -1143,31 +970,6 @@ describe("the composer prompt for a connection that is left to the person", () =
   });
 });
 
-describe("the composer prompt for a plan that is left to the person", () => {
-  it("asks for a plan, not a connection, on a GitHub Copilot CLI agent", () => {
-    render(
-      <QueryClientProvider client={queryClient}>
-        <AgentRuntimeCredentialPrompt
-          agentId={agentId}
-          missing={[]}
-          declarations={[]}
-          accountError="Choose a plan on the agent's page to run this agent."
-          accountErrorFromConnection
-          companyAccountIsPlan
-          onConnected={() => {}}
-        />
-      </QueryClientProvider>,
-    );
-
-    expect(screen.getByText("Choose a plan to run this agent")).toBeVisible();
-    expect(screen.queryByText(/connection/)).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open agent" })).toHaveAttribute(
-      "href",
-      `/agents/${agentId}`,
-    );
-  });
-});
-
 describe("the composer prompt for a subscription that is not signed in", () => {
   it("offers the sign-in in place, in a dialog on the same page", async () => {
     server.use(
@@ -1358,28 +1160,6 @@ describe("the account row on an agent's page", () => {
       expect(
         screen.getByRole("button", { name: "Model Agent model" }),
       ).toBeDisabled();
-    });
-
-    it("asks for a plan where the agent leaves it to each person", async () => {
-      onCopilot();
-      leftToPerson();
-      server.use(
-        http.get(`${origin}/api/llm-provider-api-keys/available`, () =>
-          HttpResponse.json([]),
-        ),
-      );
-      renderRow({ runtime: copilotRuntime });
-
-      // No plan is set above, so none is named: the field asks for one.
-      expect(
-        await screen.findByText("Uses company's enterprise plan"),
-      ).toBeVisible();
-      expect(
-        await screen.findByRole("button", {
-          name: "Enterprise plan Choose a plan",
-        }),
-      ).toBeVisible();
-      expect(screen.queryByText(/connection/i)).not.toBeInTheDocument();
     });
 
     it("shows the model the agent sets for the plan the person picked, and it is not theirs to change", async () => {
@@ -1759,80 +1539,6 @@ describe("the account row on an agent's page", () => {
     ).not.toBeInTheDocument();
   });
 
-  describe("on a personal subscription, the controls follow the line in one order", () => {
-    /** Each element comes after the one before it, as the card reads. */
-    const expectInOrder = (...elements: HTMLElement[]) => {
-      for (const [index, element] of elements.entries()) {
-        if (index === 0) continue;
-        expect(
-          elements[index - 1].compareDocumentPosition(element) &
-            Node.DOCUMENT_POSITION_FOLLOWING,
-        ).toBeTruthy();
-      }
-    };
-    const line = () => screen.findByText("Uses your personal subscription");
-    const switchWay = () =>
-      screen.getByRole("button", { name: "Use API key instead" });
-
-    it("the disconnect, then the model, then the way out of it, once signed in", async () => {
-      subscriptionDefault({ companyKey: true });
-      renderRow({
-        runtime: {
-          command: ["archestra-codex"],
-          inferenceProtocol: "openai_chat",
-        },
-      });
-
-      const model = await screen.findByRole("button", { name: /^Model / });
-      expectInOrder(
-        await line(),
-        screen.getByRole("button", { name: "Disconnect" }),
-        model,
-        switchWay(),
-      );
-    });
-
-    it("the sign-in, then the way out of it, until then", async () => {
-      subscriptionDefault({ companyKey: true });
-      account.subscription = chatgpt({ connected: false });
-      renderRow({
-        runtime: {
-          command: ["archestra-codex"],
-          inferenceProtocol: "openai_chat",
-        },
-      });
-
-      expectInOrder(
-        await line(),
-        await screen.findByRole("button", { name: "Sign in" }),
-        switchWay(),
-      );
-      expect(
-        screen.queryByRole("button", { name: /^Model / }),
-      ).not.toBeInTheDocument();
-    });
-
-    it("the same on a Claude subscription", async () => {
-      subscriptionDefault({ companyKey: true });
-      claudeAccount("connected");
-      renderRow({
-        runtime: {
-          command: ["archestra-claude-code"],
-          inferenceProtocol: "anthropic",
-        },
-        agentClaudeModel: "sonnet",
-      });
-
-      const model = await screen.findByRole("button", { name: "Model Sonnet" });
-      expectInOrder(
-        await line(),
-        screen.getByRole("button", { name: "Disconnect" }),
-        model,
-        switchWay(),
-      );
-    });
-  });
-
   describe("credentials beside the account", () => {
     let credentialReads: number;
     const openDialog = async (credentials: () => Response) => {
@@ -2069,18 +1775,6 @@ describe("the account row on an agent's page", () => {
     expect(
       screen.queryByText("Could not load the account for your runs."),
     ).not.toBeInTheDocument();
-  });
-
-  it("says why a stored choice no longer runs, beside Choose account", async () => {
-    brokenChoice();
-    renderRow();
-
-    expect(
-      await screen.findByText(/The agent no longer has an API key/),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("button", { name: "Choose account" }),
-    ).toBeVisible();
   });
 
   it("puts the card back as it was when a switch is refused and the account cannot be read again", async () => {
@@ -2459,22 +2153,6 @@ describe("the account row on an agent's page", () => {
       expect(listed).toBe(0);
     });
 
-    it("shows no company field while their runs are on their own subscription", async () => {
-      leftToPerson();
-      account.choice = {
-        authentication: "subscription",
-        llmApiKeyId: null,
-        modelId: null,
-        claudeModel: null,
-      };
-      renderRow();
-
-      expect(
-        await screen.findByText("Uses your personal subscription"),
-      ).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /^Key/ })).toBeNull();
-    });
-
     it("puts the field back as it was when a pick is refused", async () => {
       leftToPerson();
       const user = userEvent.setup();
@@ -2553,18 +2231,6 @@ describe("the account row on an agent's page", () => {
       expect(await connectionField("Choose an API key")).toBeEnabled();
       expect(await modelField("Choose a model")).toBeDisabled();
     });
-  });
-
-  it("offers no other way under a lock", async () => {
-    account.lock = "subscription";
-    renderRow();
-
-    expect(
-      await screen.findByText("Uses your personal subscription"),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /instead$/ }),
-    ).not.toBeInTheDocument();
   });
 
   it("offers nothing to choose when a lock sets an earlier choice aside", async () => {

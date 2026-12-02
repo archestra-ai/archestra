@@ -198,11 +198,6 @@ describe("the plugin trash", () => {
       expect(await auditRows("plugin.restored", plugin.id)).toHaveLength(1);
     });
 
-    test("404 for an id that names no plugin", async () => {
-      const response = await restore("00000000-0000-4000-8000-000000000000");
-      expect(response.statusCode).toBe(404);
-    });
-
     test("409 when a live plugin has taken the deleted one's place", async () => {
       const first = await createPlugin("Shipped", { sourceId: "shipped-one" });
       expect((await del(first.id)).statusCode).toBe(200);

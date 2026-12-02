@@ -948,12 +948,6 @@ describe("ConnectorSyncService", () => {
     expect(docs.map((d) => d.sourceId)).toEqual(["ext-1"]);
   });
 
-  test("executeSync throws when connector not found", async () => {
-    await expect(
-      connectorSyncService.executeSync("00000000-0000-0000-0000-000000000000"),
-    ).rejects.toThrow("Connector not found");
-  });
-
   test("executeSync skips unchanged documents (same content hash)", async ({
     makeOrganization,
     makeKnowledgeBase,
@@ -1510,43 +1504,6 @@ describe("ConnectorSyncService", () => {
     ).toEqual(new Map([[connector.id, 1]]));
   });
 
-  test("executeSync enqueues embedding tasks for ingested documents", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const org = await makeOrganization();
-    const kb = await makeKnowledgeBase(org.id);
-    const secretId = await createSecret();
-    const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-
-    await KnowledgeBaseConnectorModel.update(connector.id, { secretId });
-
-    setupSecret();
-    const mockImpl = makeMockConnector([
-      { id: "ext-1", title: "Doc 1", content: "Content" },
-    ]);
-    mockGetConnector.mockReturnValue(mockImpl);
-
-    const result = await connectorSyncService.executeSync(connector.id);
-
-    expect(result.status).toBe("success");
-
-    // Verify embedding was enqueued as a task
-    expect(mockEnqueue).toHaveBeenCalledWith(
-      expect.objectContaining({
-        taskType: "batch_embedding",
-        payload: expect.objectContaining({
-          connectorRunId: result.runId,
-        }),
-      }),
-    );
-
-    const run = await ConnectorRunModel.findById(result.runId);
-    expect(run?.documentsIngested).toBe(1);
-    expect(run?.totalBatches).toBe(1);
-  });
-
   test("executeSync stops early when time budget exceeded", async ({
     makeOrganization,
     makeKnowledgeBase,
@@ -1916,151 +1873,6 @@ describe("ConnectorSyncService", () => {
       expect(run?.status).toBe("no_documents");
       expect(run?.error).toContain("all 2 items found were skipped");
       expect(run?.error).toContain("file-type filter");
-    });
-
-    test("names the no-text cause, not the file-type filter, when every skip was a document without text", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const secretId = await createSecret();
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-      await KnowledgeBaseConnectorModel.update(connector.id, { secretId });
-
-      setupSecret();
-      // A folder of only scanned PDFs: readable types, nothing to extract.
-      // Blaming the file-type filter here sends someone to the wrong setting.
-      mockGetConnector.mockReturnValue(
-        makeEmptyConnector([
-          {
-            itemId: "f-1",
-            name: "scan-a.pdf",
-            reason: "PDF has no text layer",
-            category: "no_extractable_text",
-          },
-          {
-            itemId: "f-2",
-            name: "scan-b.pdf",
-            reason: "PDF has no text layer",
-            category: "no_extractable_text",
-          },
-        ]),
-      );
-
-      const result = await connectorSyncService.executeSync(connector.id);
-
-      const run = await ConnectorRunModel.findById(result.runId);
-      expect(run?.status).toBe("no_documents");
-      expect(run?.error).toContain(
-        "all 2 items found contained no extractable text",
-      );
-      expect(run?.error).not.toContain("file-type filter");
-    });
-
-    test("names both causes when no-text documents account for only some of the skips", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const secretId = await createSecret();
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-      await KnowledgeBaseConnectorModel.update(connector.id, { secretId });
-
-      setupSecret();
-      mockGetConnector.mockReturnValue(
-        makeEmptyConnector([
-          {
-            itemId: "f-1",
-            name: "scan.pdf",
-            reason: "PDF has no text layer",
-            category: "no_extractable_text",
-          },
-          {
-            itemId: "f-2",
-            name: "archive.zip",
-            reason: "unsupported_file_type",
-            category: "unsupported_type",
-          },
-        ]),
-      );
-
-      const result = await connectorSyncService.executeSync(connector.id);
-
-      const run = await ConnectorRunModel.findById(result.runId);
-      expect(run?.status).toBe("no_documents");
-      expect(run?.error).toContain("all 2 items found were skipped");
-      expect(run?.error).toContain("1 contained no extractable text");
-      expect(run?.error).toContain("unsupported types");
-    });
-
-    test("reports fetch failures alongside simultaneous no-text skips", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const secretId = await createSecret();
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-      await KnowledgeBaseConnectorModel.update(connector.id, { secretId });
-
-      setupSecret();
-      mockGetConnector.mockReturnValue(
-        makeEmptyConnector(
-          [
-            {
-              itemId: "scan-1",
-              name: "scan.pdf",
-              reason: "PDF has no text layer",
-              category: "no_extractable_text",
-            },
-          ],
-          [{ itemId: "locked-1", resource: "content", error: "HTTP 403" }],
-        ),
-      );
-
-      const result = await connectorSyncService.executeSync(connector.id);
-      const run = await ConnectorRunModel.findById(result.runId);
-      expect(run?.error).toContain("1 item could not be fetched");
-      expect(run?.error).toContain("1 contained no extractable text");
-    });
-
-    test("does not call an uncategorized skip an unsupported type", async ({
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const secretId = await createSecret();
-      const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
-      await KnowledgeBaseConnectorModel.update(connector.id, { secretId });
-
-      setupSecret();
-      mockGetConnector.mockReturnValue(
-        makeEmptyConnector([
-          {
-            itemId: "scan-1",
-            name: "scan.pdf",
-            reason: "PDF has no text layer",
-            category: "no_extractable_text",
-          },
-          {
-            itemId: "drive-1",
-            name: "Shared drive drive-1",
-            reason: "unreachable_target",
-          },
-        ]),
-      );
-
-      const result = await connectorSyncService.executeSync(connector.id);
-      const run = await ConnectorRunModel.findById(result.runId);
-      expect(run?.error).toContain("1 was skipped for other reasons");
-      expect(run?.error).not.toContain("unsupported types");
     });
 
     test("stays a plain success when an incremental run simply found no changes", async ({

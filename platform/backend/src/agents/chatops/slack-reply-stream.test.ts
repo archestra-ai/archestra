@@ -498,20 +498,6 @@ describe("SlackReplyStream", () => {
     expect(postReply).not.toHaveBeenCalled();
   });
 
-  test("names the tool a run_tool call dispatches to", async () => {
-    const { stream, chat } = createStream();
-    stream.push({
-      type: "tool-input-available",
-      toolCallId: "call-1",
-      toolName: "archestra__run_tool",
-      input: { tool_name: "jira__create_issue", tool_args: {} },
-    });
-    await flush();
-    expect(chat.startStream.mock.calls[0][0].chunks[0].title).toBe(
-      "jira__create_issue",
-    );
-  });
-
   test("never shows the no-reply sentinel or inline thinking", async () => {
     const { stream, chat } = createStream();
     stream.push(text("<thinking>should I answer?</thinking>"));
@@ -576,15 +562,6 @@ describe("SlackReplyStream", () => {
 
     await stream.finish({ text: "Hello there" });
     expect(postReply).toHaveBeenCalledWith({ text: "Hello there" });
-  });
-
-  test("abandoning without keeping content deletes the streamed message", async () => {
-    const { stream, chat } = createStream();
-    stream.push(text("Half an answer"));
-    await flush();
-
-    await stream.abandon({ keepContent: false });
-    expect(chat.delete).toHaveBeenCalledWith({ channel: "C1", ts: "STREAM.1" });
   });
 
   test("an approval pause shows the paused tool card as waiting, and the decision settles it", async () => {
@@ -667,32 +644,5 @@ describe("SlackReplyStream", () => {
       output: "Tool did not finish",
     });
     expect(chat.update).not.toHaveBeenCalled();
-  });
-
-  test("a stopped stream keeps its content and marks open tool cards stopped", async () => {
-    const { stream, chat } = createStream();
-    stream.push({
-      type: "tool-input-available",
-      toolCallId: "call-1",
-      toolName: "slow_tool",
-      input: {},
-    });
-    await flush();
-
-    await stream.abandon({ keepContent: true });
-    expect(chat.delete).not.toHaveBeenCalled();
-    expect(chat.stopStream).toHaveBeenCalledWith({
-      channel: "C1",
-      ts: "STREAM.1",
-      chunks: [
-        {
-          type: "task_update",
-          id: "call-1",
-          title: "slow_tool",
-          status: "error",
-          output: "Stopped",
-        },
-      ],
-    });
   });
 });

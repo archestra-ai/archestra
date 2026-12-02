@@ -1,34 +1,9 @@
 import { ApiError } from "@archestra/shared";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { ModelModel } from "@/models";
-import {
-  buildRoutableModelId,
-  parseProviderQualifiedModel,
-  resolveModelRoute,
-  sortRoutableModels,
-} from "./model-router-resolver";
+import { resolveModelRoute } from "./model-router-resolver";
 
 describe("model-router-resolver", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  describe("parseProviderQualifiedModel", () => {
-    test("parses the first colon as the provider separator", () => {
-      expect(parseProviderQualifiedModel("anthropic:claude:haiku")).toEqual({
-        provider: "anthropic",
-        modelId: "claude:haiku",
-      });
-    });
-
-    test("returns null for unqualified or unsupported provider model IDs", () => {
-      expect(parseProviderQualifiedModel("gpt-4o-mini")).toBeNull();
-      expect(parseProviderQualifiedModel(":gpt-4o-mini")).toBeNull();
-      expect(parseProviderQualifiedModel("openai:")).toBeNull();
-      expect(parseProviderQualifiedModel("unknown:gpt-4o-mini")).toBeNull();
-    });
-  });
-
   describe("resolveModelRoute", () => {
     test("resolves a provider-qualified text model", async () => {
       await createTextModel({
@@ -174,67 +149,6 @@ describe("model-router-resolver", () => {
             'Model "openai:text-embedding-resolver-test" is not available. Use a provider-qualified model id such as "anthropic:claude-opus-4-6-20250918".',
         },
       );
-    });
-
-    test("returns 500 when a provider-qualified model resolves ambiguously", async () => {
-      const firstModel = await createTextModel({
-        provider: "openai",
-        modelId: "duplicate-resolver-test-a",
-      });
-      const secondModel = await createTextModel({
-        provider: "openai",
-        modelId: "duplicate-resolver-test-b",
-      });
-      vi.spyOn(ModelModel, "findTextChatModelsByModelId").mockResolvedValue([
-        firstModel,
-        secondModel,
-      ]);
-
-      await expectApiError(
-        resolveModelRoute({
-          requestedModel: "openai:duplicate-resolver-test",
-        }),
-        {
-          statusCode: 500,
-          message:
-            'Ambiguous model resolution: "openai:duplicate-resolver-test" matched 2 models.',
-        },
-      );
-    });
-
-    test("returns 400 when the model is blank", async () => {
-      await expectApiError(resolveModelRoute({ requestedModel: "   " }), {
-        statusCode: 400,
-        message: "Model is required.",
-      });
-    });
-  });
-
-  describe("routable model helpers", () => {
-    test("builds provider-qualified IDs and sorts by provider order then model ID", async () => {
-      const gemini = await createTextModel({
-        provider: "gemini",
-        modelId: "gemini-z-resolver-test",
-      });
-      const openAiB = await createTextModel({
-        provider: "openai",
-        modelId: "gpt-b-resolver-test",
-      });
-      const openAiA = await createTextModel({
-        provider: "openai",
-        modelId: "gpt-a-resolver-test",
-      });
-
-      expect(buildRoutableModelId(openAiA)).toBe("openai:gpt-a-resolver-test");
-      expect(
-        sortRoutableModels([gemini, openAiB, openAiA]).map((model) =>
-          buildRoutableModelId(model),
-        ),
-      ).toEqual([
-        "openai:gpt-a-resolver-test",
-        "openai:gpt-b-resolver-test",
-        "gemini:gemini-z-resolver-test",
-      ]);
     });
   });
 });

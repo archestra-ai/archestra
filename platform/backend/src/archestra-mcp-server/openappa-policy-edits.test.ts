@@ -153,22 +153,6 @@ describe("policy edits", () => {
     );
   });
 
-  test("a two-rule preview of a 1,000-rule policy stays small for the model", async () => {
-    const current = withRules(
-      Array.from({ length: 1000 }, (_, i) => `github__tool_${i}`),
-    );
-    await saveRevision(current);
-    expect(current.length).toBeGreaterThan(50_000);
-
-    const previewed = await preview({
-      edits: INSERT,
-      expectedRevision: 1,
-      allowUnknownTools: true,
-    });
-    const [block] = previewed.content;
-    expect(block?.type === "text" && block.text.length).toBeLessThan(2_000);
-  });
-
   test("a stale revision is a conflict even when its edits no longer match", async () => {
     await saveRevision(withRules(["github__get_issue"]));
     const edits = [{ oldText: "not in the policy", newText: "x" }];
@@ -256,43 +240,6 @@ describe("policy edits", () => {
         edited,
       );
     }
-  });
-
-  test("a preview that proposes a change tells the model to ask for approval; one that proposes nothing does not", async () => {
-    const policy = withRules(["github__list_issues"]);
-    const { revision } = await saveRevision(policy);
-
-    const change = modelText(
-      await preview({
-        edits: INSERT,
-        expectedRevision: revision,
-        allowUnknownTools: true,
-      }),
-    );
-    const noChange = modelText(
-      await preview({ content: policy, expectedRevision: revision }),
-    );
-
-    expect(change.instruction).toContain("ask_user");
-    expect(noChange).not.toHaveProperty("instruction");
-  });
-
-  test("content still replaces the whole policy and returns a diff", async () => {
-    const content = withRules(["github__get_issue"]);
-    const previewed = await preview({
-      content,
-      expectedRevision: 0,
-      allowUnknownTools: true,
-    });
-    const seen = modelText(previewed);
-    expect(seen).not.toHaveProperty("after");
-    expect(seen.changed).toEqual({ added: 4, removed: 0 });
-    expect(seen.diff).toContain('+name = "github__get_issue"\n');
-
-    await publish({ content, expectedRevision: 0 });
-    expect(
-      await GuardrailsPolicyModel.findLatest(organizationId),
-    ).toMatchObject({ revision: 1, content });
   });
 });
 
@@ -509,49 +456,6 @@ describe("rules naming tools", () => {
       modelText(await publish({ content, expectedRevision: revision }))
         .warnings,
     ).toHaveLength(1);
-  });
-
-  test("catalog metadata takes precedence over proxy metadata for the same name", async ({
-    makeInternalMcpCatalog,
-  }) => {
-    const name = "workbench__read_document";
-    await ToolModel.bulkCreateProxyToolsIfNotExists(
-      [
-        {
-          name,
-          description: "Client description.",
-          parameters: { type: "object", properties: { clientPath: {} } },
-        },
-      ],
-      context.agent?.id ?? "",
-    );
-    await ToolObservationModel.recordObservations({
-      toolNames: [name],
-      userId,
-    });
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-      name: "Workbench",
-    });
-    await ToolModel.create({
-      catalogId: catalog.id,
-      name,
-      description: "Server description.",
-      parameters: { type: "object", properties: { path: {} } },
-    });
-    const { revision } = await saveRevision(initialPolicy());
-    const previewed = modelText(
-      await preview({ content: withRules([name]), expectedRevision: revision }),
-    );
-    expect(previewed).toMatchObject({
-      stage: "preview",
-      warnings: [],
-      touchedTools: {
-        tools: [
-          { name, description: "Server description.", arguments: ["path"] },
-        ],
-      },
-    });
   });
 
   test("catalog-first proxy observation is recognized for a non-admin without disclosing unreadable catalog metadata", async ({

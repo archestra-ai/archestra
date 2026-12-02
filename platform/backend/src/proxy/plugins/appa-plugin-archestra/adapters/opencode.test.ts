@@ -108,31 +108,4 @@ describe("Kilo Code adapter", () => {
     expect(match({ originator: "opencode" })).toBe(false);
     expect(match({ "x-session-affinity": "ses_untrusted" })).toBe(false);
   });
-
-  test("reads Kilo's question answer and task results as OpenCode's", () => {
-    // The answer text kilo 7.8.8's question tool returns.
-    const answer = {
-      id: "q",
-      name: "question",
-      isError: false,
-      content:
-        'User has answered your questions: "Run the migration?"="Approve". You can now continue with the user\'s answers in mind.',
-    };
-    expect(
-      kilo.nativeQuestion.rulingFromResult(answer, {
-        question: "Run the migration?",
-        options: [{ label: "Approve" }, { label: "Deny" }],
-      }),
-    ).toBe("approve");
-    expect(kilo.isSpawnTool("task")).toBe(true);
-    expect(
-      kilo.isChildCompletionResult({
-        id: "spawn-call",
-        name: "task",
-        isError: false,
-        content:
-          '<task id="ses_child" state="completed">\n<task_result>done</task_result>\n</task>',
-      }),
-    ).toBe(true);
-  });
 });

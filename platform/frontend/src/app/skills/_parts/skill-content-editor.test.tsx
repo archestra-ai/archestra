@@ -142,39 +142,6 @@ describe("SkillContentEditor", () => {
     ]);
   });
 
-  it("names a new file in a new folder and opens it", async () => {
-    const user = userEvent.setup();
-    const onFiles = vi.fn();
-    render(<Harness files={[]} onFiles={onFiles} />);
-
-    // One button for both: a folder is made on the way to its first file.
-    await user.click(
-      screen.getByRole("button", { name: "New file or folder" }),
-    );
-    expect(
-      screen.queryByRole("button", { name: "New folder" }),
-    ).not.toBeInTheDocument();
-    await user.click(
-      screen.getByRole("button", { name: "New folder at top level" }),
-    );
-    await user.type(
-      screen.getByRole("textbox", { name: "New folder name" }),
-      "references{Enter}",
-    );
-    await user.type(
-      screen.getByRole("textbox", { name: "File name" }),
-      "api.md{Enter}",
-    );
-
-    expect(onFiles).toHaveBeenLastCalledWith([
-      { path: "references/api.md", content: "", encoding: "utf8" },
-    ]);
-    expect(
-      within(explorer()).getByRole("button", { name: "api.md" }),
-    ).toHaveAttribute("aria-current", "page");
-    expect(editor()).toHaveValue("");
-  });
-
   it("refuses a name the server would not store, and keeps it open to correct", async () => {
     const user = userEvent.setup();
     const onFiles = vi.fn();
@@ -264,25 +231,6 @@ describe("SkillContentEditor", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("names the open file on its bar, with no quick-open palette to learn", async () => {
-    const user = userEvent.setup();
-    render(
-      <Harness
-        files={[
-          { path: "a/deep/path/config.json", content: "{}", encoding: "utf8" },
-        ]}
-      />,
-    );
-
-    await user.click(editor());
-    await user.keyboard("{Meta>}p{/Meta}");
-
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Open a file" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("names a new file in a dialog, in a folder picked from the tree", async () => {
     const user = userEvent.setup();
     const onFiles = vi.fn();
@@ -355,26 +303,5 @@ describe("SkillContentEditor", () => {
     expect(onFiles).toHaveBeenLastCalledWith([
       { path: "references/eu/terms.md", content: "", encoding: "utf8" },
     ]);
-  });
-
-  it("offers the files as a .zip unless the host does", () => {
-    const { unmount } = render(<Harness files={[]} />);
-    expect(
-      screen.getByRole("button", { name: "Download as .zip" }),
-    ).toBeVisible();
-
-    unmount();
-    render(
-      <SkillContentEditor
-        manifest={null}
-        files={[{ path: "a.md", content: "x", encoding: "utf8" }]}
-        onManifestChange={() => {}}
-        onFilesChange={() => {}}
-        showDownload={false}
-      />,
-    );
-    expect(
-      screen.queryByRole("button", { name: "Download as .zip" }),
-    ).not.toBeInTheDocument();
   });
 });

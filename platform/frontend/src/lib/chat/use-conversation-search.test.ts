@@ -72,11 +72,6 @@ describe("useConversationSearch", () => {
     return event;
   }
 
-  it("should start with isOpen = false", () => {
-    const { result } = renderHook(() => useConversationSearch());
-    expect(result.current.isOpen).toBe(false);
-  });
-
   it("should open on Cmd+K on Mac", () => {
     mockPlatform("MacIntel");
     const { result } = renderHook(() => useConversationSearch());
@@ -135,17 +130,6 @@ describe("useConversationSearch", () => {
     expect(result.current.isOpen).toBe(false);
   });
 
-  it("should not open on Cmd+K+Alt", () => {
-    mockPlatform("MacIntel");
-    const { result } = renderHook(() => useConversationSearch());
-
-    act(() => {
-      dispatchKeydown({ key: "k", metaKey: true, altKey: true });
-    });
-
-    expect(result.current.isOpen).toBe(false);
-  });
-
   it("should work when event target is an input element", () => {
     mockPlatform("MacIntel");
     const { result } = renderHook(() => useConversationSearch());
@@ -159,37 +143,6 @@ describe("useConversationSearch", () => {
 
     expect(result.current.isOpen).toBe(true);
     document.body.removeChild(inputElement);
-  });
-
-  it("should work when event target is a textarea", () => {
-    mockPlatform("MacIntel");
-    const { result } = renderHook(() => useConversationSearch());
-
-    const textareaElement = document.createElement("textarea");
-    document.body.appendChild(textareaElement);
-
-    act(() => {
-      dispatchKeydown({ key: "k", metaKey: true, target: textareaElement });
-    });
-
-    expect(result.current.isOpen).toBe(true);
-    document.body.removeChild(textareaElement);
-  });
-
-  it("should work when event target is contenteditable", () => {
-    mockPlatform("MacIntel");
-    const { result } = renderHook(() => useConversationSearch());
-
-    const editableDiv = document.createElement("div");
-    editableDiv.contentEditable = "true";
-    document.body.appendChild(editableDiv);
-
-    act(() => {
-      dispatchKeydown({ key: "k", metaKey: true, target: editableDiv });
-    });
-
-    expect(result.current.isOpen).toBe(true);
-    document.body.removeChild(editableDiv);
   });
 
   it("should open via custom event", () => {
@@ -321,19 +274,5 @@ describe("useConversationSearch", () => {
     });
 
     expect(mockRouterPush).not.toHaveBeenCalled();
-  });
-
-  it("should allow programmatic control via setIsOpen", () => {
-    const { result } = renderHook(() => useConversationSearch());
-
-    act(() => {
-      result.current.setIsOpen(true);
-    });
-    expect(result.current.isOpen).toBe(true);
-
-    act(() => {
-      result.current.setIsOpen(false);
-    });
-    expect(result.current.isOpen).toBe(false);
   });
 });

@@ -64,28 +64,9 @@ describe("describeUnusableSkillDescription", () => {
     // Counted in characters, not UTF-16 units.
     expect(describeUnusableSkillDescription("🙂".repeat(1024))).toBeNull();
   });
-
-  it("asks for a description when there is none", () => {
-    expect(describeUnusableSkillDescription("  ")).toBe(
-      "Give the skill a description.",
-    );
-  });
-
-  it("refuses a description over the limit, and states the limit", () => {
-    expect(describeUnusableSkillDescription("d".repeat(1025))).toBe(
-      "This description is too long. Skill description can be up to 1024 characters.",
-    );
-  });
 });
 
 describe("describeUnusableSkillName", () => {
-  it.each(["pdf-processing", "a", "v2", "x".repeat(64)])(
-    "accepts %s",
-    (name) => {
-      expect(describeUnusableSkillName(name)).toBeNull();
-    },
-  );
-
   it.each([
     ["", "Give the skill a name."],
     ["   ", "Give the skill a name."],

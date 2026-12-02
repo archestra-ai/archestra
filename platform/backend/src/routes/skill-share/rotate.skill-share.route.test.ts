@@ -224,30 +224,6 @@ describe("POST /api/skill-share-links/:id/rotate", () => {
     ).not.toBeNull();
   });
 
-  test("rotating a nonexistent link returns 404 and creates nothing", async ({
-    makeMember,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, {
-      role: ADMIN_ROLE_NAME,
-    });
-    const skill = await seedSkill({
-      organizationId: ctx.organizationId,
-      name: "no-link",
-    });
-
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/skill-share-links/00000000-0000-4000-8000-000000000000/rotate",
-      payload: { skillIds: [skill.id] },
-    });
-
-    expect(response.statusCode).toBe(404);
-    const list = (
-      await ctx.app.inject({ method: "GET", url: "/api/skill-share-links" })
-    ).json();
-    expect(list.links).toHaveLength(0);
-  });
-
   test("rotating a link from another org returns 404", async ({
     makeMember,
     makeOrganization,

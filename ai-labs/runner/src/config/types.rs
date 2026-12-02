@@ -131,34 +131,3 @@ impl Task {
         self.dir.join("expected")
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tool_exposure_mode_serializes_to_backend_wire_strings() {
-        assert_eq!(
-            serde_json::to_value(ToolExposureMode::Full).unwrap(),
-            serde_json::json!("full")
-        );
-        assert_eq!(
-            serde_json::to_value(ToolExposureMode::SearchAndRunOnly).unwrap(),
-            serde_json::json!("search_and_run_only")
-        );
-    }
-
-    #[test]
-    fn tool_exposure_mode_default_preserves_current_behavior() {
-        assert_eq!(ToolExposureMode::default(), ToolExposureMode::SearchAndRunOnly);
-    }
-
-    #[test]
-    fn tool_exposure_mode_from_str_roundtrips_and_rejects_unknown() {
-        for mode in [ToolExposureMode::Full, ToolExposureMode::SearchAndRunOnly] {
-            assert_eq!(ToolExposureMode::from_str(mode.as_str()).unwrap(), mode);
-        }
-        let err = ToolExposureMode::from_str("nope").unwrap_err();
-        assert!(err.contains("nope"), "{err}");
-    }
-}

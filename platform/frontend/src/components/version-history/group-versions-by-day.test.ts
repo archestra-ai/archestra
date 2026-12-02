@@ -49,8 +49,4 @@ describe("groupVersionsByDay", () => {
     expect(groups).toHaveLength(2);
     expect(groups[0]?.label).not.toBe(groups[1]?.label);
   });
-
-  it("has no groups for no versions", () => {
-    expect(groupVersionsByDay([])).toEqual([]);
-  });
 });

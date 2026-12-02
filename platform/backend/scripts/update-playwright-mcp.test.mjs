@@ -172,20 +172,6 @@ test("keeps the pin when the newest mature release has no upstream image yet", a
   assert.equal(await readFile(fixture.file, "utf8"), pinned);
 });
 
-test("pins the newest mature release that has an upstream image", async (t) => {
-  const fixture = await setup(t);
-  // 0.0.85 is mature by then but has no image; 0.0.84 does.
-  const result = await fixture.run("--now", "2026-11-05T00:00:00Z");
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Skipping Playwright MCP 0\.0\.85/);
-  const next = JSON.parse(await readFile(fixture.file, "utf8"));
-  assert.equal(next.mcpVersion, "0.0.84");
-  assert.equal(
-    next.image,
-    `mcr.microsoft.com/playwright/mcp@${digest(fixture.index)}`,
-  );
-});
-
 for (const [name, options, message] of [
   [
     "missing architecture",

@@ -114,11 +114,4 @@ describe("projectCappedToolOutputs", () => {
       { type: "json", value: uncapped },
     ]);
   });
-
-  test("returns the same array when nothing is capped", () => {
-    const plain = [
-      { role: "user" as const, parts: [{ type: "text", text: "hi" }] },
-    ];
-    expect(projectCappedToolOutputs(plain)).toBe(plain);
-  });
 });

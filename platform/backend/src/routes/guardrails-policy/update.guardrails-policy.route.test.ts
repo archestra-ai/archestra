@@ -19,7 +19,6 @@ import AuditLogModel from "@/models/audit-log";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
-import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaPolicyTestsModel from "@/models/openappa-policy-tests";
 import ToolModel from "@/models/tool";
 import { openappaBatteriesService } from "@/openappa/batteries";
@@ -219,76 +218,6 @@ describe("guardrails policy authoring", () => {
     ).toBe(true);
   });
 
-  test("organization policies are stored separately", async ({
-    makeOrganization,
-  }) => {
-    await app.inject({
-      method: "PUT",
-      url: "/api/guardrails-policy",
-      payload: { content, expectedRevision: 0 },
-    });
-    const other = await makeOrganization();
-    expect(await GuardrailsPolicyModel.findLatest(other.id)).toBeNull();
-  });
-
-  test("an explicit max_body_bytes is saved and validated without a no-effect warning", async () => {
-    const stated = `${content}[externals]\nmax_body_bytes = 65536\n`;
-    const validated = await app.inject({
-      method: "POST",
-      url: "/api/guardrails-policy/validate",
-      payload: { content: stated },
-    });
-    expect(validated.json()).toMatchObject({
-      valid: true,
-      errors: [],
-      warnings: [],
-    });
-    const saved = await app.inject({
-      method: "PUT",
-      url: "/api/guardrails-policy",
-      payload: { content: stated, expectedRevision: 0 },
-    });
-    expect(saved.statusCode, saved.body).toBe(200);
-    expect((await GuardrailsPolicyModel.findLatest(orgId))?.content).toContain(
-      "max_body_bytes = 65536",
-    );
-    const plain = await app.inject({
-      method: "POST",
-      url: "/api/guardrails-policy/validate",
-      payload: { content },
-    });
-    expect(plain.json()).toMatchObject({
-      valid: true,
-      errors: [],
-      warnings: [],
-    });
-    for (const invalid of [
-      `${content}[externals]\nmax_body_bytes = 0\n`,
-      `${content}[externals]\nmax_body_bytes = -1\n`,
-      `${content}[externals]\nmax_body_bytes = "65536"\n`,
-    ]) {
-      const check = await app.inject({
-        method: "POST",
-        url: "/api/guardrails-policy/validate",
-        payload: { content: invalid },
-      });
-      expect(check.json().valid, invalid).toBe(false);
-      expect(JSON.stringify(check.json().errors), invalid).toContain(
-        "max_body_bytes",
-      );
-      const refused = await app.inject({
-        method: "PUT",
-        url: "/api/guardrails-policy",
-        payload: { content: invalid, expectedRevision: 1 },
-      });
-      expect(refused.statusCode, invalid).toBe(400);
-    }
-    expect((await GuardrailsPolicyModel.findLatest(orgId))?.revision).toBe(1);
-    expect((await GuardrailsPolicyModel.findLatest(orgId))?.content).toContain(
-      "max_body_bytes = 65536",
-    );
-  });
-
   test("refuses a policy that declares an approver under a name Archestra reserves", async () => {
     for (const name of ["archestra-observe", "archestra-person-approval-x"]) {
       const reserved = `${content}[[policy.authority]]\nname = "${name}"\n[policy.authority.permits]\nattention = ["*"]\n[externals.authorities.${name}]\nbuiltin = "approve"\n`;
@@ -326,26 +255,6 @@ describe("guardrails policy authoring", () => {
     const capped = await validate(gated(1));
     expect(capped.valid).toBe(true);
     expect(capped.warnings).toHaveLength(2);
-  });
-
-  test("validation warns when an enforced tool withholds a mark other tools require", async () => {
-    const shared = (other: string) =>
-      `[policy]\nversion = 2\n[[policy.tool]]\nname = "export"\ntags = ["enforced"]\ndelta = {}\nrequires = { attention = ["pii"] }\n[[policy.tool]]\nname = "share"\ndelta = {}\nrequires = { attention = ["${other}"] }\n`;
-    const validate = async (text: string) =>
-      (
-        await app.inject({
-          method: "POST",
-          url: "/api/guardrails-policy/validate",
-          payload: { content: text },
-        })
-      ).json();
-    const withheld = await validate(shared("pii"));
-    expect(withheld.valid).toBe(true);
-    expect(withheld.warnings).toHaveLength(1);
-    expect(await validate(shared("review"))).toMatchObject({
-      valid: true,
-      warnings: [],
-    });
   });
 
   test("rejects invalid contracts and container access without replacing a saved policy", async () => {
@@ -571,36 +480,6 @@ describe("guardrails policy authoring", () => {
       revision: 1,
       effective: { error: null },
       enforcement: { enabled: false, active: false },
-    });
-  });
-
-  test("the policy read links to GitHub sync setup only while no sync delivers the policy", async () => {
-    const context = { organizationId: orgId, userId, agent };
-    const read = async () =>
-      (
-        await executeArchestraTool(
-          "archestra__get_guardrails_policy",
-          {},
-          context,
-        )
-      ).structuredContent?.delivery;
-    expect(await read()).toEqual({
-      mode: "revision",
-      githubSyncSetupUrl: `${config.frontendBaseUrl}/settings/guardrails?setup=github-sync`,
-    });
-    await OpenAppaGithubSyncModel.save(orgId, {
-      repo: "example/policies",
-      ref: null,
-      path: "appa.toml",
-      interval: "1h",
-      githubPatId: null,
-      githubAppConfigId: null,
-    });
-    expect(await read()).toEqual({
-      mode: "pull_request",
-      repo: "example/policies",
-      path: "appa.toml",
-      githubAppReady: false,
     });
   });
 

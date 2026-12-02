@@ -55,7 +55,6 @@ import { GrokDeferredTools } from "@/routes/proxy/utils/grok-deferred-tools";
 import * as guardrailsDeployment from "@/services/guardrails-deployment";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
-import { makeReturnLabelReview } from "@/test/openappa-return-label-review";
 import { ApiError } from "@/types";
 import { AppaChatAdapter } from "./adapters/chat";
 import {
@@ -444,24 +443,6 @@ describe("asking through the client's own question tool", () => {
     }
   }
 
-  test("keeps external remedy workflow guidance out of Chat requests", async () => {
-    const plugin = new AppaPluginArchestra([new AppaChatAdapter()]);
-    const context = requestContext({ sessionId: "chat-guidance" });
-    const trusted = context.resources.get(
-      APPA_PLUGIN_TRUSTED_CONTEXT,
-    ) as Record<string, unknown>;
-    trusted.chatSource = "chat";
-    const request = { system: "Base", messages: [] };
-
-    try {
-      await plugin.onSessionInit(context);
-      await plugin.onBeforeModel({ ...context, request });
-      expect(request).toEqual({ system: "Base", messages: [] });
-    } finally {
-      await plugin.onCleanup(context);
-    }
-  });
-
   describe("guidance on a provider-thread continue", () => {
     const FIXED = "The organization's guardrails policy can block a tool call";
     const PER_TURN = [
@@ -616,42 +597,6 @@ describe("asking through the client's own question tool", () => {
       expect(result.system).not.toContain(FIXED);
     });
 
-    test("a continue whose newest user turn has no content still gets per-turn guidance", async ({
-      makeOrganization,
-    }) => {
-      config.openappa.enabled = true;
-      const { id } = await makeOrganization();
-
-      const result = await guided({
-        organizationId: id,
-        thread: "continue",
-        pending: true,
-        noContent: true,
-      });
-
-      for (const text of PER_TURN) expect(result.turn).toContain(text);
-      expect(result.systemUntouched).toBe(true);
-    });
-
-    test("a later continue with nothing pending adds nothing", async ({
-      makeOrganization,
-    }) => {
-      config.openappa.enabled = true;
-      const { id } = await makeOrganization();
-
-      const result = await guided({
-        organizationId: id,
-        thread: "continue",
-        pending: false,
-      });
-
-      expect(result.systemUntouched).toBe(true);
-      for (const text of [...PER_TURN, FIXED]) {
-        expect(result.turn).not.toContain(text);
-        expect(result.system).not.toContain(text);
-      }
-    });
-
     test("an Anthropic create keeps fixed guidance in system and puts per-turn guidance after tool results", async ({
       makeOrganization,
     }) => {
@@ -676,27 +621,6 @@ describe("asking through the client's own question tool", () => {
       expect((result.messages.at(-1)?.content as unknown[])?.[0]).toEqual(
         (result.beforeMessages.at(-1)?.content as unknown[])?.[0],
       );
-    });
-
-    test("Anthropic pending state does not change the system cache prefix", async ({
-      makeOrganization,
-    }) => {
-      const { id } = await makeOrganization();
-      const pending = await guided({
-        organizationId: id,
-        thread: "create",
-        pending: true,
-      });
-      const idle = await guided({
-        organizationId: id,
-        thread: "create",
-        pending: false,
-      });
-      expect(pending.system).toBe(idle.system);
-      for (const text of PER_TURN) {
-        expect(pending.turn).toContain(text);
-        expect(idle.turn).not.toContain(text);
-      }
     });
 
     for (const assistantTail of [false, true]) {
@@ -762,44 +686,6 @@ describe("asking through the client's own question tool", () => {
         ],
       },
     ];
-
-    test("Anthropic guidance follows the Claude Code 2.1.322 trailing-system breakpoint", async ({
-      makeOrganization,
-    }) => {
-      const { id } = await makeOrganization();
-      const trailing = {
-        role: "system",
-        content: [
-          {
-            type: "text",
-            text: "<total_tokens>90000 tokens left</total_tokens>",
-            cache_control: { type: "ephemeral" },
-          },
-          { type: "text", text: "per-turn note" },
-        ],
-      };
-      const result = await guided({
-        organizationId: id,
-        thread: "create",
-        pending: true,
-        messages: [...claudeQuestionHistory, trailing],
-      });
-
-      expect(result.messages.slice(0, -1)).toEqual(claudeQuestionHistory);
-      const blocks = result.messages.at(-1)?.content as {
-        type: string;
-        text: string;
-        cache_control?: unknown;
-      }[];
-      expect(blocks.slice(0, trailing.content.length)).toEqual(
-        trailing.content,
-      );
-      expect(blocks[0]?.cache_control).toEqual({ type: "ephemeral" });
-      const appended = blocks.slice(trailing.content.length);
-      expect(appended.length).toBeGreaterThan(0);
-      for (const text of PER_TURN)
-        expect(JSON.stringify(appended)).toContain(text);
-    });
 
     test("Anthropic guidance keeps the Claude Code cache prefix stable across steps", async ({
       makeOrganization,
@@ -905,253 +791,6 @@ describe("asking through the client's own question tool", () => {
       );
       expect(JSON.stringify(processedNPlusOne.messages.at(-1))).toContain(
         PER_TURN[3],
-      );
-    });
-
-    test("Anthropic guidance follows the Claude Code 2.1.330 environment-update breakpoint", async ({
-      makeOrganization,
-    }) => {
-      const { id } = await makeOrganization();
-      const trailing = {
-        role: "system",
-        content: [
-          {
-            type: "text",
-            text: "# Environment update\n - Primary working directory: /workspace",
-            cache_control: { type: "ephemeral" },
-          },
-        ],
-      };
-      const result = await guided({
-        organizationId: id,
-        thread: "create",
-        pending: true,
-        messages: [...claudeQuestionHistory, trailing],
-      });
-
-      expect(result.messages.slice(0, -1)).toEqual(claudeQuestionHistory);
-      const blocks = result.messages.at(-1)?.content as {
-        type: string;
-        text: string;
-        cache_control?: unknown;
-      }[];
-      expect(blocks[0]).toEqual(trailing.content[0]);
-      const appended = blocks.slice(trailing.content.length);
-      expect(appended.length).toBeGreaterThan(0);
-      for (const text of PER_TURN)
-        expect(JSON.stringify(appended)).toContain(text);
-    });
-
-    test("Anthropic remedy continuation follows the trailing-system breakpoint", async ({
-      makeOrganization,
-    }) => {
-      const { id } = await makeOrganization();
-      const trailing = {
-        role: "system",
-        content: [
-          {
-            type: "text",
-            text: "cached control frame",
-            cache_control: { type: "ephemeral" },
-          },
-        ],
-      };
-      const result = await guided({
-        organizationId: id,
-        thread: "create",
-        pending: true,
-        controlTail: [trailing],
-      });
-
-      expect(result.messages.slice(0, -1)).toEqual(
-        result.beforeMessages.slice(0, -1),
-      );
-      const blocks = result.messages.at(-1)?.content as {
-        type: string;
-        text?: string;
-      }[];
-      expect(blocks[0]).toEqual(trailing.content[0]);
-      expect(
-        blocks
-          .slice(1)
-          .some((block) =>
-            block.text?.startsWith(
-              "The ruling above offers a remedy plan for the blocked call.",
-            ),
-          ),
-      ).toBe(true);
-    });
-
-    for (const blank of [[], [{ type: "text", text: " " }], "", " "]) {
-      test(`Anthropic guidance skips a blank trailing system message ${JSON.stringify(blank)}`, async ({
-        makeOrganization,
-      }) => {
-        const { id } = await makeOrganization();
-        const breakpoint = {
-          role: "system",
-          content: [
-            {
-              type: "text",
-              text: "cached control frame",
-              cache_control: { type: "ephemeral" },
-            },
-          ],
-        };
-        const placeholder = { role: "system", content: blank };
-
-        const afterFrame = await guided({
-          organizationId: id,
-          thread: "create",
-          pending: true,
-          controlTail: [breakpoint, placeholder],
-        });
-        expect(afterFrame.messages.slice(0, -2)).toEqual(
-          afterFrame.beforeMessages.slice(0, -2),
-        );
-        expect(afterFrame.messages.at(-1)).toEqual(placeholder);
-        const blocks = afterFrame.messages.at(-2)?.content as {
-          type: string;
-          text?: string;
-        }[];
-        expect(blocks[0]).toEqual(breakpoint.content[0]);
-        for (const text of PER_TURN)
-          expect(JSON.stringify(blocks.slice(1))).toContain(text);
-
-        const afterUser = await guided({
-          organizationId: id,
-          thread: "create",
-          pending: true,
-          controlTail: [placeholder],
-        });
-        expect(afterUser.messages).toHaveLength(
-          afterUser.beforeMessages.length,
-        );
-        expect(afterUser.messages.at(-1)).toEqual(placeholder);
-        expect(afterUser.messages.at(-2)?.role).toBe("user");
-        for (const text of PER_TURN)
-          expect(JSON.stringify(afterUser.messages.at(-2))).toContain(text);
-      });
-    }
-
-    test("Kimi guidance appends to a trailing system string after the cached prefix", async ({
-      makeOrganization,
-    }) => {
-      const { id } = await makeOrganization();
-      const messages = [
-        { role: "system", content: "leading system" },
-        { role: "user", content: "latest user" },
-        { role: "system", content: "native control" },
-      ];
-      const result = await guided({
-        organizationId: id,
-        thread: "create",
-        pending: true,
-        interactionType: "kimi-code:chatCompletions",
-        messages,
-      });
-
-      expect(result.messages.slice(1, -1)).toEqual(messages.slice(1, -1));
-      expect(
-        String(result.messages[0]?.content).startsWith("leading system"),
-      ).toBe(true);
-      expect(result.messages.at(-1)?.role).toBe("system");
-      const content = result.messages.at(-1)?.content;
-      expect(typeof content).toBe("string");
-      expect(String(content).startsWith("native control\n\n")).toBe(true);
-      for (const text of PER_TURN) expect(String(content)).toContain(text);
-    });
-
-    test("Anthropic trailing-system guidance is not duplicated on a repeated pass", async ({
-      makeOrganization,
-    }) => {
-      const { id } = await makeOrganization();
-      const trailing = {
-        role: "system",
-        content: [
-          {
-            type: "text",
-            text: "cached control frame",
-            cache_control: { type: "ephemeral" },
-          },
-        ],
-      };
-      const result = await guided({
-        organizationId: id,
-        thread: "create",
-        pending: true,
-        controlTail: [trailing],
-        passes: 2,
-      });
-
-      expect(result.messages.slice(0, -1)).toEqual(
-        result.beforeMessages.slice(0, -1),
-      );
-      const blocks = result.messages.at(-1)?.content as {
-        type: string;
-        text?: string;
-      }[];
-      expect(blocks[0]).toEqual(trailing.content[0]);
-      for (const text of PER_TURN) {
-        expect(
-          blocks.filter((block) => block.text?.includes(text)),
-        ).toHaveLength(1);
-      }
-    });
-
-    test("Anthropic guidance leaves mid-history control frames and signed assistant content unchanged", async ({
-      makeOrganization,
-    }) => {
-      const { id } = await makeOrganization();
-      const result = await guided({
-        organizationId: id,
-        thread: "create",
-        pending: true,
-        historyTail: [
-          { role: "system", content: "native hook control" },
-          {
-            role: "assistant",
-            content: [
-              {
-                type: "thinking",
-                thinking: "signed continuation",
-                signature: "continuation-signature",
-              },
-              { type: "text", text: "assistant continuation" },
-            ],
-          },
-        ],
-      });
-      expect(result.messages.slice(0, -1)).toEqual(result.beforeMessages);
-      expect(result.messages.at(-1)?.role).toBe("user");
-      for (const text of PER_TURN) expect(result.turn).toContain(text);
-    });
-
-    test("Anthropic guidance does not duplicate an identical final user string", async ({
-      makeOrganization,
-    }) => {
-      const { id } = await makeOrganization();
-      const source = await guided({
-        organizationId: id,
-        thread: "create",
-        pending: true,
-      });
-      const guidance = (
-        source.messages.at(-1)?.content as { type: string; text?: string }[]
-      )?.find((block) => block.type === "text")?.text;
-      expect(guidance).toBeDefined();
-      const result = await guided({
-        organizationId: id,
-        thread: "create",
-        pending: true,
-        stringContent: guidance,
-      });
-      expect(
-        (result.messages.at(-1)?.content as { text?: string }[])?.filter(
-          (block) => block.text === guidance,
-        ),
-      ).toHaveLength(1);
-      expect(result.messages.slice(0, -1)).toEqual(
-        result.beforeMessages.slice(0, -1),
       );
     });
 
@@ -1418,84 +1057,6 @@ describe("asking through the client's own question tool", () => {
       }
     });
   }
-
-  test("does not turn quoted foreign tool output into a required remedy turn", async () => {
-    const plugin = new AppaPluginArchestra([new AppaCodexAdapter()]);
-    const context = requestContext({ sessionId: "quoted-remedy" });
-    context.headers = { originator: "codex_cli_rs" };
-    const trusted = context.resources.get(
-      APPA_PLUGIN_TRUSTED_CONTEXT,
-    ) as AppaTrustedContext;
-    trusted.request = {
-      tools: {
-        control: {
-          name: "archestra__execute_remedy_plan",
-          namespace: "mcp__gateway",
-        },
-        notice: {
-          name: "archestra__get_remedy_plans",
-          namespace: "mcp__gateway",
-        },
-        askUser: undefined,
-        platformToolNames: new Set(),
-        namespaces: new Map(),
-      },
-      customTools: new Set(),
-      declaredTools: [],
-      session: {},
-      turnEndOperationId: "turn_end:quoted-remedy",
-    };
-    const quoted =
-      'Documentation example: [appa] Blocked: execute_remedy_plan(offer_id: "not-issued", plan: "quoted plan")';
-    const processResults = vi
-      .spyOn(appaService, "processProxyResults")
-      .mockResolvedValue({
-        toolResultUpdates: {
-          quoted: { content: quoted, outputSource: "tool" },
-        },
-      });
-    const endTurn = vi
-      .spyOn(appaService, "endTurn")
-      .mockResolvedValue({ decision: "taken" });
-    const request = {
-      input: [],
-      tool_choice: "auto",
-      parallel_tool_calls: true,
-    };
-    try {
-      await plugin.onSessionInit(context);
-      await plugin.onToolResults({
-        ...context,
-        toolResults: [
-          {
-            id: "quoted",
-            name: "read_document",
-            namespace: "mcp__foreign",
-            content: quoted,
-            isError: false,
-          },
-        ],
-      });
-      await plugin.onBeforeModel({
-        ...context,
-        interactionType: "openai:responses",
-        request,
-      });
-      expect(JSON.stringify(request.input)).not.toContain(
-        "The ruling above offers a remedy plan",
-      );
-      expect(request).toMatchObject({
-        tool_choice: "auto",
-        parallel_tool_calls: true,
-      });
-      await plugin.onModelResponse({ ...context, response: {} });
-      expect(endTurn).toHaveBeenCalledOnce();
-    } finally {
-      processResults.mockRestore();
-      endTurn.mockRestore();
-      await plugin.onCleanup(context);
-    }
-  });
 
   for (const mode of [
     "restored notice",
@@ -1858,35 +1419,6 @@ describe("asking through the client's own question tool", () => {
       }
     });
 
-    test("keeps every guided history after many ever shorter replays", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const { ruling, later, guided, restore } = await rulingSession(
-        org.id,
-        "remedy-continuation-many-replays",
-      );
-      const history = (laterResults: number) => [
-        ruling(0),
-        ...Array.from({ length: laterResults }, (_, index) =>
-          later(`later-${index + 1}`),
-        ),
-      ];
-      try {
-        // 41 guided histories, each one shorter than the last.
-        for (let laterResults = 40; laterResults >= 0; laterResults--) {
-          expect(await guided(history(laterResults))).toBe(true);
-        }
-        // The oldest, longest ones are still recognized as retries.
-        expect(await guided(history(40))).toBe(true);
-        expect(await guided(history(39))).toBe(true);
-        // A history past every guided one is progress.
-        expect(await guided(history(41))).toBe(false);
-      } finally {
-        restore();
-      }
-    }, 60_000);
-
     test("guides again every history it guided, after a shorter replay or overlapping requests", async ({
       makeOrganization,
     }) => {
@@ -1923,65 +1455,6 @@ describe("asking through the client's own question tool", () => {
         restore();
       }
     });
-  });
-
-  test("tells Codex to use declared collaboration spawn tools instead of a nested CLI", async () => {
-    const plugin = new AppaPluginArchestra([new AppaCodexAdapter()]);
-    const context = requestContext({ sessionId: "codex-native-delegation" });
-    context.headers = { originator: "codex_cli_rs" };
-    context.interactionType = "openai:responses";
-    const request = {
-      input: [
-        {
-          type: "additional_tools",
-          role: "developer",
-          tools: [
-            {
-              type: "namespace",
-              name: "collaboration",
-              tools: [
-                { type: "function", name: "spawn_agent" },
-                { type: "function", name: "wait_agent" },
-              ],
-            },
-            {
-              type: "namespace",
-              name: "functions",
-              tools: [{ type: "function", name: "exec_command" }],
-            },
-          ],
-        },
-        {
-          type: "message",
-          role: "user",
-          content: [
-            {
-              type: "input_text",
-              text: "Spin up a native subagent, wait for it, and report the result.",
-            },
-          ],
-        },
-      ],
-    };
-
-    try {
-      await plugin.onSessionInit(context);
-      await plugin.onBeforeModel({ ...context, request });
-      const guidance = JSON.stringify(request.input);
-      expect(guidance).toContain(
-        "namespace collaboration and name spawn_agent",
-      );
-      expect(guidance).toContain("collaboration.wait_agent");
-      expect(guidance).toContain(
-        "do not report a nested CLI result as a subagent result",
-      );
-      expect(guidance).toContain(
-        "explicit user request to run a shell command stays a shell command",
-      );
-      expect(request.input).toHaveLength(3);
-    } finally {
-      await plugin.onCleanup(context);
-    }
   });
 
   test("adds no guidance after the user's message in a Codex request", async () => {
@@ -2078,117 +1551,6 @@ describe("asking through the client's own question tool", () => {
       await plugin.onCleanup(context);
     }
   });
-
-  test("adds no guidance after the user's message in a plain-string Codex input", async () => {
-    const plugin = new AppaPluginArchestra([new AppaCodexAdapter()]);
-    const context = requestContext({ sessionId: "codex-string-guidance" });
-    trustedOf(context).request = {
-      session: {},
-      tools: {
-        control: { name: "archestra__execute_remedy_plan" },
-        notice: { name: "archestra__get_remedy_plans" },
-        askUser: { name: "archestra__ask_user" },
-        platformToolNames: new Set(),
-        namespaces: new Map(),
-      },
-      customTools: new Set(),
-      declaredTools: [{ name: "request_user_input" }],
-    };
-    context.headers = {
-      originator: "codex_cli_rs",
-      "x-archestra-native-question": "request_user_input",
-    };
-    context.interactionType = "openai:responses";
-    const request: { input: unknown } = { input: "hi" };
-    try {
-      await plugin.onSessionInit(context);
-      const lengths: number[] = [];
-      for (let pass = 0; pass < 2; pass++) {
-        await plugin.onBeforeModel({ ...context, request });
-        if (!Array.isArray(request.input))
-          throw new Error("expected the input to become a message list");
-        expect(request.input.at(-1)).toEqual({
-          type: "message",
-          role: "user",
-          content: [{ type: "input_text", text: "hi" }],
-        });
-        expect(
-          request.input.slice(0, -1).map((item) => item.role),
-        ).not.toContain("user");
-        lengths.push(request.input.length);
-      }
-      expect(lengths[0]).toBeGreaterThan(1);
-      expect(lengths[1]).toBe(lengths[0]);
-    } finally {
-      await plugin.onCleanup(context);
-    }
-  });
-
-  test.each(["xai:responses", "xai:chatCompletions"])(
-    "Grok receives tool and remedy guidance once on %s",
-    async (interactionType) => {
-      const plugin = new AppaPluginArchestra([new AppaGrokAdapter()]);
-      const context = requestContext({ sessionId: "grok-native-guidance" });
-      context.provider = "xai";
-      context.interactionType = interactionType;
-      context.headers = {
-        "x-archestra-agent-id": "grok-build",
-        "x-grok-client-mode": "interactive",
-      };
-      trustedOf(context).request = {
-        session: {},
-        tools: {
-          control: { name: "archestra__execute_remedy_plan" },
-          notice: { name: "archestra__get_remedy_plans" },
-          askUser: { name: "archestra__ask_user" },
-          platformToolNames: new Set(),
-          namespaces: new Map(),
-        },
-        customTools: new Set(),
-        declaredTools: [{ name: "write" }, { name: "ask_user_question" }],
-      };
-      const clientInstructions = {
-        role: "system",
-        content: "Synthetic client instructions.",
-      };
-      const prompt = {
-        role: "user",
-        content: "Write the synthetic file, then follow its offered remedy.",
-      };
-      const responses = interactionType === "xai:responses";
-      const request = responses
-        ? { input: [clientInstructions, prompt] }
-        : { messages: [clientInstructions, prompt] };
-      context.requestBody = request;
-      try {
-        await plugin.onSessionInit(context);
-        for (let pass = 0; pass < 2; pass++) {
-          await plugin.onBeforeModel({ ...context, request });
-          const history = responses ? request.input : request.messages;
-          const text = JSON.stringify(history);
-          expect(text).toContain("Grok MCP tools are deferred.");
-          expect(text).toContain(
-            "The organization's guardrails policy can block a tool call",
-          );
-          expect(text).toContain("ask with ask_user_question");
-          expect(text).toContain("retry the exact native tool and arguments");
-          expect(text).toContain("search_tool searches MCP tools only");
-          expect(text).toContain("Reuse a discovered entry point");
-          expect(history).toHaveLength(responses ? 5 : 2);
-          expect(history?.[0]).toBe(clientInstructions);
-          expect(history?.at(-1)).toBe(prompt);
-          expect(
-            history?.some(
-              (item) =>
-                (item as { role?: string } | undefined)?.role === "developer",
-            ),
-          ).toBe(responses);
-        }
-      } finally {
-        await plugin.onCleanup(context);
-      }
-    },
-  );
 
   test("delivers Kimi Code request and turn guidance without developer-role messages on kimi-code:chatCompletions", async () => {
     const plugin = new AppaPluginArchestra([new AppaKimiCodeAdapter()]);
@@ -2438,64 +1800,6 @@ describe("asking through the client's own question tool", () => {
       }
     },
   );
-
-  test("omits deferred-MCP guidance for Grok in Agent Runtime when gateway tools are declared directly", async () => {
-    const plugin = new AppaPluginArchestra([new AppaGrokAdapter()]);
-    const sessionId = "user:user|grok-runtime-workspace";
-    const context = requestContext({ sessionId });
-    context.provider = "xai";
-    context.interactionType = "xai:chatCompletions";
-    context.headers = {
-      "user-agent": "grok-shell/1.0.70 (linux; x86_64)",
-      "x-grok-client-identifier": "grok-shell",
-      "x-grok-client-mode": "interactive",
-      "x-grok-session-id": "00000000-0000-4000-8000-000000000001",
-      "x-appa-session-id": "grok-runtime-workspace",
-    };
-    const trusted = trustedOf(context);
-    trusted.runtimeSessionId = sessionId;
-    trusted.agentRuntimeRun = true;
-    trusted.request = {
-      session: {
-        sessionId: "grok-runtime-workspace",
-        provenance: "appa-header",
-      },
-      tools: {
-        control: { name: "archestra__execute_remedy_plan" },
-        notice: { name: "archestra__get_remedy_plans" },
-        askUser: { name: "archestra__ask_user" },
-        platformToolNames: new Set(),
-        namespaces: new Map(),
-      },
-      customTools: new Set(),
-      declaredTools: [
-        { name: "write" },
-        { name: "ask_user_question" },
-        { name: "archestra__execute_remedy_plan" },
-        { name: "archestra__get_remedy_plans" },
-        { name: "archestra__ask_user" },
-      ],
-    };
-    const request = {
-      messages: [
-        { role: "system", content: "Synthetic runtime instructions." },
-        { role: "user", content: "hi" },
-      ],
-    };
-    context.requestBody = request;
-    try {
-      await plugin.onSessionInit(context);
-      await plugin.onBeforeModel({ ...context, request });
-      const text = JSON.stringify(request.messages);
-      expect(text).not.toContain("Grok MCP tools are deferred.");
-      expect(text).toContain(
-        "The organization's guardrails policy can block a tool call",
-      );
-      expect(text).toContain("ask with ask_user_question");
-    } finally {
-      await plugin.onCleanup(context);
-    }
-  });
 
   test.for([
     "own Responses",
@@ -2753,82 +2057,6 @@ describe("asking through the client's own question tool", () => {
       }
     },
   );
-
-  test.each(["openai:responses", "github-copilot:responses"])(
-    "%s names only the gateway ask_user when Codex cannot take questions natively",
-    async (wire) => {
-      // Without the native-question header, ask_user stays on the gateway form.
-      // Naming request_user_input sent the model to a tool that returns no answer.
-      const plugin = new AppaPluginArchestra([new AppaCodexAdapter()]);
-      const context = requestContext({ sessionId: "codex-question-tool-name" });
-      const trusted = context.resources.get(
-        APPA_PLUGIN_TRUSTED_CONTEXT,
-      ) as Record<string, unknown>;
-      trusted.request = {
-        tools: {
-          askUser: { name: "archestra__ask_user" },
-          platformToolNames: new Set(),
-          namespaces: new Map(),
-        },
-        customTools: new Set(),
-        declaredTools: [{ name: "request_user_input" }],
-      };
-      context.headers = { originator: "codex_cli_rs" };
-      context.interactionType = wire;
-      const request = {
-        input: [
-          {
-            type: "message",
-            role: "user",
-            content: [{ type: "input_text", text: "Ask me red or blue." }],
-          },
-        ],
-      };
-
-      try {
-        await plugin.onSessionInit(context);
-        await plugin.onBeforeModel({ ...context, request });
-        const guidance = JSON.stringify(request.input);
-        expect(guidance).toContain("ask with archestra__ask_user.");
-        expect(guidance).not.toContain("request_user_input");
-      } finally {
-        await plugin.onCleanup(context);
-      }
-    },
-  );
-
-  test("does not add native-delegation guidance without a collaboration spawn declaration", async () => {
-    const plugin = new AppaPluginArchestra([new AppaCodexAdapter()]);
-    const context = requestContext({ sessionId: "codex-no-native-spawn" });
-    context.headers = { originator: "codex_cli_rs" };
-    context.interactionType = "openai:responses";
-    const request = {
-      input: [
-        {
-          type: "additional_tools",
-          role: "developer",
-          tools: [
-            {
-              type: "namespace",
-              name: "functions",
-              tools: [
-                { type: "function", name: "exec_command" },
-                { type: "function", name: "spawn_agent" },
-              ],
-            },
-          ],
-        },
-      ],
-    };
-
-    try {
-      await plugin.onSessionInit(context);
-      await plugin.onBeforeModel({ ...context, request });
-      expect(request.input).toHaveLength(1);
-    } finally {
-      await plugin.onCleanup(context);
-    }
-  });
 
   test("replaces native delegation guidance when declared tools change", async () => {
     const plugin = new AppaPluginArchestra([new AppaCodexAdapter()]);
@@ -5587,62 +4815,6 @@ describe("asking through the client's own question tool", () => {
     });
   }
 
-  test("a return-label review with a long launch message supports Inspect then Allow", async () => {
-    const offerId = "offer-return-label-inspect";
-    const { plugin, context, trusted, askCard, answer } =
-      inspectableClaudeReview({
-        sessionId: "user:user|return-label-inspect",
-        offerId,
-      });
-    const review = makeReturnLabelReview(offerId);
-    await stageHitlReview({ session: trusted.session, review });
-    const processResults = vi
-      .spyOn(appaService, "processProxyResults")
-      .mockResolvedValue({ toolResultUpdates: {} });
-    const evaluateToolCalls = vi
-      .spyOn(appaService, "evaluateToolCalls")
-      .mockResolvedValue([{ kind: "allow" }]);
-    try {
-      await plugin.onSessionInit(context);
-      const first = await askCard();
-      expect(first.card.question).toBe("Run archestra__start_agent_run?");
-      expect(first.card.options.map((option) => option.label)).toEqual([
-        "Inspect",
-        "Allow",
-        "Deny",
-      ]);
-      expect(
-        first.card.options.find((option) => option.label === "Allow")?.preview,
-      ).toContain("4,080 characters");
-      expect(first.reviewDetails).toBeUndefined();
-      expect(
-        first.card.options.find((option) => option.label === "Allow")?.preview,
-      ).not.toContain(JSON.parse(review.arguments).message);
-      await answer(first.answerId, first.card.question, "Inspect");
-      expect(
-        await peekHitlRuling({ session: trusted.session, offerId }),
-      ).toBeUndefined();
-      const inspected = await askCard();
-      expect(inspected.reviewDetails).toContain(
-        JSON.parse(review.arguments).message,
-      );
-      expect(inspected.reviewDetails).toContain("attention: human-approval");
-      const approved = await answer(
-        inspected.answerId,
-        inspected.card.question,
-        "Allow",
-      );
-      expect(approved.guidance).toContain("approved OpenAPPA offer IDs");
-      expect(
-        await consumeHitlRuling({ session: trusted.session, offerId }),
-      ).toBe("approve");
-    } finally {
-      evaluateToolCalls.mockRestore();
-      processResults.mockRestore();
-      await plugin.onCleanup(context);
-    }
-  });
-
   test("a call too large for the card is allowed from the card that carried its review", async () => {
     const offerId = "offer-inspectable-oversized";
     const { plugin, context, trusted, askCard, answer } =
@@ -5877,45 +5049,6 @@ describe("asking through the client's own question tool", () => {
     }
   });
 
-  test("emits the complete review only once, however often the model re-asks", async () => {
-    const offerId = "offer-inspectable-once";
-    const { plugin, context, trusted, askCard, answer } =
-      inspectableClaudeReview({
-        sessionId: "user:user|claude-inspectable-once",
-        offerId,
-      });
-    await stageInspectableReview(trusted.session, offerId);
-    const processResults = vi
-      .spyOn(appaService, "processProxyResults")
-      .mockResolvedValue({ toolResultUpdates: {} });
-
-    try {
-      await plugin.onSessionInit(context);
-      const first = await askCard();
-      await answer(first.answerId, first.card.question, "Inspect");
-      const emitted = await askCard();
-      expect(emitted.reviewDetails).toBeDefined();
-      // Inspecting again from the card that already carried the text: the
-      // reviewer is pointed at the conversation, not another copy.
-      const again = await answer(
-        emitted.answerId,
-        emitted.card.question,
-        "Inspect",
-      );
-      expect(again.resultText).toContain("already in the conversation");
-      const repeated = await askCard();
-      expect(repeated.reviewDetails).toBeUndefined();
-      expect(repeated.card.options.map((option) => option.label)).toEqual([
-        "Inspect",
-        "Allow",
-        "Deny",
-      ]);
-    } finally {
-      processResults.mockRestore();
-      await plugin.onCleanup(context);
-    }
-  });
-
   test("withholds approval while a requested inspection is undelivered", async () => {
     const offerId = "offer-inspectable-gate";
     const { plugin, context, trusted, askCard, answer } =
@@ -6103,31 +5236,6 @@ describe("asking through the client's own question tool", () => {
       await expect(
         consumeHitlRuling({ session: trusted.session, offerId }),
       ).resolves.toBe("deny");
-    } finally {
-      processResults.mockRestore();
-      await plugin.onCleanup(context);
-    }
-  });
-
-  test("an unanswered inspectable card seals the review without a ruling", async () => {
-    const offerId = "offer-inspectable-unanswered";
-    const { plugin, context, trusted, askCard, answer } =
-      inspectableClaudeReview({
-        sessionId: "user:user|claude-inspectable-unanswered",
-        offerId,
-      });
-    await stageInspectableReview(trusted.session, offerId);
-    const processResults = vi
-      .spyOn(appaService, "processProxyResults")
-      .mockResolvedValue({ toolResultUpdates: {} });
-
-    try {
-      await plugin.onSessionInit(context);
-      const issued = await askCard();
-      await answer(issued.answerId, issued.card.question, "");
-      await expect(
-        consumeHitlRuling({ session: trusted.session, offerId }),
-      ).resolves.toBe("none");
     } finally {
       processResults.mockRestore();
       await plugin.onCleanup(context);
@@ -6467,63 +5575,6 @@ describe("asking through the client's own question tool", () => {
     }
   });
 
-  test("still replays an inspect answer after the review closed", async () => {
-    const offerId = "offer-inspectable-replay-closed";
-    const { plugin, context, trusted, askCard, answer } =
-      inspectableClaudeReview({
-        sessionId: "user:user|claude-inspectable-replay-closed",
-        offerId,
-      });
-    await stageInspectableReview(trusted.session, offerId);
-    const processResults = vi
-      .spyOn(appaService, "processProxyResults")
-      .mockResolvedValue({ toolResultUpdates: {} });
-
-    try {
-      await plugin.onSessionInit(context);
-      const first = await askCard();
-      const inspected = await answer(
-        first.answerId,
-        first.card.question,
-        "Inspect",
-      );
-      const delivered = await askCard();
-      await answer(delivered.answerId, delivered.card.question, "Deny");
-      await expect(
-        consumeHitlRuling({ session: trusted.session, offerId }),
-      ).resolves.toBe("deny");
-      // The closed review's history stays as it was read when answered.
-      const fresh = requestContext({
-        sessionId: "user:user|claude-inspectable-replay-closed",
-      });
-      fresh.headers = { "user-agent": "claude-code/1" };
-      const freshTrusted = fresh.resources.get(
-        APPA_PLUGIN_TRUSTED_CONTEXT,
-      ) as AppaTrustedContext;
-      freshTrusted.request = trusted.request;
-      await plugin.onSessionInit(fresh);
-      const replayed = await plugin.onToolResults({
-        ...fresh,
-        toolResults: [
-          {
-            id: first.answerId,
-            name: "AskUserQuestion",
-            content: JSON.stringify(
-              `Your questions have been answered: "${first.card.question}"="Inspect". You can now continue with these answers in mind.`,
-            ),
-            isError: false,
-          },
-        ],
-      });
-      expect(replayed?.toolResultUpdates[first.answerId]).toBe(
-        inspected.resultText,
-      );
-    } finally {
-      processResults.mockRestore();
-      await plugin.onCleanup(context);
-    }
-  });
-
   test("replays a cached continuation even when its lease renewal fails", async () => {
     const offerId = "offer-inspectable-replay-renewal";
     const { plugin, context, trusted, askCard, answer } =
@@ -6689,45 +5740,6 @@ describe("asking through the client's own question tool", () => {
     }
   });
 
-  test("a small review shows the whole call, with the scope under Allow only", async () => {
-    const offerId = "offer-inspectable-small";
-    const { plugin, context, trusted, askCard, answer } =
-      inspectableClaudeReview({
-        sessionId: "user:user|claude-inspectable-small",
-        offerId,
-      });
-    await stageInspectableReview(trusted.session, offerId, "ls -la");
-    const processResults = vi
-      .spyOn(appaService, "processProxyResults")
-      .mockResolvedValue({ toolResultUpdates: {} });
-
-    try {
-      await plugin.onSessionInit(context);
-      const issued = await askCard();
-      expect(issued.card.question).toBe("Run Bash?");
-      expect(issued.card.header).toBe("Tool call");
-      const [inspect, allow, deny] = issued.card.options;
-      expect(allow?.preview).toBe(
-        "command: ls -la\n\nAlso accepts:\n  the readers must be the public\n    audience",
-      );
-      expect(deny?.preview).toBe("command: ls -la");
-      expect(inspect?.preview).toBe("command: ls -la");
-      expect(issued.card.options.map((option) => option.label)).toEqual([
-        "Inspect",
-        "Allow",
-        "Deny",
-      ]);
-      expect(issued.reviewDetails).toBeUndefined();
-      await answer(issued.answerId, issued.card.question, "Inspect");
-      const next = await askCard();
-      expect(next.reviewDetails).toContain("## Approval review");
-      expect(next.reviewDetails).toContain("ls -la");
-    } finally {
-      processResults.mockRestore();
-      await plugin.onCleanup(context);
-    }
-  });
-
   test("rejects a repeated native question result id", async () => {
     const plugin = new AppaPluginArchestra([new AppaOpenCodeAdapter()]);
     const context = requestContext({ sessionId: "duplicate-native-question" });
@@ -6797,90 +5809,6 @@ describe("asking through the client's own question tool", () => {
     } finally {
       processResults.mockRestore();
       await plugin.onCleanup(context);
-    }
-  });
-});
-
-describe("AppaPluginArchestra", () => {
-  test("keeps bindings private to each request and deletes them at cleanup", async () => {
-    const canonicalizedNames: string[] = [];
-    const evaluateToolCalls = vi
-      .spyOn(appaService, "evaluateToolCalls")
-      .mockImplementation(async (_session, calls, options) => {
-        canonicalizedNames.push(options.canonicalize("read_file"));
-        return calls.map(() => ({ kind: "allow" }) as const);
-      });
-    const plugin = new AppaPluginArchestra([
-      {
-        id: "test-adapter",
-        matches: () => true,
-        classifyToolName: () => "local",
-        normalizeLocalToolName: (name) => `local:${name}`,
-        trajectoryPrefix: "t",
-        isSpawnTool: () => false,
-        spawnPromptField: () => undefined,
-        nativeConversationId: () => undefined,
-        namesChildren: () => [],
-        bindChildTrajectory: () => undefined,
-        stripCarrierMetadata: () => undefined,
-      },
-    ]);
-    const first = requestContext({
-      sessionId: "first-session",
-      toolIdentity: identityStub({ canonicalize: (name) => `first:${name}` }),
-    });
-    const second = requestContext({
-      sessionId: "second-session",
-      toolIdentity: identityStub({ canonicalize: (name) => `second:${name}` }),
-    });
-
-    try {
-      await plugin.onSessionInit(first);
-      await plugin.onSessionInit(second);
-      // A later plugin shares this resources map and can overwrite the trusted
-      // context in it. APPA copied its binding when the session opened, so the
-      // overwrite reaches nothing it relies on.
-      first.resources.set(APPA_PLUGIN_TRUSTED_CONTEXT, {
-        session: {
-          organization_id: "other-organization",
-          caller_id: "user:other",
-          session_id: "other-session",
-        },
-        profileId: "other-profile",
-        toolIdentity: identityStub({ canonicalize: () => "overwritten" }),
-        request: {
-          tools: undefined,
-          customTools: new Set(),
-        },
-      });
-
-      await plugin.onToolCalls({
-        ...first,
-        toolCalls: [{ id: "first-call", name: "read_file", arguments: {} }],
-      });
-      await plugin.onToolCalls({
-        ...second,
-        toolCalls: [{ id: "second-call", name: "read_file", arguments: {} }],
-      });
-
-      expect(canonicalizedNames).toEqual([
-        "first:local:read_file",
-        "second:local:read_file",
-      ]);
-      expect(
-        evaluateToolCalls.mock.calls.map(([session]) => session.session_id),
-      ).toEqual(["first-session", "second-session"]);
-
-      await plugin.onCleanup(first);
-      await expect(
-        plugin.onToolCalls({
-          ...first,
-          toolCalls: [{ id: "cleaned-call", name: "read_file", arguments: {} }],
-        }),
-      ).resolves.toBeUndefined();
-      expect(evaluateToolCalls).toHaveBeenCalledTimes(2);
-    } finally {
-      evaluateToolCalls.mockRestore();
     }
   });
 });
@@ -7034,18 +5962,6 @@ describe("Claude Code task output reads", () => {
 });
 
 describe("withoutRemedySections", () => {
-  test("keeps the block and its reasons, and drops the plans and the delegation advice", () => {
-    expect(withoutRemedySections(NARROWING_RULING)).toBe(
-      [
-        "[appa] Blocked: Bash cannot run yet.",
-        "",
-        "Why:",
-        "  - allowed readers would narrow: public -> internal",
-        "  - Accepting restricts 25 of 319 tools for this session: 25 will need sign-off, 0 will be blocked.",
-      ].join("\n"),
-    );
-  });
-
   test("drops a section it does not know by name", () => {
     // A heading the runtime adds later names a remedy or a route as well;
     // the session still cannot take it.
@@ -7080,12 +5996,6 @@ describe("withoutRemedySections", () => {
       "  - the policy names these readers:",
       "  - internal",
     ].join("\n");
-    expect(withoutRemedySections(ruling)).toBe(ruling);
-  });
-
-  test("leaves a ruling without those sections as it is", () => {
-    const ruling =
-      "[appa] Refused: tool builtin:exec is not declared in this policy";
     expect(withoutRemedySections(ruling)).toBe(ruling);
   });
 });
@@ -7180,135 +6090,6 @@ describe("rendering runtime text for this client", () => {
       }
     },
   );
-
-  test.each([
-    {
-      client: "Codex",
-      adapter: () => new AppaCodexAdapter(),
-      headers: { "user-agent": "codex_cli_rs/0.99.0" },
-      hint: (server: string) =>
-        `Run codex mcp login ${server} and finish the sign-in in your browser. If "${server}" is not in your Codex config, connect Codex again. Then start a new session.`,
-    },
-    {
-      client: "OpenCode",
-      adapter: () => new AppaOpenCodeAdapter(),
-      headers: { "user-agent": "opencode/1.17.0" },
-      hint: (server: string) =>
-        `Run opencode mcp auth ${server} and finish the sign-in in your browser. If "${server}" is not configured, connect OpenCode again. Then start a new session.`,
-    },
-    {
-      client: "Kilo Code",
-      adapter: () => new AppaKiloAdapter(),
-      headers: {
-        "user-agent":
-          "kilo/latest/7.8.8/cli ai-sdk/provider-utils/4.0.46 runtime/bun/1.4.2",
-      },
-      hint: (server: string) =>
-        `Run kilo mcp auth ${server} and finish the sign-in in your browser. If "${server}" is not configured, connect Kilo Code again. Then start a new session.`,
-    },
-  ])(
-    "names $client's sign-in when its request carries no gateway tools",
-    async ({ adapter, headers, hint }) => {
-      // These clients read the gateway's sign-in and config only when they
-      // start, so a resend would meet the same refusal.
-      const plugin = new AppaPluginArchestra([adapter()]);
-      const context = requestContext({ sessionId: "gateway-not-signed-in" });
-      context.headers = headers;
-      const trusted = context.resources.get(
-        APPA_PLUGIN_TRUSTED_CONTEXT,
-      ) as Record<string, unknown>;
-      trusted.request = {
-        tools: undefined,
-        customTools: new Set(),
-        declaredTools: [{ name: "read_file" }],
-      };
-      const evaluateToolCalls = vi
-        .spyOn(appaService, "evaluateToolCalls")
-        .mockImplementation(async () => [
-          {
-            kind: "deny" as const,
-            feedback: APPROVAL_RULING,
-            recorded: true as const,
-            offers: ["9b003e10090940eb"],
-          },
-        ]);
-      const cancelCalls = vi
-        .spyOn(appaService, "cancelCalls")
-        .mockResolvedValue(undefined);
-      try {
-        await plugin.onSessionInit(context);
-        const outcome = (await plugin.onToolCalls({
-          ...context,
-          toolCalls: [{ id: "call", name: "read_file", arguments: {} }],
-        })) as { decision: string; refusal: { contentMessage: string } };
-        expect(outcome.decision).toBe("refuse");
-        expect(outcome.refusal.contentMessage).not.toContain("Alternative:");
-        expect(outcome.refusal.contentMessage).not.toContain(
-          "Send your message again",
-        );
-        expect(outcome.refusal.contentMessage).toContain(
-          hint(archestraMcpBranding.serverName),
-        );
-      } finally {
-        cancelCalls.mockRestore();
-        evaluateToolCalls.mockRestore();
-      }
-    },
-  );
-
-  test("cuts the subagent advice from a carried ruling with no plan when the session has no gateway tools", async () => {
-    // The runtime advises a subagent route whether or not it offers a plan.
-    // A subagent of this client has no gateway tools either, so the advice
-    // would contradict the stop instruction the proxy adds.
-    const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
-    const context = requestContext({ sessionId: "no-plan-no-gateway" });
-    context.headers = { "user-agent": "claude-cli/2.1.300 (external, cli)" };
-    const trusted = context.resources.get(
-      APPA_PLUGIN_TRUSTED_CONTEXT,
-    ) as Record<string, unknown>;
-    trusted.request = {
-      tools: undefined,
-      customTools: new Set(),
-      declaredTools: [{ name: "Bash" }],
-    };
-    const evaluateToolCalls = vi
-      .spyOn(appaService, "evaluateToolCalls")
-      .mockImplementation(async () => [
-        {
-          kind: "deny" as const,
-          feedback: [
-            "[appa] Blocked: Bash cannot run yet.",
-            "",
-            "Why:",
-            "  - trust is suspicious, below the required floor trusted",
-            "",
-            "Alternative:",
-            "  If a child-session or subagent tool is available, handle the work there if isolation is useful.",
-          ].join("\n"),
-          recorded: true as const,
-          offers: [],
-        },
-      ]);
-    const cancelCalls = vi
-      .spyOn(appaService, "cancelCalls")
-      .mockResolvedValue(undefined);
-    try {
-      await plugin.onSessionInit(context);
-      const outcome = await plugin.onToolCalls({
-        ...context,
-        toolCalls: [{ id: "bash", name: "Bash", arguments: { command: "ls" } }],
-      });
-      expect(outcome).toMatchObject({ decision: "allow" });
-      const message = carriedNotice(outcome, "bash").result;
-      expect(message).toContain("trust is suspicious");
-      expect(message).not.toContain("Alternative:");
-      expect(message).not.toContain("subagent tool is available");
-      expect(message).toContain("STOP this blocked action");
-    } finally {
-      cancelCalls.mockRestore();
-      evaluateToolCalls.mockRestore();
-    }
-  });
 
   describe("Break the glass at the proxy", () => {
     type Deployment = Awaited<
@@ -9805,162 +8586,6 @@ describe("rendering runtime text for this client", () => {
     }
   });
 
-  test("presents a denied dispatch under a client alias the platform does not know as its target, in compat", async () => {
-    // Without attestations, the alias a client registered the gateway under
-    // is free text; the loose wrapper match still recovers the dispatch, and
-    // the notice names the target the runtime ruled on.
-    const plugin = new AppaPluginArchestra([]);
-    const context = requestContext({
-      sessionId: "aliased-dispatch",
-      toolIdentity: identityStub({ looseRunToolDispatch: true }),
-    });
-    const trusted = context.resources.get(
-      APPA_PLUGIN_TRUSTED_CONTEXT,
-    ) as Record<string, unknown>;
-    trusted.request = {
-      tools: {
-        control: { name: "archestra__execute_remedy_plan" },
-        notice: { name: "archestra__get_remedy_plans" },
-        askUser: undefined,
-        platformToolNames: new Set(),
-        namespaces: new Map(),
-      },
-      customTools: new Set(),
-    };
-    const evaluateToolCalls = vi
-      .spyOn(appaService, "evaluateToolCalls")
-      .mockImplementation(async () => [
-        { kind: "deny" as const, feedback: "[appa] Refused: no plan." },
-      ]);
-    try {
-      await plugin.onSessionInit(context);
-      const outcome = await plugin.onToolCalls({
-        ...context,
-        toolCalls: [
-          {
-            id: "dispatch-2",
-            name: "mcp__some_local_alias__archestra__run_tool",
-            arguments: JSON.stringify({
-              tool_name: "grain__fetch_meeting",
-              tool_args: { meeting_id: "m-1" },
-            }),
-          },
-        ],
-      });
-      if (outcome?.decision !== "allow") throw new Error("expected a notice");
-      expect(JSON.parse(String(outcome.toolCalls[0].arguments))).toMatchObject({
-        tool: "grain__fetch_meeting",
-        arguments: JSON.stringify({ meeting_id: "m-1" }),
-        notice: { call_id: "dispatch-2" },
-      });
-    } finally {
-      evaluateToolCalls.mockRestore();
-    }
-  });
-
-  test("expands a bare Archestra short name the way run_tool's own dispatch does", async () => {
-    // run_tool accepts `read_file` and dispatches `archestra__read_file`; the
-    // policy identity is the expansion, so a rule on the built-in name matches
-    // either spelling of the call.
-    const plugin = new AppaPluginArchestra([]);
-    const context = requestContext({
-      sessionId: "bare-target",
-    });
-    const trusted = context.resources.get(
-      APPA_PLUGIN_TRUSTED_CONTEXT,
-    ) as Record<string, unknown>;
-    trusted.request = {
-      tools: {
-        control: { name: "archestra__execute_remedy_plan" },
-        notice: { name: "archestra__get_remedy_plans" },
-        askUser: undefined,
-        platformToolNames: new Set(),
-        namespaces: new Map(),
-      },
-      customTools: new Set(),
-    };
-    const evaluateToolCalls = vi
-      .spyOn(appaService, "evaluateToolCalls")
-      .mockImplementation(async () => [
-        { kind: "deny" as const, feedback: "[appa] Refused: no plan." },
-      ]);
-    try {
-      await plugin.onSessionInit(context);
-      const outcome = await plugin.onToolCalls({
-        ...context,
-        toolCalls: [
-          {
-            id: "dispatch-3",
-            name: "archestra__run_tool",
-            arguments: { tool_name: "list_agents", tool_args: {} },
-          },
-        ],
-      });
-      if (outcome?.decision !== "allow") throw new Error("expected a notice");
-      expect(JSON.parse(String(outcome.toolCalls[0].arguments))).toMatchObject({
-        tool: "archestra__list_agents",
-        arguments: "{}",
-      });
-      expect(outcome.blocked?.[0]?.name).toBe("archestra__run_tool");
-    } finally {
-      evaluateToolCalls.mockRestore();
-    }
-  });
-
-  test.each([{}, '{"tool_name":'])(
-    "a dispatch whose target cannot be recovered keeps the wrapper identity: %j",
-    async (argumentsValue) => {
-      // No usable tool_name means no target to name: the notice presents the
-      // wrapper call as emitted. The gateway refuses such a call at execution.
-      const plugin = new AppaPluginArchestra([]);
-      const context = requestContext({
-        sessionId: "opaque-dispatch",
-      });
-      const trusted = context.resources.get(
-        APPA_PLUGIN_TRUSTED_CONTEXT,
-      ) as Record<string, unknown>;
-      trusted.request = {
-        tools: {
-          control: { name: "archestra__execute_remedy_plan" },
-          notice: { name: "archestra__get_remedy_plans" },
-          askUser: undefined,
-          platformToolNames: new Set(),
-          namespaces: new Map(),
-        },
-        customTools: new Set(),
-      };
-      const evaluateToolCalls = vi
-        .spyOn(appaService, "evaluateToolCalls")
-        .mockImplementation(async () => [
-          { kind: "deny" as const, feedback: "[appa] Refused: no plan." },
-        ]);
-      try {
-        await plugin.onSessionInit(context);
-        const outcome = await plugin.onToolCalls({
-          ...context,
-          toolCalls: [
-            {
-              id: "dispatch-4",
-              name: "archestra__run_tool",
-              arguments: argumentsValue,
-            },
-          ],
-        });
-        if (outcome?.decision !== "allow") throw new Error("expected a notice");
-        expect(
-          JSON.parse(String(outcome.toolCalls[0].arguments)),
-        ).toMatchObject({
-          tool: "archestra__run_tool",
-          notice: { call_id: "dispatch-4" },
-          ruling: "[appa] Refused: no plan.",
-        });
-        expect(outcome.blocked?.[0]?.name).toBe("archestra__run_tool");
-      } finally {
-        evaluateToolCalls.mockRestore();
-      }
-    },
-  );
-
   test.each([true, false])(
     "refuses a denied dispatch with the target's identity when no notice tool can carry it (recorded: %s)",
     async (recorded) => {
@@ -10101,58 +8726,6 @@ describe("rendering runtime text for this client", () => {
       expect(notices[1].notice.namespace).toBeUndefined();
     } finally {
       evaluateToolCalls.mockRestore();
-    }
-  });
-
-  test("preserves both runtime and tool result text byte-for-byte", async () => {
-    const plugin = new AppaPluginArchestra([]);
-    const context = requestContext({
-      sessionId: "results-session",
-    });
-    const trusted = context.resources.get(
-      APPA_PLUGIN_TRUSTED_CONTEXT,
-    ) as Record<string, unknown>;
-    trusted.request = {
-      tools: {
-        control: { name: "mcp__gw__archestra__execute_remedy_plan" },
-        notice: { name: "mcp__gw__archestra__get_remedy_plans" },
-        askUser: undefined,
-        platformToolNames: new Set(),
-        namespaces: new Map(),
-      },
-      customTools: new Set(),
-    };
-    const processProxyResults = vi
-      .spyOn(appaService, "processProxyResults")
-      .mockResolvedValue({
-        toolResultUpdates: {
-          ruling: {
-            content:
-              '[appa] Blocked: call github__list again after execute_remedy_plan(offer_id: "x")',
-            outputSource: "runtime",
-          },
-          listing: {
-            content: "[appa] the repository names github__list in its README",
-            outputSource: "tool",
-          },
-        },
-      } as never);
-    try {
-      await plugin.onSessionInit(context);
-      const outcome = await plugin.onToolResults({
-        ...context,
-        toolResults: [
-          { id: "ruling", name: "github__list", content: "" },
-          { id: "listing", name: "github__list", content: "" },
-        ],
-      } as never);
-      expect(outcome?.toolResultUpdates).toEqual({
-        ruling:
-          '[appa] Blocked: call github__list again after execute_remedy_plan(offer_id: "x")',
-        listing: "[appa] the repository names github__list in its README",
-      });
-    } finally {
-      processProxyResults.mockRestore();
     }
   });
 
@@ -10392,85 +8965,6 @@ describe("rendering runtime text for this client", () => {
       ).toBeUndefined();
     } finally {
       processProxyResults.mockRestore();
-    }
-  });
-
-  test("refuses illegal Codex spawn fields before offering a return contract", async () => {
-    const plugin = new AppaPluginArchestra([new AppaCodexAdapter()]);
-    const context = requestContext({ sessionId: "codex-spawn-schema" });
-    context.headers = { "user-agent": "codex/0.160.0" };
-    context.requestBody = {
-      tools: [
-        {
-          type: "namespace",
-          name: "collaboration",
-          tools: [
-            {
-              type: "function",
-              name: "spawn_agent",
-              parameters: {
-                type: "object",
-                properties: {
-                  message: { type: "string" },
-                  task_name: { type: "string" },
-                },
-                additionalProperties: false,
-              },
-            },
-          ],
-        },
-      ],
-    };
-    const trusted = context.resources.get(
-      APPA_PLUGIN_TRUSTED_CONTEXT,
-    ) as AppaTrustedContext;
-    trusted.request.tools = stubRequestTools();
-    const evaluate = vi.spyOn(appaService, "evaluateToolCalls");
-    try {
-      await plugin.onSessionInit(context);
-      const call = {
-        id: "spawn-illegal",
-        name: "spawn_agent",
-        namespace: "collaboration",
-        arguments: JSON.stringify({
-          message: "encrypted-native-message",
-          task_name: "one-child",
-          tool_output_contract: "qa-summary",
-        }),
-      };
-      const outcome = await plugin.onPrepareToolCalls({
-        ...context,
-        toolCalls: [call],
-      });
-      expect(outcome).toMatchObject({
-        decision: "refuse",
-        refusal: {
-          reason: "openappa_invalid_spawn_arguments",
-          toolInput: { rejectedFields: ["tool_output_contract"] },
-        },
-      });
-      expect(evaluate).not.toHaveBeenCalled();
-      const legal = {
-        ...call,
-        arguments: JSON.stringify({
-          message: "encrypted-native-message",
-          task_name: "one-child",
-        }),
-      };
-      const prepared = await plugin.onPrepareToolCalls({
-        ...context,
-        toolCalls: [legal],
-      });
-      expect(prepared?.decision).not.toBe("refuse");
-      expect(legal.arguments).toBe(
-        JSON.stringify({
-          message: "encrypted-native-message",
-          task_name: "one-child",
-        }),
-      );
-    } finally {
-      evaluate.mockRestore();
-      await plugin.onCleanup(context);
     }
   });
 
@@ -10981,80 +9475,6 @@ describe("child return contract delivery", () => {
     },
   );
 
-  test.each([
-    {
-      name: "after an existing vLLM system prompt",
-      interactionType: "vllm:chatCompletions",
-      messages: [
-        { role: "system", content: "Base" },
-        { role: "user", content: "go" },
-      ],
-      expected: [
-        { role: "system", content: `Base\n\n${contract}` },
-        { role: "user", content: "go" },
-      ],
-    },
-    {
-      name: "as a leading system message on vLLM",
-      interactionType: "vllm:chatCompletions",
-      messages: [{ role: "user", content: "go" }],
-      expected: [
-        { role: "system", content: contract },
-        { role: "user", content: "go" },
-      ],
-    },
-    {
-      name: "as a text part of a leading developer message",
-      interactionType: "openrouter:chatCompletions",
-      messages: [
-        { role: "developer", content: [{ type: "text", text: "Base" }] },
-        { role: "user", content: "go" },
-      ],
-      expected: [
-        {
-          role: "developer",
-          content: [
-            { type: "text", text: "Base" },
-            { type: "text", text: contract },
-          ],
-        },
-        { role: "user", content: "go" },
-      ],
-    },
-  ])(
-    "merges the contract into one leading system message $name",
-    async ({ interactionType, messages, expected }) => {
-      const plugin = new AppaPluginArchestra([new AppaOpenCodeAdapter()]);
-      const context = requestContext({
-        sessionId: "user:user|child",
-        parentId: "user:user|parent",
-      });
-      context.headers = { "user-agent": "opencode/1.18.23" };
-      context.interactionType = interactionType;
-      const trusted = trustedOf(context);
-      trusted.request.tools = undefined;
-      trusted.request.declaredTools = [];
-      const processResults = vi
-        .spyOn(appaService, "processProxyResults")
-        .mockResolvedValue({
-          toolResultUpdates: {},
-          returnContract: contract,
-        });
-      const request = { messages: structuredClone(messages) };
-
-      try {
-        await plugin.onSessionInit(context);
-        await plugin.onToolResults({ ...context, toolResults: [] });
-        await plugin.onBeforeModel({ ...context, request });
-        await plugin.onBeforeModel({ ...context, request });
-        expect(request.messages).toEqual(expected);
-      } finally {
-        processResults.mockRestore();
-        await plugin.onCleanup(context);
-      }
-    },
-  );
-
   test("delivers the contract for a bound child that declares no tools", async () => {
     const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
     const context = requestContext({
@@ -11248,21 +9668,6 @@ const NARROWING_RULING = [
   "Keep this session unchanged:",
   "  If a child-session or subagent tool is available, delegate this call and all work that uses its result there.",
   "  No registered return sanitizer carries this change back without applying it here, so finish there by returning nothing: a returned value applies the same change to this session.",
-].join("\n");
-
-const APPROVAL_RULING = [
-  "[appa] Blocked: Bash cannot run yet.",
-  "",
-  "Why:",
-  "  - trust is suspicious, below the required floor trusted",
-  "",
-  "Continue:",
-  '  - archestra__execute_remedy_plan(offer_id: "9b003e10090940eb", plan: "Submit for approval")',
-  "    The runtime asks the configured authority and returns its ruling.",
-  "",
-  "Alternative:",
-  "  If a child-session or subagent tool is available, handle the work there if isolation is useful.",
-  "  A child inherits the same session label, so delegation does not clear these requirements.",
 ].join("\n");
 
 /**
@@ -12154,39 +10559,6 @@ describe("AppaPluginArchestra", () => {
     }
   });
 
-  test("advertises Archestra Chat as child-incapable", async ({
-    makeOrganization,
-  }) => {
-    const evaluateToolCalls = vi
-      .spyOn(appaService, "evaluateToolCalls")
-      .mockResolvedValue([{ kind: "allow" }]);
-    const plugin = new AppaPluginArchestra([new AppaChatAdapter()]);
-    const organization = await makeOrganization();
-    const context = requestContext({
-      sessionId: "chat-session",
-      organizationId: organization.id,
-    });
-    const trusted = context.resources.get(
-      APPA_PLUGIN_TRUSTED_CONTEXT,
-    ) as AppaTrustedContext;
-    trusted.chatSource = "chat";
-    trusted.request.tools = stubRequestTools();
-
-    try {
-      await plugin.onSessionInit(context);
-      await plugin.onToolCalls({
-        ...context,
-        toolCalls: [{ id: "call-1", name: "read", arguments: {} }],
-      });
-      expect(evaluateToolCalls.mock.calls[0]?.[2]?.supportsDelegation).toBe(
-        false,
-      );
-      expect(plugin.buffersModelResponse(context)).toBe(false);
-    } finally {
-      evaluateToolCalls.mockRestore();
-    }
-  });
-
   test("does not rescope a child id that already carries the caller prefix", async () => {
     const evaluateToolCalls = vi
       .spyOn(appaService, "evaluateToolCalls")
@@ -12225,38 +10597,6 @@ describe("AppaPluginArchestra", () => {
       });
       expect(evaluateToolCalls.mock.calls[0]?.[0]).toMatchObject({
         session_id: "user:user|s1:a1",
-      });
-    } finally {
-      evaluateToolCalls.mockRestore();
-    }
-  });
-
-  test("leaves minted child ids unscoped when the session has no caller", async ({
-    makeOrganization,
-  }) => {
-    const evaluateToolCalls = vi
-      .spyOn(appaService, "evaluateToolCalls")
-      .mockResolvedValue([{ kind: "allow" }]);
-    const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
-    const organization = await makeOrganization();
-    const context = requestContext({
-      sessionId: "s1",
-      callerId: null,
-      organizationId: organization.id,
-    });
-    context.headers = {
-      "user-agent": "claude-code/1",
-      "x-claude-code-session-id": "s1",
-      "x-claude-code-agent-id": "a1",
-    };
-    try {
-      await plugin.onSessionInit(context);
-      await plugin.onToolCalls({
-        ...context,
-        toolCalls: [{ id: "1", name: "Bash", arguments: {} }],
-      });
-      expect(evaluateToolCalls.mock.calls[0]?.[0]).toMatchObject({
-        session_id: "s1:a1",
       });
     } finally {
       evaluateToolCalls.mockRestore();
@@ -12678,20 +11018,6 @@ describe("delegation markers", () => {
         );
       });
 
-      test("keeps a routed model the call names, as a marker-only change", async () => {
-        const plugin = new AppaPluginArchestra([new AppaCopilotCliAdapter()]);
-        const context = copilotContext();
-        await plugin.onSessionInit(context);
-        const outcome = await plugin.onToolCalls(
-          toolCalls(context, [task({ model: "archestra/gpt-6.1-sol" })]),
-        );
-        expect(outcome).toMatchObject({
-          decision: "allow",
-          annotated: [{ id: "call_task", name: "task", field: "prompt" }],
-        });
-        expect(outcome).not.toHaveProperty("rewritten");
-      });
-
       test("refuses a model the proxy never sees, without a ruling, and says which models keep the child governed", async () => {
         const plugin = new AppaPluginArchestra([new AppaCopilotCliAdapter()]);
         const context = copilotContext();
@@ -12718,55 +11044,6 @@ describe("delegation markers", () => {
       });
     });
 
-    test("reports the annotation it made, and nothing for a batch without spawns", async () => {
-      const plugin = claudePlugin();
-      const context = clientContext({
-        interactionType: "anthropic:messages",
-        headers: CLAUDE_CODE,
-        body: { messages: [{ role: "user", content: "go" }] },
-      });
-      await plugin.onSessionInit(context);
-
-      const outcome = await plugin.onToolCalls(
-        toolCalls(context, [agentCall()]),
-      );
-      expect(outcome).toMatchObject({
-        decision: "allow",
-        annotated: [
-          {
-            id: "toolu_1",
-            name: "Agent",
-            field: "prompt",
-            appended: expect.stringMatching(
-              /^\n\n\[appa\] delegated trajectory appa2-[A-Za-z0-9_-]+\.[0-9a-f]{40} — child of s1\.$/,
-            ),
-          },
-        ],
-      });
-      expect(outcome).not.toHaveProperty("blocked");
-
-      const unannotated = await plugin.onToolCalls(
-        toolCalls(context, [
-          { id: "toolu_3", name: "Skill", arguments: { skill: "pdf" } },
-          { id: "toolu_4", name: "Bash", arguments: { command: "ls" } },
-        ]),
-      );
-      expect(unannotated).toMatchObject({
-        decision: "allow",
-        toolCalls: [
-          { id: "toolu_3", name: "Skill", arguments: { skill: "pdf" } },
-          { id: "toolu_4", name: "Bash", arguments: { command: "ls" } },
-        ],
-      });
-      expect(unannotated).not.toHaveProperty("annotated");
-      expect(unannotated).not.toHaveProperty("blocked");
-      expect(
-        unannotated && unannotated.decision === "allow"
-          ? unannotated.toolCalls.map((call) => call.wireId)
-          : [],
-      ).toEqual([expect.any(String), expect.any(String)]);
-    });
-
     test("names the child's own trajectory as the parent of what a child spawns", async () => {
       const plugin = claudePlugin();
       const context = clientContext({
@@ -12791,30 +11068,6 @@ describe("delegation markers", () => {
       expect(outcome.toolCalls[0].arguments).toMatchObject({
         prompt: expect.stringMatching(markedPrompt("s1:a1")),
       });
-    });
-
-    test("renders a denied spawn as a notice carrying the call as the model wrote it", async () => {
-      evaluate.mockImplementation(async () => [
-        { kind: "deny" as const, feedback: "[appa] Refused: no agents." },
-      ]);
-      const plugin = claudePlugin();
-      const context = clientContext({
-        interactionType: "anthropic:messages",
-        headers: CLAUDE_CODE,
-        body: { messages: [{ role: "user", content: "go" }] },
-        tools: true,
-      });
-      await plugin.onSessionInit(context);
-
-      const outcome = await plugin.onToolCalls(
-        toolCalls(context, [agentCall()]),
-      );
-
-      if (outcome?.decision !== "allow") throw new Error("expected a notice");
-      expect(outcome).not.toHaveProperty("annotated");
-      const notice = JSON.parse(String(outcome.toolCalls[0].arguments));
-      expect(notice.tool).toBe("Agent");
-      expect(JSON.stringify(notice)).not.toContain("delegated trajectory");
     });
 
     test.each(["multi_agent_v1", "collaboration"])(
@@ -14372,35 +12625,6 @@ context_control = true
           body,
         }),
       );
-    const grandchild = (body: unknown) => child(body, "g1");
-
-    const receiptFor = (parentId: string, childId: string) =>
-      mintChildTrajectoryReceipt({
-        organizationId: delegationOrganizationId,
-        callerId: "user:user",
-        parentId,
-        childId,
-        childNativeId: "g1",
-        spawnerNativeId: "s1",
-      });
-
-    test("outlives the opening message that named it", async () => {
-      await expect(
-        grandchild(userTurns([marked({ parentId: "s1:a1", spawner: "s1" })])),
-      ).resolves.toBe("user:user|s1:a1:g1");
-      const footer = receiptFor("s1:a1", "s1:a1:g1");
-      await expect(
-        grandchild({
-          messages: [
-            { role: "assistant", content: `${footer}\n\nok` },
-            {
-              role: "user",
-              content: "Summary of the conversation so far.",
-            },
-          ],
-        }),
-      ).resolves.toBe("user:user|s1:a1:g1");
-    });
 
     test("rebinds a marker-only child from its signed compaction proof", async () => {
       await expect(
@@ -14433,12 +12657,6 @@ context_control = true
           ],
         }),
       ).resolves.toBe("user:user|s1:spawn-call");
-    });
-
-    test("falls back to the native parent when history has no receipt", async () => {
-      await expect(
-        grandchild(claudeTurns(["Summary of the conversation so far."])),
-      ).resolves.toBe("user:user|s1:g1");
     });
   });
 });

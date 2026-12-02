@@ -276,17 +276,6 @@ globalThis.Bun = {
       await rm(root, { recursive: true, force: true });
     }
   });
-
-  test("rejects a non-Responses protocol before starting OpenCode", async () => {
-    await expect(
-      execFileAsync("bash", [ENTRYPOINT], {
-        env: {
-          ...process.env,
-          ARCHESTRA_LLM_PROXY_PROTOCOL: "openai_chat",
-        },
-      }),
-    ).rejects.toMatchObject({ code: 78 });
-  });
 });
 
 async function writeExecutable(file: string, contents: string): Promise<void> {

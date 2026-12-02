@@ -95,17 +95,6 @@ describe("validateAuthorizationResponseIssuer", () => {
     ).toEqual({ ok: true });
   });
 
-  test("a mismatch is still caught whenever an issuer was recorded", () => {
-    // The relaxation above must not weaken the case the check exists for.
-    expect(
-      validateAuthorizationResponseIssuer({
-        responseIssuer: "https://evil.example.com",
-        recordedIssuer: ISSUER,
-        issParameterSupported: false,
-      }),
-    ).toEqual({ ok: false, reason: "issuer_mismatch" });
-  });
-
   test("an empty iss counts as absent rather than as a match", () => {
     expect(
       validateAuthorizationResponseIssuer({

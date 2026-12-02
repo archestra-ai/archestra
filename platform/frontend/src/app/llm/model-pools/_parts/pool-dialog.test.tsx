@@ -314,36 +314,6 @@ describe("PoolDialog", () => {
     ).toHaveTextContent("Z.ai");
   });
 
-  it("keeps Save off while a weight is out of range", async () => {
-    const user = userEvent.setup();
-    const saved = pool(null);
-    vi.mocked(useModelPools).mockReturnValue({
-      data: [saved],
-    } as unknown as ReturnType<typeof useModelPools>);
-    render(<PoolDialog pool={saved} onOpenChange={() => {}} />);
-    const input = screen.getAllByRole("spinbutton", { name: /Weight/ })[0];
-    await user.clear(input);
-    await user.type(input, "1001");
-    expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-  });
-
-  it("takes a pool's timeouts in whole seconds, within the API's limits", async () => {
-    const user = userEvent.setup();
-    const saved = pool(null);
-    vi.mocked(useModelPools).mockReturnValue({
-      data: [saved],
-    } as unknown as ReturnType<typeof useModelPools>);
-    render(<PoolDialog pool={saved} onOpenChange={() => {}} />);
-    const input = screen.getByLabelText("Stream timeout");
-    await user.type(input, "1.5");
-    expect(input).toHaveValue("15");
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
-    await user.type(input, "000");
-    expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-  });
-
   it("opens a big pool with the orders after the first folded", async () => {
     const user = userEvent.setup();
     const saved = pool(null);

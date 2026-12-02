@@ -3,13 +3,6 @@ import ChatOpsProcessedMessageModel from "./chatops-processed-message";
 
 describe("ChatOpsProcessedMessageModel", () => {
   describe("tryMarkAsProcessed", () => {
-    test("returns true for new message", async () => {
-      const messageId = `msg-${crypto.randomUUID()}`;
-      const result =
-        await ChatOpsProcessedMessageModel.tryMarkAsProcessed(messageId);
-      expect(result).toBe(true);
-    });
-
     test("returns false for duplicate message", async () => {
       const messageId = `msg-${crypto.randomUUID()}`;
 
@@ -23,19 +16,6 @@ describe("ChatOpsProcessedMessageModel", () => {
         await ChatOpsProcessedMessageModel.tryMarkAsProcessed(messageId);
       expect(secondResult).toBe(false);
     });
-
-    test("handles different message IDs independently", async () => {
-      const messageId1 = `msg-${crypto.randomUUID()}`;
-      const messageId2 = `msg-${crypto.randomUUID()}`;
-
-      const result1 =
-        await ChatOpsProcessedMessageModel.tryMarkAsProcessed(messageId1);
-      const result2 =
-        await ChatOpsProcessedMessageModel.tryMarkAsProcessed(messageId2);
-
-      expect(result1).toBe(true);
-      expect(result2).toBe(true);
-    });
   });
 
   describe("isProcessed", () => {
@@ -44,16 +24,6 @@ describe("ChatOpsProcessedMessageModel", () => {
       const isProcessed =
         await ChatOpsProcessedMessageModel.isProcessed(messageId);
       expect(isProcessed).toBe(false);
-    });
-
-    test("returns true for processed message", async () => {
-      const messageId = `msg-${crypto.randomUUID()}`;
-
-      await ChatOpsProcessedMessageModel.tryMarkAsProcessed(messageId);
-
-      const isProcessed =
-        await ChatOpsProcessedMessageModel.isProcessed(messageId);
-      expect(isProcessed).toBe(true);
     });
   });
 

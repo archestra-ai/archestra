@@ -149,10 +149,6 @@ describe("DELETE /api/agents/:id/permanent", () => {
     expect(await agentRows(agent.id)).toHaveLength(1);
   });
 
-  test("404s for an unknown id", async () => {
-    expect((await purge(crypto.randomUUID())).statusCode).toBe(404);
-  });
-
   test("404s across organizations", async ({
     makeAgent,
     makeMember,

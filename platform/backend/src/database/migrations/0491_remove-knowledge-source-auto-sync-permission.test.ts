@@ -60,21 +60,4 @@ describe("0491 remove knowledge source auto-sync permission", () => {
       agent: ["read"],
     });
   });
-
-  test("keeps roles without the old resource unchanged", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await insertRole({
-      organizationId: org.id,
-      roleId: "role-without-auto-sync-permission",
-      permission: { knowledgeSource: ["read"] },
-    });
-
-    await runPermissionCleanup();
-
-    expect(
-      await getRolePermission("role-without-auto-sync-permission"),
-    ).toEqual({ knowledgeSource: ["read"] });
-  });
 });

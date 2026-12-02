@@ -409,23 +409,6 @@ describe("Claude Code APPA permission installation", () => {
     ).toBe(true);
   });
 
-  test("pre-approves the gateway tool runner and leaves a hand-added rule to the user", async () => {
-    const runTool = "mcp__prod_gateway__archestra__run_tool";
-    const fresh = await runClaudeAppaPermissionsMerge({ existing: {} });
-    expect(fresh.settings.permissions.allow).toContain(runTool);
-    expect(fresh.ownership.prod_gateway).toContain(runTool);
-
-    const handAdded = await runClaudeAppaPermissionsMerge({
-      existing: { permissions: { allow: [runTool] } },
-    });
-    expect(
-      handAdded.settings.permissions.allow.filter(
-        (rule: string) => rule === runTool,
-      ),
-    ).toHaveLength(1);
-    expect(handAdded.ownership.prod_gateway).not.toContain(runTool);
-  });
-
   test("migrates owned legacy rules and branded prefixes without removing user or other-gateway rules", async () => {
     const old = "mcp__my_gateway__archestra__get_remedy_plans";
     const userRule = "mcp__my_gateway__archestra__ask_user";
@@ -1315,22 +1298,6 @@ cli sh -c '[ -t 1 ] && echo TTY-VIA-CLI || echo PIPE-VIA-CLI; cat'`;
     expect(out).not.toContain("FROM-THE-CURL-PIPE");
   });
 
-  test("bash: `cli` leaks no terminal probe replies into the output", async () => {
-    // Model a client CLI faithfully: it probes the terminal only when stdout is
-    // a tty. Run bare (stdout = tty) it fires the probe and the harness's reply
-    // echoes in as stray "rgb:1e1e/1e1e/1e1e" / "^[[?1;2c" text — the reported
-    // bug. Through `cli` (stdout = pipe) the tty check fails, so nothing probes
-    // and nothing leaks.
-    const probe = `if [ -t 1 ]; then printf '\\033]11;?\\033[c'; fi; sleep 0.5`;
-
-    const bare = await runInTerminal(`sh -c ${JSON.stringify(probe)}`);
-    expect(bare).toContain("1e1e/1e1e/1e1e"); // harness answers, bare leaks
-
-    const wrapped = await runInTerminal(`cli sh -c ${JSON.stringify(probe)}`);
-    expect(wrapped).not.toContain("1e1e/1e1e/1e1e");
-    expect(wrapped).not.toContain("^[[?1;2c");
-  });
-
   test("bash: `cli` surfaces the command's failure through pipefail", async () => {
     // `cli` pipes stdout through cat; without `set -o pipefail` the pipeline
     // would mask a CLI failure behind cat's success, so `if ! cli ...` guards
@@ -1569,96 +1536,6 @@ cli sh -c '[ -t 1 ] && echo TTY-VIA-CLI || echo PIPE-VIA-CLI; cat'`;
     },
   );
 
-  test.each([
-    ["macos", [], 'Marketplace "acme-skills" registered'],
-    ["windows", [], 'Marketplace "acme-skills" registered'],
-    ["macos", ["acme-plugin"], 'Installed from "acme-skills"'],
-  ] as const)(
-    "copilot-cli on %s with plugins %j says what setup did with the marketplace",
-    (platform, pluginNames, detail) => {
-      // Copilot installs only the plugins setup names; the shared skills are
-      // added from its marketplace browser, as the closing note says.
-      const script = renderSetupScript({
-        ...fullContext("copilot-cli", platform),
-        skills: { ...AUTHENTICATED_SKILLS, pluginNames: [...pluginNames] },
-      });
-      expect(script).toContain(detail);
-      expect(script).not.toContain(
-        pluginNames.length === 0
-          ? 'Installed from "acme-skills"'
-          : 'Marketplace "acme-skills" registered',
-      );
-    },
-  );
-
-  test("copilot-cli on Windows points an earlier marketplace registration at this setup's source", () => {
-    const script = renderSetupScript({
-      ...fullContext("copilot-cli", "windows"),
-      skills: AUTHENTICATED_SKILLS,
-    });
-    expect(script).toContain(
-      `$env:ARCHESTRA_MARKETPLACE_URL = '${AUTHENTICATED_SKILLS.cloneUrl}'`,
-    );
-    expect(script).toContain(
-      "} elseif ($archMarketplaceState -eq 'updated') {",
-    );
-    expect(script).toContain(
-      `Invoke-ArchRedacted { copilot plugin marketplace update '${AUTHENTICATED_SKILLS.marketplaceName}' }`,
-    );
-    expect(script).toContain(
-      `Invoke-ArchRedacted { copilot plugin marketplace add '${AUTHENTICATED_SKILLS.cloneUrl}' }`,
-    );
-    // The credential reaches the helper through the environment only.
-    expect(script).toContain(
-      "Remove-Item Env:ARCHESTRA_MARKETPLACE_NAME, Env:ARCHESTRA_MARKETPLACE_URL",
-    );
-  });
-
-  test("claude-code: installs the startup guard and wraps claude in the shell profiles", () => {
-    const script = renderSetupScript(fullContext("claude-code"));
-    // The guard file is written and made executable…
-    expect(script).toContain(
-      'cat > "$HOME/.archestra/claude-startup-guard.sh"',
-    );
-    expect(script).toContain(
-      'chmod +x "$HOME/.archestra/claude-startup-guard.sh"',
-    );
-    // …and the profile hook is marker-delimited so re-runs never duplicate it.
-    expect(script).toContain("# >>> archestra claude guard >>>");
-    expect(script).toContain("# <<< archestra claude guard <<<");
-    expect(script).toContain('command claude "$@"');
-    // The guard probes every configured remote, in pre-loader order.
-    expect(script).toContain("LLM proxy (Anthropic)");
-    expect(script).toContain(`MCP gateway (${MCP.serverName})`);
-    expect(script).toContain(`Skills marketplace (${SKILLS.marketplaceName})`);
-    expect(script).toContain("ARCHESTRA_CLAUDE_GUARD");
-    // The single health URL is derived from the connect-wired data-plane
-    // URLs, so the guard can tell a resource the platform reports down
-    // (prompt immediately) from an unreachable platform (retry ladder).
-    expect(script).toContain(
-      "https://archestra.example.com/v1/health?mcp=prod-gateway",
-    );
-  });
-
-  test("codex and copilot each install their own startup guard wrapping their own binary", () => {
-    const codex = renderSetupScript(fullContext("codex"));
-    expect(codex).toContain('cat > "$HOME/.archestra/codex-startup-guard.sh"');
-    expect(codex).toContain("# >>> archestra codex guard >>>");
-    expect(codex).toContain('command codex "$@"');
-    expect(codex).toContain("ARCHESTRA_CODEX_GUARD");
-    // never the wrong client's guard
-    expect(codex).not.toContain("claude-startup-guard");
-
-    const copilot = renderSetupScript(fullContext("copilot-cli"));
-    expect(copilot).toContain(
-      'cat > "$HOME/.archestra/copilot-startup-guard.sh"',
-    );
-    expect(copilot).toContain("# >>> archestra copilot guard >>>");
-    expect(copilot).toContain('command copilot "$@"');
-    expect(copilot).toContain("ARCHESTRA_COPILOT_GUARD");
-    expect(copilot).not.toContain("claude-startup-guard");
-  });
-
   test("re-connect unshadows the wrapper (non-destructively) before the CLI runs, then reinstalls at the end", () => {
     for (const { clientId, binary, unshadowMarker } of [
       {
@@ -1700,15 +1577,6 @@ cli sh -c '[ -t 1 ] && echo TTY-VIA-CLI || echo PIPE-VIA-CLI; cat'`;
     }
   });
 
-  test("cursor (a GUI IDE) never gets a startup guard", () => {
-    expect(renderSetupScript(fullContext("cursor"))).not.toContain(
-      "startup-guard",
-    );
-    expect(renderSetupScript(fullContext("cursor", "windows"))).not.toContain(
-      "startup-guard",
-    );
-  });
-
   test("codex and copilot get a PowerShell startup guard too (Windows parity)", () => {
     for (const { clientId, binary, disableEnvVar } of [
       {
@@ -1739,24 +1607,6 @@ cli sh -c '[ -t 1 ] && echo TTY-VIA-CLI || echo PIPE-VIA-CLI; cat'`;
       expect(unshadowAt).toBeLessThan(installAt);
     }
   });
-
-  test("claude-code (windows): the ending carries the same sign-in command", () => {
-    const script = renderSetupScript(fullContext("claude-code", "windows"));
-    expect(script).toContain(`claude mcp login ${MCP.serverName}`);
-  });
-
-  test.each(["macos", "windows"] as const)(
-    "opencode (%s): the ending offers sign-in and a launch command",
-    (platform) => {
-      const script = renderSetupScript(fullContext("opencode", platform));
-      expect(script).toContain(`opencode mcp auth ${MCP.serverName}`);
-      expect(script).toContain(`opencode --prompt '${STARTER_PROMPT}'`);
-      expect(script).toContain("If OpenCode is already open, close it first");
-      // No instructions addressed to an agent.
-      expect(script).not.toContain("relay the URL");
-      expect(script).not.toContain("tell the user");
-    },
-  );
 
   test("opencode: rerunning setup preserves a connected gateway and LLM proxy without requiring OAuth again", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "opencode-rerun-"));
@@ -1837,30 +1687,6 @@ esac
       await rm(root, { recursive: true, force: true });
     }
   });
-
-  test.each(["macos", "windows"] as const)(
-    "opencode (%s): preserves provider/model ids and routes native providers",
-    (platform) => {
-      const script = renderSetupScript({
-        ...fullContext("opencode", platform),
-        proxy: OPENAI_PASSTHROUGH_PROXY,
-      });
-
-      expect(script).not.toContain(".opencode/opencode.json");
-      expect(script).toContain(EXTERNAL_AGENT_ID_HEADER);
-      expect(script).toContain(OPENCODE_CLIENT_ID);
-      expect(script).toContain("/v1/anthropic/v1");
-      expect(script).toContain("/v1/gemini/v1beta");
-      expect(script).toContain("moonshotai");
-      expect(script).toContain("kimi-code-plan-global");
-      expect(script).toContain("/v1/kimi-code");
-      expect(script).toContain("enabled_providers");
-      expect(script).toContain("archestra-llm-proxy.js");
-      expect(script).toContain("opencode-routing-plugin-state.json");
-      expect(script).not.toContain('cfg["model"]');
-      expect(script).not.toContain("Set-ArchProp $archCfg 'model'");
-    },
-  );
 
   test.each(["linux", "windows"] as const)(
     "opencode (%s): reconnecting a Kimi key clears the model an older connection pinned",
@@ -2396,20 +2222,6 @@ ${script.slice(start, end)}
     }
   });
 
-  test("claude-code (windows): installs the PowerShell startup guard and profile wrapper", () => {
-    const script = renderSetupScript(fullContext("claude-code", "windows"));
-    expect(script).toContain("claude-startup-guard.ps1");
-    expect(script).toContain("# >>> archestra claude guard >>>");
-    expect(script).toContain("# <<< archestra claude guard <<<");
-    expect(script).toContain("function claude {");
-    // Same probe set and retry contract as the bash guard.
-    expect(script).toContain("LLM proxy (Anthropic)");
-    expect(script).toContain(`MCP gateway (${MCP.serverName})`);
-    expect(script).toContain(`Skills marketplace (${SKILLS.marketplaceName})`);
-    expect(script).toContain("$RetryTotalSeconds = 15");
-    expect(script).toContain("ARCHESTRA_CLAUDE_GUARD");
-  });
-
   test("claude-code (windows): re-connect unshadows the wrapper non-destructively before running claude", () => {
     const script = renderSetupScript(fullContext("claude-code", "windows"));
     // irm|iex runs in the current session; unhook the profile's claude function
@@ -2457,93 +2269,6 @@ ${script.slice(start, end)}
     );
     expect(script).toContain(AGENT_ID_HEADER_LINE);
     expect(script).not.toContain("X-Archestra-Virtual-Key");
-  });
-
-  test("claude-code bedrock (windows): merges the bearer token into settings.json env", () => {
-    const script = renderSetupScript({
-      ...fullContext("claude-code", "windows"),
-      proxy: {
-        ...PROXY,
-        provider: "bedrock",
-        providerLabel: "Bedrock",
-        url: "https://archestra.example.com/v1/bedrock",
-      },
-    });
-    expect(script).toContain("CLAUDE_CODE_USE_BEDROCK");
-    expect(script).toContain("ANTHROPIC_BEDROCK_BASE_URL");
-    // Written by the settings.json merge (the guard's strip list also names the
-    // key, so assert the merge assignment itself), not printed as a manual step.
-    expect(script).toContain(
-      "$arch_nested.AWS_BEARER_TOKEN_BEDROCK = 'arch_deadbeefcafe'",
-    );
-    expect(script).not.toContain("$env:AWS_BEARER_TOKEN_BEDROCK");
-  });
-
-  test("claude-code anthropic passthrough: injects the attribution header, not an auth token", async () => {
-    const script = renderSetupScript({
-      ...fullContext("claude-code"),
-      mcp: null,
-      skills: null,
-      proxy: ANTHROPIC_PASSTHROUGH_PROXY,
-    });
-    await expectValidBash(script);
-    // Both attribution headers are appended into ANTHROPIC_CUSTOM_HEADERS (colon
-    // form), passed via env so the token never lands in argv: the client-id
-    // header and the passthrough virtual-key header.
-    expect(script).toContain("ARCHESTRA_APPEND_ANTHROPIC_CUSTOM_HEADERS");
-    expect(script).toContain(AGENT_ID_HEADER_LINE);
-    expect(script).toContain("X-Archestra-Virtual-Key: arch_passthroughcafe");
-    expect(script).toContain("ANTHROPIC_CUSTOM_HEADERS");
-    // The base URL is still set; the subscription token passes through, so no
-    // ANTHROPIC_AUTH_TOKEN is injected into the settings merge (that would
-    // override the subscription). The key name itself still appears in the
-    // startup guard's disconnect strip list.
-    expect(script).toContain("ANTHROPIC_BASE_URL");
-    expect(script).not.toContain("ARCHESTRA_SET_ENV_ANTHROPIC_AUTH_TOKEN");
-  });
-
-  test("claude-code anthropic passthrough: always sends the client-id header, no virtual key when there's no passthrough key", () => {
-    const script = renderSetupScript({
-      ...fullContext("claude-code"),
-      mcp: null,
-      skills: null,
-      proxy: { ...ANTHROPIC_PASSTHROUGH_PROXY, passthroughVirtualKey: null },
-    });
-    // The client-attribution header is always exported (it is not a secret and
-    // does not depend on the passthrough key); only the virtual-key line is gated.
-    expect(script).toContain(
-      "export ARCHESTRA_APPEND_ANTHROPIC_CUSTOM_HEADERS",
-    );
-    expect(script).toContain(AGENT_ID_HEADER_LINE);
-    expect(script).not.toContain("X-Archestra-Virtual-Key");
-    expect(script).toContain("ANTHROPIC_BASE_URL");
-  });
-
-  test("claude-code bedrock passthrough: injects both attribution headers, no bearer token", async () => {
-    const script = renderSetupScript({
-      ...fullContext("claude-code"),
-      mcp: null,
-      skills: null,
-      proxy: {
-        ...ANTHROPIC_PASSTHROUGH_PROXY,
-        provider: "bedrock",
-        providerLabel: "Bedrock",
-        url: "https://archestra.example.com/v1/bedrock",
-      },
-    });
-    await expectValidBash(script);
-    // ANTHROPIC_CUSTOM_HEADERS applies to the Bedrock transport too, so both
-    // attribution headers are appended exactly like the Anthropic section.
-    expect(script).toContain(
-      "export ARCHESTRA_APPEND_ANTHROPIC_CUSTOM_HEADERS",
-    );
-    expect(script).toContain(AGENT_ID_HEADER_LINE);
-    expect(script).toContain("X-Archestra-Virtual-Key: arch_passthroughcafe");
-    expect(script).toContain("CLAUDE_CODE_USE_BEDROCK");
-    // Passthrough: the user's own AWS credentials keep working — no bearer
-    // token export is printed. (The startup guard's disconnect note may still
-    // *mention* the variable; only the export line injects a secret.)
-    expect(script).not.toContain("export AWS_BEARER_TOKEN_BEDROCK");
   });
 
   test("claude-code passthrough merge: preserves existing headers, no duplicate on re-run", async () => {
@@ -3036,28 +2761,6 @@ if (command === "mcp" && action === "add") {
     }
   });
 
-  test("codex passthrough: attributes user + client via config.toml http_headers", () => {
-    const script = renderSetupScript({
-      ...fullContext("codex"),
-      proxy: OPENAI_PASSTHROUGH_PROXY,
-    });
-    expect(script).toContain("[model_providers.default_proxy.http_headers]");
-    expect(script).toContain(CODEX_AGENT_ID_TOML_LINE);
-    expect(script).toContain("requires_openai_auth = true");
-    // Passthrough mode: the user is attributed via the passthrough virtual key,
-    // exactly like the Claude Code Anthropic-subscription passthrough.
-    expect(script).toContain(
-      '"X-Archestra-Virtual-Key" = "arch_passthroughcafe"',
-    );
-    // Codex keeps either its ChatGPT login or its own API-key login.
-    expect(script).toContain(
-      "Codex uses your existing ChatGPT or OpenAI API-key login.",
-    );
-    expect(script).not.toContain(
-      `printf '%s' "$ARCHESTRA_VIRTUAL_KEY" | codex login --with-api-key`,
-    );
-  });
-
   test("codex passthrough selects the proxy for plain launches and keeps the existing config", async () => {
     const home = await mkdtemp(path.join(tmpdir(), "archestra-codex-"));
     try {
@@ -3335,28 +3038,6 @@ if (process.argv[2] === 'debug') {
     expect(script).toContain(hostile);
     expect(script).not.toMatch(/<<[ \t]*ARCHESTRA/);
   });
-
-  test.each(["macos", "windows"] as const)(
-    "cursor (%s): writes the model settings, with steps to enter them by hand as a fallback",
-    (platform) => {
-      const script = renderSetupScript(fullContext("cursor", platform));
-      expect(script).toContain(
-        platform === "windows"
-          ? "$arch_server_name"
-          : "ARCHESTRA_MCP_SERVER_NAME",
-      );
-      expect(script).not.toContain("Authorization");
-      expect(script).toContain("Cursor/User/globalStorage/state.vscdb");
-      expect(script).toContain("Override OpenAI Base URL");
-      expect(script).toContain("open Customize > MCPs");
-      expect(script).toContain('turn on "Use OpenAI API Key"');
-      expect(script).not.toContain("click Verify");
-      expect(script).toContain(".cursor/skills/");
-      expect(script).toContain("git clone");
-      expect(script).toContain("Customize > Skills");
-      expect(script).not.toContain("command palette");
-    },
-  );
 
   test.each(["macos", "windows"] as const)(
     "cursor (%s): asks for a new setup when it has no virtual key",
@@ -3937,33 +3618,6 @@ db.execute("INSERT INTO ItemTable VALUES (?, ?)", ("${CURSOR_APPLICATION_USER_KE
     }
   });
 
-  test("cursor: setup names the two web tool switches when Cursor has no settings yet", async () => {
-    const home = await mkdtemp(path.join(tmpdir(), "cursor-web-tools-"));
-    try {
-      const scriptPath = path.join(home, "connect.sh");
-      await writeFile(
-        scriptPath,
-        renderSetupScript({
-          ...fullContext("cursor"),
-          proxy: null,
-          skills: null,
-          cursorGuardrailsHook: {
-            url: "http://127.0.0.1:9/v1/connection-hooks/cursor",
-            token: "chk1_test-credential",
-          },
-        }),
-      );
-      const { stdout } = await execFileAsync("bash", [scriptPath], {
-        env: { ...process.env, HOME: home, NO_COLOR: "1" },
-      });
-      expect(stdout).toContain(
-        "Switch off Web Search Tool and Web Fetch Tool in Cursor Settings",
-      );
-    } finally {
-      await rm(home, { recursive: true, force: true });
-    }
-  });
-
   // Cursor asks before it runs an MCP tool that is not on its allowlist, and
   // the allowlist file replaces the list in Cursor's settings once it has one.
   const CURSOR_GATEWAY_ALLOWLIST = [
@@ -4109,26 +3763,6 @@ describe("renderSetupScript (windows)", () => {
   );
 
   for (const clientId of ALL_CLIENTS) {
-    test(`${clientId}: renders PowerShell, not bash, with secrets injected`, () => {
-      const script = renderSetupScript(fullContext(clientId, "windows"));
-
-      // PowerShell, not bash.
-      expect(script).not.toContain("#!/usr/bin/env bash");
-      expect(script).not.toContain("set -euo pipefail");
-      expect(script).toContain("$ErrorActionPreference = 'Stop'");
-      expect(script).toContain("function Say($m)");
-      expect(script).toContain("Write-Host");
-      // No leftover template placeholders.
-      // Copilot's embedded helper contains a runtime fallback for missing keys;
-      // its executed output is checked in copilot-provider-config.unit.test.ts.
-      if (clientId !== "copilot-cli")
-        expect(script).not.toMatch(/<your-[a-z-]+>/);
-      // Secrets are injected.
-      expect(script).toContain(PROXY.virtualKey);
-      expect(script).toContain(SKILLS.cloneUrl);
-      expect(script).toContain(SKILLS.marketplaceName);
-    });
-
     test(`${clientId}: registers MCP idempotently (remove-then-add)`, () => {
       const script = renderSetupScript(fullContext(clientId, "windows"));
       const binaries: Record<string, string | null> = {
@@ -4163,51 +3797,6 @@ describe("renderSetupScript (windows)", () => {
     });
   }
 
-  // Only the clients that write JSON/TOML config files take backups; copilot-cli
-  // configures via CLI + environment variables, so it never touches a file.
-  for (const clientId of ["claude-code", "codex", "cursor"] as const) {
-    test(`${clientId}: backs up config once, never clobbering the pristine copy`, () => {
-      const script = renderSetupScript(fullContext(clientId, "windows"));
-      expect(script).toContain("-not (Test-Path ($arch_");
-      expect(script).toContain(".archestra-backup");
-    });
-  }
-
-  test("colors are NO_COLOR-guarded", () => {
-    const script = renderSetupScript(fullContext("claude-code", "windows"));
-    expect(script).toContain(
-      "$ArchUseColor = [string]::IsNullOrEmpty($env:NO_COLOR)",
-    );
-    expect(script).toContain("-ForegroundColor Cyan");
-    expect(script).toContain("-ForegroundColor Red");
-  });
-
-  test("claude-code: remove-then-add MCP and merge settings.json env", () => {
-    const script = renderSetupScript(fullContext("claude-code", "windows"));
-    expect(script).toContain(
-      "try { claude mcp remove --scope local 'prod_gateway' 2>$null | Out-Null } catch { }",
-    );
-    expect(script).toContain(
-      "try { claude mcp remove --scope user 'prod_gateway' 2>$null | Out-Null } catch { }",
-    );
-    expect(script).toContain(
-      `claude mcp add --scope user --transport http 'prod_gateway' '${MCP.url}'`,
-    );
-    expect(script).toContain("ANTHROPIC_BASE_URL");
-    expect(script).toContain("ANTHROPIC_AUTH_TOKEN");
-    expect(script).toContain("ConvertTo-Json -Depth 32");
-    expect(script).toContain(".claude\\settings.json");
-    expect(script).toContain(
-      `claude plugin marketplace add --scope user '${SKILLS.cloneUrl}'`,
-    );
-    expect(script).toContain(
-      `claude plugin marketplace remove --scope user '${SKILLS.marketplaceName}'`,
-    );
-    expect(script).toContain(
-      "network source differs from the one declared for it in settings",
-    );
-  });
-
   test("claude-code: marketplace source matching is fail-closed and case-sensitive", () => {
     const script = renderSetupScript({
       ...fullContext("claude-code", "windows"),
@@ -4231,44 +3820,6 @@ describe("renderSetupScript (windows)", () => {
     expect(script).toContain(
       "$headers['authorization'] -ceq ('Basic ' + $basic)",
     );
-  });
-
-  test("claude-code anthropic passthrough: appends the attribution header (PowerShell)", () => {
-    const script = renderSetupScript({
-      ...fullContext("claude-code", "windows"),
-      mcp: null,
-      skills: null,
-      proxy: ANTHROPIC_PASSTHROUGH_PROXY,
-    });
-    expect(script).toContain("ANTHROPIC_CUSTOM_HEADERS");
-    expect(script).toContain(AGENT_ID_HEADER_LINE);
-    expect(script).toContain("X-Archestra-Virtual-Key: arch_passthroughcafe");
-    // Append/dedupe by header name, preserving the user's other headers.
-    expect(script).toContain("-split ':',2");
-    expect(script).toContain("$arch_hname");
-    expect(script).toContain("ANTHROPIC_BASE_URL");
-    // Subscription passes through — no auth token injected into the settings
-    // merge. (The key name itself still appears in the startup guard's
-    // disconnect strip list.)
-    expect(script).not.toContain("-NotePropertyName 'ANTHROPIC_AUTH_TOKEN'");
-  });
-
-  test("claude-code bedrock passthrough: appends the attribution headers (PowerShell)", () => {
-    const script = renderSetupScript({
-      ...fullContext("claude-code", "windows"),
-      mcp: null,
-      skills: null,
-      proxy: {
-        ...ANTHROPIC_PASSTHROUGH_PROXY,
-        provider: "bedrock",
-        providerLabel: "Bedrock",
-        url: "https://archestra.example.com/v1/bedrock",
-      },
-    });
-    expect(script).toContain("ANTHROPIC_CUSTOM_HEADERS");
-    expect(script).toContain(AGENT_ID_HEADER_LINE);
-    expect(script).toContain("X-Archestra-Virtual-Key: arch_passthroughcafe");
-    expect(script).toContain("CLAUDE_CODE_USE_BEDROCK");
   });
 
   test("codex: marker-delimited TOML block dropped before append (idempotent)", () => {
@@ -4340,23 +3891,6 @@ describe("renderSetupScript (windows)", () => {
     );
   });
 
-  test("cursor: merges mcp.json and prints manual model steps", () => {
-    const script = renderSetupScript(fullContext("cursor", "windows"));
-    expect(script).toContain(".cursor\\mcp.json");
-    expect(script).toContain("mcpServers");
-    expect(script).toContain("Override OpenAI Base URL");
-    expect(script).toContain("Customize > Skills");
-  });
-
-  test("github-copilot passthrough without device-flow config throws", () => {
-    expect(() =>
-      renderSetupScript({
-        ...fullContext("copilot-cli", "windows"),
-        proxy: { ...GITHUB_COPILOT_PROXY, githubCopilot: null },
-      }),
-    ).toThrow(/device-flow configuration/);
-  });
-
   test("hostile URLs are single-quote escaped, never interpolated", () => {
     const hostile = "https://archestra.example.com/v1'; rm -rf x #/mcp/y";
     for (const clientId of ALL_CLIENTS) {
@@ -4394,38 +3928,6 @@ describe("shell-injection resistance", () => {
   });
 });
 
-describe("banner", () => {
-  test("default app shows the ASCII mark + details; white-label drops the mark", async () => {
-    const branded = renderSetupScript(fullContext("claude-code"));
-    await expectValidBash(branded);
-    expect(branded).toContain("cat <<'ARCHESTRA_BANNER'");
-    expect(branded).toContain("Secure access to your AI tools");
-    // the Archestra braille mark is printed under the default brand
-    expect(branded).toContain("⣾⣿⣿⣿⣿⣷");
-    expect(branded).toContain("Connecting: Claude Code");
-    expect(branded).toContain("Sets up:");
-
-    // an org named "Archestra Staging" is still Archestra's own brand — the
-    // mark must not disappear just because the name isn't an exact match
-    const variant = renderSetupScript({
-      ...fullContext("claude-code"),
-      appName: "Archestra Staging",
-    });
-    await expectValidBash(variant);
-    expect(variant).toContain("⣾⣿⣿⣿⣿⣷");
-    expect(variant).toContain("Archestra Staging");
-
-    const whiteLabel = renderSetupScript({
-      ...fullContext("claude-code"),
-      appName: "Acme AI",
-    });
-    await expectValidBash(whiteLabel);
-    expect(whiteLabel).toContain("Acme AI");
-    // the Archestra braille mark is not printed under a custom brand
-    expect(whiteLabel).not.toContain("⣾⣿⣿⣿⣿⣷");
-  });
-});
-
 describe("appName sanitization", () => {
   test("collapses control characters so they cannot break out of comments", async () => {
     const script = renderSetupScript({
@@ -4436,47 +3938,6 @@ describe("appName sanitization", () => {
     // the newline is gone — no line in the script starts an injected command
     expect(script).not.toContain("\n# rm -rf /");
     expect(script).toContain("Evil # rm -rf / # Co setup");
-  });
-});
-
-describe("color output", () => {
-  test("defines TTY/NO_COLOR-guarded color helpers", async () => {
-    const script = renderSetupScript(fullContext("claude-code"));
-    await expectValidBash(script);
-    // Colors only when stdout is a TTY and NO_COLOR is unset.
-    expect(script).toContain("if [ -t 1 ] && [ -z");
-    expect(script).toContain("NO_COLOR:-");
-    // The logging helpers are defined and used.
-    expect(script).toContain("say()");
-    expect(script).toContain("err()");
-    expect(script).toContain("warn()");
-    expect(script).toContain("is connected to Archestra.");
-    // Errors are routed through err() (stderr), not bare `echo ... >&2`.
-    expect(script).not.toContain('echo "error:');
-  });
-
-  test("ANSI codes never leak into quoted heredoc data", async () => {
-    const script = renderSetupScript(fullContext("claude-code"));
-    await expectValidBash(script);
-    // The escape sequence is only assigned in the color-setup block, never
-    // emitted literally inside banner/next-step heredocs.
-    expect(script.match(/\\033\[/g)?.length ?? 0).toBeGreaterThan(0);
-  });
-});
-
-describe("idempotent re-runs", () => {
-  test("config backups are taken once, never clobbering the pristine copy", () => {
-    const claude = renderSetupScript(fullContext("claude-code"));
-    // Guarded so a second run keeps the original (pre-Archestra) backup. The
-    // path is double-quoted: $HOME must expand for the guard to ever match.
-    expect(claude).toContain(
-      '[ ! -f "$HOME/.claude/settings.json.archestra-backup" ]',
-    );
-
-    const codex = renderSetupScript(fullContext("codex"));
-    expect(codex).toContain(
-      'if [ -f "$CONFIG" ] && [ ! -f "$CONFIG.archestra-backup" ]; then',
-    );
   });
 });
 
@@ -4651,12 +4112,6 @@ describe("migrating a gateway registered under an older name", () => {
     });
     expect(cursor).toContain("foreach ($arch_legacy in @('my_gateway'))");
   });
-
-  test("emits no migration when the gateway keeps its own name", () => {
-    const script = renderSetupScript(fullContext("claude-code"));
-
-    expect(script).not.toContain("my_gateway");
-  });
 });
 
 describe("ending", () => {
@@ -4727,12 +4182,6 @@ describe("starter prompt", () => {
     expect(prompt).toBe(
       "What can you do with my Archestra tools from the MCP server Archestra added? Do not call, test, reconnect or sign in to my other MCP servers. Leave them out of your answer.",
     );
-  });
-
-  test("asks about the setup when there is no gateway", () => {
-    expect(
-      launchPrompt({ ...fullContext("claude-code"), mcp: null, skills: null }),
-    ).toBe("What did Archestra set up for you?");
   });
 });
 

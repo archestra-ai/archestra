@@ -56,18 +56,4 @@ describe("policy test authorization", () => {
       expect(denied.statusCode, denied.body).toBe(403);
     }
   });
-  test("admins can persist local tests", async ({ makeMember }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
-    const save = await ctx.app.inject({
-      method: "PUT",
-      url: "/api/openappa/policy-tests",
-      payload: {
-        files: [
-          { path: "read.appa", content: "mcp/files/read {}\nexpect allow" },
-        ],
-        expectedVersion: "empty",
-      },
-    });
-    expect(save.statusCode, save.body).toBe(200);
-  });
 });

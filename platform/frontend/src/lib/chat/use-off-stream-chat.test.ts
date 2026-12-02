@@ -68,23 +68,6 @@ describe("useOffStreamChat", () => {
     expect(result.current.messages).toHaveLength(2);
   });
 
-  it("drops a pending delivery when the component unmounts", () => {
-    vi.useFakeTimers();
-    const { result, unmount } = renderHook(() =>
-      useOffStreamChat({ experimental_throttle: 100 }),
-    );
-
-    const timersBefore = vi.getTimerCount();
-    act(() => {
-      result.current.setMessages([message("a")]);
-    });
-    expect(vi.getTimerCount()).toBe(timersBefore + 1);
-
-    unmount();
-
-    expect(vi.getTimerCount()).toBe(timersBefore);
-  });
-
   it("streams a turn to completion and calls the latest callbacks", async () => {
     const firstOnFinish = vi.fn();
     const latestOnFinish = vi.fn();

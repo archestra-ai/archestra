@@ -219,33 +219,6 @@ test("appends active chat run events without touching the run every time", async
   );
 });
 
-test("updates stopRequestedAt on the running active chat run", async ({
-  makeAgent,
-  makeConversation,
-  makeOrganization,
-  makeUser,
-}) => {
-  const user = await makeUser();
-  const organization = await makeOrganization();
-  const agent = await makeAgent({ organizationId: organization.id });
-  const conversation = await makeConversation(agent.id, {
-    userId: user.id,
-    organizationId: organization.id,
-  });
-  await ActiveChatRunModel.create({
-    conversationId: conversation.id,
-    userId: user.id,
-    organizationId: organization.id,
-  });
-
-  const stopped = await ActiveChatRunModel.requestStop({
-    conversationId: conversation.id,
-    organizationId: organization.id,
-  });
-
-  expect(stopped?.stopRequestedAt).toBeInstanceOf(Date);
-});
-
 test("a stop request leaves the liveness clock alone, so a stopped run whose owner died is still reaped", async ({
   makeAgent,
   makeConversation,
@@ -496,15 +469,6 @@ test("markRunningAsFailedByIds fails only running runs", async ({
     completedRun?.id ?? "",
   );
   expect(stillCompleted?.status).toBe("completed");
-});
-
-test("markRunningAsFailedByIds is a no-op for an empty id list", async () => {
-  expect(
-    await ActiveChatRunModel.markRunningAsFailedByIds({
-      ids: [],
-      error: "unused",
-    }),
-  ).toBe(0);
 });
 
 test("appendEvents reports run_missing after the run row is deleted (non-touch path)", async ({

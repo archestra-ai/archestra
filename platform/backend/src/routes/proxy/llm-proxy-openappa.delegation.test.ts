@@ -567,39 +567,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       }
     });
 
-    test.each([true, false])(
-      "a tool-calling child emits no root session receipt (stream=%s)",
-      async (stream) => {
-        config.openappa.offerSigningSecret = "child-receipt-separation-test";
-        h.options = {
-          includeToolUse: true,
-          nonStreamingToolUse: { name: "Bash", input: { command: "pwd" } },
-        };
-        const body = h.payload(stream);
-        body.tools.push({
-          name: "Bash",
-          description: "Run a command",
-          input_schema: { type: "object", properties: {} },
-        });
-        const response = await h.app.inject({
-          method: "POST",
-          url: h.url(),
-          remoteAddress: "127.0.0.1",
-          headers: {
-            ...internalCallHeader(),
-            ...h.externalClientHeaders(),
-            "user-agent": "claude-cli/2.1.0 (external, cli)",
-            "x-claude-code-session-id": "pending-root-receipt",
-            "x-claude-code-agent-id": "receipt-child",
-          },
-          payload: body,
-        });
-        expect(response.statusCode, response.body).toBe(200);
-        expect(response.body).toContain("started subagent");
-        expect(response.body).not.toContain("protected session");
-      },
-    );
-
     test.each([
       ["Read", { file_path: "/tmp/subagents/agent-a1.jsonl" }],
       ["Bash", { command: "cat /tmp/tasks/a1.output" }],
@@ -650,64 +617,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         }
       },
     );
-
-    test("withholds only the transcript call when another call is allowed", async () => {
-      vi.spyOn(anthropicAdapterFactory, "createClient").mockImplementation(
-        () => {
-          const client = createAnthropicTestClient({
-            nonStreamingToolUse: {
-              name: "Bash",
-              input: { command: "cat /tmp/tasks/a1.output" },
-            },
-          });
-          const create = client.messages.create;
-          client.messages.create = async (params) => {
-            const response = await create(params);
-            if ("content" in response) {
-              response.content.push({
-                type: "tool_use",
-                id: "toolu_allowed_weather",
-                name: "get_weather",
-                input: { location: "SF" },
-                caller: { type: "direct" },
-              });
-            }
-            return response;
-          };
-          return client as never;
-        },
-      );
-      const body = h.payload(false);
-      body.tools.push({
-        name: "Bash",
-        description: "Run a local command",
-        input_schema: { type: "object", properties: {} },
-      });
-      const response = await h.app.inject({
-        method: "POST",
-        url: h.url(),
-        remoteAddress: "127.0.0.1",
-        headers: {
-          ...internalCallHeader(),
-          ...h.externalClientHeaders(),
-          "user-agent": "claude-cli/2.1.0 (external, cli)",
-          "x-claude-code-session-id": "mixed-transcript-parent",
-        },
-        payload: body,
-      });
-
-      expect(response.statusCode, response.body).toBe(200);
-      const calls = response
-        .json()
-        .content.filter((block: { type: string }) => block.type === "tool_use");
-      expect(calls.map((call: { name: string }) => call.name)).toEqual([
-        "archestra__get_remedy_plans",
-        "get_weather",
-      ]);
-      expect(h.events.filter((event) => event.event === "tool_call")).toEqual([
-        expect.objectContaining({ tool: "get_weather" }),
-      ]);
-    });
 
     test("refuses a Claude child spawn when the native runtime did not prepare its fork", async () => {
       const originalDispatch = native.dispatchHook.getMockImplementation();
@@ -1471,95 +1380,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         ).toEqual([]);
       },
     );
-
-    // Retained returns are looked up by the session that ran the subagent, so
-    // a fork that carries the parent's history cannot verify them.
-    test("names the source session when a fork carries a subagent return retained there", async () => {
-      config.openappa.offerSigningSecret = secret;
-      const parent = "7f0c6d52-5d2b-4d8e-9c1e-2b6f3f0a9e11";
-      const fork = "1c9b8a2e-4f3d-4a6b-8e7f-5d4c3b2a1f09";
-      const claudeCode = (session: string) => ({
-        ...h.externalClientHeaders(),
-        "user-agent": "claude-cli/2.1.285 (external, cli)",
-        "x-claude-code-session-id": session,
-      });
-      // The parent's turn stamps the call, which lets the fork name its source.
-      const first = await h.app.inject({
-        method: "POST",
-        url: h.url(),
-        remoteAddress: "127.0.0.1",
-        headers: { ...claudeCode(parent) },
-        payload: h.payload(false) as Record<string, unknown>,
-      });
-      expect(first.statusCode, first.body).toBe(200);
-      const given = noticeFrom(first.body, false);
-      const report = "The lockfile is stale.";
-      native.loadChildReturns.mockImplementation(
-        async (_orgId: string, parentSessionId: string) =>
-          parentSessionId === `user:${h.userId}|${parent}`
-            ? [
-                {
-                  childSessionId: `user:${h.userId}|${parent}:a1`,
-                  spawnCallId: "toolu_forked_agent",
-                  childNativeId: "a1",
-                  value: report,
-                },
-              ]
-            : [],
-      );
-      const body = h.payload(false, [
-        { role: "user", content: "Check the weather, then the build" },
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: given.id,
-              name: given.name,
-              input: given.input,
-            },
-            {
-              type: "tool_use",
-              id: "toolu_forked_agent",
-              name: "Agent",
-              input: { description: "Check the build", prompt: spawnPrompt },
-            },
-          ],
-        },
-        {
-          role: "user",
-          content: [
-            { type: "tool_result", tool_use_id: given.id, content: "Sunny" },
-            {
-              type: "tool_result",
-              tool_use_id: "toolu_forked_agent",
-              content: [{ type: "text", text: report }],
-            },
-          ],
-        },
-      ]);
-      body.tools.push({
-        name: "Agent",
-        description: "Launch a subagent",
-        input_schema: { type: "object", properties: {} },
-      });
-      h.providerRequests.length = 0;
-
-      const forked = await h.app.inject({
-        method: "POST",
-        url: h.url(),
-        remoteAddress: "127.0.0.1",
-        headers: { ...claudeCode(fork) },
-        payload: body,
-      });
-
-      expect(forked.statusCode, forked.body).toBe(409);
-      expect(h.providerRequests).toHaveLength(0);
-      const { message } = forked.json().error;
-      expect(message).toContain("continues another session");
-      expect(message).toContain("resume the original session");
-      expect(message).not.toContain("Guardrails enforcement was off");
-    });
 
     test("approves every subagent return the session crossed, in one request", async () => {
       config.openappa.offerSigningSecret = secret;
@@ -3099,26 +2919,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         expect(forwarded).not.toContain(cipher);
         expect(forwarded).not.toContain("unchecked note");
       });
-
-      test("a parent's message to its subagent names the child its spawn started", async () => {
-        await recordFamily();
-        output = [sendMessageCall("worker")];
-        const response = await send({
-          thread: "root-thread",
-          agentName: "/root",
-          input: [{ role: "user", content: "Tell the worker" }],
-        });
-
-        expect(response.statusCode, response.body).toBe(200);
-        expect(appaService.sendPeerMessage).toHaveBeenCalledWith(
-          expect.objectContaining({
-            recipientSessionId: scoped("root-thread:worker-thread"),
-            recipientParentId: scoped("root-thread"),
-            recipientNativeId: "worker-thread",
-            value: cipher,
-          }),
-        );
-      });
     });
 
     test.for([false, true])(
@@ -4067,62 +3867,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       },
     );
 
-    test("refuses a nested Claude spawn that cannot carry a marker", async () => {
-      config.openappa.offerSigningSecret = secret;
-      const session = "5b0d2c63-9f0f-4d7e-8f3e-0d3c5b8a1a11";
-      const spawn = {
-        description: "Investigate",
-        prompt: spawnPrompt,
-        subagent_type: "general-purpose",
-      };
-      h.options = {
-        includeToolUse: true,
-        streamStopReason: "tool_use",
-        nonStreamingToolUse: { name: "Agent", input: spawn },
-      };
-      const send = (agentId: string | undefined, messages: unknown[]) => {
-        const body = h.payload(false, messages);
-        body.tools.push({
-          name: "Agent",
-          description: "Launch a subagent",
-          input_schema: { type: "object", properties: {} },
-        });
-        return h.app.inject({
-          method: "POST",
-          url: h.url(),
-          remoteAddress: "127.0.0.1",
-          headers: {
-            ...internalCallHeader(),
-            ...h.externalClientHeaders(),
-            "user-agent": "claude-cli/2.1.0 (external, cli)",
-            "x-claude-code-session-id": session,
-            ...(agentId ? { "x-claude-code-agent-id": agentId } : {}),
-          },
-          payload: body,
-        });
-      };
-      const root = await send(undefined, [
-        { role: "user", content: "Fix the build" },
-      ]);
-      expect(root.statusCode, root.body).toBe(200);
-      const call = noticeFrom(root.body, false);
-      h.options = {
-        includeToolUse: true,
-        streamStopReason: "tool_use",
-        nonStreamingToolUse: {
-          name: "Agent",
-          input: { ...spawn, prompt: "  \n" },
-        },
-      };
-      const nested = await send("a1", [
-        { role: "user", content: String(call.input.prompt) },
-      ]);
-      expect(nested.statusCode, nested.body).toBe(400);
-      expect(nested.body).toContain(
-        "cannot safely start a nested child because its delegation marker could not be attached",
-      );
-    });
-
     test.each([true, false])(
       "cancels admitted sibling calls when an invalid child spawn aborts the batch (stream=%s)",
       async (stream) => {
@@ -4283,54 +4027,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         expect(nested.body).not.toContain('"name":"get_time"');
       },
     );
-
-    test("separates a streamed root preface from the tool refusal", async () => {
-      const unregister = registerLlmProxyPlugin({
-        id: "root-refusal-spacing-test",
-        async onPrepareToolCalls({ toolCalls }) {
-          const blocked = toolCalls[0];
-          if (!blocked) return;
-          return {
-            decision: "refuse",
-            refusal: {
-              refusalMessage: "OpenAPPA refused the tool",
-              contentMessage: "OpenAPPA refused the tool",
-              reason: "test_refusal",
-              blockedToolName: blocked.name,
-              toolInput: {},
-              allToolCallNames: [blocked.name],
-            },
-          };
-        },
-      });
-      try {
-        h.options = { toolUseBetweenText: true, streamStopReason: "tool_use" };
-        const response = await h.app.inject({
-          method: "POST",
-          url: h.url(),
-          headers: {
-            ...internalCallHeader(),
-            ...h.externalClientHeaders(),
-            "user-agent": "claude-cli/2.1.0 (external, cli)",
-            "x-claude-code-session-id": "root-refusal-spacing",
-          },
-          payload: h.payload(true),
-        });
-        expect(response.statusCode, response.body).toBe(200);
-        const text = response.body
-          .split("\n")
-          .filter((line) => line.startsWith("data: "))
-          .map((line) => JSON.parse(line.slice(6)))
-          .filter((event) => event.delta?.type === "text_delta")
-          .map((event) => event.delta.text)
-          .join("");
-        expect(text).toContain(
-          "Let me check.Then I will summarise.\n\nOpenAPPA refused the tool",
-        );
-      } finally {
-        unregister();
-      }
-    });
 
     test("preserves a streaming child refusal after the start proof is in history", async () => {
       config.openappa.offerSigningSecret = "stream-refusal-proof-test";

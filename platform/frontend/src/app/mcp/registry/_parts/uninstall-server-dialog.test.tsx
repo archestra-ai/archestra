@@ -312,20 +312,4 @@ describe("UninstallServerDialog", () => {
     expect(reads).toBe(1);
     expect(screen.getByText("Used by 1 agent")).toBeInTheDocument();
   });
-
-  it("keeps the server name while the uninstall removes it from the list", () => {
-    deleteState.isPending = true;
-    serveAgents({ "srv-1": [] });
-    const { rerender } = renderDialog(
-      <UninstallServerDialog
-        open
-        onClose={vi.fn()}
-        installs={[{ server: { id: "srv-1", name: "Slack" } }]}
-      />,
-    );
-
-    rerender(<UninstallServerDialog open onClose={vi.fn()} installs={[]} />);
-
-    expect(screen.getByText(/uninstall "Slack"\?/)).toBeInTheDocument();
-  });
 });

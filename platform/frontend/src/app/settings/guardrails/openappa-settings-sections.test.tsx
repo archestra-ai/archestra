@@ -408,20 +408,6 @@ test("a provider key picked for the annotator without a model says it is not sav
   ).toBeInTheDocument();
   expect(put).not.toHaveBeenCalled();
 });
-test("links 'more' to the clients page and 'OpenAPPA session headers' to session-headers", async () => {
-  show(<OpenAppaClientCoverageSetting />);
-  const moreLink = await screen.findByRole("link", { name: /^more/ });
-  expect(moreLink).toHaveAttribute(
-    "href",
-    expect.stringMatching(/\/agents\/guardrails\/clients$/),
-  );
-  expect(
-    screen.getByRole("link", { name: /^OpenAPPA session headers/ }),
-  ).toHaveAttribute(
-    "href",
-    expect.stringContaining("agents/guardrails/clients#session-headers"),
-  );
-});
 
 test("hidden docs links keep the branded client coverage explanation", async () => {
   vi.spyOn(

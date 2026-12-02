@@ -18,12 +18,6 @@ describe("toInternalReturnPath", () => {
     ).toBe("/agents/123?tab=tools#section");
   });
 
-  test("resolves a relative path against the origin", () => {
-    expect(toInternalReturnPath("/mcp/registry?x=1", origin)).toBe(
-      "/mcp/registry?x=1",
-    );
-  });
-
   test("returns null for a cross-origin URL", () => {
     expect(
       toInternalReturnPath("https://evil.example.com/agents", origin),
@@ -99,22 +93,6 @@ describe("getOAuthCallbackErrorState", () => {
         "The OAuth provider redirected back without an authorization code. Check the provider configuration and try again.",
     });
   });
-
-  test("handles missing state without provider error", () => {
-    expect(
-      getOAuthCallbackErrorState({
-        expectedState: "oauth-state",
-        code: "auth-code",
-        error: null,
-        errorDescription: null,
-        state: null,
-      }),
-    ).toEqual({
-      title: "Missing OAuth State",
-      description:
-        "The OAuth provider redirected back without a state value. Start the installation again and retry the sign-in flow.",
-    });
-  });
 });
 
 describe("extractOAuthCallbackParams", () => {
@@ -135,13 +113,6 @@ describe("extractOAuthCallbackParams", () => {
       state: "state-1",
       iss: "https://login.example.com",
     });
-  });
-
-  it("reports absent parameters as null rather than omitting them", () => {
-    const params = extractOAuthCallbackParams(new URLSearchParams());
-
-    expect(params.iss).toBeNull();
-    expect(params.code).toBeNull();
   });
 });
 

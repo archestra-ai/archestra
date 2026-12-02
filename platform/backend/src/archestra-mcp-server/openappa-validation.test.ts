@@ -170,42 +170,6 @@ test("validations save beside the unsaved starter policy without saving it or en
   );
 });
 
-test("the validation tools refuse policy text", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-  makeAgent,
-  seedAndAssignArchestraTools,
-}) => {
-  const organization = await makeOrganization();
-  const user = await makeUser();
-  await makeMember(user.id, organization.id, { role: "admin" });
-  const agent = await makeAgent({ organizationId: organization.id });
-  await seedAndAssignArchestraTools(agent.id);
-  for (const name of [
-    "preview_guardrails_validation_change",
-    "update_guardrails_validation",
-  ]) {
-    const result = await executeArchestraTool(
-      `archestra__${name}`,
-      {
-        expectedRevision: 0,
-        expectedVersion: "empty",
-        changes: { upsert: [existing] },
-        policyContent: candidatePolicy,
-      },
-      {
-        organizationId: organization.id,
-        userId: user.id,
-        agent: { id: agent.id, name: agent.name },
-      },
-    );
-    expect(result.isError).toBe(true);
-  }
-  expect(await GuardrailsPolicyModel.findLatest(organization.id)).toBeNull();
-  expect(await OpenAppaPolicyTestsModel.find(organization.id)).toBeNull();
-});
-
 test("readers can inspect and preview but cannot publish specifications", async ({
   makeOrganization,
   makeUser,

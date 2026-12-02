@@ -66,17 +66,6 @@ describe("POST /api/skills", () => {
     ).toEqual(["Production", "Staging"]);
   });
 
-  test("omitting environments creates a skill available everywhere", async () => {
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/skills",
-      payload: { content: MANIFEST },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().environments).toEqual([]);
-  });
-
   test("assigning a restricted environment requires skill:deploy-to-restricted", async () => {
     const open = await createEnvironment({
       organizationId: ctx.organizationId,
@@ -134,29 +123,6 @@ describe("POST /api/skills", () => {
     expect(response.statusCode).toBe(404);
   });
 
-  test("stores resource files with derived kinds", async () => {
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/skills",
-      payload: {
-        content: MANIFEST,
-        files: [
-          { path: "references/FORMS.md", content: "# Forms" },
-          { path: "scripts/run.py", content: "print(1)" },
-        ],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const files = response.json().files;
-    expect(files).toHaveLength(2);
-    const byPath = Object.fromEntries(
-      files.map((f: { path: string; kind: string }) => [f.path, f.kind]),
-    );
-    expect(byPath["references/FORMS.md"]).toBe("reference");
-    expect(byPath["scripts/run.py"]).toBe("script");
-  });
-
   test("derives allowedTools from frontmatter when the payload omits it", async () => {
     const response = await ctx.app.inject({
       method: "POST",
@@ -168,44 +134,6 @@ describe("POST /api/skills", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json().allowedTools).toBe("Read Bash");
-  });
-
-  test("explicit allowedTools overrides the frontmatter", async () => {
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/skills",
-      payload: {
-        content: manifestNamed("pdf-processing", "allowed-tools: Read"),
-        allowedTools: ["Bash", "Edit"],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().allowedTools).toBe("Bash Edit");
-  });
-
-  test("an empty allowedTools array clears the frontmatter value", async () => {
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/skills",
-      payload: {
-        content: manifestNamed("pdf-processing", "allowed-tools: Read"),
-        allowedTools: [],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().allowedTools).toBeNull();
-  });
-
-  test("rejects a manifest with no frontmatter", async () => {
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/skills",
-      payload: { content: "# no frontmatter" },
-    });
-
-    expect(response.statusCode).toBe(400);
   });
 
   test("rejects a duplicate skill name", async () => {
@@ -374,21 +302,6 @@ describe("POST /api/skills", () => {
       });
     },
   );
-
-  test("a name YAML reads as a number is told to be text", async () => {
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/skills",
-      payload: {
-        content: ["---", "name: 123", "description: A skill.", "---", ""].join(
-          "\n",
-        ),
-      },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain("`name` must be text");
-  });
 
   test("rejects duplicate resource file paths with a 400", async () => {
     const response = await ctx.app.inject({

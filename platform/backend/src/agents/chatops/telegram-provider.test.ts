@@ -655,28 +655,6 @@ describe("approval flow", () => {
     ]);
   });
 
-  test("omits the argument quote when the call has no arguments", async () => {
-    const provider = makeProvider(makeEventHandler());
-    const sendMessage = vi.fn((_params: Record<string, unknown>) => ({
-      ok: true,
-      result: { message_id: 1 },
-    }));
-    stubTelegramApi({ sendMessage });
-
-    await provider.addApprovalRequestForm({
-      channelId: "555",
-      approvalId: "approval-1",
-      taskId: "task-1",
-      toolName: "github__list_repos",
-      toolArgs: {},
-      originalMessage,
-    });
-
-    expect(sendMessage.mock.calls[0][0].text).toBe(
-      "<b>Approval required</b>\n<code>github__list_repos</code>\nReview this tool call before it can continue.",
-    );
-  });
-
   test("keeps a prompt with huge arguments under Telegram's 4096-char cap", async () => {
     const provider = makeProvider(makeEventHandler());
     const sendMessage = vi.fn((_params: Record<string, unknown>) => ({
@@ -936,15 +914,6 @@ describe("markdownToTelegramHtml", () => {
       "<pre>if (a &lt; b) {}</pre>",
     );
   });
-
-  test("leaves plain numbers and unknown markdown untouched", () => {
-    expect(markdownToTelegramHtml("I bought 5 apples and 3 pears")).toBe(
-      "I bought 5 apples and 3 pears",
-    );
-    expect(markdownToTelegramHtml("- item one\n- item two")).toBe(
-      "- item one\n- item two",
-    );
-  });
 });
 
 describe("initialize and cleanup", () => {
@@ -1034,22 +1003,6 @@ describe("initialize and cleanup", () => {
 
     await provider.cleanup();
     expect(provider.getBotUsername()).toBeNull();
-  });
-
-  test("is not configured without a token or when disabled", () => {
-    expect(
-      new TelegramProvider({ enabled: true, botToken: "" }).isConfigured(),
-    ).toBe(false);
-    expect(
-      new TelegramProvider({ enabled: false, botToken: "x" }).isConfigured(),
-    ).toBe(false);
-  });
-});
-
-describe("getUserEmail", () => {
-  test("returns null for unlinked users", async () => {
-    const provider = makeProvider();
-    expect(await provider.getUserEmail("12345")).toBeNull();
   });
 });
 

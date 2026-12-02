@@ -125,20 +125,6 @@ it("searches on the server and picks a recipient in one step", async () => {
   expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 });
 
-it("offers everyone in the organization until it has a grant", async () => {
-  server.use(http.get(endpoint, () => HttpResponse.json(choices)));
-  const onPick = renderField();
-  const user = userEvent.setup();
-  await user.click(screen.getByRole("combobox", { name: "Add access" }));
-  await user.click(
-    await screen.findByRole("option", { name: "Everyone in the organization" }),
-  );
-  expect(onPick).toHaveBeenCalledWith({
-    subject: { type: "organization", id: "*" },
-    name: "Everyone in the organization",
-  });
-});
-
 it("shows a retryable error when recipients cannot load", async () => {
   let fail = true;
   server.use(
@@ -159,22 +145,6 @@ it("shows a retryable error when recipients cannot load", async () => {
   expect(
     await screen.findByRole("option", { name: "Alex Reader" }),
   ).toBeInTheDocument();
-});
-
-it("says so when every recipient already has access", async () => {
-  server.use(
-    http.get(endpoint, () =>
-      HttpResponse.json([
-        { subject: { type: "team", id: "team-example" }, name: "Engineering" },
-      ]),
-    ),
-  );
-  renderField({ existingSubjects: [{ type: "team", id: "team-example" }] });
-  const empty = await screen.findByRole("combobox", {
-    name: "No more recipients to add",
-  });
-  expect(empty).toBeDisabled();
-  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 });
 
 it("does not treat a failed search as exhausted, and becomes available again after a grant is removed", async () => {

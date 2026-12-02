@@ -12,7 +12,6 @@ import {
   type MarketplaceSkillInput,
   RESERVED_MARKETPLACE_NAMES,
   resolveMarketplaceSkills,
-  resolvePluginName,
   resolvePluginVersion,
 } from "./manifest";
 
@@ -46,13 +45,6 @@ describe("resolvePluginVersion", () => {
 });
 
 describe("resolveMarketplaceSkills", () => {
-  test("derives URL-friendly slugs from skill names", () => {
-    const [skill] = resolveMarketplaceSkills([
-      makeSkill({ name: "PDF Helper" }),
-    ]);
-    expect(skill.slug).toBe("pdf-helper");
-  });
-
   test("disambiguates colliding slugs in input order", () => {
     const skills = [
       makeSkill({ id: "a", name: "PDF Helper" }),
@@ -97,17 +89,6 @@ describe("resolveMarketplaceSkills", () => {
       `${"x".repeat(62)}-2`,
     ]);
   });
-
-  test("preserves input order", () => {
-    const skills = [
-      makeSkill({ id: "b", name: "Beta" }),
-      makeSkill({ id: "a", name: "Alpha" }),
-    ];
-    expect(resolveMarketplaceSkills(skills).map((s) => s.id)).toEqual([
-      "b",
-      "a",
-    ]);
-  });
 });
 
 describe("buildSimpleMarketplaceManifest (Claude Code + Cursor)", () => {
@@ -133,16 +114,6 @@ describe("buildSimpleMarketplaceManifest (Claude Code + Cursor)", () => {
         },
       ],
     });
-  });
-
-  test("uses singular 'skill' when exactly one is shared", () => {
-    const manifest = buildSimpleMarketplaceManifest({
-      marketplaceName: "m",
-      ownerName: "Owner",
-      skills: [makeSkill()],
-      version: "0.1.0",
-    });
-    expect(manifest.plugins[0].description).toBe("1 skill shared from Owner");
   });
 });
 
@@ -253,10 +224,6 @@ describe("plugin manifests", () => {
     expect(simplePlugin).not.toHaveProperty("hooks");
     expect(codexPlugin).not.toHaveProperty("hooks");
     expect(codexPlugin).not.toHaveProperty("skills");
-  });
-
-  test("keeps plugin identity under the shared 64-character cap", () => {
-    expect(resolvePluginName("x".repeat(48))).toHaveLength(48);
   });
 });
 

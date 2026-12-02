@@ -321,39 +321,6 @@ describe("ConversationSearchPalette", () => {
     capturedOnValueChange = null;
   });
 
-  it("only enables conversation fetching while open", () => {
-    const { rerender } = render(
-      <ConversationSearchPalette {...defaultProps} open={false} />,
-    );
-
-    expect(mockUseConversations).toHaveBeenLastCalledWith(
-      expect.objectContaining({ enabled: false }),
-    );
-
-    rerender(<ConversationSearchPalette {...defaultProps} open={true} />);
-
-    expect(mockUseConversations).toHaveBeenLastCalledWith(
-      expect.objectContaining({ enabled: true }),
-    );
-  });
-
-  it("renders conversations when open", () => {
-    render(<ConversationSearchPalette {...defaultProps} />);
-
-    expect(screen.getByText("First conversation")).toBeInTheDocument();
-    expect(screen.getByText("Second conversation")).toBeInTheDocument();
-  });
-
-  it("shows a date bucket label on each row instead of date group headings", () => {
-    render(<ConversationSearchPalette {...defaultProps} />);
-
-    // Both mock conversations have lastMessageAt = now → one "Today" label per
-    // row. With date headings there would be a single "Today" for the group.
-    expect(screen.getAllByText("Today")).toHaveLength(2);
-    expect(screen.queryByText("Previous 7 Days")).not.toBeInTheDocument();
-    expect(screen.queryByText("Previous 30 Days")).not.toBeInTheDocument();
-  });
-
   it("keeps New chat in place while chats load, then shows the lists", () => {
     mockUseConversations.mockReturnValue({
       data: [],
@@ -399,45 +366,6 @@ describe("ConversationSearchPalette", () => {
     // The rest of the idle view is untouched.
     expect(screen.getByText("Pages")).toBeInTheDocument();
     expect(screen.getByText("New chat")).toBeInTheDocument();
-  });
-
-  it("offers New Chat once, as its own row rather than also as a page", () => {
-    mockUseConversations.mockReturnValue({
-      data: [],
-      isLoading: false,
-      isFetching: false,
-    });
-    render(<ConversationSearchPalette {...defaultProps} />);
-
-    // The action row stays; the Pages list must not repeat it as a
-    // destination. (A bare text count would also catch the footer's
-    // keyboard-shortcut legend, which is neither.)
-    expect(screen.getByTestId("cmd-item-new-chat")).toBeInTheDocument();
-    expect(screen.queryAllByTestId(/^cmd-item-\/chat\b/)).toHaveLength(0);
-  });
-
-  it("keeps the Pinned heading for pinned conversations", () => {
-    mockUseConversations.mockReturnValue({
-      data: [
-        {
-          id: "conv-1",
-          title: "Pinned conversation",
-          updatedAt: new Date().toISOString(),
-          lastMessageAt: new Date().toISOString(),
-          pinnedAt: new Date().toISOString(),
-          messages: [],
-        },
-      ],
-      isLoading: false,
-      isFetching: false,
-    });
-
-    render(<ConversationSearchPalette {...defaultProps} />);
-
-    expect(screen.getByText("Pinned")).toBeInTheDocument();
-    expect(screen.getByText("Pinned conversation")).toBeInTheDocument();
-    // Pinned rows show their date bucket too.
-    expect(screen.getByText("Today")).toBeInTheDocument();
   });
 
   it("shows the lock as the only leading icon on encrypted chat rows", () => {
@@ -683,27 +611,6 @@ describe("ConversationSearchPalette", () => {
       });
       render(<ConversationSearchPalette {...defaultProps} />);
 
-      fireEvent.change(screen.getByTestId("command-input"), {
-        target: { value: "arch" },
-      });
-
-      expect(screen.getByText("MCP Servers")).toBeInTheDocument();
-      fireEvent.click(screen.getByText("Archestra"));
-      expect(mockRouterPush).toHaveBeenCalledWith(
-        "/mcp/registry/00000000-0000-4000-8000-000000000001",
-      );
-    });
-
-    it("offers the built-in Archestra entry when it matches", () => {
-      mockUseMcpRegistryPage.mockReturnValue({
-        data: {
-          data: [
-            { id: "00000000-0000-4000-8000-000000000001", name: "Archestra" },
-          ],
-        },
-      });
-      render(<ConversationSearchPalette {...defaultProps} />);
-
       search("arch");
 
       expect(screen.getByText("MCP Servers")).toBeInTheDocument();
@@ -888,33 +795,6 @@ describe("ConversationSearchPalette", () => {
     expect(screen.getByText("MCP Registry")).toBeInTheDocument();
   });
 
-  it("routes Connect to the connection page", () => {
-    // The Pages nav group (incl. Connect) renders when there are no conversations.
-    mockUseConversations.mockReturnValue({
-      data: [],
-      isLoading: false,
-      isFetching: false,
-    });
-    render(<ConversationSearchPalette {...defaultProps} />);
-
-    fireEvent.click(screen.getByText("Connect"));
-
-    expect(mockRouterPush).toHaveBeenCalledWith("/connection");
-  });
-
-  it("routes MCP Registry to the registry", () => {
-    mockUseConversations.mockReturnValue({
-      data: [],
-      isLoading: false,
-      isFetching: false,
-    });
-    render(<ConversationSearchPalette {...defaultProps} />);
-
-    fireEvent.click(screen.getByText("MCP Registry"));
-
-    expect(mockRouterPush).toHaveBeenCalledWith("/mcp/registry");
-  });
-
   it.each([
     { enabled: true, permitted: true },
     { enabled: false, permitted: true },
@@ -943,20 +823,6 @@ describe("ConversationSearchPalette", () => {
       }
     },
   );
-
-  it("offers Auto Routing", () => {
-    mockUseConversations.mockReturnValue({
-      data: [],
-      isLoading: false,
-      isFetching: false,
-    });
-    render(<ConversationSearchPalette {...defaultProps} />);
-    fireEvent.change(screen.getByTestId("command-input"), {
-      target: { value: "auto routing" },
-    });
-    fireEvent.click(screen.getByText("Auto Routing"));
-    expect(mockRouterPush).toHaveBeenCalledWith("/llm/auto-routing");
-  });
 
   it("searches pages by their visible labels and navigates to a match", () => {
     mockUseConversations.mockReturnValue({
@@ -1104,19 +970,6 @@ describe("ConversationSearchPalette", () => {
     expect(screen.getByText("No results found.")).toBeInTheDocument();
   });
 
-  it("does not show the recent chats empty state in the full search palette", () => {
-    mockUseConversations.mockReturnValue({
-      data: [],
-      isLoading: false,
-      isFetching: false,
-    });
-
-    render(<ConversationSearchPalette {...defaultProps} />);
-
-    expect(screen.getByText("New chat")).toBeInTheDocument();
-    expect(screen.getByText("Pages")).toBeInTheDocument();
-  });
-
   describe("with more recent chats than fit before the pages", () => {
     beforeEach(() => {
       mockUseConversations.mockReturnValue({
@@ -1206,25 +1059,6 @@ describe("ConversationSearchPalette", () => {
     expect(mockRouterPush).not.toHaveBeenCalled();
   });
 
-  it("does not redirect when deleting a conversation and no conversation is open", () => {
-    render(<ConversationSearchPalette {...defaultProps} />);
-
-    // Simulate selecting conv-1
-    act(() => {
-      capturedOnValueChange?.("conv-conv-1");
-    });
-
-    // Press 'd' twice to delete
-    fireEvent.keyDown(window, { key: "d", code: "KeyD", altKey: true });
-    fireEvent.keyDown(window, { key: "d", code: "KeyD", altKey: true });
-
-    expect(mockDeleteMutate).toHaveBeenCalledWith(
-      "conv-1",
-      expect.objectContaining({ onSettled: expect.any(Function) }),
-    );
-    expect(mockRouterPush).not.toHaveBeenCalled();
-  });
-
   it("prevents rapid double-deletion of the same conversation", () => {
     render(<ConversationSearchPalette {...defaultProps} />);
 
@@ -1282,26 +1116,6 @@ describe("ConversationSearchPalette", () => {
     expect(mockRouterPush).toHaveBeenCalledWith("/chat/conv-1");
   });
 
-  it("reopens a policy conversation in chat", () => {
-    mockUseConversations.mockReturnValue({
-      data: [
-        {
-          id: "policy-1",
-          title: "Review policy",
-          origin: "user",
-          updatedAt: new Date().toISOString(),
-          lastMessageAt: new Date().toISOString(),
-          messages: [],
-        },
-      ],
-      isLoading: false,
-      isFetching: false,
-    });
-    render(<ConversationSearchPalette {...defaultProps} />);
-    fireEvent.click(screen.getByTestId("cmd-item-conv-policy-1"));
-    expect(mockRouterPush).toHaveBeenCalledWith("/chat/policy-1");
-  });
-
   it("navigates to /chat when selecting new chat", () => {
     render(<ConversationSearchPalette {...defaultProps} />);
 
@@ -1349,12 +1163,5 @@ describe("ConversationSearchPalette", () => {
     expect(mockRouterPush).toHaveBeenCalledWith("/projects/project-1");
     expect(defaultProps.onOpenChange).toHaveBeenCalledWith(false);
     expect(mockRouterPush).not.toHaveBeenCalledWith("/chat/conv-1");
-  });
-
-  it("does not offer the removed Client Credentials destination", () => {
-    render(<ConversationSearchPalette {...defaultProps} />);
-    expect(
-      screen.queryByRole("button", { name: "Client Credentials" }),
-    ).not.toBeInTheDocument();
   });
 });

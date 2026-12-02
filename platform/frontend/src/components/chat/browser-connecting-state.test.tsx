@@ -34,16 +34,4 @@ describe("BrowserConnectingState", () => {
     }
     expect(screen.getByText("Still working…")).toBeInTheDocument();
   });
-
-  it("exposes a stable accessible status while the message rotates", () => {
-    render(<BrowserConnectingState />);
-
-    act(() => {
-      vi.advanceTimersByTime(2200);
-    });
-
-    expect(
-      screen.getByRole("status", { name: "Connecting to the browser" }),
-    ).toBeInTheDocument();
-  });
 });

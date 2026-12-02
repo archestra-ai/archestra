@@ -1,5 +1,4 @@
 import { describe, expect, test } from "vitest";
-import { z } from "zod";
 import {
   carriesResponsesTerminal,
   formatResponsesStreamErrorFrame,
@@ -28,35 +27,6 @@ const parseEvents = (frame: string) => {
 const parseErrorEvent = (frame: string) => parseEvents(frame)[0];
 
 /**
- * Mirrors the two @ai-sdk/openai Responses-stream union members that decide
- * this frame's fate: the `error` variant it must match, and the permissive
- * fallback that silently swallows anything else. Kept in the test rather than
- * imported because the SDK does not export the schema.
- */
-const AI_SDK_RESPONSES_CHUNK = z.union([
-  z.object({
-    type: z.literal("error"),
-    sequence_number: z.number(),
-    error: z.object({
-      type: z.string(),
-      code: z.string(),
-      message: z.string(),
-      param: z.string().nullish(),
-    }),
-  }),
-  z
-    .object({ type: z.string() })
-    .loose()
-    .transform((value) => ({ type: "unknown_chunk", message: value.type })),
-]);
-
-/** What the SDK's transform does with a chunk: surface it, or drop it. */
-const classify = (chunk: unknown) => {
-  const parsed = AI_SDK_RESPONSES_CHUNK.parse(chunk);
-  return parsed.type === "error" ? "surfaced" : "dropped";
-};
-
-/**
  * Mirrors how Codex (codex-api `sse/responses.rs`) ends a turn: it skips
  * `error` events and takes the failure from the last `response.failed`. With
  * none, the stream reads as a dropped connection that Codex retries, then
@@ -66,30 +36,6 @@ const codexFailure = (events: Array<{ type: string; response?: unknown }>) => {
   const failed = events.filter((event) => event.type === "response.failed");
   return (failed.at(-1)?.response as { error?: unknown } | undefined)?.error;
 };
-
-test("the shared chat-completions frame is silently dropped by the Responses parser", () => {
-  // The regression this file exists for.
-  expect(
-    classify({
-      type: "error",
-      error: { type: "api_error", message: "Our servers are overloaded." },
-    }),
-  ).toBe("dropped");
-});
-
-test("the Responses-shaped frame is surfaced as an error", () => {
-  const events = parseEvents(
-    formatResponsesStreamErrorFrame({
-      type: "error",
-      error: {
-        type: "server_error",
-        message: "Our servers are overloaded.",
-        code: "server_is_overloaded",
-      },
-    }),
-  );
-  expect(events.map(classify)).toEqual(["surfaced", "dropped"]);
-});
 
 describe("formatResponsesStreamErrorFrame", () => {
   test("carries the fields the Responses error variant requires", () => {

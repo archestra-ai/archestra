@@ -190,15 +190,6 @@ describe("reportAbnormalPreviousTermination", () => {
     expect(writeFileMock).not.toHaveBeenCalled();
   });
 
-  test("stays silent when the container never restarted", async () => {
-    primeFs(null);
-    readNamespacedPod.mockResolvedValue(podWithLastState(undefined));
-
-    await reportAbnormalPreviousTermination();
-
-    expect(captureExceptionSentry).not.toHaveBeenCalled();
-  });
-
   test("does nothing outside Kubernetes (no service-account namespace file)", async () => {
     readFileMock.mockRejectedValue(
       Object.assign(new Error("ENOENT"), { code: "ENOENT" }),

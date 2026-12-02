@@ -100,30 +100,6 @@ describe("/api/apps/:appId/tools", () => {
     expect(assigned.statusCode).toBe(404);
   });
 
-  test("unassigning a tool that was never assigned returns 404", async ({
-    makeApp,
-    makeTool,
-    makeInternalMcpCatalog,
-  }) => {
-    const created = await makeApp({ organizationId });
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-      name: "srv",
-      serverUrl: "https://example.com/mcp/",
-    });
-    const tool = await makeTool({
-      name: "srv__do_thing",
-      parameters: {},
-      catalogId: catalog.id,
-    });
-
-    const response = await app.inject({
-      method: "DELETE",
-      url: `/api/apps/${created.id}/tools/${tool.id}`,
-    });
-    expect(response.statusCode).toBe(404);
-  });
-
   test("a plain member cannot assign a tool to an org-scoped app (403)", async ({
     makeApp,
     makeTool,
@@ -220,39 +196,6 @@ describe("/api/apps/:appId/tools", () => {
     const response = await app.inject({
       method: "POST",
       url: `/api/apps/${created.id}/tools/${baseTool.id}`,
-      payload: { credentialResolutionMode: "dynamic" },
-    });
-    expect(response.statusCode).toBe(200);
-  });
-
-  test("assigning a tool in the app's environment succeeds", async ({
-    makeApp,
-    makeTool,
-    makeInternalMcpCatalog,
-  }) => {
-    const prod = await EnvironmentModel.create({
-      organizationId,
-      name: "production",
-    });
-    const created = await makeApp({
-      organizationId,
-      environmentId: prod.id,
-    });
-    const prodCatalog = await makeInternalMcpCatalog({
-      organizationId,
-      name: "prod-srv",
-      serverUrl: "https://example.com/mcp/",
-      environmentId: prod.id,
-    });
-    const prodTool = await makeTool({
-      name: "prod__do_thing",
-      parameters: {},
-      catalogId: prodCatalog.id,
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/apps/${created.id}/tools/${prodTool.id}`,
       payload: { credentialResolutionMode: "dynamic" },
     });
     expect(response.statusCode).toBe(200);

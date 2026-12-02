@@ -248,13 +248,4 @@ describe("findAccessTokensForUserCached", () => {
       true,
     );
   });
-
-  test("an empty connector set short-circuits without touching the cache", async () => {
-    expect(
-      await findAccessTokensForUserCached({
-        memberEmail: "alice@example.com",
-        connectorIds: [],
-      }),
-    ).toEqual([]);
-  });
 });

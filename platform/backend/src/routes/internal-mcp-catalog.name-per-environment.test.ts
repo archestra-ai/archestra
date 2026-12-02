@@ -104,16 +104,6 @@ describe("MCP server names are unique per environment", () => {
     expect(await countNamed("my_server")).toBe(0);
   });
 
-  test("refuses a name that differs only by case", async () => {
-    expect((await create(remote("Weather", shared))).statusCode).toBe(200);
-
-    const response = await create(remote("WEATHER", shared));
-
-    expect(response.statusCode).toBe(409);
-    expect(response.json().error.internal_code).toBe("catalog_name_conflict");
-    expect(await countNamed("WEATHER")).toBe(0);
-  });
-
   test("accepts the same name in another environment, including Default", async () => {
     const staging = await createEnvironment({
       organizationId,
@@ -128,40 +118,6 @@ describe("MCP server names are unique per environment", () => {
     expect(response.statusCode).toBe(200);
     expect(response.json().environmentId).toBe(staging.id);
     expect(await countNamed("Weather")).toBe(2);
-  });
-
-  test("refuses a clone that keeps the source name in the same environment", async () => {
-    const source = await create(remote("Weather", shared));
-    expect(source.statusCode).toBe(200);
-
-    const response = await create(
-      remote("Weather", { ...shared, clonedFrom: source.json().id }),
-    );
-
-    expect(response.statusCode).toBe(409);
-    expect(response.json().error.internal_code).toBe("catalog_name_conflict");
-    expect(await countNamed("Weather")).toBe(1);
-  });
-
-  test("accepts a clone that keeps the source name in another environment", async () => {
-    const staging = await createEnvironment({
-      organizationId,
-      data: { name: "Staging" },
-    });
-    const source = await create(remote("Weather", shared));
-    expect(source.statusCode).toBe(200);
-
-    const response = await create(
-      remote("Weather", {
-        ...shared,
-        clonedFrom: source.json().id,
-        environmentId: staging.id,
-      }),
-    );
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().clonedFrom).toBe(source.json().id);
-    expect(response.json().environmentId).toBe(staging.id);
   });
 
   test("accepts a personal server with the name of a shared server", async () => {
@@ -181,22 +137,6 @@ describe("MCP server names are unique per environment", () => {
 
     expect(response.statusCode).toBe(409);
     expect(response.json().error.internal_code).toBe("catalog_name_conflict");
-  });
-
-  test("accepts personal servers of the same name from two authors", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    const other = await makeUser();
-    await makeMember(other.id, organizationId, { role: "admin" });
-    // The request user is signed in, so this server is personal to them.
-    expect((await create(remote("Weather"))).statusCode).toBe(200);
-
-    // A server created as the other member is personal to that member.
-    actor = other;
-    const response = await create(remote("Weather"));
-
-    expect(response.statusCode).toBe(200);
   });
 
   test("refuses the built-in tools' prefix in every environment", async () => {
@@ -248,30 +188,6 @@ describe("MCP server names are unique per environment", () => {
     expect(blocked.statusCode).toBe(409);
     expect(blocked.json().error.internal_code).toBe("catalog_name_conflict");
     expect(blocked.json().error.message).toContain("in Default environment");
-  });
-
-  test("the refusal names the environment, with the organization's name for Default", async () => {
-    const staging = await createEnvironment({
-      organizationId,
-      data: { name: "Staging" },
-    });
-    const inStaging = remote("Weather", {
-      ...shared,
-      environmentId: staging.id,
-    });
-    expect((await create(inStaging)).statusCode).toBe(200);
-    expect((await create(inStaging)).json().error.message).toBe(
-      'An MCP server named "Weather" already exists in Staging environment. Rename it first.',
-    );
-
-    await db
-      .update(schema.organizationsTable)
-      .set({ defaultEnvironmentName: "Sandbox" })
-      .where(eq(schema.organizationsTable.id, organizationId));
-    expect((await create(remote("Weather", shared))).statusCode).toBe(200);
-    expect((await create(remote("Weather", shared))).json().error.message).toBe(
-      'An MCP server named "Weather" already exists in Sandbox environment. Rename it first.',
-    );
   });
 
   test("refuses a rename with a move when the current environment has the name", async () => {

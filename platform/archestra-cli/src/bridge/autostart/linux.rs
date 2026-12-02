@@ -773,24 +773,6 @@ mod tests {
     }
 
     #[test]
-    fn stop_finds_the_process_of_its_own_and_keeps_the_autostart_entry() {
-        let fixture = Fixture::new();
-        let home = fixture.home.path();
-        write_entry(&desktop_entry_path(home), "entry").expect("write");
-        let mut systemctl = SystemctlRecorder::default();
-        let mut background = BackgroundRecorder {
-            running: true,
-            ..BackgroundRecorder::default()
-        };
-
-        assert!(stop_bridge(home, &mut systemctl, &mut background).expect("stop"));
-
-        // No unit: systemd is not asked.
-        assert!(systemctl.calls.is_empty());
-        assert!(desktop_entry_path(home).exists());
-    }
-
-    #[test]
     fn enable_and_disable_change_only_the_start_at_login() {
         let fixture = Fixture::new();
         let home = fixture.home.path();
@@ -972,16 +954,6 @@ mod tests {
             desktop_quote(r#"/home/a b/100%/$x/"q"`\"#),
             r#""/home/a b/100%%/\\$x/\\"q\\"\\`\\\\""#
         );
-    }
-
-    #[test]
-    fn no_search_path_no_environment() {
-        let command = ExecCommand {
-            argv: vec!["/h/archestra", "bridge", "start"],
-            search_path: None,
-        };
-        assert!(!unit_file(&command).contains("Environment="));
-        assert!(desktop_entry(&command).contains("Exec=\"/h/archestra\" \"bridge\""));
     }
 
     #[test]

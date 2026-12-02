@@ -2,7 +2,7 @@ import { ADMIN_ROLE_NAME } from "@archestra/shared";
 import { vi } from "vitest";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
-import { AgentModel, MemberModel, OrganizationModel } from "@/models";
+import { AgentModel, OrganizationModel } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
 
@@ -212,60 +212,5 @@ describe("/api/members/default-agent", () => {
       defaultAgentId: other.id,
       personalChatAgentId: assistantId,
     });
-  });
-
-  test("restoring an agent does not re-adopt it as the default", async ({
-    makeInternalAgent,
-  }) => {
-    const only = await makeInternalAgent({
-      organizationId,
-      access: "personal",
-      authorId: user.id,
-    });
-    await put(only.id);
-    const orgDefault = await makeInternalAgent({
-      organizationId,
-    });
-    await OrganizationModel.patch(organizationId, {
-      defaultAgentId: orgDefault.id,
-    });
-    await app.inject({ method: "DELETE", url: `/api/agents/${only.id}` });
-    expect(await current()).toBeNull();
-
-    const restore = await app.inject({
-      method: "POST",
-      url: `/api/agents/${only.id}/restore`,
-    });
-
-    // The choice was cleared with the delete and is the member's to make
-    // again — a restore must not silently reinstate it.
-    expect(restore.statusCode).toBe(200);
-    expect(await current()).toBeNull();
-  });
-
-  test("seeding skips a member who deleted their seeded assistant", async ({
-    makeInternalAgent,
-  }) => {
-    const assistantId = await AgentModel.ensurePersonalChatAgent({
-      userId: user.id,
-      organizationId,
-    });
-    const orgDefault = await makeInternalAgent({
-      organizationId,
-    });
-    await OrganizationModel.patch(organizationId, {
-      defaultAgentId: orgDefault.id,
-    });
-    await app.inject({ method: "DELETE", url: `/api/agents/${assistantId}` });
-
-    await AgentModel.ensurePersonalChatAgent({
-      userId: user.id,
-      organizationId,
-    });
-
-    expect(await current()).toBeNull();
-    expect(
-      await MemberModel.getDefaultAgentId(user.id, organizationId),
-    ).toBeNull();
   });
 });

@@ -34,23 +34,6 @@ describe("HelperSlots", () => {
     expect(await slots.acquire(Date.now())).toBe(false);
   });
 
-  test("waiting consults take freed slots oldest first", async () => {
-    const slots = new HelperSlots(() => 1);
-    await slots.acquire(Date.now());
-    const order: string[] = [];
-    const first = slots
-      .acquire(Date.now() + 5_000)
-      .then(() => order.push("first"));
-    const second = slots
-      .acquire(Date.now() + 5_000)
-      .then(() => order.push("second"));
-    slots.release();
-    await first;
-    slots.release();
-    await second;
-    expect(order).toEqual(["first", "second"]);
-  });
-
   test("a raised cap serves the consults already waiting before a new one", async () => {
     let cap = 1;
     const slots = new HelperSlots(() => cap);

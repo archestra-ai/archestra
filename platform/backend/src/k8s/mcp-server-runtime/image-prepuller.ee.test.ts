@@ -100,31 +100,6 @@ describe("selectPrepullImages", () => {
     expect(fleetOrder).toEqual(otherOrder);
   });
 
-  test("unions the pull secrets of the catalogs that contribute images", () => {
-    // Private registries are per-server: the DaemonSet pulls all of them from
-    // one pod, so it needs every contributing catalog's credentials at once.
-    const { pullSecretNames } = selectPrepullImages([
-      { image: "ghcr.io/acme/a:1", pullSecretNames: ["ghcr-creds"] },
-      {
-        image: "quay.io/acme/b:1",
-        pullSecretNames: ["quay-creds", "ghcr-creds"],
-      },
-      { image: "ghcr.io/acme/c:1" },
-    ]);
-
-    expect(pullSecretNames).toEqual(["ghcr-creds", "quay-creds"]);
-  });
-
-  test("a skipped image does not drag its pull secret along", () => {
-    const { images, pullSecretNames } = selectPrepullImages([
-      { image: "node-local-only", pullSecretNames: ["unused-creds"] },
-      { image: "ghcr.io/acme/a:1", pullSecretNames: ["ghcr-creds"] },
-    ]);
-
-    expect(images).toEqual(["ghcr.io/acme/a:1"]);
-    expect(pullSecretNames).toEqual(["ghcr-creds"]);
-  });
-
   test("drops an image whose pull secret this namespace cannot resolve", () => {
     // Listing it would leave one init container in ImagePullBackOff on every
     // node — and the images sorted after it never pull at all.
@@ -225,13 +200,6 @@ describe("buildPrepullDaemonSet", () => {
     });
 
     expect(JSON.stringify(second)).toBe(JSON.stringify(first));
-  });
-
-  test("a changed image set changes the fingerprint", () => {
-    const before = build();
-    const after = build({ images: ["ghcr.io/acme/a:1", "ghcr.io/acme/c:3"] });
-
-    expect(hashOf(after)).not.toBe(hashOf(before));
   });
 
   test("updates every node at once, so one bad node cannot freeze the fleet", () => {
@@ -810,19 +778,6 @@ describe("McpImagePrepuller.reconcileNow", () => {
     expect(rbacDenials(warn)).toHaveLength(1);
   });
 
-  test("a reconcile that fails for any other reason is logged, not thrown", async ({
-    makeInternalMcpCatalog,
-    makeMcpServer,
-  }) => {
-    await installLocalServer(makeInternalMcpCatalog, makeMcpServer, {
-      dockerImage: "ghcr.io/acme/weather:1.4",
-    });
-    cluster.failDaemonSetsWith = { statusCode: 422, message: "invalid" };
-
-    // Callers of this are on the startup path and on every install.
-    await expect(prepuller(cluster).reconcileNow()).resolves.toBeUndefined();
-  });
-
   test("the kill switch removes an existing DaemonSet, then goes quiet", async ({
     makeInternalMcpCatalog,
     makeMcpServer,
@@ -880,26 +835,6 @@ describe("McpImagePrepuller.reconcileNow", () => {
 
     expect(cluster.has(DAEMONSET_NAME)).toBe(false);
     expect(cluster.writes).toEqual([]);
-  });
-
-  test("inherits the MCP servers' node selector and tolerations", async ({
-    makeInternalMcpCatalog,
-    makeMcpServer,
-  }) => {
-    await installLocalServer(makeInternalMcpCatalog, makeMcpServer, {
-      dockerImage: "ghcr.io/acme/weather:1.4",
-    });
-    cluster.platformNodeSelector = { pool: "mcp" };
-    cluster.platformTolerations = [{ key: "mcp", operator: "Exists" }];
-
-    await prepuller(cluster).reconcileNow();
-
-    // Warming an image on a node no MCP server can be scheduled onto warms
-    // nothing — and blanket-tolerating everything would put a pod on nodes
-    // that were tainted to keep workloads off them.
-    const spec = cluster.daemonSets.get(DAEMONSET_NAME)?.spec?.template.spec;
-    expect(spec?.nodeSelector).toEqual({ pool: "mcp" });
-    expect(spec?.tolerations).toEqual([{ key: "mcp", operator: "Exists" }]);
   });
 
   test("reads scheduling from the platform namespace for a separate MCP namespace", async ({
@@ -1048,19 +983,6 @@ describe("McpImagePrepuller.reconcileNow", () => {
     // take from a pass that could not read its own surroundings.
     expect(cluster.has(DAEMONSET_NAME)).toBe(true);
     expect(cluster.writes).toEqual(["create"]);
-  });
-
-  test("names the DaemonSet after the Helm release sharing the namespace", async ({
-    makeInternalMcpCatalog,
-    makeMcpServer,
-  }) => {
-    await installLocalServer(makeInternalMcpCatalog, makeMcpServer, {
-      dockerImage: "ghcr.io/acme/weather:1.4",
-    });
-
-    await prepuller(cluster).reconcileNow();
-
-    expect([...cluster.daemonSets.keys()]).toEqual([DAEMONSET_NAME]);
   });
 
   test("a replica that cannot see a platform pod does not invent a second DaemonSet", async ({

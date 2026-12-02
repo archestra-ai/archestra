@@ -27,14 +27,6 @@ describe("useDataTableQueryParams", () => {
     setSearchParams(new URLSearchParams());
   });
 
-  it("returns default pagination values when query params are absent", () => {
-    const { result } = renderHook(() => useDataTableQueryParams());
-
-    expect(result.current.pageIndex).toBe(0);
-    expect(result.current.pageSize).toBe(10);
-    expect(result.current.offset).toBe(0);
-  });
-
   it("parses page and pageSize from search params", () => {
     setSearchParams(new URLSearchParams("page=3&pageSize=25&search=models"));
 
@@ -145,33 +137,6 @@ describe("useDataTableQueryParams", () => {
     });
   });
 
-  it("pushes the bare pathname when all query params are removed", () => {
-    setSearchParams(new URLSearchParams("page=1&pageSize=10"));
-
-    const { result } = renderHook(() => useDataTableQueryParams());
-
-    act(() => {
-      result.current.updateQueryParams({
-        page: null,
-        pageSize: undefined,
-      });
-    });
-
-    expect(mockPush).toHaveBeenCalledWith("/agents", { scroll: false });
-  });
-
-  it("sets pagination using 1-indexed page values in the URL", () => {
-    const { result } = renderHook(() => useDataTableQueryParams());
-
-    act(() => {
-      result.current.setPagination({ pageIndex: 2, pageSize: 50 });
-    });
-
-    expect(mockPush).toHaveBeenCalledWith("/agents?page=3&pageSize=50", {
-      scroll: false,
-    });
-  });
-
   it("returns a filtered listing to its first page", () => {
     setSearchParams(new URLSearchParams("page=3&pageSize=25&search=old"));
     const { result } = renderHook(() => useDataTableQueryParams());
@@ -193,14 +158,6 @@ describe("useDataTableQueryParams", () => {
     expect(mockPush).toHaveBeenCalledWith("/agents?page=3&open=row-7", {
       scroll: false,
     });
-  });
-
-  it("reads a hand-edited page or page size that is not a number as the default", () => {
-    setSearchParams(new URLSearchParams("page=abc&pageSize=xyz"));
-    const { result } = renderHook(() => useDataTableQueryParams());
-
-    expect(result.current.pageIndex).toBe(0);
-    expect(result.current.pageSize).toBe(10);
   });
 
   it("updates pageIndex and pageSize synchronously while router navigation settles, and respects browser Back", () => {

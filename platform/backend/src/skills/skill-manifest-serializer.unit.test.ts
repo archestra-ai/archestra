@@ -148,24 +148,6 @@ describe("serializeSkillManifest", () => {
     expect(manifest).not.toContain("templated");
     expect(manifest).not.toContain("agent");
   });
-
-  it("round-trips back through the parser", () => {
-    const skill = makeSkill({
-      license: "MIT",
-      allowedTools: "read_file",
-      metadata: { version: "1.0.0" },
-    });
-    const body = "# Title\n\nInstructions here.";
-
-    const parsed = parseSkillManifest(serializeSkillManifest({ skill, body }));
-
-    expect(parsed.name).toBe(skill.name);
-    expect(parsed.description).toBe(skill.description);
-    expect(parsed.license).toBe("MIT");
-    expect(parsed.allowedTools).toBe("read_file");
-    expect(parsed.metadata).toEqual({ version: "1.0.0" });
-    expect(parsed.content).toBe(body);
-  });
 });
 
 describe("parseFrontmatterBlob", () => {

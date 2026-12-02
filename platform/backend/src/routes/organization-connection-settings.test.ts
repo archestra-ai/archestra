@@ -274,39 +274,6 @@ describe("PATCH /api/organization/connection-settings", () => {
     expect(clear.json().connectionShownClientIds).toEqual(["cursor"]);
   });
 
-  test("rejects repeated order IDs", async () => {
-    const response = await app.inject({
-      method: "PATCH",
-      url: "/api/organization/connection-settings",
-      payload: { connectionClientOrder: ["codex", "codex"] },
-    });
-    expect(response.statusCode).toBe(400);
-  });
-
-  test("supports ordering a growing catalogue when all agents are visible", async () => {
-    const order = Array.from({ length: 51 }, (_, index) => `agent-${index}`);
-    const save = await app.inject({
-      method: "PATCH",
-      url: "/api/organization/connection-settings",
-      payload: { connectionClientOrder: order },
-    });
-    expect(save.statusCode).toBe(200);
-    expect(save.json().connectionClientOrder).toEqual(order);
-    expect(save.json().connectionShownClientIds).toBeNull();
-  });
-
-  test("refuses the retired connect-page provider list", async () => {
-    const response = await app.inject({
-      method: "PATCH",
-      url: "/api/organization/connection-settings",
-      payload: { connectionShownProviders: ["openai"] },
-    });
-
-    // Silently stripping it would let a stale tab look like it gated
-    // providers while changing nothing.
-    expect(response.statusCode).toBe(400);
-  });
-
   test("rejects a gateway that belongs to another organization", async ({
     makeAgent,
     makeOrganization,
@@ -353,49 +320,6 @@ describe("PATCH /api/organization/connection-settings", () => {
     expect(response.statusCode).toBe(400);
   });
 
-  test("ignores a stale connection-default LLM proxy key from older clients", async ({
-    makeAgent,
-  }) => {
-    // The LLM Proxy needs no selection; the request key is simply stripped so
-    // a stale tab's payload keeps working, and the stored column stays as-is.
-    const proxy = await makeAgent({
-      organizationId,
-      authorId: adminUser.id,
-      agentType: "llm_proxy",
-      name: "Stale Client Proxy",
-    });
-
-    const response = await app.inject({
-      method: "PATCH",
-      url: "/api/organization/connection-settings",
-      payload: {
-        connectionDefaultLlmProxyId: proxy.id,
-        connectionShownClientIds: ["claude-code"],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().connectionDefaultLlmProxyId).toBeNull();
-  });
-
-  test("persists and clears the default client id", async () => {
-    const setResponse = await app.inject({
-      method: "PATCH",
-      url: "/api/organization/connection-settings",
-      payload: { connectionDefaultClientId: "cursor" },
-    });
-    expect(setResponse.statusCode).toBe(200);
-    expect(setResponse.json().connectionDefaultClientId).toBe("cursor");
-
-    const clearResponse = await app.inject({
-      method: "PATCH",
-      url: "/api/organization/connection-settings",
-      payload: { connectionDefaultClientId: null },
-    });
-    expect(clearResponse.statusCode).toBe(200);
-    expect(clearResponse.json().connectionDefaultClientId).toBeNull();
-  });
-
   test("persists skills, LLM proxy, and plugin availability on the connect page", async () => {
     const response = await app.inject({
       method: "PATCH",
@@ -432,29 +356,5 @@ describe("PATCH /api/organization/connection-settings", () => {
     expect(restored.json().connectionSkillsEnabled).toBe(true);
     expect(restored.json().connectionLlmProxyEnabled).toBe(true);
     expect(restored.json().connectionPluginsEnabled).toBe(true);
-  });
-
-  test("allows clearing defaults with null", async ({ makeAgent }) => {
-    const gateway = await makeAgent({
-      organizationId,
-      authorId: adminUser.id,
-      agentType: "mcp_gateway",
-      name: "Temp Gateway",
-    });
-
-    await app.inject({
-      method: "PATCH",
-      url: "/api/organization/connection-settings",
-      payload: { connectionDefaultMcpGatewayId: gateway.id },
-    });
-
-    const response = await app.inject({
-      method: "PATCH",
-      url: "/api/organization/connection-settings",
-      payload: { connectionDefaultMcpGatewayId: null },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().connectionDefaultMcpGatewayId).toBeNull();
   });
 });

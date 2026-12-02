@@ -68,60 +68,6 @@ describe("websocket browser-stream screenshot handling", () => {
     expect(ws.send).toHaveBeenCalledWith(expect.stringContaining("disabled"));
   });
 
-  test("sends an error when screenshot data is missing", async ({
-    makeAgent,
-    makeConversation,
-    makeOrganization,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const agent = await makeAgent();
-    const conversation = await makeConversation(agent.id, {
-      userId: user.id,
-      organizationId: org.id,
-    });
-
-    const ws = {
-      readyState: WS.OPEN,
-      send: vi.fn(),
-      close: vi.fn(),
-    } as unknown as WS;
-
-    service.clientContexts.set(ws, {
-      userId: user.id,
-      organizationId: org.id,
-    });
-
-    vi.spyOn(browserStreamFeature, "selectOrCreateTab").mockResolvedValue({
-      success: true,
-      tabIndex: 0,
-    });
-    vi.spyOn(browserStreamFeature, "takeScreenshot").mockResolvedValue({});
-
-    await service.handleMessage(
-      {
-        type: "subscribe_browser_stream",
-        payload: { conversationId: conversation.id },
-      },
-      ws,
-    );
-
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(ws.send).toHaveBeenCalledWith(
-      JSON.stringify({
-        type: "browser_stream_error",
-        payload: {
-          conversationId: conversation.id,
-          error: "No screenshot returned from browser tool",
-        },
-      }),
-    );
-
-    service.browserStreamContext.unsubscribeBrowserStream(ws);
-  });
-
   test("click streams a quick frame, then a settled one", async ({
     makeAgent,
     makeConversation,

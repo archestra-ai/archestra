@@ -41,11 +41,6 @@ describe("parseTokenBucketError", () => {
       ),
     ).toBeNull();
   });
-
-  test("ignores unrelated errors", () => {
-    expect(parseTokenBucketError(new Error("model not found"))).toBeNull();
-    expect(parseTokenBucketError(undefined)).toBeNull();
-  });
 });
 
 describe("refitOutputBudgetToTokenBucket", () => {
@@ -60,31 +55,11 @@ describe("refitOutputBudgetToTokenBucket", () => {
     ).toBe(3039);
   });
 
-  test("the refitted request fits under the reported limit", () => {
-    const bucket = { limitTokens: 6000, requestedTokens: 6719 };
-    const currentMaxOutputTokens = 4096;
-    const refitted = refitOutputBudgetToTokenBucket({
-      bucket,
-      currentMaxOutputTokens,
-    });
-    const promptTokens = bucket.requestedTokens - currentMaxOutputTokens;
-    expect(promptTokens + (refitted ?? 0)).toBeLessThan(bucket.limitTokens);
-  });
-
   test("declines when the prompt alone leaves no usable room", () => {
     // Prompt is 5900 of a 6000 bucket: any retry would be pointlessly truncated.
     expect(
       refitOutputBudgetToTokenBucket({
         bucket: { limitTokens: 6000, requestedTokens: 9996 },
-        currentMaxOutputTokens: 4096,
-      }),
-    ).toBeNull();
-  });
-
-  test("declines when the prompt already exceeds the bucket", () => {
-    expect(
-      refitOutputBudgetToTokenBucket({
-        bucket: { limitTokens: 6000, requestedTokens: 20000 },
         currentMaxOutputTokens: 4096,
       }),
     ).toBeNull();

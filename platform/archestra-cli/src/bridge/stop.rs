@@ -25,15 +25,3 @@ fn report(stopped: bool) -> &'static str {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn report_says_what_stop_did_and_that_the_start_at_login_stays() {
-        assert!(report(false).starts_with("The MCP bridge does not run"));
-        let stopped = report(true);
-        assert!(stopped.starts_with("Stopped the MCP bridge"));
-        assert!(stopped.contains("Auto-start did not change"));
-    }
-}

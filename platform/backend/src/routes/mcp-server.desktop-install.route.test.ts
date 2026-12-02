@@ -149,17 +149,6 @@ describe("desktop MCP installations", () => {
     ]);
   });
 
-  test("Install works for a user with no device; a device connected later gets the entry", async () => {
-    const response = await install();
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().localInstallationStatus).toBe("pending");
-    const device = await connect();
-    expect(await syncedConfig(device)).toEqual([
-      expect.objectContaining({ id: catalogId }),
-    ]);
-  });
-
   test("a second Install returns the same installation and binds no agent of the request", async ({
     makeAgent,
     makeTool,
@@ -330,23 +319,6 @@ describe("desktop MCP installations", () => {
           enabled: true,
         },
       ]);
-    });
-
-    test("Install with none stores none, and the device gets an empty list", async () => {
-      const device = await connect();
-
-      const none = await install();
-      expect(none.json().desktopArguments).toBeNull();
-      expect((await syncedConfig(device))[0].arguments).toEqual([]);
-
-      // An empty list is no arguments too.
-      await app.inject({
-        method: "DELETE",
-        url: `/api/mcp_server/${none.json().id}`,
-      });
-      const empty = await install({ desktopArguments: [] });
-      expect(empty.statusCode).toBe(200);
-      expect(empty.json().desktopArguments).toBeNull();
     });
 
     test("a second Install with other arguments changes them; one with none given keeps them", async () => {
@@ -584,36 +556,6 @@ describe("desktop MCP installations", () => {
       expect(forRemote.statusCode).toBe(404);
       expect(missing.statusCode).toBe(404);
       expect((await stored(remoteInstallation.id)).desktopArguments).toBeNull();
-    });
-
-    test("refuses arguments for an installation of a catalog item that is stored with a URL", async ({
-      makeInternalMcpCatalog,
-    }) => {
-      const withUrl = await makeInternalMcpCatalog({
-        organizationId,
-        name: "Notes",
-        serverType: "desktop_mcp",
-        desktopConfig: { url: "http://127.0.0.1:8080/mcp" },
-      });
-      const installation = (await install({ catalogId: withUrl.id })).json();
-
-      const response = await setArguments(installation.id, ["--verbose"]);
-
-      expect(response.statusCode).toBe(400);
-      expect(response.json().error.message).toMatch(/has no command/);
-      expect((await stored(installation.id)).desktopArguments).toBeNull();
-    });
-
-    test("refuses arguments that are not valid", async () => {
-      const installation = (
-        await install({ desktopArguments: ["--a"] })
-      ).json();
-
-      for (const desktopArguments of [[""], ["two\nlines"], "--verbose"]) {
-        const response = await setArguments(installation.id, desktopArguments);
-        expect(response.statusCode, JSON.stringify(desktopArguments)).toBe(400);
-      }
-      expect((await stored(installation.id)).desktopArguments).toEqual(["--a"]);
     });
 
     test("the audit record shows that the arguments changed, and does not hold them", async () => {

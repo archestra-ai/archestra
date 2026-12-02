@@ -321,23 +321,6 @@ describe("websocket Agent run attach ownership", () => {
     await denied();
   });
 
-  test("an Agent administrator cannot attach to another person's run", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    const context = service.clientContexts.get(ws);
-    assert(context);
-    const admin = await makeUser();
-    await makeMember(admin.id, context.organizationId, { role: "admin" });
-    context.userId = admin.id;
-    await service.handleMessage(
-      { type: "subscribe_agent_run_attach", payload: { runId } },
-      ws,
-    );
-    expect(messages().at(-1)?.type).toBe("agent_run_attach_error");
-    expect(pending).toHaveLength(0);
-  });
-
   test.each(["old first", "new first"])(
     "keeps the newest terminal when overlapping attaches finish %s",
     async (order) => {

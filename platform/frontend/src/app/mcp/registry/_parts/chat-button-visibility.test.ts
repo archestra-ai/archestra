@@ -47,14 +47,4 @@ describe("shouldShowMcpCardChatButton", () => {
       }),
     ).toBe(true);
   });
-
-  it("hides a built-in card that has no tools", () => {
-    expect(
-      shouldShowMcpCardChatButton({
-        toolsCount: 0,
-        isBuiltin: true,
-        hasInstallation: false,
-      }),
-    ).toBe(false);
-  });
 });

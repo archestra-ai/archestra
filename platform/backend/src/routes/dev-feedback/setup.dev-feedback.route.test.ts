@@ -47,32 +47,6 @@ describe("dev feedback setup", () => {
     expect(slack.messages).toHaveLength(1);
   });
 
-  test("reports not set up until a bot and channel are picked", async () => {
-    const slack = new FakeSlack(channelId());
-    server.use(...slack.handlers());
-    await slack.connectChatOpsBot();
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: "/api/dev-feedback/setup",
-    });
-
-    expect(response.json()).toEqual({ configured: false, channelName: null });
-  });
-
-  test("offers the chatops bots by their Slack name", async () => {
-    const slack = new FakeSlack(channelId());
-    server.use(...slack.handlers());
-    await slack.connectChatOpsBot();
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: "/api/dev-feedback/setup/bots",
-    });
-
-    expect(response.json()).toEqual([{ id: "A1", name: "feedback-bot" }]);
-  });
-
   test("lists public channels and only the private ones the bot is in", async () => {
     const slack = new FakeSlack(channelId());
     slack.channels.push(

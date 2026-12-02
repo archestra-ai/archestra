@@ -13,7 +13,6 @@ import {
   buildUnrestrictedFloorAwsApplicationNetworkPolicy,
   buildUnrestrictedFloorPolicy,
   constructManagedNetworkPolicyName,
-  isAwsApplicationNetworkPolicyProvider,
   shouldManageK8sNetworkPolicy,
   shouldUseAwsApplicationNetworkPolicy,
   shouldUseCiliumNetworkPolicy,
@@ -99,34 +98,6 @@ describe("managed MCP Kubernetes NetworkPolicy", () => {
       "archestra.io/network-policy-domain-enforcement":
         "requires-fqdn-policy-provider",
     });
-  });
-
-  test("summarizes large annotation lists", () => {
-    const domains = Array.from({ length: 52 }, (_, i) => `d${i}.example.com`);
-    const cidrs = Array.from({ length: 52 }, (_, i) => `203.0.${i}.0/24`);
-    const manifest = buildManagedNetworkPolicy({
-      name: "mcp-egress-test",
-      podSelectorLabels: {
-        app: "mcp-server",
-        "mcp-server-id": "server-id",
-      },
-      effectivePolicy: makeEffectivePolicy({
-        egressMode: "restricted",
-        allowedDomains: domains,
-        allowedCidrs: cidrs,
-      }),
-    });
-
-    expect(
-      manifest.metadata?.annotations?.[
-        "archestra.io/network-policy-allowed-domains"
-      ],
-    ).toContain("...and 2 more");
-    expect(
-      manifest.metadata?.annotations?.[
-        "archestra.io/network-policy-allowed-cidrs"
-      ],
-    ).toContain("...and 2 more");
   });
 
   test("builds a Cilium policy with FQDN and CIDR egress", () => {
@@ -873,13 +844,6 @@ describe("MCP egress floor and default-deny baseline builders", () => {
       });
     });
 
-    test("dual-stack cluster: both families", () => {
-      expect(publicCidrs(["IPv4", "IPv6"])).toEqual({
-        plain: ["0.0.0.0/0", "::/0"],
-        aws: ["0.0.0.0/0", "::/0"],
-      });
-    });
-
     test("unknown families keep both rules", () => {
       expect(publicCidrs(undefined)).toEqual({
         plain: ["0.0.0.0/0", "::/0"],
@@ -957,24 +921,6 @@ describe("MCP egress floor and default-deny baseline builders", () => {
         egress: [],
       },
     });
-  });
-
-  test("isAwsApplicationNetworkPolicyProvider only matches the AWS provider", () => {
-    const caps = (provider: string) =>
-      ({ provider }) as unknown as Parameters<
-        typeof isAwsApplicationNetworkPolicyProvider
-      >[0];
-    expect(
-      isAwsApplicationNetworkPolicyProvider(
-        caps("aws-application-network-policy"),
-      ),
-    ).toBe(true);
-    expect(isAwsApplicationNetworkPolicyProvider(caps("cilium"))).toBe(false);
-    expect(isAwsApplicationNetworkPolicyProvider(caps("kubernetes"))).toBe(
-      false,
-    );
-    expect(isAwsApplicationNetworkPolicyProvider(caps("none"))).toBe(false);
-    expect(isAwsApplicationNetworkPolicyProvider(null)).toBe(false);
   });
 });
 

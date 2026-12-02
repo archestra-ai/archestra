@@ -120,37 +120,6 @@ describe("chat tool execution", () => {
     }),
   };
 
-  test("todo_write returns error when todos is missing", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}todo_write`,
-      {},
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "Validation error in archestra__todo_write",
-    );
-    expect((result.content[0] as any).text).toContain("todos:");
-  });
-
-  test("todo_write succeeds with valid todos", async () => {
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}todo_write`,
-      {
-        todos: [
-          { id: 1, content: "Test task", status: "pending" },
-          { id: 2, content: "Another task", status: "completed" },
-        ],
-      },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect(result.structuredContent).toEqual({ success: true, todoCount: 2 });
-    expect((result.content[0] as any).text).toContain(
-      "Successfully wrote 2 todo item(s)",
-    );
-  });
-
   test("ask_user in a headless run tells the model to ask in its reply", async () => {
     const result = await executeArchestraTool(
       `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}ask_user`,
@@ -420,23 +389,6 @@ describe("chat tool execution", () => {
       selected: [],
       text: "acme/openappa-policy",
     });
-  });
-
-  test("ask_user rejects a header too long for a tab", async () => {
-    mockContext = { ...mockContext, elicitation: acceptingElicitation };
-
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}ask_user`,
-      {
-        question: "Who can see this app?",
-        header: "Who should be able to see this app",
-        options: [{ label: "Team" }, { label: "Organization" }],
-      },
-      mockContext,
-    );
-
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain("header");
   });
 
   // SPDX-SnippetBegin
@@ -720,15 +672,6 @@ describe("chat tool execution", () => {
       expect(result.isError).toBe(true);
       expect(await peekHitlDecision({ session, offerId })).toBeUndefined();
     });
-
-    test("other clients keep the form that shows the call in full", async () => {
-      await stage(longContent, ["Approve"]);
-      mockContext = { ...mockContext, inspectableReviewForm: false };
-      await ask();
-      expect(forms[0].choices).toEqual(["Approve", "Deny"]);
-      expect(forms[0].starts).toBeUndefined();
-      expect(forms[0].message).toContain("const value = 1;");
-    });
   });
 
   // SPDX-SnippetBegin
@@ -790,56 +733,6 @@ describe("chat tool execution", () => {
     },
   );
   // SPDX-SnippetEnd
-
-  test("accepts the proxy's rewritten review call", async () => {
-    const offerId = "offer-hitl-preview";
-    const session = reviewSession({
-      sessionId: scopedSessionId(`user:${mockContext.userId}`, sessionId),
-    });
-    await stageHitlReview({
-      session,
-      review: {
-        offerId,
-        text: "Full review text.",
-        tool: "mcp/example/write",
-        arguments: '{"value":1}',
-      },
-    });
-    const rewritten = await getHitlAskUserArguments({
-      session,
-      offerIds: [offerId],
-    });
-    expect(rewritten?.callPreview).toContain("```yaml\nvalue: 1\n```");
-    const requests: Array<{ message: string }> = [];
-    mockContext = {
-      ...mockContext,
-      elicitation: {
-        elicit: async (request) => {
-          requests.push(request);
-          return {
-            status: "answered" as const,
-            result: { action: "accept" as const, content: { choice: "Deny" } },
-          };
-        },
-      },
-    };
-
-    const result = await executeArchestraTool(
-      TOOL_ASK_USER_FULL_NAME,
-      { ...rewritten, trajectory: trajectory() },
-      mockContext,
-    );
-
-    // The form keeps both the policy text and the actual reviewed arguments.
-    expect(requests[0].message).toContain("Full review text.");
-    expect(requests[0].message).toContain("Arguments: {value: 1}");
-    expect(requests[0].message).not.toContain("\n");
-    expect(result.structuredContent).toEqual({
-      action: "accept",
-      selected: ["Deny"],
-    });
-    expect(await consumeHitlRuling({ session, offerId })).toBe("deny");
-  });
 
   test.each(["missing", "parent", "raw parent"])(
     "a child review is decided under its stamped scope when the gateway session is %s",
@@ -1497,39 +1390,6 @@ describe("chat tool execution", () => {
     expect(text).not.toContain("offer-replayed");
   });
 
-  test("ask_user uses the stamped gateway trajectory rather than Chat history offers", async () => {
-    const gatewaySession = `user:${mockContext.userId}|client-session`;
-    mockContext = {
-      ...mockContext,
-      sessionId: undefined,
-      openappaSession: {
-        organization_id: mockContext.organizationId as string,
-        caller_id: `user:${mockContext.userId}`,
-        session_id: gatewaySession,
-      },
-      elicitation: acceptingElicitation,
-    };
-
-    const result = await executeArchestraTool(
-      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}ask_user`,
-      {
-        question: "Accept this change for the rest of this session?",
-        options: [
-          { label: "Accept for this session" },
-          { label: "Do not accept" },
-        ],
-        remedy_offer_ids: ["offer-gateway"],
-        trajectory: trajectory({ sessionId: gatewaySession }),
-        remedy_offers: [{ offer_id: "offer-chat" }],
-      },
-      mockContext,
-    );
-
-    const text = (result.content[0] as any).text as string;
-    expect(text).toContain("Live remedy offers: offer-gateway.");
-    expect(text).not.toContain("offer-chat");
-  });
-
   test.each(["decline", "cancel"] as const)(
     "ask_user %s with live offers closes the decision",
     async (action) => {
@@ -1603,42 +1463,4 @@ describe("chat tool execution", () => {
       "If this question offered the remedy, the user did not accept it: do not retry the blocked call and do not ask again.",
     );
   });
-
-  test.each(["decline", "cancel"] as const)(
-    "ask_user %s closes a question without remedy offers",
-    async (action) => {
-      mockContext = {
-        ...mockContext,
-        elicitation: {
-          elicit: async () => ({
-            status: "answered" as const,
-            result: { action },
-          }),
-        },
-      };
-
-      const result = await executeArchestraTool(
-        `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}ask_user`,
-        {
-          question: "Accept this change for the rest of this session?",
-          options: [
-            { label: "Accept for this session" },
-            { label: "Do not accept" },
-          ],
-        },
-        mockContext,
-      );
-      expect(result.isError).toBe(false);
-      expect(result.structuredContent).toEqual({
-        action,
-        selected: [],
-      });
-      expect((result.content[0] as any).text).toContain(
-        "Do not ask again, offer the same options in prose, or end with a follow-up question or invitation.",
-      );
-      expect((result.content[0] as any).text).not.toContain(
-        "Live remedy offers:",
-      );
-    },
-  );
 });

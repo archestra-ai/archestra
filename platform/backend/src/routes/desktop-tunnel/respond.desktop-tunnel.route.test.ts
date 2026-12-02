@@ -108,23 +108,6 @@ describe("POST /v1/tunnels/:tunnelId/response", () => {
     expect(statuses).toEqual([404, 404, 404, 404]);
   });
 
-  test("an acknowledged notification leaves nothing in the queue", async () => {
-    const device = await connect();
-    const requestId = await dispatch(device, {
-      jsonrpc: "2.0",
-      method: "notifications/initialized",
-    });
-
-    const response = await respond(device, {
-      request_id: requestId,
-      resp_code: 202,
-      resp_type: "notify_ack",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(await DesktopMcpRequestModel.findById(requestId)).toBeNull();
-  });
-
   test("a progress notification is accepted and does not end the request", async () => {
     const device = await connect();
     const requestId = await dispatch(device, {

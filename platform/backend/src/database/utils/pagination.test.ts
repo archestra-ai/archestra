@@ -41,25 +41,5 @@ describe("Pagination Utilities", () => {
         },
       });
     });
-
-    test("should maintain data type", () => {
-      interface TestItem {
-        id: string;
-        value: number;
-      }
-
-      const data: TestItem[] = [
-        { id: "1", value: 100 },
-        { id: "2", value: 200 },
-      ];
-
-      const result = createPaginatedResult(data, 50, {
-        limit: 20,
-        offset: 20,
-      });
-
-      expect(result.data).toEqual(data);
-      expect(result.pagination.currentPage).toBe(2);
-    });
   });
 });

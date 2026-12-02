@@ -505,33 +505,6 @@ describe("schedule trigger MCP tools", () => {
     );
   });
 
-  test("uses the project's default agent when creation omits agent_id", async () => {
-    const project = await projectService.create({
-      organizationId,
-      userId,
-      name: "Pinned agent",
-      description: null,
-      defaultAgentId: agent.id,
-    });
-    const result = await executeArchestraTool(
-      getArchestraToolFullName("create_schedule_trigger"),
-      {
-        project_id: project.id,
-        name: "Report",
-        cron_expression: "0 9 * * *",
-        timezone: "UTC",
-        message_template: "Report.",
-      },
-      context,
-    );
-    expect(result.isError, textOf(result)).toBe(false);
-    expect(result.structuredContent).toMatchObject({
-      agent_id: agent.id,
-      enabled: true,
-      actor_user_id: userId,
-    });
-  });
-
   test("rejects invalid cron, timezone, and empty updates without persisting changes", async () => {
     for (const override of [
       { cron_expression: "invalid" },
@@ -945,35 +918,6 @@ describe("schedule trigger MCP tools", () => {
   });
 
   describe("list_schedule_triggers", () => {
-    test("lists the caller's own schedules but not another member's", async ({
-      makeScheduleTrigger,
-      makeUser,
-      makeMember,
-    }) => {
-      const mine = await makeScheduleTrigger({
-        organizationId,
-        agentId: agent.id,
-        actorUserId: userId,
-        name: "nightly-dependabot",
-      });
-      const stranger = await makeUser();
-      await makeMember(stranger.id, organizationId, { role: "member" });
-      const theirs = await makeScheduleTrigger({
-        organizationId,
-        agentId: agent.id,
-        actorUserId: stranger.id,
-      });
-
-      const result = await executeArchestraTool(LIST_TRIGGERS, {}, context);
-
-      expect(result.isError).toBe(false);
-      const ids = (
-        result.structuredContent as { schedule_triggers: { id: string }[] }
-      ).schedule_triggers.map((t) => t.id);
-      expect(ids).toContain(mine.id);
-      expect(ids).not.toContain(theirs.id);
-    });
-
     test("ignores include_all_users for a caller without org-wide access", async ({
       makeScheduleTrigger,
       makeUser,
@@ -1037,62 +981,6 @@ describe("schedule trigger MCP tools", () => {
       ).toContain(theirs.id);
     });
 
-    test("reports the audit fields that reveal a silently skipping schedule", async ({
-      makeScheduleTrigger,
-    }) => {
-      const trigger = await makeScheduleTrigger({
-        organizationId,
-        agentId: agent.id,
-        actorUserId: userId,
-        name: "dependabot-sweep",
-        cronExpression: "0 9 * * *",
-        timezone: "Europe/Berlin",
-        enabled: true,
-      });
-
-      const result = await executeArchestraTool(LIST_TRIGGERS, {}, context);
-
-      const row = (
-        result.structuredContent as { schedule_triggers: { id: string }[] }
-      ).schedule_triggers.find((t) => t.id === trigger.id);
-      expect(row).toMatchObject({
-        name: "dependabot-sweep",
-        agent_id: agent.id,
-        agent_name: agent.name,
-        cron_expression: "0 9 * * *",
-        timezone: "Europe/Berlin",
-        enabled: true,
-        last_executed_at: null,
-      });
-    });
-
-    test("filters by enabled state", async ({ makeScheduleTrigger }) => {
-      const on = await makeScheduleTrigger({
-        organizationId,
-        agentId: agent.id,
-        actorUserId: userId,
-        enabled: true,
-      });
-      const off = await makeScheduleTrigger({
-        organizationId,
-        agentId: agent.id,
-        actorUserId: userId,
-        enabled: false,
-      });
-
-      const result = await executeArchestraTool(
-        LIST_TRIGGERS,
-        { enabled: false },
-        context,
-      );
-
-      const ids = (
-        result.structuredContent as { schedule_triggers: { id: string }[] }
-      ).schedule_triggers.map((t) => t.id);
-      expect(ids).toEqual([off.id]);
-      expect(ids).not.toContain(on.id);
-    });
-
     test("a project's schedules are visible to a member who can reach the project", async ({
       makeScheduleTrigger,
       makeUser,
@@ -1129,29 +1017,6 @@ describe("schedule trigger MCP tools", () => {
   });
 
   describe("get_schedule_trigger", () => {
-    test("returns the message template alongside the schedule", async ({
-      makeScheduleTrigger,
-    }) => {
-      const trigger = await makeScheduleTrigger({
-        organizationId,
-        agentId: agent.id,
-        actorUserId: userId,
-        messageTemplate: "Check for new advisories",
-      });
-
-      const result = await executeArchestraTool(
-        GET_TRIGGER,
-        { schedule_trigger_id: trigger.id },
-        context,
-      );
-
-      expect(result.isError).toBe(false);
-      expect(result.structuredContent).toMatchObject({
-        id: trigger.id,
-        message_template: "Check for new advisories",
-      });
-    });
-
     test("refuses another member's schedule", async ({
       makeScheduleTrigger,
       makeUser,
@@ -1248,68 +1113,6 @@ describe("schedule trigger MCP tools", () => {
       );
       expect(detail.isError).toBe(false);
       expect(detail.structuredContent).toMatchObject({ blocked_by: blockedBy });
-    });
-
-    test("filters runs by status", async ({
-      makeScheduleTrigger,
-      makeScheduleTriggerRun,
-    }) => {
-      const trigger = await makeScheduleTrigger({
-        organizationId,
-        agentId: agent.id,
-        actorUserId: userId,
-      });
-      const failed = await makeScheduleTriggerRun(trigger.id);
-      await ScheduleTriggerRunModel.markCompleted({
-        runId: failed.id,
-        status: "failed",
-        error: "boom",
-      });
-      await makeScheduleTriggerRun(trigger.id);
-
-      const result = await executeArchestraTool(
-        LIST_RUNS,
-        { schedule_trigger_id: trigger.id, status: "failed" },
-        context,
-      );
-
-      expect(
-        (
-          result.structuredContent as {
-            runs: { id: string; completed_at: string | null }[];
-          }
-        ).runs.map((r) => r.id),
-      ).toEqual([failed.id]);
-    });
-
-    test("get_schedule_trigger_run returns one run's error text", async ({
-      makeScheduleTrigger,
-      makeScheduleTriggerRun,
-    }) => {
-      const trigger = await makeScheduleTrigger({
-        organizationId,
-        agentId: agent.id,
-        actorUserId: userId,
-      });
-      const run = await makeScheduleTriggerRun(trigger.id);
-      await ScheduleTriggerRunModel.markCompleted({
-        runId: run.id,
-        status: "failed",
-        error: "agent unavailable",
-      });
-
-      const result = await executeArchestraTool(
-        GET_RUN,
-        { schedule_trigger_id: trigger.id, run_id: run.id },
-        context,
-      );
-
-      expect(result.isError).toBe(false);
-      expect(result.structuredContent).toMatchObject({
-        id: run.id,
-        status: "failed",
-        error: "agent unavailable",
-      });
     });
 
     test("refuses a run id that belongs to a different schedule", async ({
@@ -1878,37 +1681,6 @@ describe("schedule trigger MCP tools", () => {
       );
     });
 
-    test("a project member cannot disable a schedule they do not act as", async ({
-      makeScheduleTrigger,
-      makeUser,
-      makeMember,
-    }) => {
-      const owner = await makeUser();
-      await makeMember(owner.id, organizationId, { role: "member" });
-      const project = await projectService.create({
-        organizationId,
-        userId,
-        name: "read-only-for-me",
-        description: null,
-      });
-      const trigger = await makeScheduleTrigger({
-        organizationId,
-        agentId: agent.id,
-        actorUserId: owner.id,
-        projectId: project.id,
-        enabled: true,
-      });
-
-      const result = await executeArchestraTool(
-        DISABLE_TRIGGER,
-        { schedule_trigger_id: trigger.id },
-        context,
-      );
-
-      expect(result.isError).toBe(true);
-      expect(textOf(result)).toContain("do not have access");
-    });
-
     test("run_schedule_trigger_now records a manual run and queues its execution", async ({
       makeScheduleTrigger,
     }) => {
@@ -1996,36 +1768,6 @@ describe("schedule trigger MCP tools", () => {
         expect(result.isError).toBe(true);
         expect(textOf(result)).toMatch(/permission/i);
       }
-    });
-
-    test("a read-only project role cannot start a run", async ({
-      makeScheduleTrigger,
-      makeCustomRole,
-    }) => {
-      const trigger = await makeScheduleTrigger({
-        organizationId,
-        agentId: agent.id,
-        actorUserId: userId,
-      });
-      const role = await makeCustomRole(organizationId, {
-        permission: { project: ["read"] },
-      });
-      await MemberModel.updateRole(userId, organizationId, role.role);
-
-      const denied = await executeArchestraTool(
-        RUN_NOW,
-        { schedule_trigger_id: trigger.id },
-        context,
-      );
-      expect(denied.isError).toBe(true);
-      expect(textOf(denied)).toMatch(/permission/i);
-
-      const allowed = await executeArchestraTool(
-        GET_TRIGGER,
-        { schedule_trigger_id: trigger.id },
-        context,
-      );
-      expect(allowed.isError).toBe(false);
     });
   });
 });

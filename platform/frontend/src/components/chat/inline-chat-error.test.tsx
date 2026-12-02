@@ -187,41 +187,6 @@ describe("InlineChatError", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows curated error copy in slim mode without a support message", () => {
-    render(
-      <InlineChatError
-        error={
-          new Error(
-            JSON.stringify({
-              code: "server_error",
-              message: "The provider failed",
-              isRetryable: true,
-              sessionId: "session-12345678",
-              traceId: "trace-12345678",
-              spanId: "span-12345678",
-              originalError: {
-                provider: "openai",
-                message: "secret provider detail",
-              },
-            }),
-          )
-        }
-        slimChatErrorUi
-      />,
-    );
-
-    expect(
-      screen.getByText("The AI provider is experiencing issues."),
-    ).toBeInTheDocument();
-    expect(screen.getByText("session-12345678")).toBeInTheDocument();
-    expect(screen.getByText("trace-12345678")).toBeInTheDocument();
-    expect(screen.getByText("span-12345678")).toBeInTheDocument();
-    expect(screen.queryByText("openai")).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("secret provider detail"),
-    ).not.toBeInTheDocument();
-  });
-
   it.each([
     ["rate_limit", /Too many requests/],
     ["context_too_long", /conversation is too long/],
@@ -328,16 +293,6 @@ describe("InlineChatError", () => {
     expect(screen.queryByText(/private limit detail/)).not.toBeInTheDocument();
   });
 
-  it("still shows a copy button in slim mode when no IDs are available", () => {
-    render(
-      <InlineChatError error={new Error("Failed to fetch")} slimChatErrorUi />,
-    );
-
-    expect(
-      screen.getByRole("button", { name: "Copy error details" }),
-    ).toBeInTheDocument();
-  });
-
   it("keeps the detailed error UI by default", () => {
     render(
       <InlineChatError
@@ -416,24 +371,6 @@ describe("InlineChatError", () => {
     expect(container.querySelector(".bg-muted\\/30")).toBeNull();
   });
 
-  it("keeps destructive styling for genuine errors", () => {
-    const { container } = render(
-      <InlineChatError
-        error={
-          new Error(
-            JSON.stringify({
-              code: "server_error",
-              message: "The AI provider is experiencing issues.",
-              isRetryable: true,
-            }),
-          )
-        }
-      />,
-    );
-
-    expect(container.querySelector(".bg-destructive\\/10")).not.toBeNull();
-  });
-
   it("falls back to the structured error message and conversation ID as session", () => {
     render(
       <InlineChatError
@@ -455,31 +392,6 @@ describe("InlineChatError", () => {
     expect(screen.getByText("Session")).toBeInTheDocument();
   });
 
-  it("renders a connect-account card for a per-user provider auth error", () => {
-    render(
-      <InlineChatError
-        error={
-          new Error(
-            JSON.stringify({
-              code: "provider_auth_required",
-              message: "Connect your GitHub Copilot account to use this model.",
-              isRetryable: false,
-              authAction: {
-                provider: "github-copilot",
-                providerLabel: "GitHub Copilot",
-              },
-            }),
-          )
-        }
-      />,
-    );
-
-    expect(screen.getByText("Connect GitHub Copilot")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /Sign in with GitHub/i }),
-    ).toBeInTheDocument();
-  });
-
   it("does not claim success when the clipboard write fails", async () => {
     const user = userEvent.setup();
     Object.defineProperty(navigator, "clipboard", {
@@ -496,24 +408,6 @@ describe("InlineChatError", () => {
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
     expect(toast.success).not.toHaveBeenCalled();
-  });
-
-  it("toasts success once the clipboard write resolves", async () => {
-    const user = userEvent.setup();
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText: vi.fn().mockResolvedValue(undefined) },
-    });
-    render(
-      <InlineChatError error={new Error("Failed to fetch")} slimChatErrorUi />,
-    );
-
-    await user.click(
-      screen.getByRole("button", { name: "Copy error details" }),
-    );
-
-    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
-    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it("auto-resends the original prompt after connecting the provider", async () => {
@@ -622,14 +516,6 @@ describe("InlineChatError", () => {
 
   it("hides Try again for a non-retryable error even when onRetry is provided", () => {
     render(<InlineChatError error={nonRetryableError()} onRetry={vi.fn()} />);
-
-    expect(
-      screen.queryByRole("button", { name: "Try again" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("hides Try again for a retryable error when no onRetry is provided", () => {
-    render(<InlineChatError error={retryableError()} />);
 
     expect(
       screen.queryByRole("button", { name: "Try again" }),

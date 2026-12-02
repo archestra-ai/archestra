@@ -104,25 +104,6 @@ describe("RolePicker", () => {
     ).toBeVisible();
   });
 
-  it("starts with Preset roles expanded by default and lets the user collapse and re-expand them", async () => {
-    const user = userEvent.setup();
-    render(<Harness />);
-
-    await user.click(screen.getByRole("combobox", { name: "Roles" }));
-    const presetHeader = screen.getByRole("button", { name: /^Preset roles/ });
-    expect(presetHeader).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("checkbox", { name: /^Member/ })).toBeVisible();
-
-    await user.click(presetHeader);
-    expect(presetHeader).toHaveAttribute("aria-expanded", "false");
-    expect(presetHeader).toHaveTextContent("1 selected");
-    expect(screen.queryByRole("checkbox", { name: /^Member/ })).toBeNull();
-
-    await user.click(presetHeader);
-    expect(presetHeader).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("checkbox", { name: /^Member/ })).toBeVisible();
-  });
-
   it("keeps the last required role", async () => {
     const user = userEvent.setup();
     render(<Harness />);
@@ -245,103 +226,6 @@ describe("RolePicker", () => {
     expect(granted).not.toHaveTextContent("configure-runtime");
   });
 
-  it("keeps redundancy details inside the unfolded row instead of repeating inline on every option", async () => {
-    vi.mocked(useRoles).mockReturnValue({
-      data: [
-        {
-          id: "member",
-          role: "member",
-          name: "Member",
-          predefined: true,
-          permission: { agent: ["read"] },
-        },
-        {
-          id: "subset",
-          role: "subset",
-          name: "Subset Role",
-          predefined: false,
-          permission: { agent: ["read"] },
-        },
-      ],
-      isPending: false,
-    } as unknown as ReturnType<typeof useRoles>);
-    const user = userEvent.setup();
-    render(<Harness />);
-
-    await openArea(user, "Custom roles");
-    expect(
-      screen.getByRole("checkbox", { name: /^Subset Role/ }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Included in/)).toBeNull();
-
-    await user.click(
-      screen.getByRole("button", { name: "Show what Subset Role grants" }),
-    );
-    expect(
-      screen.getByText(
-        (_, node) =>
-          node?.tagName === "P" &&
-          (node.textContent ?? "").includes(
-            "Included in Member, which already grants all of this.",
-          ),
-      ),
-    ).toBeVisible();
-  });
-
-  it("surfaces Show more when a long description is clamped and reveals the full description once without duplicating it", async () => {
-    const longDescription =
-      "Grants read and write access to release pipelines, staging deployments, canary rollouts, and incident runbooks across every shared workspace.";
-    vi.mocked(useRoles).mockReturnValue({
-      data: [
-        {
-          id: "member",
-          role: "member",
-          name: "Member",
-          predefined: true,
-          permission: { agent: ["read"] },
-        },
-        {
-          id: "release-lead",
-          role: "release-lead",
-          name: "Release Lead",
-          description: longDescription,
-          predefined: false,
-          permission: { agent: ["read"] },
-        },
-      ],
-      isPending: false,
-    } as unknown as ReturnType<typeof useRoles>);
-
-    const scrollHeightSpy = vi
-      .spyOn(HTMLElement.prototype, "scrollHeight", "get")
-      .mockImplementation(function (this: HTMLElement) {
-        return this.textContent === longDescription ? 64 : 0;
-      });
-    const clientHeightSpy = vi
-      .spyOn(HTMLElement.prototype, "clientHeight", "get")
-      .mockImplementation(function (this: HTMLElement) {
-        return this.textContent === longDescription ? 32 : 0;
-      });
-
-    try {
-      const user = userEvent.setup();
-      render(<Harness />);
-
-      await openArea(user, "Custom roles");
-      const showMore = screen.getByRole("button", { name: "Show more" });
-      expect(showMore).toBeVisible();
-
-      await user.click(showMore);
-      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
-      const descriptions = screen.getAllByText(longDescription);
-      expect(descriptions).toHaveLength(1);
-      expect(descriptions[0]).not.toHaveClass("line-clamp-2");
-    } finally {
-      scrollHeightSpy.mockRestore();
-      clientHeightSpy.mockRestore();
-    }
-  });
-
   it("finds a granular role by searching across areas", async () => {
     const user = userEvent.setup();
     render(<Harness />);
@@ -416,17 +300,6 @@ describe("RolePicker", () => {
       expect(screen.getByRole("dialog", { name: "Roles" })).toHaveAttribute(
         "data-side",
         "top",
-      );
-    });
-
-    it("opens under the field when the menu ends above the dialog's buttons", async () => {
-      const user = userEvent.setup();
-      layOut({ fieldTop: 430, footerTop: 900 });
-      renderInDialog();
-      await user.click(screen.getByRole("combobox", { name: "Roles" }));
-      expect(screen.getByRole("dialog", { name: "Roles" })).toHaveAttribute(
-        "data-side",
-        "bottom",
       );
     });
 

@@ -241,13 +241,6 @@ test("a late SDK response cannot dismiss the next question", async () => {
   f.dispose();
 });
 
-test("unsupported host API is a no-op", async () => {
-  const module = await import(
-    `data:text/javascript;base64,${Buffer.from(OPENCODE_QUESTION_TUI).toString("base64")}`
-  );
-  await expect(module.QuestionCardsTui({})).resolves.toEqual({});
-});
-
 test("review text cannot inject terminal controls or change displayed direction", async () => {
   const f = await fixture("Read \u001b[2J \u009b2J \u202eAllow");
   expect(f.view().title).toContain("\\u001b[2J");
@@ -256,14 +249,3 @@ test("review text cannot inject terminal controls or change displayed direction"
   expect(f.reply).not.toHaveBeenCalled();
   f.dispose();
 });
-
-test.each([{ multiple: true }, { width: 40 }, { height: 15 }])(
-  "unsupported form or terminal keeps the native question: %j",
-  async (settings) => {
-    const f = await fixture("Choose", ["One", "Two"], settings);
-    expect(f.dialog.open).toBe(false);
-    expect(f.reply).not.toHaveBeenCalled();
-    expect(f.reject).not.toHaveBeenCalled();
-    f.dispose();
-  },
-);

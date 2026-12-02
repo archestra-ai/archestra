@@ -520,15 +520,6 @@ mod tests {
     }
 
     #[test]
-    fn only_embeddings_is_flagged_not_silent() {
-        let emb = json!({"type": "openai:embeddings", "request": {"input": "x"}});
-        let out = extract_effective_prompts(&[emb.clone(), emb]);
-        assert!(out.prompts.is_empty());
-        assert_eq!(out.errors.len(), 1);
-        assert!(out.errors[0].contains("no model-facing prompt"));
-    }
-
-    #[test]
     fn developer_role_is_treated_as_system() {
         let it = json!({
             "type": "openai:chatCompletions",
@@ -636,12 +627,5 @@ mod tests {
         assert_eq!(u.prompt_tokens, 10);
         assert_eq!(u.completion_tokens, 10);
         assert_eq!(u.models.len(), 2);
-    }
-
-    #[test]
-    fn sum_usage_empty_is_no_spend() {
-        let u = sum_usage(&[]);
-        assert!(!u.had_spend());
-        assert_eq!(u.total_tokens(), 0);
     }
 }

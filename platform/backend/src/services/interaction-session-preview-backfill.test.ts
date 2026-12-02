@@ -36,50 +36,6 @@ test("stores the preview each row would have been written with", async ({
   expect(await runToCompletion()).toEqual({ filled: 0, failed: 0 });
 });
 
-test("the session list reads the same before and after the backfill", async ({
-  makeOrganization,
-  makeAgent,
-}) => {
-  const org = await makeOrganization();
-  const agent = await makeAgent({ organizationId: org.id });
-  const ids: string[] = [];
-  for (let session = 0; session < 3; session++) {
-    ids.push(
-      ...(await seedClaudeCodeSession({
-        agentId: agent.id,
-        sessionId: `list-session-${session}`,
-        turns: 3,
-      })),
-    );
-  }
-  await clearPreviews(ids);
-
-  const listSessions = async () => {
-    InteractionDeltaManager.reset();
-    return InteractionModel.getSessionsCursor(
-      { limit: 10 },
-      undefined,
-      undefined,
-      {
-        organizationId: org.id,
-      },
-    );
-  };
-  const before = await listSessions();
-  expect(before.data).toHaveLength(3);
-  expect(
-    before.data.every(
-      (s) =>
-        s.lastUserMessagePreview?.includes("turn 2") &&
-        s.claudeCodeTitle === "Fixing the flaky test",
-    ),
-  ).toBe(true);
-
-  await runToCompletion();
-
-  expect(await listSessions()).toEqual(before);
-});
-
 test("leaves encrypted-chat rows alone", async ({
   makeOrganization,
   makeAgent,

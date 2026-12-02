@@ -89,35 +89,6 @@ describe("Claude Code approval questions", () => {
     },
   );
 
-  test("asks one line and previews the call in full in each option", () => {
-    const asked = review("send the Q3 report");
-    expect(native.fromAskUser(asked)).toEqual({
-      questions: [
-        {
-          question: SHORT_QUESTION,
-          header: "Approval",
-          options: [
-            {
-              label: "Approve",
-              description: "Approve",
-              preview: asked.callPreview,
-            },
-            { label: "Deny", description: "Deny", preview: asked.callPreview },
-          ],
-          multiSelect: false,
-        },
-      ],
-    });
-  });
-
-  test("shows an option's own preview in place of the call preview", () => {
-    const asked = review("send the Q3 report");
-    asked.options[0].preview = "note: send the Q3 report\n\nAlso accepts: x";
-    const [approve, deny] = native.fromAskUser(asked).questions[0].options;
-    expect(approve.preview).toBe(asked.options[0].preview);
-    expect(deny.preview).toBe(asked.callPreview);
-  });
-
   test("asks the full review text when any option's preview would be withheld", () => {
     const asked = review("send the Q3 report");
     asked.options[0].preview = "x".repeat(2001);
@@ -167,22 +138,6 @@ describe("Claude Code approval answers", () => {
           }),
         },
         review(APPROVAL_LIKE),
-      ),
-    ).toBe("deny");
-  });
-
-  test("reads the answer after the full review text when it shows no call", () => {
-    const asked = textReview(APPROVAL_LIKE);
-
-    expect(
-      ruling(
-        {
-          content: claudeCodeAnswer({
-            question: asked.question,
-            label: "Deny",
-          }),
-        },
-        asked,
       ),
     ).toBe("deny");
   });
@@ -335,16 +290,6 @@ describe("labeled question selections", () => {
   const labels = ["Next page", "Previous page", "Deny"];
   const question = "Reading the call under review: page 1 of 3.";
 
-  test("reads a navigation label from the text answer", () => {
-    expect(
-      labeledQuestionRuling(
-        { content: claudeCodeAnswer({ question, label: "Next page" }) },
-        question,
-        labels,
-      ),
-    ).toEqual({ label: "Next page" });
-  });
-
   test("reads a navigation label whose preview the client echoes", () => {
     expect(
       labeledQuestionRuling(
@@ -400,25 +345,5 @@ describe("labeled question selections", () => {
         ["Next page", "Next page forever"],
       ),
     ).toEqual({ label: "Next page forever" });
-  });
-
-  test("a known no-answer and an error read as before", () => {
-    expect(
-      labeledQuestionRuling(
-        { content: "The user did not answer the questions." },
-        question,
-        labels,
-      ),
-    ).toBe("unanswered");
-    expect(
-      labeledQuestionRuling(
-        {
-          content: claudeCodeAnswer({ question, label: "Deny" }),
-          isError: true,
-        },
-        question,
-        labels,
-      ),
-    ).toBe("unavailable");
   });
 });

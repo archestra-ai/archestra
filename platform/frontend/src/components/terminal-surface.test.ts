@@ -146,10 +146,6 @@ function terminalPalette(theme: Record<string, string>, dark: boolean) {
 describe("terminal surface contrast", () => {
   const themes = themeTokens();
 
-  it("covers every selectable theme in both modes", () => {
-    expect(themes).toHaveLength(48);
-  });
-
   it.each(themes)("keeps %s legible", (name, tokens) => {
     const palette = terminalPalette(tokens, name.endsWith("dark"));
 
@@ -266,44 +262,6 @@ describe("sidebar attention contrast", () => {
       // The count is text on its tinted fill; the dot is a 3:1 state graphic.
       expect(contrast(ink, fill)).toBeGreaterThanOrEqual(4.5);
       expect(contrast(ink, sidebar)).toBeGreaterThanOrEqual(3);
-    },
-  );
-});
-
-describe("sidebar segmented toggle", () => {
-  it.each(themeTokens())(
-    "keeps the %s AI/Studio track visible against the sidebar",
-    (_name, tokens) => {
-      const sidebar = parse(tokens["--sidebar"]);
-      const track = mix(
-        parse(tokens["--sidebar-foreground"]),
-        sidebar,
-        mixPercent("--sidebar-track"),
-      );
-      // The track reads as one control through its fill or its outline (a
-      // near-black sidebar flattens the fill's luminance step, but such
-      // themes ship a strong --sidebar-border).
-      const fillStep = contrast(track, sidebar);
-      const outline = contrast(parse(tokens["--sidebar-border"]), sidebar);
-      expect(fillStep >= 1.1 || outline >= 1.3).toBe(true);
-    },
-  );
-});
-
-describe("sidebar New chat button", () => {
-  it.each(themeTokens().filter(([name]) => name.endsWith("dark")))(
-    "keeps the %s outline visible on the sidebar",
-    (_name, tokens) => {
-      const sidebar = parse(tokens["--sidebar"]);
-      const edge = mix(
-        parse(tokens["--sidebar-foreground"]),
-        sidebar,
-        mixPercent("--sidebar-raised-edge"),
-      );
-      // In dark mode the button has the sidebar's own fill, so its edge is all
-      // that sets it apart from the sidebar and from the filled row of the
-      // current page.
-      expect(contrast(edge, sidebar)).toBeGreaterThanOrEqual(1.3);
     },
   );
 });

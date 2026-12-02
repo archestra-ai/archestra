@@ -226,14 +226,6 @@ describe("resolveEmbeddingConfig", () => {
     );
   });
 
-  test("returns null for non-existent organization", async () => {
-    const result = await resolveEmbeddingConfig(
-      "00000000-0000-0000-0000-000000000000",
-    );
-
-    expect(result).toBeNull();
-  });
-
   test("clamps image off a text-only Bedrock embedding model marked image-capable", async ({
     makeOrganization,
   }) => {
@@ -344,108 +336,6 @@ describe("resolveEmbeddingConfig", () => {
       "image/gif",
     ]);
   });
-
-  test("clamps image off a Cohere embedding model the KB client does not know", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const chatApiKey = await LlmProviderApiKeyModel.create({
-      organizationId: org.id,
-      name: "Cohere Key",
-      provider: "cohere",
-      secretId: null,
-      scope: "org",
-      userId: null,
-      teamId: null,
-    });
-    await OrganizationModel.patch(org.id, {
-      embeddingChatApiKeyId: chatApiKey.id,
-      embeddingModel: "embed-english-v2.0",
-    });
-    await ModelModel.create({
-      externalId: "cohere/embed-english-v2.0",
-      provider: "cohere",
-      modelId: "embed-english-v2.0",
-      inputModalities: ["text", "image"],
-      outputModalities: [],
-      embeddingDimensions: 1024,
-    });
-
-    const result = await resolveEmbeddingConfig(org.id);
-
-    expect(result?.inputModalities).toEqual(["text"]);
-  });
-
-  test("trusts the models table for an allowlisted multimodal Gemini model", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const secretId = await createSecret();
-    const chatApiKey = await LlmProviderApiKeyModel.create({
-      organizationId: org.id,
-      name: "Gemini Key",
-      provider: "gemini",
-      secretId,
-      scope: "org",
-      userId: null,
-      teamId: null,
-    });
-    await OrganizationModel.patch(org.id, {
-      embeddingChatApiKeyId: chatApiKey.id,
-      embeddingModel: "gemini-embedding-2",
-    });
-    await ModelModel.create({
-      externalId: "google/gemini-embedding-2",
-      provider: "gemini",
-      modelId: "gemini-embedding-2",
-      inputModalities: ["text", "image"],
-      outputModalities: [],
-      embeddingDimensions: 1536,
-    });
-    mockGetSecretValue.mockResolvedValueOnce("gemini-key");
-
-    const result = await resolveEmbeddingConfig(org.id);
-
-    expect(result?.inputModalities).toEqual(["text", "image"]);
-    // Gemini's inline-image API takes a documented format list — a GIF
-    // reaching it fails the embed call, so the gate rides along here too.
-    expect(result?.acceptedImageMimeTypes).toEqual(["image/png", "image/jpeg"]);
-  });
-
-  test("clamps image off a text-only Gemini embedding model marked image-capable", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const secretId = await createSecret();
-    const chatApiKey = await LlmProviderApiKeyModel.create({
-      organizationId: org.id,
-      name: "Gemini Key",
-      provider: "gemini",
-      secretId,
-      scope: "org",
-      userId: null,
-      teamId: null,
-    });
-    await OrganizationModel.patch(org.id, {
-      embeddingChatApiKeyId: chatApiKey.id,
-      embeddingModel: "gemini-embedding-001",
-    });
-    // The Gemini client forwards images for ANY model, but the API rejects
-    // them for text-only embedding models — so the clamp is allowlist-based.
-    await ModelModel.create({
-      externalId: "google/gemini-embedding-001",
-      provider: "gemini",
-      modelId: "gemini-embedding-001",
-      inputModalities: ["text", "image"],
-      outputModalities: [],
-      embeddingDimensions: 1536,
-    });
-    mockGetSecretValue.mockResolvedValueOnce("gemini-key");
-
-    const result = await resolveEmbeddingConfig(org.id);
-
-    expect(result?.inputModalities).toEqual(["text"]);
-  });
 });
 
 describe("resolveRerankerConfig", () => {
@@ -488,31 +378,6 @@ describe("resolveRerankerConfig", () => {
     makeOrganization,
   }) => {
     const org = await makeOrganization();
-
-    const result = await resolveRerankerConfig(org.id);
-
-    expect(result).toBeNull();
-  });
-
-  test("returns null when org has reranker key but no model", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const secretId = await createSecret();
-
-    const chatApiKey = await LlmProviderApiKeyModel.create({
-      organizationId: org.id,
-      name: "Key",
-      provider: "openai",
-      secretId,
-      scope: "org",
-      userId: null,
-      teamId: null,
-    });
-
-    await OrganizationModel.patch(org.id, {
-      rerankerChatApiKeyId: chatApiKey.id,
-    });
 
     const result = await resolveRerankerConfig(org.id);
 

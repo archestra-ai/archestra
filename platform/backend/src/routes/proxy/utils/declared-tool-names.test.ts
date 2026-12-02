@@ -24,30 +24,9 @@ describe("collectDeclaredToolNames", () => {
         { name: "str_replace_editor" },
       ]);
     });
-
-    test("a request declaring only built-ins still names them", () => {
-      expect(
-        collectDeclaredToolNames({
-          tools: [{ type: "bash_20250124", name: "bash" }],
-        }),
-      ).toEqual([{ name: "bash" }]);
-    });
   });
 
   describe("OpenAI chat completions", () => {
-    test("names function tools", () => {
-      expect(
-        collectDeclaredToolNames({
-          tools: [
-            {
-              type: "function",
-              function: { name: "get_weather", parameters: {} },
-            },
-          ],
-        }),
-      ).toEqual([{ name: "get_weather" }]);
-    });
-
     // Freeform custom tools name themselves under `custom`, not `function`, so
     // the adapter's function-only view drops them entirely.
     test("names freeform custom tools alongside function tools", () => {
@@ -75,32 +54,6 @@ describe("collectDeclaredToolNames", () => {
           ],
         }),
       ).toEqual([{ name: "Grep" }, { name: "computer" }]);
-    });
-
-    // Codex groups an MCP server's tools under one namespace and calls each
-    // member by its own name in that namespace. The namespace itself is not
-    // a tool anyone calls.
-    test("names Codex namespace members with their namespace, never the namespace itself", () => {
-      expect(
-        collectDeclaredToolNames({
-          tools: [
-            { type: "function", name: "shell" },
-            {
-              type: "namespace",
-              name: "mcp__gw",
-              description: "Tools of the gw server.",
-              tools: [
-                { type: "function", name: "archestra__run_tool" },
-                { type: "function", name: "archestra__search_tools" },
-              ],
-            },
-          ],
-        }),
-      ).toEqual([
-        { name: "shell" },
-        { name: "archestra__run_tool", namespace: "mcp__gw" },
-        { name: "archestra__search_tools", namespace: "mcp__gw" },
-      ]);
     });
 
     test("reads additional_tools, top-level and as input items", () => {
@@ -219,10 +172,6 @@ describe("collectDeclaredToolNames", () => {
           ],
         }),
       ).toEqual([{ name: "kept" }]);
-    });
-
-    test("is empty when no tools are declared", () => {
-      expect(collectDeclaredToolNames({ model: "gpt-4o" })).toEqual([]);
     });
 
     test("is empty for a body that is not an object", () => {

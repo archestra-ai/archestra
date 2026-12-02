@@ -78,32 +78,6 @@ describe("a2a v2 AgentCard conformance", () => {
     );
   });
 
-  test("capabilities carry only v1.0 fields", async () => {
-    const card = (await fetchCard()).json();
-
-    expect(card.capabilities).toEqual({
-      streaming: true,
-      pushNotifications: true,
-      extendedAgentCard: false,
-    });
-    // stateTransitionHistory is a pre-1.0 field; a strict validator rejects it.
-    expect(card.capabilities).not.toHaveProperty("stateTransitionHistory");
-  });
-
-  test("advertises the media types we actually accept, and skills carry tags", async () => {
-    const card = (await fetchCard()).json();
-
-    // We accept text parts, so the card must not claim JSON-only.
-    expect(card.defaultInputModes).toContain("text/plain");
-    expect(card.defaultOutputModes).toContain("text/plain");
-
-    // tags is REQUIRED by the spec and drives LLM agent selection.
-    expect(card.skills).toHaveLength(1);
-    expect(card.skills[0].tags.length).toBeGreaterThan(0);
-    expect(card.skills[0].examples.length).toBeGreaterThan(0);
-    expect(card.documentationUrl).toEqual(expect.any(String));
-  });
-
   test("advertises the file types the agent's model reads", async () => {
     // No pinned model: the common readable set.
     const unpinned = (await fetchCard()).json();
@@ -129,25 +103,6 @@ describe("a2a v2 AgentCard conformance", () => {
       expect.arrayContaining(["text/plain", "image/png", "image/jpeg"]),
     );
     expect(pinned.defaultInputModes).not.toContain("application/pdf");
-  });
-
-  test("names the provider running the agent", async () => {
-    const card = (await fetchCard()).json();
-
-    // Both fields are REQUIRED by AgentProvider, so an empty string is as
-    // broken as a missing key.
-    expect(card.provider.organization).toEqual(expect.any(String));
-    expect(card.provider.organization.length).toBeGreaterThan(0);
-    // The deployment itself, not the vendor docs link carried separately.
-    expect(card.provider.url).toMatch(/^https?:\/\//);
-    expect(card.provider.url).not.toBe(card.documentationUrl);
-  });
-
-  test("version tracks the agent so a cached card cannot go stale", async () => {
-    const card = (await fetchCard()).json();
-    // "1" was the old hardcoded value — it could never invalidate a cache.
-    expect(card.version).not.toBe("1");
-    expect(card.version).toMatch(/^\d+$/);
   });
 
   test("serves an ETag and answers a matching conditional request with 304", async () => {

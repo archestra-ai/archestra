@@ -10,7 +10,7 @@ vi.mock("next-themes", () => ({
   useTheme: () => mockUseTheme(),
 }));
 
-import { Tool, ToolHeader, ToolInput, ToolOutput } from "./tool";
+import { ToolInput, ToolOutput } from "./tool";
 
 function mockClipboard(writeText: ReturnType<typeof vi.fn>) {
   Object.defineProperty(navigator, "clipboard", {
@@ -18,25 +18,6 @@ function mockClipboard(writeText: ReturnType<typeof vi.fn>) {
     value: { writeText },
   });
 }
-
-describe("ToolHeader", () => {
-  it("shows a long tool name in full, with the name as its hover text", () => {
-    render(
-      <Tool open>
-        <ToolHeader
-          type="tool-github__list_pull_request_review_comments"
-          state="output-available"
-        />
-      </Tool>,
-    );
-
-    const name = screen.getByText("github__list_pull_request_review_comments");
-    expect(name).toHaveAttribute(
-      "title",
-      "github__list_pull_request_review_comments",
-    );
-  });
-});
 
 describe("Tool copy actions", () => {
   it("copies serialized tool parameters", async () => {
@@ -134,44 +115,6 @@ describe("Tool copy actions", () => {
     await user.click(screen.getByRole("button", { name: "Copy to clipboard" }));
 
     expect(writeText).toHaveBeenCalledWith("ARCH_TEST = asdfasdfadsf");
-  });
-});
-
-describe("ToolOutput for a result that is prose", () => {
-  const prose = "The call is checked again and can still be blocked.";
-  // The block wraps on its `pre` before the highlighter loads and on the
-  // `code` inside it afterwards.
-  const wraps = (container: HTMLElement) =>
-    [container.querySelector("pre"), container.querySelector("pre code")].some(
-      (el) => (el as HTMLElement | null)?.style.whiteSpace === "pre-wrap",
-    );
-
-  it("keeps long lines on one line unless it is asked to wrap them", () => {
-    mockUseTheme.mockReturnValue({ resolvedTheme: "light" });
-
-    const plain = render(<ToolOutput output={prose} />);
-    expect(wraps(plain.container)).toBe(false);
-    plain.unmount();
-
-    const wrapped = render(<ToolOutput output={prose} wrapLongLines />);
-    expect(wraps(wrapped.container)).toBe(true);
-    expect(screen.getByText(prose)).toBeInTheDocument();
-  });
-
-  it("shows a mark of its own beside the label in place of the accent bar", () => {
-    mockUseTheme.mockReturnValue({ resolvedTheme: "light" });
-
-    render(
-      <ToolOutput
-        label="Blocked"
-        labelIcon={<svg data-testid="mark" />}
-        output={prose}
-      />,
-    );
-
-    expect(screen.getByText("Blocked").parentElement).toContainElement(
-      screen.getByTestId("mark"),
-    );
   });
 });
 

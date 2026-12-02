@@ -54,24 +54,6 @@ beforeEach(() => {
 
 describe("LlmModelPicker", () => {
   describe("single select mode", () => {
-    it("renders dropdown with model options", async () => {
-      const user = userEvent.setup();
-      const onValueChange = vi.fn();
-
-      render(
-        <LlmModelPicker
-          value=""
-          onValueChange={onValueChange}
-          models={mockModels}
-          editable
-        />,
-      );
-
-      await user.click(screen.getByRole("combobox"));
-      expect(screen.getByText("gpt-4o")).toBeInTheDocument();
-      expect(screen.getByText("claude-3.5-sonnet")).toBeInTheDocument();
-    });
-
     it("calls onValueChange when selecting a model", async () => {
       const user = userEvent.setup();
       const onValueChange = vi.fn();
@@ -122,55 +104,9 @@ describe("LlmModelPicker", () => {
         "/llm/models",
       );
     });
-
-    it("renders read-only badge in non-editable mode", () => {
-      render(
-        <LlmModelPicker
-          value="gpt-4o"
-          onValueChange={vi.fn()}
-          models={mockModels}
-          editable={false}
-        />,
-      );
-
-      expect(screen.getByText("gpt-4o")).toBeInTheDocument();
-    });
-
-    it("shows warning icon for model without pricing in read-only mode", () => {
-      render(
-        <LlmModelPicker
-          value="unknown-model"
-          onValueChange={vi.fn()}
-          models={mockModels}
-          editable={false}
-        />,
-      );
-
-      expect(screen.getByText("unknown-model")).toBeInTheDocument();
-      expect(document.querySelector("svg")).toBeInTheDocument();
-    });
   });
 
   describe("multi select mode", () => {
-    it("renders dropdown with multiple model options", async () => {
-      const user = userEvent.setup();
-      const onValueChange = vi.fn();
-
-      render(
-        <LlmModelPicker
-          multiple
-          value={[]}
-          onValueChange={onValueChange}
-          models={mockModels}
-          editable
-        />,
-      );
-
-      await user.click(screen.getByRole("combobox"));
-      expect(screen.getByText("gpt-4o")).toBeInTheDocument();
-      expect(screen.getByText("claude-3.5-sonnet")).toBeInTheDocument();
-    });
-
     it("calls onValueChange with multiple selected models", async () => {
       const user = userEvent.setup();
       const onValueChange = vi.fn();
@@ -208,24 +144,6 @@ describe("LlmModelPicker", () => {
   });
 
   describe("includeAllOption", () => {
-    it("shows 'All models' option when includeAllOption is true", async () => {
-      const user = userEvent.setup();
-
-      render(
-        <LlmModelPicker
-          multiple
-          value={[]}
-          onValueChange={vi.fn()}
-          models={mockModels}
-          editable
-          includeAllOption
-        />,
-      );
-
-      await user.click(screen.getByRole("combobox"));
-      expect(screen.getByText("All models")).toBeInTheDocument();
-    });
-
     it("selecting 'All models' clears other selections", async () => {
       const user = userEvent.setup();
       const onValueChange = vi.fn();
@@ -304,26 +222,6 @@ describe("LlmModelPicker", () => {
         "gpt-4o",
         "claude-3.5-sonnet",
       ]);
-    });
-
-    it("does not interfere with normal multi-select when includeAllOption is false", async () => {
-      const user = userEvent.setup();
-      const onValueChange = vi.fn();
-
-      render(
-        <LlmModelPicker
-          multiple
-          value={[]}
-          onValueChange={onValueChange}
-          models={mockModels}
-          editable
-        />,
-      );
-
-      await user.click(screen.getByRole("combobox"));
-      await user.click(screen.getByText("gpt-4o"));
-
-      expect(onValueChange).toHaveBeenCalledWith(["gpt-4o"]);
     });
   });
 

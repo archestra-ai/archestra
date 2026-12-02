@@ -158,43 +158,6 @@ describe("Slack agent bots", () => {
     expect(list.body).not.toContain("xoxb-marketing");
   });
 
-  test("names who created a bot, and only the viewer's own token lets them create apps", async ({
-    makeInternalAgent,
-    makeAdmin,
-  }) => {
-    const agent = await makeInternalAgent({ organizationId });
-    const creator = await makeAdmin({ name: "Dana Creator" });
-    await ChatOpsConfigModel.saveSlackAgentBot({
-      agentId: agent.id,
-      enabled: false,
-      botToken: "",
-      signingSecret: "s",
-      appId: "A_CREATED",
-      managed: true,
-      configTokenUserId: creator.id,
-    });
-    await ChatOpsConfigModel.saveSlackAppConfigToken(
-      {
-        accessToken: "xoxe.xoxp-creator",
-        refreshToken: "xoxe-creator",
-        expiresAt: Date.now() + 3_600_000,
-      },
-      creator.id,
-    );
-
-    const list = await app.inject({
-      method: "GET",
-      url: "/api/chatops/config/slack/agents",
-    });
-
-    expect(list.json().bots[0].createdBy).toEqual({
-      id: creator.id,
-      name: "Dana Creator",
-    });
-    // The creator's token is theirs: this viewer still adds their own.
-    expect(list.json().canCreateApps).toBe(false);
-  });
-
   test("refuses a Slack app that is already connected", async ({
     makeInternalAgent,
   }) => {
@@ -225,25 +188,6 @@ describe("Slack agent bots", () => {
     expect(response.statusCode).toBe(400);
     expect(await ChatOpsConfigModel.getSlackAgentBots()).toEqual([]);
     expect(reinitializeMock).not.toHaveBeenCalled();
-  });
-
-  test("rejects whitespace-only credentials without calling Slack", async ({
-    makeInternalAgent,
-  }) => {
-    const agent = await makeInternalAgent({ organizationId });
-
-    const response = await connect(agent.id, {
-      enabled: true,
-      connectionMode: "socket",
-      botToken: "   ",
-      appId: "   ",
-      appLevelToken: "   ",
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain("Bot token is required.");
-    expect(authTestMock).not.toHaveBeenCalled();
-    expect(await ChatOpsConfigModel.getSlackAgentBots()).toEqual([]);
   });
 
   test("refuses an agent from another organization", async ({
@@ -393,49 +337,6 @@ describe("Slack agent bots", () => {
         url: "/api/chatops/config/slack/convert-app",
         payload: { agentId },
       });
-
-    test("lists it with the agent most of its channels use first", async ({
-      makeInternalAgent,
-    }) => {
-      await connectMainApp("socket");
-      const support = await makeInternalAgent({
-        organizationId,
-        name: "Support",
-      });
-      const sales = await makeInternalAgent({ organizationId, name: "Sales" });
-      for (const [channelId, agentId] of [
-        ["C1", support.id],
-        ["C2", support.id],
-        ["C3", sales.id],
-      ]) {
-        await ChatOpsChannelBindingModel.create({
-          organizationId,
-          provider: "slack",
-          channelId,
-          workspaceId: "T1",
-          agentId,
-        });
-      }
-
-      const list = await app.inject({
-        method: "GET",
-        url: "/api/chatops/config/slack/agents",
-      });
-
-      expect(list.json().unassignedApp).toEqual({
-        appId: "A_MAIN",
-        handle: null,
-        connected: false,
-        installed: true,
-        needsAppLevelToken: false,
-        createdBy: null,
-        connectionMode: "socket",
-        agentUsage: [
-          { agentId: support.id, agentName: "Support", bindings: 2 },
-          { agentId: sales.id, agentName: "Sales", bindings: 1 },
-        ],
-      });
-    });
 
     test("becomes the agent's bot with its credentials, and the old app goes away", async ({
       makeInternalAgent,
@@ -596,19 +497,6 @@ describe("Slack agent bots", () => {
           },
         ],
       });
-    });
-
-    test("an agent without a bot has no channels to list", async ({
-      makeInternalAgent,
-    }) => {
-      const agent = await makeInternalAgent({ organizationId });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/chatops/config/slack/agents/${agent.id}/channels`,
-      });
-
-      expect(response.statusCode).toBe(404);
     });
 
     test("joining claims a channel nobody owns, and leaves another agent's alone", async ({

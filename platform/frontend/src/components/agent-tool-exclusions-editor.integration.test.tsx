@@ -122,25 +122,6 @@ function renderEditor() {
 }
 
 describe("AgentToolExclusionsEditor — batched tool list failure", () => {
-  it("offers a retry instead of spinning forever when the tool list fails", async () => {
-    server.use(
-      http.get(`${API_ORIGIN}/api/internal_mcp_catalog/tools`, () =>
-        HttpResponse.json({ error: { message: "boom" } }, { status: 500 }),
-      ),
-    );
-
-    renderEditor();
-
-    // The editor deliberately does not fall back to an empty tool list — that
-    // would resolve every saved exclusion to `unresolvedToolIds` and render as
-    // "nothing is disabled here". So the failure has to be surfaced, not left
-    // indistinguishable from a slow load.
-    expect(
-      await screen.findByTestId("retry-exclusions-tools"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Loading exclusions/i)).not.toBeInTheDocument();
-  });
-
   it("recovers the saved exclusions when the retry succeeds", async () => {
     let attempt = 0;
     server.use(

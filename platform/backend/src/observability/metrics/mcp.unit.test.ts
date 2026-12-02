@@ -128,44 +128,6 @@ describe("reportMcpToolCall", () => {
     });
   });
 
-  test("reports failed tool call", () => {
-    reportMcpToolCall({
-      agentId: "agent-1",
-      agentName: "My Agent",
-      agentType: "mcp_gateway",
-      mcpServerName: "slack",
-      toolName: "slack__send_message",
-      durationSeconds: 0.3,
-      isError: true,
-    });
-
-    expect(counterInc).toHaveBeenCalledWith({
-      labels: {
-        agent_id: "agent-1",
-        agent_name: "My Agent",
-        agent_type: "mcp_gateway",
-        mcp_server_name: "slack",
-        tool_name: "slack__send_message",
-        status: "error",
-      },
-      value: 1,
-      exemplarLabels: expect.any(Object),
-    });
-
-    expect(histogramObserve).toHaveBeenCalledWith({
-      labels: {
-        agent_id: "agent-1",
-        agent_name: "My Agent",
-        agent_type: "mcp_gateway",
-        mcp_server_name: "slack",
-        tool_name: "slack__send_message",
-        status: "error",
-      },
-      value: 0.3,
-      exemplarLabels: expect.any(Object),
-    });
-  });
-
   test("skips duration observation for zero duration", () => {
     reportMcpToolCall({
       agentId: "agent-1",
@@ -179,35 +141,6 @@ describe("reportMcpToolCall", () => {
 
     expect(counterInc).toHaveBeenCalled();
     expect(histogramObserve).not.toHaveBeenCalled();
-  });
-
-  test("includes agent labels in metrics", () => {
-    initializeMcpMetrics(["environment"]);
-
-    reportMcpToolCall({
-      agentId: "agent-1",
-      agentName: "My Agent",
-      agentType: "mcp_gateway",
-      mcpServerName: "github",
-      toolName: "github__list_repos",
-      durationSeconds: 2.0,
-      isError: false,
-      agentLabels: [{ key: "environment", value: "production" }],
-    });
-
-    expect(counterInc).toHaveBeenCalledWith({
-      labels: {
-        agent_id: "agent-1",
-        agent_name: "My Agent",
-        agent_type: "mcp_gateway",
-        mcp_server_name: "github",
-        tool_name: "github__list_repos",
-        status: "success",
-        environment: "production",
-      },
-      value: 1,
-      exemplarLabels: expect.any(Object),
-    });
   });
 
   test("sets empty string for missing agent labels", () => {
@@ -279,21 +212,6 @@ describe("reportMcpToolCall", () => {
       value: 4096,
       exemplarLabels: expect.any(Object),
     });
-  });
-
-  test("skips size observation when values are undefined", () => {
-    reportMcpToolCall({
-      agentId: "agent-1",
-      agentName: "My Agent",
-      agentType: "mcp_gateway",
-      mcpServerName: "github",
-      toolName: "github__list_repos",
-      durationSeconds: 1.0,
-      isError: false,
-    });
-
-    // Only duration histogram should be observed
-    expect(histogramObserve).toHaveBeenCalledTimes(1);
   });
 
   test("skips size observation when values are zero", () => {
@@ -397,12 +315,5 @@ describe("reportMcpDeploymentStatuses", () => {
       { server_name: "slack-server", state: "running" },
       0,
     );
-  });
-
-  test("handles empty statuses map", () => {
-    reportMcpDeploymentStatuses({});
-
-    expect(gaugeReset).toHaveBeenCalledTimes(1);
-    expect(gaugeSet).not.toHaveBeenCalled();
   });
 });

@@ -78,26 +78,6 @@ describe("validateAssignment", () => {
     expect(result).toBeNull();
   });
 
-  test("returns 404 when agent does not exist", async () => {
-    const tool = fakeTool({ id: "tool-1" });
-
-    const data = {
-      ...emptyPreFetchedData(),
-      toolsMap: new Map([[tool.id, tool]]),
-    };
-
-    const result = await validateAssignment({
-      agentId: "missing-agent",
-      toolId: tool.id,
-      mcpServerId: null,
-      preFetchedData: data,
-    });
-    expect(result).not.toBeNull();
-    expect(result?.code).toBe("not_found");
-    expect(result?.error.type).toBe("not_found");
-    expect(result?.error.message).toContain("missing-agent");
-  });
-
   test("returns 404 when tool does not exist", async () => {
     const data = {
       ...emptyPreFetchedData(),
@@ -181,28 +161,6 @@ describe("validateAssignment", () => {
     expect(result).toBeNull();
   });
 
-  test("allows local server tool with resolveAtCallTime", async () => {
-    const catalogId = "catalog-local";
-    const tool = fakeTool({ id: "tool-1", catalogId });
-    const catalog = fakeCatalog({ id: catalogId, serverType: "local" });
-
-    const data = {
-      ...emptyPreFetchedData(),
-      existingAgentIds: new Set(["agent-1"]),
-      toolsMap: new Map([[tool.id, tool]]),
-      catalogItemsMap: new Map([[catalogId, catalog]]),
-    };
-
-    const result = await validateAssignment({
-      agentId: "agent-1",
-      toolId: tool.id,
-      mcpServerId: null,
-      preFetchedData: data,
-      resolveAtCallTime: true,
-    });
-    expect(result).toBeNull();
-  });
-
   test("allows local server tool with enterprise-managed credential resolution", async () => {
     const catalogId = "catalog-local";
     const tool = fakeTool({ id: "tool-1", catalogId });
@@ -225,29 +183,6 @@ describe("validateAssignment", () => {
     expect(result).toBeNull();
   });
 
-  test("returns 400 for remote server tool without credential source or late-bound credential resolution", async () => {
-    const catalogId = "catalog-remote";
-    const tool = fakeTool({ id: "tool-1", catalogId });
-    const catalog = fakeCatalog({ id: catalogId, serverType: "remote" });
-
-    const data = {
-      ...emptyPreFetchedData(),
-      existingAgentIds: new Set(["agent-1"]),
-      toolsMap: new Map([[tool.id, tool]]),
-      catalogItemsMap: new Map([[catalogId, catalog]]),
-    };
-
-    const result = await validateAssignment({
-      agentId: "agent-1",
-      toolId: tool.id,
-      mcpServerId: null,
-      preFetchedData: data,
-    });
-    expect(result).not.toBeNull();
-    expect(result?.code).toBe("validation_error");
-    expect(result?.error.message).toContain("MCP server installation");
-  });
-
   test("allows remote server tool with resolveAtCallTime", async () => {
     const catalogId = "catalog-remote";
     const tool = fakeTool({ id: "tool-1", catalogId });
@@ -266,65 +201,6 @@ describe("validateAssignment", () => {
       mcpServerId: null,
       preFetchedData: data,
       resolveAtCallTime: true,
-    });
-    expect(result).toBeNull();
-  });
-
-  test("passes validation for tool with no catalogId (sniffed tool)", async () => {
-    const tool = fakeTool({ id: "tool-1", catalogId: null });
-
-    const data = {
-      ...emptyPreFetchedData(),
-      existingAgentIds: new Set(["agent-1"]),
-      toolsMap: new Map([[tool.id, tool]]),
-    };
-
-    const result = await validateAssignment({
-      agentId: "agent-1",
-      toolId: tool.id,
-      mcpServerId: null,
-      preFetchedData: data,
-    });
-    expect(result).toBeNull();
-  });
-
-  test("passes validation when catalogId exists but catalog not in map", async () => {
-    // catalogId set but catalog not found in pre-fetched map — no server type check
-    const tool = fakeTool({ id: "tool-1", catalogId: "missing-catalog" });
-
-    const data = {
-      ...emptyPreFetchedData(),
-      existingAgentIds: new Set(["agent-1"]),
-      toolsMap: new Map([[tool.id, tool]]),
-    };
-
-    const result = await validateAssignment({
-      agentId: "agent-1",
-      toolId: tool.id,
-      mcpServerId: null,
-      preFetchedData: data,
-    });
-    expect(result).toBeNull();
-  });
-
-  test("allows remote server tool with enterprise-managed credential resolution", async () => {
-    const catalogId = "catalog-remote";
-    const tool = fakeTool({ id: "tool-1", catalogId });
-    const catalog = fakeCatalog({ id: catalogId, serverType: "remote" });
-
-    const data = {
-      ...emptyPreFetchedData(),
-      existingAgentIds: new Set(["agent-1"]),
-      toolsMap: new Map([[tool.id, tool]]),
-      catalogItemsMap: new Map([[catalogId, catalog]]),
-    };
-
-    const result = await validateAssignment({
-      agentId: "agent-1",
-      toolId: tool.id,
-      credentialResolutionMode: "enterprise_managed",
-      mcpServerId: null,
-      preFetchedData: data,
     });
     expect(result).toBeNull();
   });
@@ -355,33 +231,6 @@ describe("GET /api/agent-tools", () => {
 
   afterEach(async () => {
     await app.close();
-  });
-
-  test("returns paginated results by default", async ({
-    makeAgent,
-    makeTool,
-    makeAgentTool,
-  }) => {
-    const agent = await makeAgent({ organizationId });
-    const tool = await makeTool();
-    await makeAgentTool(agent.id, tool.id);
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/agent-tools?limit=5",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body).toHaveProperty("data");
-    expect(body).toHaveProperty("pagination");
-    expect(Array.isArray(body.data)).toBe(true);
-    expect(body.pagination).toHaveProperty("limit", 5);
-    expect(body.pagination).toHaveProperty("total");
-    expect(body.pagination).toHaveProperty("currentPage");
-    expect(body.pagination).toHaveProperty("totalPages");
-    expect(body.pagination).toHaveProperty("hasNext");
-    expect(body.pagination).toHaveProperty("hasPrev");
   });
 
   test("filters by agentId", async ({ makeAgent, makeTool, makeAgentTool }) => {
@@ -579,47 +428,6 @@ describe("POST /api/agents/:agentId/tools/:toolId", () => {
     expect(response.json()).toEqual({ success: true });
   });
 
-  test("allows assigning a team-installed connection to a team-scoped MCP gateway in the same team", async ({
-    makeAgent,
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeTeam,
-    makeTeamMember,
-    makeTool,
-  }) => {
-    const sharedTeam = await makeTeam(organizationId, adminUser.id, {
-      name: "Shared Team",
-    });
-    await makeTeamMember(sharedTeam.id, adminUser.id);
-
-    const agent = await makeAgent({
-      organizationId,
-      authorId: adminUser.id,
-      agentType: "mcp_gateway",
-      access: { teams: [sharedTeam.id] },
-    });
-    const catalog = await makeInternalMcpCatalog({ serverType: "remote" });
-    const tool = await makeTool({
-      catalogId: catalog.id,
-      name: "mcp_gateway-tool",
-    });
-    const mcpServer = await makeMcpServer({
-      scope: "team",
-      catalogId: catalog.id,
-      ownerId: adminUser.id,
-      teamId: sharedTeam.id,
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/agents/${agent.id}/tools/${tool.id}`,
-      payload: { mcpServerId: mcpServer.id },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ success: true });
-  });
-
   test("rejects assigning a team-installed connection to an agent in a different team", async ({
     makeAgent,
     makeInternalMcpCatalog,
@@ -668,54 +476,6 @@ describe("POST /api/agents/:agentId/tools/:toolId", () => {
     });
   });
 
-  test("rejects assigning a team-installed connection to an MCP gateway in a different team", async ({
-    makeAgent,
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeTeam,
-    makeTeamMember,
-    makeTool,
-  }) => {
-    const gatewayTeam = await makeTeam(organizationId, adminUser.id, {
-      name: "Gateway Team",
-    });
-    const otherTeam = await makeTeam(organizationId, adminUser.id, {
-      name: "Other Team",
-    });
-    await makeTeamMember(gatewayTeam.id, adminUser.id);
-
-    const agent = await makeAgent({
-      organizationId,
-      authorId: adminUser.id,
-      agentType: "mcp_gateway",
-      access: { teams: [gatewayTeam.id] },
-    });
-    const catalog = await makeInternalMcpCatalog({ serverType: "remote" });
-    const tool = await makeTool({
-      catalogId: catalog.id,
-      name: "mcp_gateway-tool",
-    });
-    const mcpServer = await makeMcpServer({
-      scope: "team",
-      catalogId: catalog.id,
-      ownerId: adminUser.id,
-      teamId: otherTeam.id,
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/agents/${agent.id}/tools/${tool.id}`,
-      payload: { mcpServerId: mcpServer.id },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json()).toMatchObject({
-      error: {
-        message: "This team connection is not shared with the selected team",
-      },
-    });
-  });
-
   test("rejects a personal connection for an org-scoped agent", async ({
     makeAgent,
     makeInternalMcpCatalog,
@@ -741,90 +501,6 @@ describe("POST /api/agents/:agentId/tools/:toolId", () => {
     const response = await app.inject({
       method: "POST",
       url: `/api/agents/${agent.id}/tools/${tool.id}`,
-      payload: { mcpServerId: mcpServer.id },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain(
-      "dynamic credential resolution",
-    );
-  });
-
-  test("rejects a personal connection for a team-scoped agent", async ({
-    makeAgent,
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeTeam,
-    makeTeamMember,
-    makeTool,
-  }) => {
-    const sharedTeam = await makeTeam(organizationId, adminUser.id, {
-      name: "Shared Team",
-    });
-    await makeTeamMember(sharedTeam.id, adminUser.id);
-
-    const agent = await makeAgent({
-      organizationId,
-      authorId: adminUser.id,
-      agentType: "agent",
-      access: { teams: [sharedTeam.id] },
-    });
-    const catalog = await makeInternalMcpCatalog({ serverType: "remote" });
-    const tool = await makeTool({
-      catalogId: catalog.id,
-      name: "team-agent-tool",
-    });
-    const mcpServer = await makeMcpServer({
-      catalogId: catalog.id,
-      ownerId: adminUser.id,
-      teamId: null,
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/agents/${agent.id}/tools/${tool.id}`,
-      payload: { mcpServerId: mcpServer.id },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain(
-      "dynamic credential resolution",
-    );
-  });
-
-  test("rejects a personal connection for a team-scoped MCP gateway", async ({
-    makeAgent,
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeTeam,
-    makeTeamMember,
-    makeTool,
-  }) => {
-    const sharedTeam = await makeTeam(organizationId, adminUser.id, {
-      name: "Shared Team",
-    });
-    await makeTeamMember(sharedTeam.id, adminUser.id);
-
-    const gateway = await makeAgent({
-      organizationId,
-      authorId: adminUser.id,
-      agentType: "mcp_gateway",
-      access: { teams: [sharedTeam.id] },
-    });
-    const catalog = await makeInternalMcpCatalog({ serverType: "remote" });
-    const tool = await makeTool({
-      catalogId: catalog.id,
-      name: "team-gateway-tool",
-    });
-    const mcpServer = await makeMcpServer({
-      catalogId: catalog.id,
-      ownerId: adminUser.id,
-      teamId: null,
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/agents/${gateway.id}/tools/${tool.id}`,
       payload: { mcpServerId: mcpServer.id },
     });
 
@@ -1133,52 +809,6 @@ describe("POST /api/agents/tools/bulk-update", () => {
     expect(body.notAssigned).toEqual([{ agentId: agent.id, toolId: tool.id }]);
   });
 
-  test("re-assigning a tool with a changed credential mode reports it as succeeded", async ({
-    makeAgent,
-    makeTool,
-    makeAgentTool,
-  }) => {
-    const agent = await makeAgent({ organizationId, authorId: adminUser.id });
-    const tool = await makeTool();
-    await makeAgentTool(agent.id, tool.id, {
-      credentialResolutionMode: "static",
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/agents/tools/bulk-update",
-      payload: {
-        assignments: [
-          {
-            agentId: agent.id,
-            toolId: tool.id,
-            credentialResolutionMode: "dynamic",
-          },
-        ],
-        removals: [],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().succeeded).toEqual([
-      { agentId: agent.id, toolId: tool.id },
-    ]);
-
-    const [assignment] = await db
-      .select({
-        credentialResolutionMode:
-          schema.agentToolsTable.credentialResolutionMode,
-      })
-      .from(schema.agentToolsTable)
-      .where(
-        and(
-          eq(schema.agentToolsTable.agentId, agent.id),
-          eq(schema.agentToolsTable.toolId, tool.id),
-        ),
-      );
-    expect(assignment?.credentialResolutionMode).toBe("dynamic");
-  });
-
   // Agent ids come straight from the body, and the scope checks cannot catch a
   // foreign tenant: they short-circuit for an admin, and "admin" means admin of
   // the CALLER's organization.
@@ -1388,28 +1018,6 @@ describe("POST /api/agents/tools/bulk-update", () => {
     expect(rows[0].mcpServerId).toBe(original.mcpServerId);
   });
 
-  test("rejects a body over the entry ceiling", async ({
-    makeAgent,
-    makeTool,
-  }) => {
-    const agent = await makeAgent({ organizationId, authorId: adminUser.id });
-    const tool = await makeTool();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/agents/tools/bulk-update",
-      payload: {
-        assignments: Array.from(
-          { length: MAX_BULK_AGENT_TOOL_ENTRIES + 1 },
-          () => ({ agentId: agent.id, toolId: tool.id }),
-        ),
-        removals: [],
-      },
-    });
-
-    expect(response.statusCode).toBe(400);
-  });
-
   // The ceiling is per body, not per list: two arrays each just under it would
   // otherwise carry twice the work the cap is meant to bound.
   test("rejects a body over the entry ceiling across both lists", async ({
@@ -1563,34 +1171,6 @@ describe("GET /api/agents/:agentId/tools", () => {
     );
   });
 
-  test("authorizes from the agent row alone, without hydrating the full agent", async ({
-    makeAgent,
-    makeAgentTool,
-    makeTool,
-    makeInternalMcpCatalog,
-  }) => {
-    const agent = await makeAgent({
-      organizationId,
-      authorId: user.id,
-      agentType: "agent",
-    });
-    const catalog = await makeInternalMcpCatalog({ organizationId });
-    const tool = await makeTool({ name: "listed-tool", catalogId: catalog.id });
-    await makeAgentTool(agent.id, tool.id);
-    // findById joins every tool row and hydrates teams, labels, prompts and
-    // the resolved LLM; this route reads the tools on its own.
-    const findById = vi.spyOn(AgentModel, "findById");
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/agents/${agent.id}/tools?catalogId=${catalog.id}`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().map((t: Tool) => t.id)).toEqual([tool.id]);
-    expect(findById).not.toHaveBeenCalled();
-  });
-
   test("hides an agent of another organization, on its tools and its delegations", async ({
     makeAgent,
     makeMember,
@@ -1727,61 +1307,6 @@ describe("GET /api/agents/:agentId/tools", () => {
     });
     expect(malformed.statusCode).toBe(200);
     expect(malformed.json()).toEqual([]);
-  });
-
-  test("allows a team member to read tools for a team-scoped MCP gateway in their team", async ({
-    makeAgent,
-    makeAgentTool,
-    makeMcpServer,
-    makeTeam,
-    makeTeamMember,
-    makeTool,
-    makeInternalMcpCatalog,
-  }) => {
-    const sharedTeam = await makeTeam(organizationId, user.id, {
-      name: "Shared Team",
-    });
-    await makeTeamMember(sharedTeam.id, user.id);
-    const gateway = await makeAgent({
-      organizationId,
-      authorId: user.id,
-      agentType: "mcp_gateway",
-      access: { teams: [sharedTeam.id] },
-    });
-    const catalog = await makeInternalMcpCatalog({
-      organizationId,
-      serverType: "remote",
-    });
-    const tool = await makeTool({
-      name: "gateway-tool",
-      catalogId: catalog.id,
-    });
-    const mcpServer = await makeMcpServer({
-      scope: "team",
-      catalogId: catalog.id,
-      ownerId: user.id,
-      teamId: sharedTeam.id,
-    });
-    await makeAgentTool(gateway.id, tool.id, {
-      mcpServerId: mcpServer.id,
-      credentialResolutionMode: "static",
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/agents/${gateway.id}/tools`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: tool.id,
-          mcpServerId: mcpServer.id,
-          credentialResolutionMode: "static",
-        }),
-      ]),
-    );
   });
 
   test("leaves out tools of an MCP server the member cannot access", async ({

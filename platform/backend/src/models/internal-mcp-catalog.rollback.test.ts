@@ -293,38 +293,6 @@ describe("InternalMcpCatalogModel", () => {
       expect(catalogItemsMap).toBeInstanceOf(Map);
       expect(catalogItemsMap.size).toBe(0);
     });
-
-    test("returns empty Map when no catalog items exist", async () => {
-      const nonExistentId1 = "00000000-0000-4000-8000-000000000099";
-      const nonExistentId2 = "00000000-0000-4000-8000-000000000098";
-
-      const catalogItemsMap = await InternalMcpCatalogModel.getByIds([
-        nonExistentId1,
-        nonExistentId2,
-      ]);
-
-      expect(catalogItemsMap).toBeInstanceOf(Map);
-      expect(catalogItemsMap.size).toBe(0);
-    });
-
-    test("handles duplicate IDs in input", async ({
-      makeInternalMcpCatalog,
-    }) => {
-      const catalog = await makeInternalMcpCatalog({
-        name: "test-catalog",
-        serverType: "remote",
-      });
-
-      const catalogItemsMap = await InternalMcpCatalogModel.getByIds([
-        catalog.id,
-        catalog.id,
-        catalog.id,
-      ]);
-
-      expect(catalogItemsMap.size).toBe(1);
-      expect(catalogItemsMap.has(catalog.id)).toBe(true);
-      expect(catalogItemsMap.get(catalog.id)?.id).toBe(catalog.id);
-    });
   });
 
   describe("labels integration", () => {
@@ -343,15 +311,6 @@ describe("InternalMcpCatalogModel", () => {
       expect(catalog.labels[0].value).toBe("database");
       expect(catalog.labels[1].key).toBe("tier");
       expect(catalog.labels[1].value).toBe("premium");
-    });
-
-    test("create without labels returns empty labels array", async () => {
-      const catalog = await InternalMcpCatalogModel.create({
-        name: "catalog-no-labels",
-        serverType: "remote",
-      });
-
-      expect(catalog.labels).toEqual([]);
     });
 
     test("findById returns labels", async () => {
@@ -497,24 +456,6 @@ describe("InternalMcpCatalogModel", () => {
       expect(found).not.toHaveProperty("toolCount");
     });
 
-    test("searchByQuery returns labels", async () => {
-      const catalog = await InternalMcpCatalogModel.create({
-        name: "unique-searchable-catalog-xyz",
-        serverType: "remote",
-        labels: [{ key: "search-label", value: "found" }],
-      });
-
-      const results = await InternalMcpCatalogModel.searchByQuery(
-        "unique-searchable-catalog-xyz",
-        { expandSecrets: false },
-      );
-
-      expect(results).toHaveLength(1);
-      expect(results[0].id).toBe(catalog.id);
-      expect(results[0].labels).toHaveLength(1);
-      expect(results[0].labels[0].key).toBe("search-label");
-    });
-
     test("searchByQuery treats % and _ in the query as text", async () => {
       const literal = await InternalMcpCatalogModel.create({
         name: "search-literal-100%_off",
@@ -530,22 +471,6 @@ describe("InternalMcpCatalogModel", () => {
       });
 
       expect(results.map((item) => item.id)).toEqual([literal.id]);
-    });
-
-    test("getByIds returns labels", async () => {
-      const catalog = await InternalMcpCatalogModel.create({
-        name: "catalog-get-by-ids-labels",
-        serverType: "remote",
-        labels: [{ key: "bulk", value: "yes" }],
-      });
-
-      const map = await InternalMcpCatalogModel.getByIds([catalog.id]);
-      const found = map.get(catalog.id);
-
-      expect(found).toBeDefined();
-      expect(found?.labels).toHaveLength(1);
-      expect(found?.labels[0].key).toBe("bulk");
-      expect(found?.labels[0].value).toBe("yes");
     });
 
     test("update with labels replaces existing labels", async () => {

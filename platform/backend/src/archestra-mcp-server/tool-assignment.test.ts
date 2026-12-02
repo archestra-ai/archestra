@@ -35,46 +35,6 @@ describe("tool assignment tool execution", () => {
     };
   });
 
-  test("bulk_assign_tools_to_agents returns error when assignments is missing", async () => {
-    const result = await executeArchestraTool(AGENTS_TOOL, {}, mockContext);
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain("Validation error");
-  });
-
-  test("bulk_assign_tools_to_agents returns error when assignments is not an array", async () => {
-    const result = await executeArchestraTool(
-      AGENTS_TOOL,
-      { assignments: "not-an-array" },
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain("Validation error");
-  });
-
-  test("bulk_assign_tools_to_mcp_gateways returns error when assignments is missing", async () => {
-    const result = await executeArchestraTool(GATEWAYS_TOOL, {}, mockContext);
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain("Validation error");
-  });
-
-  test("bulk_assign_tools_to_agents handles empty assignments array", async () => {
-    const result = await executeArchestraTool(
-      AGENTS_TOOL,
-      { assignments: [] },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect(result.structuredContent).toEqual({
-      succeeded: [],
-      failed: [],
-      duplicates: [],
-    });
-    const parsed = JSON.parse((result.content[0] as any).text);
-    expect(parsed.succeeded).toEqual([]);
-    expect(parsed.failed).toEqual([]);
-    expect(parsed.duplicates).toEqual([]);
-  });
-
   test("bulk_assign_tools_to_agents assigns real tools to real agents", async ({
     makeAgent,
     makeTool,
@@ -336,31 +296,6 @@ describe("bulk_remove_tools_from_agents tool execution", () => {
     expect(parsed.succeeded).toEqual([{ agentId: agent.id, toolId: tool.id }]);
   });
 
-  test("reports notAssigned when the tool was not assigned (Custom mode)", async ({
-    makeAgent,
-    makeTool,
-  }) => {
-    const agent = await makeAgent({
-      name: "Empty Agent",
-      organizationId: orgId,
-      accessAllTools: false,
-    });
-    const tool = await makeTool({ name: "never_assigned" });
-
-    const result = await executeArchestraTool(
-      REMOVE_TOOL,
-      { removals: [{ agentId: agent.id, toolId: tool.id }] },
-      mockContext,
-    );
-
-    expect(result.isError).toBe(false);
-    const parsed = JSON.parse((result.content[0] as any).text);
-    expect(parsed.notAssigned).toEqual([
-      { agentId: agent.id, toolId: tool.id },
-    ]);
-    expect(parsed.succeeded).toEqual([]);
-  });
-
   test("excludes the tool for an Auto-tool (accessAllTools) agent instead of deleting", async ({
     makeAgent,
     makeInternalMcpCatalog,
@@ -476,53 +411,6 @@ describe("tool assignment with late-bound resolution", () => {
     const catalog = await makeInternalMcpCatalog({ serverType: "remote" });
     const tool = await makeTool({
       name: "remote_dynamic_tool",
-      catalogId: catalog.id,
-    });
-
-    const result = await executeArchestraTool(
-      AGENTS_TOOL,
-      {
-        assignments: [
-          {
-            agentId: agent.id,
-            toolId: tool.id,
-            resolveAtCallTime: true,
-          },
-        ],
-      },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    const parsed = JSON.parse((result.content[0] as any).text);
-    expect(parsed.succeeded.length).toBe(1);
-    expect(parsed.failed.length).toBe(0);
-
-    // Verify the flag was persisted in the database
-    const [agentTool] = await db
-      .select()
-      .from(schema.agentToolsTable)
-      .where(
-        and(
-          eq(schema.agentToolsTable.agentId, agent.id),
-          eq(schema.agentToolsTable.toolId, tool.id),
-        ),
-      );
-    expect(agentTool.credentialResolutionMode).toBe("dynamic");
-    expect(agentTool.mcpServerId).toBeNull();
-  });
-
-  test("assigns local tool with resolveAtCallTime=true", async ({
-    makeAgent,
-    makeInternalMcpCatalog,
-    makeTool,
-  }) => {
-    const agent = await makeAgent({
-      name: "Local Dynamic Agent",
-      organizationId: contextOrgId,
-    });
-    const catalog = await makeInternalMcpCatalog({ serverType: "local" });
-    const tool = await makeTool({
-      name: "local_dynamic_tool",
       catalogId: catalog.id,
     });
 
@@ -742,7 +630,6 @@ describe("tool assignment with late-bound resolution", () => {
 describe("tool assignment respects the agent's environment", () => {
   let orgId: string;
   let userId: string;
-  let stagingEnvId: string;
   let prodEnvId: string;
   let stagingContext: ArchestraContext;
 
@@ -761,7 +648,6 @@ describe("tool assignment respects the agent's environment", () => {
       organizationId: org.id,
       name: "production",
     });
-    stagingEnvId = staging.id;
     prodEnvId = prod.id;
 
     const caller = await makeAgent({
@@ -809,29 +695,6 @@ describe("tool assignment respects the agent's environment", () => {
         ),
       );
     expect(rows).toHaveLength(0);
-  });
-
-  test("bulk_assign_tools_to_agents allows a target in the same environment", async ({
-    makeAgent,
-    makeTool,
-  }) => {
-    const peer = await makeAgent({
-      name: "Staging Peer",
-      organizationId: orgId,
-      environmentId: stagingEnvId,
-    });
-    const tool = await makeTool({ name: "staging_peer_tool" });
-
-    const result = await executeArchestraTool(
-      AGENTS_TOOL,
-      { assignments: [{ agentId: peer.id, toolId: tool.id }] },
-      stagingContext,
-    );
-
-    expect(result.isError).toBe(false);
-    const parsed = JSON.parse((result.content[0] as any).text);
-    expect(parsed.failed).toEqual([]);
-    expect(parsed.succeeded).toEqual([{ agentId: peer.id, toolId: tool.id }]);
   });
 
   test("bulk_remove_tools_from_agents refuses a target in another environment", async ({

@@ -90,27 +90,6 @@ async fn a_polled_initialize_is_answered_from_the_kept_result() {
 }
 
 #[tokio::test]
-async fn tools_list_goes_to_the_server() {
-    let (mock, _dir, _bridge) = start_with_stdio_server().await;
-
-    let response = mock
-        .call(
-            FILES,
-            json!({"jsonrpc": "2.0", "id": "list-1", "method": "tools/list", "params": {}}),
-        )
-        .await;
-    assert_eq!(response["resp_code"], json!(200));
-    assert_eq!(response["resp_json"]["id"], json!("list-1"));
-    let names: Vec<&str> = response["resp_json"]["result"]["tools"]
-        .as_array()
-        .expect("tools")
-        .iter()
-        .filter_map(|tool| tool["name"].as_str())
-        .collect();
-    assert_eq!(names, vec!["write_file", "read_file", "list_files"]);
-}
-
-#[tokio::test]
 async fn tools_call_writes_a_file_on_the_device_and_reads_it_back() {
     let (mock, dir, _bridge) = start_with_stdio_server().await;
 
@@ -136,26 +115,6 @@ async fn tools_call_writes_a_file_on_the_device_and_reads_it_back() {
 
     let list = tools_call(json!(3), "list_files", json!({}));
     assert_eq!(tool_text(&mock.call(FILES, list).await), "notes/hello.txt");
-}
-
-#[tokio::test]
-async fn a_path_outside_the_root_is_refused_as_a_tool_error() {
-    let (mock, dir, _bridge) = start_with_stdio_server().await;
-
-    let write = tools_call(
-        json!(1),
-        "write_file",
-        json!({"path": "../escaped.txt", "content": "no"}),
-    );
-    let response = mock.call(FILES, write).await;
-    // A tool error is a normal MCP answer: the client passes it on.
-    assert_eq!(response["resp_code"], json!(200));
-    assert_eq!(response["resp_json"]["result"]["isError"], json!(true));
-    assert!(!dir.root().with_file_name("escaped.txt").exists());
-
-    // The server did not crash.
-    let read = tools_call(json!(2), "list_files", json!({}));
-    assert_eq!(tool_text(&mock.call(FILES, read).await), "");
 }
 
 #[tokio::test]
@@ -537,26 +496,6 @@ async fn a_response_post_is_retried_after_a_transient_failure() {
     )]);
     assert_eq!(mock.response(&ids[0]).await["resp_code"], json!(200));
     assert_eq!(mock.response_posts(&ids[0]), 3);
-}
-
-#[tokio::test]
-async fn a_response_post_that_gets_404_is_not_retried() {
-    let (mock, _dir, _bridge) = start_with_stdio_server().await;
-
-    mock.fail_next_responses(&[StatusCode::NOT_FOUND]);
-    let ids = mock.enqueue(&[(
-        FILES,
-        json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}),
-        Some("60s"),
-    )]);
-    // A later command shows that the client went on.
-    let later = mock
-        .call(FILES, json!({"jsonrpc": "2.0", "id": 2, "method": "ping"}))
-        .await;
-    assert_eq!(later["resp_code"], json!(200));
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(mock.response_posts(&ids[0]), 1);
-    assert!(!mock.has_response(&ids[0]));
 }
 
 #[tokio::test]

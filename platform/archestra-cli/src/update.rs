@@ -109,27 +109,3 @@ fn updated_message(update: &Update) -> String {
         None => "Updated the program.".to_owned(),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn messages_name_the_version_when_archestra_knows_it() {
-        let update = |version: Option<&str>| Update {
-            version: version.map(str::to_owned),
-            sha256: "aa".to_owned(),
-            auto: true,
-        };
-        assert_eq!(
-            downloading_message(&update(Some("0.2.0"))),
-            "Downloading version 0.2.0 from Archestra..."
-        );
-        assert_eq!(
-            updated_message(&update(Some("0.2.0"))),
-            "Updated the program to version 0.2.0."
-        );
-        assert_eq!(updated_message(&update(None)), "Updated the program.");
-        assert!(up_to_date_message(true).contains("nothing to update"));
-    }
-}

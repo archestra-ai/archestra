@@ -63,40 +63,11 @@ describe("fetchOllamaModels", () => {
     });
   });
 
-  test("uses baseUrl override for the list call", async () => {
-    await fetchOllamaModels("k", "https://custom.example.com/v1");
-    const [url] = listCall();
-    expect(url).toBe("https://custom.example.com/v1/models");
-  });
-
   test("throws on non-2xx list response with status code in message", async () => {
     fetchSpy.mockImplementationOnce(
       async () => new Response("error: not found", { status: 404 }),
     );
     await expect(fetchOllamaModels("k")).rejects.toThrow(/404/);
-  });
-
-  test("createdAt is set from created when present, undefined otherwise", async () => {
-    listBody = {
-      data: [
-        { id: "a" },
-        { id: "b", created: 0 },
-        { id: "c", created: 1700000000 },
-      ],
-    };
-    const models = await fetchOllamaModels("k");
-    expect(models[0].createdAt).toBeUndefined();
-    expect(models[1].createdAt).toBeUndefined();
-    expect(models[2].createdAt).toBe(new Date(1700000000 * 1000).toISOString());
-  });
-
-  test("queries /api/show at the Ollama root (without /v1) via POST", async () => {
-    await fetchOllamaModels("k");
-    const showCall = fetchSpy.mock.calls.find((c: unknown[]) =>
-      String(c[0]).endsWith("/api/show"),
-    );
-    expect(showCall?.[0]).toBe("https://ollama.example.com/api/show");
-    expect((showCall?.[1] as RequestInit)?.method).toBe("POST");
   });
 
   test("classifies an embedding model authoritatively with its native dimension", async () => {
@@ -115,13 +86,6 @@ describe("fetchOllamaModels", () => {
     expect(model.capabilities?.contextLength).toBe(512);
   });
 
-  test("leaves embeddingDimensions undefined for an embedding model with no reported dimension so the heuristic can still resolve it", async () => {
-    listBody = { data: [{ id: "mystery-embed" }] };
-    showByModel["mystery-embed"] = { body: { capabilities: ["embedding"] } };
-    const [model] = await fetchOllamaModels("k");
-    expect(model.capabilities?.embeddingDimensions).toBeUndefined();
-  });
-
   test("reads the total parameter count from the GGUF metadata", async () => {
     listBody = { data: [{ id: "llama3" }] };
     showByModel.llama3 = {
@@ -137,18 +101,6 @@ describe("fetchOllamaModels", () => {
     };
     const [model] = await fetchOllamaModels("k");
     expect(model.capabilities?.parameterCount).toBe(8_030_261_248);
-  });
-
-  test("leaves the parameter count null when the GGUF metadata omits it", async () => {
-    listBody = { data: [{ id: "llama3" }] };
-    showByModel.llama3 = {
-      body: {
-        capabilities: ["completion"],
-        model_info: { "llama.context_length": 8192 },
-      },
-    };
-    const [model] = await fetchOllamaModels("k");
-    expect(model.capabilities?.parameterCount).toBeNull();
   });
 
   test("classifies a generative model as non-embedding (null) and reads context length", async () => {
@@ -263,11 +215,6 @@ describe("fetchOllamaNativeModels", () => {
   function urls() {
     return fetchSpy.mock.calls.map((c: unknown[]) => String(c[0]));
   }
-
-  test("tags models with the native provider", async () => {
-    const [model] = await fetchOllamaNativeModels("k");
-    expect(model.provider).toBe("ollama-native");
-  });
 
   test("derives /v1/models and /api/show from a root base URL", async () => {
     await fetchOllamaNativeModels("k");

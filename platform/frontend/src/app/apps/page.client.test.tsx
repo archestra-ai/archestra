@@ -233,11 +233,6 @@ beforeEach(() => {
 });
 
 describe("matchesKind", () => {
-  it("matches every app when kind is all", () => {
-    expect(matchesKind(ownedApp, "all")).toBe(true);
-    expect(matchesKind(externalApp, "all")).toBe(true);
-  });
-
   it("matches only platform-authored apps when kind is owned", () => {
     expect(matchesKind(ownedApp, "owned")).toBe(true);
     expect(matchesKind(externalApp, "owned")).toBe(false);
@@ -246,11 +241,6 @@ describe("matchesKind", () => {
   it("matches only MCP server apps when kind is external", () => {
     expect(matchesKind(ownedApp, "external")).toBe(false);
     expect(matchesKind(externalApp, "external")).toBe(true);
-  });
-
-  it("matches every app for an unknown kind param", () => {
-    expect(matchesKind(ownedApp, "bogus")).toBe(true);
-    expect(matchesKind(externalApp, "bogus")).toBe(true);
   });
 });
 

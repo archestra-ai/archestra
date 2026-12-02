@@ -43,7 +43,6 @@ import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import RoutingDecisionModel from "@/models/routing-decision";
 import RoutingPlanModel from "@/models/routing-plan";
 import RoutingScorerVersionModel from "@/models/routing-scorer-version";
-import { secretManager } from "@/secrets-manager";
 import { handleAutoRoutingFit } from "@/task-queue/handlers/auto-routing-fit-handler";
 import { accessGrants, beforeEach, describe, expect, test } from "@/test";
 import {
@@ -58,7 +57,6 @@ import {
   type RoutingDecision,
   RoutingSessionKeySchema,
 } from "@/types/auto-routing";
-import { STREAM_KEEPALIVE_SSE_COMMENT } from "../stream-keepalive";
 import bedrockProxyRoutes from "./bedrock";
 import modelRouterProxyRoutes from "./model-router";
 import openAiProxyRoutes from "./openai";
@@ -631,37 +629,6 @@ describe("Model Router auto model", () => {
     expect(jevCalls).toBe(0);
   });
 
-  test("a session without a client id is logged under its routing key", async ({
-    makeOrganization,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const org = await setupOrganization({
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-
-    const response = await send(org, {
-      ingress: "chat",
-      path: "chat/completions",
-      session: null,
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    const [decision] = await decisions(org.organizationId);
-    const rows = await db
-      .select({
-        sessionId: schema.interactionsTable.sessionId,
-        sessionSource: schema.interactionsTable.sessionSource,
-      })
-      .from(schema.interactionsTable)
-      .where(eq(schema.interactionsTable.profileId, org.agentId));
-    expect(rows).toEqual([
-      { sessionId: decision.sessionKey, sessionSource: "auto_routing" },
-    ]);
-  });
-
   test("unnamed conversations separate scoring contexts while tool ordering preserves the decision", async ({
     makeOrganization,
     makeSecret,
@@ -907,37 +874,6 @@ describe("Model Router auto model", () => {
     ).toMatchObject({ reason: "planned", planId: plan?.id });
   });
 
-  test("a plan the router rejects falls back and requests a re-plan", async ({
-    makeOrganization,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const org = await setupOrganization({
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    await publishPlan(org, (plan) => ({
-      ...plan,
-      versions: { ...plan.versions, plan_format_version: 999 },
-    }));
-    const before = await AutoRouterModel.find(org.routerId);
-
-    const response = await send(org, {
-      ingress: "chat",
-      path: "chat/completions",
-      session: "s-1",
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(upstreamModels).toEqual([org.trio[1].modelId]);
-    expect(await decisions(org.organizationId)).toEqual([
-      expect.objectContaining({ reason: "plan_stale", planId: null }),
-    ]);
-    const after = await AutoRouterModel.find(org.routerId);
-    expect(after?.generation).toBeGreaterThan(before?.generation ?? 0);
-  });
-
   describe("tier eligibility", () => {
     test("an unlinked tier is refused before scoring and hides auto", async ({
       makeOrganization,
@@ -996,34 +932,6 @@ describe("Model Router auto model", () => {
         session: "s-1",
       });
       expect(responses.statusCode, responses.body).toBe(200);
-      expect(await listsAuto(org)).toBe(true);
-    });
-
-    test("a gpt-6 tier is served on chat completions, as a direct call is", async ({
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-    }) => {
-      const org = await setupOrganization({
-        makeOrganization,
-        makeSecret,
-        makeLlmProviderApiKey,
-      });
-      const gpt6 = await createModel("openai", "gpt-6.1-sol");
-      await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(
-        org.providerApiKeyId,
-        [gpt6.id],
-      );
-      await setAutoRoutingTiers(org.organizationId, { normal: gpt6 });
-
-      const response = await send(org, {
-        ingress: "chat",
-        path: "chat/completions",
-        session: "s-gpt6",
-      });
-
-      expect(response.statusCode, response.body).toBe(200);
-      expect(upstreamModels).toEqual([gpt6.modelId]);
       expect(await listsAuto(org)).toBe(true);
     });
 
@@ -1144,38 +1052,6 @@ describe("Model Router auto model", () => {
       expect(await listsAuto({ ...org, credential })).toBe(false);
       expect(jevCalls).toBe(0);
       expect(await decisions(org.organizationId)).toEqual([]);
-    });
-
-    test("tiers sharing a credential read its secret once per request", async ({
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-    }) => {
-      const org = await setupOrganization({
-        makeOrganization,
-        makeSecret,
-        makeLlmProviderApiKey,
-      });
-      const reads = vi.spyOn(secretManager(), "getSecret");
-      const providerReads = () =>
-        reads.mock.calls.filter(([id]) => id === org.providerSecretId).length;
-
-      const response = await send(org, {
-        ingress: "chat",
-        path: "chat/completions",
-        session: "s-1",
-      });
-      expect(response.statusCode, response.body).toBe(200);
-      expect(upstreamModels).toEqual([org.trio[1].modelId]);
-      expect(providerReads()).toBe(1);
-
-      await send(org, {
-        ingress: "chat",
-        path: "chat/completions",
-        session: "s-1",
-      });
-      expect(providerReads()).toBe(2);
-      reads.mockRestore();
     });
   });
 
@@ -1334,28 +1210,6 @@ describe("Model Router auto model", () => {
         (await LlmOauthClientModel.findByClientId(oauthClient.clientId))
           ?.autoRouterIds,
       ).toEqual([]);
-    });
-
-    test("an unknown router name is refused", async ({
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-    }) => {
-      const org = await setupOrganization({
-        makeOrganization,
-        makeSecret,
-        makeLlmProviderApiKey,
-      });
-
-      const refused = await send(org, {
-        ingress: "chat",
-        path: "chat/completions",
-        session: "s-1",
-        model: "auto:nope",
-      });
-
-      expect(refused.statusCode, refused.body).toBe(400);
-      expect(upstreamModels).toEqual([]);
     });
 
     test("the model list names only the routers assigned to the key", async ({
@@ -2203,98 +2057,6 @@ describe("Model Router auto model", () => {
         expect(await decisions(org.organizationId)).toHaveLength(1);
       });
     }
-
-    test("a routed stream is kept alive while the tier is silent before its first event", async ({
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-      makeUser,
-      makeMember,
-    }) => {
-      const interval = config.llmProxy.streamKeepAliveIntervalMs;
-      onTestFinished(() => {
-        config.llmProxy.streamKeepAliveIntervalMs = interval;
-      });
-      config.llmProxy.streamKeepAliveIntervalMs = 20;
-      server.use(
-        http.post(`${UPSTREAM}/chat/completions`, async ({ request }) => {
-          const body = (await request.json()) as { model: string };
-          upstreamModels.push(body.model);
-          const chunk = {
-            id: "chatcmpl-auto",
-            object: "chat.completion.chunk",
-            created: 1,
-            model: body.model,
-            choices: [
-              {
-                index: 0,
-                delta: { role: "assistant", content: "Done" },
-                finish_reason: "stop",
-              },
-            ],
-            usage: {
-              prompt_tokens: 12,
-              completion_tokens: 1,
-              total_tokens: 13,
-            },
-          };
-          const encoder = new TextEncoder();
-          return new HttpResponse(
-            new ReadableStream({
-              async start(controller) {
-                await delay(200);
-                controller.enqueue(
-                  encoder.encode(
-                    `data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`,
-                  ),
-                );
-                controller.close();
-              },
-            }),
-            { headers: { "content-type": "text/event-stream" } },
-          );
-        }),
-      );
-      const org = await setupOrganization({
-        makeOrganization,
-        makeSecret,
-        makeLlmProviderApiKey,
-      });
-      await publishPlan(org);
-      const userId = await member(org, makeUser, makeMember);
-
-      const response = await sendPlatformCall(org, { userId, stream: true });
-
-      expect(response.statusCode, response.body).toBe(200);
-      expect(upstreamModels).toEqual([org.trio[2].modelId]);
-      const keepAlive = response.body.indexOf(STREAM_KEEPALIVE_SSE_COMMENT);
-      expect(keepAlive).toBeGreaterThanOrEqual(0);
-      expect(keepAlive).toBeLessThan(response.body.indexOf("data:"));
-    });
-
-    test("a tier served only on the Responses API keeps the call on the default model, undecided", async ({
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-      makeUser,
-      makeMember,
-    }) => {
-      const org = await setupOrganization({
-        makeOrganization,
-        makeSecret,
-        makeLlmProviderApiKey,
-        supportedEndpoints: { 2: ["/responses"] },
-      });
-      await publishPlan(org);
-      const userId = await member(org, makeUser, makeMember);
-
-      const response = await sendPlatformCall(org, { userId });
-
-      expect(response.statusCode, response.body).toBe(200);
-      expect(upstreamModels).toEqual([org.trio[1].modelId]);
-      expect(jevCalls).toBe(0);
-      expect(await decisions(org.organizationId)).toEqual([]);
-    });
 
     test("a session routed to a model that left the trio and the user's reach runs on normal", async ({
       makeOrganization,

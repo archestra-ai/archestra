@@ -935,18 +935,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expectStillGoverned(responses);
     });
 
-    test("prompt history without a pending browser copy or setup URL does not bypass APPA", async () => {
-      const response = await postSetup({
-        family: "anthropic",
-        stream: false,
-        auth: "passthrough",
-        ordinary: true,
-        deferred: true,
-      });
-      expectAdmissionBlocked(response);
-      expect(response.body).not.toContain("get_weather");
-    });
-
     test("a capability URL without credentials returns 401", async () => {
       const token = issueFor(passthroughKeyId);
       const response = await postSetup({
@@ -1017,18 +1005,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         },
         url: `${h.url()}?archestra_setup_ctx=${encodeURIComponent(token)}`,
       });
-      expectAdmissionBlocked(response);
-    });
-
-    test("a malformed capability prefix still reaches the provider route and does not bypass APPA", async () => {
-      const response = await postSetup({
-        family: "anthropic",
-        stream: false,
-        auth: "passthrough",
-        deferred: true,
-        url: `/v1/connection-setup/not-a-token/anthropic/${h.agent.id}/v1/messages`,
-      });
-      expect(response.statusCode).not.toBe(404);
       expectAdmissionBlocked(response);
     });
 

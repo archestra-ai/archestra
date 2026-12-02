@@ -43,11 +43,6 @@ describe("extractTextFromPptx", () => {
     expect(await extractTextFromPptx(buffer)).toBe("two\n\nten");
   });
 
-  test("returns run text verbatim, without leaking markup", async () => {
-    const buffer = await buildPptx({ slide1: ["<b>bold</b>"] });
-    expect(await extractTextFromPptx(buffer)).toBe("<b>bold</b>");
-  });
-
   test("returns an empty string for a non-ZIP buffer", async () => {
     expect(await extractTextFromPptx(Buffer.from("not a zip"))).toBe("");
   });

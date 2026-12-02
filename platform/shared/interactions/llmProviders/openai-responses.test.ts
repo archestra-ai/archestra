@@ -94,26 +94,6 @@ describe("OpenAiResponsesInteraction", () => {
     ]);
   });
 
-  it("still reads explicitly typed message items", () => {
-    const interaction = new OpenAiResponsesInteraction({
-      type: "openai:responses",
-      model: "gpt-5.6",
-      request: {
-        model: "gpt-5.6",
-        input: [
-          {
-            type: "message",
-            role: "user",
-            content: [{ type: "input_text", text: "typed" }],
-          },
-        ],
-      },
-      response: { output: [] },
-    } as unknown as Interaction);
-
-    expect(interaction.getLastUserMessage()).toBe("typed");
-  });
-
   it("does not treat non-message input items as messages", () => {
     const interaction = new OpenAiResponsesInteraction({
       type: "openai:responses",

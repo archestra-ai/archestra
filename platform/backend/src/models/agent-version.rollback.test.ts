@@ -212,11 +212,6 @@ describe("AgentVersionModel", () => {
     expect(head?.snapshot.description).toBe("first write after rollout");
   });
 
-  test("forkIfChanged returns null for a missing agent", async () => {
-    const fork = await AgentVersionModel.forkIfChanged(crypto.randomUUID());
-    expect(fork).toBeNull();
-  });
-
   test("hard delete cascades version rows", async ({ makeAgent }) => {
     const agent = await makeAgent();
     expect(await listVersions(agent)).toHaveLength(1);

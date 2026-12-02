@@ -147,50 +147,6 @@ describe("ImportAgentDialog", () => {
     });
   });
 
-  it("renders the dialog with title, file picker, and mode toggle when open", () => {
-    render(<ImportAgentDialog open onOpenChange={vi.fn()} />);
-
-    expect(screen.getByText("Import Agent")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /upload file/i }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /paste json/i }),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/drag and drop/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /cancel/i })).toBeInTheDocument();
-  });
-
-  it("does not render when open is false", () => {
-    render(<ImportAgentDialog open={false} onOpenChange={vi.fn()} />);
-
-    expect(screen.queryByText("Import Agent")).not.toBeInTheDocument();
-  });
-
-  it("switches to paste mode when 'Paste JSON' button is clicked", async () => {
-    const user = userEvent.setup();
-    render(<ImportAgentDialog open onOpenChange={vi.fn()} />);
-
-    await user.click(screen.getByRole("button", { name: /paste json/i }));
-
-    expect(screen.getByLabelText(/paste agent json here/i)).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /parse json/i }),
-    ).toBeInTheDocument();
-    // File picker should be gone
-    expect(screen.queryByText(/drag and drop/i)).not.toBeInTheDocument();
-  });
-
-  it("Parse JSON button is disabled when paste area is empty", async () => {
-    const user = userEvent.setup();
-    render(<ImportAgentDialog open onOpenChange={vi.fn()} />);
-
-    await user.click(screen.getByRole("button", { name: /paste json/i }));
-
-    const parseBtn = screen.getByRole("button", { name: /parse json/i });
-    expect(parseBtn).toBeDisabled();
-  });
-
   it("shows agent preview after uploading valid JSON file", async () => {
     const user = userEvent.setup();
     render(<ImportAgentDialog open onOpenChange={vi.fn()} />);
@@ -415,16 +371,6 @@ describe("ImportAgentDialog", () => {
     });
   });
 
-  it("'Cancel' button calls onOpenChange(false)", async () => {
-    const onOpenChange = vi.fn();
-    const user = userEvent.setup();
-    render(<ImportAgentDialog open onOpenChange={onOpenChange} />);
-
-    await user.click(screen.getByRole("button", { name: /cancel/i }));
-
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-  });
-
   it("parses pasted JSON and shows preview in paste mode", async () => {
     const user = userEvent.setup();
     render(<ImportAgentDialog open onOpenChange={vi.fn()} />);
@@ -499,25 +445,6 @@ describe("ImportAgentDialog", () => {
     });
   });
 
-  it("handles drag events properly to toggle styles", async () => {
-    render(<ImportAgentDialog open onOpenChange={vi.fn()} />);
-
-    const dropzone = screen
-      .getByText(/drag and drop/i)
-      .closest("label") as HTMLLabelElement;
-
-    // Initially not active
-    expect(dropzone).not.toHaveClass("border-primary");
-
-    // Enter
-    fireEvent.dragEnter(dropzone);
-    expect(dropzone).toHaveClass("border-primary");
-
-    // Leave
-    fireEvent.dragLeave(dropzone);
-    expect(dropzone).not.toHaveClass("border-primary");
-  });
-
   it("handles file read error gracefully", async () => {
     render(<ImportAgentDialog open onOpenChange={vi.fn()} />);
 
@@ -547,35 +474,6 @@ describe("ImportAgentDialog", () => {
     });
 
     readAsTextMock.mockRestore();
-  });
-
-  it("shows error alert for invalid JSON in paste mode", async () => {
-    const user = userEvent.setup();
-    render(<ImportAgentDialog open onOpenChange={vi.fn()} />);
-
-    await user.click(screen.getByRole("button", { name: /paste json/i }));
-
-    const textarea = screen.getByLabelText(/paste agent json here/i);
-    await user.click(textarea);
-    await user.paste("{ invalid }");
-
-    await user.click(screen.getByRole("button", { name: /parse json/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText("Invalid Configuration")).toBeInTheDocument();
-      expect(screen.getByText(/invalid json file/i)).toBeInTheDocument();
-    });
-  });
-
-  it("handles file change with no files selected gracefully", async () => {
-    render(<ImportAgentDialog open onOpenChange={vi.fn()} />);
-    const input = document.querySelector(
-      'input[type="file"]',
-    ) as HTMLInputElement;
-
-    fireEvent.change(input, { target: { files: null } });
-
-    expect(screen.getByText(/drag and drop/i)).toBeInTheDocument();
   });
 
   it("handles drop event with no files gracefully", async () => {

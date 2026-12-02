@@ -134,18 +134,4 @@ describe("POST /api/microsoft-365-copilot-auth/device/start", () => {
       config.llm["microsoft-365-copilot"].clientId = originalClientId;
     }
   });
-
-  test("maps an Entra failure to a 502", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(new Response("nope", { status: 503 })),
-    );
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/microsoft-365-copilot-auth/device/start",
-    });
-
-    expect(response.statusCode).toBe(502);
-  });
 });

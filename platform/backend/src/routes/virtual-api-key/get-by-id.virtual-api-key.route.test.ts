@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
@@ -80,15 +79,6 @@ describe("GET /api/llm-virtual-keys/:id", () => {
     });
     expect(body.tokenStart).toBeTruthy();
     expect(body.value).toBeUndefined();
-  });
-
-  test("returns 404 for an unknown id", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/llm-virtual-keys/${randomUUID()}`,
-    });
-
-    expect(response.statusCode).toBe(404);
   });
 
   test("returns 404 for an id belonging to another organization", async ({

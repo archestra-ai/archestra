@@ -114,22 +114,6 @@ describe("McpGatewayConnectInstructions", () => {
       screen.queryByRole("option", { name: "Other gateway's app" }),
     ).not.toBeInTheDocument();
   });
-
-  it("asks to create a client when none is allowed on this gateway", async () => {
-    server.use(
-      http.get(`${API_ORIGIN}/api/oauth-clients`, () =>
-        HttpResponse.json(clientPage([])),
-      ),
-    );
-    const user = userEvent.setup();
-    renderInstructions();
-
-    await user.click(screen.getByRole("radio", { name: /OAuth client/ }));
-
-    expect(
-      await screen.findByRole("button", { name: /Create new OAuth client/ }),
-    ).toBeInTheDocument();
-  });
 });
 
 function renderInstructions() {

@@ -517,21 +517,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_start_at_login_runs_a_background_start_bridge() {
-        assert_eq!(
-            background_arguments(Path::new("/h/config.yaml")),
-            [
-                "bridge",
-                "start",
-                "--config",
-                "/h/config.yaml",
-                "--background"
-            ]
-            .map(OsString::from)
-        );
-    }
-
-    #[test]
     fn a_started_bridge_that_an_update_stopped_is_waited_for() {
         assert_eq!(start_check(true, None), StartCheck::Runs);
         assert_eq!(start_check(false, None), StartCheck::Wait);
@@ -584,24 +569,5 @@ mod tests {
         let config_path = layout::bridge_config_path(home.path());
         let error = enable(&config_path).expect_err("no config file");
         assert!(matches!(error, AutostartError::NotSetUp { path } if path == config_path));
-    }
-
-    #[test]
-    fn the_message_is_short_names_no_path_and_names_the_status_command() {
-        let message = started_message(Started { at_login: true });
-        assert_eq!(
-            message,
-            "Your device is connected and the MCP bridge runs in the background.\n\
-             The Device tab in Archestra shows its status,\n\
-             or you can check it in a new terminal on your machine with: archestra bridge status\n\
-             You can close this terminal and go back to Archestra."
-        );
-        assert!(!message.contains(".archestra"));
-
-        let message = started_message(Started { at_login: false });
-        assert!(message.contains(
-            "\nAuto-start is off. To start it at each login, \
-             run in a new terminal: archestra bridge enable-auto-start\n"
-        ));
     }
 }

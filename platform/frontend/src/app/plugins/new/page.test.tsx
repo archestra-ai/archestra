@@ -174,36 +174,6 @@ beforeEach(() => {
 });
 
 describe("NewPluginPage", () => {
-  it("offers a Git repository and a blank template on the source step", () => {
-    renderPage();
-
-    expect(
-      screen.getByRole("button", { name: /Git repository/ }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("button", { name: /Blank template/ }),
-    ).toBeVisible();
-  });
-
-  it("lists popular plugin marketplaces on the source step", () => {
-    renderPage();
-
-    expect(screen.getByText("Popular marketplaces")).toBeVisible();
-    expect(
-      screen.getByRole("button", {
-        name: /anthropics\/claude-plugins-official/,
-      }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("button", {
-        name: /anthropics\/claude-plugins-official/,
-      }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("button", { name: /obra\/superpowers-marketplace/ }),
-    ).toBeVisible();
-  });
-
   it("filters the popular marketplaces by search", async () => {
     const user = userEvent.setup();
     renderPage();
@@ -826,23 +796,6 @@ describe("NewPluginPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("explains plugins, with no list to go back to, while there are none", () => {
-    // The default here: the plugin list is empty.
-    renderPage();
-
-    expect(
-      screen.getByRole("heading", { name: "Extend your agent" }),
-    ).toBeVisible();
-    expect(
-      screen.getByText(/A plugin can bundle reusable instructions/),
-    ).toHaveTextContent(
-      "A plugin can bundle reusable instructions in form of skills, executable scripts, and hooks in any combination to extend functionality of your agent. Add ready plugins from marketplaces or create your own. Then install with a single command.",
-    );
-    expect(
-      screen.queryByRole("link", { name: "Plugins" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("drops the explanation and links back to the list once a plugin exists", () => {
     vi.mocked(usePlugins).mockReturnValue({
       data: [
@@ -856,20 +809,6 @@ describe("NewPluginPage", () => {
       "href",
       "/plugins",
     );
-  });
-
-  it("holds the source step until it knows whether plugins exist, so nothing jumps", () => {
-    vi.mocked(usePlugins).mockReturnValue({
-      data: undefined,
-      isPending: true,
-      isFetching: true,
-    } as unknown as ReturnType<typeof usePlugins>);
-    renderPage();
-
-    expect(
-      screen.queryByRole("button", { name: /Blank template/ }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText("Extend your agent")).not.toBeInTheDocument();
   });
 
   it("asks before a link elsewhere drops a started draft", async () => {

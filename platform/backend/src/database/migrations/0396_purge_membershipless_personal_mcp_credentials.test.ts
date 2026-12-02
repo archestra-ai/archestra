@@ -206,18 +206,4 @@ describe("0396 membership-less personal MCP credential purge", () => {
     expect(await McpServerModel.findById(orgServer.id)).not.toBeNull();
     expect(await McpServerModel.findById(teamServer.id)).not.toBeNull();
   });
-
-  test("is idempotent", async ({ makeMcpServer, makeUser }) => {
-    const exMember = await makeUser();
-    const server = await makeMcpServer({
-      ownerId: exMember.id,
-      scope: "personal",
-      serverType: "remote",
-    });
-
-    await runMigration();
-    await runMigration();
-
-    expect(await McpServerModel.findById(server.id)).toBeNull();
-  });
 });

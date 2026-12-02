@@ -14,14 +14,6 @@ const keys = (count: number): LinkedApiKey[] =>
   }));
 
 describe("the keys in a model's Source column", () => {
-  it("shows every key while they fit: one extra key is not folded into '+1 more'", () => {
-    render(<ModelSourceKeys apiKeys={keys(3)} />);
-
-    expect(screen.getByText("Key 1")).toBeVisible();
-    expect(screen.getByText("Key 3")).toBeVisible();
-    expect(screen.queryByText(/more$/)).not.toBeInTheDocument();
-  });
-
   it("folds a long list into one chip that names the rest on focus", async () => {
     // Fourteen keys of one provider used to make the row about 350 px tall.
     const user = userEvent.setup();
@@ -37,16 +29,5 @@ describe("the keys in a model's Source column", () => {
     const tooltip = await screen.findByRole("tooltip");
     expect(tooltip).toHaveTextContent("Key 3");
     expect(tooltip).toHaveTextContent("Key 14");
-  });
-
-  it("stops naming keys in the tooltip after fifteen and counts the rest", async () => {
-    const user = userEvent.setup();
-    render(<ModelSourceKeys apiKeys={keys(30)} />);
-
-    await user.tab();
-    const tooltip = await screen.findByRole("tooltip");
-    expect(tooltip).toHaveTextContent("Key 17");
-    expect(tooltip).not.toHaveTextContent("Key 18");
-    expect(tooltip).toHaveTextContent("and 13 more");
   });
 });

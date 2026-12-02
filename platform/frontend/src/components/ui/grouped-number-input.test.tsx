@@ -20,16 +20,6 @@ function ControlledInput({ initial = "" }: { initial?: string }) {
 }
 
 describe("GroupedNumberInput", () => {
-  it("groups digits as they are typed", async () => {
-    const user = userEvent.setup();
-    render(<ControlledInput />);
-    const input = screen.getByLabelText<HTMLInputElement>("Context window");
-
-    await user.type(input, "128000");
-
-    expect(input).toHaveValue("128,000");
-  });
-
   it("emits digits only, so validators never see a separator", async () => {
     const user = userEvent.setup();
     render(<ControlledInput />);

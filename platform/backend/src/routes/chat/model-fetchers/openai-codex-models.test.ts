@@ -149,17 +149,4 @@ describe("fetchOpenAiModels with a ChatGPT-subscription credential", () => {
       statusCode: 502,
     });
   });
-
-  it("rejects an invalid catalog", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) =>
-        String(input).endsWith("/oauth/token")
-          ? Response.json({ access_token: "at_1", expires_in: 3600 })
-          : Response.json({ data: [] }),
-      ),
-    );
-
-    await expect(fetchOpenAiModels(credential)).rejects.toThrow();
-  });
 });

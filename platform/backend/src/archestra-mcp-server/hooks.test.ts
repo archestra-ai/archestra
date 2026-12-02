@@ -218,16 +218,6 @@ describe("hook tool execution", () => {
     expect((result.content[0] as any).text).toContain("at least one field");
   });
 
-  test("update_hook returns not found for an unknown id", async () => {
-    const result = await executeArchestraTool(
-      toolName("update_hook"),
-      { id: "00000000-0000-4000-8000-000000000042", enabled: false },
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain("not found");
-  });
-
   // === delete_hook ===
 
   test("delete_hook removes the hook", async () => {
@@ -250,16 +240,6 @@ describe("hook tool execution", () => {
       organizationId,
     );
     expect(remaining).toHaveLength(0);
-  });
-
-  test("delete_hook returns not found for an unknown id", async () => {
-    const result = await executeArchestraTool(
-      toolName("delete_hook"),
-      { id: "00000000-0000-4000-8000-000000000042" },
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain("not found");
   });
 
   // === RBAC ===

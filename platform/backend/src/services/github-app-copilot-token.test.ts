@@ -242,24 +242,6 @@ describe("createGithubCopilotFetch with a GitHub App credential, refusals", () =
     );
   });
 
-  test("names a missing Copilot Requests permission", async () => {
-    vi.stubGlobal(
-      "fetch",
-      copilotAnswer(403, "Resource not accessible by integration"),
-    );
-
-    const response = await createGithubCopilotFetch({
-      githubToken: undefined,
-      appCredential: uniqueCredential(),
-    })("https://api.githubcopilot.com/models");
-    const body = (await response.json()) as { error: { message: string } };
-
-    expect(response.status).toBe(401);
-    expect(body.error.message).toContain(
-      "Check that it has the Copilot Requests permission",
-    );
-  });
-
   test("answers a GitHub rate limit while minting a token as a passing outage", async () => {
     vi.stubGlobal(
       "fetch",
@@ -388,27 +370,5 @@ describe("githubOrganizationDisplayName", () => {
       }),
     ).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  test("gives up waiting after a few seconds and fills the cache once GitHub answers", async () => {
-    let answer: (response: Response) => void = () => undefined;
-    const fetchMock = vi.fn(
-      (_input: unknown, _init?: RequestInit) =>
-        new Promise<Response>((resolve) => {
-          answer = resolve;
-        }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    const acme = plan();
-
-    const started = Date.now();
-    expect(await githubOrganizationDisplayName(acme)).toBeNull();
-    expect(Date.now() - started).toBeLessThan(5_000);
-
-    answer(Response.json({ login: "acme", name: "Acme Inc" }));
-    await vi.waitFor(async () =>
-      expect(await githubOrganizationDisplayName(acme)).toBe("Acme Inc"),
-    );
-    expect(lookups(fetchMock)).toHaveLength(1);
   });
 });

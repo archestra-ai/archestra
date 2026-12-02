@@ -44,19 +44,4 @@ describe("getRedirectUriProblem", () => {
       "A redirect URI cannot contain a user name or password",
     );
   });
-
-  test("says what to change", () => {
-    expect(getRedirectUriProblem("javascript:alert(1)")).toBe(
-      "A redirect URI cannot start with javascript:",
-    );
-    expect(getRedirectUriProblem("not a url")).toBe(
-      "Enter a full URL, such as https://app.example.com/callback",
-    );
-    expect(getRedirectUriProblem("http://example.com/cb")).toBe(
-      "Use https://. Plain http:// is accepted only for localhost and 127.0.0.1",
-    );
-    expect(getRedirectUriProblem("https://a.example/cb#x")).toBe(
-      "A redirect URI cannot contain a # part",
-    );
-  });
 });

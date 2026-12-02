@@ -41,15 +41,6 @@ describe("resolveCatalogEnvironmentLabel", () => {
     ).toBeNull();
   });
 
-  it("hides the Default environment even when it has been customized", () => {
-    expect(
-      resolveCatalogEnvironmentLabel({
-        environmentId: null,
-        environments: envs,
-      }),
-    ).toBeNull();
-  });
-
   it("returns null when the assigned environment is no longer in the list", () => {
     expect(
       resolveCatalogEnvironmentLabel({

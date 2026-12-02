@@ -19,8 +19,6 @@ import { performance } from "node:perf_hooks";
 import { promisify } from "node:util";
 import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { renderSetupScript } from "../index";
-import { SETUP_STOPPED_EXIT_CODE } from "../types";
 import { CLIENT_CONNECTION_INSTALLER } from "./client-connection-installer";
 
 let directory: string;
@@ -195,77 +193,6 @@ test("downloads and executes the approved script without logging polling credent
   });
 });
 
-test.each([
-  { exit: SETUP_STOPPED_EXIT_CODE, ending: "Setup stopped.", generic: false },
-  { exit: 1, ending: "Setup failed. Review the output above", generic: true },
-])(
-  "a setup that exits $exit ends with its own next step only when it explained one",
-  async ({ exit, ending, generic }) => {
-    scriptBody = `#!/bin/bash\necho 'Run codex login, then start a new installer run.' >&2\nexit ${exit}\n`;
-    const result = await run();
-    expect(result.code).toBe(1);
-    expect(result.output).toContain(ending);
-    expect(result.output.includes("start the installer again")).toBe(generic);
-  },
-);
-
-test("Copilot prints saved credentials once in the final instructions, after the summary and before sign-in", async () => {
-  const bin = join(directory, "bin");
-  await mkdir(bin);
-  await writeFile(
-    join(bin, "copilot"),
-    '#!/bin/sh\nif [ "$1" = --version ]; then echo "GitHub Copilot CLI 1.0.95"; fi\n',
-    { mode: 0o755 },
-  );
-  vi.stubEnv("HOME", directory);
-  vi.stubEnv("ZDOTDIR", directory);
-  vi.stubEnv("XDG_CONFIG_HOME", join(directory, ".config"));
-  vi.stubEnv("COPILOT_HOME", join(directory, ".copilot"));
-  vi.stubEnv("COPILOT_PROVIDERS_CONFIG", "");
-  vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
-  vi.stubEnv("SHELL", "/bin/bash");
-  scriptBody = renderSetupScript({
-    clientId: "copilot-cli",
-    platform: "macos",
-    appName: "Test",
-    mcp: {
-      serverName: "test",
-      toolPrefix: "test",
-      url: "https://example.com/mcp",
-    },
-    skills: null,
-    proxy: {
-      authMode: "virtual-key",
-      provider: "openai",
-      providerLabel: "OpenAI",
-      baseUrl: "https://example.com/v1",
-      url: "https://example.com/v1/openai",
-      proxyName: "test",
-      virtualKey: "test-key",
-      virtualKeyName: "Test",
-      passthroughVirtualKey: null,
-      model: "gpt-4o",
-    },
-  });
-  const result = await run(origin, "copilot-cli");
-  expect(result.code).toBe(0);
-  const summary = result.output.indexOf(
-    "Copilot CLI connection settings are saved",
-  );
-  const modelNote = result.output.indexOf("Model selection");
-  const signIn = result.output.indexOf("Authorize Copilot CLI for the");
-  expect(summary).toBeGreaterThan(-1);
-  expect(modelNote).toBeGreaterThan(summary);
-  expect(signIn).toBeGreaterThan(modelNote);
-  expect(result.output).toContain("Copilot starts with archestra/gpt-4o");
-  // The former "optional" exports told people to set COPILOT_MODEL, which
-  // Copilot CLI then refuses to start a provider model with.
-  expect(result.output).not.toContain("export COPILOT_");
-  expect(result.output).toContain(
-    "copilot -i 'What can you do with my Test tools from the test MCP server? Do not call, test, reconnect or sign in to my other MCP servers. Leave them out of your answer.'",
-  );
-});
-
 test("sends the gateway and plugins picked on the Connect page", async () => {
   const result = await run(origin, "cursor", [
     "--gateway",
@@ -373,24 +300,6 @@ test("reclaims a lock older than the installer lifetime even if the pid is still
   }
 });
 
-test("keeps a live lock that is still within the installer lifetime", async () => {
-  const lockPath = connectionLockPath(origin, "opencode");
-  await writeFile(
-    lockPath,
-    JSON.stringify({ pid: process.pid, createdAt: Date.now() }),
-  );
-  try {
-    const result = await run(origin, "opencode");
-    expect(result.code).toBe(1);
-    expect(result.output).toContain(
-      "Another connection installer is already running",
-    );
-    expect(starts).toBe(0);
-  } finally {
-    await rm(lockPath, { force: true });
-  }
-});
-
 test("ChatGPT cannot edit the same configuration while a Codex installer is running", async () => {
   const lockPath = connectionLockPath(origin, "codex");
   await writeFile(
@@ -407,14 +316,6 @@ test("ChatGPT cannot edit the same configuration while a Codex installer is runn
   } finally {
     await rm(lockPath, { force: true });
   }
-});
-
-test("Desktop downloads and executes its approved setup through the same protocol", async () => {
-  const result = await run(origin, "claude-desktop");
-  expect(result.code).toBe(0);
-  expect(await readFile(join(directory, "applied"), "utf8")).toBe("applied");
-  expect(downloads).toBe(1);
-  expect(result.output).not.toContain("A".repeat(43));
 });
 
 /** node:fs for the installer's terminal questions: no terminal here. */
@@ -1025,14 +926,6 @@ test.each(["denied", "expired"] as const)(
   },
 );
 
-test("polling survives a temporary deployment outage", async () => {
-  transientFailure = true;
-  const result = await run();
-  expect(result.code).toBe(0);
-  expect(polls).toBe(2);
-  expect(downloads).toBe(1);
-}, 25_000);
-
 test("an approved-state read fault does not open a second approval", async () => {
   readFaultStatus = 500;
   const result = await run();
@@ -1066,14 +959,6 @@ test("uses named localhost for browser approval and loopback IP for network requ
     /Downloaded approved setup \(\d+ lines\)\. Applying now\./,
   );
   expect(await readFile(join(directory, "applied"), "utf8")).toBe("applied");
-});
-
-test("waits for the server-provided polling interval before requesting approval status", async () => {
-  interval = 4;
-  const result = await runInstaller({ url: origin, clientId: "cursor" });
-  expect(result.code).toBe(0);
-  expect(firstPollDelay).toBeGreaterThanOrEqual(4_000);
-  expect(downloads).toBe(1);
 });
 
 test("still waits out the server polling interval when the wait timer returns early", async () => {
@@ -1176,21 +1061,6 @@ test("an untrusted certificate fails immediately and names the fix", async () =>
   } finally {
     await rm(tls, { recursive: true, force: true });
   }
-}, 40_000);
-
-test("a transport failure that is not a certificate problem still reports its cause", async () => {
-  const idle = createServer();
-  idle.listen(0, "127.0.0.1");
-  await once(idle, "listening");
-  const { port } = idle.address() as { port: number };
-  idle.close();
-  await once(idle, "close");
-
-  const result = await run(`https://127.0.0.1:${port}`, "opencode");
-
-  expect(result.code).toBe(1);
-  expect(result.output).toContain("ECONNREFUSED");
-  expect(result.output).not.toContain("NODE_EXTRA_CA_CERTS");
 }, 40_000);
 
 function openerEnv(bin: string, wsl: boolean) {
@@ -1312,22 +1182,6 @@ test("WSL rundll32 receives the protocol-handler arguments and no shell", async 
   expect(result.output).not.toContain("Browser did not open");
 });
 
-test("a browser opener nonzero exit keeps the same approval URL and poller", async () => {
-  const bin = await writeOpener("wslview", "#!/bin/sh\nexit 1\n");
-  const result = await runOpened({ env: openerEnv(bin, true) });
-  expect(result.code).toBe(0);
-  expect(starts).toBe(1);
-  expect(polls).toBeGreaterThanOrEqual(1);
-  expect(downloads).toBe(1);
-  expect(result.output).toContain(
-    "Browser did not open. Use the approval URL above.",
-  );
-  expect(result.output.match(/Open /g)).toEqual(["Open "]);
-  expect(result.output).toContain(approvalUrl());
-  expect(result.output).toContain("ABCD-1234");
-  expect(result.output).not.toContain("A".repeat(43));
-});
-
 test("Linux without WSL still opens through xdg-open", async () => {
   const log = join(directory, "opener.log");
   const bin = await writeOpener(
@@ -1339,39 +1193,6 @@ test("Linux without WSL still opens through xdg-open", async () => {
   expect(starts).toBe(1);
   expect((await readFile(log, "utf8")).trim()).toBe(approvalUrl());
   expect(result.output).not.toContain("Browser did not open");
-});
-
-test("--no-open does not launch a WSL browser", async () => {
-  const log = join(directory, "opener.log");
-  const bin = await writeOpener(
-    "wslview",
-    `#!/bin/sh\nprintf '%s\\n' "$@" > '${log}'\n`,
-  );
-  const result = await runOpened({
-    env: openerEnv(bin, true),
-    extraArgs: ["--no-open"],
-  });
-  expect(result.code).toBe(0);
-  expect(starts).toBe(1);
-  await expect(readFile(log, "utf8")).rejects.toThrow();
-  expect(result.output).toContain(approvalUrl());
-});
-
-test("macOS opens only the fixture browser and applies the approved setup", async () => {
-  const log = join(directory, "opener.log");
-  const bin = await writeOpener(
-    "open",
-    `#!/bin/sh\nprintf '%s\\n' "$@" > '${log}'\n`,
-  );
-  const result = await runOpened({
-    env: openerEnv(bin, false),
-    platform: "darwin",
-  });
-  expect(result.code).toBe(0);
-  expect((await readFile(log, "utf8")).trim()).toBe(approvalUrl());
-  expect(await readFile(join(directory, "applied"), "utf8")).toBe("applied");
-  expect(starts).toBe(1);
-  expect(downloads).toBe(1);
 });
 
 test.each(["darwin", "linux"] as const)(

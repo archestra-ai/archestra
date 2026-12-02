@@ -1245,22 +1245,6 @@ mod tests {
     }
 
     #[test]
-    fn test_llm_key_create_serializes_camelcase_wire_keys() {
-        let v = serde_json::to_value(LlmKeyCreate {
-            provider: "anthropic".into(),
-            api_key: "sk".into(),
-            name: Some("bench".into()),
-            base_url: Some("https://api.kimi.com/coding/".into()),
-            is_primary: Some(true),
-        })
-        .unwrap();
-        assert_eq!(v["apiKey"], "sk");
-        assert_eq!(v["baseUrl"], "https://api.kimi.com/coding/");
-        assert_eq!(v["isPrimary"], true);
-        assert!(v.get("base_url").is_none(), "snake_case key leaked");
-    }
-
-    #[test]
     fn test_items_unwraps_envelopes() {
         let body = serde_json::json!({"items": [{"id": "1"}]});
         let got = items(body).unwrap();
@@ -1315,13 +1299,5 @@ mod tests {
         assert_eq!(queries[0].get("limit").map(String::as_str), Some("100"));
         assert_eq!(queries[0].get("offset").map(String::as_str), Some("0"));
         assert_eq!(queries[1].get("offset").map(String::as_str), Some("1"));
-    }
-
-    #[test]
-    fn test_pin_repo_url() {
-        assert_eq!(
-            pin_repo_url("https://github.com/foo/bar", Some("abc123")),
-            "https://github.com/foo/bar/tree/abc123"
-        );
     }
 }

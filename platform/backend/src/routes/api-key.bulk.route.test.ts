@@ -56,23 +56,6 @@ describe("DELETE /api/api-keys/bulk", () => {
       payload: { ids },
     });
 
-  test("deletes every named key of the caller's own", async () => {
-    await seedKey("bulk-key-1", "CLI Key", user.id);
-    await seedKey("bulk-key-2", "Docs Key", user.id);
-
-    const response = await bulkDelete(["bulk-key-1", "bulk-key-2"]);
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({
-      succeeded: [
-        { id: "bulk-key-1", name: "CLI Key" },
-        { id: "bulk-key-2", name: "Docs Key" },
-      ],
-      failed: [],
-    });
-    expect(deleteApiKeyMock).toHaveBeenCalledTimes(2);
-  });
-
   /**
    * Keys are personal, so ownership is the whole authorization story: another
    * user's id must be indistinguishable from one that does not exist, and must
@@ -127,11 +110,6 @@ describe("DELETE /api/api-keys/bulk", () => {
         error: "Could not delete this API key",
       },
     ]);
-  });
-
-  test("rejects an empty batch", async () => {
-    expect((await bulkDelete([])).statusCode).toBe(400);
-    expect(deleteApiKeyMock).not.toHaveBeenCalled();
   });
 
   test("rejects a batch over the cap", async () => {

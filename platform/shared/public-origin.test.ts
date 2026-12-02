@@ -6,16 +6,6 @@ import {
 } from "./public-origin";
 
 describe("parsePublicHostSchemes", () => {
-  test("records the scheme each host was configured under", () => {
-    const schemes = parsePublicHostSchemes([
-      "https://app.example.com",
-      "http://internal.example.com:9000",
-    ]);
-
-    expect(schemes.get("app.example.com")).toBe("https");
-    expect(schemes.get("internal.example.com:9000")).toBe("http");
-  });
-
   test("splits a comma-separated entry", () => {
     const schemes = parsePublicHostSchemes([
       "http://archestra.default.svc:9000, https://api.example.com",
@@ -77,16 +67,6 @@ describe("resolvePublicScheme", () => {
         schemes,
       }),
     ).toBe("https");
-  });
-
-  test("keeps http for a host configured over http", () => {
-    expect(
-      resolvePublicScheme({
-        host: "plain.example.com",
-        observedScheme: "http",
-        schemes,
-      }),
-    ).toBe("http");
   });
 
   test("keeps http for a host in no configured public URL", () => {

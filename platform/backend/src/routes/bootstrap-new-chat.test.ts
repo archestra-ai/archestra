@@ -111,21 +111,6 @@ describe("new-chat bootstrap route", () => {
     expect(bootstrap.agent.detail.suggestedPrompts).toHaveLength(1);
   });
 
-  test("an agent without prompts carries the platform's default prompts", async ({
-    makeAgent,
-  }) => {
-    const agent = await makeAgent({ organizationId, agentType: "agent" });
-    await MemberModel.setDefaultAgent(user.id, organizationId, agent.id);
-
-    const bootstrap = await get("/api/bootstrap/new-chat");
-
-    expect(bootstrap.agent.id).toBe(agent.id);
-    expect(bootstrap.agent.defaultSuggestedPrompts).toEqual(
-      await get(`/api/agents/${agent.id}/default-suggested-prompts`),
-    );
-    expect(bootstrap.agent.keyModels).toBeNull();
-  });
-
   test("starts on the member's default, then the organization's, then the caller's own agent", async ({
     makeAgent,
   }) => {

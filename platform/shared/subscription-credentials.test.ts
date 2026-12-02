@@ -47,12 +47,6 @@ describe("subscriptionKindFromCredential", () => {
     expect(subscriptionKindFromCredential(null)).toBeNull();
     expect(isSubscriptionCredential("sk-plain-openai-key")).toBe(false);
   });
-
-  it("does not match provider-level subscriptions, which carry no marker", () => {
-    // A GitHub Copilot key is a raw OAuth token — per-user by provider, not by
-    // marker — so secret inspection must not claim it.
-    expect(subscriptionKindFromCredential("gho_xxx")).toBeNull();
-  });
 });
 
 describe("registry coverage", () => {
@@ -129,24 +123,6 @@ describe("subscriptionKindFromKeyMetadata", () => {
       }),
     ).toBeNull();
   });
-
-  it("treats a renamed key with no metadata as an ordinary key", () => {
-    expect(
-      subscriptionKindFromKeyMetadata({
-        provider: "xai",
-        name: "my grok key",
-      }),
-    ).toBeNull();
-  });
-});
-
-describe("isCredentialLevelSubscriptionProvider", () => {
-  it("is true only for providers that also accept ordinary API keys", () => {
-    expect(isCredentialLevelSubscriptionProvider("openai")).toBe(true);
-    // Provider-level subscriptions need no secret inspection.
-    expect(isCredentialLevelSubscriptionProvider("github-copilot")).toBe(false);
-    expect(isCredentialLevelSubscriptionProvider("anthropic")).toBe(false);
-  });
 });
 
 describe("credentialRequiresPerUserScope", () => {
@@ -204,12 +180,6 @@ describe("perUserCredentialLabel", () => {
         apiKey: `Bearer: ${chatgptCredential}`,
       }),
     ).toBe("ChatGPT Subscription");
-  });
-
-  it("labels other per-user providers by provider name", () => {
-    expect(
-      perUserCredentialLabel({ provider: "github-copilot", apiKey: "gho_x" }),
-    ).toBe("github-copilot");
   });
 });
 

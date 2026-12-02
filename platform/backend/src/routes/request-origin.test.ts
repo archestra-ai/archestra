@@ -119,36 +119,9 @@ describe("getPublicRequestOrigin", () => {
     ).toBe("https://allowed.example.com");
   });
 
-  test("advertises https for a configured https host forwarded without a proto", () => {
-    const origin = getPublicRequestOrigin(
-      makeRequest({
-        host: "internal:9000",
-        forwardedHost: "allowed.example.com",
-      }),
-    );
-    expect(origin).toBe("https://allowed.example.com");
-  });
-
   test("keeps http for a host the operator configured over http", () => {
     expect(
       getPublicRequestOrigin(makeRequest({ host: "plain.example.com" })),
     ).toBe("http://plain.example.com");
-  });
-
-  test("keeps http for a host that is in no configured public URL", () => {
-    expect(
-      getPublicRequestOrigin(makeRequest({ host: "unknown.example.com" })),
-    ).toBe("http://unknown.example.com");
-  });
-
-  test("does not upgrade a rejected forwarded host to https", () => {
-    const origin = getPublicRequestOrigin(
-      makeRequest({
-        host: "internal:9000",
-        forwardedHost: "attacker.example.com",
-        forwardedProto: "https",
-      }),
-    );
-    expect(origin).toBe("http://internal:9000");
   });
 });

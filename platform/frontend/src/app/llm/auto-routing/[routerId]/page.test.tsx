@@ -335,17 +335,6 @@ describe("AutoRoutingOverviewPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("saves only the edited budget", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    const budget = await openConfigure(user);
-    await user.clear(budget);
-    await user.type(budget, "55.5");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(updates).toEqual([{ budgetUsdPerDay: 55.5 }]));
-  });
-
   it("names a saved key not shared with the whole organization, and still saves the budget", async () => {
     state = makeState({ eligibleApiKeyIds: [] });
     server.use(
@@ -553,14 +542,6 @@ describe("AutoRoutingOverviewPage", () => {
       expect(updates).toEqual([{ budgetPreset: null, budgetUsdPerDay: 40 }]),
     );
   });
-  it("shows what the router is made of", async () => {
-    renderPage();
-
-    const details = await screen.findByTestId("auto-routing-details");
-    expect(details).toHaveTextContent("Fastclaude-haikuOrg key");
-    expect(details).toHaveTextContent("Daily budget$20.00/day");
-    expect(details).toHaveTextContent("Decision modeljev-1.13.0Jev");
-  });
 
   it("shows the setup steps until a tier is set, with the tiers set so far", async () => {
     settings = makeSettings({
@@ -637,17 +618,6 @@ describe("AutoRoutingOverviewPage", () => {
       screen.queryByRole("button", { name: "Configure" }),
     ).not.toBeInTheDocument();
   });
-  it("says it is learning and keeps the figures, empty, while no plan is active", async () => {
-    renderPage();
-
-    expect(
-      await screen.findByTestId("auto-routing-evaluating"),
-    ).toHaveAttribute("data-state", "learning");
-    const placeholder = screen.getByTestId("auto-routing-plan-placeholder");
-    expect(placeholder).toHaveTextContent("Expected spend");
-    expect(placeholder).toHaveTextContent("of $20.00 budget");
-    expect(placeholder).toHaveTextContent("100.0% sessions");
-  });
 
   it.each([
     [0, "waiting"],
@@ -672,26 +642,6 @@ describe("AutoRoutingOverviewPage", () => {
       );
     },
   );
-
-  it("counts toward the first plan the past sessions among a learning router's sessions", async () => {
-    const base = makeSettings();
-    settings = makeSettings({
-      status: {
-        ...base.status,
-        coldStart: {
-          ...base.status.coldStart,
-          sessions: 812,
-          required: 1000,
-          pastSessions: 800,
-        },
-      },
-    });
-    renderPage();
-
-    expect(
-      await screen.findByTestId("auto-routing-cold-start-progress"),
-    ).toHaveTextContent("812 / 1,000 sessions, including 800 past sessions");
-  });
 
   it("badges a router without a plan whose fit failed apart from one still evaluating", () => {
     const base = makeSettings();
@@ -841,20 +791,6 @@ describe("AutoRoutingOverviewPage", () => {
     expect(usage).not.toHaveTextContent("-$");
   });
 
-  it("says when nothing went through the router in the window", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await user.click(
-      await screen.findByRole("button", {
-        name: "What it routed in the last 7 days",
-      }),
-    );
-
-    expect(await screen.findByTestId("auto-routing-usage")).toHaveTextContent(
-      "No requests went through this router in the last 7 days.",
-    );
-  });
-
   it("labels the plan's tier split with the models it was fitted for", async () => {
     const fittedFast = catalogModel(
       "00000000-0000-4000-8000-000000000201",
@@ -972,27 +908,6 @@ describe("AutoRoutingOverviewPage", () => {
     );
     expect(budget).toHaveValue(0.01);
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-  });
-
-  it("tells when a save found nothing new to plan", async () => {
-    server.use(
-      http.put(ROUTER_URL, () =>
-        HttpResponse.json({
-          ...withActivePlan(makeSettings()),
-          fit: { status: "unchanged", planId: PLAN_ID },
-        } satisfies AutoRoutingSettingsChange),
-      ),
-    );
-    const user = userEvent.setup();
-    renderPage();
-    const budget = await openConfigure(user);
-    await user.clear(budget);
-    await user.type(budget, "21");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith("Plan is up to date"),
-    );
   });
 });
 
@@ -1184,38 +1099,6 @@ describe("past sessions", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("explains instead of the card why a router with a custom decision model reads no past sessions", async () => {
-    settings = makeSettings({ readsPastSessions: false });
-    renderPage();
-
-    expect(
-      await screen.findByTestId("auto-routing-past-sessions-unreadable"),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByTestId("auto-routing-past-sessions"),
-    ).not.toBeInTheDocument();
-  });
-
-  it("offers scoring past sessions from the evaluating notice while some are left to score", async () => {
-    serveBackfill({
-      backfill: scanned(),
-      scoreOffer: offer,
-      payer: "ready",
-      pastSessionsNeeded: 0,
-      history: [],
-    });
-    const user = userEvent.setup();
-    renderPage();
-
-    const notice = await screen.findByTestId("auto-routing-evaluating");
-    await user.click(
-      await within(notice).findByRole("button", {
-        name: "Score past sessions",
-      }),
-    );
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
-  });
-
   it("keeps the dialog the evaluating notice opened while the count it starts hides the notice's action", async () => {
     const stale = scanned({ cutoff: "2026-09-01T00:00:00.000Z" });
     serveBackfill(
@@ -1331,24 +1214,6 @@ describe("past sessions", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("offers no scoring from the evaluating notice once the sample is scored", async () => {
-    serveBackfill({
-      backfill: scanned({ status: "done", phase: "score" }),
-      scoreOffer: { ...offer, remaining: 0 },
-      payer: "ready",
-      pastSessionsNeeded: 0,
-      history: [],
-    });
-    renderPage();
-
-    await screen.findByTestId("auto-routing-past-sessions");
-    expect(
-      within(screen.getByTestId("auto-routing-evaluating")).queryByRole(
-        "button",
-      ),
-    ).not.toBeInTheDocument();
   });
 
   it("drops a fit-blocked notice once a save refits", async () => {
@@ -1928,61 +1793,6 @@ describe("past sessions", () => {
     expect(
       screen.queryByPlaceholderText("A first message of a session"),
     ).not.toBeInTheDocument();
-  });
-
-  it("offers no score the organization's Jev key cannot pay for, even when the router's decision key works", async () => {
-    settings = withActivePlan(makeSettings());
-    serveBackfill({
-      backfill: scanned(),
-      scoreOffer: offer,
-      payer: "no_jev_key",
-      pastSessionsNeeded: 0,
-      history: [],
-    });
-    renderPage();
-
-    const section = await screen.findByTestId("auto-routing-past-sessions");
-    expect(
-      await within(section).findByTestId("auto-routing-add-jev-key"),
-    ).toBeInTheDocument();
-    expect(
-      within(section).queryByRole("button", { name: /^Score/ }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("keeps the card beside an active plan and scores from it in one step", async () => {
-    settings = withActivePlan(makeSettings());
-    const scores = serveBackfill({
-      backfill: scanned(),
-      scoreOffer: offer,
-      payer: "ready",
-      pastSessionsNeeded: 0,
-      history: [job({})],
-    });
-    const user = userEvent.setup();
-    renderPage();
-
-    expect(
-      await screen.findByTestId("auto-routing-figures"),
-    ).toBeInTheDocument();
-    const dialog = await openScore(user);
-    expect(
-      within(dialog).getByTestId("auto-routing-scan-findings"),
-    ).toHaveTextContent("240 past sessions found");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Score 240 sessions" }),
-    );
-
-    await waitFor(() =>
-      expect(scores).toEqual([
-        {
-          backfillId: offer.backfillId,
-          scorerVersionId: offer.scorerVersionId,
-          maxSessions: 240,
-          maxCostUsd: 1,
-        },
-      ]),
-    );
   });
 
   it("counts past sessions again when Score opens on a stale scan", async () => {

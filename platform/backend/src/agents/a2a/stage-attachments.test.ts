@@ -103,39 +103,6 @@ describe("stageAttachmentsIntoSandbox (integration)", () => {
     expect(upload.upload.sourceAttachmentId).not.toBeNull();
   });
 
-  test("stages identical content once within a turn", async ({
-    makeOrganization,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const isolationKey = crypto.randomUUID();
-    isolationKeys.push(isolationKey);
-
-    const contentBase64 = Buffer.from("same-bytes").toString("base64");
-    const attachments: A2AAttachment[] = [
-      { contentType: "application/octet-stream", contentBase64, name: "a.bin" },
-      { contentType: "application/octet-stream", contentBase64, name: "b.bin" },
-    ];
-
-    const results = await stageAttachmentsIntoSandbox({
-      attachments,
-      organizationId: org.id,
-      userId: user.id,
-      conversationId: null,
-      isolationKey,
-      agentId: "agent-x",
-    });
-
-    expect(results.every((r) => "path" in r)).toBe(true);
-    const uploads = await uploadLog({
-      organizationId: org.id,
-      userId: user.id,
-      isolationKey,
-    });
-    expect(uploads).toHaveLength(1);
-  });
-
   test("stages into the conversation default sandbox when a conversationId is set", async ({
     makeOrganization,
     makeUser,

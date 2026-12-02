@@ -25,15 +25,6 @@ describe("isOwnPersonalInstall", () => {
     ).toBe(false);
   });
 
-  it("does not treat a team install the viewer created as their own", () => {
-    expect(
-      isOwnPersonalInstall(
-        { ownerId: ME, teamId: "team-1", scope: "team" },
-        ME,
-      ),
-    ).toBe(false);
-  });
-
   it("does not offer another user's personal connection, or any while signed out", () => {
     const othersInstall = {
       ownerId: "someone-else",

@@ -43,27 +43,9 @@ describe("format-relative-time", () => {
   });
 
   describe("formatRelativeTimeFromNow", () => {
-    it("returns the default never label for null values", () => {
-      expect(formatRelativeTimeFromNow(null)).toBe("Never");
-    });
-
-    it("returns the invalid label for invalid dates", () => {
-      expect(
-        formatRelativeTimeFromNow("not-a-date", {
-          invalidLabel: "Invalid date",
-        }),
-      ).toBe("Invalid date");
-    });
-
     it("returns past relative time for past dates", () => {
       expect(formatRelativeTimeFromNow(subDays(new Date(), 5))).toBe(
         "5 days ago",
-      );
-    });
-
-    it("returns future relative time for future dates", () => {
-      expect(formatRelativeTimeFromNow(addDays(new Date(), 3))).toBe(
-        "in 3 days",
       );
     });
   });

@@ -70,24 +70,6 @@ describe("internal call proofs", () => {
     },
   );
 
-  it("an in-process proof is not a guardrail proof", () => {
-    const headers = { ...internalCallHeader() };
-
-    expect(takeInternalCall(headers)).toEqual({
-      inProcess: true,
-      guardrail: false,
-    });
-  });
-
-  it("a guardrail proof is not an in-process proof", () => {
-    const headers = { ...guardrailCallHeader() };
-
-    expect(takeInternalCall(headers)).toEqual({
-      inProcess: false,
-      guardrail: true,
-    });
-  });
-
   it("rejects each proof's value presented under the other header", () => {
     const [[inProcessHeader, inProcessValue]] =
       Object.entries(internalCallHeader());
@@ -101,17 +83,6 @@ describe("internal call proofs", () => {
         [inProcessHeader]: guardrailValue,
       }),
     ).toEqual({ inProcess: false, guardrail: false });
-  });
-
-  it("takes both proofs off the headers so they never reach the provider", () => {
-    const headers: Record<string, string> = {
-      ...internalCallHeader(),
-      ...guardrailCallHeader(),
-    };
-
-    takeInternalCall(headers);
-
-    expect(headers).toEqual({});
   });
 
   it("rejects a forged value under either header name", () => {

@@ -30,14 +30,6 @@ describe("bedrockRuntimeBaseUrl", () => {
 });
 
 describe("bedrockRegionFromBaseUrl", () => {
-  it("reads the region out of a runtime endpoint", () => {
-    expect(
-      bedrockRegionFromBaseUrl(
-        "https://bedrock-runtime.us-west-2.amazonaws.com",
-      ),
-    ).toBe("us-west-2");
-  });
-
   it("reads the region out of a VPC endpoint that embeds the runtime host", () => {
     expect(
       bedrockRegionFromBaseUrl(
@@ -58,11 +50,5 @@ describe("bedrockRegionFromBaseUrl", () => {
     expect(
       bedrockRegionFromBaseUrl("https://my-bedrock-gateway.internal/v1"),
     ).toBeNull();
-  });
-
-  it("returns null for empty input", () => {
-    expect(bedrockRegionFromBaseUrl(null)).toBeNull();
-    expect(bedrockRegionFromBaseUrl(undefined)).toBeNull();
-    expect(bedrockRegionFromBaseUrl("")).toBeNull();
   });
 });

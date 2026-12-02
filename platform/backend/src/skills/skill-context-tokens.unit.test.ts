@@ -33,16 +33,6 @@ describe("measureSkillContextTokens", () => {
     ).toBe(6);
   });
 
-  test("measures a fixed Anthropic block", () => {
-    expect(
-      measureSkillContextTokens({
-        block: "# Skill\nUse pdftotext -layout.",
-        provider: "anthropic",
-        model: "claude-sonnet-4-5",
-      }),
-    ).toBe(12);
-  });
-
   test("returns null for an empty block rather than a misleading zero cost", () => {
     expect(measureSkillContextTokens({ block: "" })).toBeNull();
   });

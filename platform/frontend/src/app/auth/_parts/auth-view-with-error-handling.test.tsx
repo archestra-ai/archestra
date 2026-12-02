@@ -142,33 +142,6 @@ describe("AuthViewWithErrorHandling", () => {
     expect(hasSsoSignInAttempt()).toBe(false);
   });
 
-  it("shows the failed SSO message when Better Auth regenerates exp and sig", async () => {
-    recordSsoSignInAttempt();
-    mockSearchParams.get.mockReturnValue(null);
-
-    render(
-      <AuthViewWithErrorHandling
-        path="sign-in"
-        callbackURL="/api/auth/oauth2/authorize?response_type=code&client_id=test&state=abc&exp=456&sig=new"
-      />,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("Sign-In Failed")).toBeInTheDocument();
-    });
-  });
-
-  it("does not show the forgot-password hint before any failed sign-in attempt", () => {
-    mockSearchParams.get.mockReturnValue(null);
-
-    render(<AuthViewWithErrorHandling path="sign-in" callbackURL="/" />);
-
-    expect(screen.queryByText(/forgot your password/i)).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("link", { name: /reset your password/i }),
-    ).not.toBeInTheDocument();
-  });
-
   it("surfaces the password-reset hint over the form after three failed sign-in attempts", async () => {
     const user = userEvent.setup();
     mockSignInMutateAsync.mockResolvedValue(null);

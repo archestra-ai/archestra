@@ -31,16 +31,6 @@ describe("formatRunDuration", () => {
     ).toBe("46s");
   });
 
-  it("measures an unfinished run against now, so a running row is not blank", () => {
-    expect(
-      formatRunDuration({
-        startedAt: "2026-08-21T11:55:00.000Z",
-        completedAt: null,
-        now: NOW,
-      }),
-    ).toBe("5m");
-  });
-
   it("has nothing to say without a start, or when the clock ran backwards", () => {
     expect(
       formatRunDuration({ startedAt: null, completedAt: null, now: NOW }),

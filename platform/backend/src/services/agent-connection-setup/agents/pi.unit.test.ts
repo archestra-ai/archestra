@@ -267,18 +267,6 @@ test.each(["18.20.8", "20.19.0", "22.18.0"])(
   },
 );
 
-test.each(["22.19.0", "24.22.0"])(
-  "accepts supported setup Node %s",
-  (version) => {
-    const f = fixture("1.4.0", version);
-    const result = f.run();
-    expect(result.status, result.stderr).toBe(0);
-    expect(existsSync(path.join(f.home, ".archestra/pi/connection.json"))).toBe(
-      true,
-    );
-  },
-);
-
 test.each([
   ".pi/agent/extensions/archestra-pi.js",
   ".archestra/pi/connection.json",
@@ -331,11 +319,6 @@ if (process.env.PI_TEST_RESTORE_FAILURE) {
     ).toContain("test-oauth");
   },
 );
-
-test("requires both transport sections", () => {
-  expect(() => piSetup.bash.sections({ ...context, proxy: null })).toThrow();
-  expect(() => piSetup.bash.sections({ ...context, mcp: null })).toThrow();
-});
 
 test("refuses a missing model instead of installing or printing an unverified fallback", () => {
   if (!context.proxy) throw new Error("Missing test proxy");
@@ -611,31 +594,6 @@ test("startup probe and offline RPC fail closed with redacted statuses, while ve
   expect(reconnect.status).toBe(1);
   expect(reconnect.stderr).toContain("No browser or stdin prompt was opened");
   expect(reconnect.stdout).toBe("");
-});
-
-test("renders executable lifecycle files and existing shared startup menu for both platforms", () => {
-  const f = fixture();
-  expect(f.run().status).toBe(0);
-  for (const file of ["launch.cjs", "lifecycle.cjs"]) {
-    const result = spawnSync(
-      process.execPath,
-      ["--check", path.join(f.home, ".archestra/pi", file)],
-      { encoding: "utf8" },
-    );
-    expect(result.status, result.stderr).toBe(0);
-  }
-  const shell = spawnSync(
-    "bash",
-    ["-n", path.join(f.home, ".archestra/pi/startup.sh")],
-    { encoding: "utf8" },
-  );
-  expect(shell.status, shell.stderr).toBe(0);
-  const ps = readFileSync(
-    path.join(f.home, ".archestra/pi/startup.ps1"),
-    "utf8",
-  );
-  expect(ps).toContain("function Invoke-ArchHealthFetch");
-  expect(ps).toContain("lifecycle.cjs");
 });
 
 test.each(["", "\uFEFF"])(

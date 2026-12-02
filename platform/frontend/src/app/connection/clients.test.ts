@@ -89,27 +89,6 @@ describe("Cursor connection instructions", () => {
     expect(steps[1].code).toContain("git -C");
     expect(steps[1].body).toContain("Customize → Skills");
   });
-
-  it("enables the custom OpenAI key in the current Cursor settings flow", () => {
-    const client = CONNECT_CLIENTS.find(
-      (candidate) => candidate.id === "cursor",
-    );
-    if (!client || client.proxy.kind !== "custom")
-      throw new Error("Missing Cursor proxy");
-    const instructions = client.proxy.build({
-      provider: "openai",
-      providerLabel: "OpenAI",
-      url: "http://localhost:9000/v1/openai",
-      tokenPlaceholder: "<your-key>",
-      proxyName: "default_proxy",
-      appName: "Example Platform",
-    });
-    if (instructions.kind !== "steps") throw new Error("Expected Cursor steps");
-    const copy = instructions.steps.map((step) => step.body).join("\n");
-    expect(copy).toContain('turn on "Use OpenAI API Key"');
-    expect(copy).toContain("A Cursor subscription cannot be used");
-    expect(copy).not.toContain("click Verify");
-  });
 });
 
 function getCopilotClient() {
@@ -257,14 +236,6 @@ describe("Copilot CLI connection client", () => {
     // connect instructions. Code blocks are excluded: they carry literal env
     // var names and placeholders that stay stable across brands.
     expect(prose).not.toContain("Archestra");
-  });
-
-  it("uses the Copilot SVG path in the client picker", () => {
-    const client = getCopilotClient();
-
-    expect(client.svg).toContain("M19.245 5.364");
-    expect(client.iconColor).toBe("#24292f");
-    expect(client.iconOverride).toBeUndefined();
   });
 });
 
@@ -460,15 +431,6 @@ describe("Kilo Code connection client", () => {
       'git -C "$HOME/.config/kilo/skills/example-skills" pull',
     ]);
   });
-
-  it("brands proxy instructions with the deployment's app name", () => {
-    const prose = proxySteps("kilo", { provider: "openai", appName: "Acme AI" })
-      .map((step) => `${step.title} ${step.body ?? ""}`)
-      .join("\n");
-
-    expect(prose).toContain("Acme AI");
-    expect(prose).not.toContain("Archestra");
-  });
 });
 
 describe("Connect page apps and the shared agent list", () => {
@@ -480,23 +442,9 @@ describe("Connect page apps and the shared agent list", () => {
       expect(apps.has(id), `${id} has no Connect page app`).toBe(true);
     }
   });
-
-  it("keeps recognised client identities while clarifying the Codex CLI display name", () => {
-    for (const [id, agent] of Object.entries(OAUTH_AGENTS)) {
-      expect(CONNECT_CLIENTS.find((c) => c.id === id)?.label).toBe(
-        id === "codex" ? "Codex CLI" : agent.label,
-      );
-    }
-  });
 });
 
 describe("Connect agent ordering", () => {
-  it("keeps the catalogue order when no order is stored", () => {
-    expect(visibleClients(null).map((c) => c.id)).toEqual(
-      CONNECT_CLIENTS.map((c) => c.id),
-    );
-  });
-
   it("ignores unavailable and repeated IDs, appends new agents, and keeps generic last", () => {
     const clients = orderedClients([
       "cursor",

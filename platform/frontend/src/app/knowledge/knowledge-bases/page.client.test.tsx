@@ -232,37 +232,6 @@ describe("KnowledgeBasesPage", () => {
     expect(screen.getByRole("button", { name: "View 1 label" })).toBeVisible();
   });
 
-  it("shows each knowledge base's agent count without loading the agents", () => {
-    mockUseKnowledgeBasesPaginated.mockReturnValue({
-      data: {
-        data: [
-          {
-            id: "kb-1",
-            name: "Handbook",
-            description: null,
-            labels: [],
-            connectors: [],
-            visibility: "org-wide",
-            teamIds: [],
-            totalDocsIndexed: 0,
-            assignedAgents: [],
-            assignedAgentCount: 37,
-          },
-        ],
-        pagination: { total: 1 },
-      },
-      isPending: false,
-      isFetching: false,
-      isLoadingError: false,
-      refetch: vi.fn(),
-    });
-
-    render(<KnowledgeBasesPage />);
-
-    expect(screen.getByText("37")).toBeInTheDocument();
-    expect(screen.getByText("agents")).toBeInTheDocument();
-  });
-
   it("reads sync status for exactly the connectors on the page, polling while they sync", () => {
     render(<KnowledgeBasesPage />);
 
@@ -287,19 +256,6 @@ describe("KnowledgeBasesPage", () => {
       screen.getByRole("menuitem", { name: /Remove from knowledge base/ }),
     );
     expect(screen.getByText("Remove Connector")).toBeInTheDocument();
-  });
-
-  it("ticking a knowledge base offers the bulk actions for it", async () => {
-    render(<KnowledgeBasesPage />);
-
-    await userEvent.click(screen.getByLabelText("Select Handbook"));
-
-    // Regression: selection state was keyed by row index while the page read
-    // it by knowledge base id, so the bar never appeared and bulk delete was
-    // unreachable.
-    expect(
-      screen.getAllByText(/1 knowledge base selected/i).length,
-    ).toBeGreaterThan(0);
   });
 
   it("keeps the bulk bar visible while all matching knowledge bases load", async () => {

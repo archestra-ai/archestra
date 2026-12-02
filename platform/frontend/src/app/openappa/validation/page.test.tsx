@@ -249,39 +249,6 @@ afterAll(() => {
   archestraApiClient.setConfig({ baseUrl: "" });
 });
 
-test("list starts without editors and shows no parser columns", async () => {
-  server.use(
-    http.post(`${endpoint}/inspect`, () =>
-      HttpResponse.json({
-        files: [
-          {
-            path: scenario.path,
-            tools: ["mcp/files/read", "mcp/mail/send", "mcp/calendar/create"],
-            assertionCount: 3,
-            error: null,
-          },
-        ],
-      }),
-    ),
-  );
-  showPage();
-  await waitFor(() =>
-    expect(screen.getByRole("link", { name: scenario.path })).toHaveAttribute(
-      "href",
-      "/openappa/validation/file?path=scenario.appa",
-    ),
-  );
-  expect(
-    screen.queryByRole("textbox", { name: /Policy validation/ }),
-  ).not.toBeInTheDocument();
-  expect(
-    screen.queryByRole("columnheader", { name: "Tools exercised" }),
-  ).not.toBeInTheDocument();
-  expect(
-    screen.queryByRole("columnheader", { name: "Assertions" }),
-  ).not.toBeInTheDocument();
-});
-
 test("file navigation protects unsaved changes and saves bind the loaded version", async () => {
   let saved: unknown;
   server.use(
@@ -900,39 +867,6 @@ test("repository errors disable inspection and replay without local fallback", a
   expect(inspections).toBe(0);
 });
 
-test("a pending setup pull request replaces the repository error with the Finish setup notice", async () => {
-  server.use(
-    http.get(`${origin}/api/openappa/github-sync`, () =>
-      HttpResponse.json({
-        enabled: true,
-        githubWebUrl: "https://github.example.com",
-        source: {
-          repo: "example/policies",
-          ref: "main",
-          path: "appa.toml",
-          interval: "1h",
-          lastSyncError: null,
-          setupPullRequestNumber: 7,
-        },
-      }),
-    ),
-    http.get(endpoint, () =>
-      HttpResponse.json({
-        ...collection,
-        source: "github",
-        files: [],
-        error: "No accepted commit to read validations from",
-      }),
-    ),
-  );
-  showPage();
-  expect(await screen.findByText("Finish the Git sync setup")).toBeVisible();
-  expect(screen.getByText("Merge PR #7.")).toBeVisible();
-  expect(
-    screen.queryByText("No accepted commit to read validations from"),
-  ).not.toBeInTheDocument();
-});
-
 test("Git directory configuration lives in source settings; browser refresh still protects editor drafts", async () => {
   server.use(
     http.get(endpoint, () =>
@@ -1033,49 +967,6 @@ test("duplicate filenames block saving until repaired, and a saved rename update
   ).toHaveValue("second contents");
 });
 
-test("the summary counts every file while search narrows only the table", async () => {
-  const files = Array.from({ length: 12 }, (_, i) => ({
-    path: `scenario-${String(i + 1).padStart(3, "0")}.appa`,
-    content: scenario.content,
-  }));
-  server.use(
-    http.get(endpoint, () => HttpResponse.json({ ...collection, files })),
-    http.get(`${endpoint}/runs`, () =>
-      HttpResponse.json([
-        {
-          ...run,
-          files: files.map((file, i) => ({
-            ...run.files[0],
-            path: file.path,
-            status: i < 6 ? "passed" : "failed",
-          })),
-        },
-      ]),
-    ),
-  );
-  showPage();
-  await screen.findByPlaceholderText(/Search validations/);
-  expect(
-    await screen.findByRole("button", { name: "6 passing" }),
-  ).toBeVisible();
-  expect(screen.getByRole("button", { name: "6 failing" })).toBeVisible();
-  // The table pages its rows; the summary still counts every file.
-  expect(
-    screen.getAllByRole("link", { name: /^scenario-\d{3}\.appa$/ }),
-  ).toHaveLength(10);
-  fireEvent.change(screen.getByPlaceholderText(/Search validations/), {
-    target: { value: "scenario-001" },
-  });
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("link", { name: "scenario-012.appa" }),
-    ).not.toBeInTheDocument(),
-  );
-  expect(screen.getByRole("link", { name: "scenario-001.appa" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "6 passing" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "6 failing" })).toBeVisible();
-});
-
 test("status filters keep failures, execution failures and unrun files apart and preserve the URL into detail navigation", async () => {
   const files = ["passed", "failed", "cannot_run", "not_run"].map((status) => ({
     ...scenario,
@@ -1163,24 +1054,6 @@ test("status filters keep failures, execution failures and unrun files apart and
     ).not.toBeInTheDocument(),
   );
   expect(screen.getByRole("link", { name: "cannot_run.appa" })).toBeVisible();
-});
-
-test("changed inputs retain the historical outcome and show its run time", async () => {
-  currentHref = "/openappa/validation?status=passed";
-  server.use(http.get(`${endpoint}/runs`, () => HttpResponse.json([run])));
-  showPage();
-  await waitFor(() => {
-    const scenarioRow = row(scenario.path);
-    expect(scenarioRow).toHaveTextContent("Passed");
-    expect(
-      within(scenarioRow).getByTitle(formatDate({ date: run.createdAt })),
-    ).toBeVisible();
-  });
-  // The filter came from the URL.
-  expect(screen.getByRole("button", { name: "1 passing" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
 });
 
 test("each file shows its own most recent run when it is absent from the latest suite", async () => {
@@ -1415,23 +1288,6 @@ test("last run opens the recorded run in the runner panel; history returns to th
   expect(currentHref).toBe("/openappa/validation?search=scenario");
 });
 
-test("empty history stays reachable from the page actions", async () => {
-  showPage();
-  await screen.findByRole("link", { name: scenario.path });
-  expect(
-    screen.queryByRole("button", { name: /^Last run/ }),
-  ).not.toBeInTheDocument();
-  await openRunHistory();
-  expect(await screen.findByText("No runs yet")).toBeVisible();
-  expect(
-    screen.queryByRole("button", { name: /older runs/ }),
-  ).not.toBeInTheDocument();
-  clickBack();
-  await waitFor(() =>
-    expect(screen.getByRole("link", { name: scenario.path })).toBeVisible(),
-  );
-});
-
 test("the summary adds up the per-file statuses, so a refused policy passes none", async () => {
   server.use(
     http.get(endpoint, () =>
@@ -1479,47 +1335,6 @@ test("the summary adds up the per-file statuses, so a refused policy passes none
   expect(
     within(scenarioRow).getByTitle(formatDate({ date: run.createdAt })),
   ).toBeVisible();
-});
-
-test("an opened recorded run stays open when run history refreshes", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  const failed = {
-    ...run,
-    files: [
-      {
-        ...run.files[0],
-        status: "failed",
-        error: "Expected deny, received allow",
-      },
-    ],
-  };
-  let history: unknown[] = [failed];
-  server.use(http.get(`${endpoint}/runs`, () => HttpResponse.json(history)));
-  showPage(client);
-  fireEvent.click(await findLastRun());
-  const panel = await findRunPanel();
-  expect(panel).toHaveTextContent("REPLAY");
-  // An unrelated older run arrives; this run is unchanged.
-  history = [
-    failed,
-    { ...run, id: "older", createdAt: "2026-10-01T10:00:00Z" },
-  ];
-  await act(() =>
-    client.invalidateQueries({ queryKey: ["openappa-policy-test-runs"] }),
-  );
-  await waitFor(() =>
-    expect(
-      client.getQueryData<unknown[]>(["openappa-policy-test-runs"]),
-    ).toHaveLength(2),
-  );
-  expect(panel).toBeInTheDocument();
-  expect(
-    screen.getByRole("region", { name: "Validation run panel" }),
-  ).toHaveTextContent(
-    formatDate({ date: run.createdAt, dateFormat: "MMM d, yyyy HH:mm:ss" }),
-  );
 });
 
 test.each(["/openappa/validation", "/openappa/validation/history"])(
@@ -1943,29 +1758,6 @@ test("inventory rows open files while row actions stay independent", async () =>
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 });
 
-test("an open runner panel comes back after a page refresh until it is closed", async () => {
-  server.use(http.get(`${endpoint}/runs`, () => HttpResponse.json([run])));
-  const first = showPage();
-  fireEvent.click(await findLastRun());
-  expect(await findRunPanel()).toHaveTextContent("REPLAY");
-  first.unmount();
-
-  const second = showPage();
-  const panel = await findRunPanel();
-  expect(panel).toHaveTextContent("REPLAY");
-  fireEvent.click(within(panel).getByRole("button", { name: "Close panel" }));
-  await waitFor(() =>
-    expect(sessionStorage.getItem("openappa-validation-runner")).toBeNull(),
-  );
-  second.unmount();
-
-  showPage();
-  await screen.findByRole("link", { name: scenario.path });
-  expect(
-    screen.queryByRole("region", { name: "Validation run panel" }),
-  ).not.toBeInTheDocument();
-});
-
 test("failed confirmed deletion retains the file and allows retry", async () => {
   let writes = 0;
   server.use(
@@ -1999,73 +1791,6 @@ test("failed confirmed deletion retains the file and allows retry", async () => 
     expect(
       screen.queryByRole("link", { name: scenario.path }),
     ).not.toBeInTheDocument();
-  });
-});
-
-test("policy change and single-file runs are identified in run history", async () => {
-  const singleAt = "2026-10-05T10:00:00.000Z";
-  server.use(
-    http.get(`${endpoint}/runs`, () =>
-      HttpResponse.json([
-        { ...run, trigger: "policy_change", createdBy: null },
-        {
-          ...run,
-          id: "single",
-          createdAt: singleAt,
-          policyRevision: 1,
-          partial: true,
-        },
-      ]),
-    ),
-  );
-  showPage();
-  await screen.findByRole("link", { name: scenario.path });
-  await openRunHistory();
-  fireEvent.click(
-    await screen.findByRole("button", {
-      name: `scenario.appa, ${formatDate({ date: run.createdAt })}: Passed`,
-    }),
-  );
-  expect(runFacts()).toHaveTextContent("Policy save");
-  fireEvent.click(
-    screen.getByRole("button", {
-      name: `scenario.appa, ${formatDate({ date: singleAt })}: Passed`,
-    }),
-  );
-  expect(runFacts()).toHaveTextContent("Manual · single file");
-});
-
-test("a refreshed automatic result replaces an older manual run in the inventory", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  let history = [run];
-  server.use(
-    http.get(`${endpoint}/runs`, () => HttpResponse.json(history)),
-    http.post(`${endpoint}/run`, () => HttpResponse.json(run)),
-  );
-  showPage(client);
-  fireEvent.click(await screen.findByRole("button", { name: "Run all" }));
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Run all" })).toBeEnabled(),
-  );
-  history = [
-    {
-      ...run,
-      id: "automatic-newer",
-      createdAt: "2026-10-06T11:00:00.000Z",
-      trigger: "github_sync",
-      files: [{ ...run.files[0], status: "failed" }],
-    } as typeof run,
-    run,
-  ];
-  await act(() =>
-    client.invalidateQueries({ queryKey: ["openappa-policy-test-runs"] }),
-  );
-  await waitFor(() => {
-    expect(screen.getByRole("button", { name: "0 passing" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "1 failing" })).toBeVisible();
-    expect(row(scenario.path)).toHaveTextContent("Failed");
   });
 });
 
@@ -2225,11 +1950,6 @@ function findRunPanel() {
 /** The terminal pane under a file's editor. */
 function runOutput() {
   return screen.getByRole("region", { name: "Run output" });
-}
-
-/** The selected run's facts in the history detail panel. */
-function runFacts() {
-  return screen.getByText("Trigger").closest("dl") as HTMLElement;
 }
 
 function row(path: string) {

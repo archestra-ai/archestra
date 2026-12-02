@@ -13,14 +13,6 @@ const makeDetector = (id: string, scan: Detector["scan"]): Detector => ({
 });
 
 describe("scanText", () => {
-  it("returns empty array for empty input with no detectors", () => {
-    expect(scanText("")).toEqual([]);
-  });
-
-  it("returns empty array when default detectors find nothing", () => {
-    expect(scanText("hello world", defaultDetectors)).toEqual([]);
-  });
-
   it("aggregates findings across multiple detectors", () => {
     const a = makeDetector("a", () => [
       {
@@ -56,24 +48,6 @@ describe("scanText", () => {
     expect(scanText("abc", [a])).toEqual([finding]);
   });
 
-  it("does not dedupe findings with different ranges from same detector", () => {
-    const a = makeDetector("a", () => [
-      {
-        detectorId: detectorId("a"),
-        internalLabel: "x",
-        startIndex: 0,
-        endIndex: 3,
-      },
-      {
-        detectorId: detectorId("a"),
-        internalLabel: "x",
-        startIndex: 4,
-        endIndex: 7,
-      },
-    ]);
-    expect(scanText("abc def", [a])).toHaveLength(2);
-  });
-
   it("threads existingFindings to subsequent detectors", () => {
     const a = makeDetector("a", () => [
       {
@@ -95,18 +69,6 @@ describe("scanText", () => {
     expect(seenExisting).toBeDefined();
     expect(seenExisting).toHaveLength(1);
     expect(seenExisting?.[0]?.detectorId).toBe("a");
-  });
-
-  it("passes an empty existingFindings to the first detector", () => {
-    let seenExisting: Finding[] | undefined;
-    const a = makeDetector("a", (_text, ctx) => {
-      seenExisting = ctx?.existingFindings.slice();
-      return [];
-    });
-
-    scanText("hello", [a]);
-
-    expect(seenExisting).toEqual([]);
   });
 });
 

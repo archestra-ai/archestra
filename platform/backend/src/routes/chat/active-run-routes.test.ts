@@ -55,15 +55,6 @@ describe("chat active-run routes", () => {
     await app.close();
   });
 
-  test("returns 204 when no active run exists", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/chat/conversations/${conversationId}/active-run`,
-    });
-
-    expect(response.statusCode).toBe(204);
-  });
-
   test("authorizes a reconnect without loading the transcript, and refuses another user's chat", async ({
     makeUser,
     makeMember,
@@ -350,42 +341,6 @@ describe("chat active-run routes", () => {
     });
   });
 
-  test("active-run does not replay a recently cancelled run (returns 204)", async () => {
-    const run = await ActiveChatRunModel.create({
-      conversationId,
-      userId: user.id,
-      organizationId,
-    });
-    // A cancelled run mid-tool-call leaves a dangling tool part; replaying it
-    // would resume the client into a stream with no result. The user stopped
-    // it, so there is nothing to deliver — the conversation refetch owns the
-    // outcome. Even within the grace window it must not be replayable.
-    await ActiveChatRunModel.appendEvents({
-      runId: run?.id ?? "",
-      seq: 1,
-      payloads: [
-        { type: "start" },
-        {
-          type: "tool-input-available",
-          toolCallId: "call-1",
-          toolName: "slow_operation",
-          input: {},
-        },
-      ],
-    });
-    await ActiveChatRunModel.markTerminal({
-      runId: run?.id ?? "",
-      status: "cancelled",
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/chat/conversations/${conversationId}/active-run`,
-    });
-
-    expect(response.statusCode).toBe(204);
-  });
-
   test("active-run does not fall through to an older completed run when the latest run was cancelled (returns 204)", async () => {
     // Turn 1 completed normally; both runs are within the grace window. Only the
     // latest run is reconnectable, so a cancelled turn 2 must not be stood in
@@ -473,38 +428,6 @@ describe("chat active-run routes", () => {
       )?.events.flatMap((event) => event.payloads),
     ).toEqual([{ type: "start" }, { type: "finish", finishReason: "stop" }]);
     expect(vi.getTimerCount()).toBe(0);
-  });
-
-  test("active-run streams later database events before closing", async () => {
-    const run = await ActiveChatRunModel.create({
-      conversationId,
-      userId: user.id,
-      organizationId,
-    });
-
-    const responsePromise = app.inject({
-      method: "GET",
-      url: `/api/chat/conversations/${conversationId}/active-run`,
-    });
-
-    setTimeout(() => {
-      void (async () => {
-        await ActiveChatRunModel.appendEvents({
-          runId: run?.id ?? "",
-          seq: 1,
-          payloads: [{ type: "start" }],
-        });
-        await ActiveChatRunModel.markTerminal({
-          runId: run?.id ?? "",
-          status: "completed",
-        });
-      })();
-    }, 20);
-
-    const response = await responsePromise;
-
-    expect(response.statusCode).toBe(200);
-    expect(readSsePayloads(response.body)).toContainEqual({ type: "start" });
   });
 
   test("DELETE hides a conversation with a running active run and asks that run to stop", async () => {

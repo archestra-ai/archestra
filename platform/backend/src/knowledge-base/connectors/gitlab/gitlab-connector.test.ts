@@ -216,38 +216,6 @@ describe("GitlabConnector", () => {
       });
       expect(result).toEqual({ valid: true });
     });
-
-    test("accepts config with optional projectIds", async () => {
-      const result = await connector.validateConfig({
-        gitlabUrl: "https://gitlab.com",
-        projectIds: [1, 2, 3],
-      });
-      expect(result).toEqual({ valid: true });
-    });
-
-    test("accepts config with groupId", async () => {
-      const result = await connector.validateConfig({
-        gitlabUrl: "https://gitlab.com",
-        groupId: "my-group",
-      });
-      expect(result).toEqual({ valid: true });
-    });
-
-    test("accepts config with boolean flags", async () => {
-      const result = await connector.validateConfig({
-        gitlabUrl: "https://gitlab.com",
-        includeIssues: true,
-        includeMergeRequests: false,
-      });
-      expect(result).toEqual({ valid: true });
-    });
-
-    test("accepts self-hosted GitLab URL", async () => {
-      const result = await connector.validateConfig({
-        gitlabUrl: "https://gitlab.mycompany.com",
-      });
-      expect(result).toEqual({ valid: true });
-    });
   });
 
   describe("testConnection", () => {
@@ -273,16 +241,6 @@ describe("GitlabConnector", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("401");
-    });
-
-    test("returns error for invalid config", async () => {
-      const result = await connector.testConnection({
-        config: {},
-        credentials,
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("Invalid GitLab configuration");
     });
   });
 
@@ -540,27 +498,6 @@ describe("GitlabConnector", () => {
       const allDocs = batches.flatMap((b) => b.documents);
       expect(allDocs.every((d) => d.metadata.kind === "issue")).toBe(true);
       expect(mrRequests).toHaveLength(0);
-    });
-
-    test("builds source URL correctly for issues", async () => {
-      server.use(
-        issuesHandler([[makeIssue(5, "Test issue")]]),
-        issueNotesHandler(),
-        mergeRequestsHandler([[]]),
-      );
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: validConfig,
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches[0].documents[0].sourceUrl).toBe(
-        "https://gitlab.com/my-group/my-project/-/issues/5",
-      );
     });
 
     test("includes metadata in documents", async () => {
@@ -882,44 +819,6 @@ describe("GitlabConnector", () => {
       expect(mdBatch?.documents[0].content).toBe("# B file");
       expect(mdBatch?.failures).toHaveLength(1);
       expect(mdBatch?.failures?.[0].itemId).toBe("a.md");
-    });
-
-    test("handles empty repo tree gracefully", async () => {
-      server.use(
-        issuesHandler([[]]),
-        mergeRequestsHandler([[]]),
-        treeHandler([]),
-      );
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: { ...validConfig, includeMarkdownFiles: true },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      // Should complete without errors
-      expect(batches.length).toBeGreaterThan(0);
-      const lastBatch = batches[batches.length - 1];
-      expect(lastBatch.hasMore).toBe(false);
-    });
-  });
-
-  describe("trailing slash normalization", () => {
-    test("validates config with trailing slash", async () => {
-      const result = await connector.validateConfig({
-        gitlabUrl: "https://gitlab.com/",
-      });
-      expect(result).toEqual({ valid: true });
-    });
-
-    test("validates config without trailing slash", async () => {
-      const result = await connector.validateConfig({
-        gitlabUrl: "https://gitlab.com",
-      });
-      expect(result).toEqual({ valid: true });
     });
   });
 

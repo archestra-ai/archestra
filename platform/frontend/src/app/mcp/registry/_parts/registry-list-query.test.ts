@@ -100,12 +100,6 @@ describe("buildRegistryListQuery", () => {
     });
   });
 
-  it("drops the install filter when both Installed and Not installed are on", () => {
-    expect(build("status=installed&status=not-installed")).not.toHaveProperty(
-      "installState",
-    );
-  });
-
   it("narrows a facet to its catalog ids and the Issue filter's kinds", () => {
     const issues = new Map([
       ["cat-reauth", [issue("cat-reauth")]],

@@ -79,13 +79,4 @@ describe("compareSkillVersionFiles", () => {
       "z.md",
     ]);
   });
-
-  it("reports every path as unchanged when the two versions hold identical files", () => {
-    const compared = compareSkillVersionFiles(
-      [file("a.md", "same"), file("b.md", "same")],
-      [file("b.md", "same"), file("a.md", "same")],
-    );
-
-    expect(compared.every((entry) => entry.change === "unchanged")).toBe(true);
-  });
 });

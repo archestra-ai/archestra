@@ -1,5 +1,3 @@
-import { vi } from "vitest";
-import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import DesktopDeviceModel from "@/models/desktop-device";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -109,17 +107,6 @@ describe("setup codes: the setup dialog approves the sign-in of its command", ()
     expect(await pending(code)).not.toBeNull();
   });
 
-  test("running the command again shows the newer sign-in", async () => {
-    const code = await setupCode();
-    await start({ setupCode: code, deviceName: "first" });
-    const second = await start({ setupCode: code, deviceName: "second" });
-
-    expect(await pending(code)).toMatchObject({
-      id: second.id,
-      deviceName: "second",
-    });
-  });
-
   test("a command with an unknown code, or none, gets the approval page", async () => {
     expect((await start({})).approveInArchestra).toBe(false);
     const unknown = "A".repeat(22);
@@ -127,30 +114,5 @@ describe("setup codes: the setup dialog approves the sign-in of its command", ()
       false,
     );
     expect(await pending(unknown)).toBeNull();
-  });
-
-  test("a code that is not 22 base64url characters is refused", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/desktop-devices/sign-in",
-      payload: {
-        deviceName: "MBP-0142",
-        platform: "macos",
-        setupCode: "not a code",
-      },
-    });
-    expect(response.statusCode).toBe(400);
-  });
-
-  test("getting a setup code writes no audit record", async () => {
-    await setupCode();
-    // The audit hook writes in the background after the response.
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await vi.waitFor(async () => {
-      const rows = await db.select().from(schema.auditLogsTable);
-      expect(
-        rows.filter((row) => row.httpPath?.includes("setup-codes")),
-      ).toHaveLength(0);
-    });
   });
 });

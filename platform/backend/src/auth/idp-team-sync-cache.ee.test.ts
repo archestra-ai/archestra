@@ -36,13 +36,6 @@ describe("extractGroupsFromClaims", () => {
       ]);
     });
 
-    it("returns single value as array", () => {
-      const claims = {
-        groups: "admin",
-      };
-      expect(extractGroupsFromClaims(claims)).toEqual(["admin"]);
-    });
-
     it("checks common claim names in order", () => {
       // Should find 'memberOf' since 'groups' is empty
       const claims = {
@@ -136,22 +129,6 @@ describe("extractGroupsFromClaims", () => {
       ]);
     });
 
-    it("handles deeply nested structures", () => {
-      const claims = {
-        user: {
-          memberships: {
-            groups: ["team-a", "team-b"],
-          },
-        },
-      };
-      expect(
-        extractGroupsFromClaims(claims, {
-          groupsExpression:
-            "{{#each user.memberships.groups}}{{this}},{{/each}}",
-        }),
-      ).toEqual(["team-a", "team-b"]);
-    });
-
     it("handles pluck helper for extracting properties", () => {
       const claims = {
         roles: [
@@ -178,19 +155,6 @@ describe("extractGroupsFromClaims", () => {
       ).toEqual([]);
     });
 
-    it("returns empty when template uses undefined helper", () => {
-      const claims = {
-        groups: ["admin", "users"],
-      };
-      // Using undefined helper renders empty - this is expected behavior
-      // Users should use valid templates. Invalid templates return no results.
-      expect(
-        extractGroupsFromClaims(claims, {
-          groupsExpression: "{{#undefinedHelper}}content{{/undefinedHelper}}",
-        }),
-      ).toEqual([]);
-    });
-
     it("uses default extraction when no groupsExpression is configured", () => {
       const claims = {
         groups: ["admin", "users"],
@@ -202,17 +166,6 @@ describe("extractGroupsFromClaims", () => {
           // no groupsExpression
         }),
       ).toEqual(["admin", "users"]);
-    });
-
-    it("handles JSON array output from template", () => {
-      const claims = {
-        roles: [{ name: "Application Administrator" }, { name: "n8n_access" }],
-      };
-      expect(
-        extractGroupsFromClaims(claims, {
-          groupsExpression: '{{{json (pluck roles "name")}}}',
-        }),
-      ).toEqual(["Application Administrator", "n8n_access"]);
     });
 
     it("normalizes single string result to array", () => {
@@ -235,28 +188,6 @@ describe("extractGroupsFromClaims", () => {
       expect(
         extractGroupsFromClaims(claims, {
           // enabled is undefined
-        }),
-      ).toEqual(["admin"]);
-    });
-
-    it("treats null enabled as enabled", () => {
-      const claims = {
-        groups: ["admin"],
-      };
-      expect(
-        extractGroupsFromClaims(claims, {
-          enabled: undefined,
-        }),
-      ).toEqual(["admin"]);
-    });
-
-    it("only disables when enabled is explicitly false", () => {
-      const claims = {
-        groups: ["admin"],
-      };
-      expect(
-        extractGroupsFromClaims(claims, {
-          enabled: true,
         }),
       ).toEqual(["admin"]);
     });

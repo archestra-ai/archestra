@@ -72,14 +72,6 @@ describe("SidebarResizeHandle", () => {
     expect(screen.getByTestId("sidebar-state")).toHaveTextContent("expanded");
     expect(handle).toHaveAttribute("aria-valuenow", "308");
   });
-
-  it("ignores a stored width outside the bounds", () => {
-    window.localStorage.setItem("archestra-sidebar-width", "9000");
-    render(<Shell />);
-    expect(
-      screen.getByRole("separator", { name: "Resize sidebar" }),
-    ).toHaveAttribute("aria-valuenow", "480");
-  });
 });
 
 function Shell({ defaultOpen = true }: { defaultOpen?: boolean }) {

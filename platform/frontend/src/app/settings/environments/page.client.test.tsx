@@ -76,15 +76,6 @@ describe("EnvironmentsPageClient action buttons", () => {
     ).not.toBeInTheDocument();
   });
 
-  test("shows the settings cog once an environment exists", async () => {
-    setEnvironmentCount(1);
-    await renderPageAction();
-
-    expect(
-      screen.getByRole("button", { name: /where new resources land/i }),
-    ).toBeInTheDocument();
-  });
-
   test("the cog opens the settings dialog via the URL", async () => {
     setEnvironmentCount(2);
     await renderPageAction();

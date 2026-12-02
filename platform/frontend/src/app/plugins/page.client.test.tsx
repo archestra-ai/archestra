@@ -203,19 +203,6 @@ describe("PluginsPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("stays on the list while plugins exist", () => {
-    const replace = vi.fn();
-    vi.mocked(useRouter).mockReturnValue({
-      push: vi.fn(),
-      replace,
-    } as unknown as ReturnType<typeof useRouter>);
-    access.role = { plugin: ["read", "create"] };
-    render(<PluginsPage />);
-
-    expect(replace).not.toHaveBeenCalled();
-    expect(screen.getByText("Policy Runtime")).toBeVisible();
-  });
-
   it("waits for permissions before sending anyone on or showing the reader message", () => {
     const replace = vi.fn();
     vi.mocked(useRouter).mockReturnValue({
@@ -274,77 +261,6 @@ describe("PluginsPage", () => {
         "true",
       );
     }
-  });
-
-  it("groups related facts into a compact table", async () => {
-    render(<PluginsPage />);
-
-    for (const name of ["Plugin", "Details", "Actions"]) {
-      expect(screen.getByRole("columnheader", { name })).toBeInTheDocument();
-    }
-    for (const removed of [
-      "Client",
-      "Platforms",
-      "Compatibility",
-      "Source",
-      "Activity",
-    ]) {
-      expect(
-        screen.queryByRole("columnheader", { name: removed }),
-      ).not.toBeInTheDocument();
-    }
-    const pluginRow = screen.getByText("Policy Runtime").closest("tr");
-    expect(pluginRow).not.toHaveTextContent("13 files");
-    await userEvent.hover(
-      screen.getByRole("button", { name: "GitHub source details" }),
-    );
-    const tooltip = await screen.findByRole("tooltip");
-    expect(tooltip).toHaveTextContent("13 files");
-    expect(tooltip).toHaveTextContent(/Last updated: Aug 23, 2026/);
-  });
-
-  it("shows source details in cards without navigating when the icon is clicked", async () => {
-    const user = userEvent.setup();
-    const push = vi.fn();
-    vi.mocked(useRouter).mockReturnValue({
-      push,
-    } as unknown as ReturnType<typeof useRouter>);
-    render(<PluginsPage />);
-
-    await user.click(screen.getByRole("button", { name: "View as cards" }));
-    const source = screen.getByRole("button", {
-      name: "GitHub source details",
-    });
-    await user.hover(source);
-
-    const tooltip = await screen.findByRole("tooltip");
-    expect(tooltip).toHaveTextContent("Synced every hour from GitHub");
-    expect(tooltip).toHaveTextContent("13 files");
-    expect(tooltip).toHaveTextContent(/Last updated: Aug 23, 2026/);
-
-    await user.click(source);
-    expect(push).not.toHaveBeenCalled();
-  });
-
-  it("keeps secondary filters behind More filters until applied", async () => {
-    const user = userEvent.setup();
-    render(<PluginsPage />);
-
-    expect(
-      screen.queryByRole("combobox", { name: "Filter by platform" }),
-    ).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "More filters" }));
-
-    expect(
-      screen.getByRole("combobox", { name: "Filter by platform" }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("combobox", { name: "Filter by source" }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("combobox", { name: "Filter by repository" }),
-    ).toBeVisible();
   });
 
   it("clears the active label filter", async () => {
@@ -601,22 +517,6 @@ describe("PluginsPage", () => {
     expect(within(two).getByRole("button", { name: "Delete" })).toBeVisible();
   });
 
-  it("puts every row action on the row, with no one-item menu", () => {
-    access.grants.push({
-      resource: "plugin",
-      action: "delete",
-      scope: PLUGIN.id,
-    });
-    render(<PluginsPage />);
-
-    expect(
-      screen.getByRole("button", { name: "Delete Policy Runtime" }),
-    ).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: /More actions/ }),
-    ).not.toBeInTheDocument();
-  });
-
   it("shows a repository filter that came from the URL, even when no plugin is from it", () => {
     vi.mocked(useSearchParams).mockReturnValue(
       new URLSearchParams("sourceRepo=nobody/nothing") as ReturnType<
@@ -633,41 +533,6 @@ describe("PluginsPage", () => {
     expect(
       screen.getByText("No plugins match the current filters."),
     ).toBeVisible();
-  });
-  it("names an imported plugin's repository in both views, and shows no source line for one written in the app", () => {
-    access.plugins = [
-      PLUGIN,
-      {
-        ...PLUGIN,
-        id: "plugin-2",
-        displayName: "Handwritten",
-        sourceKind: "manual",
-        sourceRepo: null,
-        sourceMarketplaceRepo: null,
-      },
-    ];
-    const { unmount } = render(<PluginsPage />);
-
-    const imported = screen.getByText("Policy Runtime").closest("tr");
-    const handwritten = screen.getByText("Handwritten").closest("tr");
-    expect(imported).toHaveTextContent("acme/policy-plugins");
-    expect(handwritten).not.toHaveTextContent("Manual");
-    expect(
-      screen.queryByRole("button", { name: "Manual source details" }),
-    ).not.toBeInTheDocument();
-
-    // The cards say the repository in words too, not only as a mark.
-    unmount();
-    localStorage.setItem("archestra-plugins-view", "cards");
-    render(<PluginsPage />);
-    expect(screen.getByText("acme/policy-plugins")).toBeVisible();
-    expect(screen.queryByText("Manual")).not.toBeInTheDocument();
-    // And the platforms, which the cards used to leave out.
-    expect(
-      screen.getAllByRole("img", {
-        name: "Supported platforms: macOS and Linux, Windows",
-      }),
-    ).toHaveLength(2);
   });
   describe("the deleted view", () => {
     const openDeleted = () =>

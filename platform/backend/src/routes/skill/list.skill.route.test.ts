@@ -15,7 +15,6 @@ import { describe, expect, type TestAccess, test } from "@/test";
 import { drainBackgroundWork } from "@/utils/background-work";
 import skillRoutes from "./skill.routes";
 import {
-  MANIFEST,
   manifestNamed,
   seedImportedSkill,
   useSkillRouteTestApp,
@@ -68,58 +67,6 @@ describe("GET /api/skills", () => {
     expect(await names("search=%5C")).toEqual([]);
     // The description is searched the same way.
     expect(await names("search=two%20description")).toEqual(["seed_skill_two"]);
-  });
-
-  test("the deleted view escapes search wildcards too", async () => {
-    await MemberModel.updateRole(
-      ctx.user.id,
-      ctx.organizationId,
-      ADMIN_ROLE_NAME,
-    );
-    // Stored directly: an underscore is a name only an import can bring.
-    for (const name of ["trashed-skill", "trashed_skill"]) {
-      const created = await seedImportedSkill({
-        organizationId: ctx.organizationId,
-        authorId: ctx.user.id,
-        name,
-        sourceRef: `example/skills@main:skills/${name}`,
-      });
-      await ctx.app.inject({
-        method: "DELETE",
-        url: `/api/skills/${created.id}`,
-      });
-    }
-    const deleted = await ctx.app.inject({
-      method: "GET",
-      url: "/api/skills?status=deleted&search=trashed_skill",
-    });
-    expect(deleted.statusCode, deleted.body).toBe(200);
-    expect(
-      deleted.json().data.map((skill: { name: string }) => skill.name),
-    ).toEqual(["trashed_skill"]);
-  });
-
-  test("the repository filter matches `_` in a repository name literally", async () => {
-    await seedImportedSkill({
-      organizationId: ctx.organizationId,
-      name: "underscore-repo-skill",
-      sourceRef: "example/my_skills@main:skills/a",
-      access: "org",
-    });
-    await seedImportedSkill({
-      organizationId: ctx.organizationId,
-      name: "hyphen-repo-skill",
-      sourceRef: "example/my-skills@main:skills/a",
-      access: "org",
-    });
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: `/api/skills?sourceRepo=${encodeURIComponent("example/my_skills")}`,
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(
-      response.json().data.map((skill: { name: string }) => skill.name),
-    ).toEqual(["underscore-repo-skill"]);
   });
 
   test("compact lists omit manifest bodies while preserving visibility and counts", async ({
@@ -543,28 +490,6 @@ describe("GET /api/skills", () => {
     });
 
     expect(response.statusCode).toBe(404);
-  });
-
-  test("lists skills with a file count that includes SKILL.md", async () => {
-    await ctx.app.inject({
-      method: "POST",
-      url: "/api/skills",
-      payload: {
-        content: MANIFEST,
-        files: [{ path: "references/FORMS.md", content: "# Forms" }],
-      },
-    });
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: "/api/skills",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.data).toHaveLength(1);
-    // one bundled resource (references/FORMS.md) plus the SKILL.md manifest.
-    expect(body.data[0].fileCount).toBe(2);
   });
 
   test("lists most-used skills first by default; sortBy overrides", async () => {

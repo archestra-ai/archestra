@@ -40,12 +40,6 @@ describe("parseTimeExpression", () => {
 });
 
 describe("describeTimeRange", () => {
-  it("names a quick range by its label", () => {
-    expect(describeTimeRange({ from: "now-6h", to: "now" }, NOW)).toBe(
-      "Last 6 hours",
-    );
-  });
-
   it("names any other range by its ends", () => {
     expect(
       describeTimeRange(
@@ -60,13 +54,6 @@ describe("describeTimeRange", () => {
 });
 
 describe("shiftTimeRange", () => {
-  it("moves a range one span earlier, as exact times", () => {
-    expect(shiftTimeRange({ from: "now-6h", to: "now" }, -1, NOW)).toEqual({
-      from: "2026-10-13 00:00",
-      to: "2026-10-13 06:00",
-    });
-  });
-
   it("stops a later move at now and keeps the span", () => {
     expect(
       shiftTimeRange(

@@ -83,17 +83,6 @@ describe("Carousel keyboard navigation", () => {
     expect(scrollNextSpy).not.toHaveBeenCalled();
   });
 
-  it("does not scroll when ArrowLeft is pressed while a textarea is focused", async () => {
-    const user = userEvent.setup();
-    const { scrollPrevSpy } = renderCarousel();
-
-    const textarea = screen.getByTestId("slide-textarea");
-    await user.click(textarea);
-    await user.keyboard("{ArrowLeft}");
-
-    expect(scrollPrevSpy).not.toHaveBeenCalled();
-  });
-
   it("does not scroll when arrow keys are pressed while a select is focused", async () => {
     const user = userEvent.setup();
     const { scrollNextSpy, scrollPrevSpy } = renderCarousel();

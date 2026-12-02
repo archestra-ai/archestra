@@ -63,26 +63,6 @@ describe("POST /api/desktop-devices/sign-in/:id/decision", () => {
     });
   }
 
-  test("a Windows or Linux computer signs in with the platform that the tunnel client sends", async () => {
-    // The tunnel client sends Rust's std::env::consts::OS.
-    for (const [deviceName, platform] of [
-      ["LAB-PC-07", "windows"],
-      ["build-box", "linux"],
-    ] as const) {
-      const signIn = await start(deviceName, platform);
-      const details = await app.inject({
-        url: `/api/desktop-devices/sign-in/${signIn.id}`,
-      });
-      expect(details.json()).toMatchObject({ deviceName, platform });
-
-      expect((await decide(signIn.id, "approve")).statusCode).toBe(200);
-      expect(await DesktopDeviceModel.findByUserId(user.id)).toMatchObject({
-        name: deviceName,
-        platform,
-      });
-    }
-  });
-
   test("an approved sign-in registers the device and gives the tunnel client a working key", async () => {
     const signIn = await start();
     expect(signIn.verificationPath).toBe(

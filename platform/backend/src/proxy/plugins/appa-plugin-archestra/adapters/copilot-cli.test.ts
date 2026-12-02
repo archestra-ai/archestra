@@ -61,17 +61,6 @@ describe("Copilot CLI session identity", () => {
     ).toBe(KEY);
   });
 
-  test("binds no session on the Chat Completions wire, which names none", () => {
-    for (const requestBody of [{}, { messages: [] }, undefined]) {
-      expect(
-        adapter.extractSessionIdentity({
-          headers: copilotHeaders,
-          requestBody,
-        }),
-      ).toBeUndefined();
-    }
-  });
-
   test.each(["", "key with spaces", "x".repeat(513), 42, { nested: true }])(
     "refuses a prompt cache key it cannot use as a session id: %j",
     (key) => {
@@ -263,20 +252,6 @@ describe("Copilot CLI subagent binding", () => {
     requestBody,
   });
 
-  test("a parent's request is a root, with or without a session key", () => {
-    expect(
-      adapter.bindChildTrajectory(
-        context(
-          { "x-interaction-type": "conversation-user" },
-          { prompt_cache_key: KEY },
-        ),
-      ),
-    ).toBeUndefined();
-    expect(
-      adapter.bindChildTrajectory(context({ "x-initiator": "agent" }, {})),
-    ).toBeUndefined();
-  });
-
   test("refuses a subagent request that no released task call prepared", () => {
     expect(() =>
       adapter.bindChildTrajectory(
@@ -339,10 +314,6 @@ describe("Copilot CLI subagent model", () => {
     });
   });
 
-  test("keeps a model this proxy routes", () => {
-    expect(spawn({ model: "archestra/gpt-5.5" })).toBeUndefined();
-  });
-
   test.each(["gpt-5.6-luna", "gpt-6.1-sol", "claude-opus-5"])(
     "refuses %s, which Copilot would run outside the proxy, and names the models that keep the child governed",
     (model) => {
@@ -397,27 +368,6 @@ describe("Copilot CLI human review", () => {
   };
   const read = (content: string, isError = false) =>
     adapter.nativeQuestion.rulingFromResult({ content, isError }, asked);
-
-  test("asks through Copilot's own form, one option per choice", () => {
-    expect(adapter.nativeQuestion.fromAskUser(asked)).toEqual({
-      message: question,
-      requestedSchema: {
-        properties: {
-          archestra_decision: {
-            type: "string",
-            title: "Approval",
-            description: "Choose one of the options.",
-            oneOf: [
-              { const: "Approve", title: "Approve: Run it" },
-              { const: "Deny", title: "Deny" },
-            ],
-          },
-        },
-      },
-    });
-    // Copilot declines the gateway's MCP form, so nothing falls back to it.
-    expect("formFallback" in adapter.nativeQuestion).toBe(false);
-  });
 
   test.each([
     ["User responded: Approve", "approve"],

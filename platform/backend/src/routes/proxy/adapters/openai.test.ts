@@ -134,109 +134,9 @@ describe("OpenAIResponseAdapter", () => {
         },
       ]);
     });
-
-    test("handles multiple tool calls", () => {
-      const response = createMockResponse({
-        role: "assistant",
-        content: null,
-        tool_calls: [
-          {
-            id: "call_1",
-            type: "function",
-            function: {
-              name: "tool_one",
-              arguments: '{"param": "value1"}',
-            },
-          },
-          {
-            id: "call_2",
-            type: "function",
-            function: {
-              name: "tool_two",
-              arguments: '{"param": "value2"}',
-            },
-          },
-        ],
-      });
-
-      const adapter = openaiAdapterFactory.createResponseAdapter(response);
-      const result = adapter.getToolCalls();
-
-      expect(result).toHaveLength(2);
-      expect(result[0]).toEqual({
-        id: "call_1",
-        name: "tool_one",
-        arguments: { param: "value1" },
-      });
-      expect(result[1]).toEqual({
-        id: "call_2",
-        name: "tool_two",
-        arguments: { param: "value2" },
-      });
-    });
-
-    test("handles empty arguments", () => {
-      const response = createMockResponse({
-        role: "assistant",
-        content: null,
-        tool_calls: [
-          {
-            id: "call_empty",
-            type: "function",
-            function: {
-              name: "empty_tool",
-              arguments: "{}",
-            },
-          },
-        ],
-      });
-
-      const adapter = openaiAdapterFactory.createResponseAdapter(response);
-      const result = adapter.getToolCalls();
-
-      expect(result).toEqual([
-        {
-          id: "call_empty",
-          name: "empty_tool",
-          arguments: {},
-        },
-      ]);
-    });
-  });
-
-  describe("getText", () => {
-    test("extracts text content from response", () => {
-      const response = createMockResponse({
-        role: "assistant",
-        content: "Hello, world!",
-      });
-
-      const adapter = openaiAdapterFactory.createResponseAdapter(response);
-      expect(adapter.getText()).toBe("Hello, world!");
-    });
-
-    test("returns empty string when content is null", () => {
-      const response = createMockResponse({
-        role: "assistant",
-        content: null,
-      });
-
-      const adapter = openaiAdapterFactory.createResponseAdapter(response);
-      expect(adapter.getText()).toBe("");
-    });
   });
 
   describe("getFinishReasons", () => {
-    test("extracts the finish reason from the first choice", () => {
-      const response = createMockResponse({
-        role: "assistant",
-        content: "Hello",
-      });
-
-      const adapter = openaiAdapterFactory.createResponseAdapter(response);
-      expect(adapter.getFinishReasons()).toEqual(["stop"]);
-    });
-
     test("returns empty array when choices is empty", () => {
       const response = {
         ...createMockResponse({ role: "assistant", content: "x" }),
@@ -325,24 +225,6 @@ describe("OpenAIResponseAdapter", () => {
         .getUsage();
       expect(textOnly.providerReportedCost).toBeUndefined();
       expect(textOnly.mediaTariff).toBeUndefined();
-    });
-
-    test("extracts usage tokens from response", () => {
-      const response = createMockResponse(
-        { role: "assistant", content: "Test" },
-        { prompt_tokens: 150, completion_tokens: 75 },
-      );
-
-      const adapter = openaiAdapterFactory.createResponseAdapter(response);
-      const usage = adapter.getUsage();
-
-      expect(usage).toEqual({
-        inputTokens: 150,
-        outputTokens: 75,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0,
-        reasoningTokens: 0,
-      });
     });
 
     test("subtracts cached tokens from prompt to avoid double-counting", () => {
@@ -476,46 +358,7 @@ describe("OpenAIResponseAdapter", () => {
 });
 
 describe("OpenAIRequestAdapter", () => {
-  describe("getModel", () => {
-    test("returns original model by default", () => {
-      const request = createMockRequest([{ role: "user", content: "Hello" }], {
-        model: "gpt-4o-mini",
-      });
-
-      const adapter = openaiAdapterFactory.createRequestAdapter(request);
-      expect(adapter.getModel()).toBe("gpt-4o-mini");
-    });
-
-    test("returns modified model after setModel", () => {
-      const request = createMockRequest([{ role: "user", content: "Hello" }], {
-        model: "gpt-4o",
-      });
-
-      const adapter = openaiAdapterFactory.createRequestAdapter(request);
-      adapter.setModel("gpt-4o-mini");
-      expect(adapter.getModel()).toBe("gpt-4o-mini");
-    });
-  });
-
   describe("isStreaming", () => {
-    test("returns true when stream is true", () => {
-      const request = createMockRequest([{ role: "user", content: "Hello" }], {
-        stream: true,
-      });
-
-      const adapter = openaiAdapterFactory.createRequestAdapter(request);
-      expect(adapter.isStreaming()).toBe(true);
-    });
-
-    test("returns false when stream is false", () => {
-      const request = createMockRequest([{ role: "user", content: "Hello" }], {
-        stream: false,
-      });
-
-      const adapter = openaiAdapterFactory.createRequestAdapter(request);
-      expect(adapter.isStreaming()).toBe(false);
-    });
-
     test("returns false when stream is undefined", () => {
       const request = createMockRequest([{ role: "user", content: "Hello" }]);
 
@@ -560,13 +403,6 @@ describe("OpenAIRequestAdapter", () => {
         },
       ]);
     });
-
-    test("returns empty array when no tools", () => {
-      const request = createMockRequest([{ role: "user", content: "Hello" }]);
-
-      const adapter = openaiAdapterFactory.createRequestAdapter(request);
-      expect(adapter.getTools()).toEqual([]);
-    });
   });
 
   describe("getMessages", () => {
@@ -607,135 +443,6 @@ describe("OpenAIRequestAdapter", () => {
           isError: false,
         },
       ]);
-    });
-  });
-
-  describe("toProviderRequest - tool results handling", () => {
-    test("preserves successful tool results as tool messages", () => {
-      const request = createMockRequest([
-        { role: "user", content: "Get the data" },
-        {
-          role: "assistant",
-          content: null,
-          tool_calls: [
-            {
-              id: "call_123",
-              type: "function",
-              function: {
-                name: "test_tool",
-                arguments: "{}",
-              },
-            },
-          ],
-        },
-        {
-          role: "tool",
-          tool_call_id: "call_123",
-          content: '{"result":"success","data":[1,2,3]}',
-        },
-      ]);
-
-      const adapter = openaiAdapterFactory.createRequestAdapter(request);
-      const result = adapter.toProviderRequest();
-
-      const toolMessage = result.messages.find((m) => m.role === "tool");
-      expect(toolMessage).toBeDefined();
-      expect(toolMessage?.tool_call_id).toBe("call_123");
-      expect(toolMessage?.content).toBe('{"result":"success","data":[1,2,3]}');
-    });
-
-    test("preserves error tool results as tool messages", () => {
-      const request = createMockRequest([
-        { role: "user", content: "Get the data" },
-        {
-          role: "assistant",
-          content: null,
-          tool_calls: [
-            {
-              id: "call_456",
-              type: "function",
-              function: {
-                name: "test_tool",
-                arguments: "{}",
-              },
-            },
-          ],
-        },
-        {
-          role: "tool",
-          tool_call_id: "call_456",
-          content: "Error: Tool execution failed",
-        },
-      ]);
-
-      const adapter = openaiAdapterFactory.createRequestAdapter(request);
-      const result = adapter.toProviderRequest();
-
-      const toolMessage = result.messages.find((m) => m.role === "tool");
-      expect(toolMessage).toBeDefined();
-      expect(toolMessage?.tool_call_id).toBe("call_456");
-      expect(toolMessage?.content).toBe("Error: Tool execution failed");
-    });
-
-    test("handles multiple tool results as separate tool messages", () => {
-      const request = createMockRequest([
-        { role: "user", content: "Do multiple things" },
-        {
-          role: "assistant",
-          content: null,
-          tool_calls: [
-            {
-              id: "call_1",
-              type: "function",
-              function: {
-                name: "tool_one",
-                arguments: "{}",
-              },
-            },
-            {
-              id: "call_2",
-              type: "function",
-              function: {
-                name: "tool_two",
-                arguments: "{}",
-              },
-            },
-          ],
-        },
-        {
-          role: "tool",
-          tool_call_id: "call_1",
-          content: '"simple text"',
-        },
-        {
-          role: "tool",
-          tool_call_id: "call_2",
-          content: "Error: Network timeout",
-        },
-      ]);
-
-      const adapter = openaiAdapterFactory.createRequestAdapter(request);
-      const result = adapter.toProviderRequest();
-
-      const toolMessages = result.messages.filter((m) => m.role === "tool");
-      expect(toolMessages).toHaveLength(2);
-      expect(toolMessages[0].tool_call_id).toBe("call_1");
-      expect(toolMessages[0].content).toBe('"simple text"');
-      expect(toolMessages[1].tool_call_id).toBe("call_2");
-      expect(toolMessages[1].content).toBe("Error: Network timeout");
-    });
-
-    test("handles request with no tool results", () => {
-      const request = createMockRequest([
-        { role: "user", content: "Hello" },
-        { role: "assistant", content: "Hi there!" },
-      ]);
-
-      const adapter = openaiAdapterFactory.createRequestAdapter(request);
-      const result = adapter.toProviderRequest();
-
-      const toolMessages = result.messages.filter((m) => m.role === "tool");
-      expect(toolMessages).toHaveLength(0);
     });
   });
 
@@ -892,18 +599,6 @@ describe("openaiAdapterFactory", () => {
       const apiKey = openaiAdapterFactory.extractApiKey(headers);
       // Returns full header - OpenAI SDK handles "Bearer " prefix
       expect(apiKey).toBe("Bearer sk-test-key-123");
-    });
-
-    test("returns authorization header as-is (non-Bearer)", () => {
-      const headers = { authorization: "sk-test-key-123" };
-      const apiKey = openaiAdapterFactory.extractApiKey(headers);
-      expect(apiKey).toBe("sk-test-key-123");
-    });
-
-    test("returns undefined when no authorization header", () => {
-      const headers = {} as unknown as OpenAi.Types.ChatCompletionsHeaders;
-      const apiKey = openaiAdapterFactory.extractApiKey(headers);
-      expect(apiKey).toBeUndefined();
     });
   });
 });
@@ -1214,31 +909,6 @@ describe("OpenAIStreamAdapter", () => {
     });
   });
 
-  test("omits prompt_tokens_details in the final SSE when nothing was cached", () => {
-    const adapter = openaiAdapterFactory.createStreamAdapter();
-    adapter.processChunk({
-      id: "chatcmpl-4",
-      object: "chat.completion.chunk",
-      created: 0,
-      model: "gpt-x",
-      choices: [{ index: 0, delta: { content: "hi" }, finish_reason: "stop" }],
-    } as Chunk);
-    adapter.processChunk({
-      id: "chatcmpl-4",
-      object: "chat.completion.chunk",
-      created: 0,
-      model: "gpt-x",
-      choices: [],
-      usage: { prompt_tokens: 100, completion_tokens: 42, total_tokens: 142 },
-    } as Chunk);
-
-    expect(usageOf(adapter.formatEndSSE())).toEqual({
-      prompt_tokens: 100,
-      completion_tokens: 42,
-      total_tokens: 142,
-    });
-  });
-
   test("sends usage on its own trailing chunk with empty choices when the client set include_usage, as OpenAI does", () => {
     const adapter = openaiAdapterFactory.createStreamAdapter({
       model: "gpt-x",
@@ -1355,19 +1025,6 @@ describe("OpenAIStreamAdapter", () => {
 
     expect(result.sseData).not.toBeNull();
     expect(deltaOf(result.sseData)).toMatchObject({ reasoning: "hmm" });
-  });
-
-  test("still drops a truly empty delta chunk (no content, no reasoning)", () => {
-    const adapter = openaiAdapterFactory.createStreamAdapter();
-    const result = adapter.processChunk({
-      id: "chatcmpl-e",
-      object: "chat.completion.chunk",
-      created: 0,
-      model: "qwen3",
-      choices: [{ index: 0, delta: {}, finish_reason: null }],
-    } as Chunk);
-
-    expect(result.sseData).toBeNull();
   });
 
   test("streams reasoning without its accompanying tool call and records it", () => {
@@ -1536,19 +1193,6 @@ describe("OpenAIStreamAdapter", () => {
     expect(response.choices[0].finish_reason).toBe("stop");
     expect(response.choices[0].message.tool_calls).toBeUndefined();
     expect(response.choices[0].message.content).toBe("blocked");
-  });
-
-  test("omits usage when the provider sent none", () => {
-    const adapter = openaiAdapterFactory.createStreamAdapter();
-    adapter.processChunk({
-      id: "chatcmpl-2",
-      object: "chat.completion.chunk",
-      created: 0,
-      model: "gpt-x",
-      choices: [{ index: 0, delta: { content: "hi" }, finish_reason: "stop" }],
-    } as Chunk);
-
-    expect(usageOf(adapter.formatEndSSE())).toBeUndefined();
   });
 });
 

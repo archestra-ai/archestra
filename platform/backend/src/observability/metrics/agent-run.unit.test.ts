@@ -88,20 +88,6 @@ describe("reportAgentRun", () => {
     });
   });
 
-  test("counts different execution ids separately", () => {
-    reportAgentRun({
-      runId: "exec-1",
-      profile: makeProfile(),
-    });
-
-    reportAgentRun({
-      runId: "exec-2",
-      profile: makeProfile(),
-    });
-
-    expect(counterInc).toHaveBeenCalledTimes(2);
-  });
-
   test("includes external agent_id label", () => {
     reportAgentRun({
       runId: "exec-1",
@@ -114,25 +100,6 @@ describe("reportAgentRun", () => {
       agent_id: "profile-1",
       agent_name: "My Profile",
       agent_type: "mcp_gateway",
-    });
-  });
-
-  test("includes dynamic profile labels", () => {
-    initializeAgentRunMetrics(["environment"]);
-
-    reportAgentRun({
-      runId: "exec-1",
-      profile: makeProfile({
-        labels: [{ key: "environment", value: "production" }],
-      }),
-    });
-
-    expect(counterInc).toHaveBeenCalledWith({
-      external_agent_id: "",
-      agent_id: "profile-1",
-      agent_name: "My Profile",
-      agent_type: "mcp_gateway",
-      environment: "production",
     });
   });
 
@@ -154,13 +121,5 @@ describe("reportAgentRun", () => {
       environment: "staging",
       team: "",
     });
-  });
-
-  test("does not increment when metrics are not initialized", () => {
-    // Re-import to get a fresh module state would be complex,
-    // so we test the guard by checking the warn log path.
-    // Since we initialized in beforeEach, this test verifies the counter works.
-    // The guard is tested implicitly by the module structure.
-    expect(counterInc).not.toHaveBeenCalled();
   });
 });

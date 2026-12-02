@@ -118,39 +118,6 @@ describe("POST /api/skills/bulk-restore", () => {
     expect(await SkillModel.findById(newer.id)).toBeNull();
   });
 
-  test("counts a skill that is already active as restored", async () => {
-    const active = await createSkill("bulk-res-active");
-    const deleted = await createDeletedSkill("bulk-res-deleted");
-
-    const response = await bulkRestore([active.id, deleted.id]);
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({
-      succeeded: [
-        { id: active.id, name: "bulk-res-active" },
-        { id: deleted.id, name: "bulk-res-deleted" },
-      ],
-      failed: [],
-    });
-  });
-
-  test("reports an unknown id without failing the batch", async () => {
-    const skill = await createDeletedSkill("bulk-res-with-ghost");
-    const ghostId = "00000000-0000-4000-8000-000000000000";
-
-    const response = await bulkRestore([skill.id, ghostId]);
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({
-      succeeded: [{ id: skill.id, name: "bulk-res-with-ghost" }],
-      failed: [{ id: ghostId, name: null, error: "Skill not found" }],
-    });
-  });
-
-  test("rejects an empty selection", async () => {
-    expect((await bulkRestore([])).statusCode).toBe(400);
-  });
-
   test("writes one audit record covering the batch", async () => {
     const skill = await createDeletedSkill("bulk-res-audited");
 

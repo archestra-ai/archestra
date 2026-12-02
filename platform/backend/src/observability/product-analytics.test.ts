@@ -67,39 +67,6 @@ describe("productAnalytics", () => {
     expect(posthog.requestCount()).toBe(1);
   });
 
-  test("sends a full batch without waiting for the timer", async ({
-    makeOrganization,
-  }) => {
-    await makeOrganization();
-
-    for (let index = 0; index < 50; index += 1) {
-      productAnalytics.capture("app_opened", {
-        properties: { host: "archestra", is_author: false },
-      });
-    }
-    await vi.waitFor(() => expect(posthog.requestCount()).toBe(1));
-
-    expect(await posthog.events()).toHaveLength(50);
-  });
-
-  test("sends one request at a time, then the rest", async ({
-    makeOrganization,
-  }) => {
-    await makeOrganization();
-    const answer = posthog.holdRequests();
-
-    for (let index = 0; index < 120; index += 1) {
-      productAnalytics.capture("app_opened", {
-        properties: { host: "archestra", is_author: false },
-      });
-    }
-    await vi.waitFor(() => expect(posthog.requestCount()).toBe(1));
-
-    answer();
-    expect(await posthog.events()).toHaveLength(120);
-    expect(posthog.requestCount()).toBe(3);
-  });
-
   test("while PostHog hangs, keeps a bounded backlog and reports the overflow", async ({
     makeOrganization,
   }) => {

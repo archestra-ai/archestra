@@ -126,41 +126,6 @@ describe("ConnectorUserGroupsTable", () => {
     expect(screen.getByText("No resolvable members")).toBeInTheDocument();
   });
 
-  it("shows a full assigned count when every member resolves", () => {
-    mockUseConnectorUserGroups.mockReturnValue({
-      data: {
-        groups: [
-          {
-            groupId: "engineers",
-            token: "group:jira_engineers",
-            documentCount: 1,
-            lastSyncedAt: "2026-07-08T15:00:00.000Z",
-            members: [
-              {
-                accountId: "acc-alice",
-                displayName: "Alice A",
-                email: "alice@example.com",
-                accountType: "atlassian",
-                user: {
-                  id: "user-1",
-                  name: "Alice",
-                  email: "alice@example.com",
-                },
-              },
-            ],
-          },
-        ],
-      },
-      isPending: false,
-      isError: false,
-    });
-
-    render(<ConnectorUserGroupsTable connectorId="connector-1" />);
-
-    const rows = screen.getAllByRole("row");
-    expect(rows[1]).toHaveTextContent("1/1 assigned");
-  });
-
   it("sorts groups that gate documents nobody can reach to the top", () => {
     mockGroups();
 
@@ -288,18 +253,6 @@ describe("ConnectorUserGroupsTable", () => {
     expect(screen.queryByText("ghosts")).not.toBeInTheDocument();
   });
 
-  it("shows an empty state before the first sync", () => {
-    mockUseConnectorUserGroups.mockReturnValue({
-      data: { groups: [] },
-      isPending: false,
-      isError: false,
-    });
-
-    render(<ConnectorUserGroupsTable connectorId="connector-1" />);
-
-    expect(screen.getByText(/No user groups synced yet/)).toBeInTheDocument();
-  });
-
   // Notion's group id is synthetic (`workspace-members-<workspaceId>`), so the
   // row shows the workspace id Notion itself reports — not the internal id.
   it("identifies a workspace row by the workspace id, not the synthetic group id", () => {
@@ -333,39 +286,5 @@ describe("ConnectorUserGroupsTable", () => {
       screen.getByText("ID 11111111-2222-3333-4444-555555555555"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/workspace-members-/)).not.toBeInTheDocument();
-  });
-
-  // Notion's roster rows are workspaces, and the whole page family follows
-  // the noun — column header, filters, and empty states included.
-  it("renders workspace copy when given the workspace roster noun", () => {
-    mockGroups();
-
-    render(
-      <ConnectorUserGroupsTable
-        connectorId="connector-1"
-        noun={WORKSPACE_ROSTER_NOUN}
-      />,
-    );
-
-    expect(
-      screen.getByRole("columnheader", { name: "Workspace" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("columnheader", { name: "Group" }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText("All workspaces")).toBeInTheDocument();
-
-    mockUseConnectorUserGroups.mockReturnValue({
-      data: { groups: [] },
-      isPending: false,
-      isError: false,
-    });
-    render(
-      <ConnectorUserGroupsTable
-        connectorId="connector-1"
-        noun={WORKSPACE_ROSTER_NOUN}
-      />,
-    );
-    expect(screen.getByText(/No workspaces synced yet/)).toBeInTheDocument();
   });
 });

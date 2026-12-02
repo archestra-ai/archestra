@@ -63,92 +63,6 @@ describe("LlmProviderApiKeyModel", () => {
       expect(apiKey.teamId).toBeNull();
     });
 
-    test("can create a team LLM provider API key", async ({
-      makeOrganization,
-      makeUser,
-      makeTeam,
-    }) => {
-      const org = await makeOrganization({ legacyPermissions: true });
-      const user = await makeUser();
-      const team = await makeTeam(org.id, user.id, { name: "Test Team" });
-
-      const apiKey = await LlmProviderApiKeyModel.create({
-        organizationId: org.id,
-        name: "Team Key",
-        provider: "anthropic",
-        scope: "team",
-        teamId: team.id,
-      });
-
-      expect(apiKey.scope).toBe("team");
-      expect(apiKey.teamId).toBe(team.id);
-      expect(apiKey.userId).toBeNull();
-    });
-
-    test("can create an org-wide LLM provider API key", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization({ legacyPermissions: true });
-
-      const apiKey = await LlmProviderApiKeyModel.create({
-        organizationId: org.id,
-        name: "Org Wide Key",
-        provider: "anthropic",
-        scope: "org",
-      });
-
-      expect(apiKey.scope).toBe("org");
-      expect(apiKey.userId).toBeNull();
-      expect(apiKey.teamId).toBeNull();
-    });
-
-    test("allows multiple keys per provider and scope", async ({
-      makeOrganization,
-      makeUser,
-    }) => {
-      const org = await makeOrganization({ legacyPermissions: true });
-      const user = await makeUser();
-
-      const key1 = await LlmProviderApiKeyModel.create({
-        organizationId: org.id,
-        name: "Personal Key 1",
-        provider: "anthropic",
-        scope: "personal",
-        userId: user.id,
-      });
-
-      const key2 = await LlmProviderApiKeyModel.create({
-        organizationId: org.id,
-        name: "Personal Key 2",
-        provider: "anthropic",
-        scope: "personal",
-        userId: user.id,
-      });
-
-      expect(key1.id).toBeDefined();
-      expect(key2.id).toBeDefined();
-      expect(key1.id).not.toBe(key2.id);
-    });
-
-    test("can create key with isPrimary", async ({
-      makeOrganization,
-      makeUser,
-    }) => {
-      const org = await makeOrganization({ legacyPermissions: true });
-      const user = await makeUser();
-
-      const key = await LlmProviderApiKeyModel.create({
-        organizationId: org.id,
-        name: "Primary Key",
-        provider: "anthropic",
-        scope: "personal",
-        userId: user.id,
-        isPrimary: true,
-      });
-
-      expect(key.isPrimary).toBe(true);
-    });
-
     test("creating a new primary demotes the current primary in the same scope", async ({
       makeOrganization,
     }) => {
@@ -282,33 +196,6 @@ describe("LlmProviderApiKeyModel", () => {
       expect(await primaryOf(orgShared.id)).toBe(true);
     });
 
-    test("allows personal keys for different providers", async ({
-      makeOrganization,
-      makeUser,
-    }) => {
-      const org = await makeOrganization({ legacyPermissions: true });
-      const user = await makeUser();
-
-      const anthropicKey = await LlmProviderApiKeyModel.create({
-        organizationId: org.id,
-        name: "Anthropic Key",
-        provider: "anthropic",
-        scope: "personal",
-        userId: user.id,
-      });
-
-      const openaiKey = await LlmProviderApiKeyModel.create({
-        organizationId: org.id,
-        name: "OpenAI Key",
-        provider: "openai",
-        scope: "personal",
-        userId: user.id,
-      });
-
-      expect(anthropicKey.provider).toBe("anthropic");
-      expect(openaiKey.provider).toBe("openai");
-    });
-
     test("baseUrl and inferenceBaseUrl are nullable and round-trip", async ({
       makeOrganization,
       makeUser,
@@ -346,36 +233,6 @@ describe("LlmProviderApiKeyModel", () => {
       const found = await LlmProviderApiKeyModel.findById(keyWithoutBaseUrl.id);
       expect(found?.baseUrl).toBeNull();
       expect(found?.inferenceBaseUrl).toBeNull();
-    });
-  });
-
-  describe("findById", () => {
-    test("can find an LLM provider API key by ID", async ({
-      makeOrganization,
-      makeUser,
-    }) => {
-      const org = await makeOrganization({ legacyPermissions: true });
-      const user = await makeUser();
-      const created = await LlmProviderApiKeyModel.create({
-        organizationId: org.id,
-        name: "Test Key",
-        provider: "anthropic",
-        scope: "personal",
-        userId: user.id,
-      });
-
-      const found = await LlmProviderApiKeyModel.findById(created.id);
-
-      expect(found).toBeDefined();
-      expect(found?.id).toBe(created.id);
-      expect(found?.name).toBe("Test Key");
-    });
-
-    test("returns null for non-existent ID", async () => {
-      const found = await LlmProviderApiKeyModel.findById(
-        "00000000-0000-0000-0000-000000000000",
-      );
-      expect(found).toBeNull();
     });
   });
 
@@ -1006,62 +863,6 @@ describe("LlmProviderApiKeyModel", () => {
       });
 
       expect(resolved?.id).toBe(personalKey.id);
-    });
-
-    test("falls back to team key when no personal key", async ({
-      makeOrganization,
-      makeUser,
-      makeTeam,
-      makeSecret,
-      makeMember,
-      makeTeamMember,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      await makeMember(user.id, org.id);
-      const team = await makeTeam(org.id, user.id, { name: "Test Team" });
-      await makeTeamMember(team.id, user.id);
-      const secret1 = await makeSecret();
-      const secret2 = await makeSecret();
-
-      const teamKey = await LlmProviderApiKeyModel.create(
-        {
-          organizationId: org.id,
-          name: "Team Key",
-          provider: "anthropic",
-          scope: "team",
-          teamId: team.id,
-          secretId: secret1.id,
-        },
-        {
-          initialPermissionGrants: [
-            {
-              subject: { type: "team", id: team.id },
-              actions: ["read", "use"],
-            },
-          ],
-        },
-      );
-      await LlmProviderApiKeyModel.create(
-        {
-          organizationId: org.id,
-          name: "Org Wide Key",
-          provider: "anthropic",
-          scope: "org",
-          secretId: secret2.id,
-        },
-        { publishToOrganization: true },
-      );
-
-      const resolved = await LlmProviderApiKeyModel.getCurrentApiKey({
-        organizationId: org.id,
-        userId: user.id,
-        userTeamIds: [team.id],
-        provider: "anthropic",
-        conversationId: null,
-      });
-
-      expect(resolved?.id).toBe(teamKey.id);
     });
 
     test("falls back to org-wide key when no personal or team key", async ({

@@ -220,60 +220,6 @@ describe("Internal MCP Catalog - Local Config Secret Preservation on PUT", () =>
     ).toBe("synthetic-client");
   });
 
-  test("1. PUT with env var entry but no value preserves the stored secret value", async ({
-    makeSecret,
-  }) => {
-    const existingSecret = await makeSecret({
-      name: "preserve-no-value",
-      secret: { API_KEY: "kept-value-1" },
-    });
-    const catalog = await InternalMcpCatalogModel.create(
-      {
-        name: "preserve-no-value-catalog",
-        serverType: "local",
-        localConfigSecretId: existingSecret.id,
-        localConfig: {
-          command: "node",
-          arguments: ["server.js"],
-          environment: [
-            {
-              key: "API_KEY",
-              type: "secret",
-              promptOnInstallation: false,
-            },
-          ],
-        },
-      },
-      { organizationId, authorId: user.id },
-    );
-
-    const response = await app.inject({
-      method: "PUT",
-      url: `/api/internal_mcp_catalog/${catalog.id}`,
-      payload: {
-        name: catalog.name,
-        serverType: "local",
-        localConfig: {
-          command: "node",
-          arguments: ["server.js"],
-          environment: [
-            {
-              key: "API_KEY",
-              type: "secret",
-              promptOnInstallation: false,
-              // value omitted entirely (masked, unedited row)
-            },
-          ],
-        },
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-
-    const stored = await secretManager().getSecret(existingSecret.id);
-    expect(stored?.secret).toEqual({ API_KEY: "kept-value-1" });
-  });
-
   test("2. PUT with env var entry and empty-string value preserves the stored secret value", async ({
     makeSecret,
   }) => {

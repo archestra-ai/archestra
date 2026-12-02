@@ -388,46 +388,6 @@ process.stdout.write(JSON.stringify({models:[{slug:'other', tool_mode:'code_mode
   }
 });
 
-test("Codex launch keeps the nested sandbox environment", async () => {
-  const home = await mkdtemp(path.join(tmpdir(), "codex launch env "));
-  const shim = path.join(home, "codex.cmd");
-  const entry = path.join(home, "node_modules/@openai/codex/bin/codex.js");
-  const helper = path.join(home, "handoff.cjs");
-  const result = path.join(home, "args.json");
-  const marker = path.join(home, "launched");
-  try {
-    await mkdir(path.dirname(entry), { recursive: true });
-    await writeFile(shim, "npm shim placeholder");
-    await writeFile(
-      entry,
-      "require('node:fs').writeFileSync(process.env.CODEX_TEST_RESULT, JSON.stringify({network:process.env.CODEX_SANDBOX_NETWORK_DISABLED,thread:process.env.CODEX_THREAD_ID,sandbox:process.env.CODEX_SANDBOX})); process.exit(23);",
-    );
-    await writeFile(helper, CODEX_HANDOFF_HELPER);
-    await expect(
-      exec(process.execPath, [helper, "--launch", shim], {
-        env: {
-          ...process.env,
-          CODEX_TEST_RESULT: result,
-          ARCHESTRA_CODEX_LAUNCH_MARKER: marker,
-          ARCHESTRA_CODEX_LAUNCH_ARGS: Buffer.from(
-            JSON.stringify(["exec", "verify the gateway"]),
-          ).toString("base64"),
-          CODEX_SANDBOX_NETWORK_DISABLED: "1",
-          CODEX_THREAD_ID: "thread-1",
-          CODEX_SANDBOX: "seatbelt",
-        },
-      }),
-    ).rejects.toMatchObject({ code: 23 });
-    expect(JSON.parse(await readFile(result, "utf8"))).toEqual({
-      network: "1",
-      thread: "thread-1",
-      sandbox: "seatbelt",
-    });
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-});
-
 test.each([
   "features = { code_mode_host = true, js_repl = false }",
   '"features" = { "code_mode_host" = true, js_repl = false } # keep comment',

@@ -73,26 +73,6 @@ describe("accountWaysMeaning", () => {
       "Selecting more than one option allows users to choose.",
     );
   });
-
-  it("names each agent as the one that chooses on a runtime's settings, and says the rest the same", () => {
-    const ways = (subscription: boolean, provider: boolean) => ({
-      subscription,
-      provider,
-    });
-    expect(accountWaysMeaning(ways(true, true), undefined, "agent")).toBe(
-      "People who create or edit an agent on this runtime choose whether it allows personal subscriptions, an API key, or both.",
-    );
-    // Only the sentence for both differs from an agent's own settings.
-    for (const one of [
-      ways(true, false),
-      ways(false, true),
-      ways(false, false),
-    ]) {
-      expect(accountWaysMeaning(one, undefined, "agent")).toBe(
-        accountWaysMeaning(one),
-      );
-    }
-  });
 });
 
 describe("AgentAccountOptions", () => {

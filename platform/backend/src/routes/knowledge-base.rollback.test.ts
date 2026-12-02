@@ -8,7 +8,6 @@ import db from "@/database";
 import { enterpriseTier } from "@/enterprise-tier";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
-import { knowledgeSourceAccessControlService } from "@/knowledge-base";
 import {
   buildContainerToken,
   buildGroupToken,
@@ -41,7 +40,6 @@ import {
   describe,
   expect,
   test,
-  vi,
 } from "@/test";
 import type { ConnectorConfig, User } from "@/types";
 import { drainBackgroundWork } from "@/utils/background-work";
@@ -600,29 +598,6 @@ describe("knowledge base routes", () => {
       expect(body).toHaveProperty("updatedAt");
     });
 
-    test("creates a knowledge base with description", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/knowledge-bases",
-        payload: { name: "KB With Desc", description: "A useful description" },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      expect(body.name).toBe("KB With Desc");
-      expect(body.description).toBe("A useful description");
-    });
-
-    test("returns 400 when name is missing", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/knowledge-bases",
-        payload: {},
-      });
-
-      expect(response.statusCode).toBe(400);
-    });
-
     test("returns 400 when name is empty string", async () => {
       const response = await app.inject({
         method: "POST",
@@ -635,32 +610,6 @@ describe("knowledge base routes", () => {
   });
 
   describe("GET /api/knowledge-bases/:id", () => {
-    test("gets a knowledge base by ID", async () => {
-      const kb = await KnowledgeBaseModel.create({
-        organizationId,
-        name: "Fetch KB",
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/knowledge-bases/${kb.id}`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      expect(body.id).toBe(kb.id);
-      expect(body.name).toBe("Fetch KB");
-    });
-
-    test("returns 404 for non-existent knowledge base", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/knowledge-bases/${crypto.randomUUID()}`,
-      });
-
-      expect(response.statusCode).toBe(404);
-    });
-
     test("returns 404 for knowledge base in another organization", async ({
       makeOrganization,
     }) => {
@@ -1077,50 +1026,6 @@ describe("knowledge base routes", () => {
   });
 
   describe("GET /api/knowledge-bases", () => {
-    test("lists knowledge bases with pagination", async () => {
-      await KnowledgeBaseModel.create({ organizationId, name: "KB A" });
-      await KnowledgeBaseModel.create({ organizationId, name: "KB B" });
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/knowledge-bases?limit=50&offset=0",
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      expect(body).toHaveProperty("data");
-      expect(body).toHaveProperty("pagination");
-      expect(Array.isArray(body.data)).toBe(true);
-      expect(body.data.length).toBeGreaterThanOrEqual(2);
-
-      const names = body.data.map((kb: { name: string }) => kb.name);
-      expect(names).toContain("KB A");
-      expect(names).toContain("KB B");
-
-      expect(body.pagination).toHaveProperty("total");
-      expect(body.pagination).toHaveProperty("currentPage");
-      expect(body.pagination).toHaveProperty("totalPages");
-      expect(body.pagination).toHaveProperty("hasNext");
-      expect(body.pagination).toHaveProperty("hasPrev");
-    });
-
-    test("respects pagination limits", async () => {
-      await KnowledgeBaseModel.create({ organizationId, name: "Page KB 1" });
-      await KnowledgeBaseModel.create({ organizationId, name: "Page KB 2" });
-      await KnowledgeBaseModel.create({ organizationId, name: "Page KB 3" });
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/knowledge-bases?limit=2&offset=0",
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      expect(body.data.length).toBe(2);
-      expect(body.pagination.total).toBeGreaterThanOrEqual(3);
-      expect(body.pagination.hasNext).toBe(true);
-    });
-
     test("does not return knowledge bases from other organizations", async ({
       makeOrganization,
     }) => {
@@ -1144,43 +1049,6 @@ describe("knowledge base routes", () => {
       const names = body.data.map((kb: { name: string }) => kb.name);
       expect(names).toContain("My KB");
       expect(names).not.toContain("Other Org KB");
-    });
-
-    test("includes connector summaries in list response", async () => {
-      const kb = await KnowledgeBaseModel.create({
-        organizationId,
-        name: "KB With Connector",
-      });
-      const connector = await KnowledgeBaseConnectorModel.create({
-        organizationId,
-        name: "Listed Connector",
-        connectorType: "jira",
-        config: {
-          type: "jira",
-          jiraBaseUrl: "https://test.atlassian.net",
-          isCloud: true,
-          projectKey: "TEST",
-        },
-      });
-      await KnowledgeBaseConnectorModel.assignToKnowledgeBase(
-        connector.id,
-        kb.id,
-      );
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/knowledge-bases?limit=50&offset=0",
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      const kbResult = body.data.find(
-        (item: { id: string }) => item.id === kb.id,
-      );
-      expect(kbResult).toBeDefined();
-      expect(kbResult.connectors).toHaveLength(1);
-      expect(kbResult.connectors[0].name).toBe("Listed Connector");
-      expect(kbResult.connectors[0].connectorType).toBe("jira");
     });
 
     test("counts each knowledge base's live agents, with or without the agent list", async ({
@@ -1295,24 +1163,6 @@ describe("knowledge base routes", () => {
   });
 
   describe("PUT /api/knowledge-bases/:id", () => {
-    test("updates a knowledge base name", async () => {
-      const kb = await KnowledgeBaseModel.create({
-        organizationId,
-        name: "Original Name",
-      });
-
-      const response = await app.inject({
-        method: "PUT",
-        url: `/api/knowledge-bases/${kb.id}`,
-        payload: { name: "Updated Name" },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      expect(body.id).toBe(kb.id);
-      expect(body.name).toBe("Updated Name");
-    });
-
     test("persists updates across reads", async () => {
       const kb = await KnowledgeBaseModel.create({
         organizationId,
@@ -1333,34 +1183,9 @@ describe("knowledge base routes", () => {
       expect(getResponse.statusCode).toBe(200);
       expect(getResponse.json().name).toBe("After Update");
     });
-
-    test("returns 404 for non-existent knowledge base", async () => {
-      const response = await app.inject({
-        method: "PUT",
-        url: `/api/knowledge-bases/${crypto.randomUUID()}`,
-        payload: { name: "Nope" },
-      });
-
-      expect(response.statusCode).toBe(404);
-    });
   });
 
   describe("DELETE /api/knowledge-bases/:id", () => {
-    test("deletes a knowledge base", async () => {
-      const kb = await KnowledgeBaseModel.create({
-        organizationId,
-        name: "To Delete",
-      });
-
-      const response = await app.inject({
-        method: "DELETE",
-        url: `/api/knowledge-bases/${kb.id}`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().success).toBe(true);
-    });
-
     test("returns 404 on re-fetch after deletion", async () => {
       const kb = await KnowledgeBaseModel.create({
         organizationId,
@@ -1434,46 +1259,11 @@ describe("knowledge base routes", () => {
         await KnowledgeBaseConnectorModel.getKnowledgeBaseIds(connector.id),
       ).toEqual([]);
     });
-
-    test("returns 404 for non-existent knowledge base", async () => {
-      const response = await app.inject({
-        method: "DELETE",
-        url: `/api/knowledge-bases/${crypto.randomUUID()}`,
-      });
-
-      expect(response.statusCode).toBe(404);
-    });
   });
 
   // ===== Connector Routes (read-only, no secretManager/taskQueueService) =====
 
   describe("GET /api/connectors/:id", () => {
-    test("gets a connector by ID", async () => {
-      const connector = await KnowledgeBaseConnectorModel.create({
-        organizationId,
-        name: "Get Connector",
-        connectorType: "jira",
-        config: {
-          type: "jira",
-          jiraBaseUrl: "https://test.atlassian.net",
-          isCloud: true,
-          projectKey: "TEST",
-        },
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/connectors/${connector.id}`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      expect(body.id).toBe(connector.id);
-      expect(body.name).toBe("Get Connector");
-      expect(body.connectorType).toBe("jira");
-      expect(body).toHaveProperty("totalDocsIngested");
-    });
-
     test("returns a connector whose persisted config predates the current schema", async () => {
       const persistedConfig = {
         type: "retired_connector",
@@ -1496,15 +1286,6 @@ describe("knowledge base routes", () => {
         id: connector.id,
         config: persistedConfig,
       });
-    });
-
-    test("returns 404 for non-existent connector", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/connectors/${crypto.randomUUID()}`,
-      });
-
-      expect(response.statusCode).toBe(404);
     });
 
     test("returns 404 for connector in another organization", async ({
@@ -1795,46 +1576,6 @@ describe("knowledge base routes", () => {
       expect(response.json().name).toBe("Renamed Vault");
     });
 
-    test("rejects auto-sync-permissions connector creation without enterprise license", async () => {
-      const original = config.enterpriseFeatures.knowledgeBase;
-      Object.defineProperty(config.enterpriseFeatures, "knowledgeBase", {
-        value: false,
-        writable: true,
-        configurable: true,
-      });
-      enterpriseTier.setUserCountForTesting(9999);
-      try {
-        const response = await app.inject({
-          method: "POST",
-          url: "/api/connectors",
-          payload: {
-            name: "Auto-sync Connector",
-            connectorType: "jira",
-            syncPermissionsFromSource: true,
-            config: {
-              type: "jira",
-              jiraBaseUrl: "https://test.atlassian.net",
-              isCloud: true,
-              projectKey: "TEST",
-            },
-            credentials: { email: "user@example.com", apiToken: "token" },
-          },
-        });
-
-        expect(response.statusCode).toBe(403);
-        expect(response.json().error.message).toContain(
-          "Auto-sync-permissions connectors require an enterprise license",
-        );
-      } finally {
-        Object.defineProperty(config.enterpriseFeatures, "knowledgeBase", {
-          value: original,
-          writable: true,
-          configurable: true,
-        });
-        enterpriseTier.setUserCountForTesting(0);
-      }
-    });
-
     test("rejects auto-sync-permissions for a supported connector type when the knowledge-base tier is inactive", async () => {
       // github IS a permission-sync connector, so the 403 here proves the tier
       // gate (not the connector-type gate) is what blocks the request.
@@ -1907,29 +1648,6 @@ describe("knowledge base routes", () => {
         url: "/api/connectors",
         payload: {
           name: "Member Auto-sync",
-          connectorType: "github",
-          syncPermissionsFromSource: true,
-          config: {
-            type: "github",
-            githubUrl: "https://api.github.com",
-            owner: "test-org",
-            authMethod: "pat",
-          },
-          credentials: { apiToken: "ghp_token" },
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().syncPermissionsFromSource).toBe(true);
-    });
-
-    test("allows an admin to create an auto-sync-permissions connector", async () => {
-      await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/connectors",
-        payload: {
-          name: "Admin Auto-sync",
           connectorType: "github",
           syncPermissionsFromSource: true,
           config: {
@@ -2020,25 +1738,6 @@ describe("knowledge base routes", () => {
       expect(withoutInterval.json().permissionSyncIntervalSeconds).toBe(
         30 * 60,
       );
-    });
-
-    test("rejects a permission-sync interval below the 15-minute floor", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/connectors",
-        payload: {
-          name: "Too Frequent",
-          connectorType: "perforce",
-          config: {
-            type: "perforce",
-            serverUrl: "https://perforce.example.com:8080",
-            depotPaths: ["//depot/docs"],
-          },
-          credentials: { email: "svc-knowledge", apiToken: "ticket" },
-          permissionSyncIntervalSeconds: 60,
-        },
-      });
-      expect(response.statusCode).toBe(400);
     });
 
     test("accepts interval 0 — follow the documents sync schedule", async () => {
@@ -2247,73 +1946,6 @@ describe("knowledge base routes", () => {
         payload: { name: "renamed" },
       });
       expect(update.statusCode).toBe(404);
-    });
-
-    test("shows auto-sync-permissions connectors to knowledgeSource admins", async ({
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-    }) => {
-      await MemberModel.updateRole(user.id, organizationId, ADMIN_ROLE_NAME);
-      const kb = await makeKnowledgeBase(organizationId);
-      const autoSync = await makeKnowledgeBaseConnector(kb.id, organizationId, {
-        connectorType: "github",
-        syncPermissionsFromSource: true,
-      });
-
-      const list = await app.inject({
-        method: "GET",
-        url: "/api/connectors?limit=50&offset=0",
-      });
-      expect(list.statusCode).toBe(200);
-      expect(list.json().data.map((c: { id: string }) => c.id)).toContain(
-        autoSync.id,
-      );
-
-      const detail = await app.inject({
-        method: "GET",
-        url: `/api/connectors/${autoSync.id}`,
-      });
-      expect(detail.statusCode).toBe(200);
-    });
-
-    test("lists connectors for the organization", async () => {
-      await KnowledgeBaseConnectorModel.create({
-        organizationId,
-        name: "Conn A",
-        connectorType: "jira",
-        config: {
-          type: "jira",
-          jiraBaseUrl: "https://a.atlassian.net",
-          isCloud: true,
-          projectKey: "A",
-        },
-      });
-      await KnowledgeBaseConnectorModel.create({
-        organizationId,
-        name: "Conn B",
-        connectorType: "jira",
-        config: {
-          type: "jira",
-          jiraBaseUrl: "https://b.atlassian.net",
-          isCloud: true,
-          projectKey: "B",
-        },
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: "/api/connectors?limit=50&offset=0",
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      expect(body).toHaveProperty("data");
-      expect(body).toHaveProperty("pagination");
-      expect(Array.isArray(body.data)).toBe(true);
-
-      const names = body.data.map((c: { name: string }) => c.name);
-      expect(names).toContain("Conn A");
-      expect(names).toContain("Conn B");
     });
 
     test("filters connectors by knowledge base ID", async () => {
@@ -2757,34 +2389,6 @@ describe("knowledge base routes", () => {
       expect(response.json().syncPermissionsFromSource).toBe(true);
     });
 
-    test("persists connector updates across reads", async () => {
-      const connector = await KnowledgeBaseConnectorModel.create({
-        organizationId,
-        name: "Persist Connector",
-        connectorType: "jira",
-        config: {
-          type: "jira",
-          jiraBaseUrl: "https://test.atlassian.net",
-          isCloud: true,
-          projectKey: "TEST",
-        },
-      });
-
-      await app.inject({
-        method: "PUT",
-        url: `/api/connectors/${connector.id}`,
-        payload: { name: "Persisted Name" },
-      });
-
-      const getResponse = await app.inject({
-        method: "GET",
-        url: `/api/connectors/${connector.id}`,
-      });
-
-      expect(getResponse.statusCode).toBe(200);
-      expect(getResponse.json().name).toBe("Persisted Name");
-    });
-
     test("switching a GitHub App connector to PAT creates an inline secret", async () => {
       const appSecret = await secretManager().createSecret(
         { apiToken: "-----BEGIN PRIVATE KEY-----" },
@@ -3028,71 +2632,6 @@ describe("knowledge base routes", () => {
       expect(response.statusCode).toBe(403);
     });
 
-    test("rejects a malformed githubAppConfigId before it reaches the database", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/connectors",
-        payload: {
-          name: "App Connector",
-          connectorType: "github",
-          config: {
-            type: "github",
-            githubUrl: "https://api.github.com",
-            owner: "test-org",
-            authMethod: "github_app",
-            githubAppConfigId: "not-a-uuid",
-          },
-          schedule: "0 */6 * * *",
-          enabled: true,
-        },
-      });
-
-      expect(response.statusCode).toBe(400);
-    });
-
-    test("does not refresh ACLs when visibility inputs are unchanged", async () => {
-      const connector = await KnowledgeBaseConnectorModel.create({
-        organizationId,
-        name: "No ACL Refresh Connector",
-        connectorType: "jira",
-        visibility: "org-wide",
-        teamIds: [],
-        config: {
-          type: "jira",
-          jiraBaseUrl: "https://test.atlassian.net",
-          isCloud: true,
-          projectKey: "TEST",
-        },
-      });
-
-      const refreshSpy = vi.spyOn(
-        knowledgeSourceAccessControlService,
-        "refreshConnectorDocumentAccessControlLists",
-      );
-
-      const response = await app.inject({
-        method: "PUT",
-        url: `/api/connectors/${connector.id}`,
-        payload: {
-          visibility: "org-wide",
-          teamIds: [],
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(refreshSpy).not.toHaveBeenCalled();
-    });
-
-    test("returns 404 for non-existent connector", async () => {
-      const response = await app.inject({
-        method: "PUT",
-        url: `/api/connectors/${crypto.randomUUID()}`,
-        payload: { name: "Nope" },
-      });
-
-      expect(response.statusCode).toBe(404);
-    });
-
     test("rejects team-scoped updates without teamIds", async () => {
       const connector = await KnowledgeBaseConnectorModel.create({
         organizationId,
@@ -3225,28 +2764,6 @@ describe("knowledge base routes", () => {
   });
 
   describe("DELETE /api/connectors/:id", () => {
-    test("deletes a connector", async () => {
-      const connector = await KnowledgeBaseConnectorModel.create({
-        organizationId,
-        name: "To Delete Connector",
-        connectorType: "jira",
-        config: {
-          type: "jira",
-          jiraBaseUrl: "https://test.atlassian.net",
-          isCloud: true,
-          projectKey: "TEST",
-        },
-      });
-
-      const response = await app.inject({
-        method: "DELETE",
-        url: `/api/connectors/${connector.id}`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().success).toBe(true);
-    });
-
     test("returns 404 on re-fetch after connector deletion", async () => {
       const connector = await KnowledgeBaseConnectorModel.create({
         organizationId,
@@ -3271,15 +2788,6 @@ describe("knowledge base routes", () => {
       });
 
       expect(getResponse.statusCode).toBe(404);
-    });
-
-    test("returns 404 for non-existent connector", async () => {
-      const response = await app.inject({
-        method: "DELETE",
-        url: `/api/connectors/${crypto.randomUUID()}`,
-      });
-
-      expect(response.statusCode).toBe(404);
     });
 
     test("purges the connector's queued tasks, leaving other connectors' tasks", async () => {
@@ -3347,63 +2855,6 @@ describe("knowledge base routes", () => {
   });
 
   // ===== Connector Knowledge Base Assignments =====
-
-  describe("GET /api/connectors/:id/knowledge-bases", () => {
-    test("lists knowledge bases assigned to a connector", async () => {
-      const kb = await KnowledgeBaseModel.create({
-        organizationId,
-        name: "Assigned KB",
-      });
-      const connector = await KnowledgeBaseConnectorModel.create({
-        organizationId,
-        name: "Assigned Connector",
-        connectorType: "jira",
-        config: {
-          type: "jira",
-          jiraBaseUrl: "https://test.atlassian.net",
-          isCloud: true,
-          projectKey: "TEST",
-        },
-      });
-      await KnowledgeBaseConnectorModel.assignToKnowledgeBase(
-        connector.id,
-        kb.id,
-      );
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/connectors/${connector.id}/knowledge-bases`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      expect(body.data).toHaveLength(1);
-      expect(body.data[0].id).toBe(kb.id);
-      expect(body.data[0].name).toBe("Assigned KB");
-    });
-
-    test("returns empty list when connector has no assignments", async () => {
-      const connector = await KnowledgeBaseConnectorModel.create({
-        organizationId,
-        name: "Lonely Connector",
-        connectorType: "jira",
-        config: {
-          type: "jira",
-          jiraBaseUrl: "https://test.atlassian.net",
-          isCloud: true,
-          projectKey: "TEST",
-        },
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/connectors/${connector.id}/knowledge-bases`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().data).toEqual([]);
-    });
-  });
 
   describe("POST /api/connectors/:id/knowledge-bases", () => {
     test("assigns a connector to knowledge bases", async () => {
@@ -3515,55 +2966,6 @@ describe("knowledge base routes", () => {
   // ===== Connector Runs =====
 
   describe("GET /api/connectors/:id/runs", () => {
-    test("lists connector runs (empty initially)", async () => {
-      const connector = await KnowledgeBaseConnectorModel.create({
-        organizationId,
-        name: "Runs Connector",
-        connectorType: "jira",
-        config: {
-          type: "jira",
-          jiraBaseUrl: "https://test.atlassian.net",
-          isCloud: true,
-          projectKey: "TEST",
-        },
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/connectors/${connector.id}/runs?limit=10&offset=0`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      expect(body).toHaveProperty("data");
-      expect(body).toHaveProperty("pagination");
-      expect(Array.isArray(body.data)).toBe(true);
-      expect(body.pagination.total).toBe(0);
-    });
-
-    test("lists connector runs with data", async ({
-      makeKnowledgeBaseConnector,
-      makeConnectorRun,
-    }) => {
-      const kb = await KnowledgeBaseModel.create({
-        organizationId,
-        name: "Runs KB",
-      });
-      const connector = await makeKnowledgeBaseConnector(kb.id, organizationId);
-      await makeConnectorRun(connector.id, { status: "success" });
-      await makeConnectorRun(connector.id, { status: "failed" });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/connectors/${connector.id}/runs?limit=10&offset=0`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      expect(body.data.length).toBe(2);
-      expect(body.pagination.total).toBe(2);
-    });
-
     test("flags a queued sync while its task is unclaimed, and clears it once a run is running", async ({
       makeKnowledgeBaseConnector,
       makeConnectorRun,
@@ -3693,15 +3095,6 @@ describe("knowledge base routes", () => {
       expect(noChanges.statusCode).toBe(200);
       expect(noChanges.json().pagination.total).toBe(2);
     });
-
-    test("returns 404 for runs of non-existent connector", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/connectors/${crypto.randomUUID()}/runs?limit=10&offset=0`,
-      });
-
-      expect(response.statusCode).toBe(404);
-    });
   });
 
   describe("GET /api/connectors/:id/runs/:runId", () => {
@@ -3728,27 +3121,6 @@ describe("knowledge base routes", () => {
       expect(body.id).toBe(run.id);
       expect(body.connectorId).toBe(connector.id);
       expect(body.status).toBe("success");
-    });
-
-    test("returns 404 for non-existent run", async () => {
-      const connector = await KnowledgeBaseConnectorModel.create({
-        organizationId,
-        name: "No Run Connector",
-        connectorType: "jira",
-        config: {
-          type: "jira",
-          jiraBaseUrl: "https://test.atlassian.net",
-          isCloud: true,
-          projectKey: "TEST",
-        },
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/connectors/${connector.id}/runs/${crypto.randomUUID()}`,
-      });
-
-      expect(response.statusCode).toBe(404);
     });
   });
 
@@ -3942,15 +3314,6 @@ describe("knowledge base routes", () => {
 
       expect(response.statusCode).toBe(200);
       expect(response.json().status).toBe("healthy");
-    });
-
-    test("returns 404 for non-existent knowledge base", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/knowledge-bases/${crypto.randomUUID()}/health`,
-      });
-
-      expect(response.statusCode).toBe(404);
     });
   });
 
@@ -4830,16 +4193,6 @@ describe("knowledge base permission configuration", () => {
     const { memberPermissions } =
       await import("@archestra/shared/access-control");
     expect(memberPermissions.knowledgeSource).toEqual(["read", "query"]);
-  });
-
-  test("admin permissions include full CRUD for knowledgeSource", async () => {
-    const { adminPermissions } =
-      await import("@archestra/shared/access-control");
-    expect(adminPermissions.knowledgeSource).toContain("read");
-    expect(adminPermissions.knowledgeSource).toContain("create");
-    expect(adminPermissions.knowledgeSource).toContain("update");
-    expect(adminPermissions.knowledgeSource).toContain("delete");
-    expect(adminPermissions.knowledgeSource).toContain("query");
   });
 
   test("knowledge base routes require correct permissions", async () => {

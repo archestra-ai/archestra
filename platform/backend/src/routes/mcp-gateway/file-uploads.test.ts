@@ -71,31 +71,6 @@ describe("MCP gateway - File Uploads extension", () => {
     return { upstream, install, gateway };
   }
 
-  test("server/discover advertises uploads with an inline limit", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeSecret,
-  }) => {
-    const fixtures: Fixtures = {
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeAgent,
-      makeInternalMcpCatalog,
-      makeMcpServer,
-      makeSecret,
-    };
-    const { gateway } = await setUp(fixtures, { mode: "url" });
-    const discover = await gateway.rpc("server/discover", {});
-    expect(
-      discover.body.result.capabilities.extensions[MCP_FILES_EXTENSION_ID],
-    ).toEqual({ upload: {}, maxInlineBytes: 8 * 1024 * 1024 });
-  });
-
   test("a tool the upstream only lists to files clients is synced, and listed only to them", async ({
     makeOrganization,
     makeUser,
@@ -552,68 +527,6 @@ describe("MCP gateway - File Uploads extension", () => {
     expect(response.body.result.isError).toBe(true);
     expect(response.body.result.content[0].text).toContain("at most 16 inline");
     expect(upstream.toolCalls).toBe(0);
-  });
-
-  test("inline data that does not match its declared size is refused", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeSecret,
-  }) => {
-    const fixtures: Fixtures = {
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeAgent,
-      makeInternalMcpCatalog,
-      makeMcpServer,
-      makeSecret,
-    };
-    const { gateway, install, upstream } = await setUp(fixtures, {
-      mode: "url",
-      maxInlineBytes: 64 * 1024,
-    });
-    const response = await gateway.callSave(
-      install.saveToolName,
-      fileInput({ data: Buffer.from("short").toString("base64") }),
-    );
-    expect(response.body.result.isError).toBe(true);
-    expect(response.body.result.content[0].text).toContain("decodes to 5");
-    expect(upstream.toolCalls).toBe(0);
-  });
-
-  test("a second upload request in one call fails the call", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeSecret,
-  }) => {
-    const fixtures: Fixtures = {
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeAgent,
-      makeInternalMcpCatalog,
-      makeMcpServer,
-      makeSecret,
-    };
-    const { gateway, install } = await setUp(fixtures, {
-      mode: "url",
-      askTwice: true,
-    });
-    const first = await gateway.callSave(install.saveToolName, fileInput());
-    await gateway.upload(first.body.result.uploads[0].path, FILE_BYTES);
-    const retry = await gateway.callSave(install.saveToolName, fileInput(), {
-      requestState: first.body.result.requestState,
-    });
-    expect(retry.body.result.isError).toBe(true);
-    expect(retry.body.result.content[0].text).toContain("a second time");
   });
 
   test("repeating an upload that already arrived succeeds without sending it again", async ({

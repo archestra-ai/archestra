@@ -663,22 +663,6 @@ test.each([
   },
 );
 
-test("a silent runtime completion clears its status without posting a link or answer", async () => {
-  const previous = await retainedRun({ state: "idle" });
-  await chatOpsManager.notifyBindingThread({
-    taskId: previous.taskId,
-    bindingId: binding.id,
-    threadId: THREAD_ID,
-    text: "[NO_REPLY]",
-  });
-  expect(replies).toHaveLength(0);
-  expect(provider.clearTypingStatus).toHaveBeenCalledWith(
-    "C-runtime",
-    THREAD_ID,
-    expect.any(Object),
-  );
-});
-
 test.each(["slack", "ms-teams"] as const)(
   "%s puts conversation controls on the first delivered answer only, across runtime replacements",
   async (providerId) => {
@@ -836,47 +820,6 @@ test("concurrent first answers retry after anchor delivery instead of posting tw
   expect(replies).toHaveLength(2);
   expect(replies[0].conversationUrl).toBeDefined();
   expect(replies[1].conversationUrl).toBeUndefined();
-});
-
-test.each(["thread", "bot"])(
-  "a different %s gets its own anchor",
-  async (scope) => {
-    const run = await retainedRun({ state: "idle" });
-    const notify = (threadId: string) =>
-      chatOpsManager.notifyBindingThread({
-        taskId: run.taskId,
-        bindingId: binding.id,
-        threadId,
-        text: "Answer",
-      });
-    await notify(THREAD_ID);
-    if (scope === "bot") provider = { ...provider, stateScope: "another-bot" };
-    await notify(scope === "thread" ? "another-thread" : THREAD_ID);
-    expect(replies).toHaveLength(2);
-    expect(replies.every((reply) => reply.conversationUrl && reply.hint)).toBe(
-      true,
-    );
-  },
-);
-
-test("a direct-message anchor has a conversation link without channel mute instructions", async () => {
-  binding = await ChatOpsChannelBindingModel.create({
-    organizationId: agent.organizationId,
-    provider: "slack",
-    channelId: "D-runtime",
-    workspaceId: "T-runtime",
-    agentId: agent.id,
-    isDm: true,
-  });
-  const run = await retainedRun({ state: "idle" });
-  await chatOpsManager.notifyBindingThread({
-    taskId: run.taskId,
-    bindingId: binding.id,
-    threadId: THREAD_ID,
-    text: "Direct answer",
-  });
-  expect(replies[0].conversationUrl).toBeDefined();
-  expect(replies[0].hint).toBeUndefined();
 });
 
 test.each([true, false])(

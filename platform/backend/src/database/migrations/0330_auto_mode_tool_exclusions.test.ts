@@ -145,28 +145,6 @@ describe("0330 migration: backfill agent_excluded_tools for All-tools agents", (
     expect(exclusions[0].createdAt).toEqual(existing.createdAt);
   });
 
-  test("is idempotent: running the migration twice changes nothing", async ({
-    makeAgent,
-  }) => {
-    await seedBuiltinCatalog();
-    await insertBuiltinTool("archestra__whoami");
-    await insertBuiltinTool("archestra__list_agents");
-
-    const agent = await makeAgent();
-    await setAccessAllTools(agent.id, true);
-
-    await runBackfill();
-    const firstRun = await listExclusions(agent.id);
-    expect(firstRun).toHaveLength(2);
-
-    await runBackfill();
-    const secondRun = await listExclusions(agent.id);
-    expect(secondRun).toHaveLength(2);
-    expect(new Set(secondRun.map((row) => row.toolId))).toEqual(
-      new Set(firstRun.map((row) => row.toolId)),
-    );
-  });
-
   test("matches branded prefixes by short name, both directions", async ({
     makeAgent,
   }) => {

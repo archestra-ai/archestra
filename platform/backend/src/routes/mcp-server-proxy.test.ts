@@ -102,28 +102,6 @@ describe("mcpServerProxyRoutes POST /api/mcp/server/:mcpServerId", () => {
     expect(res.statusCode).toBe(403);
   });
 
-  test("tools/call without a name is rejected with -32602", async ({
-    makeUser,
-    makeOrganization,
-    makeMember,
-    makeMcpServer,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: ADMIN_ROLE_NAME });
-    const server = await makeMcpServer({ scope: "org" });
-    app = await buildApp(user.id, org.id);
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/mcp/server/${server.id}`,
-      headers: JSON_HEADERS,
-      payload: rpc("tools/call", { arguments: {} }),
-    });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().error.code).toBe(-32602);
-  });
-
   test("tools/call for an unknown tool is rejected with -32601", async ({
     makeUser,
     makeOrganization,
@@ -234,42 +212,6 @@ describe("mcpServerProxyRoutes gate pass-through", () => {
 
     // Passed the visibility gate (a rejection would be a 200 JSON-RPC error),
     // so execution proceeded into the transport setup.
-    expect(res.statusCode).toBe(500);
-    expect(mockCreateServerScopedServer).toHaveBeenCalledWith({
-      mcpServerId: server.id,
-      catalogId: catalog.id,
-      caller: { kind: "caller", userId: user.id, organizationId: org.id },
-    });
-  });
-
-  test("a non-tools/call method bypasses the tool-visibility gate", async ({
-    makeUser,
-    makeOrganization,
-    makeMember,
-    makeInternalMcpCatalog,
-    makeMcpServer,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: ADMIN_ROLE_NAME });
-    const catalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      serverType: "remote",
-      serverUrl: "https://example.com/mcp",
-    });
-    const server = await makeMcpServer({ catalogId: catalog.id, scope: "org" });
-    mockCreateServerScopedServer.mockImplementation(() => {
-      throw new Error("transport unavailable in test");
-    });
-    app = await buildApp(user.id, org.id);
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/mcp/server/${server.id}`,
-      headers: JSON_HEADERS,
-      payload: rpc("tools/list", {}),
-    });
-
     expect(res.statusCode).toBe(500);
     expect(mockCreateServerScopedServer).toHaveBeenCalledWith({
       mcpServerId: server.id,

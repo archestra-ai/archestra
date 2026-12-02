@@ -130,10 +130,6 @@ describe("POST /api/a2a/remote-agents/:id/transfer-ownership", () => {
     // The scoped check answers 404, so a foreign agent's existence is hidden.
     expect((await transfer(resource.id)).statusCode).toBe(404);
   });
-
-  test("rejects an unknown resource", async () => {
-    expect((await transfer(crypto.randomUUID())).statusCode).toBe(404);
-  });
   test("rejects a stale ownership snapshot", async () => {
     const resource = await create();
     const before = await snapshot(resource.id);

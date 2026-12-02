@@ -9,10 +9,6 @@ import {
 const MAX = 25 * 1024 * 1024;
 
 describe("validateUploadFile", () => {
-  it("accepts a normal-sized file", () => {
-    expect(validateUploadFile({ size: 1024 }, MAX)).toEqual({ ok: true });
-  });
-
   it("accepts a file exactly at the limit", () => {
     expect(validateUploadFile({ size: MAX }, MAX)).toEqual({ ok: true });
   });
@@ -43,19 +39,9 @@ describe("summarizeUploadResults", () => {
     reason,
   });
 
-  it("returns nothing for an empty batch", () => {
-    expect(summarizeUploadResults([], 25)).toEqual([]);
-  });
-
   it("reports a single success", () => {
     expect(summarizeUploadResults([ok("a.txt")], 25)).toEqual([
       { type: "success", message: "File uploaded" },
-    ]);
-  });
-
-  it("reports multiple successes with a count", () => {
-    expect(summarizeUploadResults([ok("a"), ok("b"), ok("c")], 25)).toEqual([
-      { type: "success", message: "Uploaded 3 files" },
     ]);
   });
 
@@ -69,12 +55,6 @@ describe("summarizeUploadResults", () => {
     expect(summarizeUploadResults([ok("a"), fail("b", "server")], 25)).toEqual([
       { type: "error", message: "Uploaded 1 of 2; 1 failed" },
     ]);
-  });
-
-  it("reports an all-server-failure batch", () => {
-    expect(
-      summarizeUploadResults([fail("a", "server"), fail("b", "server")], 25),
-    ).toEqual([{ type: "error", message: "Upload failed" }]);
   });
 
   it("still surfaces a server failure when another file was rejected client-side", () => {

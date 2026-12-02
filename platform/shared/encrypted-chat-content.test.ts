@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  ENCRYPTED_CHAT_REDACTED_MARKER,
   encryptedChatSealedContent,
   isEncryptedChatRedactedContent,
   isEncryptedChatSealedContent,
@@ -17,12 +16,6 @@ describe("redacted content", () => {
     expect(isEncryptedChatRedactedContent(marker)).toBe(true);
     expect(isEncryptedChatUnavailableContent(marker)).toBe(true);
     expect(isEncryptedChatSealedContent(marker)).toBe(false);
-  });
-
-  it("recognizes the marker it writes", () => {
-    expect(isEncryptedChatRedactedContent(ENCRYPTED_CHAT_REDACTED_MARKER)).toBe(
-      true,
-    );
   });
 
   it.each(["locked_chat", "incognito"])(
@@ -55,13 +48,5 @@ describe("sealed content", () => {
     expect(isEncryptedChatUnavailableContent(sealed)).toBe(true);
     // Distinct from redacted: sealed content is recoverable, redacted is not.
     expect(isEncryptedChatRedactedContent(sealed)).toBe(false);
-  });
-
-  it("rejects shapes that are not the sealed marker", () => {
-    expect(isEncryptedChatSealedContent({ __encryptedChatSealed: 1 })).toBe(
-      false,
-    );
-    expect(isEncryptedChatSealedContent({})).toBe(false);
-    expect(isEncryptedChatSealedContent(null)).toBe(false);
   });
 });

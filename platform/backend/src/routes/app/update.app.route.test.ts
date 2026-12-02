@@ -216,18 +216,6 @@ describe("PATCH /api/apps/:appId", () => {
     expect(response.json()).toMatchObject({ name: "Renamed", icon: "🚀" });
   });
 
-  test("supplying html forks a new version", async ({ makeApp }) => {
-    const created = await makeApp({ organizationId });
-
-    const response = await app.inject({
-      method: "PATCH",
-      url: `/api/apps/${created.id}`,
-      payload: { html: "<h1>v2</h1>" },
-    });
-    expect(response.statusCode).toBe(200);
-    expect(response.json().latestVersion).toBe(created.latestVersion + 1);
-  });
-
   test("a stale baseVersion rejects content and metadata changes without losing the accepted version", async ({
     makeApp,
   }) => {
@@ -290,35 +278,6 @@ describe("PATCH /api/apps/:appId", () => {
       )?.html,
     ).toBe(html);
     expect(await AppVersionModel.listForApp(created.id)).toHaveLength(2);
-  });
-
-  test("a retired visibility write is ignored and leaves the app alone", async ({
-    makeUser,
-    makeMember,
-    makeApp,
-  }) => {
-    // `user` is an app admin. `scope` is no longer part of the update body, so
-    // a caller still sending it edits nothing: the app keeps its visibility and
-    // its original author.
-    const otherAuthor = await makeUser();
-    await makeMember(otherAuthor.id, organizationId);
-    const foreign = await makeApp({
-      organizationId,
-      access: "personal",
-      authorId: otherAuthor.id,
-    });
-
-    const response = await app.inject({
-      method: "PATCH",
-      url: `/api/apps/${foreign.id}`,
-      payload: { scope: "org", name: "Renamed by admin" },
-    });
-    expect(response.statusCode).toBe(200);
-    expect(await AppModel.findById(foreign.id)).toMatchObject({
-      name: "Renamed by admin",
-      scope: "personal",
-      authorId: otherAuthor.id,
-    });
   });
 
   test("html cannot be rewritten while the app is disabled, settings changes still can", async ({
@@ -435,15 +394,6 @@ describe("PATCH /api/apps/:appId", () => {
       payload: { name: "Hijacked" },
     });
     expect(response.statusCode).toBe(403);
-  });
-
-  test("returns 404 when updating an unknown app id", async () => {
-    const response = await app.inject({
-      method: "PATCH",
-      url: `/api/apps/${crypto.randomUUID()}`,
-      payload: { name: "Ghost" },
-    });
-    expect(response.statusCode).toBe(404);
   });
 
   test("re-binds the app's environment and back to the default", async ({

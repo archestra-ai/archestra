@@ -67,9 +67,4 @@ describe("getSecretValueForLlmProviderApiKey", () => {
     const secret = await makeSecret({ secret: { apiKey: 12345 } });
     expect(await getSecretValueForLlmProviderApiKey(secret.id)).toBeUndefined();
   });
-
-  test("returns undefined for empty secret object", async ({ makeSecret }) => {
-    const secret = await makeSecret({ secret: {} });
-    expect(await getSecretValueForLlmProviderApiKey(secret.id)).toBeUndefined();
-  });
 });

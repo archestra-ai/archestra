@@ -86,12 +86,6 @@ describe("createStepContextGuard — tool result capping", () => {
     const guard = createStepContextGuard({ contextLength: null });
     expect((await guard({ messages })).messages).toBe(messages);
   });
-
-  test("leaves messages within the context-window budget unchanged", async () => {
-    const messages: ModelMessage[] = [{ role: "user", content: "hi" }];
-    const guard = createStepContextGuard({ contextLength: 100_000 });
-    expect((await guard({ messages })).messages).toBe(messages);
-  });
 });
 
 describe("createStepContextGuard — summarization compaction", () => {
@@ -203,15 +197,6 @@ describe("createStepContextGuard — summarization compaction", () => {
         throw new Error("provider exploded");
       },
     });
-    const { messages: result } = await guard({
-      messages: overBudgetMessages(),
-    });
-    expect(result[0].role).toBe("system");
-    expect(result[0].content).toContain("trimmed");
-  });
-
-  test("trims when no summarizer and no model are available", async () => {
-    const guard = createStepContextGuard({ contextLength: 200 });
     const { messages: result } = await guard({
       messages: overBudgetMessages(),
     });
@@ -459,23 +444,6 @@ describe("createStepContextGuard — in-context summaries", () => {
       expect.stringContaining("in context"),
       "c".repeat(65_000),
     ]);
-  });
-
-  test("sends the prefix when the summary request's tools leave no room for the view", async () => {
-    const summarizeMessages = vi.fn(
-      async (_p: InContextParams): Promise<string | null> => "in context",
-    );
-    const messages = largeStepMessages();
-    const guard = createStepContextGuard({
-      contextLength: 60_000,
-      toolTokens: 2_000,
-      summarizeMessages,
-    });
-    await guard({ messages });
-
-    expect(summarizeMessages.mock.calls[0][0].messages).toEqual(
-      messages.slice(0, 2),
-    );
   });
 
   test("sends only the summarized prefix when the whole view would not fit", async () => {

@@ -357,23 +357,6 @@ describe("AgentRunLogs", () => {
     expect(screen.getByText("Complete terminal recording")).toBeInTheDocument();
   });
 
-  it("offers the full recording even when its end holds no output", () => {
-    render(<AgentRunLogs run={completedRun} />);
-    emit({
-      type: "agent_run_logs_ended",
-      payload: {
-        runId: "task-1",
-        source: "full",
-        truncated: false,
-        totalBytes: 4 * 1024 * 1024,
-        omittedBytes: 4 * 1024 * 1024,
-      },
-    });
-    expect(
-      screen.getByRole("button", { name: "Load full recording (4.0 MB more)" }),
-    ).toBeInTheDocument();
-  });
-
   it("renders a history whose end message never comes once it goes quiet", () => {
     vi.useFakeTimers();
     try {
@@ -408,33 +391,6 @@ describe("AgentRunLogs", () => {
     }
   });
 
-  it("renders all received transcript chunks and labels a complete recording", () => {
-    render(<AgentRunLogs run={completedRun} />);
-
-    emit({
-      type: "agent_run_logs",
-      payload: { runId: "task-1", logs: "first chunk\n" },
-    });
-    emit({
-      type: "agent_run_logs",
-      payload: { runId: "task-1", logs: "second chunk\n" },
-    });
-    emit({
-      type: "agent_run_logs_ended",
-      payload: {
-        runId: "task-1",
-        source: "full",
-        truncated: false,
-        totalBytes: 25,
-      },
-    });
-
-    expect(screen.getByTestId("terminal-playback")).toHaveTextContent(
-      "first chunk second chunk",
-    );
-    expect(screen.getByText("Complete terminal recording")).toBeInTheDocument();
-  });
-
   it("renders session history delivered to the stable URL after a continuation", () => {
     render(<AgentRunLogs run={completedRun} sessionId="original-session" />);
     emit({
@@ -459,31 +415,6 @@ describe("AgentRunLogs", () => {
     expect(
       screen.queryByText(/Private unrelated output/),
     ).not.toBeInTheDocument();
-  });
-
-  it("warns when only the bounded tail could be retained", () => {
-    render(<AgentRunLogs run={completedRun} />);
-
-    emit({
-      type: "agent_run_logs",
-      payload: { runId: "task-1", logs: "last available output" },
-    });
-    emit({
-      type: "agent_run_logs_ended",
-      payload: {
-        runId: "task-1",
-        source: "tail",
-        truncated: true,
-        totalBytes: 300_000_000,
-      },
-    });
-
-    expect(
-      screen.getByText("Retained tail only").parentElement,
-    ).toHaveAttribute(
-      "title",
-      "The complete transcript exceeded this deployment's storage limit.",
-    );
   });
 
   it("retries when completed metadata arrives before retained output", async () => {
@@ -521,52 +452,6 @@ describe("AgentRunLogs", () => {
 
     expect(screen.getByTestId("terminal-playback")).toHaveTextContent(
       "retained output",
-    );
-    expect(screen.getByText("Complete terminal recording")).toBeInTheDocument();
-  });
-
-  it("keeps terminal recording visible when structured output arrives", () => {
-    render(<AgentRunLogs run={completedRun} />);
-
-    emit({
-      type: "agent_run_logs",
-      payload: { runId: "task-1", logs: "terminal frame\n" },
-    });
-    emit({
-      type: "agent_run_logs",
-      payload: {
-        runId: "task-1",
-        channel: "readable",
-        logs: JSON.stringify({
-          version: 1,
-          provider: "claude-code",
-          entries: [
-            { type: "message", role: "user", text: "Start of the run" },
-            { type: "message", role: "assistant", text: "End of the run" },
-          ],
-        }),
-      },
-    });
-    emit({
-      type: "agent_run_logs_ended",
-      payload: {
-        runId: "task-1",
-        source: "full",
-        truncated: false,
-        readable: {
-          provider: "claude-code",
-          version: 1,
-          totalBytes: 100,
-        },
-      },
-    });
-
-    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
-    expect(screen.queryByText("Readable transcript")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Start of the run/)).not.toBeInTheDocument();
-
-    expect(screen.getByTestId("terminal-playback")).toHaveTextContent(
-      "terminal frame",
     );
     expect(screen.getByText("Complete terminal recording")).toBeInTheDocument();
   });

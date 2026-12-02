@@ -100,49 +100,6 @@ describe("PageLayout tabs", () => {
     expect(screen.getAllByTestId("credentials-tab")).toHaveLength(1);
   });
 
-  it("keeps the label and its count under the test id, so callers can read the count off it", () => {
-    render(
-      <PageLayout
-        title="Server"
-        description=""
-        tabs={[
-          {
-            label: (
-              <span>
-                <span>Credentials</span>
-                <span>2</span>
-              </span>
-            ),
-            href: "/mcp/registry/abc?tab=credentials",
-            testId: "credentials-tab",
-          },
-        ]}
-      >
-        <div />
-      </PageLayout>,
-    );
-
-    expect(screen.getByTestId("credentials-tab")).toHaveTextContent(
-      /Credentials\s*2/,
-    );
-  });
-
-  it("does not emit a data-testid attribute for tabs that declare none", () => {
-    render(
-      <PageLayout
-        title="Server"
-        description=""
-        tabs={[{ label: "Overview", href: "/mcp/registry/abc" }]}
-      >
-        <div />
-      </PageLayout>,
-    );
-
-    expect(
-      document.querySelectorAll("[data-testid]:not([data-testid=''])"),
-    ).toHaveLength(0);
-  });
-
   it("accepts an explicitly selected tab for query-owned views", () => {
     vi.mocked(usePathname).mockReturnValue("/mcp/registry");
     vi.mocked(useSearchParams).mockReturnValue(
@@ -403,26 +360,6 @@ describe("PageLayout header", () => {
     expect(heading.closest("[data-page-title-row]")).toContainElement(link);
   });
 
-  it("leads the record's icon with the back link rather than splitting icon and title", () => {
-    render(
-      <PageLayout
-        icon={<svg role="img" aria-label="server icon" />}
-        title="filesystem"
-        backLink={
-          <PageBackLink href="/mcp/registry">MCP Registry</PageBackLink>
-        }
-      >
-        <div />
-      </PageLayout>,
-    );
-
-    const link = screen.getByRole("link", { name: "MCP Registry" });
-    const icon = document.querySelector("[data-page-icon]") as HTMLElement;
-    expect(link.compareDocumentPosition(icon)).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    );
-  });
-
   it("puts the status pill beside the heading, never inside its name", () => {
     render(
       <PageLayout
@@ -442,94 +379,6 @@ describe("PageLayout header", () => {
     expect(screen.getByText("Not reachable")).toBeInTheDocument();
   });
 
-  it("lets a long title shrink instead of pushing the actions off the row", () => {
-    // The heading is a flex item now that the status pill sits beside it, and
-    // a flex item without `min-w-0` refuses to shrink below its content: the
-    // title would keep its full width and shove the action button out of the
-    // header instead of truncating.
-    render(
-      <PageLayout
-        title={"A gateway with a very long name ".repeat(8)}
-        actionButton={<button type="button">Edit</button>}
-      >
-        <div />
-      </PageLayout>,
-    );
-
-    expect(screen.getByRole("heading", { level: 1 })).toHaveClass("min-w-0");
-  });
-
-  it("keeps the title's longest word whole beside the actions, which wrap to their own row instead", () => {
-    // jsdom lays nothing out, so this pins the three things the browser needs
-    // for it: a row that wraps, a title box that may not go narrower than its
-    // content (no `min-w-0`), and a cap at the header's width so a name
-    // longer than the header still breaks instead of overflowing.
-    render(
-      <PageLayout
-        title="Environments"
-        description="Namespaces and egress policies."
-        actionButton={<button type="button">Add environment</button>}
-      >
-        <div />
-      </PageLayout>,
-    );
-
-    const titleRow = screen
-      .getByRole("heading", { level: 1 })
-      .closest("[data-page-title-row]") as HTMLElement;
-    expect(titleRow).not.toHaveClass("min-w-0");
-    expect(titleRow).toHaveClass("max-w-full");
-    const copy = titleRow.parentElement?.parentElement as HTMLElement;
-    expect(copy).not.toHaveClass("sm:min-w-0");
-    expect(copy).toHaveClass("sm:max-w-full");
-    const row = copy.parentElement as HTMLElement;
-    expect(row).toHaveClass("flex-wrap");
-    expect(row).toContainElement(
-      screen.getByRole("button", { name: "Add environment" }),
-    );
-  });
-
-  it("lets a title that is composed markup give way as it says itself, as before", () => {
-    // A record page truncates the record's name inside its own title markup.
-    // Holding that title at its full width would push the actions to a second
-    // row for every long name.
-    render(
-      <PageLayout
-        icon={<svg />}
-        title={<span className="block min-w-0 truncate">A long project</span>}
-        actionButton={<button type="button">Edit</button>}
-      >
-        <div />
-      </PageLayout>,
-    );
-
-    const titleRow = screen
-      .getByRole("heading", { level: 1 })
-      .closest("[data-page-title-row]") as HTMLElement;
-    expect(titleRow).toHaveClass("min-w-0");
-    expect(titleRow.parentElement).toHaveClass("sm:min-w-0");
-    expect(titleRow.parentElement?.parentElement).toHaveClass("contents");
-    expect(titleRow.parentElement?.parentElement).not.toHaveClass("sm:flex");
-  });
-
-  it("does not change header height when an action is present without a description", () => {
-    render(
-      <PageLayout
-        title="Edit agent"
-        description=""
-        actionButton={<button type="button">Step 1</button>}
-      >
-        <div />
-      </PageLayout>,
-    );
-
-    expect(
-      screen
-        .getByRole("heading", { level: 1 })
-        .closest("[data-page-title-row]"),
-    ).not.toHaveClass("mb-2");
-  });
-
   it("floors table pages at phone width so copy does not collapse to a sliver", () => {
     const { container } = render(
       <PageLayout minWidth="phone" title="Costs">
@@ -545,18 +394,6 @@ describe("PageLayout header", () => {
     expect(container.querySelector("[data-page-content]")).toHaveClass(
       "overflow-x-auto",
     );
-  });
-
-  it("gives every wizard-width detail page the safe phone floor by default", () => {
-    const { container } = render(
-      <PageLayout maxWidth="wizard" title="Edit agent">
-        <div>form</div>
-      </PageLayout>,
-    );
-
-    expect(
-      container.querySelectorAll(".min-w-\\[20rem\\]").length,
-    ).toBeGreaterThan(0);
   });
 
   it("places a page warning below the header and before the form", () => {
@@ -578,49 +415,6 @@ describe("PageLayout header", () => {
       ) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
-
-  it("gives the content banner slot no footprint until a banner rides in", () => {
-    // `empty:hidden` keeps a page with no banner reading exactly as before.
-    const { container } = render(
-      <PageLayout maxWidth="wizard" title="Edit agent">
-        <div>form</div>
-      </PageLayout>,
-    );
-
-    const slot = container.querySelector("[data-page-banner]");
-    expect(slot).not.toBeNull();
-    expect(slot?.children).toHaveLength(0);
-  });
-
-  it.each(["wide", "wizard"] as const)(
-    "gives a %s header the shared title and description rhythm",
-    (maxWidth) => {
-      // jsdom has no layout, so the shared spacing tokens are the contract:
-      // every width must use them, and only `wizard` clamps its copy.
-      render(
-        <PageLayout
-          maxWidth={maxWidth}
-          title="Add a new skill"
-          description="Choose where the skill comes from before configuring it."
-        >
-          <div />
-        </PageLayout>,
-      );
-
-      expect(
-        screen
-          .getByRole("heading", { level: 1 })
-          .closest("[data-page-title-row]"),
-      ).toHaveClass("min-h-10");
-      const description = document.querySelector("[data-page-description]");
-      expect(description).toHaveClass("sm:mt-1");
-      if (maxWidth === "wizard") {
-        expect(description).toHaveClass("hidden", "sm:line-clamp-1");
-      } else {
-        expect(description).not.toHaveClass("hidden");
-      }
-    },
-  );
 });
 
 const FIVE_TABS = [

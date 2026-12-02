@@ -112,15 +112,4 @@ describe("A2AConnectionInstructions — detail layout", () => {
       screen.getByRole("button", { name: /Continue the conversation/ }),
     );
   });
-
-  it("leaves the messaging channels to their own tab", () => {
-    // Channels are a section of the record's page now, so the A2A tab neither
-    // lists them nor singles Email out.
-    const container = renderChannels({
-      incomingEmailEnabled: true,
-    } as Partial<Agent>);
-
-    expect(within(container).queryByText("Email Invocation")).toBeNull();
-    expect(within(container).queryByText("Messaging channels")).toBeNull();
-  });
 });

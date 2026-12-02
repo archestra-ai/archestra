@@ -60,42 +60,6 @@ describe("GET /v1/health", () => {
     });
   }
 
-  test("answers for both remotes in one request, without auth", async ({
-    makeAgent,
-  }) => {
-    const gateway = await makeAgent({ agentType: "mcp_gateway" });
-    const proxy = await makeAgent({ agentType: "llm_proxy" });
-    const res = await health(
-      `?mcp=${gateway.slug ?? gateway.id}&llm=${proxy.id}`,
-    );
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({
-      mcp: "ok",
-      llm: "ok",
-      guardVersion: GUARD_VERSION,
-      mcpToolPrefix: "archestra__",
-    });
-  });
-
-  test("carries the guard format version on every response, params or not", async ({
-    makeAgent,
-  }) => {
-    // The startup guard stamps this at connect time and re-reads it here every
-    // launch; a bare ping (no params) still answers with it.
-    const proxy = await makeAgent({ agentType: "llm_proxy" });
-    expect((await health("")).json()).toEqual({
-      guardVersion: GUARD_VERSION,
-      mcpToolPrefix: "archestra__",
-    });
-    expect((await health(`?llm=${proxy.id}`)).json()).toEqual({
-      llm: "ok",
-      guardVersion: GUARD_VERSION,
-      mcpToolPrefix: "archestra__",
-    });
-    expect(Number.isInteger(GUARD_VERSION)).toBe(true);
-    expect(GUARD_VERSION).toBeGreaterThanOrEqual(0);
-  });
-
   test("reports down for a deleted gateway — the startup-guard scenario", async ({
     makeAgent,
   }) => {

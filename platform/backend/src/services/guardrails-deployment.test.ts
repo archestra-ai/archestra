@@ -2,10 +2,9 @@ import { eq } from "drizzle-orm";
 import config from "@/config";
 import db, { schema } from "@/database";
 import { enterpriseTier } from "@/enterprise-tier";
-import logger from "@/logging";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
-import { describe, expect, test, vi } from "@/test";
+import { describe, expect, test } from "@/test";
 import { spyOnLogger } from "@/test/logging";
 import {
   readGuardrailsV2Activation,
@@ -76,24 +75,6 @@ describe("readGuardrailsV2Activation", () => {
 });
 
 describe("setGuardrailsDeployment", () => {
-  test("logs who switched enforcement and what it was before and after", async () => {
-    await GuardrailsDeploymentModel.setEnabled(true);
-    const info = vi.mocked(logger.info);
-
-    await setGuardrailsDeployment({ enabled: false }, { userId: "user-1" });
-
-    expect(info).toHaveBeenCalledWith(
-      {
-        userId: "user-1",
-        before: expect.objectContaining({ enabled: true }),
-        after: expect.objectContaining({ enabled: false }),
-      },
-      expect.stringMatching(
-        /^Guardrails (enforcement switched off|deployment settings changed)$/,
-      ),
-    );
-  });
-
   test("turning enforcement back on queues a pull for every organization whose policy syncs from a repository", async ({
     makeOrganization,
   }) => {

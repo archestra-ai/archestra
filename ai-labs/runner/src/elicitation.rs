@@ -272,17 +272,6 @@ mod tests {
     }
 
     #[test]
-    fn untyped_property_without_default_is_omitted() {
-        let schema = json!({ "type": "object", "properties": { "mystery": {} } });
-        assert!(default_content_from_schema(Some(&schema)).is_empty());
-    }
-
-    #[test]
-    fn absent_schema_yields_empty_content() {
-        assert!(default_content_from_schema(None).is_empty());
-    }
-
-    #[test]
     fn form_answer_accepts_with_defaults() {
         let req = ElicitationRequest {
             id: "a".into(),

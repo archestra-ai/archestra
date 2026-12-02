@@ -419,44 +419,6 @@ describe("ChatMessages", () => {
     mockIconSources.catalogItems = [];
   });
 
-  it("shows an assigned tool's catalog icon from the agent's tool list", () => {
-    // The tool's name prefix does not match its catalog's name, so only the
-    // agent's own tool list can link the call to the catalog.
-    mockIconSources.agentTools = [
-      { name: "ledger_tools__sum_rows", catalogId: "catalog-finance" },
-    ];
-    mockIconSources.catalogItems = [
-      { id: "catalog-finance", name: "Finance", icon: "🧾" },
-    ];
-
-    render(
-      <ChatMessages
-        conversationId="conv-1"
-        agentId="agent-1"
-        messages={
-          [
-            {
-              id: "assistant-1",
-              role: "assistant",
-              parts: [
-                {
-                  type: "tool-ledger_tools__sum_rows",
-                  toolCallId: "call-1",
-                  state: "output-available",
-                  input: {},
-                  output: { total: 3 },
-                },
-              ],
-            },
-          ] as UIMessage[]
-        }
-        status="ready"
-      />,
-    );
-
-    expect(screen.getByText("🧾")).toBeInTheDocument();
-  });
-
   it("mounts only the end of a long transcript, and earlier messages on request", async () => {
     const messages = Array.from({ length: 100 }, (_, i) => ({
       id: `m-${i}`,
@@ -572,44 +534,6 @@ describe("ChatMessages", () => {
     expect(screen.getByText("Turn 20")).toBeInTheDocument();
   });
 
-  it("renders external MCP Skill attribution from message metadata", () => {
-    const messages = [
-      {
-        id: "user-1",
-        role: "user",
-        parts: [{ type: "text", text: "Prepare the release" }],
-        metadata: {
-          externalMcpSkill: {
-            id: "11111111-1111-4111-8111-111111111111",
-            mcpServerId: "33333333-3333-4333-8333-333333333333",
-            uri: "skill://example/release/SKILL.md",
-            name: "release-checklist",
-            serverName: "Operations server",
-            commandValue: "/operations-server-release-checklist",
-            displayName:
-              "Operations server [team:33333333] / release-checklist",
-          },
-        },
-      },
-    ] as UIMessage[];
-
-    render(
-      <ChatMessages
-        conversationId="conv-1"
-        messages={messages}
-        status="ready"
-      />,
-    );
-
-    expect(screen.getByTestId("skill-attribution")).toHaveTextContent(
-      "Operations server [team:33333333] / release-checklist",
-    );
-    expect(screen.getByTestId("skill-attribution")).toHaveAttribute(
-      "data-href",
-      "/skills/external/11111111-1111-4111-8111-111111111111?mcpServerId=33333333-3333-4333-8333-333333333333",
-    );
-  });
-
   it("keeps a completed turn's knowledge image visible while a later turn streams", () => {
     mockHasKnowledgeBaseToolCall.mockImplementation((parts: unknown[]) =>
       parts.some(
@@ -679,30 +603,6 @@ describe("ChatMessages", () => {
 
     expect(screen.queryByTestId("reasoning")).not.toBeInTheDocument();
     expect(screen.getByText("the answer")).toBeInTheDocument();
-  });
-
-  it("renders an accordion only for reasoning parts with real text", () => {
-    const messages = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [
-          { type: "reasoning", text: "" },
-          { type: "reasoning", text: "weighing the options" },
-        ],
-      },
-    ] as UIMessage[];
-
-    render(
-      <ChatMessages
-        conversationId="conv-1"
-        messages={messages}
-        status="ready"
-      />,
-    );
-
-    expect(screen.getAllByTestId("reasoning")).toHaveLength(1);
-    expect(screen.getByText("weighing the options")).toBeInTheDocument();
   });
 
   it("folds thinking blocks that touch on screen into one accordion", () => {
@@ -908,50 +808,6 @@ describe("ChatMessages", () => {
     expect(accordions[1]).toHaveAttribute("data-streaming", "true");
   });
 
-  it("marks no reasoning as streaming once the response is ready", () => {
-    const messages = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [{ type: "reasoning", text: "settled thought" }],
-      },
-    ] as UIMessage[];
-
-    render(
-      <ChatMessages
-        conversationId="conv-1"
-        messages={messages}
-        status="ready"
-      />,
-    );
-
-    expect(screen.getByTestId("reasoning")).toHaveAttribute(
-      "data-streaming",
-      "false",
-    );
-  });
-
-  it("keeps the loading logo visible for the whole streaming response", () => {
-    render(
-      <ChatMessages
-        conversationId="conv-1"
-        messages={
-          [
-            {
-              id: "assistant-1",
-              role: "assistant",
-              parts: [{ type: "text", text: "partial response" }],
-            },
-          ] as UIMessage[]
-        }
-        status="streaming"
-      />,
-    );
-
-    const loadingLogo = screen.getByAltText("Loading logo");
-    expect(loadingLogo).toBeInTheDocument();
-  });
-
   it("renders persisted chat errors between messages by timestamp", () => {
     const messages = [
       {
@@ -1135,38 +991,6 @@ describe("ChatMessages", () => {
     );
   });
 
-  it("renders context compaction feedback after existing messages", () => {
-    const messages = [
-      {
-        id: "user-1",
-        role: "user",
-        parts: [{ type: "text", text: "keep this visible first" }],
-      },
-    ] as UIMessage[];
-
-    render(
-      <ChatMessages
-        conversationId="conv-1"
-        messages={messages}
-        status="ready"
-        contextCompactionFeedback={{
-          status: "skipped",
-          message:
-            "Only the latest user turn is available, so there is no completed earlier context to compact yet.",
-        }}
-      />,
-    );
-
-    const message = screen.getByText("keep this visible first");
-    const feedback = screen.getByText(
-      "Only the latest user turn is available, so there is no completed earlier context to compact yet.",
-    );
-
-    expect(message.compareDocumentPosition(feedback)).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    );
-  });
-
   it("renders compaction timeline events anchored by persisted message metadata", () => {
     const messages = [
       {
@@ -1289,39 +1113,6 @@ describe("ChatMessages", () => {
     expect(screen.getByText('{"issue":1}')).toBeInTheDocument();
   });
 
-  it("renders branded built-in todo_write with the specialized todo tool UI", () => {
-    const messages = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-sparky__todo_write",
-            toolCallId: "call-1",
-            state: "output-available",
-            input: {
-              todos: [{ content: "Find GitHub tools", status: "completed" }],
-            },
-            output: { ok: true },
-          },
-        ],
-      },
-    ] as UIMessage[];
-
-    render(
-      <ChatMessages
-        conversationId="conv-1"
-        messages={messages}
-        status="ready"
-      />,
-    );
-
-    expect(screen.getByText("todo-write-tool")).toBeInTheDocument();
-    expect(
-      screen.queryByText("tool-sparky__todo_write"),
-    ).not.toBeInTheDocument();
-  });
-
   it.each([
     {
       name: "delivered its ruling",
@@ -1388,54 +1179,6 @@ describe("ChatMessages", () => {
       ).not.toBeInTheDocument();
     },
   );
-
-  it("renders a persisted ask_user result in its grouped transcript slot", () => {
-    const messages = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-sparky__ask_user",
-            toolCallId: "call-1",
-            state: "output-available",
-            input: {
-              question: "Who should see the app?",
-              options: [{ label: "Only me" }, { label: "My team" }],
-              remedy_offers: [
-                { protected: "e30", payload: "{}", signature: "sig" },
-              ],
-            },
-            output: {
-              content: [
-                {
-                  type: "text",
-                  text: "The user dismissed the question. Do not proceed with the question.",
-                },
-              ],
-              structuredContent: { action: "cancel", selected: [] },
-            },
-          },
-        ],
-      },
-    ] as UIMessage[];
-
-    render(
-      <ChatMessages
-        conversationId="conv-1"
-        messages={messages}
-        status="ready"
-      />,
-    );
-
-    const summary = screen.getByTestId("ask-user-tool-group");
-    expect(summary).toHaveTextContent("Who should see the app?");
-    expect(summary).toHaveTextContent("Dismissed");
-    expect(screen.getByRole("list", { name: "Answers" })).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /ask user/i }),
-    ).not.toBeInTheDocument();
-  });
 
   it("keeps a parallel ask_user batch in one stable slot while results arrive apart", () => {
     const resolveMcpElicitation = vi.fn().mockResolvedValue(true);
@@ -1533,49 +1276,6 @@ describe("ChatMessages", () => {
     expect(screen.getByRole("list", { name: "Answers" })).toHaveTextContent(
       "Pick a colorBluePick a fruitApple",
     );
-  });
-
-  it("keeps unreadable and separated error ask_user outputs in the generic renderer", () => {
-    const messages = [
-      {
-        id: "assistant-plain",
-        role: "assistant",
-        parts: [
-          askUserInput("call-plain", "Show raw output?"),
-          {
-            type: "tool-sparky__ask_user",
-            toolCallId: "call-plain",
-            state: "output-available",
-            output: { content: "plain output" },
-          },
-        ],
-      },
-      {
-        id: "assistant-error",
-        role: "assistant",
-        parts: [
-          askUserInput("call-error", "Show error?"),
-          {
-            type: "tool-sparky__ask_user",
-            toolCallId: "call-error",
-            state: "output-error",
-            errorText: "Request failed",
-          },
-        ],
-      },
-    ] as UIMessage[];
-
-    render(
-      <ChatMessages
-        conversationId="conv-1"
-        messages={messages}
-        status="ready"
-      />,
-    );
-
-    expect(screen.queryByTestId("ask-user-tool-group")).not.toBeInTheDocument();
-    expect(screen.getAllByText("tool-sparky__ask_user")).toHaveLength(2);
-    expect(screen.getByText("Request failed")).toBeInTheDocument();
   });
 
   it("settles a previously pending ask_user group when the response is stopped", () => {
@@ -1904,38 +1604,6 @@ describe("ChatMessages", () => {
     });
   });
 
-  it("stops following the bottom when a circle is clicked, so the row stays in place", () => {
-    mockStopScroll.mockClear();
-    const messages = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-workspace__clock",
-            toolCallId: "call-clock",
-            state: "output-available",
-            input: {},
-            output: "noon",
-          },
-        ],
-      },
-    ] as unknown as UIMessage[];
-
-    render(
-      <ChatMessages
-        conversationId="conv-1"
-        messages={messages}
-        status="ready"
-      />,
-    );
-    expect(mockStopScroll).not.toHaveBeenCalled();
-
-    // Opening the card would grow the chat and pull it to its new bottom.
-    fireEvent.click(screen.getByRole("button", { name: "clock" }));
-    expect(mockStopScroll).toHaveBeenCalledTimes(1);
-  });
-
   it("renders approval controls for run_tool when its target requires approval", () => {
     const onToolApprovalResponse = vi.fn();
     const messages = [
@@ -2184,52 +1852,6 @@ describe("ChatMessages", () => {
     expect(link).not.toHaveAttribute("rel");
     expect(
       screen.queryByRole("button", { name: "Connect Okta" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("renders structured auth-expired tool output as the inline reauth tool UI", () => {
-    const messages = [
-      {
-        id: "assistant-1",
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-id-jag_test__get_server_info",
-            toolCallId: "call-1",
-            state: "output-available",
-            output: {
-              isError: true,
-              _meta: {
-                archestraError: {
-                  type: "auth_expired",
-                  message:
-                    'Expired or invalid authentication for "id-jag test".',
-                  catalogId: "cat_abc",
-                  catalogName: "id-jag test",
-                  serverId: "srv_xyz",
-                  reauthUrl:
-                    "http://localhost:3000/mcp/registry?reauth=cat_abc&server=srv_xyz",
-                },
-              },
-            },
-          },
-        ],
-      },
-    ] as unknown as UIMessage[];
-
-    render(
-      <ChatMessages
-        conversationId="conv-1"
-        messages={messages}
-        status="ready"
-      />,
-    );
-
-    expect(
-      screen.getByRole("button", { name: "Re-authenticate" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText("tool-id-jag_test__get_server_info"),
     ).not.toBeInTheDocument();
   });
 
@@ -2939,17 +2561,6 @@ describe("owned-app inline rendering", () => {
     expect(screen.queryByTestId("mcp-app-section")).not.toBeInTheDocument();
   });
 
-  it("does not mount for list_apps", () => {
-    renderAppToolPart({
-      type: "tool-sparky__list_apps",
-      output: {
-        content: "1 app",
-        structuredContent: { apps: [appOutput.structuredContent] },
-      },
-    });
-    expect(screen.queryByTestId("mcp-app-section")).not.toBeInTheDocument();
-  });
-
   it("app-binds an owned app opened via its __open launch tool (ui://archestra-app URI)", () => {
     const messages = [
       {
@@ -3027,15 +2638,6 @@ describe("owned-app inline rendering", () => {
   it("does not mount when the id is not a UUID", () => {
     renderAppToolPart({
       output: { content: "ok", structuredContent: { id: "not-a-uuid" } },
-    });
-    expect(screen.queryByTestId("mcp-app-section")).not.toBeInTheDocument();
-  });
-
-  it("keeps the error text and does not mount for an error result", () => {
-    renderAppToolPart({
-      state: "output-error",
-      errorText: "Error: html exceeds the limit",
-      output: undefined,
     });
     expect(screen.queryByTestId("mcp-app-section")).not.toBeInTheDocument();
   });

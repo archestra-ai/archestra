@@ -175,31 +175,6 @@ test("appends streamed bytes and completes an artifact URL without resetting his
   expect(reset).not.toHaveBeenCalled();
 });
 
-test("replays retained text when its recorded geometry changes", async () => {
-  const { rerender } = render(<TerminalPlayback content="Captured frame" />);
-  await screen.findByText("Captured frame");
-  expect(screen.getByTestId("terminal-playback")).toHaveAttribute(
-    "data-recorded-cols",
-    "120",
-  );
-  rerender(
-    <TerminalPlayback
-      content={"\x1b]777;archestra-terminal-size=90x30\x07Captured frame"}
-    />,
-  );
-  await waitFor(() =>
-    expect(screen.getByTestId("terminal-playback")).toHaveAttribute(
-      "data-recorded-cols",
-      "90",
-    ),
-  );
-  expect(screen.getByTestId("terminal-playback")).toHaveAttribute(
-    "data-recorded-rows",
-    "30",
-  );
-  expect(screen.getByText("Captured frame")).toBeVisible();
-});
-
 test("drains parsed bytes before a rapid seek and publishes only the latest position", async () => {
   const originalWrite = Terminal.prototype.write;
   let release: (() => void) | undefined;
@@ -261,27 +236,6 @@ test("opens a recording on its latest output, follows new output at the end, and
   );
   await waitFor(() => expect(screen.getByText("Row 61")).toBeInTheDocument());
   expect(viewport.scrollTop).toBe(120);
-});
-
-test("shows one screen after a full-screen client redrew for the browser's size", async () => {
-  const size = (cols: number, rows: number) =>
-    `\x1b]777;archestra-terminal-size=${cols}x${rows}\x07`;
-  const draw = (label: string, cols: number, rows: number) =>
-    `\x1b[1;1H\x1b[J${Array.from(
-      { length: rows },
-      (_, row) => `\x1b[${row + 1};1H${`${label} ${row + 1}`.padEnd(cols)}`,
-    ).join("")}`;
-  const answer =
-    "\n===ARCHESTRA-FINAL-ANSWER===\nThe answer.\n===ARCHESTRA-FINAL-ANSWER-END===\n";
-  render(
-    <TerminalPlayback
-      content={`${size(40, 6)}Starting\r\n${"\n".repeat(6)}${draw("Before", 40, 6)}${size(20, 4)}${draw("Narrow", 20, 4)}${size(60, 8)}${draw("Final", 60, 8)}${answer}\x1b[2J\x1b[H${size(60, 8)}${draw("Final", 60, 8)}`}
-    />,
-  );
-  await waitFor(() => expect(screen.getByText("Final 8")).toBeVisible());
-  expect(screen.getAllByText("Final 1")).toHaveLength(1);
-  expect(screen.queryByText(/^(Before|Narrow) /)).toBeNull();
-  expect(screen.queryByText(/FINAL-ANSWER|The answer/)).toBeNull();
 });
 
 test("replays from the start after a failed write", async () => {

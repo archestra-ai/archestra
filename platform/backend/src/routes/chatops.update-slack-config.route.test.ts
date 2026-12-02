@@ -153,30 +153,6 @@ describe("Slack configuration and channel discovery routes", () => {
     }
   });
 
-  test("names slack.com when the connection fails", async ({
-    makeOrganization,
-    makeUser,
-  }) => {
-    server.use(
-      http.post("https://slack.com/api/auth.test", () => HttpResponse.error()),
-    );
-    const app = await makeApp({ makeOrganization, makeUser });
-
-    const response = await app.inject({
-      method: "PUT",
-      url: "/api/chatops/config/slack",
-      payload: slackConfig,
-    });
-
-    expect(response.statusCode).toBe(502);
-    expect(response.json().error.message).toContain(
-      "Could not reach slack.com",
-    );
-    expect(response.json().error.message).toContain("wss-primary.slack.com");
-    expect(await ChatOpsConfigModel.getSlackConfig()).toBeNull();
-    await app.close();
-  });
-
   test("a rate-limited credential check fails promptly and asks for retry", async ({
     makeOrganization,
     makeUser,

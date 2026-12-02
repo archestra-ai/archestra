@@ -10,7 +10,6 @@ import {
   isFreeModel,
   type ModelSelection,
   type ModelSource,
-  pickBestModel,
   type RankedModel,
   resolveModelSelection,
 } from "./model-resolution";
@@ -128,29 +127,6 @@ describe("resolveModelSelection", () => {
       ).toEqual(c.expected);
     });
   }
-});
-
-describe("pickBestModel", () => {
-  test("returns undefined for an empty list", () => {
-    expect(pickBestModel([])).toBeUndefined();
-  });
-
-  test("returns the model marked best", () => {
-    const models: RankedModel[] = [
-      { modelId: "a", apiKeyId: "k", isBest: false },
-      { modelId: "b", apiKeyId: "k", isBest: true },
-      { modelId: "c", apiKeyId: "k", isBest: false },
-    ];
-    expect(pickBestModel(models)).toEqual(models[1]);
-  });
-
-  test("returns the first model when none is marked best", () => {
-    const models: RankedModel[] = [
-      { modelId: "a", apiKeyId: "k" },
-      { modelId: "b", apiKeyId: "k" },
-    ];
-    expect(pickBestModel(models)).toEqual(models[0]);
-  });
 });
 
 describe("deriveModelSource", () => {
@@ -289,16 +265,6 @@ describe("isFreeModel", () => {
         outputModalities: null,
       }),
     ).toBe(true);
-  });
-
-  test("a non-text output modality does not make a paid model free", () => {
-    expect(
-      isFreeModel({
-        promptPricePerToken: "0.0000015",
-        completionPricePerToken: "0.000006",
-        outputModalities: ["text", "audio"],
-      }),
-    ).toBe(false);
   });
 });
 

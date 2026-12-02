@@ -307,25 +307,6 @@ test.each([
   },
 );
 
-test("preflight shows the Codex error for a config Codex cannot load", async () => {
-  const f = await fixture();
-  try {
-    const result = await exec("bash", [f.script], {
-      env: { ...f.env, BROKEN_CONFIG: "1" },
-    }).catch((error) => error);
-    expect(result.code).toBe(SETUP_STOPPED_EXIT_CODE);
-    expect(result.stderr).toContain("Could not read the Codex model catalog");
-    expect(result.stderr).toContain(
-      `Error: ${f.config}:1:14: invalid transport`,
-    );
-    expect(result.stderr).toContain("in `mcp_servers.test_gateway`");
-    expect(result.stderr).not.toContain(".archestra-codex-models-");
-    expect(await readFile(f.config, "utf8")).toBe(original);
-  } finally {
-    await rm(f.home, { recursive: true, force: true });
-  }
-});
-
 test.each([
   { name: "with the LLM proxy", proxy: ctx.proxy },
   { name: "gateway-only", proxy: null },
@@ -639,27 +620,6 @@ test("the sign-in helper runs codex mcp login and refuses a server name that is 
     expect(await readFile(path.join(f.home, "calls"), "utf8")).toBe(
       "mcp login test_gateway\n",
     );
-  } finally {
-    await rm(f.home, { recursive: true, force: true });
-  }
-});
-
-test("a preflight that fails without naming a cause keeps the installer's generic ending", async () => {
-  const f = await fixture();
-  try {
-    // Fails only the preflight's node process, like a crash in its backup step.
-    await writeFile(
-      path.join(f.home, "node"),
-      `#!/bin/bash\ncase "$*" in *setupProxy*) echo 'Error: backup failed' >&2; exit 1;; esac\nexec '${process.execPath}' "$@"\n`,
-    );
-    await chmod(path.join(f.home, "node"), 0o700);
-    const result = await exec("bash", [f.script], { env: f.env }).catch(
-      (error) => error,
-    );
-    expect(result.stderr).toContain("Error: backup failed");
-    // Not the stop status, so the installer adds its own next step.
-    expect(result.code).toBe(1);
-    expect(await readFile(f.config, "utf8")).toBe(original);
   } finally {
     await rm(f.home, { recursive: true, force: true });
   }

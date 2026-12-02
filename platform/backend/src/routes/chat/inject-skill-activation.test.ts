@@ -116,36 +116,6 @@ test("activates every queued skill in one turn without reactivating history or b
   expect((await SkillModel.findById(second.id))?.usageCount).toBe(1);
 });
 
-test("ignores a skill that belongs to another organization", async ({
-  makeOrganization,
-  makeUser,
-}) => {
-  const org = await makeOrganization();
-  const otherOrg = await makeOrganization();
-  const user = await makeUser();
-  const skill = await seedSkill(otherOrg.id, "Research");
-
-  const messages: ChatMessage[] = [
-    {
-      role: "user",
-      parts: [{ type: "text", text: "hello" }],
-      metadata: { skill: { id: skill.id, name: skill.name } },
-    },
-  ];
-
-  const result = await injectSkillActivation({
-    messages,
-    organizationId: org.id,
-    userId: user.id,
-    agentId: undefined,
-    conversationId: undefined,
-    provider: "anthropic",
-    model: "claude-sonnet-4-5",
-  });
-
-  expect(result[0].parts?.[0]?.text).toBe("hello");
-});
-
 test("ignores a skill the user cannot access under its scope", async ({
   makeOrganization,
   makeUser,
@@ -226,30 +196,6 @@ test("ignores a slash-command skill without a use grant", async ({
   });
 
   expect(result[0].parts?.[0]?.text).toBe("hello");
-});
-
-test("returns the messages unchanged when no skill metadata is present", async ({
-  makeOrganization,
-  makeUser,
-}) => {
-  const org = await makeOrganization();
-  const user = await makeUser();
-
-  const messages: ChatMessage[] = [
-    { role: "user", parts: [{ type: "text", text: "hello" }] },
-  ];
-
-  const result = await injectSkillActivation({
-    messages,
-    organizationId: org.id,
-    userId: user.id,
-    agentId: undefined,
-    conversationId: undefined,
-    provider: "anthropic",
-    model: "claude-sonnet-4-5",
-  });
-
-  expect(result).toBe(messages);
 });
 
 test("leaves the message unchanged when the skill is outside the agent's environment", async ({

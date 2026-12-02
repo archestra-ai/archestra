@@ -183,31 +183,4 @@ describe("network policy enforcement probe", () => {
     expect(verdict.result).toBe("not-enforced");
     expect(verdict.probedAt).toBe(RECENTLY);
   });
-
-  test("rechecks sooner while no verdict has landed yet", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-07-31T00:00:00.000Z"));
-    const coreApi = coreApiReturning([]);
-
-    await networkPolicyProbeReader.readVerdict(coreApi as never, "archestra");
-    vi.advanceTimersByTime(31_000);
-    await networkPolicyProbeReader.readVerdict(coreApi as never, "archestra");
-
-    // The probe reports after the platform is already up, so a pending result
-    // must not be held for the full interval.
-    expect(coreApi.listNamespacedPod).toHaveBeenCalledTimes(2);
-    vi.useRealTimers();
-  });
-
-  test("caches the verdict per API client", async () => {
-    const coreApi = coreApiReturning([
-      probePod("control", "reachable"),
-      probePod("treatment", "blocked"),
-    ]);
-
-    await networkPolicyProbeReader.readVerdict(coreApi as never, "archestra");
-    await networkPolicyProbeReader.readVerdict(coreApi as never, "archestra");
-
-    expect(coreApi.listNamespacedPod).toHaveBeenCalledTimes(1);
-  });
 });

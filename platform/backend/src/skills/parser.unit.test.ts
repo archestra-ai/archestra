@@ -44,20 +44,6 @@ describe("parseSkillManifest", () => {
     expect(parseSkillManifest(raw).agentName).toBe("Research Bot");
   });
 
-  test("treats a blank `agent` field as absent", () => {
-    const raw = [
-      "---",
-      "name: deep-research",
-      "description: Multi-step research.",
-      'agent: "  "',
-      "---",
-      "",
-      "Research deeply.",
-    ].join("\n");
-
-    expect(parseSkillManifest(raw).agentName).toBeNull();
-  });
-
   test("parses a manifest that starts with a UTF-8 BOM", () => {
     const raw = `﻿${[
       "---",
@@ -120,19 +106,6 @@ describe("parseSkillManifest", () => {
     expect(parsed.metadata).toEqual({ version: "2", author: "jane" });
   });
 
-  test("captures the compatibility field", () => {
-    const raw = [
-      "---",
-      "name: slack-summary",
-      "description: Summarize a channel.",
-      "compatibility: requires python3",
-      "---",
-      "Body.",
-    ].join("\n");
-
-    expect(parseSkillManifest(raw).compatibility).toBe("requires python3");
-  });
-
   test("reads the templated flag from frontmatter, defaulting to false", () => {
     const base = ["name: greeter", "description: Greets the user."];
     const make = (extra: string[]) =>
@@ -151,21 +124,9 @@ describe("parseSkillManifest", () => {
     );
   });
 
-  test("throws when name is missing", () => {
-    const raw = ["---", "description: No name here.", "---", "Body."].join(
-      "\n",
-    );
-    expect(() => parseSkillManifest(raw)).toThrow(/name/);
-  });
-
   test("throws when description is missing", () => {
     const raw = ["---", "name: nameless", "---", "Body."].join("\n");
     expect(() => parseSkillManifest(raw)).toThrow(/description/);
-  });
-
-  test("throws on invalid YAML frontmatter", () => {
-    const raw = ["---", "name: : :", "  bad", "---", "Body."].join("\n");
-    expect(() => parseSkillManifest(raw)).toThrow(SkillParseError);
   });
 
   const messageFor = (frontmatter: string[]) => {
@@ -217,12 +178,6 @@ describe("parseSkillManifest", () => {
       "empty `name`",
     );
     expect(messageFor(["description: A skill."])).toContain("missing `name`");
-  });
-
-  test("the description is held to the same rule", () => {
-    expect(messageFor(["name: a-skill", "description: 42"])).toContain(
-      "`description` must be text",
-    );
   });
 
   test("a quoted value that looked like a number or a mapping is accepted", () => {

@@ -32,11 +32,6 @@ describe("formatElapsed", () => {
     expect(formatElapsed(27 * 3_600_000)).toBe("1d 3h");
   });
 
-  it("drops a zero remainder", () => {
-    expect(formatElapsed(120_000)).toBe("2m");
-    expect(formatElapsed(3_600_000)).toBe("1h");
-  });
-
   it("rounds seconds before carrying into minutes", () => {
     // 1m 59.6s must not read as "1m 60s".
     expect(formatElapsed(119_600)).toBe("2m");

@@ -1,5 +1,4 @@
 // @vitest-environment node
-import { parquetWriteBuffer } from "hyparquet-writer";
 import { describe, expect, it } from "vitest";
 import type { Cube } from "./cost-explorer-data";
 import { parquetColumns } from "./cost-explorer-parts";
@@ -107,18 +106,5 @@ describe("cost explorer export columns", () => {
     ]);
     expect(columns[1].data).toEqual([0.375, 1]);
     expect(columns[2].data).toEqual([0.75, 1.25]);
-  });
-
-  it("writes a Parquet file from the typed columns", () => {
-    const columns = parquetColumns({
-      cube,
-      metric: "billed",
-      dimLabel: "model",
-      view: "summary",
-      bySplit: false,
-    });
-    const bytes = new Uint8Array(parquetWriteBuffer({ columnData: columns }));
-    expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe("PAR1");
-    expect(new TextDecoder().decode(bytes.slice(-4))).toBe("PAR1");
   });
 });

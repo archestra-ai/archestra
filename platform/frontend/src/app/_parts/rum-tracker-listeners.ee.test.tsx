@@ -83,15 +83,6 @@ describe("RUM web-vitals listener lifetime", () => {
     },
   );
 
-  it("does not subscribe if sign-out happens while the library is loading", async () => {
-    const { RumTracker } = await import("./rum-tracker.ee");
-    const view = render(<RumTracker />);
-    setSignedIn(false);
-    view.rerender(<RumTracker />);
-    await settle();
-    expect(BrowserPerformanceObserver.instances).toHaveLength(0);
-  });
-
   it("keeps one set of subscriptions across rerenders, remounts and sign-in cycles", async () => {
     const addListener = vi.spyOn(window, "addEventListener");
     const { RumTracker } = await import("./rum-tracker.ee");

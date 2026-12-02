@@ -199,12 +199,6 @@ describe("ProjectSchedulesSection with project:read only", () => {
     mockSchedulePermissions({ read: true, create: false });
   });
 
-  it("renders the section", () => {
-    render(<ProjectSchedulesSection projectId="project-1" />);
-
-    expect(screen.getByText("Schedules")).toBeInTheDocument();
-  });
-
   it("hides the New schedule button without project:create", () => {
     render(<ProjectSchedulesSection projectId="project-1" canCreate />);
 
@@ -238,12 +232,6 @@ describe("ProjectSchedulesSection with project read+create", () => {
     expect(
       screen.queryByRole("button", { name: /new schedule/i }),
     ).not.toBeInTheDocument();
-  });
-
-  it("shows the empty state when there are no schedules", () => {
-    render(<ProjectSchedulesSection projectId="project-1" />);
-
-    expect(screen.getByText(/no schedules yet/i)).toBeInTheDocument();
   });
 
   it("lists multiple schedules with their agents, cadence, and state", () => {

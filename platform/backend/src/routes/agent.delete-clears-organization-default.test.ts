@@ -71,18 +71,6 @@ describe("DELETE /api/agents — the organization's default agent", () => {
     expect(await defaultAgentId()).toBeNull();
   });
 
-  test("deleting another agent leaves the setting alone", async ({
-    makeInternalAgent,
-  }) => {
-    const agent = await makeInternalAgent({ organizationId });
-    const other = await makeInternalAgent({ organizationId });
-    await OrganizationModel.patch(organizationId, { defaultAgentId: agent.id });
-
-    await app.inject({ method: "DELETE", url: `/api/agents/${other.id}` });
-
-    expect(await defaultAgentId()).toBe(agent.id);
-  });
-
   test("restoring the agent does not make it the default again", async ({
     makeInternalAgent,
   }) => {

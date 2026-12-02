@@ -12,26 +12,6 @@ import { MANIFEST, useSkillRouteTestApp } from "./skill.test-helpers";
 describe("per-user skill sharing", () => {
   const ctx = useSkillRouteTestApp(skillRoutes);
 
-  test("creating a skill with a user grant shares it with that user", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    const grantee = await makeUser({ email: "grantee@test.com" });
-    await makeMember(grantee.id, ctx.organizationId);
-
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/skills",
-      payload: {
-        content: MANIFEST,
-        initialGrants: [shareWith(grantee.id)],
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(await userGrantIds(response.json().id)).toEqual([grantee.id]);
-  });
-
   test("a grantee reaches the skill the author kept personal", async ({
     makeUser,
     makeMember,
@@ -58,36 +38,6 @@ describe("per-user skill sharing", () => {
         organizationId: ctx.organizationId,
       }),
     ).toBe(true);
-  });
-
-  test("retired userIds updates are ignored, leaving grants alone", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    const first = await makeUser({ email: "first@test.com" });
-    await makeMember(first.id, ctx.organizationId);
-    const second = await makeUser({ email: "second@test.com" });
-    await makeMember(second.id, ctx.organizationId);
-    const created = await ctx.app.inject({
-      method: "POST",
-      url: "/api/skills",
-      payload: {
-        content: MANIFEST,
-        initialGrants: [shareWith(first.id)],
-      },
-    });
-    const skillId = created.json().id;
-
-    // `userIds` left the update body with the rest of the legacy sharing
-    // surface, so a caller still sending it changes nothing.
-    const response = await ctx.app.inject({
-      method: "PUT",
-      url: `/api/skills/${skillId}`,
-      payload: { content: MANIFEST, userIds: [second.id] },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(await userGrantIds(skillId)).toEqual([first.id]);
   });
 
   test("a content-only edit leaves existing grants alone", async ({

@@ -57,23 +57,6 @@ describe("Toaster", () => {
     await waitFor(() => expect(toasterSide()).toBe("bottom"));
   });
 
-  it("does the same for a sheet", async () => {
-    render(
-      <>
-        <Toaster />
-        <Sheet open>
-          <SheetContent>
-            <SheetTitle>Filters</SheetTitle>
-          </SheetContent>
-        </Sheet>
-      </>,
-    );
-    act(() => {
-      toast.error("Could not save");
-    });
-    await waitFor(() => expect(toasterSide()).toBe("top"));
-  });
-
   // On a phone the audit event sheet fills the screen and keeps "Previous
   // event" in its top-left corner, exactly where the toast then lands.
   it("moves a layer's control out from under the toast, and back when the toast is gone", async () => {

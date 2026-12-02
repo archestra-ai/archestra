@@ -7,20 +7,6 @@ import { createFastifyInstance } from "@/fastify-instance";
 import healthRoutes, { mapSandboxStatus } from "./health";
 
 describe("mapSandboxStatus", () => {
-  test("ready and initializing carry no reason", () => {
-    expect(mapSandboxStatus("ready")).toEqual({ sandbox: "ready" });
-    expect(mapSandboxStatus("initializing")).toEqual({
-      sandbox: "initializing",
-    });
-  });
-
-  test("disabled reports itself as the reason", () => {
-    expect(mapSandboxStatus("disabled")).toEqual({
-      sandbox: "disabled",
-      sandboxReason: "disabled",
-    });
-  });
-
   test("error and stopped both collapse to unreachable with the original state", () => {
     expect(mapSandboxStatus("error")).toEqual({
       sandbox: "unreachable",

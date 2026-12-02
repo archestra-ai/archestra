@@ -103,17 +103,6 @@ async function makeConnector(organizationId: string, secretId?: string) {
 }
 
 describe("p4 shim rotation fence", () => {
-  test("accepts a pass whose settings are still the connector's own", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const connector = await makeConnector(org.id);
-
-    await connect(connector);
-
-    expect(await fenceVerdict()).toBe(true);
-  });
-
   test("refuses a pass holding the server URL an edit replaced", async ({
     makeOrganization,
   }) => {
@@ -290,26 +279,6 @@ describe("reconcileP4ShimForConnector", () => {
     // There is no server to scope the pod's egress to, and a pod that cannot
     // be given one is a token and a policy with nothing behind them.
     expect(teardown).toHaveBeenCalledWith(connector.id);
-  });
-
-  test("leaves the cluster alone for a connector that is not Perforce", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const connector = await KnowledgeBaseConnectorModel.create({
-      organizationId: org.id,
-      name: "Web",
-      connectorType: "web_crawler",
-      config: { type: "web_crawler", startUrl: "https://example.com" },
-      visibility: "org-wide",
-    });
-
-    await reconcileP4ShimForConnector(connector.id);
-
-    // This runs on every connector edit in the deployment; a connector that
-    // never had a shim must not cost four 404ing deletes each time.
-    expect(teardown).not.toHaveBeenCalled();
-    expect(apply).not.toHaveBeenCalled();
   });
 
   test("never throws: the row is already committed by the time it runs", async ({

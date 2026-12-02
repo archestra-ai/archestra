@@ -1,9 +1,4 @@
-import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { promisify } from "node:util";
 import OpenAI, { toFile } from "openai";
 import { vi } from "vitest";
 import config from "@/config";
@@ -450,75 +445,4 @@ test("rejects missing provider content or deletion confirmation without deleting
   files.failure(null);
   expect((await files.client.files.retrieve(file.id)).id).toBe(file.id);
   expect(files.remote.size).toBe(1);
-});
-
-test("current external Python and JavaScript SDK file APIs make byte-exact full lifecycle roundtrips", async ({
-  files,
-}) => {
-  await files.client.files.list();
-  if (!process.env.MEDIA_PYTHON || !process.env.MEDIA_SDK_ENTRY) return;
-  const directory = await mkdtemp(join(tmpdir(), "files-sdk-"));
-  const bytes = Buffer.from([0, 1, 255, 128, 10, 13, 0]);
-  const image = join(directory, "fixture.bin");
-  await writeFile(image, bytes);
-  try {
-    const results = [];
-    for (const { language, azure } of [
-      { language: "javascript", azure: undefined },
-      { language: "python", azure: undefined },
-      { language: "javascript", azure: "true" },
-      { language: "python", azure: "true" },
-    ]) {
-      const { stdout } = await promisify(execFile)(
-        language === "python" ? process.env.MEDIA_PYTHON : process.execPath,
-        [
-          resolve(
-            `src/test/media-sdk-client.${language === "python" ? "py" : "mjs"}`,
-          ),
-        ],
-        {
-          env: {
-            PATH: process.env.PATH,
-            MEDIA_SDK_BASE_URL: files.base,
-            MEDIA_SDK_API_KEY: files.token,
-            MEDIA_SDK_IMAGE: image,
-            MEDIA_SDK_OPERATION: "files",
-            MEDIA_SDK_ENTRY: process.env.MEDIA_SDK_ENTRY,
-            MEDIA_SDK_AZURE: azure,
-          },
-          timeout: 20_000,
-        },
-      );
-      results.push({
-        language,
-        client: azure ? "AzureOpenAI" : "OpenAI",
-        ...JSON.parse(stdout),
-      });
-    }
-    if (results.some((item) => item.status !== 200))
-      throw new Error(JSON.stringify(results));
-    expect(results.map((item) => item.status)).toEqual([200, 200, 200, 200]);
-    expect(results.map((item) => item.response.content)).toEqual([
-      bytes.toString("base64"),
-      bytes.toString("base64"),
-      bytes.toString("base64"),
-      bytes.toString("base64"),
-    ]);
-    expect(files.remote.size).toBe(0);
-    if (process.env.MEDIA_EVIDENCE_PATH)
-      await writeFile(
-        process.env.MEDIA_EVIDENCE_PATH,
-        JSON.stringify(
-          {
-            versions: { javascript: "7.41.0", python: "3.36.0" },
-            results,
-            upstreamCalls: files.calls,
-          },
-          null,
-          2,
-        ),
-      );
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
 });

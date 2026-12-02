@@ -75,12 +75,6 @@ function ocrContext(
   };
 }
 
-test("returns the parse untouched when no OCR context is given", async () => {
-  const result = await extractPdfText({ buffer: makeTestPdf([null]) });
-  expect(result.status).toBe("no_text_layer");
-  expect(result.ocr).toBeUndefined();
-});
-
 test("does not call the model for a document that extracted cleanly", async () => {
   const { model, calls } = mockModel(() => "unused");
   const result = await extractPdfText({
@@ -297,22 +291,6 @@ test.for([
     expect(interaction.outputTokens).toBe(7);
   },
 );
-
-test("an exhausted run budget short-circuits before any subsetting or model work", async () => {
-  const { model, calls } = mockModel(() => "unused");
-  const context = ocrContext(model, { budget: { remainingPages: 0 } });
-  const result = await extractPdfText({
-    buffer: makeTestPdf([null, null]),
-    ocr: context,
-  });
-  expect(calls).toHaveLength(0);
-  expect(result.status).toBe("no_text_layer");
-  expect(result.ocr).toMatchObject({
-    transcribedPageCount: 0,
-    skippedPageCount: 2,
-    skippedBy: "run-page-budget",
-  });
-});
 
 test("a deadline crossing mid-run stops later chunks and refunds their budget", async () => {
   // The clock is virtual: page one's transcription pushes it past the

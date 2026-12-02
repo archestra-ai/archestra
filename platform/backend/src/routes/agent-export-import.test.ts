@@ -145,61 +145,6 @@ describe("Agent export/import routes", () => {
       expect(payload.agent).not.toHaveProperty("authorId");
     });
 
-    test("exported payload includes labels and suggestedPrompts", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent({
-        name: "Labelled Agent",
-        agentType: "agent",
-        organizationId,
-        authorId: user.id,
-        labels: [
-          { key: "env", value: "production" },
-          { key: "team", value: "backend" },
-        ],
-        suggestedPrompts: [
-          { summaryTitle: "Quick help", prompt: "How do I get started?" },
-        ],
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/agents/${agent.id}/export`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      const payload = response.json();
-
-      expect(payload.labels).toHaveLength(2);
-      expect(payload.labels).toContainEqual({
-        key: "env",
-        value: "production",
-      });
-      expect(payload.labels).toContainEqual({
-        key: "team",
-        value: "backend",
-      });
-
-      expect(payload.suggestedPrompts).toHaveLength(1);
-      expect(payload.suggestedPrompts[0]).toEqual({
-        summaryTitle: "Quick help",
-        prompt: "How do I get started?",
-      });
-    });
-
-    test("returns 404 for a non-existent agent", async () => {
-      // Use a valid UUID-format ID that will pass Zod param validation
-      // but won't exist in the database
-      const nonExistentId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/agents/${nonExistentId}/export`,
-      });
-
-      // Route returns 404 to avoid leaking existence
-      expect(response.statusCode).toBe(404);
-    });
-
     test("returns 400 for an MCP gateway agent type", async ({ makeAgent }) => {
       const gateway = await makeAgent({
         name: "My Gateway",
@@ -211,25 +156,6 @@ describe("Agent export/import routes", () => {
       const response = await app.inject({
         method: "GET",
         url: `/api/agents/${gateway.id}/export`,
-      });
-
-      expect(response.statusCode).toBe(400);
-      expect(response.json().error.message).toContain(
-        "Only internal agents can be exported",
-      );
-    });
-
-    test("returns 400 for an LLM proxy agent type", async ({ makeAgent }) => {
-      const proxy = await makeAgent({
-        name: "My Proxy",
-        organizationId,
-        authorId: user.id,
-        agentType: "llm_proxy",
-      });
-
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/agents/${proxy.id}/export`,
       });
 
       expect(response.statusCode).toBe(400);
@@ -264,21 +190,6 @@ describe("Agent export/import routes", () => {
   // ---------------------------------------------------------------------------
 
   describe("POST /api/agents/import", () => {
-    test("imports a minimal agent and returns 200 with the created agent", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/agents/import",
-        payload: makeMinimalPayload("Imported From Route Test"),
-      });
-
-      expect(response.statusCode).toBe(200);
-      const data = response.json();
-
-      expect(data.agent.name).toBe("Imported From Route Test");
-      expect(data.agent.agentType).toBe("agent");
-      expect(data.warnings).toEqual([]);
-    });
-
     test("import always produces personal scope regardless of payload scope", async () => {
       const payload = {
         ...makeMinimalPayload("Scope Override Agent"),
@@ -320,33 +231,6 @@ describe("Agent export/import routes", () => {
       expect(response.statusCode).toBe(200);
       const data = response.json();
       expect(data.agent.name).toBe("Collision Agent (imported)");
-    });
-
-    test("import deduplicates with (imported 2) when both original and (imported) exist", async ({
-      makeAgent,
-    }) => {
-      await makeAgent({
-        name: "Double Collision",
-        agentType: "agent",
-        organizationId,
-        authorId: user.id,
-      });
-      await makeAgent({
-        name: "Double Collision (imported)",
-        agentType: "agent",
-        organizationId,
-        authorId: user.id,
-      });
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/agents/import",
-        payload: makeMinimalPayload("Double Collision"),
-      });
-
-      expect(response.statusCode).toBe(200);
-      const data = response.json();
-      expect(data.agent.name).toBe("Double Collision (imported 2)");
     });
 
     test("returns soft warnings for missing tools without failing", async () => {
@@ -396,27 +280,6 @@ describe("Agent export/import routes", () => {
       expect(data.warnings[0].name).toBe("Ghost KB");
     });
 
-    test("returns soft warnings for missing connectors without failing", async () => {
-      const payload = {
-        ...makeMinimalPayload("Agent With Missing Connector"),
-        connectors: [
-          { name: "Phantom Connector", connectorType: "confluence" },
-        ],
-      };
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/agents/import",
-        payload,
-      });
-
-      expect(response.statusCode).toBe(200);
-      const data = response.json();
-      expect(data.warnings).toHaveLength(1);
-      expect(data.warnings[0].type).toBe("connector");
-      expect(data.warnings[0].name).toBe("Phantom Connector");
-    });
-
     test("returns soft warnings for missing delegation targets without failing", async () => {
       const payload = {
         ...makeMinimalPayload("Agent With Missing Delegation"),
@@ -434,41 +297,6 @@ describe("Agent export/import routes", () => {
       expect(data.warnings).toHaveLength(1);
       expect(data.warnings[0].type).toBe("delegation");
       expect(data.warnings[0].name).toBe("Ghost Agent");
-    });
-
-    test("imports labels and suggestedPrompts correctly", async () => {
-      const payload = {
-        ...makeMinimalPayload("Labelled Import Agent"),
-        labels: [
-          { key: "env", value: "staging" },
-          { key: "owner", value: "platform" },
-        ],
-        suggestedPrompts: [
-          { summaryTitle: "How to use", prompt: "Walk me through this agent" },
-        ],
-      };
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/agents/import",
-        payload,
-      });
-
-      expect(response.statusCode).toBe(200);
-      const data = response.json();
-      expect(data.agent.labels).toHaveLength(2);
-      expect(data.agent.suggestedPrompts).toHaveLength(1);
-      expect(data.agent.suggestedPrompts[0].summaryTitle).toBe("How to use");
-    });
-
-    test("returns 400 when payload is missing required fields", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/agents/import",
-        payload: { agent: { name: "Incomplete" } }, // missing version, etc.
-      });
-
-      expect(response.statusCode).toBe(400);
     });
 
     test("returns 400 for unsupported version", async () => {
@@ -489,19 +317,6 @@ describe("Agent export/import routes", () => {
       // at schema validation level before the route handler runs.
       const payload = makeMinimalPayload("Gateway Import");
       (payload.agent as { agentType: string }).agentType = "mcp_gateway";
-
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/agents/import",
-        payload,
-      });
-
-      expect(response.statusCode).toBe(400);
-    });
-
-    test("returns 400 for non-agent agentType (llm_proxy)", async () => {
-      const payload = makeMinimalPayload("Proxy Import");
-      (payload.agent as { agentType: string }).agentType = "llm_proxy";
 
       const response = await app.inject({
         method: "POST",

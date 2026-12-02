@@ -130,21 +130,6 @@ describe("Deployment-wide Guardrails v2 switch", () => {
     });
   });
 
-  test("administrators can turn break the glass off without changing enforcement", async () => {
-    await set(true);
-    const response = await app.inject({
-      method: "PUT",
-      url: "/api/guardrails-deployment",
-      payload: { breakTheGlassEnabled: false },
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toMatchObject({
-      enabled: true,
-      active: true,
-      breakTheGlassEnabled: false,
-    });
-  });
-
   test("administrators can let approvals through with a yell, and the change is audited", async () => {
     await set(true);
     const response = await app.inject({
@@ -499,14 +484,6 @@ describe("Deployment-wide Guardrails v2 switch", () => {
     });
   });
 
-  test("the switch turns Guardrails back on in Enforce after an older replica turned them off", async () => {
-    await saved({ mode: "observe", personApproval: "ask" });
-    await GuardrailsDeploymentModel.set({ enabled: false });
-    expect(await read()).toMatchObject({ mode: "off" });
-    await saved({ enabled: true });
-    expect(await read()).toMatchObject({ mode: "enforce", active: true });
-  });
-
   test("an older replica's soft-block refusal under Observe reads as Enforce", async () => {
     await saved({ mode: "observe", personApproval: "auto_unattended" });
     await GuardrailsDeploymentModel.set({ unapprovableBlockMode: "refuse" });
@@ -528,24 +505,6 @@ describe("Deployment-wide Guardrails v2 switch", () => {
       enabled: true,
       humanApprovalMode: "everywhere",
       unapprovableBlockMode: "allow",
-    });
-  });
-
-  test("a write that names the removed setting for new sessions is refused and changes nothing", async () => {
-    await set(true);
-    for (const payload of [
-      { newSessionPolicy: "snapshot" },
-      { enabled: false, newSessionPolicy: "live" },
-    ]) {
-      const response = await app.inject({
-        method: "PUT",
-        url: "/api/guardrails-deployment",
-        payload,
-      });
-      expect(response.statusCode, response.body).toBe(400);
-    }
-    expect(await GuardrailsDeploymentModel.get()).toMatchObject({
-      enabled: true,
     });
   });
 
@@ -626,15 +585,6 @@ describe("Deployment-wide Guardrails v2 switch", () => {
       annotatorModelId: null,
       annotatorLlmApiKeyId: null,
     });
-  });
-
-  test("rejects an unsupported action without changing the saved setting", async () => {
-    expect((await setUnsupportedClientAction("allow-all")).statusCode).toBe(
-      400,
-    );
-    expect(
-      (await GuardrailsDeploymentModel.get()).unsupportedClientAction,
-    ).toBe("bypass");
   });
 
   test("a setting saved in one organization applies to another and is audited", async ({

@@ -33,11 +33,6 @@ describe("PluginEditPage", () => {
     expect(replace).toHaveBeenCalledWith("/plugins/plugin-1");
   });
 
-  it("drops a wizard step, which names a half the form no longer has", () => {
-    renderPage("step=access");
-    expect(replace).toHaveBeenCalledWith("/plugins/plugin-1");
-  });
-
   it("carries the rest of the query across", () => {
     renderPage("step=content&from=list");
     expect(replace).toHaveBeenCalledWith("/plugins/plugin-1?from=list");

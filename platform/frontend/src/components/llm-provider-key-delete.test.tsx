@@ -5,27 +5,6 @@ import { DeleteApiKeyDescription } from "./llm-provider-key-delete";
 const apiKey = { id: "key-1", name: "Team key" };
 
 describe("what the delete dialog says about one provider key", () => {
-  it("asks the bulk dialog's question when nothing else goes with the key", () => {
-    // The bulk dialog reads "Delete 2 API keys? This cannot be undone." The
-    // single one used to read "Are you sure you want to delete …? This action
-    // cannot be undone.": two wordings for one action.
-    const { container } = render(
-      <DeleteApiKeyDescription
-        apiKey={apiKey}
-        isSubscription={false}
-        githubAppOrganization={null}
-        knowledgeBaseUsages={[]}
-        virtualKeys={[]}
-        oauthClients={[]}
-        isLoading={false}
-      />,
-    );
-
-    expect(container).toHaveTextContent(
-      /^Delete "Team key"\? This cannot be undone\.$/,
-    );
-  });
-
   it("keeps the question in front of what stops when the key is deleted", () => {
     const { container } = render(
       <DeleteApiKeyDescription

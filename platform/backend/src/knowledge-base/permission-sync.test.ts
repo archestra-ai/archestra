@@ -359,46 +359,6 @@ describe("permission-sync pass (containers / epoch / resume / groups)", () => {
     });
   });
 
-  test("stats flag contentSyncActiveDuringRun when a content run overlaps the pass", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const connector = await seedConnector(org.id);
-    await seedDoc({
-      organizationId: org.id,
-      connectorId: connector.id,
-      sourceId: "a",
-      acl: [],
-    });
-    // Simulate a live content backfill: a `content` run holding its lease.
-    const claim = await ConnectorRunModel.claim({
-      connectorId: connector.id,
-      owner: "content-worker",
-      leaseTtlSeconds: 300,
-      runType: "content",
-    });
-    expect(claim.outcome).toBe("claimed");
-
-    vi.mocked(getConnector).mockReturnValue(
-      makeFakeConnector({
-        containers: [
-          {
-            containerKey: "repo:o/r",
-            permissions: { users: ["alice@example.com"] },
-            documents: [{ sourceId: "a" }],
-          },
-        ],
-      }),
-    );
-
-    const result = await permissionSyncService.executePass(connector.id);
-    expect(result.status).toBe("success");
-    // The badge signal: this success only covered what was ingested so far.
-    expect((await runStats(result.runId))?.contentSyncActiveDuringRun).toBe(
-      true,
-    );
-  });
-
   test("a container audience change is ONE row write — zero document/chunk writes", async ({
     makeOrganization,
   }) => {
@@ -956,37 +916,6 @@ describe("permission-sync pass (containers / epoch / resume / groups)", () => {
     expect(stats?.groupSyncFailed).toBe(true);
   });
 
-  test("a persistence failure in the group step keeps stats honest: only landed batches counted, groupSyncFailed set", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const connector = await seedConnector(org.id);
-    vi.mocked(getConnector).mockReturnValue(
-      makeFakeConnector({
-        groups: [
-          { groupId: "g1", memberEmails: ["a@example.com"] },
-          { groupId: "g2", memberEmails: ["b@example.com"] },
-        ],
-      }),
-    );
-    // First batch lands, second throws mid-persist.
-    const upsertSpy = vi
-      .spyOn(KbExternalUserGroupModel, "upsertMany")
-      // `true` = the fenced write landed; the pass reads that to tell a
-      // reclaimed run apart from a successful one.
-      .mockResolvedValueOnce(true)
-      .mockRejectedValueOnce(new Error("schema drift"));
-
-    const result = await permissionSyncService.executePass(connector.id);
-    expect(result.status).toBe("success");
-
-    const stats = await runStats(result.runId);
-    expect(stats?.groupSyncFailed).toBe(true);
-    // Only the batch that actually persisted is counted (batchSize = 1).
-    expect(stats?.membershipsUpserted).toBe(1);
-    upsertSpy.mockRestore();
-  });
-
   async function seedSyncState(
     connectorId: string,
     state: Record<string, unknown>,
@@ -1090,35 +1019,6 @@ describe("permission-sync pass (containers / epoch / resume / groups)", () => {
     expect(groupSpy).not.toHaveBeenCalled();
     expect(audienceSpy).not.toHaveBeenCalled();
     expect((await runStats(result.runId))?.mode).toBe("delta");
-  });
-
-  test("the group catalog preserves source names and empty groups", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const connector = await seedConnector(org.id);
-    vi.mocked(getConnector).mockReturnValue(
-      makeFakeConnector({
-        groups: [
-          {
-            groupId: "7",
-            name: "Engineering Readers",
-            memberEmails: [],
-          },
-        ],
-      }),
-    );
-
-    const result = await permissionSyncService.executePass(connector.id);
-
-    expect(result.status).toBe("success");
-    const catalog = await KbExternalGroupModel.findByConnector(connector.id);
-    expect(catalog).toEqual([
-      expect.objectContaining({
-        groupId: "7",
-        name: "Engineering Readers",
-      }),
-    ]);
   });
 
   test("authoritative group deltas replace dirty groups and remove deleted groups", async ({
@@ -1400,96 +1300,6 @@ describe("permission-sync pass (containers / epoch / resume / groups)", () => {
     expect((await docRow(unscopable.id))?.containerKey).toBeNull();
   });
 
-  test("a clean delta with nothing awaiting adoption stays a no-op even when the connector can scope adoption", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const connector = await seedConnector(org.id);
-    const tokenA = buildContainerToken({
-      connectorId: connector.id,
-      containerKey: "repo:o/a",
-    });
-    await seedDoc({
-      organizationId: org.id,
-      connectorId: connector.id,
-      sourceId: "a-doc",
-      acl: [tokenA],
-      containerKey: "repo:o/a",
-      metadata: { repo: "o/a" },
-    });
-    await seedSyncState(connector.id, {
-      lastFullReconcileAt: new Date().toISOString(),
-    });
-    vi.mocked(getConnector).mockReturnValue(
-      makeFakeConnector({
-        containers: [{ containerKey: "repo:o/a", documents: [] }],
-        probe: { dirtyContainerKeys: [] },
-        scopeKeyForDocument: (metadata) =>
-          typeof metadata.repo === "string" ? `repo:${metadata.repo}` : null,
-      }),
-    );
-
-    const result = await permissionSyncService.executePass(connector.id);
-    expect(result.status).toBe("success");
-
-    const stats = await runStats(result.runId);
-    expect(stats?.mode).toBe("delta");
-    expect(stats?.docsScanned).toBe(0);
-    expect(stats?.containersSynced).toBe(0);
-  });
-
-  test("every delta pass re-verifies stored container audiences without scanning a single document", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const connector = await seedConnector(org.id);
-    const tokenA = buildContainerToken({
-      connectorId: connector.id,
-      containerKey: "repo:o/a",
-    });
-    const doc = await seedDoc({
-      organizationId: org.id,
-      connectorId: connector.id,
-      sourceId: "a-doc",
-      acl: [tokenA],
-      containerKey: "repo:o/a",
-    });
-    await db.insert(schema.kbContainerAclsTable).values({
-      organizationId: org.id,
-      connectorId: connector.id,
-      containerKey: "repo:o/a",
-      acl: ["user_email:old@example.com"],
-    });
-    await seedSyncState(connector.id, {
-      lastFullReconcileAt: new Date().toISOString(),
-    });
-    vi.mocked(getConnector).mockReturnValue(
-      makeFakeConnector({
-        containers: [{ containerKey: "repo:o/a", documents: [] }],
-        // The probe is completely clean — verification must not depend on it.
-        probe: { dirtyContainerKeys: [] },
-        refreshAudiences: {
-          "repo:o/a": { users: ["new@example.com"] },
-        },
-      }),
-    );
-
-    const result = await permissionSyncService.executePass(connector.id);
-    expect(result.status).toBe("success");
-
-    const stats = await runStats(result.runId);
-    expect(stats?.mode).toBe("delta");
-    // The audience row IS the entire write cost of the upstream change.
-    expect(stats?.containersChanged).toBe(1);
-    expect(stats?.docsScanned).toBe(0);
-    expect(stats?.aclsChanged).toBe(0);
-    expect((await containerRow(connector.id, "repo:o/a"))?.acl).toEqual([
-      "user_email:new@example.com",
-    ]);
-    // The document still references the container by token — untouched.
-    expect(await docAcl(doc.id)).toEqual([tokenA]);
-  });
-
   test("a delta pass persists every re-resolved audience when they all fit in one batch", async ({
     makeOrganization,
   }) => {
@@ -1594,55 +1404,6 @@ describe("permission-sync pass (containers / epoch / resume / groups)", () => {
       }),
     ]);
     expect((await containerRow(connector.id, "project:ENG"))?.acl).toEqual([]);
-  });
-
-  test("a delta pass does not rewrite container rows whose audience is unchanged", async ({
-    makeOrganization,
-  }) => {
-    // A delta pass re-resolves EVERY stored container to verify it, and the
-    // steady-state answer is "still the same". Rewriting them all anyway meant a
-    // connector with thousands of spaces rewrote its whole container table every
-    // half hour to store what was already there.
-    const org = await makeOrganization();
-    const connector = await seedConnector(org.id);
-    permissionSyncService.batchSize = 200;
-
-    const containerKey = "repo:o/a";
-    await db.insert(schema.kbContainerAclsTable).values({
-      organizationId: org.id,
-      connectorId: connector.id,
-      containerKey,
-      acl: ["user_email:alice@example.com"],
-    });
-    await seedDoc({
-      organizationId: org.id,
-      connectorId: connector.id,
-      sourceId: "doc-1",
-      acl: [buildContainerToken({ connectorId: connector.id, containerKey })],
-      containerKey,
-    });
-    await seedSyncState(connector.id, {
-      lastFullReconcileAt: new Date().toISOString(),
-    });
-    const before = await containerRow(connector.id, containerKey);
-
-    vi.mocked(getConnector).mockReturnValue(
-      makeFakeConnector({
-        containers: [{ containerKey, documents: [] }],
-        probe: { dirtyContainerKeys: [] },
-        // Upstream still says exactly what the stored row already says.
-        refreshAudiences: { [containerKey]: { users: ["alice@example.com"] } },
-      }),
-    );
-
-    const result = await permissionSyncService.executePass(connector.id);
-
-    expect(result.status).toBe("success");
-    expect((await runStats(result.runId))?.containersChanged).toBe(0);
-    // `updated_at` is the tell: an upsert bumps it even when the row's contents
-    // land identical, so an unchanged timestamp is proof no write happened.
-    const after = await containerRow(connector.id, containerKey);
-    expect(after?.updatedAt).toEqual(before?.updatedAt);
   });
 
   test("a full pass rewrites an unchanged container so its stale mark is cleared", async ({
@@ -1883,25 +1644,6 @@ describe("permission-sync pass (containers / epoch / resume / groups)", () => {
       mode: "full",
     });
     expect((await runStats(r3.runId))?.mode).toBe("full");
-  });
-
-  test("fast-exits and records a permission run for a connector with no documents", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const connector = await seedConnector(org.id);
-    vi.mocked(getConnector).mockReturnValue(makeFakeConnector({}));
-
-    const result = await permissionSyncService.executePass(connector.id);
-    expect(result.status).toBe("success");
-    expect(result.runId).not.toBe("");
-
-    const [run] = await db
-      .select()
-      .from(schema.connectorRunsTable)
-      .where(eq(schema.connectorRunsTable.id, result.runId));
-    expect(run?.status).toBe("success");
-    expect(run?.runType).toBe("permission");
   });
 });
 

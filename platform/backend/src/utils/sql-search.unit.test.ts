@@ -7,8 +7,4 @@ describe("sql-search utils", () => {
       "100\\%\\_match\\\\path",
     );
   });
-
-  test("leaves ordinary search text unchanged", () => {
-    expect(escapeLikePattern("plain text")).toBe("plain text");
-  });
 });

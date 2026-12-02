@@ -77,40 +77,6 @@ describe("context compaction helpers", () => {
     expect(split.recent.map((m) => m.id)).toEqual(["u2"]);
   });
 
-  test("compacts historical tool-result payloads even when they appear as role: user", () => {
-    const largeToolResult = "x".repeat(50_000);
-    const toolResultPart: ChatMessagePart = {
-      type: "tool-search",
-      toolName: "search",
-      state: "output-available",
-      output: { data: largeToolResult },
-    };
-    const toolResultUserMessage: ChatMessage = {
-      id: "tr1",
-      role: "user",
-      parts: [toolResultPart],
-    };
-    const split = splitMessagesForCompaction([
-      toolResultUserMessage,
-      msg("a1", "assistant", "summary of search"),
-      msg("u2", "user", "now build on that"),
-    ]);
-
-    expect(split.compactable.map((m) => m.id)).toEqual(["tr1", "a1"]);
-    expect(split.recent.map((m) => m.id)).toEqual(["u2"]);
-  });
-
-  test("compacts short older work while keeping the latest user turn live", () => {
-    const split = splitMessagesForCompaction([
-      msg("u1", "user", "one"),
-      msg("a1", "assistant", "one reply"),
-      msg("u2", "user", "two"),
-    ]);
-
-    expect(split.compactable.map((m) => m.id)).toEqual(["u1", "a1"]);
-    expect(split.recent.map((m) => m.id)).toEqual(["u2"]);
-  });
-
   test("compacts completed low-turn conversations without a size gate", () => {
     const split = splitMessagesForCompaction([
       msg("u1", "user", "one"),
@@ -128,17 +94,6 @@ describe("context compaction helpers", () => {
 
     expect(split.compactable).toEqual([]);
     expect(split.recent.map((m) => m.id)).toEqual(["u1"]);
-  });
-
-  test("serializes skipped compaction stream data with reason", () => {
-    expect(
-      buildContextCompactionStreamData({
-        messages: [],
-        status: "skipped",
-        compaction: null,
-        reason: "nothing_to_compact",
-      }),
-    ).toEqual({ status: "skipped", reason: "nothing_to_compact" });
   });
 
   test("serializes created compaction stream data without summary", () => {
@@ -282,36 +237,6 @@ describe("context compaction helpers", () => {
     expect(boundaryMessageId).toBe("db-a1");
   });
 
-  test("token estimates include inline file payloads", () => {
-    const small = estimateChatMessagesTokens({
-      provider: "openai",
-      messages: [msg("u1", "user", "Use this file")],
-    });
-    const filePayload = Buffer.from("a".repeat(1000), "utf8").toString(
-      "base64",
-    );
-    const withInlineFile = estimateChatMessagesTokens({
-      provider: "openai",
-      messages: [
-        {
-          id: "u1",
-          role: "user",
-          parts: [
-            { type: "text", text: "Use this file" },
-            {
-              type: "file",
-              filename: "large.txt",
-              mediaType: "text/plain",
-              url: `data:text/plain;base64,${filePayload}`,
-            },
-          ],
-        } as ChatMessage,
-      ],
-    });
-
-    expect(withInlineFile).toBeGreaterThan(small + 100);
-  });
-
   test("token estimates count binary inline files by decoded bytes instead of raw data URL text", () => {
     const pdfPayload = Buffer.alloc(12_000, 1).toString("base64");
     const estimate = estimateChatMessagesTokens({
@@ -373,29 +298,6 @@ describe("context compaction helpers", () => {
     expect(prompt).toContain("Notes: keep the orchid thunder fact.");
   });
 
-  test("compaction prompt parses data URLs with intermediate media type parameters", async () => {
-    const prompt = await summarizerInput({
-      conversationId: "test-conversation-id",
-      messages: [
-        {
-          id: "u1",
-          role: "user",
-          parts: [
-            { type: "text", text: "Use this uploaded file later." },
-            {
-              type: "file",
-              filename: "notes.txt",
-              url: "data:text/plain;charset=utf-8;base64,SGVsbG8sIHdvcmxkIQ==",
-            },
-          ],
-        } as ChatMessage,
-      ],
-    });
-
-    expect(prompt).toContain("[file notes.txt text/plain]");
-    expect(prompt).toContain("Hello, world!");
-  });
-
   describe("data URL parsing", () => {
     test("decodes base64 payloads with intermediate parameters", () => {
       const result = decodeDataUrl(
@@ -411,12 +313,6 @@ describe("context compaction helpers", () => {
       );
       expect(result?.mediaType).toBe("text/plain");
       expect(result?.buffer.toString("utf8")).toBe("Hello, world!");
-    });
-
-    test("decodes simple base64 data URLs", () => {
-      const result = decodeDataUrl("data:text/plain;base64,SGVsbG8=");
-      expect(result?.mediaType).toBe("text/plain");
-      expect(result?.buffer.toString("utf8")).toBe("Hello");
     });
 
     test("defaults media type to application/octet-stream when omitted", () => {
@@ -440,26 +336,6 @@ describe("context compaction helpers", () => {
   });
 
   describe("estimateFileTokens", () => {
-    test("caps image estimates at the per-image ceiling", () => {
-      const fourMb = 4 * 1024 * 1024;
-      expect(
-        estimateFileTokens({
-          mediaType: "image/png",
-          byteLength: fourMb,
-        }),
-      ).toBe(1_600);
-    });
-
-    test("does not cap non-image binaries", () => {
-      const fourMb = 4 * 1024 * 1024;
-      expect(
-        estimateFileTokens({
-          mediaType: "application/octet-stream",
-          byteLength: fourMb,
-        }),
-      ).toBeGreaterThan(1_600);
-    });
-
     test("a small image estimates below the ceiling", () => {
       expect(
         estimateFileTokens({

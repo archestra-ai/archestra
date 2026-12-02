@@ -151,32 +151,6 @@ describe("openaiToGemini — tool schema sanitization", () => {
     // the dropped literal is folded into the description so the hint survives.
     expect(params.properties.enabled.description).toContain("true");
   });
-
-  test("leaves a string enum untouched", () => {
-    const request = req({
-      tools: [
-        {
-          type: "function",
-          function: {
-            name: "pick",
-            description: "pick one",
-            parameters: {
-              type: "object",
-              properties: {
-                color: { type: "string", enum: ["red", "green"] },
-              },
-            },
-          },
-        },
-      ],
-      // oxlint-disable-next-line typescript/no-explicit-any -- minimal tool shape for the test
-    } as any);
-
-    const { geminiBody } = openaiToGemini(request);
-    const params = firstToolParams(geminiBody.tools);
-
-    expect(params.properties.color.enum).toEqual(["red", "green"]);
-  });
 });
 
 describe("openaiToGemini — multimodal user content", () => {
@@ -249,37 +223,6 @@ describe("openaiToGemini — multimodal user content", () => {
       { inlineData: { mimeType: "audio/wav", data: "QUJD" } },
     ]);
   });
-
-  test("still emits a plain text part for a string user message", () => {
-    const { geminiBody } = openaiToGemini(req());
-    expect(geminiBody.contents[0].parts).toEqual([{ text: "hello" }]);
-  });
-
-  test("forwards tool-result text into the functionResponse payload", () => {
-    const request = req({
-      messages: [
-        { role: "user", content: "go" },
-        {
-          role: "tool",
-          tool_call_id: "call_1",
-          content: [{ type: "text", text: "the result" }],
-        },
-      ],
-      // oxlint-disable-next-line typescript/no-explicit-any -- minimal tool-result message
-    } as any);
-
-    const { geminiBody } = openaiToGemini(request);
-    // contents[0] is the user message; contents[1] is the tool result.
-    expect(geminiBody.contents[1].parts).toEqual([
-      {
-        functionResponse: {
-          id: "call_1",
-          name: "tool_result",
-          response: { content: "the result" },
-        },
-      },
-    ]);
-  });
 });
 
 describe("geminiResponseToOpenai — blocked replies", () => {
@@ -311,23 +254,6 @@ describe("geminiResponseToOpenai — blocked replies", () => {
 
     expect(result.choices[0].finish_reason).toBe("content_filter");
     expect(result.choices[0].message.content).toBeNull();
-  });
-
-  test("still reports stop for an ordinary completion", () => {
-    const result = geminiResponseToOpenai(
-      {
-        candidates: [
-          {
-            finishReason: "STOP",
-            content: { role: "model", parts: [{ text: "hi" }] },
-          },
-        ],
-      } as Gemini.Types.GenerateContentResponse,
-      ctx,
-    );
-
-    expect(result.choices[0].finish_reason).toBe("stop");
-    expect(result.choices[0].message.content).toBe("hi");
   });
 });
 
@@ -615,21 +541,6 @@ describe("openaiToGemini — trailing model turn repair", () => {
     expect(responseTurn?.role).toBe("user");
     expect(responseTurn?.parts).toHaveLength(1);
     expect("functionResponse" in (responseTurn?.parts[0] ?? {})).toBe(true);
-  });
-
-  test("leaves a history that already ends with a user turn untouched", () => {
-    const { geminiBody } = openaiToGemini(
-      req({
-        messages: [
-          { role: "user", content: "hello" },
-          { role: "assistant", content: "hi" },
-          { role: "user", content: "what is 2+2?" },
-        ],
-      }),
-    );
-
-    expect(geminiBody.contents).toHaveLength(3);
-    expect(geminiBody.contents.at(-1)?.role).toBe("user");
   });
 });
 

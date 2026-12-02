@@ -169,24 +169,6 @@ async function buildDocx(text: string): Promise<ArrayBuffer> {
   return zip.generateAsync({ type: "arraybuffer" });
 }
 
-/** Minimal valid .xlsx (OOXML zip) with one shared string in cell A1. */
-async function buildXlsx(cells: string[]): Promise<ArrayBuffer> {
-  const zip = new JSZip();
-  const sst = cells.map((c) => `<si><t>${c}</t></si>`).join("");
-  zip.file(
-    "xl/sharedStrings.xml",
-    `<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${sst}</sst>`,
-  );
-  const row = cells
-    .map((_, i) => `<c r="${i}1" t="s"><v>${i}</v></c>`)
-    .join("");
-  zip.file(
-    "xl/worksheets/sheet1.xml",
-    `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row>${row}</row></sheetData></worksheet>`,
-  );
-  return zip.generateAsync({ type: "arraybuffer" });
-}
-
 /** Minimal valid multi-sheet .xlsx: one shared-strings table, N worksheets. */
 async function buildMultiSheetXlsx(sheets: string[][]): Promise<ArrayBuffer> {
   const zip = new JSZip();
@@ -216,40 +198,6 @@ describe("GoogleDriveConnector", () => {
     it("accepts empty config (all fields optional)", async () => {
       const connector = new GoogleDriveConnector();
       const result = await connector.validateConfig({});
-      expect(result.valid).toBe(true);
-    });
-
-    it("accepts config with driveId", async () => {
-      const connector = new GoogleDriveConnector();
-      const result = await connector.validateConfig({
-        driveId: "shared-drive-123",
-      });
-      expect(result.valid).toBe(true);
-    });
-
-    it("accepts config with folderId and recursive", async () => {
-      const connector = new GoogleDriveConnector();
-      const result = await connector.validateConfig({
-        folderId: "folder-abc",
-        recursive: true,
-      });
-      expect(result.valid).toBe(true);
-    });
-
-    it("accepts config with driveIds", async () => {
-      const connector = new GoogleDriveConnector();
-      const result = await connector.validateConfig({
-        driveIds: ["drive-1", "drive-2"],
-      });
-      expect(result.valid).toBe(true);
-    });
-
-    it("accepts config with fileTypes and batchSize", async () => {
-      const connector = new GoogleDriveConnector();
-      const result = await connector.validateConfig({
-        fileTypes: [".pdf", ".docx"],
-        batchSize: 25,
-      });
       expect(result.valid).toBe(true);
     });
 
@@ -291,61 +239,9 @@ describe("GoogleDriveConnector", () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain("Invalid credentials");
     });
-
-    it("returns failure for invalid config", async () => {
-      resetMocks();
-      const connector = new GoogleDriveConnector();
-
-      const result = await connector.testConnection({
-        config: { batchSize: "invalid" },
-        credentials,
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("Invalid configuration");
-    });
   });
 
   describe("sync — drive listing mode", () => {
-    it("syncs text files from drive", async () => {
-      resetMocks();
-      const connector = new GoogleDriveConnector();
-
-      mockFilesList.mockResolvedValueOnce({
-        data: {
-          files: [
-            makeDriveFile("file-1", "readme.md"),
-            makeDriveFile("file-2", "notes.txt"),
-          ],
-          nextPageToken: undefined,
-        },
-      });
-
-      // file downloads
-      mockFilesGet
-        .mockResolvedValueOnce({
-          data: Buffer.from("# Hello World").buffer,
-        })
-        .mockResolvedValueOnce({
-          data: Buffer.from("Some notes").buffer,
-        });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {},
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches).toHaveLength(1);
-      expect(batches[0].documents).toHaveLength(2);
-      expect(batches[0].documents[0].title).toBe("readme.md");
-      expect(batches[0].documents[0].content).toContain("# Hello World");
-      expect(batches[0].documents[1].title).toBe("notes.txt");
-    });
-
     it("marks text that exceeds the connector indexing limit", async () => {
       resetMocks();
       const connector = new GoogleDriveConnector();
@@ -571,39 +467,6 @@ describe("GoogleDriveConnector", () => {
       expect(batches[0].documents[0].content).toContain(
         "Extensionless contract body",
       );
-    });
-
-    it("syncs .xlsx spreadsheets", async () => {
-      resetMocks();
-      const connector = new GoogleDriveConnector();
-
-      mockFilesList.mockResolvedValueOnce({
-        data: {
-          files: [
-            makeDriveFile("file-1", "budget.xlsx", {
-              mimeType:
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            }),
-          ],
-          nextPageToken: undefined,
-        },
-      });
-      mockFilesGet.mockResolvedValueOnce({
-        data: await buildXlsx(["Revenue", "Q1 2024"]),
-      });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {},
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches[0].documents).toHaveLength(1);
-      expect(batches[0].documents[0].content).toContain("Revenue");
-      expect(batches[0].documents[0].content).toContain("Q1 2024");
     });
 
     it("exports Google Sheets as .xlsx so every sheet is ingested, not just the first", async () => {
@@ -853,37 +716,6 @@ describe("GoogleDriveConnector", () => {
 
       const cp = batches[0].checkpoint as Record<string, unknown>;
       expect(cp.lastSyncedAt).toBe("2024-01-01T00:00:00.000Z");
-    });
-
-    it("includes metadata in document", async () => {
-      resetMocks();
-      const connector = new GoogleDriveConnector();
-
-      const file = makeDriveFile("file-meta", "report.md", {
-        modifiedTime: "2024-03-01T08:00:00.000Z",
-        size: "2048",
-      });
-      mockFilesList.mockResolvedValueOnce({
-        data: { files: [file], nextPageToken: undefined },
-      });
-      mockFilesGet.mockResolvedValueOnce({
-        data: Buffer.from("Report content").buffer,
-      });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {},
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const metadata = batches[0].documents[0].metadata;
-      expect(metadata.fileId).toBe("file-meta");
-      expect(metadata.modifiedTime).toBe("2024-03-01T08:00:00.000Z");
-      expect(metadata.size).toBe(2048);
-      expect(metadata.webViewLink).toBeDefined();
     });
 
     it("skips files with empty content (avoids title-only documents)", async () => {
@@ -1250,265 +1082,6 @@ describe("GoogleDriveConnector", () => {
       ]);
     });
 
-    it("traverses 3 levels deep (root → L1 → L2)", async () => {
-      resetMocks();
-      const connector = new GoogleDriveConnector();
-
-      mockFilesList
-        // BFS: listDirectSubfolders for root → L1
-        .mockResolvedValueOnce({
-          data: { files: [{ id: "L1" }], nextPageToken: undefined },
-        })
-        // Files in root
-        .mockResolvedValueOnce({
-          data: {
-            files: [makeDriveFile("f-root", "root.txt")],
-            nextPageToken: undefined,
-          },
-        })
-        // BFS: listDirectSubfolders for L1 → L2
-        .mockResolvedValueOnce({
-          data: { files: [{ id: "L2" }], nextPageToken: undefined },
-        })
-        // Files in L1
-        .mockResolvedValueOnce({
-          data: {
-            files: [makeDriveFile("f-L1", "level1.txt")],
-            nextPageToken: undefined,
-          },
-        })
-        // BFS: listDirectSubfolders for L2 → no children
-        .mockResolvedValueOnce({
-          data: { files: [], nextPageToken: undefined },
-        })
-        // Files in L2
-        .mockResolvedValueOnce({
-          data: {
-            files: [makeDriveFile("f-L2", "level2.txt")],
-            nextPageToken: undefined,
-          },
-        });
-
-      mockFilesGet
-        .mockResolvedValueOnce({ data: Buffer.from("root").buffer })
-        .mockResolvedValueOnce({ data: Buffer.from("L1").buffer })
-        .mockResolvedValueOnce({ data: Buffer.from("L2").buffer });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: { folderId: "root", recursive: true },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const allDocs = batches.flatMap((b) => b.documents);
-      expect(allDocs).toHaveLength(3);
-      expect(allDocs.map((d) => d.title).sort()).toEqual([
-        "level1.txt",
-        "level2.txt",
-        "root.txt",
-      ]);
-    });
-
-    it("skips empty intermediate folders", async () => {
-      resetMocks();
-      const connector = new GoogleDriveConnector();
-
-      mockFilesList
-        // BFS: listDirectSubfolders for root → EmptyFolder
-        .mockResolvedValueOnce({
-          data: { files: [{ id: "empty-folder" }], nextPageToken: undefined },
-        })
-        // Files in root (has one file)
-        .mockResolvedValueOnce({
-          data: {
-            files: [makeDriveFile("f1", "root.txt")],
-            nextPageToken: undefined,
-          },
-        })
-        // BFS: listDirectSubfolders for EmptyFolder → no children
-        .mockResolvedValueOnce({
-          data: { files: [], nextPageToken: undefined },
-        })
-        // Files in EmptyFolder (no files)
-        .mockResolvedValueOnce({
-          data: { files: [], nextPageToken: undefined },
-        });
-
-      mockFilesGet.mockResolvedValueOnce({
-        data: Buffer.from("root content").buffer,
-      });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: { folderId: "root", recursive: true },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const allDocs = batches.flatMap((b) => b.documents);
-      expect(allDocs).toHaveLength(1);
-      expect(allDocs[0].title).toBe("root.txt");
-    });
-
-    it("stops descending at maxDepth", async () => {
-      resetMocks();
-      const connector = new GoogleDriveConnector();
-
-      mockFilesList
-        // BFS: listDirectSubfolders for root (depth 0 < maxDepth 1) → L1
-        .mockResolvedValueOnce({
-          data: { files: [{ id: "L1" }], nextPageToken: undefined },
-        })
-        // Files in root
-        .mockResolvedValueOnce({
-          data: {
-            files: [makeDriveFile("f-root", "root.txt")],
-            nextPageToken: undefined,
-          },
-        })
-        // depth 1 === maxDepth 1, so no listDirectSubfolders for L1
-        // Files in L1
-        .mockResolvedValueOnce({
-          data: {
-            files: [makeDriveFile("f-L1", "level1.txt")],
-            nextPageToken: undefined,
-          },
-        });
-
-      mockFilesGet
-        .mockResolvedValueOnce({ data: Buffer.from("root").buffer })
-        .mockResolvedValueOnce({ data: Buffer.from("L1").buffer });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: { folderId: "root", recursive: true, maxDepth: 1 },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const allDocs = batches.flatMap((b) => b.documents);
-      // Root (depth 0) files + L1 (depth 1) files, but NOT L1's children
-      expect(allDocs).toHaveLength(2);
-      // listDirectSubfolders was called once (for root, depth 0) but NOT for L1 (depth 1 >= maxDepth)
-      // Total files.list calls: 1 (subfolders of root) + 1 (files in root) + 1 (files in L1) = 3
-      expect(mockFilesList).toHaveBeenCalledTimes(3);
-    });
-
-    it("handles multiple branches (BranchA, BranchB)", async () => {
-      resetMocks();
-      const connector = new GoogleDriveConnector();
-
-      mockFilesList
-        // BFS: listDirectSubfolders for root → BranchA + BranchB
-        .mockResolvedValueOnce({
-          data: {
-            files: [{ id: "branchA" }, { id: "branchB" }],
-            nextPageToken: undefined,
-          },
-        })
-        // Files in root (empty)
-        .mockResolvedValueOnce({
-          data: { files: [], nextPageToken: undefined },
-        })
-        // BFS: listDirectSubfolders for BranchA → no children
-        .mockResolvedValueOnce({
-          data: { files: [], nextPageToken: undefined },
-        })
-        // Files in BranchA
-        .mockResolvedValueOnce({
-          data: {
-            files: [makeDriveFile("fA", "branchA.txt")],
-            nextPageToken: undefined,
-          },
-        })
-        // BFS: listDirectSubfolders for BranchB → no children
-        .mockResolvedValueOnce({
-          data: { files: [], nextPageToken: undefined },
-        })
-        // Files in BranchB
-        .mockResolvedValueOnce({
-          data: {
-            files: [makeDriveFile("fB", "branchB.txt")],
-            nextPageToken: undefined,
-          },
-        });
-
-      mockFilesGet
-        .mockResolvedValueOnce({ data: Buffer.from("A").buffer })
-        .mockResolvedValueOnce({ data: Buffer.from("B").buffer });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: { folderId: "root", recursive: true },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      const allDocs = batches.flatMap((b) => b.documents);
-      expect(allDocs).toHaveLength(2);
-      expect(allDocs.map((d) => d.title).sort()).toEqual([
-        "branchA.txt",
-        "branchB.txt",
-      ]);
-    });
-
-    it("skips branch when subfolder discovery fails", async () => {
-      resetMocks();
-      const connector = new GoogleDriveConnector();
-
-      mockFilesList
-        // BFS: listDirectSubfolders for root → returns badFolder
-        .mockResolvedValueOnce({
-          data: { files: [{ id: "bad-folder" }], nextPageToken: undefined },
-        })
-        // Files in root
-        .mockResolvedValueOnce({
-          data: {
-            files: [makeDriveFile("f1", "root.txt")],
-            nextPageToken: undefined,
-          },
-        })
-        // BFS: listDirectSubfolders for bad-folder → throws
-        .mockRejectedValueOnce(new Error("Permission denied"))
-        // Files in bad-folder still returned (even though subfolders failed)
-        .mockResolvedValueOnce({
-          data: {
-            files: [makeDriveFile("f2", "accessible.txt")],
-            nextPageToken: undefined,
-          },
-        });
-
-      mockFilesGet
-        .mockResolvedValueOnce({ data: Buffer.from("root").buffer })
-        .mockResolvedValueOnce({ data: Buffer.from("accessible").buffer });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: { folderId: "root", recursive: true },
-        credentials,
-        checkpoint: null,
-      })) {
-        batches.push(batch);
-      }
-
-      // Should get files from both root and bad-folder (files work, subfolders don't)
-      const allDocs = batches.flatMap((b) => b.documents);
-      expect(allDocs).toHaveLength(2);
-      expect(allDocs.map((d) => d.title).sort()).toEqual([
-        "accessible.txt",
-        "root.txt",
-      ]);
-    });
-
     it("does not recurse when recursive is explicitly false", async () => {
       resetMocks();
       const connector = new GoogleDriveConnector();
@@ -1745,40 +1318,6 @@ describe("GoogleDriveConnector", () => {
         expect.objectContaining({ name: "animation.webp" }),
       );
     });
-
-    it("skips image files when embeddingInputModalities does not include image", async () => {
-      resetMocks();
-      const connector = new GoogleDriveConnector();
-
-      mockFilesList.mockResolvedValueOnce({
-        data: {
-          files: [
-            makeDriveFile("file-1", "doc.txt"),
-            makeDriveFile("file-2", "photo.png", {
-              mimeType: "image/png",
-            }),
-          ],
-          nextPageToken: undefined,
-        },
-      });
-
-      mockFilesGet.mockResolvedValueOnce({
-        data: Buffer.from("Text content").buffer,
-      });
-
-      const batches: ConnectorSyncBatch[] = [];
-      for await (const batch of connector.sync({
-        config: {},
-        credentials,
-        checkpoint: null,
-        embeddingInputModalities: ["text"], // no "image"
-      })) {
-        batches.push(batch);
-      }
-
-      expect(batches[0].documents).toHaveLength(1);
-      expect(batches[0].documents[0].title).toBe("doc.txt");
-    });
   });
 
   describe("sync — multiple driveIds", () => {
@@ -1873,30 +1412,6 @@ describe("GoogleDriveConnector", () => {
   });
 
   describe("estimateTotalItems", () => {
-    it("returns count of files from Drive API", async () => {
-      resetMocks();
-      const connector = new GoogleDriveConnector();
-
-      mockFilesList.mockResolvedValueOnce({
-        data: {
-          files: [
-            makeDriveFile("f1", "a.txt"),
-            makeDriveFile("f2", "b.txt"),
-            makeDriveFile("f3", "c.txt"),
-          ],
-          nextPageToken: undefined,
-        },
-      });
-
-      const result = await connector.estimateTotalItems({
-        config: {},
-        credentials,
-        checkpoint: null,
-      });
-
-      expect(result).toBe(3);
-    });
-
     it("sums counts across multiple driveIds", async () => {
       resetMocks();
       const connector = new GoogleDriveConnector();

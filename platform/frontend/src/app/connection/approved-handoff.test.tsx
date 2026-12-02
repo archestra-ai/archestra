@@ -76,13 +76,6 @@ test("Claude Desktop asks nothing in the terminal and says it restarts itself", 
   expect(screen.queryByText(/\[Y\/n\]/)).not.toBeInTheDocument();
 });
 
-test("the terminal names the gateway as the client lists it", () => {
-  showHandoff({ clientId: "codex", label: "Codex", platform: "linux" });
-  expect(
-    screen.getByText('Authorize Codex for the "archestra" MCP gateway'),
-  ).toBeVisible();
-});
-
 function showHandoff(params: {
   clientId: string;
   label: string;

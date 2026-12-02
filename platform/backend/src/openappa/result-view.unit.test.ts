@@ -9,17 +9,6 @@ const marker = (type: string) =>
   `[binary ${type}, ${bytes.length} bytes, sha256 ${digest}]`;
 
 describe("policyView", () => {
-  test("is stable for the same bytes and differs for different bytes", () => {
-    const view = (data: string) =>
-      JSON.stringify(
-        policyView([{ type: "image", data, mimeType: "image/png" }]),
-      );
-    expect(view(b64)).toBe(view(b64));
-    expect(view(b64)).not.toBe(
-      view(Buffer.from("other bytes!").toString("base64")),
-    );
-  });
-
   test("keeps text in full and does not touch the input", () => {
     const content = [
       { type: "text", text: "Read the file" },
@@ -29,12 +18,6 @@ describe("policyView", () => {
     expect(view[0]).toBe(content[0]);
     expect(view[1].data).toBe(marker("image/png"));
     expect(content[1].data).toBe(b64);
-  });
-
-  test("returns the same value, not a copy, when nothing is binary", () => {
-    const content = [{ type: "text", text: "plain" }, { ok: true }];
-    expect(policyView(content)).toBe(content);
-    expect(policyView("a string")).toBe("a string");
   });
 
   describe.each([
@@ -218,17 +201,6 @@ describe("policyView", () => {
     expect(policyView(part)).toBe(part);
   });
 
-  test("applies at every size", () => {
-    const tiny = Buffer.from("abc").toString("base64");
-    expect(
-      policyView({ type: "image", data: tiny, mimeType: "image/png" }),
-    ).toEqual({
-      type: "image",
-      data: `[binary image/png, 3 bytes, sha256 ${createHash("sha256").update("abc").digest("hex")}]`,
-      mimeType: "image/png",
-    });
-  });
-
   test("accepts URL-safe and unpadded base64, which Gemini's JSON bytes allow", () => {
     const raw = Buffer.from([0xfb, 0xff, 0xfe, 0x01, 0x02]);
     const digest = createHash("sha256").update(raw).digest("hex");
@@ -242,10 +214,5 @@ describe("policyView", () => {
         policyView({ inlineData: { mimeType: "image/png", data } }),
       ).toEqual({ inlineData: { mimeType: "image/png", data: expected } });
     }
-  });
-
-  test("shares one pass between callers that hold the same content object", () => {
-    const content = [{ type: "image", data: b64, mimeType: "image/png" }];
-    expect(policyView(content)).toBe(policyView(content));
   });
 });

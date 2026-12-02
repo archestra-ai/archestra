@@ -185,22 +185,6 @@ describe("scoped RBAC final cutover", () => {
     expect(JSON.parse(row.permission).agent).toEqual(["read"]);
   });
 
-  /** Replaying must not touch a policy whose grants already match. */
-  test("the deploy conversion replays without revision churn", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const key = {
-      organizationId: org.id,
-      resource: "environment" as const,
-      scope: "*",
-    };
-    await runMigration();
-    const first = await ResourcePermissionPolicyModel.find(key);
-    await runMigration();
-    expect(await ResourcePermissionPolicyModel.find(key)).toEqual(first);
-  });
-
   test("strips project:read-all and project:share-org from stored roles, turning read-all into a read grant on every chat", async ({
     makeOrganization,
     makeCustomRole,

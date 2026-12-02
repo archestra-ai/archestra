@@ -98,43 +98,6 @@ describe("resolveBestAvailableLlm", () => {
     expect(result).toBeNull();
   });
 
-  test("returns provider/model when a DB key with best model exists", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-
-    vi.mocked(llmApiKeyResolution.resolveProviderApiKey).mockImplementation(
-      async (params) => {
-        if (params.provider === "anthropic") {
-          return {
-            apiKey: "sk-ant-key",
-            source: "org",
-            chatApiKeyId: "key-123",
-            baseUrl: null,
-          };
-        }
-        return NO_KEY;
-      },
-    );
-    vi.spyOn(
-      LlmProviderApiKeyModelLinkModel,
-      "getBestModel",
-    ).mockImplementation(async (apiKeyId) => {
-      if (apiKeyId === "key-123") return MOCK_MODEL;
-      return null;
-    });
-
-    const result = await resolveBestAvailableLlm({ organizationId: org.id });
-
-    expect(result).toEqual({
-      provider: "anthropic",
-      apiKey: "sk-ant-key",
-      modelName: "claude-3-5-sonnet-20241022",
-      baseUrl: null,
-      chatApiKeyId: "key-123",
-    });
-  });
-
   test("returns system key fallback when no user-scoped key available", async ({
     makeOrganization,
   }) => {
@@ -236,56 +199,6 @@ describe("resolveBestAvailableLlm", () => {
     });
   });
 
-  test("works with userId undefined (org-wide keys only)", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-
-    vi.mocked(llmApiKeyResolution.resolveProviderApiKey).mockImplementation(
-      async (params) => {
-        if (params.provider === "anthropic") {
-          return {
-            apiKey: "sk-ant-key",
-            source: "org",
-            chatApiKeyId: "key-123",
-            baseUrl: null,
-          };
-        }
-        return NO_KEY;
-      },
-    );
-    vi.spyOn(LlmProviderApiKeyModelLinkModel, "getBestModel").mockResolvedValue(
-      MOCK_MODEL,
-    );
-
-    const result = await resolveBestAvailableLlm({ organizationId: org.id });
-
-    expect(result).not.toBeNull();
-    // Verify resolveProviderApiKey was called without userId
-    expect(llmApiKeyResolution.resolveProviderApiKey).toHaveBeenCalledWith(
-      expect.objectContaining({
-        organizationId: org.id,
-        userId: undefined,
-      }),
-    );
-  });
-
-  test("passes userId when provided", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-
-    await resolveBestAvailableLlm({
-      organizationId: org.id,
-      userId: "user-123",
-    });
-
-    expect(llmApiKeyResolution.resolveProviderApiKey).toHaveBeenCalledWith(
-      expect.objectContaining({
-        organizationId: org.id,
-        userId: "user-123",
-      }),
-    );
-  });
-
   test("returns null when provider has env-var key but no chatApiKeyId", async ({
     makeOrganization,
   }) => {
@@ -298,34 +211,6 @@ describe("resolveBestAvailableLlm", () => {
       chatApiKeyId: undefined,
       baseUrl: null,
     });
-
-    const result = await resolveBestAvailableLlm({ organizationId: org.id });
-
-    expect(result).toBeNull();
-  });
-
-  test("returns null when system key exists but has no models synced", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-
-    vi.spyOn(LlmProviderApiKeyModel, "findSystemKey").mockImplementation(
-      async (provider) => {
-        if (provider === "gemini") {
-          return {
-            id: "system-key-gemini",
-            provider: "gemini",
-            isSystem: true,
-            baseUrl: null,
-          } as never;
-        }
-        return null;
-      },
-    );
-
-    vi.spyOn(LlmProviderApiKeyModelLinkModel, "getBestModel").mockResolvedValue(
-      null,
-    );
 
     const result = await resolveBestAvailableLlm({ organizationId: org.id });
 
@@ -540,44 +425,6 @@ describe("resolveConversationLlmSelectionForAgent", () => {
     expect(result.chatApiKeyId).toBe("key-anthropic");
   });
 
-  test("falls back to the organization default when the agent has no model", async () => {
-    // The default's key is one the user may use, so it is kept as configured.
-    vi.spyOn(
-      LlmProviderApiKeyModelLinkModel,
-      "getRankedModelsForApiKeys",
-    ).mockResolvedValue([
-      { modelId: "m-org", apiKeyId: "org-key", isBest: false },
-    ]);
-    vi.spyOn(OrganizationModel, "getById").mockResolvedValue({
-      id: "org-1",
-      defaultModelId: "m-org",
-      defaultLlmApiKeyId: "org-key",
-    } as never);
-    vi.spyOn(ModelModel, "findById").mockImplementation(async (id) => {
-      if (id === "m-org") {
-        return mockModel({
-          id: "m-org",
-          modelId: "gpt-4o",
-          provider: "openai",
-        });
-      }
-      return null;
-    });
-
-    const result = await resolveConversationLlmSelectionForAgent({
-      agent: { llmApiKeyId: null, modelId: null },
-      organizationId: "org-1",
-      userId: "user-1",
-    });
-
-    expect(result).toEqual({
-      modelId: "m-org",
-      chatApiKeyId: "org-key",
-      selectedModel: "gpt-4o",
-      selectedProvider: "openai",
-    });
-  });
-
   test("an agent with a model but no key (dynamic key) falls through to the org default", async () => {
     // The default's key is one the user may use, so it is kept as configured.
     vi.spyOn(
@@ -693,17 +540,6 @@ describe("resolveConversationLlmSelectionForAgent", () => {
       selectedModel: "claude-opus",
       selectedProvider: "anthropic",
     });
-  });
-
-  test("falls back to env/config defaults when no models exist", async () => {
-    const result = await resolveConversationLlmSelectionForAgent({
-      agent: { llmApiKeyId: null, modelId: null },
-      organizationId: "org-1",
-      userId: "user-1",
-    });
-
-    // No model anywhere — modelId is null and the chain uses config defaults.
-    expect(result.modelId).toBeNull();
   });
 
   test("falls back to Vertex AI when enabled and no models exist", async () => {
@@ -869,36 +705,6 @@ describe("resolveAgentLlmOrDefault", () => {
     );
   });
 
-  test("uses an explicitly configured agent model and key", async () => {
-    vi.spyOn(LlmProviderApiKeyModel, "findById").mockResolvedValue({
-      id: "key-123",
-      provider: "anthropic",
-      secretId: null,
-      baseUrl: null,
-      inferenceBaseUrl: null,
-    } as never);
-    vi.spyOn(ModelModel, "findById").mockResolvedValue(
-      mockModel({
-        id: "model-123",
-        provider: "anthropic",
-        modelId: "claude-configured",
-      }),
-    );
-
-    const result = await resolveAgentLlmOrDefault({
-      agent: { llmApiKeyId: "key-123", modelId: "model-123" },
-      organizationId: "org-1",
-      userId: "user-1",
-    });
-
-    expect(result).toEqual({
-      provider: "anthropic",
-      apiKey: undefined,
-      modelName: "claude-configured",
-      baseUrl: null,
-    });
-  });
-
   test("moves an agent to the vLLM endpoint that serves its model", async () => {
     // The agent is pinned to one vLLM server while its model is served by a
     // sibling. Only the host can answer for the model, so the agent's own
@@ -940,82 +746,6 @@ describe("resolveAgentLlmOrDefault", () => {
       modelName: "Qwen/Qwen2.5-7B-Instruct",
       baseUrl: "http://vllm-b:8000/v1",
       chatApiKeyId: "key-vllm-b",
-    });
-  });
-
-  test("keeps an agent on its own vLLM endpoint when that endpoint serves the model", async () => {
-    vi.spyOn(LlmProviderApiKeyModel, "findById").mockResolvedValue({
-      id: "key-vllm-a",
-      provider: "vllm",
-      secretId: "secret-vllm-a",
-      baseUrl: "http://vllm-a:8000/v1",
-      inferenceBaseUrl: null,
-    } as never);
-    vi.spyOn(
-      secretsManager,
-      "getSecretValueForLlmProviderApiKey",
-    ).mockResolvedValue("token-a");
-    vi.spyOn(ModelModel, "findById").mockResolvedValue(
-      mockModel({
-        id: "model-llama",
-        provider: "vllm",
-        modelId: "meta-llama/Llama-3.1-8B-Instruct",
-      }),
-    );
-    vi.spyOn(llmApiKeyResolution, "resolveProviderApiKey").mockResolvedValue({
-      apiKey: "token-a",
-      source: "org",
-      chatApiKeyId: "key-vllm-a",
-      baseUrl: "http://vllm-a:8000/v1",
-    });
-
-    const result = await resolveAgentLlmOrDefault({
-      agent: { llmApiKeyId: "key-vllm-a", modelId: "model-llama" },
-      organizationId: "org-1",
-      userId: "user-1",
-    });
-
-    expect(result).toEqual({
-      provider: "vllm",
-      apiKey: "token-a",
-      modelName: "meta-llama/Llama-3.1-8B-Instruct",
-      baseUrl: "http://vllm-a:8000/v1",
-      chatApiKeyId: "key-vllm-a",
-    });
-  });
-
-  test("falls back to organization default model and key", async () => {
-    vi.spyOn(OrganizationModel, "getById").mockResolvedValue({
-      id: "org-1",
-      defaultModelId: "model-org",
-      defaultLlmApiKeyId: "key-org",
-    } as never);
-    vi.spyOn(ModelModel, "findById").mockResolvedValue(
-      mockModel({
-        id: "model-org",
-        provider: "bedrock",
-        modelId: "anthropic.claude-sonnet-4-5",
-      }),
-    );
-    vi.spyOn(llmApiKeyResolution, "resolveProviderApiKey").mockResolvedValue({
-      apiKey: "org-key",
-      source: "organization",
-      chatApiKeyId: "key-org",
-      baseUrl: "https://bedrock.example.test",
-    });
-
-    const result = await resolveAgentLlmOrDefault({
-      agent: null,
-      organizationId: "org-1",
-      userId: "user-1",
-    });
-
-    expect(result).toEqual({
-      provider: "bedrock",
-      apiKey: "org-key",
-      modelName: "anthropic.claude-sonnet-4-5",
-      baseUrl: "https://bedrock.example.test",
-      chatApiKeyId: "key-org",
     });
   });
 

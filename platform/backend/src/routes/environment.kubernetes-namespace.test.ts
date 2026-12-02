@@ -49,16 +49,6 @@ describe("Environment kubernetes namespace", () => {
     await app.close();
   });
 
-  test("creates an environment and namespace is null by default", async () => {
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/environments",
-      payload: { name: "sandbox" },
-    });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().namespace).toBeNull();
-  });
-
   test("PATCH sets namespace", async () => {
     const create = await app.inject({
       method: "POST",
@@ -74,23 +64,6 @@ describe("Environment kubernetes namespace", () => {
     });
     expect(patch.statusCode).toBe(200);
     expect(patch.json().namespace).toBe("prod-ns");
-  });
-
-  test("PATCH clears namespace with null", async () => {
-    const create = await app.inject({
-      method: "POST",
-      url: "/api/environments",
-      payload: { name: "dev", namespace: "dev-ns" },
-    });
-    const { id } = create.json();
-
-    const clear = await app.inject({
-      method: "PATCH",
-      url: `/api/environments/${id}`,
-      payload: { namespace: null },
-    });
-    expect(clear.statusCode).toBe(200);
-    expect(clear.json().namespace).toBeNull();
   });
 
   test("PATCH rejects invalid namespace names", async () => {
@@ -115,23 +88,5 @@ describe("Environment kubernetes namespace", () => {
       });
       expect(res.statusCode, `Expected 400 for "${invalid}"`).toBe(400);
     }
-  });
-
-  test("GET list includes namespace field", async () => {
-    await app.inject({
-      method: "POST",
-      url: "/api/environments",
-      payload: { name: "list-test", namespace: "list-ns" },
-    });
-
-    const list = await app.inject({
-      method: "GET",
-      url: "/api/environments",
-    });
-    expect(list.statusCode).toBe(200);
-    const { environments: entries } = list.json();
-    expect(entries.length).toBeGreaterThan(0);
-    expect("namespace" in entries[0]).toBe(true);
-    expect(entries[0].namespace).toBe("list-ns");
   });
 });

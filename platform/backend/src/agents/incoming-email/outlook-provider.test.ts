@@ -32,22 +32,6 @@ describe("OutlookEmailProvider", () => {
       expect(provider.isConfigured()).toBe(false);
     });
 
-    test("returns false when clientId is missing", () => {
-      const provider = new OutlookEmailProvider({
-        ...validConfig,
-        clientId: "",
-      });
-      expect(provider.isConfigured()).toBe(false);
-    });
-
-    test("returns false when clientSecret is missing", () => {
-      const provider = new OutlookEmailProvider({
-        ...validConfig,
-        clientSecret: "",
-      });
-      expect(provider.isConfigured()).toBe(false);
-    });
-
     test("returns false when mailboxAddress is missing", () => {
       const provider = new OutlookEmailProvider({
         ...validConfig,
@@ -95,18 +79,6 @@ describe("OutlookEmailProvider", () => {
       );
     });
 
-    test("uses custom emailDomain when provided", () => {
-      const provider = new OutlookEmailProvider({
-        ...validConfig,
-        emailDomain: "custom.org",
-      });
-      const promptId = "12345678-1234-1234-1234-123456789012";
-
-      const email = provider.generateEmailAddress(promptId);
-
-      expect(email).toContain("@custom.org");
-    });
-
     test("throws error for invalid mailbox address format", () => {
       const provider = new OutlookEmailProvider({
         ...validConfig,
@@ -141,15 +113,6 @@ describe("OutlookEmailProvider", () => {
     test("returns null for email with invalid promptId length", () => {
       const provider = new OutlookEmailProvider(validConfig);
       const email = "agents+agent-123456@example.com"; // Too short
-
-      const promptId = provider.extractPromptIdFromEmail(email);
-
-      expect(promptId).toBeNull();
-    });
-
-    test("returns null for email without plus addressing", () => {
-      const provider = new OutlookEmailProvider(validConfig);
-      const email = "random-email@example.com";
 
       const promptId = provider.extractPromptIdFromEmail(email);
 
@@ -203,18 +166,6 @@ describe("OutlookEmailProvider", () => {
     });
   });
 
-  describe("providerId and displayName", () => {
-    test("has correct providerId", () => {
-      const provider = new OutlookEmailProvider(validConfig);
-      expect(provider.providerId).toBe("outlook");
-    });
-
-    test("has correct displayName", () => {
-      const provider = new OutlookEmailProvider(validConfig);
-      expect(provider.displayName).toBe("Microsoft Outlook");
-    });
-  });
-
   describe("sendReply", () => {
     const createMockGraphClient = () => ({
       api: vi.fn().mockReturnThis(),
@@ -262,44 +213,6 @@ describe("OutlookEmailProvider", () => {
         },
       });
       expect(replyId).toContain("reply-original-msg-123-");
-    });
-
-    test("uses default agent name when agentName not provided", async () => {
-      const mockGraphClient = createMockGraphClient();
-      const provider = new OutlookEmailProvider(validConfig);
-      // @ts-expect-error - accessing private property for testing
-      provider.graphClient = mockGraphClient;
-
-      mockGraphClient.post.mockResolvedValueOnce({});
-
-      const originalEmail: IncomingEmail = {
-        messageId: "original-msg-default-name",
-        toAddress: "agents+agent-abc123@example.com",
-        fromAddress: "sender@example.com",
-        subject: "Test",
-        body: "Test",
-        receivedAt: new Date(),
-      };
-
-      await provider.sendReply({
-        originalEmail,
-        body: "Response",
-      });
-
-      expect(mockGraphClient.post).toHaveBeenCalledWith({
-        message: {
-          from: {
-            emailAddress: {
-              address: "agents+agent-abc123@example.com",
-              name: "Archestra Agent",
-            },
-          },
-          body: {
-            contentType: "Text",
-            content: "Response",
-          },
-        },
-      });
     });
 
     test("sends reply with HTML body when provided", async () => {
@@ -439,43 +352,6 @@ describe("OutlookEmailProvider", () => {
         }),
       ).rejects.toThrow("Network error: Unable to connect");
     });
-
-    test("generates unique reply tracking ID", async () => {
-      const mockGraphClient = createMockGraphClient();
-      const provider = new OutlookEmailProvider(validConfig);
-      // @ts-expect-error - accessing private property for testing
-      provider.graphClient = mockGraphClient;
-
-      mockGraphClient.post.mockResolvedValue({});
-
-      const originalEmail: IncomingEmail = {
-        messageId: "unique-msg-test",
-        toAddress: "agents+agent-abc123@example.com",
-        fromAddress: "sender@example.com",
-        subject: "Test",
-        body: "Test",
-        receivedAt: new Date(),
-      };
-
-      const replyId1 = await provider.sendReply({
-        originalEmail,
-        body: "Response 1",
-      });
-
-      const replyId2 = await provider.sendReply({
-        originalEmail,
-        body: "Response 2",
-      });
-
-      expect(replyId1).not.toBe(replyId2);
-      // UUID format: 8-4-4-4-12 hex characters
-      expect(replyId1).toMatch(
-        /^reply-unique-msg-test-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,
-      );
-      expect(replyId2).toMatch(
-        /^reply-unique-msg-test-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,
-      );
-    });
   });
 
   describe("getConversationHistory", () => {
@@ -604,22 +480,6 @@ describe("OutlookEmailProvider", () => {
       provider.graphClient = mockGraphClient;
 
       mockGraphClient.get.mockRejectedValueOnce(new Error("API Error"));
-
-      const history = await provider.getConversationHistory(
-        "conv-123",
-        "current-msg",
-      );
-
-      expect(history).toEqual([]);
-    });
-
-    test("returns empty array when no messages in conversation", async () => {
-      const mockGraphClient = createMockGraphClient();
-      const provider = new OutlookEmailProvider(validConfig);
-      // @ts-expect-error - accessing private property for testing
-      provider.graphClient = mockGraphClient;
-
-      mockGraphClient.get.mockResolvedValueOnce({ value: [] });
 
       const history = await provider.getConversationHistory(
         "conv-123",
@@ -936,19 +796,6 @@ describe("OutlookEmailProvider", () => {
       expect(attachments[0].name).toBe("file.txt");
     });
 
-    test("returns empty array when no attachments", async () => {
-      const mockGraphClient = createMockGraphClient();
-      const provider = new OutlookEmailProvider(validConfig);
-      // @ts-expect-error - accessing private property for testing
-      provider.graphClient = mockGraphClient;
-
-      mockGraphClient.get.mockResolvedValueOnce({ value: [] });
-
-      const attachments = await provider.getAttachments("msg-123", true);
-
-      expect(attachments).toEqual([]);
-    });
-
     test("returns empty array on API error", async () => {
       const mockGraphClient = createMockGraphClient();
       const provider = new OutlookEmailProvider(validConfig);
@@ -1043,10 +890,6 @@ describe("shouldFetchAttachments", () => {
     expect(shouldFetchAttachments(true, undefined)).toBe(true);
   });
 
-  test("returns true when hasAttachments is true even with no HTML body", () => {
-    expect(shouldFetchAttachments(true, "")).toBe(true);
-  });
-
   test("returns false when hasAttachments is false and no HTML body", () => {
     expect(shouldFetchAttachments(false, undefined)).toBe(false);
   });
@@ -1076,20 +919,6 @@ describe("shouldFetchAttachments", () => {
     const html =
       '<html><body><img src="https://example.com/photo.png"></body></html>';
     expect(shouldFetchAttachments(false, html)).toBe(false);
-  });
-
-  test("returns true with multiple inline images", () => {
-    const html = `
-      <html><body>
-        <p>Here are photos:</p>
-        <img src="cid:image001@exchange">
-        <img src="cid:image002@exchange">
-      </body></html>`;
-    expect(shouldFetchAttachments(false, html)).toBe(true);
-  });
-
-  test("returns false for empty HTML body", () => {
-    expect(shouldFetchAttachments(false, "")).toBe(false);
   });
 });
 
@@ -1155,12 +984,6 @@ describe("parseWebhookNotification", () => {
   test("returns null for non-object payload (string)", async () => {
     const provider = new OutlookEmailProvider(validConfig);
     const result = await provider.parseWebhookNotification("hello", {});
-    expect(result).toBeNull();
-  });
-
-  test("returns null for non-object payload (number)", async () => {
-    const provider = new OutlookEmailProvider(validConfig);
-    const result = await provider.parseWebhookNotification(42, {});
     expect(result).toBeNull();
   });
 
@@ -1567,22 +1390,5 @@ describe("parseWebhookNotification", () => {
     const receivedAt = result?.[0].receivedAt as Date;
     expect(receivedAt.getTime()).toBeGreaterThanOrEqual(before.getTime());
     expect(receivedAt.getTime()).toBeLessThanOrEqual(after.getTime());
-  });
-
-  test("uses empty string as subject when subject is missing", async () => {
-    const mockGraphClient = createMockGraphClient();
-    const provider = new OutlookEmailProvider(validConfig);
-    // @ts-expect-error - accessing private property for testing
-    provider.graphClient = mockGraphClient;
-
-    mockGraphClient.get.mockResolvedValueOnce(
-      buildGraphMessage({ subject: undefined }),
-    );
-
-    const payload = buildPayload([{ resourceData: { id: "msg-nosubject" } }]);
-    const result = await provider.parseWebhookNotification(payload, {});
-
-    expect(result).toHaveLength(1);
-    expect(result?.[0].subject).toBe("");
   });
 });

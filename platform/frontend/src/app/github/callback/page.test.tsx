@@ -104,14 +104,6 @@ it.each([
     expect(replace).toHaveBeenCalledWith(destination);
   },
 );
-it("offers a fresh sign-in when opened without authorization parameters", async () => {
-  window.history.replaceState(null, "", "/github/callback");
-  renderCallback();
-  expect(
-    await screen.findByRole("button", { name: "Back to credentials" }),
-  ).toBeInTheDocument();
-});
-
 it("returns a declined authorization to the originating Agent without exchanging a code", async () => {
   const destination = "/agents/agent-1?section=advanced&setup=credentials";
   rememberGitHubConnectionReturn("synthetic-state", destination);

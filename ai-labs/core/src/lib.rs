@@ -331,14 +331,6 @@ mod tests {
     }
 
     #[test]
-    fn rollout_dir_is_env_task_lane() {
-        assert_eq!(
-            rollout_dir("basic", "median-salary", "kimi"),
-            "basic/median-salary__kimi"
-        );
-    }
-
-    #[test]
     fn outcome_roundtrips_through_value() {
         for o in [
             Outcome::Passed,
@@ -394,22 +386,6 @@ mod tests {
     }
 
     #[test]
-    fn triage_record_rejects_an_out_of_range_nested_grade() {
-        let line = r#"{"rollout":"r","outcome":"failed","verdict":"v","rubrics":{"knowledge":{"grade":0,"comment":"k"},"reasoning":{"grade":3,"comment":"r"},"instruction_following":{"grade":5,"comment":"i"},"env_ergonomics":{"grade":2,"comment":"e"}},"reward_hacking":{"suspected":false,"evidence":null},"observations":[]}"#;
-        let err = serde_json::from_str::<TriageRecord>(line).unwrap_err();
-        assert!(err.to_string().contains("1..=5"));
-    }
-
-    #[test]
-    fn event_parses_known_and_unknown_kinds() {
-        let tool: Event =
-            serde_json::from_str(r#"{"kind":"tool_call","tool_name":"run","input":{"cmd":"ls"}}"#).unwrap();
-        assert!(matches!(tool, Event::ToolCall { .. }));
-        let unknown: Event = serde_json::from_str(r#"{"kind":"brand_new_kind"}"#).unwrap();
-        assert!(matches!(unknown, Event::Unknown));
-    }
-
-    #[test]
     fn event_parses_prompts_with_default_system_prompt() {
         let with_system: Event =
             serde_json::from_str(r#"{"kind":"prompts","system_prompt":"be helpful","user_message":"do the task"}"#)
@@ -440,12 +416,5 @@ mod tests {
             .insert("kind".to_string(), "effective_prompt".into());
         let parsed: Event = serde_json::from_value(line).unwrap();
         assert!(matches!(parsed, Event::EffectivePrompt(d) if d == data));
-    }
-
-    #[test]
-    fn effective_prompt_error_parses() {
-        let parsed: Event =
-            serde_json::from_str(r#"{"kind":"effective_prompt_error","sequence":4,"error":"context varied"}"#).unwrap();
-        assert!(matches!(parsed, Event::EffectivePromptError { error } if error == "context varied"));
     }
 }

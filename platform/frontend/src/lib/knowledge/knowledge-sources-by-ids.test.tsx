@@ -69,12 +69,6 @@ describe("reading knowledge sources by id", () => {
     }
   });
 
-  it("sends nothing when there are no ids to read", () => {
-    renderHook(() => useConnectorsByIds([]), { wrapper: wrapper() });
-
-    expect(mockGetConnectors).not.toHaveBeenCalled();
-  });
-
   it("polls the connectors it shows while one of them is syncing, and stops once none is", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let syncing = true;

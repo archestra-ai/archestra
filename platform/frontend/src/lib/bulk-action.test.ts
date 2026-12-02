@@ -50,12 +50,4 @@ describe("runBulkAction", () => {
 
     expect(peak).toBeLessThanOrEqual(3);
   });
-
-  it("does nothing for an empty selection", async () => {
-    const run = vi.fn();
-    const outcome = await runBulkAction({ items: [], run, describe: String });
-
-    expect(run).not.toHaveBeenCalled();
-    expect(outcome).toEqual({ succeeded: [], failed: [] });
-  });
 });

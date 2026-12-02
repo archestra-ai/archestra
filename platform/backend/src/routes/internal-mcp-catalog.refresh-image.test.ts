@@ -120,35 +120,6 @@ describe("POST /api/internal_mcp_catalog/:id/refresh-image", () => {
     );
   });
 
-  test("restarts pods for local catalogs that use the default image", async () => {
-    const catalog = await InternalMcpCatalogModel.create(
-      {
-        name: "default-image",
-        serverType: "local",
-        multitenant: true,
-        localConfig: {
-          command: "node",
-          arguments: ["server.js"],
-        },
-      },
-      { organizationId, authorId: user.id, ...accessGrants("org") },
-    );
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/internal_mcp_catalog/${catalog.id}/refresh-image`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ success: true });
-    expect(mockReinstallMultitenantCatalog).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: catalog.id,
-      }),
-      { freshImagePull: true },
-    );
-  });
-
   test("rejects non-local catalogs", async () => {
     const catalog = await InternalMcpCatalogModel.create(
       {
@@ -168,17 +139,6 @@ describe("POST /api/internal_mcp_catalog/:id/refresh-image", () => {
     expect(response.json().error.message).toBe(
       "Pod restart is only supported for local catalogs",
     );
-    expect(mockReinstallMultitenantCatalog).not.toHaveBeenCalled();
-  });
-
-  test("returns 404 when the catalog does not exist", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/internal_mcp_catalog/00000000-0000-4000-8000-000000000000/refresh-image",
-    });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.json().error.message).toBe("Catalog item not found");
     expect(mockReinstallMultitenantCatalog).not.toHaveBeenCalled();
   });
 

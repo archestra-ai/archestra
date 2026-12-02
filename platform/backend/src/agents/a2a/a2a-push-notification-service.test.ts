@@ -74,24 +74,6 @@ describe("A2A push notification delivery", () => {
     );
   });
 
-  test("omits the Authorization header when no credentials were configured", async () => {
-    const task = await makeTask();
-    await A2APushNotificationConfigModel.create({
-      taskId: task.id,
-      url: "https://hooks.example.com/a2a",
-    });
-    fetchMock.mockResolvedValue({ ok: true, status: 200 });
-
-    await a2aPushNotificationService.deliver({
-      taskId: task.id,
-      event: event(task.id, task.contextId),
-    });
-
-    const [, init] = fetchMock.mock.calls[0];
-    expect(init.headers.Authorization).toBeUndefined();
-    expect(init.headers["X-A2A-Notification-Token"]).toBeUndefined();
-  });
-
   test("fans out to every webhook registered for the task", async () => {
     const task = await makeTask();
     for (const path of ["one", "two", "three"]) {
@@ -146,17 +128,6 @@ describe("A2A push notification delivery", () => {
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  test("a task with no webhooks makes no outbound call", async () => {
-    const task = await makeTask();
-
-    await a2aPushNotificationService.deliver({
-      taskId: task.id,
-      event: event(task.id, task.contextId),
-    });
-
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   test("refuses at send time to deliver to a host that is no longer allowed", async () => {

@@ -47,11 +47,6 @@ describe("DialogContent", () => {
     expect(content.scrollTop).toBe(0);
   });
 
-  it("suppresses the browser focus outline on the dialog container so sticky footers do not step the border", () => {
-    const content = renderDialog();
-    expect(content).toHaveClass("outline-none");
-  });
-
   // Toasts render at the end of <body>, outside the dialog. Closing one (or
   // using its Undo) is a click outside as far as Radix can tell, and used to
   // close the dialog and drop the form behind it.

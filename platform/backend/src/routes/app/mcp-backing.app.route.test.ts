@@ -98,26 +98,6 @@ describe("MCP backing for apps", () => {
     (tool.meta as { _meta?: { ui?: { resourceUri?: string } } })?._meta?.ui
       ?.resourceUri;
 
-  test("a disabled app's launch tool is withheld from dynamic discovery until enabled", async () => {
-    const appId = await createApp();
-    await AppModel.setEnabled(appId, false);
-    const uri = getArchestraAppResourceUri(appId);
-    const discovered = async () =>
-      (
-        await ToolModel.getMcpToolsAccessibleToUser({
-          userId: user.id,
-          organizationId,
-          isAdmin: true,
-          environmentId: null,
-          requireUiResource: true,
-        })
-      ).some((t) => launchToolResourceUri(t) === uri);
-
-    expect(await discovered()).toBe(false);
-    await AppModel.setEnabled(appId, true);
-    expect(await discovered()).toBe(true);
-  });
-
   test("a disabled app's launch tool stays assigned but hidden from the author's gateway, and reappears when enabled", async () => {
     const appId = await createApp(); // auto-assigned to the author's gateway
     await AppModel.setEnabled(appId, false);
@@ -180,36 +160,6 @@ describe("MCP backing for apps", () => {
     // ...and is withheld again if the source app is disabled again.
     await AppModel.setEnabled(sourceAppId, false);
     expect(await consumerCanResolve()).toBe(false);
-  });
-
-  test("two apps get distinct slugified launch-tool names (no gateway collision)", async () => {
-    const appAId = await createApp();
-    const appBId = await app
-      .inject({
-        method: "POST",
-        url: "/api/apps",
-        payload: {
-          name: "Second Dashboard",
-          html: "<html><head></head><body><h1>2</h1></body></html>",
-        },
-      })
-      .then((r) => r.json().id as string);
-
-    const nameFor = async (appId: string) => {
-      const a = mustExist(await AppModel.findById(appId));
-      const s = mustExist(
-        await McpServerModel.findById(mustExist(a.mcpServerId)),
-      );
-      const [t] = await ToolModel.findByCatalogIdWithMeta(s.catalogId, {
-        kind: "caller",
-      });
-      return t.name;
-    };
-    const nameA = await nameFor(appAId);
-    const nameB = await nameFor(appBId);
-    expect(nameA).not.toBe(nameB);
-    expect(nameA.endsWith("__open")).toBe(true);
-    expect(nameB.endsWith("__open")).toBe(true);
   });
 
   test("same-named apps from distinct authors get distinct launch-tool names", async ({

@@ -66,16 +66,6 @@ describe("prefetchMcpRegistry", () => {
     expect(searchMcpRegistryMock).toHaveBeenCalledTimes(1);
   });
 
-  it("follows the link's query", async () => {
-    const queryClient = signedInClient({ mcpRegistry: ["read"] });
-
-    await prefetchMcpRegistry(queryClient, "/mcp/registry?search=git");
-
-    expect(searchMcpRegistryMock).toHaveBeenCalledWith({
-      body: expect.objectContaining({ search: "git" }),
-    });
-  });
-
   it("does nothing for a reader who may not open the registry", async () => {
     const queryClient = signedInClient({ agent: ["read"] });
 

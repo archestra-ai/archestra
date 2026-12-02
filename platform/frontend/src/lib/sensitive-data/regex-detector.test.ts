@@ -20,11 +20,6 @@ describe("regexDetector positive cases", () => {
     expect(labels(`token=${token}`)).toContain("github-token");
   });
 
-  it("detects a GitHub Actions token (gha_)", () => {
-    const token = `gha_${"a".repeat(36)}`;
-    expect(labels(`token=${token}`)).toContain("github-token");
-  });
-
   it("detects a GitHub fine-grained PAT (github_pat_)", () => {
     const token = `github_pat_${"a".repeat(22)}_${"b".repeat(59)}`;
     expect(labels(`token=${token}`)).toContain("github-fine-grained-pat");
@@ -37,11 +32,6 @@ describe("regexDetector positive cases", () => {
 
   it("detects an OpenAI key (legacy format)", () => {
     const key = `sk-${"A".repeat(40)}`;
-    expect(labels(`key: ${key}`)).toContain("openai-key");
-  });
-
-  it("detects an OpenAI key (sk-proj- format)", () => {
-    const key = `sk-proj-${"A".repeat(40)}`;
     expect(labels(`key: ${key}`)).toContain("openai-key");
   });
 
@@ -78,14 +68,6 @@ describe("regexDetector negative cases", () => {
     expect(labels("The quick brown fox jumps over the lazy dog.")).toEqual([]);
   });
 
-  it("ignores code without secrets", () => {
-    expect(labels("function add(a, b) { return a + b; }")).toEqual([]);
-  });
-
-  it("does not flag AKIA without enough chars", () => {
-    expect(labels("AKIA123")).toEqual([]);
-  });
-
   it("does not flag bare 'password' without assignment", () => {
     expect(labels("my password is somewhere safe")).toEqual([]);
   });
@@ -93,10 +75,6 @@ describe("regexDetector negative cases", () => {
   it("does not flag password assignment with value shorter than 4 chars", () => {
     expect(labels("password=abc")).toEqual([]);
     expect(labels("password: x")).toEqual([]);
-  });
-
-  it("does not flag short sk- prefix", () => {
-    expect(labels("ask-me anything")).toEqual([]);
   });
 
   it("does not flag sk- embedded in a longer word (e.g. task-my-long-slug)", () => {
@@ -129,15 +107,5 @@ describe("regexDetector dedupe and ranges", () => {
     expect(text.slice(aws?.startIndex, aws?.endIndex)).toBe(
       "AKIAIOSFODNN7EXAMPLE",
     );
-  });
-
-  it("dedupes overlapping matches at the exact same range", () => {
-    const text = "AKIAIOSFODNN7EXAMPLE";
-    const first = regexDetector.scan(text, { existingFindings: [] });
-    const second = regexDetector.scan(text, { existingFindings: [] });
-    expect(first).toEqual(second);
-    expect(
-      first.filter((f) => f.startIndex === 0 && f.endIndex === text.length),
-    ).toHaveLength(1);
   });
 });

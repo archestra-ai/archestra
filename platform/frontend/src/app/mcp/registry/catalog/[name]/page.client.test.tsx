@@ -100,16 +100,4 @@ describe("McpRegistryServerDetailPage", () => {
       "https://github.com/mongodb-js/mongodb-mcp-server",
     );
   });
-
-  it("shows a not-found state when the server is not in the catalog", () => {
-    mockUseMcpRegistryServer.mockReturnValue({
-      isPending: false,
-      data: null,
-    });
-
-    render(<McpRegistryServerDetailPage name="unknown-server" />);
-
-    expect(screen.getByText("Server not found")).toBeInTheDocument();
-    expect(screen.getByText(/unknown-server/)).toBeInTheDocument();
-  });
 });

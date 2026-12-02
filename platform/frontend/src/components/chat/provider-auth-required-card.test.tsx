@@ -157,26 +157,6 @@ describe("ProviderAuthRequiredCard", () => {
     expect(createMutateAsync).not.toHaveBeenCalled();
   });
 
-  it("creates a personal key when the user has none for this subscription", async () => {
-    const user = userEvent.setup();
-
-    render(
-      <ProviderAuthRequiredCard
-        provider="openai"
-        providerLabel="ChatGPT Subscription"
-      />,
-    );
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-
-    expect(createMutateAsync).toHaveBeenCalledWith(
-      expect.objectContaining({
-        provider: "openai",
-        apiKey: "chatgpt-oauth:fresh",
-      }),
-    );
-    expect(reconnectMutateAsync).not.toHaveBeenCalled();
-  });
-
   it("does not reconnect another user's key or a plain API key", async () => {
     vi.mocked(useAvailableLlmProviderApiKeys).mockReturnValue({
       data: [

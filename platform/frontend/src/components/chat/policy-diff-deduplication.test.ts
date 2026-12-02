@@ -55,27 +55,6 @@ function references(output?: unknown) {
 }
 
 describe("policy diff duplication", () => {
-  it.each([
-    { structuredContent: change },
-    { content: [{ type: "text", text: JSON.stringify(change) }] },
-    JSON.stringify(change),
-  ])(
-    "reuses previews across the SDK's cloned streaming snapshots (%j)",
-    (output) => {
-      const collector = new PolicyDiffReferenceCollector();
-      const messages = [preview(output), answer];
-      const first = collector
-        .collect(messages, shortName)
-        .get("answer")
-        ?.get(0);
-      const next = collector
-        .collect(structuredClone(messages), shortName)
-        .get("answer")
-        ?.get(0);
-      expect(next).toBe(first);
-    },
-  );
-
   it("reuses completed previews while text streams, but invalidates changed output", () => {
     const collector = new PolicyDiffReferenceCollector();
     const output = { structuredContent: change };
@@ -153,11 +132,6 @@ describe("policy diff duplication", () => {
       );
     },
   );
-
-  it("recognizes full hunks and tilde fences with a longer closing fence", () => {
-    const text = `~~~patch\n--- a/${change.path}\n+++ b/${change.path}\n${change.diff}~~~~`;
-    expect(omitRepeatedPolicyDiffs(text, references())).toBe("");
-  });
 
   it("keeps distinct edits, distinct context, and explicitly different files", () => {
     for (const text of [

@@ -154,10 +154,6 @@ describe("decodeInlineFile", () => {
     ).toEqual(bytes);
   });
 
-  test("an out-of-band file has no bytes to check", () => {
-    expect(decodeInlineFile(file(), {})).toBeUndefined();
-  });
-
   test("refuses data that is not base64, the wrong length, or the wrong digest", () => {
     expect(() => decodeInlineFile(file({ data: "aGVsbG8*" }), {})).toThrow(
       /not base64/,

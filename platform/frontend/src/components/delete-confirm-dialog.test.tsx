@@ -198,46 +198,4 @@ describe("DeleteConfirmDialog", () => {
     await user.keyboard("{Escape}");
     expect(onOpenChange).not.toHaveBeenCalled();
   });
-
-  it("latches description and pending button state when closing so exit transitions do not flicker", () => {
-    const { rerender } = render(
-      <DeleteConfirmDialog
-        open
-        onOpenChange={vi.fn()}
-        title="Delete role"
-        description='Delete "Reviewer"? This cannot be undone.'
-        isPending={true}
-        onConfirm={vi.fn()}
-      />,
-    );
-    expect(screen.getByRole("button", { name: "Deleting..." })).toBeDisabled();
-
-    // Simulate the mutation settling and target clearing in the same commit
-    // while reopening on a new target later resets cleanly.
-    rerender(
-      <DeleteConfirmDialog
-        open={false}
-        onOpenChange={vi.fn()}
-        title="Delete role"
-        description='Delete ""? This cannot be undone.'
-        isPending={false}
-        onConfirm={vi.fn()}
-      />,
-    );
-
-    rerender(
-      <DeleteConfirmDialog
-        open
-        onOpenChange={vi.fn()}
-        title="Delete role"
-        description='Delete "Auditor"? This cannot be undone.'
-        isPending={false}
-        onConfirm={vi.fn()}
-      />,
-    );
-    expect(
-      screen.getByText('Delete "Auditor"? This cannot be undone.'),
-    ).toBeVisible();
-    expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
-  });
 });

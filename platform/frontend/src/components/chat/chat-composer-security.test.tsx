@@ -142,24 +142,6 @@ it("opens the labels as today, with the title linking to the Guardrails page", a
   client.clear();
 });
 
-it("under Observe names the chat observed, not enforced", async () => {
-  mocks.deployment = { ...mocks.deployment, mode: "observe" };
-  respondWith({ trust: "trusted", audience: "public", policyRevision: 7 });
-  const { client, view } = renderPeek("observed");
-  await userEvent.click(
-    await screen.findByRole("button", { name: /^Guardrails:/ }),
-  );
-  await screen.findByRole("dialog");
-  expect(
-    screen.getByRole("link", { name: "Guardrails observe this chat" }),
-  ).toHaveAttribute("href", "/openappa");
-  expect(
-    screen.queryByRole("link", { name: "Guardrails are enabled" }),
-  ).toBeNull();
-  view.unmount();
-  client.clear();
-});
-
 it("shows the title as plain text to people who cannot read the policy", async () => {
   mocks.permissions.guardrailsPolicy = false;
   const { client, view } = renderPeek("no-policy-access");

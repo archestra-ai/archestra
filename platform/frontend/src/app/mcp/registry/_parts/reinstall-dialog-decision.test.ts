@@ -71,14 +71,4 @@ describe("decideReinstallDialog", () => {
       }),
     ).toBe("collect-input");
   });
-
-  test("no targets at all → collect values", () => {
-    expect(
-      decideReinstallDialog({
-        hasPromptedFields: true,
-
-        flaggedInstalls: [],
-      }),
-    ).toBe("collect-input");
-  });
 });

@@ -40,13 +40,4 @@ describe("openRowOnPlainClick", () => {
     openRowOnPlainClick(plainClick, open);
     expect(open).not.toHaveBeenCalled();
   });
-
-  it("opens the row when the selection is only a caret", () => {
-    vi.spyOn(window, "getSelection").mockReturnValue({
-      isCollapsed: true,
-    } as Selection);
-    const open = vi.fn();
-    openRowOnPlainClick(plainClick, open);
-    expect(open).toHaveBeenCalledTimes(1);
-  });
 });

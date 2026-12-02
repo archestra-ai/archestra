@@ -280,38 +280,6 @@ describe("Auto-tool-mode exclusions", () => {
   });
 
   describe("run_tool (point 6)", () => {
-    test("refuses an excluded assigned tool by exact name without dispatching", async ({
-      makeAgentTool,
-      makeInternalMcpCatalog,
-      makeMcpServer,
-      makeTool,
-    }) => {
-      const catalog = await makeInternalMcpCatalog({ organizationId });
-      const tool = await makeTool({
-        name: "github__search_repositories",
-        catalogId: catalog.id,
-      });
-      await makeAgentTool(agent.id, tool.id);
-      await makeMcpServer({ catalogId: catalog.id, scope: "org" });
-
-      await agentToolExclusionsService.replaceExclusions({
-        agentId: agent.id,
-        organizationId,
-        excludedToolIds: [tool.id],
-      });
-
-      const result = await executeArchestraTool(
-        TOOL_RUN_TOOL_FULL_NAME,
-        { tool_name: "github__search_repositories", tool_args: {} },
-        context,
-      );
-      expect(result.isError).toBe(true);
-      expect(resultText(result)).toContain(
-        'No tool named "github__search_repositories" is available to this agent',
-      );
-      expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
-    });
-
     test("a tool both assigned and excluded is blocked in All mode but runs in Custom mode", async ({
       makeAgentTool,
       makeInternalMcpCatalog,

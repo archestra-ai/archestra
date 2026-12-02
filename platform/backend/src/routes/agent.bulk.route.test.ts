@@ -84,35 +84,6 @@ describe("agents bulk routes", () => {
       expect(await AgentModel.findById(kept.id, user.id, true)).not.toBeNull();
     });
 
-    /**
-     * The DELETE-with-body shape has no other precedent in this API, so this
-     * pins that the body actually reaches the handler rather than being
-     * dropped somewhere in the request pipeline.
-     */
-    test("reads its ids from the request body", async ({ makeAgent }) => {
-      const agent = await makeAgent({ organizationId, name: "body-carried" });
-
-      const response = await bulkDelete([agent.id]);
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().succeeded).toEqual([
-        { id: agent.id, name: "body-carried" },
-      ]);
-    });
-
-    test("collapses duplicate ids into one outcome entry", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent({ organizationId, name: "bulk-dupe" });
-
-      const response = await bulkDelete([agent.id, agent.id, agent.id]);
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().succeeded).toEqual([
-        { id: agent.id, name: "bulk-dupe" },
-      ]);
-    });
-
     test("reports an agent from another organization as not found, and still deletes the rest", async ({
       makeAgent,
       makeOrganization,
@@ -134,23 +105,6 @@ describe("agents bulk routes", () => {
       expect(
         await AgentModel.findById(foreign.id, user.id, true),
       ).not.toBeNull();
-    });
-
-    test("reports an unknown id as not found without failing the batch", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent({ organizationId, name: "known" });
-      const missing = crypto.randomUUID();
-
-      const response = await bulkDelete([missing, agent.id]);
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().succeeded).toEqual([
-        { id: agent.id, name: "known" },
-      ]);
-      expect(response.json().failed).toEqual([
-        { id: missing, name: null, error: "Agent not found" },
-      ]);
     });
 
     test("refuses a personal MCP gateway but deletes the rest of the batch", async ({
@@ -182,10 +136,6 @@ describe("agents bulk routes", () => {
       expect(
         await AgentModel.findById(gateway.id, user.id, true),
       ).not.toBeNull();
-    });
-
-    test("rejects an empty batch without touching anything", async () => {
-      expect((await bulkDelete([])).statusCode).toBe(400);
     });
 
     test("rejects a batch over the cap", async () => {

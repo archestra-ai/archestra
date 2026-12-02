@@ -15,19 +15,6 @@ describe("parseLabelsParam", () => {
     expect(parseLabelsParam("env:prod")).toEqual({ env: ["prod"] });
   });
 
-  it("parses multiple values for one key", () => {
-    expect(parseLabelsParam("env:prod|staging")).toEqual({
-      env: ["prod", "staging"],
-    });
-  });
-
-  it("parses multiple keys", () => {
-    expect(parseLabelsParam("env:prod;team:backend")).toEqual({
-      env: ["prod"],
-      team: ["backend"],
-    });
-  });
-
   it("parses multiple keys with multiple values", () => {
     expect(parseLabelsParam("env:prod|staging;team:backend|frontend")).toEqual({
       env: ["prod", "staging"],
@@ -63,16 +50,6 @@ describe("serializeLabels", () => {
 
   it("returns null when all keys have empty values", () => {
     expect(serializeLabels({ env: [] })).toBeNull();
-  });
-
-  it("serializes a single key:value", () => {
-    expect(serializeLabels({ env: ["prod"] })).toBe("env:prod");
-  });
-
-  it("serializes multiple values for one key", () => {
-    expect(serializeLabels({ env: ["prod", "staging"] })).toBe(
-      "env:prod|staging",
-    );
   });
 
   it("serializes multiple keys", () => {

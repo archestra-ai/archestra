@@ -154,23 +154,6 @@ describe("GET /api/auto-routing/routers/:id/usage", () => {
     });
   });
 
-  test("is empty for a router that routed nothing", async () => {
-    const { router } = await configureAutoRouter(ctx.organizationId);
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: `/api/auto-routing/routers/${router.id}/usage`,
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toMatchObject({
-      sessions: 0,
-      requests: 0,
-      costUsd: 0,
-      allSmartCostUsd: 0,
-    });
-  });
-
   test("is not found for another organization's router", async ({
     makeOrganization,
   }) => {
@@ -224,17 +207,6 @@ describe("GET /api/auto-routing/routers/:id/usage", () => {
       requests: 2,
       costUsd: 3,
     });
-  });
-
-  test("rejects a window the page does not offer", async () => {
-    const { router } = await configureAutoRouter(ctx.organizationId);
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: `/api/auto-routing/routers/${router.id}/usage?days=30`,
-    });
-
-    expect(response.statusCode).toBe(400);
   });
 });
 

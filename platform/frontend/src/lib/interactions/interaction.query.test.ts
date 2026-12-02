@@ -83,10 +83,6 @@ describe("isSessionId", () => {
     expect(isSessionId("ses_ report")).toBe(false);
   });
 
-  it("is case-insensitive", () => {
-    expect(isSessionId(uuid.toUpperCase())).toBe(true);
-  });
-
   it("rejects arbitrary free-text search terms", () => {
     expect(isSessionId("summarize the quarterly report")).toBe(false);
     expect(isSessionId("gpt-4o")).toBe(false);

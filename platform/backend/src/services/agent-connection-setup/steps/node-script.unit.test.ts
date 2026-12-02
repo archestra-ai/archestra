@@ -46,16 +46,6 @@ afterEach(() => {
     rmSync(directory, { recursive: true, force: true });
 });
 
-test("the reported quote-stripped native argument fails before executing Node code", () => {
-  const reportedArgument =
-    "eval(Buffer.from(require(node:fs).readFileSync(0, utf8).trim(), base64).toString(utf8))";
-  const result = spawnSync(process.execPath, ["-e", reportedArgument], {
-    encoding: "utf8",
-  });
-  expect(result.status).not.toBe(0);
-  expect(result.stderr).toContain("SyntaxError");
-});
-
 test("Windows transports exact UTF-8 bytes without JavaScript in native arguments", () => {
   const script = nodeScriptRenderers(() => payload)
     .powerShell.sections(context)

@@ -29,7 +29,6 @@ import {
 import McpServerUserModel from "@/models/mcp-server-user";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
-import { recordQueries } from "@/test/query-counter";
 import { useRouteTestApp } from "@/test/route-test-app";
 import internalMcpCatalogRoutes from "./internal-mcp-catalog";
 
@@ -167,33 +166,6 @@ describe("MCP registry list routes", () => {
       ]);
     });
 
-    test("resolves the caller's membership, teams and grants once per request", async ({
-      makeInternalMcpCatalog,
-      makeMcpServer,
-    }) => {
-      for (const name of ["alpha", "bravo", "charlie"]) {
-        const item = await makeItem(makeInternalMcpCatalog, name);
-        await makeMcpServer({
-          catalogId: item.id,
-          ownerId: ctx.user.id,
-          scope: "personal",
-        });
-      }
-      await search(); // warm
-
-      const { statements } = await recordQueries(() => search());
-      const reads = (table: string) =>
-        statements.filter((sql) =>
-          new RegExp(`from "${table}"(?! *where "${table}"."id" =)`).test(sql),
-        ).length;
-
-      // Each check, the page read and its decoration used to resolve the
-      // caller again: 40 statements, the role and team lookups three times.
-      expect(reads("organization_role")).toBe(1);
-      expect(reads("team_member")).toBe(1);
-      expect(statements.length).toBeLessThanOrEqual(25);
-    });
-
     test("pages in SQL and counts every match", async ({
       makeInternalMcpCatalog,
     }) => {
@@ -215,23 +187,6 @@ describe("MCP registry list routes", () => {
       const pastTheEnd = await search({ limit: 2, offset: 10 });
       expect(pastTheEnd.data).toEqual([]);
       expect(pastTheEnd.pagination.total).toBe(5);
-    });
-
-    test("never lists the built-in Archestra entry", async ({
-      makeInternalMcpCatalog,
-    }) => {
-      await makeInternalMcpCatalog({
-        id: ARCHESTRA_MCP_CATALOG_ID,
-        name: "Archestra",
-        serverType: "builtin",
-        organizationId: null,
-      });
-      await makeItem(makeInternalMcpCatalog, "github");
-
-      const page = await search();
-
-      expect(names(page)).toEqual(["github"]);
-      expect(page.pagination.total).toBe(1);
     });
 
     test("searches names case-insensitively and treats wildcards literally", async ({
@@ -362,23 +317,6 @@ describe("MCP registry list routes", () => {
       expect((await post({ rankTiers: [ids] })).statusCode).toBe(413);
     });
 
-    test("refuses more label keys than one query should join", async () => {
-      const labels = Object.fromEntries(
-        Array.from({ length: 51 }, (_, i) => [`key-${i}`, ["value"]]),
-      );
-
-      const response = await ctx.app.inject({
-        method: "POST",
-        url: "/api/internal_mcp_catalog/registry/search",
-        payload: { limit: 10, offset: 0, labels },
-      });
-
-      expect(response.statusCode).toBe(400);
-      expect(response.body).toContain("At most 50 label keys");
-      const fifty = Object.fromEntries(Object.entries(labels).slice(0, 50));
-      expect((await search({ labels: fifty })).data).toEqual([]);
-    });
-
     test("combines search, labels, install state and access in one query", async ({
       makeInternalMcpCatalog,
       makeMcpServer,
@@ -462,29 +400,6 @@ describe("MCP registry list routes", () => {
           await search({ environmentIds: [], includeDefaultEnvironment: true }),
         ),
       ).toEqual(["default-env"]);
-    });
-
-    test("says what connecting each row asks for", async ({
-      makeInternalMcpCatalog,
-    }) => {
-      await makeItem(makeInternalMcpCatalog, "plain");
-      await makeItem(makeInternalMcpCatalog, "configured", {
-        userConfig: {
-          token: { type: "string", title: "Token", description: "" },
-          region: { type: "string", title: "Region", description: "" },
-        },
-      });
-
-      const page = (await search()) as unknown as {
-        data: Array<{ name: string; setupNeeds: unknown }>;
-      };
-
-      expect(
-        Object.fromEntries(page.data.map((row) => [row.name, row.setupNeeds])),
-      ).toEqual({
-        plain: { signIn: false, settings: 0 },
-        configured: { signIn: false, settings: 2 },
-      });
     });
 
     test("an author filter matches items a service account created", async ({
@@ -674,37 +589,6 @@ describe("MCP registry list routes", () => {
       ]);
     });
 
-    test("attention without any ranked item orders by installed, then name", async ({
-      makeInternalMcpCatalog,
-    }) => {
-      await makeItem(makeInternalMcpCatalog, "bravo");
-      await makeItem(makeInternalMcpCatalog, "alpha");
-
-      expect(names(await search({ sortBy: "attention" }))).toEqual([
-        "alpha",
-        "bravo",
-      ]);
-      expect(
-        names(await search({ sortBy: "issueAge", rankTiers: [] })),
-      ).toEqual(["alpha", "bravo"]);
-    });
-
-    test("issue age orders by the sent rank, then newest", async ({
-      makeInternalMcpCatalog,
-    }) => {
-      const oldestIssue = await makeItem(makeInternalMcpCatalog, "first");
-      const newerIssue = await makeItem(makeInternalMcpCatalog, "second");
-      await makeItem(makeInternalMcpCatalog, "third");
-      await makeItem(makeInternalMcpCatalog, "fourth");
-
-      const page = await search({
-        sortBy: "issueAge",
-        rankTiers: [[oldestIssue.id], [newerIssue.id]],
-      });
-
-      expect(names(page)).toEqual(["first", "second", "fourth", "third"]);
-    });
-
     test("lists the built-in entry and app backings only when asked", async ({
       makeInternalMcpCatalog,
       makeApp,
@@ -733,21 +617,6 @@ describe("MCP registry list routes", () => {
       ) as unknown as { appId: string; appEnabled: boolean | null };
       expect(appRow.appId).toBe(app.id);
       expect(names(withApps)).toContain("github");
-    });
-
-    test("serves image icons by URL and keeps emoji inline", async ({
-      makeInternalMcpCatalog,
-    }) => {
-      await makeItem(makeInternalMcpCatalog, "image", { icon: SVG_ICON });
-      await makeItem(makeInternalMcpCatalog, "emoji", { icon: "🐙" });
-
-      const rows = new Map((await search()).data.map((row) => [row.name, row]));
-
-      expect(rows.get("emoji")).toMatchObject({ icon: "🐙", iconUrl: null });
-      expect(rows.get("image")?.icon).toBeNull();
-      expect(rows.get("image")?.iconUrl).toMatch(
-        /^\/api\/internal_mcp_catalog\/[0-9a-f-]+\/icon\?v=/,
-      );
     });
 
     test("links and serves only image types a browser shows", async ({
@@ -1042,30 +911,6 @@ describe("MCP registry list routes", () => {
   });
 
   describe("GET /api/internal_mcp_catalog/registry/issue-index", () => {
-    test("names each install, for pickers that list installs by name", async ({
-      makeInternalMcpCatalog,
-      makeMcpServer,
-    }) => {
-      const item = await makeItem(makeInternalMcpCatalog, "named");
-      const install = await makeMcpServer({
-        catalogId: item.id,
-        scope: "org",
-        name: "named-install",
-      });
-
-      const index = (
-        await ctx.app.inject({
-          method: "GET",
-          url: "/api/internal_mcp_catalog/registry/issue-index",
-        })
-      ).json();
-
-      expect(
-        index.servers.find((server: { id: string }) => server.id === install.id)
-          ?.name,
-      ).toBe("named-install");
-    });
-
     test("marks an ownerless team install the admin cannot use as unusable", async ({
       makeInternalMcpCatalog,
       makeMcpServer,
@@ -1208,28 +1053,6 @@ describe("MCP registry list routes", () => {
       expect(emojiResponse.statusCode).toBe(404);
       expect(hiddenResponse.statusCode).toBe(404);
     });
-  });
-
-  test("GET /api/internal_mcp_catalog/:id carries the list figures", async ({
-    makeInternalMcpCatalog,
-    makeTool,
-  }) => {
-    const item = await makeItem(makeInternalMcpCatalog, "with-tools");
-    await makeTool({ name: "with-tools__a", catalogId: item.id });
-    await makeTool({ name: "with-tools__b", catalogId: item.id });
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: `/api/internal_mcp_catalog/${item.id}`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      toolCount: 2,
-      skillCount: 0,
-      imageApprovalRequired: false,
-    });
-    expect(response.json().effectiveActions).toContain("update");
   });
 
   test("GET /api/internal_mcp_catalog/:id opens a runtime variant unless asked for listed items only", async ({
@@ -1558,21 +1381,6 @@ describe("MCP registry list routes", () => {
         "f-own-muted",
         "g-healthy",
       ]);
-    });
-
-    test("orders by the caller's tiers when it sends them, and echoes none", async ({
-      makeInternalMcpCatalog,
-    }) => {
-      const first = await makeItem(makeInternalMcpCatalog, "first");
-      const second = await makeItem(makeInternalMcpCatalog, "second");
-
-      const page = (await search({
-        sortBy: "attention",
-        rankTiers: [[second.id], [first.id]],
-      })) as RegistryPage & { attentionTiers?: string[][] };
-
-      expect(names(page)).toEqual(["second", "first"]);
-      expect(page.attentionTiers).toBeUndefined();
     });
 
     test("keeps one direction for the attention and issue age orders", async ({

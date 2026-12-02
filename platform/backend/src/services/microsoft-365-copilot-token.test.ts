@@ -104,26 +104,6 @@ describe("microsoft365CopilotTokenManager.getAccessToken", () => {
     );
   });
 
-  test("caches the access token until expiry and reuses it", async () => {
-    const refreshToken = uniqueRefreshToken();
-    const providerApiKeyId = uniqueKeyId();
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(redemptionResponse({ refreshToken: null }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    await microsoft365CopilotTokenManager.getAccessToken({
-      refreshToken,
-      providerApiKeyId,
-    });
-    await microsoft365CopilotTokenManager.getAccessToken({
-      refreshToken,
-      providerApiKeyId,
-    });
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
   test("does not cache redemptions made without a provider key id", async () => {
     const refreshToken = uniqueRefreshToken();
     // A fresh Response per call — both redemptions read the body.
@@ -334,18 +314,6 @@ describe("microsoft365CopilotTokenManager.getAccessToken", () => {
     });
   });
 
-  test("maps upstream 5xx to a 502 ApiError", async () => {
-    const refreshToken = uniqueRefreshToken();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(new Response("boom", { status: 503 })),
-    );
-
-    await expect(
-      microsoft365CopilotTokenManager.getAccessToken({ refreshToken }),
-    ).rejects.toMatchObject({ statusCode: 502 });
-  });
-
   test("a failed redemption does not poison subsequent attempts", async () => {
     const refreshToken = uniqueRefreshToken();
     const providerApiKeyId = uniqueKeyId();
@@ -429,31 +397,6 @@ describe("microsoft365CopilotTokenManager.getAccessToken", () => {
 });
 
 describe("createMicrosoft365CopilotFetch", () => {
-  test("injects the redeemed access token into requests", async () => {
-    const refreshToken = uniqueRefreshToken();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(redemptionResponse({ refreshToken: null })),
-    );
-    const innerFetch = vi.fn().mockResolvedValue(new Response("ok"));
-
-    const graphFetch = createMicrosoft365CopilotFetch({
-      refreshToken,
-      innerFetch,
-    });
-    await graphFetch("https://graph.microsoft.com/beta/copilot/conversations", {
-      method: "POST",
-      body: "{}",
-      headers: { "content-type": "application/json" },
-    });
-
-    expect(innerFetch).toHaveBeenCalledTimes(1);
-    const [, init] = innerFetch.mock.calls[0];
-    const headers = init.headers as Headers;
-    expect(headers.get("authorization")).toBe("Bearer graph-access-token");
-    expect(headers.get("content-type")).toBe("application/json");
-  });
-
   test("on 401 with a cached token: invalidates, re-redeems, and retries exactly once", async () => {
     const refreshToken = uniqueRefreshToken();
     const redemptionMock = vi

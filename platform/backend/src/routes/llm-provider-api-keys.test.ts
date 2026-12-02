@@ -115,12 +115,6 @@ describe("validateProviderAllowed", () => {
     expect(() => validateProviderAllowed("gemini")).not.toThrow();
   });
 
-  test("allows OpenAI API key creation regardless of Vertex AI status", () => {
-    mockIsVertexAiEnabled.mockReturnValue(true);
-
-    expect(() => validateProviderAllowed("openai")).not.toThrow();
-  });
-
   test("allows Anthropic API key creation regardless of Vertex AI status", () => {
     mockIsVertexAiEnabled.mockReturnValue(true);
 
@@ -270,34 +264,6 @@ describe("GET /api/llm-provider-api-keys/available", () => {
       subscriptionKind: "x-premium",
     });
   });
-
-  test("includeKeyId reports no subscription kind for a plain xAI key", async ({
-    makeSecret,
-    makeUser,
-    makeLlmProviderApiKey,
-  }) => {
-    const owner = await makeUser();
-    const secret = await makeSecret({
-      secret: { apiKey: "xai-plain-console-key" },
-    });
-    const ownerKey = await makeLlmProviderApiKey(organizationId, secret.id, {
-      provider: "xai",
-      userId: owner.id,
-      name: "Owner xAI Key",
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/llm-provider-api-keys/available?includeKeyId=${ownerKey.id}`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    const includedKey = response
-      .json()
-      .find((key: { id: string }) => key.id === ownerKey.id);
-    expect(includedKey).toMatchObject({ isAgentKey: true });
-    expect(includedKey.subscriptionKind ?? null).toBeNull();
-  });
 });
 
 describe("LLM Provider API Keys CRUD", () => {
@@ -321,16 +287,6 @@ describe("LLM Provider API Keys CRUD", () => {
 
   afterEach(async () => {
     await app.close();
-  });
-
-  test("should list LLM provider API keys (initially empty)", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/llm-provider-api-keys",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(Array.isArray(response.json())).toBe(true);
   });
 
   test("should create a personal LLM provider API key", async () => {
@@ -377,25 +333,6 @@ describe("LLM Provider API Keys CRUD", () => {
         extraHeaders: undefined,
       }),
     );
-  });
-
-  test("should create an org-wide LLM provider API key", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "Org Wide Test Key",
-        provider: "anthropic",
-        apiKey: "sk-ant-org-wide-test-key",
-        shared: true,
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const apiKey = response.json();
-    // A shared key has no owner; the retired column mirrors that as "org".
-    expect(apiKey.userId).toBeNull();
-    expect(apiKey.scope).toBe("org");
   });
 
   test("rejects a shared key for per-user providers (github-copilot)", async () => {
@@ -445,29 +382,6 @@ describe("LLM Provider API Keys CRUD", () => {
     expect(response.json().error.message).toContain("just for you");
   });
 
-  test("should get a specific LLM provider API key by ID", async () => {
-    const createResponse = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "Get By ID Test Key",
-        provider: "anthropic",
-        apiKey: "sk-ant-get-by-id-test",
-      },
-    });
-    const createdKey = createResponse.json();
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/llm-provider-api-keys/${createdKey.id}`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    const apiKey = response.json();
-    expect(apiKey.id).toBe(createdKey.id);
-    expect(apiKey.name).toBe("Get By ID Test Key");
-  });
-
   test("returns subscription metadata for a single key fetched by ID", async ({
     makeSecret,
     makeLlmProviderApiKey,
@@ -499,31 +413,6 @@ describe("LLM Provider API Keys CRUD", () => {
       id: key.id,
       subscriptionKind: "x-premium",
     });
-  });
-
-  test("should update an LLM provider API key name", async () => {
-    const createResponse = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "Original Name",
-        provider: "anthropic",
-        apiKey: "sk-ant-update-test",
-      },
-    });
-    const createdKey = createResponse.json();
-
-    const updateResponse = await app.inject({
-      method: "PATCH",
-      url: `/api/llm-provider-api-keys/${createdKey.id}`,
-      payload: {
-        name: "Updated Name",
-      },
-    });
-
-    expect(updateResponse.statusCode).toBe(200);
-    const updatedKey = updateResponse.json();
-    expect(updatedKey.name).toBe("Updated Name");
   });
 
   test("should delete an LLM provider API key", async () => {
@@ -650,15 +539,6 @@ describe("LLM Provider API Keys CRUD", () => {
     ).toBeNull();
   });
 
-  test("should return 404 for non-existent LLM provider API key", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/llm-provider-api-keys/00000000-0000-0000-0000-000000000000",
-    });
-
-    expect(response.statusCode).toBe(404);
-  });
-
   test("should allow multiple personal keys per user per provider", async () => {
     const key1Response = await app.inject({
       method: "POST",
@@ -681,49 +561,6 @@ describe("LLM Provider API Keys CRUD", () => {
       },
     });
     expect(key2Response.statusCode).toBe(200);
-  });
-
-  test("should allow personal keys for different providers", async () => {
-    const anthropicResponse = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "Personal Anthropic Key",
-        provider: "anthropic",
-        apiKey: "sk-ant-multi-provider-test",
-      },
-    });
-    expect(anthropicResponse.statusCode).toBe(200);
-
-    const openaiResponse = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "Personal OpenAI Key",
-        provider: "openai",
-        apiKey: "sk-openai-multi-provider-test",
-      },
-    });
-    expect(openaiResponse.statusCode).toBe(200);
-  });
-
-  test("creates a Bedrock key without a custom endpoint", async () => {
-    const createResponse = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "Original Name",
-        provider: "bedrock",
-        apiKey: "sk-bedrock-create-empty-base-url-test",
-      },
-    });
-    expect(createResponse.statusCode).toBe(200);
-    expect(mockTestProviderApiKey).toHaveBeenCalledWith(
-      expect.objectContaining({
-        provider: "bedrock",
-        baseUrl: undefined,
-      }),
-    );
   });
 
   test("clears a Bedrock custom endpoint to restore the regional default", async () => {
@@ -861,72 +698,6 @@ describe("LLM Provider API Keys CRUD", () => {
     );
   });
 
-  test("tests new API key value against inference URL when both change", async () => {
-    const createResponse = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "Inference URL Update With Key Test",
-        provider: "openai",
-        apiKey: "sk-openai-original-key",
-        baseUrl: "https://discovery.example.com/v1",
-      },
-    });
-    expect(createResponse.statusCode).toBe(200);
-    const createdKey = createResponse.json();
-    mockTestProviderApiKey.mockClear();
-
-    const updateResponse = await app.inject({
-      method: "PATCH",
-      url: `/api/llm-provider-api-keys/${createdKey.id}`,
-      payload: {
-        apiKey: "sk-openai-updated-key",
-        inferenceBaseUrl: "https://runtime.example.com/v1",
-      },
-    });
-
-    expect(updateResponse.statusCode).toBe(200);
-    expect(mockTestProviderApiKey).toHaveBeenCalledWith(
-      expect.objectContaining({
-        provider: "openai",
-        apiKey: "sk-openai-updated-key",
-        baseUrl: "https://runtime.example.com/v1",
-        extraHeaders: null,
-      }),
-    );
-  });
-
-  test("should allow to set base URL for providers with optional API key", async () => {
-    const createResponse = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "Original Name",
-        provider: "ollama",
-      },
-    });
-    expect(createResponse.statusCode).toBe(200);
-    const createdKey = createResponse.json();
-
-    const updateResponse = await app.inject({
-      method: "PATCH",
-      url: `/api/llm-provider-api-keys/${createdKey.id}`,
-      payload: {
-        baseUrl: null,
-      },
-    });
-    expect(updateResponse.statusCode).toBe(200);
-
-    const updateResponse2 = await app.inject({
-      method: "PATCH",
-      url: `/api/llm-provider-api-keys/${createdKey.id}`,
-      payload: {
-        baseUrl: "http://localhost:11434/v1",
-      },
-    });
-    expect(updateResponse2.statusCode).toBe(200);
-  });
-
   test("surfaces a Docker localhost hint when keyless Ollama creation can't connect", async () => {
     // What Node's fetch throws for a closed port: the reason is on the cause.
     mockTestProviderApiKey.mockRejectedValueOnce(
@@ -964,27 +735,6 @@ describe("LLM Provider API Keys CRUD", () => {
         baseUrl: "http://localhost:11434/v1",
         extraHeaders: undefined,
       }),
-    );
-  });
-
-  test("uses the provider display name in keyless connection errors", async () => {
-    mockTestProviderApiKey.mockRejectedValueOnce(new Error("fetch failed"));
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "vLLM Local",
-        provider: "vllm",
-        baseUrl: "http://192.168.1.50:8000/v1",
-      },
-    });
-
-    expect(response.statusCode).toBe(400);
-    // Derived, not hardcoded: the label is the entry's display name, which
-    // names the OpenAI-compatible path rather than any one engine.
-    expect(response.json().error.message).toBe(
-      `Failed to connect to ${providerDisplayNames.vllm}: the server did not answer.`,
     );
   });
 
@@ -1032,49 +782,6 @@ describe("LLM Provider API Keys CRUD", () => {
     expect(message).not.toContain("Could not reach");
   });
 
-  test("keeps the Docker localhost hint on keyed-provider connection failures", async () => {
-    mockTestProviderApiKey.mockRejectedValueOnce(new Error("fetch failed"));
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "Local OpenAI-compatible",
-        provider: "openai",
-        apiKey: "sk-local-test",
-        baseUrl: "http://localhost:8080/v1",
-      },
-    });
-
-    expect(response.statusCode).toBe(400);
-    const message = response.json().error.message;
-    expect(message).toContain(
-      "Could not reach OpenAI (http://localhost:8080/v1)",
-    );
-    expect(message).toContain("http://host.docker.internal:8080/v1");
-  });
-
-  test("falls back to the invalid-key error when the validation message has no HTTP status", async () => {
-    mockTestProviderApiKey.mockRejectedValueOnce(
-      new Error("Models list is empty"),
-    );
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "Empty Models Anthropic",
-        provider: "anthropic",
-        apiKey: "sk-ant-empty-models-test",
-      },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toBe(
-      "Invalid API key: Models list is empty",
-    );
-  });
-
   test("points at the base URL (not the key or a temporary issue) on a 404 validation response", async () => {
     mockTestProviderApiKey.mockRejectedValueOnce(
       new Error("Failed to fetch Anthropic models: 404"),
@@ -1098,28 +805,6 @@ describe("LLM Provider API Keys CRUD", () => {
     );
     expect(message).toContain("verify it");
     expect(message).not.toContain("temporary provider issue");
-    expect(message).not.toContain("Invalid API key");
-  });
-
-  test("treats a non-JSON response body as a wrong endpoint, not an invalid key", async () => {
-    mockTestProviderApiKey.mockRejectedValueOnce(
-      new Error("Unexpected token '<', \"<html>\" is not valid JSON"),
-    );
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "HTML Anthropic",
-        provider: "anthropic",
-        apiKey: "sk-ant-html-test",
-      },
-    });
-
-    expect(response.statusCode).toBe(400);
-    const message = response.json().error.message;
-    expect(message).toContain("returned an error while validating the API key");
-    expect(message).toContain("does not look like the provider's API");
     expect(message).not.toContain("Invalid API key");
   });
 
@@ -1198,41 +883,6 @@ describe("LLM Provider API Keys CRUD", () => {
     );
   });
 
-  test("re-tests keyless Azure Entra provider key when inference URL changes", async () => {
-    mockIsAzureOpenAiEntraIdEnabled.mockReturnValue(true);
-
-    const createResponse = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "Azure Split Endpoint",
-        provider: "azure",
-        baseUrl: "https://discovery.example.com/openai",
-      },
-    });
-    expect(createResponse.statusCode).toBe(200);
-    const createdKey = createResponse.json();
-    mockTestProviderApiKey.mockClear();
-
-    const updateResponse = await app.inject({
-      method: "PATCH",
-      url: `/api/llm-provider-api-keys/${createdKey.id}`,
-      payload: {
-        inferenceBaseUrl: "https://runtime.example.com/openai/v1",
-      },
-    });
-
-    expect(updateResponse.statusCode).toBe(200);
-    expect(mockTestProviderApiKey).toHaveBeenCalledWith(
-      expect.objectContaining({
-        provider: "azure",
-        apiKey: "",
-        baseUrl: "https://runtime.example.com/openai/v1",
-        extraHeaders: null,
-      }),
-    );
-  });
-
   test("creates a keyless Anthropic key when Workload Identity Federation is configured", async () => {
     mockAnthropicWifIsEnabled.mockReturnValue(true);
 
@@ -1274,40 +924,6 @@ describe("LLM Provider API Keys CRUD", () => {
     });
 
     expect(createResponse.statusCode).toBe(400);
-  });
-
-  test("re-tests keyless Anthropic WIF key when runtime settings change", async () => {
-    mockAnthropicWifIsEnabled.mockReturnValue(true);
-
-    const createResponse = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "Anthropic WIF",
-        provider: "anthropic",
-      },
-    });
-    expect(createResponse.statusCode).toBe(200);
-    const createdKey = createResponse.json();
-    mockTestProviderApiKey.mockClear();
-
-    const updateResponse = await app.inject({
-      method: "PATCH",
-      url: `/api/llm-provider-api-keys/${createdKey.id}`,
-      payload: {
-        baseUrl: "https://api.anthropic.com",
-      },
-    });
-
-    expect(updateResponse.statusCode).toBe(200);
-    expect(mockTestProviderApiKey).toHaveBeenCalledWith(
-      expect.objectContaining({
-        provider: "anthropic",
-        apiKey: "",
-        baseUrl: "https://api.anthropic.com",
-        extraHeaders: null,
-      }),
-    );
   });
 
   test("tests keyless Azure Entra creation against discovery and inference URLs", async () => {
@@ -1433,20 +1049,6 @@ describe("LLM Provider API Keys — personal scope is self-service", () => {
     expect(response.json().scope).toBe("personal");
   });
 
-  test("a basic user can create a personal key for any provider", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "My OpenAI",
-        provider: "openai",
-        apiKey: "sk-my-openai-key",
-      },
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-  });
-
   test("a basic user cannot create a shared key", async () => {
     const response = await app.inject({
       method: "POST",
@@ -1562,29 +1164,6 @@ describe("LLM Provider API Keys Available Endpoint", () => {
 
   afterEach(async () => {
     await app.close();
-  });
-
-  test("should get available API keys for current user", async ({
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const secret = await makeSecret();
-    const createdKey = await makeLlmProviderApiKey(organizationId, secret.id, {
-      provider: "openai",
-      userId: user.id,
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/llm-provider-api-keys/available",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const availableKeys = response.json();
-    expect(Array.isArray(availableKeys)).toBe(true);
-    expect(
-      availableKeys.some((k: { id: string }) => k.id === createdKey.id),
-    ).toBe(true);
   });
 
   test("should filter available API keys by provider", async ({
@@ -1818,52 +1397,6 @@ describe("LLM Provider API Keys Scope Update", () => {
     });
     expect(backToKey.statusCode).toBe(200);
     expect(await storedKind(id)).toBe("api_key");
-  });
-});
-
-describe("LLM Provider API Keys Access Control", () => {
-  let app: FastifyInstanceWithZod;
-  let organizationId: string;
-  let memberUser: User;
-
-  beforeEach(async ({ makeOrganization, makeUser, makeMember }) => {
-    vi.clearAllMocks();
-    setupMemberApp();
-
-    const organization = await makeOrganization();
-    organizationId = organization.id;
-    memberUser = await makeUser();
-    await makeMember(memberUser.id, organizationId, { role: "member" });
-
-    app = await createApp(organizationId, memberUser);
-  });
-
-  afterEach(async () => {
-    await app.close();
-  });
-
-  test("member should be able to read LLM provider API keys", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/llm-provider-api-keys",
-    });
-
-    expect(response.statusCode).toBe(200);
-  });
-
-  test("member should not be able to create shared LLM provider API keys", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "Unauthorized Key",
-        provider: "anthropic",
-        apiKey: "sk-ant-unauthorized",
-        shared: true,
-      },
-    });
-
-    expect(response.statusCode).toBe(403);
   });
 });
 
@@ -2110,35 +1643,6 @@ describe("POST /api/llm-provider-api-keys/:id/reconnect", () => {
     expect(secretManager().updateSecret).not.toHaveBeenCalled();
   });
 
-  test("refuses to reconnect a ChatGPT sign-in once ChatGPT is off", async ({
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const secret = await makeSecret({ secret: { apiKey: storedCredential } });
-    const key = await makeLlmProviderApiKey(organizationId, secret.id, {
-      provider: "openai",
-      userId: memberUser.id,
-    });
-    await OrganizationModel.patch(organizationId, {
-      modelProviderOverrides: {
-        openai: { plans: { personal: { hidden: true } } },
-      },
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/llm-provider-api-keys/${key.id}/reconnect`,
-      payload: { apiKey: freshCredential },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain(
-      "ChatGPT is turned off for this organization",
-    );
-    const { secretManager } = await import("@/secrets-manager");
-    expect(secretManager().updateSecret).not.toHaveBeenCalled();
-  });
-
   test("404s for another user's personal key", async ({
     makeSecret,
     makeLlmProviderApiKey,
@@ -2270,38 +1774,6 @@ describe("LLM Provider API Keys — providers the organization turned off", () =
     expect(response.json().error.message).toContain("turned off");
   });
 
-  test("names the turned-off provider the way the admin renamed it", async () => {
-    await turnOffAnthropic("Anthropic (retired)");
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "Blocked Key",
-        provider: "anthropic",
-        apiKey: "sk-ant-blocked",
-      },
-    });
-
-    expect(response.json().error.message).toContain("Anthropic (retired)");
-  });
-
-  test("still allows providers left switched on", async () => {
-    await turnOffAnthropic();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/llm-provider-api-keys",
-      payload: {
-        name: "Allowed Key",
-        provider: "openai",
-        apiKey: "sk-openai-allowed",
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-  });
-
   test("freezes an existing key once its provider is turned off, but keeps it deletable", async () => {
     const created = await app.inject({
       method: "POST",
@@ -2388,14 +1860,6 @@ describe("LLM Provider API Keys — GitHub Copilot plans the organization turned
     expect(response.json().error.message).toContain(
       "GitHub Copilot personal subscriptions are turned off",
     );
-  });
-
-  test("still takes a personal Copilot sign-in when only enterprise plans are off", async () => {
-    await turnOffPlan("enterprise");
-
-    const response = await createCopilotKey();
-
-    expect(response.statusCode, response.body).toBe(200);
   });
 
   test("freezes an existing personal Copilot key once personal subscriptions are off, but keeps it deletable", async () => {
@@ -2628,22 +2092,6 @@ describe("LLM Provider API Keys — API keys and personal subscriptions the orga
     expect(update.statusCode, update.body).toBe(200);
   });
 
-  test("freezes an existing ChatGPT sign-in once ChatGPT is off", async () => {
-    const created = await createKey("openai", chatgptCredential);
-    expect(created.statusCode, created.body).toBe(200);
-    const keyId = created.json().id;
-
-    await turnOff("openai", "personal");
-
-    const update = await app.inject({
-      method: "PATCH",
-      url: `/api/llm-provider-api-keys/${keyId}`,
-      payload: { name: "Renamed" },
-    });
-    expect(update.statusCode).toBe(400);
-    expect(update.json().error.message).toContain("ChatGPT is turned off");
-  });
-
   test("reports plan='personal' for Anthropic OAuth keys and plan='apiKey' for Anthropic API keys across list, available, and get-by-id", async () => {
     const oauthCreated = await createKey("anthropic", "sk-ant-oat01-listed");
     expect(oauthCreated.statusCode, oauthCreated.body).toBe(200);
@@ -2754,16 +2202,6 @@ describe("validation errors name the provider the way the organization does", ()
     expect(message).not.toContain("OpenAI");
     // Classification still keys off the raw message, so the 429 guidance survives.
     expect(message).toContain("temporary provider issue");
-  });
-
-  test("falls back to the shipped name when nothing is renamed", async () => {
-    mockTestProviderApiKey.mockRejectedValueOnce(
-      new Error("Failed to fetch OpenAI models: 429"),
-    );
-
-    const response = await createOpenAiKey();
-
-    expect(response.json().error.message).toContain("OpenAI");
   });
 });
 

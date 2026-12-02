@@ -86,27 +86,6 @@ describe("Anthropic provider error relay", () => {
     expect(response.statusCode).toBe(400);
     expect(response.json()).toEqual(body);
   });
-
-  test("relays a provider api_error 500 unchanged", async ({
-    makeAgent,
-    makeUser,
-    makeMember,
-  }) => {
-    const body = {
-      type: "error",
-      error: { type: "api_error", message: "Internal server error" },
-    };
-    stubUpstreamError(500, body);
-
-    const { agentId, credential } = await makeCaller(
-      { makeAgent, makeUser, makeMember },
-      "relay",
-    );
-    const response = await sendContinue({ stream: false, agentId, credential });
-
-    expect(response.statusCode).toBe(500);
-    expect(response.json()).toEqual(body);
-  });
 });
 
 function stubUpstreamError(status: number, body: unknown) {

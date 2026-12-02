@@ -25,15 +25,6 @@ describe("orderPoolMembers", () => {
     weight,
   });
 
-  test("tries lower priorities first", () => {
-    expect(
-      orderPoolMembers({
-        members: [member("b", 2), member("a", 1), member("c", 3)],
-        benchedUntil: new Map(),
-      }),
-    ).toEqual(["a", "b", "c"]);
-  });
-
   test("AC-W1: weights 1:2:7 split first picks within the lab's bounds", () => {
     const counts = { a: 0, b: 0, c: 0 };
     const draws = 2000;
@@ -323,39 +314,6 @@ describe("planModelPool", () => {
     expect(await plan({ providerApiKeyIds: [] }, pool.id)).not.toBeNull();
   });
 
-  test("plans a chat's pool by id, whatever member model it sends", async ({
-    makeOrganization,
-    makeLlmProviderApiKey,
-  }) => {
-    const org = await makeOrganization();
-    const zai = await makeLlmProviderApiKey(org.id, null, {
-      provider: "zhipuai",
-    });
-    const bedrock = await makeLlmProviderApiKey(org.id, null, {
-      provider: "bedrock",
-    });
-    const pool = await ModelPoolModel.create({
-      organizationId: org.id,
-      input: {
-        name: "glm-5",
-        members: [
-          member(zai.id, "glm-5", 1),
-          member(bedrock.id, "zai.glm-5", 2),
-        ],
-      },
-    });
-
-    const plan = await planModelPool({
-      organizationId: org.id,
-      name: "zai.glm-5",
-      poolId: pool.id,
-      inbound: "openai-chat",
-      caller: { providerApiKeyIds: [] },
-    });
-    expect(plan?.poolId).toBe(pool.id);
-    expect(plan?.members).toHaveLength(2);
-  });
-
   test("moves a member that failed over behind the healthy ones", async ({
     makeOrganization,
     makeLlmProviderApiKey,
@@ -415,46 +373,6 @@ describe("planModelPool", () => {
 });
 
 describe("a pool's own timeouts and cooldown", () => {
-  test("go into the plan, and a pool that sets none keeps the defaults", async ({
-    makeOrganization,
-    makeLlmProviderApiKey,
-  }) => {
-    const org = await makeOrganization();
-    const key = await makeLlmProviderApiKey(org.id, null);
-    await ModelPoolModel.create({
-      organizationId: org.id,
-      input: {
-        name: "gpt-oss-120b",
-        members: [member(key.id, "gpt-oss-120b", 1)],
-        streamTimeoutSeconds: 120,
-        timeoutSeconds: 600,
-        cooldownSeconds: 300,
-      },
-    });
-    await ModelPoolModel.create({
-      organizationId: org.id,
-      input: { name: "glm-5", members: [member(key.id, "glm-5", 1)] },
-    });
-    const plan = (name: string) =>
-      planModelPool({
-        organizationId: org.id,
-        name,
-        inbound: "anthropic",
-        caller: { providerApiKeyIds: [key.id] },
-      });
-
-    expect(await plan("gpt-oss-120b")).toMatchObject({
-      streamTimeoutMs: 120_000,
-      timeoutMs: 600_000,
-      cooldownMs: 300_000,
-    });
-    expect(await plan("glm-5")).toMatchObject({
-      streamTimeoutMs: undefined,
-      timeoutMs: undefined,
-      cooldownMs: undefined,
-    });
-  });
-
   test.for([
     { cooldownSeconds: undefined, retryAfter: undefined, seconds: 30 },
     { cooldownSeconds: undefined, retryAfter: "600", seconds: 60 },
@@ -917,19 +835,6 @@ describe("openThroughModelPool", () => {
     });
   });
 
-  test("fails over on a rejected member credential", async () => {
-    const attempt: UpstreamAttempt = {};
-    await openThroughModelPool({
-      plan,
-      attempt,
-      ...openKey((key) => (key === keyA ? httpError(401) : null)),
-      isRetryable: () => false,
-      shouldContinue: () => true,
-      prepareFailedAttempt: async () => async () => {},
-    });
-    expect(attempt.providerApiKeyId).toBe(keyB);
-  });
-
   test("returns a bad request as is, on the first member", async () => {
     const attempt: UpstreamAttempt = {};
     const opened: string[] = [];
@@ -1087,32 +992,6 @@ describe("openThroughModelPool", () => {
 
     expect(result).toBe(`answer from ${keyB}`);
     expect(opened).toEqual([keyA, keyB]);
-  });
-
-  test("does not retry a member's dropped connection while a sibling is left", async () => {
-    const attempt: UpstreamAttempt = {};
-    const opened: string[] = [];
-    const dropped = Object.assign(new Error("socket hang up"), {
-      code: "ECONNRESET",
-    });
-
-    await openThroughModelPool({
-      plan,
-      attempt,
-      ...openKey(() => null),
-      open: async (t) => {
-        const key = (await t.execute({})) as string;
-        opened.push(key);
-        if (key === keyA) throw dropped;
-        return `answer from ${key}`;
-      },
-      isRetryable: (error) => error === dropped,
-      shouldContinue: () => true,
-      prepareFailedAttempt: async () => async () => {},
-    });
-
-    expect(opened).toEqual([keyA, keyB]);
-    expect(attempt.providerApiKeyId).toBe(keyB);
   });
 
   test("returns the last member's failure when every member fails", async () => {

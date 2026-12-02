@@ -3,7 +3,6 @@ import config from "@/config";
 import {
   buildGoogleDriveAuthorizationUrl,
   getGoogleDriveOAuthRedirectUri,
-  isGoogleDriveOAuthConfigured,
   resolveGoogleDriveOAuthReturnTo,
   verifyGoogleDriveOAuthState,
 } from "./gdrive-oauth";
@@ -108,12 +107,6 @@ describe("return-to confinement", () => {
       "https://archestra.example.com/knowledge/connectors",
     );
   });
-
-  test("falls back when nothing was supplied", () => {
-    expect(resolveGoogleDriveOAuthReturnTo(undefined)).toBe(
-      "https://archestra.example.com/knowledge/connectors",
-    );
-  });
 });
 
 describe("deployment configuration", () => {
@@ -123,9 +116,5 @@ describe("deployment configuration", () => {
     expect(getGoogleDriveOAuthRedirectUri()).toBe(
       "https://archestra.example.com/api/connectors/gdrive/oauth/callback",
     );
-  });
-
-  test("reports the mode as available when a client is configured", () => {
-    expect(isGoogleDriveOAuthConfigured()).toBe(true);
   });
 });

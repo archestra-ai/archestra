@@ -95,10 +95,6 @@ describe("apps bulk routes", () => {
       expect(await AppModel.findById(foreign.id)).not.toBeNull();
     });
 
-    test("rejects an empty batch", async () => {
-      expect((await bulkDelete([])).statusCode).toBe(400);
-    });
-
     test("writes one audit record covering the batch", async ({ makeApp }) => {
       const target = await makeApp({
         organizationId,

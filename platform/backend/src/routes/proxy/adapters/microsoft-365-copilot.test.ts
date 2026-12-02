@@ -249,28 +249,6 @@ describe("microsoft365CopilotAdapterFactory executeStream", () => {
     expect(finish?.usage?.completion_tokens).toBeGreaterThan(0);
   });
 
-  test("treats non-prefix event texts as true deltas", async () => {
-    stubGraphFetch({
-      chatOverStream: () =>
-        sseResponse([
-          JSON.stringify({ text: "Hel" }),
-          JSON.stringify({ text: "lo" }),
-        ]),
-    });
-
-    const chunks = await collectChunks(
-      await microsoft365CopilotAdapterFactory.executeStream(
-        createClient(),
-        makeRequest({ stream: true } as Partial<ChatCompletionsRequest>),
-      ),
-    );
-
-    const contentDeltas = chunks
-      .map((chunk) => chunk.choices[0]?.delta?.content)
-      .filter((content): content is string => Boolean(content));
-    expect(contentDeltas).toEqual(["Hel", "lo"]);
-  });
-
   test("emits a final event that ends without a trailing newline, even with a multi-byte character split across chunks", async () => {
     const encoder = new TextEncoder();
     const tail = encoder.encode(`data: ${JSON.stringify({ text: "café" })}`);

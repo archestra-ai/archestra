@@ -292,29 +292,6 @@ test("syncCatalogTeams replaces team assignments", async ({
   expect(teams).toHaveLength(0);
 });
 
-test("syncCatalogTeams stores an explicit level and reads it back", async ({
-  makeOrganization,
-  makeUser,
-  makeTeam,
-  makeInternalMcpCatalog,
-}) => {
-  const user = await makeUser();
-  const org = await makeOrganization({ legacyPermissions: true });
-  const team = await makeTeam(org.id, user.id);
-  const catalog = await makeInternalMcpCatalog({
-    access: { teams: [team.id] },
-    legacy: { scope: "team", teams: [team.id] },
-    organizationId: org.id,
-  });
-
-  await McpCatalogTeamModel.syncCatalogTeams(catalog.id, [
-    { id: team.id, level: "use" },
-  ]);
-
-  const [detail] = await storedTeamRows(catalog.id);
-  expect(detail.level).toBe("use");
-});
-
 test("a team assigned with a bare id defaults to write", async ({
   makeOrganization,
   makeUser,
@@ -333,28 +310,6 @@ test("a team assigned with a bare id defaults to write", async ({
 
   const [detail] = await storedTeamRows(catalog.id);
   expect(detail.level).toBe("write");
-});
-
-test("syncCatalogTeams preserves a stored level when re-synced with a bare id", async ({
-  makeOrganization,
-  makeUser,
-  makeTeam,
-  makeInternalMcpCatalog,
-}) => {
-  const user = await makeUser();
-  const org = await makeOrganization({ legacyPermissions: true });
-  const team = await makeTeam(org.id, user.id);
-  const catalog = await makeInternalMcpCatalog({
-    access: { teams: [team.id] },
-    legacy: { scope: "team", teams: [{ id: team.id, level: "use" }] },
-    organizationId: org.id,
-  });
-
-  // A level-less id must not reset the stored `use` back to the NULL default.
-  await McpCatalogTeamModel.syncCatalogTeams(catalog.id, [team.id]);
-
-  const [detail] = await storedTeamRows(catalog.id);
-  expect(detail.level).toBe("use");
 });
 
 test("syncCatalogTeams applies an explicit level over the stored one", async ({

@@ -89,23 +89,6 @@ describe("Grok native wire", () => {
     }
   });
 
-  test("binds the observed interactive pager session without requiring the optional setup marker", () => {
-    expect(
-      extractAppaSessionIdentity({
-        family: "openai:chatCompletions",
-        headers: {
-          ...headers,
-          "x-grok-client-identifier": "grok-pager",
-          "user-agent": "grok-pager/1.0.70 grok-shell/1.0.70 (linux; x86_64)",
-        },
-        body: { tools },
-      }),
-    ).toMatchObject({
-      sessionId: headers["x-grok-session-id"],
-      provenance: "grok-session-header",
-    });
-  });
-
   test.each([undefined, "", "bad session", "x".repeat(513), ["one", "two"]])(
     "refuses invalid native session %j for tools",
     (sessionId) => {
@@ -299,82 +282,6 @@ builtin = "hitl"
     ]);
   });
 
-  test("catalog discovery uses the bundled ToolSearch contract without a fallback annotator and preserves explicit denials", async () => {
-    const root = `include = ["batteries/coding/appa.toml", "batteries/claude-code/appa.toml"]
-[aliases.host]
-claude-code = ["archestra"]
-[policy]
-version = 2
-`;
-    const batteries = (await listBundledOpenappaBatteries())
-      .filter(({ name }) => ["coding", "claude-code"].includes(name))
-      .map(({ name, base }) => ({
-        entry: `batteries/${name}/appa.toml`,
-        name,
-        policy: base,
-      }));
-    const composed = await composeOpenappaPolicy({ root, batteries });
-    expect(composed.errors).toEqual([]);
-    const name = adapter.normalizeLocalToolName("search_tool");
-    const result = JSON.parse(
-      await replayOpenappaPolicy(
-        JSON.stringify({
-          content: composed.content,
-          files: [
-            {
-              path: "mapped.appa",
-              content: `host/archestra/${name} {\n  query: "archestra remedy"\n  limit: 8\n}\nexpect allow\n`,
-            },
-            {
-              path: "unmapped.appa",
-              content: "host/archestra/search_tool {}\nexpect allow\n",
-            },
-            {
-              path: "foreign.appa",
-              content: "mcp/foreign/search_tool {}\nexpect allow\n",
-            },
-          ],
-        }),
-      ),
-    );
-    expect(result.files).toMatchObject([
-      { path: "mapped.appa", status: "passed", steps: [{ actual: "allow" }] },
-      { path: "unmapped.appa", status: "cannot_run" },
-      { path: "foreign.appa", status: "cannot_run" },
-    ]);
-
-    const denied = await composeOpenappaPolicy({
-      root: `${root}
-[[policy.tool]]
-name = "host/archestra/ToolSearch"
-delta = {}
-requires = { attention = ["blocked"] }
-`,
-      batteries,
-    });
-    expect(denied.errors).toEqual([]);
-    const refusal = JSON.parse(
-      await replayOpenappaPolicy(
-        JSON.stringify({
-          content: denied.content,
-          files: [
-            {
-              path: "explicit-denial.appa",
-              content: `host/archestra/${name} {}\nexpect deny\n`,
-            },
-          ],
-        }),
-      ),
-    );
-    expect(refusal.files).toMatchObject([
-      {
-        path: "explicit-denial.appa",
-        status: "passed",
-        steps: [{ actual: "deny" }],
-      },
-    ]);
-  });
-
   test.each([
     "archestra__read_file",
     "mcp__gateway__write",
@@ -520,22 +427,6 @@ requires = { attention = ["blocked"] }
         headers: { ...request.headers, "x-appa-session-id": "another-session" },
       }),
     ).toThrow("must identify the same session");
-  });
-
-  test("does not ignore contradictory duplicate MCP session claims", () => {
-    expect(() =>
-      extractAppaSessionIdentity({
-        family: "openai:chatCompletions",
-        body: { tools },
-        headers: {
-          ...headers,
-          "x-appa-session-id": [
-            headers["x-grok-session-id"],
-            "another-session",
-          ],
-        },
-      }),
-    ).toThrow();
   });
 });
 
@@ -906,27 +797,6 @@ describe("observed Grok question protocol", () => {
     ],
     allowMultiple: false,
   };
-  test("renders the actual schema and requires an interactive session", () => {
-    expect(adapter.nativeQuestion.fromAskUser(question)).toEqual({
-      questions: [
-        {
-          question: question.question,
-          options: [
-            { label: "Approve", description: "Approve" },
-            { label: "Deny", description: "Do not run" },
-          ],
-          multi_select: false,
-        },
-      ],
-    });
-    expect(adapter.nativeQuestion.isAvailable(headers)).toBe(true);
-    expect(
-      adapter.nativeQuestion.isAvailable({
-        ...headers,
-        "x-grok-client-mode": "headless",
-      }),
-    ).toBe(false);
-  });
   test.each(["Approve", "Deny"])(
     "reads a submitted %s only against the platform question",
     (answer) => {

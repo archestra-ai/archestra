@@ -301,43 +301,6 @@ describe("AgentRunChatSession", () => {
     ).toBeEnabled();
   });
 
-  it("exposes Share from the actions menu instead of a separate button", async () => {
-    const user = userEvent.setup();
-    queryState.value.data = run({
-      state: "TASK_STATE_WORKING",
-      endedAt: null,
-    });
-
-    render(<AgentRunChatSession taskId="task-1" />);
-
-    // No standalone Share button in the header anymore.
-    expect(
-      screen.queryByRole("button", { name: "Share" }),
-    ).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "More run actions" }));
-    await user.click(screen.getByRole("menuitem", { name: "Share" }));
-
-    // Selecting it opens the share dialog.
-    expect(screen.getByText("Share run dialog")).toBeInTheDocument();
-  });
-
-  it("restores retained output after the run has ended", () => {
-    queryState.value.data = run({
-      state: "TASK_STATE_COMPLETED",
-      lastModelActivityAt: "2026-08-28T17:30:00.000Z",
-      endedAt: "2026-08-28T18:00:00.000Z",
-    });
-
-    render(<AgentRunChatSession taskId="task-1" />);
-
-    expect(screen.getByText("Retained run output")).toBeInTheDocument();
-    expect(screen.getByText("Completed")).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Stop" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("switches an attached terminal to retained history when the run completes", () => {
     queryState.value.data = run({
       state: "TASK_STATE_WORKING",

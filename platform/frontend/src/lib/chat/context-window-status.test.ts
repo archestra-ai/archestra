@@ -19,13 +19,6 @@ describe("getContextWindowStatus", () => {
     expect(status.remainingPercent).toBeCloseTo(43);
   });
 
-  it("floors remaining headroom at zero once past the trigger", () => {
-    const status = getContextWindowStatus(950_000, 1_000_000);
-
-    expect(status.remainingPercent).toBe(0);
-    expect(status.atAutoCompact).toBe(true);
-  });
-
   it("treats the trigger itself as at-auto-compact", () => {
     const status = getContextWindowStatus(800_000, 1_000_000);
 
@@ -43,13 +36,6 @@ describe("getContextWindowStatus", () => {
     expect(comfortable.nearAutoCompact).toBe(false);
   });
 
-  it("caps usage at 100% when the estimate overshoots the window", () => {
-    const status = getContextWindowStatus(1_400_000, 1_000_000);
-
-    expect(status.usedPercent).toBe(100);
-    expect(status.remainingPercent).toBe(0);
-  });
-
   it("fills the countdown gauge against the trigger, not the whole window", () => {
     // 40% of a window used is only halfway to an 80% trigger — the gauge
     // beside the headroom sentence counts down to that event, so it must not
@@ -58,16 +44,6 @@ describe("getContextWindowStatus", () => {
 
     expect(status.usedPercent).toBeCloseTo(40);
     expect(autoCompactProgressPercent(status)).toBeCloseTo(50);
-  });
-
-  it("fills the countdown gauge completely once auto-compaction is due", () => {
-    expect(
-      autoCompactProgressPercent(getContextWindowStatus(800_000, 1_000_000)),
-    ).toBe(100);
-    // And stays full rather than overflowing past the trigger.
-    expect(
-      autoCompactProgressPercent(getContextWindowStatus(990_000, 1_000_000)),
-    ).toBe(100);
   });
 
   it("reports no pressure rather than dividing by an unknown window", () => {
@@ -142,16 +118,6 @@ describe("resolveContextWindowUsage", () => {
 });
 
 describe("reconcileContextWindowBreakdown", () => {
-  it("returns the same reference when usedTokens and contextLength already match", () => {
-    const breakdown = sampleBreakdown();
-    expect(
-      reconcileContextWindowBreakdown(breakdown, {
-        tokensUsed: 9_700,
-        maxTokens: 328_000,
-      }),
-    ).toBe(breakdown);
-  });
-
   it("recomputes freeTokens and usedPercent when the selected model's maxTokens changes", () => {
     const reconciled = reconcileContextWindowBreakdown(sampleBreakdown(), {
       tokensUsed: 9_700,

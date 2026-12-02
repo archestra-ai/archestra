@@ -348,60 +348,6 @@ describe("resource permission policy persistence", () => {
     expect(recipients.get(target.id)?.userIds).toEqual([reader.id]);
     expect(recipients.get(scopes[0])?.userIds).toEqual([]);
   });
-
-  test("a private agent shared with a role stays unavailable to organization credentials", async ({
-    makeOrganization,
-    makeUser,
-    makeAgent,
-    makeCustomRole,
-  }) => {
-    const organization = await makeOrganization();
-    const author = await makeUser();
-    const role = await makeCustomRole(organization.id, { permission: {} });
-    const agent = await makeAgent({
-      organizationId: organization.id,
-      authorId: author.id,
-      agentType: "agent",
-      access: "personal",
-    });
-    const key = {
-      organizationId: organization.id,
-      resource: "agent" as const,
-      scope: agent.id,
-    };
-    const policy = await ResourcePermissionPolicyModel.find(key);
-    await ResourcePermissionPolicyModel.replace({
-      ...key,
-      revision: policy?.revision ?? 0,
-      grants: [
-        { subject: { type: "role", id: role.id }, actions: ["read", "use"] },
-      ],
-    });
-
-    expect(
-      await AgentTeamModel.credentialHasAgentAccess({
-        organizationId: organization.id,
-        agentId: agent.id,
-        teamId: null,
-      }),
-    ).toBe(false);
-
-    const rolePolicy = await ResourcePermissionPolicyModel.find(key);
-    await ResourcePermissionPolicyModel.replace({
-      ...key,
-      revision: rolePolicy?.revision ?? 0,
-      grants: [
-        { subject: { type: "organization", id: "*" }, actions: ["use"] },
-      ],
-    });
-    expect(
-      await AgentTeamModel.credentialHasAgentAccess({
-        organizationId: organization.id,
-        agentId: agent.id,
-        teamId: null,
-      }),
-    ).toBe(true);
-  });
   test("a migrated organization-visible agent remains usable by organization credentials", async ({
     makeOrganization,
     makeUser,

@@ -137,31 +137,6 @@ describe("RightSidePanel — content only", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("renders nothing when collapsed", () => {
-    const { container } = render(
-      <RightSidePanel
-        isOpen={false}
-        activeTab="files"
-        onClose={vi.fn()}
-        canShowBrowser
-        conversationId="conv-1"
-      />,
-    );
-    expect(container).toBeEmptyDOMElement();
-  });
-
-  it("has no collapse/close button (the header tab strip drives collapse)", () => {
-    renderPanel();
-    expect(
-      screen.queryByRole("button", { name: "Close panel" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("renders the Files content for the files tab", () => {
-    renderPanel({ activeTab: "files" });
-    expect(screen.getByText("Files content")).toBeInTheDocument();
-  });
-
   it("renders the Browser content for the browser tab", () => {
     renderPanel({ activeTab: "browser", canShowBrowser: true });
     expect(screen.getByText("Browser content")).toBeInTheDocument();

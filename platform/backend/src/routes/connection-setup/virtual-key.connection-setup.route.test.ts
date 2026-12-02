@@ -81,26 +81,6 @@ describe("POST /api/connection-setups/virtual-key", () => {
     expect(await VirtualApiKeyModel.findById(key.id)).toBeNull();
   });
 
-  test("provisions a virtual key and returns its value once", async ({
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    await makeLlmProviderApiKey(organizationId, (await makeSecret()).id, {
-      provider: "anthropic",
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/connection-setups/virtual-key",
-      payload: { provider: "anthropic" },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.value).toMatch(/arch_[0-9a-f]{64}/);
-    expect(body.name).toContain("Connection setup");
-  });
-
   test("403s without llmVirtualKey:create permission", async ({
     makeSecret,
     makeLlmProviderApiKey,

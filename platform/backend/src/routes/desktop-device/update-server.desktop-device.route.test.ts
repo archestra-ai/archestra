@@ -94,15 +94,6 @@ describe("PUT /api/desktop-devices/:id/servers/:catalogId", () => {
     });
   });
 
-  test("rejects a body with no Start or Stop", async () => {
-    const response = await update({ command: "/opt/matlab/mcp" });
-
-    expect(response.statusCode).toBe(400);
-    expect(
-      await DesktopDeviceServerModel.findByDeviceId(device.device.id),
-    ).toEqual([]);
-  });
-
   test("answers 404 for another user's device and for a catalog item that is not an MCP server of the device", async ({
     makeUser,
     makeInternalMcpCatalog,

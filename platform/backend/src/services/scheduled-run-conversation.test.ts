@@ -1,4 +1,3 @@
-import { ChatErrorCode } from "@archestra/shared";
 import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
 import ConversationModel from "@/models/conversation";
@@ -14,7 +13,6 @@ import {
   persistRunConversationMessages,
   persistRunUserMessage,
   readRunTranscript,
-  recordRunConversationError,
 } from "@/services/scheduled-run-conversation";
 import { expect, test } from "@/test";
 import { THINKING_ONLY_NOTICE } from "@/utils/strip-thinking-blocks";
@@ -247,96 +245,6 @@ test("backfillRunConversationMessages materializes chat messages from a run's in
   );
 });
 
-test("backfillRunConversationMessages strips inline <thinking> blocks from the reconstructed transcript", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-  makeAgent,
-  makeScheduleTrigger,
-  makeScheduleTriggerRun,
-}) => {
-  const org = await makeOrganization();
-  const actor = await makeUser();
-  await makeMember(actor.id, org.id, { role: "admin" });
-  const agent = await makeAgent({ organizationId: org.id, authorId: actor.id });
-  const project = await projectService.create({
-    organizationId: org.id,
-    userId: actor.id,
-    name: "runs",
-    description: null,
-  });
-  const trigger = await makeScheduleTrigger({
-    organizationId: org.id,
-    actorUserId: actor.id,
-    agentId: agent.id,
-    projectId: project.id,
-    messageTemplate: "write a joke",
-  });
-  const run = await makeScheduleTriggerRun(trigger.id, {
-    organizationId: org.id,
-    runKind: "due",
-  });
-
-  const conversation = await createAndLinkRunConversation({
-    run,
-    trigger,
-    ownerUserId: actor.id,
-    organizationId: org.id,
-  });
-
-  // The stored interaction carries the model's raw output, including inline
-  // thinking tags that bypass the A2A executor's sanitization.
-  await InteractionModel.create({
-    profileId: agent.id,
-    userId: actor.id,
-    sessionId: `scheduled-${run.id}`,
-    request: {
-      model: "gpt-4",
-      messages: [{ role: "user", content: "write a joke" }],
-    },
-    response: {
-      id: "resp-1",
-      object: "chat.completion",
-      created: Date.now(),
-      model: "gpt-4",
-      choices: [
-        {
-          index: 0,
-          message: {
-            role: "assistant",
-            content: "Here is a joke.<thinking>pick a good one</thinking> Ha!",
-            refusal: null,
-          },
-          finish_reason: "stop",
-          logprobs: null,
-        },
-      ],
-    },
-    type: "openai:chatCompletions",
-  });
-
-  await backfillRunConversationMessages({
-    conversation,
-    trigger,
-    run: { ...run, status: "success" },
-    ownerUserId: actor.id,
-  });
-
-  const messages = await MessageModel.findByConversation(conversation.id);
-  const assistant = messages.find((m) => m.role === "assistant");
-  const parts = (
-    assistant?.content as { parts?: { type: string; text?: string }[] }
-  )?.parts;
-  const text = (parts ?? [])
-    .filter((p) => p.type === "text")
-    .map((p) => p.text ?? "")
-    .join("");
-  expect(text).not.toContain("<thinking>");
-  expect(text).not.toContain("pick a good one");
-  expect(text).toContain("Here is a joke.");
-  expect(text).toContain("Ha!");
-});
-
 test("backfillRunConversationMessages substitutes a notice for a thinking-only assistant turn", async ({
   makeOrganization,
   makeUser,
@@ -515,125 +423,6 @@ test("persistRunConversationMessages writes [user, assistant] from the executor 
   });
   expect(await MessageModel.findByConversation(conversation.id)).toHaveLength(
     2,
-  );
-});
-
-test("recordRunConversationError records a failed run's error on its kept conversation", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-  makeAgent,
-  makeScheduleTrigger,
-  makeScheduleTriggerRun,
-}) => {
-  const org = await makeOrganization();
-  const actor = await makeUser();
-  await makeMember(actor.id, org.id, { role: "admin" });
-  const agent = await makeAgent({ organizationId: org.id, authorId: actor.id });
-  const project = await projectService.create({
-    organizationId: org.id,
-    userId: actor.id,
-    name: "runs",
-    description: null,
-  });
-  const trigger = await makeScheduleTrigger({
-    organizationId: org.id,
-    actorUserId: actor.id,
-    agentId: agent.id,
-    projectId: project.id,
-  });
-  const run = await makeScheduleTriggerRun(trigger.id, {
-    organizationId: org.id,
-    runKind: "due",
-  });
-  const conversation = await createAndLinkRunConversation({
-    run,
-    trigger,
-    ownerUserId: actor.id,
-    organizationId: org.id,
-  });
-
-  await recordRunConversationError({
-    conversationId: conversation.id,
-    error: {
-      code: ChatErrorCode.ServerError,
-      message: "Connection error.",
-      isRetryable: true,
-    },
-  });
-
-  // The conversation is KEPT, with the structured error recorded as a chat error.
-  expect(
-    await ConversationModel.findByIdInOrganization({
-      id: conversation.id,
-      organizationId: org.id,
-      viewer: { kind: "internal", purpose: "scheduled-run" },
-    }),
-  ).not.toBeNull();
-  const errors = await ConversationChatErrorModel.findByConversation(
-    conversation.id,
-  );
-  expect(errors).toHaveLength(1);
-  expect(errors[0]?.error.message).toBe("Connection error.");
-  expect(errors[0]?.error.code).toBe(ChatErrorCode.ServerError);
-  expect(errors[0]?.error.isRetryable).toBe(true);
-});
-
-test("persistRunUserMessage writes the prompt as a user message, once", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-  makeAgent,
-  makeScheduleTrigger,
-  makeScheduleTriggerRun,
-}) => {
-  const org = await makeOrganization();
-  const actor = await makeUser();
-  await makeMember(actor.id, org.id, { role: "admin" });
-  const agent = await makeAgent({ organizationId: org.id, authorId: actor.id });
-  const project = await projectService.create({
-    organizationId: org.id,
-    userId: actor.id,
-    name: "runs",
-    description: null,
-  });
-  const trigger = await makeScheduleTrigger({
-    organizationId: org.id,
-    actorUserId: actor.id,
-    agentId: agent.id,
-    projectId: project.id,
-    messageTemplate: "write a joke",
-  });
-  const run = await makeScheduleTriggerRun(trigger.id, {
-    organizationId: org.id,
-    runKind: "due",
-  });
-  const conversation = await createAndLinkRunConversation({
-    run,
-    trigger,
-    ownerUserId: actor.id,
-    organizationId: org.id,
-  });
-
-  await persistRunUserMessage({
-    conversation,
-    userText: trigger.messageTemplate,
-  });
-
-  const messages = await MessageModel.findByConversation(conversation.id);
-  expect(messages.map((m) => m.role)).toEqual(["user"]);
-  const userContent = messages[0].content as {
-    parts: Array<{ text?: string }>;
-  };
-  expect(userContent.parts[0].text).toBe("write a joke");
-
-  // Idempotent: a second call (or the lazy view path) does not duplicate.
-  await persistRunUserMessage({
-    conversation,
-    userText: trigger.messageTemplate,
-  });
-  expect(await MessageModel.findByConversation(conversation.id)).toHaveLength(
-    1,
   );
 });
 

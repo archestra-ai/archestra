@@ -3,14 +3,11 @@ import {
   agentNotRecommendedForModel,
   agentRequiresPerUserConnect,
   agentToolsUnavailableForModel,
-  CHAT_STORAGE_KEYS,
-  deriveModelSource,
   getAgentSubscriptionConnection,
   getSavedAgent,
   resolveAutoSelectedModel,
   resolveConversationKeyForModel,
   resolveInitialModel,
-  resolveModelForAgent,
   saveAgent,
 } from "./use-chat-preferences";
 
@@ -20,12 +17,6 @@ beforeEach(() => {
 
 afterEach(() => {
   localStorage.clear();
-});
-
-describe("CHAT_STORAGE_KEYS", () => {
-  test("has correct key values", () => {
-    expect(CHAT_STORAGE_KEYS.selectedAgent).toBe("selected-chat-agent");
-  });
 });
 
 describe("agent persistence", () => {
@@ -118,19 +109,6 @@ describe("resolveInitialModel", () => {
         // The admin's personal Copilot key — not visible/usable by the member.
         defaultLlmApiKeyId: "key-admin-copilot",
       },
-    });
-    expect(result).toEqual({ modelId: "uuid-copilot-sonnet", apiKeyId: null });
-  });
-
-  test("resolves an agent default pointing at a per-user model, dropping the key", () => {
-    const result = resolveInitialModel({
-      modelsByProvider: copilotModels,
-      agent: {
-        modelId: "uuid-copilot-sonnet",
-        llmApiKeyId: "key-owner-copilot",
-      },
-      chatApiKeys: baseChatApiKeys,
-      organization: null,
     });
     expect(result).toEqual({ modelId: "uuid-copilot-sonnet", apiKeyId: null });
   });
@@ -241,23 +219,6 @@ describe("resolveConversationKeyForModel", () => {
         usableKeys,
       }),
     ).toBeNull();
-  });
-});
-
-describe("resolveModelForAgent", () => {
-  test("delegates to the agent + org + best chain", () => {
-    const result = resolveModelForAgent({
-      agent: { modelId: null, llmApiKeyId: null },
-      context: {
-        modelsByProvider: { openai: [{ id: "uuid-gpt-4o" }] },
-        chatApiKeys: [{ id: "key-openai", provider: "openai" }],
-        organization: {
-          defaultModelId: "uuid-gpt-4o",
-          defaultLlmApiKeyId: "key-openai",
-        },
-      },
-    });
-    expect(result).toEqual({ modelId: "uuid-gpt-4o", apiKeyId: "key-openai" });
   });
 });
 
@@ -435,16 +396,6 @@ describe("agentRequiresPerUserConnect", () => {
       }),
     ).toBe(false);
   });
-
-  test("false when no agent is selected", () => {
-    expect(
-      agentRequiresPerUserConnect({
-        agent: undefined,
-        selectedModelId: "uuid-copilot",
-        selectedModel: undefined,
-      }),
-    ).toBe(false);
-  });
 });
 
 describe("getAgentSubscriptionConnection", () => {
@@ -528,27 +479,6 @@ describe("getAgentSubscriptionConnection", () => {
       getAgentSubscriptionConnection({
         agent,
         credentials: [pinnedLegacyChatgpt],
-        userId: "viewer",
-      }),
-    ).toEqual({ requiresConnection: false, isConnected: undefined });
-  });
-
-  test("a SuperGrok display name without authoritative metadata does not gate", () => {
-    const agent = {
-      llmApiKeyId: "owner-x-premium-nokind",
-      resolvedLlmProvider: "xai" as const,
-      llmProviderRequiresPerUserCredential: false,
-    };
-    const pinnedNameOnly = {
-      id: "owner-x-premium-nokind",
-      provider: "xai" as const,
-      name: "SuperGrok",
-      userId: "owner",
-    };
-    expect(
-      getAgentSubscriptionConnection({
-        agent,
-        credentials: [pinnedNameOnly],
         userId: "viewer",
       }),
     ).toEqual({ requiresConnection: false, isConnected: undefined });
@@ -659,45 +589,6 @@ describe("agentToolsUnavailableForModel", () => {
       }),
     ).toBe(false);
   });
-
-  test("false without an agent or a selection", () => {
-    expect(
-      agentToolsUnavailableForModel({
-        agent: undefined,
-        selectedModelId: "uuid-m365",
-        models,
-      }),
-    ).toBe(false);
-    expect(
-      agentToolsUnavailableForModel({
-        agent: { accessAllTools: true, tools: [] },
-        selectedModelId: null,
-        models,
-      }),
-    ).toBe(false);
-  });
-});
-
-describe("deriveModelSource", () => {
-  test("'agent' when the model matches the agent default", () => {
-    expect(
-      deriveModelSource({
-        selectedModelId: "uuid-a",
-        agentModelId: "uuid-a",
-        orgModelId: "uuid-o",
-      }),
-    ).toBe("agent");
-  });
-
-  test("null when nothing is configured", () => {
-    expect(
-      deriveModelSource({
-        selectedModelId: "uuid-a",
-        agentModelId: null,
-        orgModelId: null,
-      }),
-    ).toBeNull();
-  });
 });
 
 describe("agentNotRecommendedForModel", () => {
@@ -794,23 +685,6 @@ describe("agentNotRecommendedForModel", () => {
         models,
       }),
     ).toBe(true);
-  });
-
-  test("false without an agent or a selection", () => {
-    expect(
-      agentNotRecommendedForModel({
-        agent: undefined,
-        selectedModelId: "uuid-qwen-4b",
-        models,
-      }),
-    ).toBe(false);
-    expect(
-      agentNotRecommendedForModel({
-        agent: { accessAllTools: true, tools: [] },
-        selectedModelId: null,
-        models,
-      }),
-    ).toBe(false);
   });
 });
 

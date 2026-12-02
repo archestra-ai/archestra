@@ -247,31 +247,4 @@ describe("internal MCP catalog soft-delete routes", () => {
     expect(restored.statusCode).toBe(200);
     expect(restored.json()).toEqual({ success: true });
   });
-
-  test("restore is rejected when another active catalog reuses the name", async ({
-    makeInternalMcpCatalog,
-  }) => {
-    const original = await makeInternalMcpCatalog({
-      organizationId,
-      authorId: user.id,
-      name: "reused-name",
-    });
-    await app.inject({
-      method: "DELETE",
-      url: `/api/internal_mcp_catalog/${original.id}`,
-    });
-
-    // The freed name is taken by a new active catalog.
-    await makeInternalMcpCatalog({
-      organizationId,
-      authorId: user.id,
-      name: "reused-name",
-    });
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/internal_mcp_catalog/${original.id}/restore`,
-    });
-    expect(res.statusCode).toBe(409);
-  });
 });

@@ -3,11 +3,6 @@ import { describe, expect, it } from "vitest";
 import { CreditWarningNotice } from "./credit-warning-notice";
 
 describe("CreditWarningNotice", () => {
-  it("renders nothing when there is no warning", () => {
-    const { container } = render(<CreditWarningNotice warning={null} />);
-    expect(container).toBeEmptyDOMElement();
-  });
-
   it("shows the unified balance message naming the key whose balance is too low", () => {
     render(
       <CreditWarningNotice

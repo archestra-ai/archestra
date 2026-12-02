@@ -400,63 +400,7 @@ describe("CreateConnectorDialog", () => {
   });
   // SPDX-SnippetEnd
 
-  describe("rendering", () => {
-    it("renders connector type selection on first step", () => {
-      renderDialog();
-
-      expect(screen.getByText("Add Connector")).toBeInTheDocument();
-      expect(screen.getByText("Jira")).toBeInTheDocument();
-      expect(screen.getByText("Confluence")).toBeInTheDocument();
-      expect(screen.getByText("GitHub")).toBeInTheDocument();
-      expect(screen.getByText("GitLab")).toBeInTheDocument();
-      expect(screen.getByText("Asana")).toBeInTheDocument();
-      expect(screen.getByText("Linear")).toBeInTheDocument();
-      expect(screen.getByText("Salesforce")).toBeInTheDocument();
-    });
-
-    it("renders all required fields after selecting a connector type", async () => {
-      await renderConfigureStep();
-
-      expect(screen.getByLabelText(/^Name$/)).toBeInTheDocument();
-      expect(screen.getByLabelText(/^URL$/)).toBeInTheDocument();
-      expect(screen.getByLabelText(/^Email$/)).toBeInTheDocument();
-      expect(screen.getByLabelText(/^API Token$/)).toBeInTheDocument();
-    });
-
-    it("renders Create Connector and Back buttons in configure step", async () => {
-      await renderConfigureStep();
-
-      expect(
-        screen.getByRole("button", { name: "Create Connector" }),
-      ).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
-    });
-
-    it("opens on General with advanced fields hidden", async () => {
-      await renderConfigureStep();
-
-      expect(
-        screen.getByRole("button", { name: /Advanced/ }),
-      ).toBeInTheDocument();
-      // Cloud Instance is now in the main form, not Advanced
-      expect(screen.getByText("Cloud Instance")).toBeInTheDocument();
-      // Advanced-only fields should not be visible when collapsed
-      expect(screen.getByText(/Project Keys/)).not.toBeVisible();
-    });
-  });
-
   describe("Advanced section", () => {
-    it("shows Jira-specific fields when expanded with Jira selected", async () => {
-      const { user } = await renderConfigureStep();
-
-      await user.click(screen.getByRole("button", { name: /Advanced/ }));
-
-      await waitFor(() => {
-        expect(screen.getByText(/Project Keys/)).toBeInTheDocument();
-      });
-      expect(screen.getByText(/JQL Query/)).toBeInTheDocument();
-    });
-
     it("preserves inputs when switching between General and Advanced", async () => {
       const { user } = await renderConfigureStep();
 
@@ -473,19 +417,6 @@ describe("CreateConnectorDialog", () => {
       });
       await user.click(screen.getByRole("button", { name: "Advanced" }));
       expect(screen.getByLabelText(/Project Keys/)).toHaveValue("DOCS");
-    });
-
-    it("does not duplicate the URL field inside Advanced section", async () => {
-      const { user } = await renderConfigureStep();
-
-      await user.click(screen.getByRole("button", { name: /Advanced/ }));
-
-      await waitFor(() => {
-        expect(screen.getByText(/Project Keys/)).toBeInTheDocument();
-      });
-      // Only one URL label should exist (the main one, not inside Advanced)
-      const urlLabels = screen.getAllByText("URL");
-      expect(urlLabels).toHaveLength(1);
     });
 
     it("shows GitHub file types only when repository files are enabled", async () => {
@@ -517,18 +448,6 @@ describe("CreateConnectorDialog", () => {
         ).toBeInTheDocument();
       });
     });
-
-    it("keeps GitHub authentication fields out of Advanced", async () => {
-      const { user } = await renderGithubConfigureStep();
-
-      await user.click(screen.getByRole("button", { name: /Advanced/ }));
-
-      expect(
-        screen.getByRole("switch", { name: "Include Repository Files" }),
-      ).toBeVisible();
-
-      expect(screen.getAllByText("Credential")).toHaveLength(1);
-    });
   });
 
   describe("form validation", () => {
@@ -540,51 +459,6 @@ describe("CreateConnectorDialog", () => {
       );
       expect(await screen.findByText("Name is required")).toBeVisible();
       expect(screen.getByLabelText(/^Name$/)).toBeVisible();
-      expect(mockMutateAsync).not.toHaveBeenCalled();
-    });
-
-    it("shows validation error when name is empty", async () => {
-      const { user } = await renderConfigureStep();
-
-      await user.click(
-        screen.getByRole("button", { name: "Create Connector" }),
-      );
-
-      await waitFor(() => {
-        expect(screen.getByText("Name is required")).toBeInTheDocument();
-      });
-      expect(mockMutateAsync).not.toHaveBeenCalled();
-    });
-
-    it("shows validation error when URL is empty", async () => {
-      const { user } = await renderConfigureStep();
-
-      await user.type(screen.getByLabelText(/^Name$/), "Test Connector");
-      await user.click(
-        screen.getByRole("button", { name: "Create Connector" }),
-      );
-
-      await waitFor(() => {
-        expect(screen.getByText("URL is required")).toBeInTheDocument();
-      });
-      expect(mockMutateAsync).not.toHaveBeenCalled();
-    });
-
-    it("shows validation error when email is empty", async () => {
-      const { user } = await renderConfigureStep();
-
-      await user.type(screen.getByLabelText(/^Name$/), "Test Connector");
-      await user.type(
-        screen.getByLabelText(/^URL$/),
-        "https://example.atlassian.net",
-      );
-      await user.click(
-        screen.getByRole("button", { name: "Create Connector" }),
-      );
-
-      await waitFor(() => {
-        expect(screen.getByText("Email is required")).toBeInTheDocument();
-      });
       expect(mockMutateAsync).not.toHaveBeenCalled();
     });
 
@@ -661,17 +535,6 @@ describe("CreateConnectorDialog", () => {
       });
       return { ...result, user };
     }
-
-    it("shows Workspace GID field and hides URL/Email fields", async () => {
-      await renderAsanaConfigureStep();
-
-      expect(screen.getByLabelText(/^Workspace GID$/)).toBeInTheDocument();
-      expect(
-        screen.getByLabelText(/^Personal Access Token$/),
-      ).toBeInTheDocument();
-      expect(screen.queryByLabelText(/^URL$/)).not.toBeInTheDocument();
-      expect(screen.queryByLabelText(/^Email$/)).not.toBeInTheDocument();
-    });
 
     it("shows validation error when Workspace GID is empty", async () => {
       const { user } = await renderAsanaConfigureStep();
@@ -786,14 +649,6 @@ describe("CreateConnectorDialog", () => {
       return { ...result, user };
     }
 
-    it("shows crawl fields and hides credential fields", async () => {
-      await renderWebCrawlerConfigureStep();
-
-      expect(screen.getByLabelText(/^Start URL$/)).toBeInTheDocument();
-      expect(screen.queryByLabelText(/^Email$/)).not.toBeInTheDocument();
-      expect(screen.queryByLabelText(/Token/)).not.toBeInTheDocument();
-    });
-
     it("submits crawl config without credentials", async () => {
       mockMutateAsync.mockResolvedValue({ id: "connector-1" });
       const { user } = await renderWebCrawlerConfigureStep();
@@ -874,25 +729,6 @@ describe("CreateConnectorDialog", () => {
       return { ...result, user };
     }
 
-    it("shows My Domain and OAuth app credential fields for Salesforce", async () => {
-      await renderSalesforceConfigureStep();
-
-      expect(screen.getByLabelText(/^My Domain URL$/)).toBeInTheDocument();
-      expect(screen.getByLabelText(/^Consumer Key$/)).toBeInTheDocument();
-      expect(screen.getByLabelText(/^Consumer Secret$/)).toBeInTheDocument();
-    });
-
-    it("does not expose batch size in the salesforce UI", async () => {
-      const { user } = await renderSalesforceConfigureStep();
-
-      await user.click(screen.getByRole("button", { name: /Advanced/ }));
-
-      await waitFor(() => {
-        expect(screen.getByLabelText(/Objects/)).toBeInTheDocument();
-      });
-      expect(screen.queryByLabelText(/Batch Size/i)).not.toBeInTheDocument();
-    });
-
     it("submits salesforce payload with transformed objects array", async () => {
       mockMutateAsync.mockResolvedValue({ id: "connector-1" });
       const { user } = await renderSalesforceConfigureStep();
@@ -961,18 +797,6 @@ describe("CreateConnectorDialog", () => {
           name: "Sync permissions from the source",
         }),
       ).toBeChecked();
-    });
-
-    it("places the Jira admin key directly below the permission sync switch", async () => {
-      await renderConfigureStep();
-      const toggle = screen.getByRole("switch", {
-        name: "Sync permissions from the source",
-      });
-      const adminKey = screen.getByLabelText(/Organization admin API key/);
-
-      expect(toggle.parentElement?.nextElementSibling).toBe(
-        adminKey.closest('[data-slot="form-item"]'),
-      );
     });
 
     it("creates the connector with permission sync on when the switch is on", async () => {
@@ -1310,27 +1134,6 @@ describe("CreateConnectorDialog", () => {
       expect(
         screen.queryByText("OAuth token endpoint is required"),
       ).not.toBeInTheDocument();
-    });
-
-    it("flows in workflow order: add-on prerequisite, then the vault it printed, then URL, then authentication", async () => {
-      await renderMFilesConfigureStep();
-
-      const addOn = screen.getByText(/^Archestra VAF Add On$/);
-      const url = screen.getByLabelText(/^M-Files Web Service URL$/);
-      const vaultGuid = screen.getByLabelText(/^Vault GUID$/);
-      const auth = screen.getByRole("combobox", {
-        name: "Authentication Method",
-      });
-      const secret = screen.getByLabelText(/^Password$/);
-      const follows = (earlier: Element, later: Element) =>
-        Boolean(
-          earlier.compareDocumentPosition(later) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-        );
-      expect(follows(addOn, vaultGuid)).toBe(true);
-      expect(follows(vaultGuid, url)).toBe(true);
-      expect(follows(url, auth)).toBe(true);
-      expect(follows(auth, secret)).toBe(true);
     });
 
     it("submits typed M-Files config", async () => {

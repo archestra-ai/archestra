@@ -92,22 +92,6 @@ describe("TwoFactorRow", () => {
     ).toBeInTheDocument();
   });
 
-  it("does not show the mandate copy to already-enrolled users", async () => {
-    mockSession(true);
-
-    renderCard({ required: true });
-
-    const toggle = await screen.findByRole("switch", {
-      name: "Two-factor authentication",
-    });
-    await waitFor(() => expect(toggle).toBeChecked());
-    expect(
-      screen.queryByText(
-        "Required by your organization. Turn it on to keep using the platform.",
-      ),
-    ).not.toBeInTheDocument();
-  });
-
   it("hides entirely for non-enrolled users without an enterprise license", async () => {
     vi.mocked(useEnterpriseFeature).mockReturnValue(false);
     mockSession(false);

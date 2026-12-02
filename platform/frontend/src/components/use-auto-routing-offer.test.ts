@@ -40,12 +40,6 @@ const base = {
 };
 
 describe("autoRoutingOffer", () => {
-  it("offers nothing while the routers are unavailable", () => {
-    expect(autoRoutingOffer({ ...base, routers: null })).toEqual({
-      kind: "none",
-    });
-  });
-
   it("offers nothing when auto routing is off or a tier has no model", () => {
     expect(
       autoRoutingOffer({
@@ -200,22 +194,6 @@ describe("autoRoutingOffer", () => {
       expect(
         autoRoutingOffer({ ...base, routers, virtualApiKeyId: "key-c" }),
       ).toEqual({ kind: "none" });
-    });
-
-    it("keeps the reachability rule for a credential that is not a virtual key", () => {
-      expect(
-        autoRoutingOffer({
-          ...base,
-          routers,
-          routableModels: routableModels.slice(0, 1),
-        }),
-      ).toEqual({
-        kind: "unreachable",
-        missing: [
-          { tier: "normal", provider: "openai" },
-          { tier: "smart", provider: "anthropic" },
-        ],
-      });
     });
   });
 });

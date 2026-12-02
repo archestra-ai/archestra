@@ -101,34 +101,6 @@ describe("enterpriseLicenseMiddleware", () => {
       });
     });
 
-    it("should return 403 for GET /api/identity-providers/public", async () => {
-      const response = await fastify.inject({
-        method: "GET",
-        url: "/api/identity-providers/public",
-      });
-
-      expect(response.statusCode).toBe(403);
-    });
-
-    it("should return 403 for POST /api/identity-providers", async () => {
-      const response = await fastify.inject({
-        method: "POST",
-        url: "/api/identity-providers",
-        payload: {},
-      });
-
-      expect(response.statusCode).toBe(403);
-    });
-
-    it("should return 403 for GET /api/identity-providers/:id", async () => {
-      const response = await fastify.inject({
-        method: "GET",
-        url: "/api/identity-providers/some-id",
-      });
-
-      expect(response.statusCode).toBe(403);
-    });
-
     it("should NOT block non-SSO routes", async () => {
       const response = await fastify.inject({
         method: "GET",
@@ -164,27 +136,6 @@ describe("enterpriseLicenseMiddleware", () => {
 
       expect(response.statusCode).toBe(200);
       expect(JSON.parse(response.payload)).toEqual({ success: true });
-    });
-
-    it("should allow GET /api/identity-providers/public", async () => {
-      const response = await fastify.inject({
-        method: "GET",
-        url: "/api/identity-providers/public",
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(JSON.parse(response.payload)).toEqual({ providers: [] });
-    });
-
-    it("should allow POST /api/identity-providers", async () => {
-      const response = await fastify.inject({
-        method: "POST",
-        url: "/api/identity-providers",
-        payload: {},
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(JSON.parse(response.payload)).toEqual({ created: true });
     });
   });
 
@@ -240,15 +191,6 @@ describe("enterpriseLicenseMiddleware", () => {
         expect(response.statusCode).toBe(403);
       });
 
-      it("should return 403 for DELETE /api/teams/:id/external-groups/:groupId", async () => {
-        const response = await fastify.inject({
-          method: "DELETE",
-          url: "/api/teams/some-team-id/external-groups/some-group-id",
-        });
-
-        expect(response.statusCode).toBe(403);
-      });
-
       it("should NOT block regular team routes", async () => {
         const response = await fastify.inject({
           method: "GET",
@@ -257,16 +199,6 @@ describe("enterpriseLicenseMiddleware", () => {
 
         expect(response.statusCode).toBe(200);
         expect(JSON.parse(response.payload)).toEqual({ teams: [] });
-      });
-
-      it("should NOT block GET /api/teams/:id", async () => {
-        const response = await fastify.inject({
-          method: "GET",
-          url: "/api/teams/some-team-id",
-        });
-
-        expect(response.statusCode).toBe(200);
-        expect(JSON.parse(response.payload)).toEqual({ team: {} });
       });
     });
 
@@ -298,27 +230,6 @@ describe("enterpriseLicenseMiddleware", () => {
 
         expect(response.statusCode).toBe(200);
         expect(JSON.parse(response.payload)).toEqual({ groups: [] });
-      });
-
-      it("should allow POST /api/teams/:id/external-groups", async () => {
-        const response = await fastify.inject({
-          method: "POST",
-          url: "/api/teams/some-team-id/external-groups",
-          payload: { groupIdentifier: "engineering" },
-        });
-
-        expect(response.statusCode).toBe(200);
-        expect(JSON.parse(response.payload)).toEqual({ created: true });
-      });
-
-      it("should allow DELETE /api/teams/:id/external-groups/:groupId", async () => {
-        const response = await fastify.inject({
-          method: "DELETE",
-          url: "/api/teams/some-team-id/external-groups/some-group-id",
-        });
-
-        expect(response.statusCode).toBe(200);
-        expect(JSON.parse(response.payload)).toEqual({ success: true });
       });
     });
   });

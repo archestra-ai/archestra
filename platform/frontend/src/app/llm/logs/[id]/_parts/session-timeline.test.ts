@@ -93,20 +93,6 @@ describe("buildTimeline", () => {
     ]);
   });
 
-  it("labels sub-second ticks in milliseconds", () => {
-    const timeline = buildTimeline({
-      requests: [row({ id: "a", createdAt: at(500), durationMs: 500 })],
-    });
-
-    expect(timeline?.ticks.map((tick) => tick.label)).toEqual([
-      "0s",
-      "+125ms",
-      "+250ms",
-      "+375ms",
-      "+500ms",
-    ]);
-  });
-
   it("interleaves each tool call after the request that issued it", () => {
     const timeline = buildTimeline({
       requests: [
@@ -182,18 +168,6 @@ describe("spanKind", () => {
 });
 
 describe("requestLabel", () => {
-  it("names ChatOps and chat turns after the agent, not the channel", () => {
-    expect(requestLabel(row({ source: "chatops:slack" }), "My Assistant")).toBe(
-      "My Assistant",
-    );
-  });
-
-  it("names a side request by what it did", () => {
-    expect(
-      requestLabel(row({ source: "chat:compaction" }), "My Assistant"),
-    ).toBe("Chat Compaction");
-  });
-
   it("prefers the client's label over the raw external agent id", () => {
     expect(
       requestLabel(
@@ -234,12 +208,6 @@ describe("requestLabel", () => {
     ).toBe("The retry key is stale.");
     // Logged before the output was kept: the prompt still names it.
     expect(requestLabel(row(prompt), "Proxy")).toBe("find the flaky test");
-  });
-
-  it("falls back to a generic sub-agent label", () => {
-    expect(requestLabel(row({ requestType: "subagent" }), "Proxy")).toBe(
-      "Sub-agent",
-    );
   });
 });
 

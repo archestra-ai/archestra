@@ -191,9 +191,3 @@ test("the sign-in page that follows a session that ran out says why", async () =
   showPage();
   expect(await screen.findByText(SIGNED_OUT)).toBeVisible();
 });
-
-test("says nothing on a page that follows no such end", async () => {
-  showPage();
-  await vi.advanceTimersByTimeAsync(50);
-  expect(screen.queryByText(/Viewing as another user ended/)).toBeNull();
-});

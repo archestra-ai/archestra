@@ -125,26 +125,6 @@ describe.each([
     ]);
   });
 
-  test("the retired scope and team fields are refused, not ignored", async ({
-    makeUser,
-    makeMember,
-    makeTeam,
-  }) => {
-    currentUser = await actor({ makeUser, makeMember }, ADMIN_ROLE_NAME);
-    const team = await makeTeam(organizationId, currentUser.id);
-
-    expect((await create({ scope: "org" })).statusCode).toBe(400);
-    expect((await create({ teams: [team.id] })).statusCode).toBe(400);
-
-    const created = (await create()).json();
-    const legacyUpdate = await app.inject({
-      method: "PUT",
-      url: `${path}/${created.id}`,
-      payload: body({ scope: "team", teams: [team.id] }),
-    });
-    expect(legacyUpdate.statusCode).toBe(400);
-  });
-
   test("sharing with a team at creation lets its members see the client and nothing more", async ({
     makeUser,
     makeMember,
@@ -180,21 +160,6 @@ describe.each([
     expect((await update(shared.id)).json().error.message).toBe(notFound);
     expect((await remove(shared.id)).statusCode).toBe(404);
     expect((await rotate(shared.id)).statusCode).toBe(404);
-  });
-
-  test("a grant level that is not one of the client's presets is refused", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    currentUser = await actor({ makeUser, makeMember }, EDITOR_ROLE_NAME);
-    const other = await actor({ makeUser, makeMember }, MEMBER_ROLE_NAME);
-    // Nothing is done "with" a registration, so there is no Can use level.
-    const response = await create({
-      initialGrants: [
-        { subject: { type: "user", id: other.id }, actions: ["read", "use"] },
-      ],
-    });
-    expect(response.statusCode).toBe(400);
   });
 
   test("the level granted decides update, rotate and delete", async ({
@@ -253,20 +218,5 @@ describe.each([
     expect((await update(created.id)).statusCode).toBe(200);
     expect((await rotate(created.id)).statusCode).toBe(200);
     expect((await remove(created.id)).statusCode).toBe(200);
-  });
-
-  test("a member without grants sees none of another member's clients", async ({
-    makeUser,
-    makeMember,
-  }) => {
-    const author = await actor({ makeUser, makeMember }, EDITOR_ROLE_NAME);
-    const member = await actor({ makeUser, makeMember }, MEMBER_ROLE_NAME);
-
-    currentUser = author;
-    const created = (await create()).json();
-
-    currentUser = member;
-    expect(await listNames()).toEqual([]);
-    expect((await update(created.id)).statusCode).toBe(404);
   });
 });

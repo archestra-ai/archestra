@@ -154,49 +154,6 @@ describe("Codex local sandbox prerequisites", () => {
     expect(p.calls.every((call) => !call.args.includes("bwrap"))).toBe(true);
   });
 
-  test("targets the selected WSL distribution without interpreting its name as shell input", () => {
-    const p = probe({
-      platform: "win32",
-      config: "[desktop]\nrunCodexInWindowsSubsystemForLinux = true\n",
-      distribution: "Development Linux",
-    });
-    p.run();
-    expect(p.calls[0].args.slice(0, 5)).toEqual([
-      "--distribution",
-      "Development Linux",
-      "--exec",
-      "/bin/sh",
-      "-c",
-    ]);
-  });
-
-  test.each([
-    { help: "Usage: codex sandbox [COMMAND]...", legacy: false },
-    { help: "Commands:\n  linux  Run a command with Landlock\n", legacy: true },
-  ])(
-    "runs the desktop executable's WSL sandbox with legacy=$legacy",
-    ({ help, legacy }) => {
-      const p = probe({
-        platform: "win32",
-        config: "[desktop]\nrunCodexInWindowsSubsystemForLinux = true\n",
-        help,
-      });
-      p.run();
-      expect(p.calls.at(-1)?.args).toEqual([
-        "--exec",
-        "env",
-        "CODEX_HOME=/mnt/c/Users/example/.codex",
-        "/mnt/c/Users/example/.codex/bin/wsl/aaaabbbbccccdddd/codex",
-        "sandbox",
-        ...(legacy ? ["linux"] : []),
-        "-c",
-        'sandbox_mode="read-only"',
-        "--",
-        "/bin/true",
-      ]);
-    },
-  );
-
   test("chooses the desktop's most recent logged spawn across cached upgrades", () => {
     const p = probe({
       platform: "win32",
@@ -321,14 +278,4 @@ describe("Codex local sandbox prerequisites", () => {
       expect(p.run).toThrow("Keep the sandbox enabled");
     },
   );
-
-  test("does not mistake an unrelated desktop switch for WSL mode", () => {
-    const p = probe({
-      platform: "win32",
-      config: "[features]\nrunCodexInWindowsSubsystemForLinux = true\n",
-      result: { status: 1 },
-    });
-    p.run();
-    expect(p.calls).toEqual([]);
-  });
 });

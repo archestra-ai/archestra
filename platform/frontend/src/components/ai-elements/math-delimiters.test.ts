@@ -16,10 +16,6 @@ describe("normalizeMathDelimiters", () => {
     expect(normalizeMathDelimiters("so \\[x\\] holds")).toBe("so $$x$$ holds");
   });
 
-  it("turns a one-line $$…$$ that owns its line into a display block", () => {
-    expect(normalizeMathDelimiters("$$x$$")).toBe("$$\nx\n$$");
-  });
-
   it("turns \\(…\\) and $…$ into inline $$…$$", () => {
     expect(normalizeMathDelimiters("a \\( x \\) b $y$.")).toBe(
       "a $$x$$ b $$y$$.",

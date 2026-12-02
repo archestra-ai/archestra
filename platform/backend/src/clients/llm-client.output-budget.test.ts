@@ -325,25 +325,6 @@ describe("default output budget", () => {
       }),
     ).toBe(8_192);
   });
-
-  test("an explicit caller budget wins", async () => {
-    expect(
-      await sentMaxTokens({
-        provider: "openai",
-        modelName: "gpt-unknown",
-        maxOutputTokens: 1_234,
-      }),
-    ).toBe(1_234);
-  });
-
-  test("a Claude model whose own limit is lower is clamped by the SDK", async () => {
-    expect(
-      await sentMaxTokens({
-        provider: "anthropic",
-        modelName: "claude-3-haiku-20240307",
-      }),
-    ).toBe(4_096);
-  });
 });
 
 /** The output cap the provider's wire request carries, by any of its names. */

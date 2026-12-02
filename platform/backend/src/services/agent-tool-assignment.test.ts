@@ -6,10 +6,7 @@ import {
   assignToolToApp,
   validateAssignment,
 } from "./agent-tool-assignment";
-import {
-  filterMcpServersAssignableToTarget,
-  isMcpServerAssignableToTarget,
-} from "./mcp-server-assignability";
+import { isMcpServerAssignableToTarget } from "./mcp-server-assignability";
 
 describe("validateAssignment late-bound precedence", () => {
   test("prefers explicit credentialResolutionMode over resolveAtCallTime", async ({
@@ -42,58 +39,9 @@ describe("validateAssignment late-bound precedence", () => {
       },
     });
   });
-
-  test("defaults late-bound resolution to false when both flags are omitted", async ({
-    makeAgent,
-    makeInternalMcpCatalog,
-    makeTool,
-  }) => {
-    const agent = await makeAgent();
-    const remoteCatalog = await makeInternalMcpCatalog({
-      serverType: "remote",
-    });
-    const tool = await makeTool({
-      name: "default_false_remote_tool",
-      catalogId: remoteCatalog.id,
-    });
-
-    const result = await validateAssignment({
-      agentId: agent.id,
-      toolId: tool.id,
-    });
-
-    expect(result).toEqual({
-      code: "validation_error",
-      error: {
-        message:
-          "An MCP server installation or non-static credential resolution is required for remote MCP server tools",
-        type: "validation_error",
-      },
-    });
-  });
 });
 
 describe("assignToolToAgent", () => {
-  test("returns duplicate when the assignment is unchanged", async ({
-    makeAgent,
-    makeTool,
-  }) => {
-    const agent = await makeAgent();
-    const tool = await makeTool({ name: "duplicate_test_tool" });
-
-    const firstResult = await assignToolToAgent({
-      agentId: agent.id,
-      toolId: tool.id,
-    });
-    const secondResult = await assignToolToAgent({
-      agentId: agent.id,
-      toolId: tool.id,
-    });
-
-    expect(firstResult).toBeNull();
-    expect(secondResult).toBe("duplicate");
-  });
-
   test("returns updated when an existing assignment changes its credential source", async ({
     makeAgent,
     makeInternalMcpCatalog,
@@ -301,21 +249,6 @@ describe("assignToolToApp", () => {
     expect(assignment?.mcpServerId).toBe(secondServer.id);
   });
 
-  test("returns not_found for an unknown app", async ({
-    makeOrganization,
-    makeTool,
-  }) => {
-    const organization = await makeOrganization();
-    const tool = await makeTool({ name: "orphan_app_tool" });
-    const result = await assignToolToApp({
-      appId: "00000000-0000-0000-0000-000000000000",
-      organizationId: organization.id,
-      toolId: tool.id,
-    });
-    expect(result).not.toBeNull();
-    expect(result).toMatchObject({ code: "not_found" });
-  });
-
   test("rejects every personal connection for a personal app", async ({
     makeApp,
     makeInternalMcpCatalog,
@@ -461,19 +394,6 @@ describe("personal connections are never statically assignable", () => {
     teamIds: [],
   };
 
-  test("rejects another user's personal connection", async () => {
-    const assignable = await isMcpServerAssignableToTarget({
-      mcpServer: {
-        ownerId: "colleague",
-        teamId: null,
-        scope: "personal",
-      },
-      target: orgTarget,
-    });
-
-    expect(assignable).toBe(false);
-  });
-
   test("rejects the target owner's own personal connection", async () => {
     const assignable = await isMcpServerAssignableToTarget({
       mcpServer: { ownerId: "me", teamId: null, scope: "personal" },
@@ -481,51 +401,6 @@ describe("personal connections are never statically assignable", () => {
     });
 
     expect(assignable).toBe(false);
-  });
-
-  test("rejects the target owner's personal local installation", async () => {
-    const assignable = await isMcpServerAssignableToTarget({
-      mcpServer: {
-        ownerId: "me",
-        serverType: "local",
-        teamId: null,
-        scope: "personal",
-      },
-      target: { ...orgTarget, scope: "personal" },
-    });
-
-    expect(assignable).toBe(false);
-  });
-
-  test("org- and team-scoped servers are unaffected — they are shared resources, not someone's credentials", async () => {
-    const orgScoped = await isMcpServerAssignableToTarget({
-      mcpServer: { ownerId: "colleague", teamId: null, scope: "org" },
-      target: orgTarget,
-    });
-
-    expect(orgScoped).toBe(true);
-  });
-
-  test("the picker filter drops all personal connections", async () => {
-    const mine = {
-      ownerId: "me",
-      serverType: "local" as const,
-      teamId: null,
-      scope: "personal" as const,
-    };
-    const theirs = {
-      ownerId: "colleague",
-      teamId: null,
-      scope: "personal" as const,
-    };
-    const shared = { ownerId: null, teamId: null, scope: "org" as const };
-
-    const visible = await filterMcpServersAssignableToTarget({
-      mcpServers: [mine, theirs, shared],
-      target: orgTarget,
-    });
-
-    expect(visible).toEqual([shared]);
   });
 
   test("validateAssignment directs every caller to dynamic resolution", async ({

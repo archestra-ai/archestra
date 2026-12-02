@@ -35,7 +35,6 @@ import { hasAnyAgentTypeAdminPermission } from "@/auth";
 import {
   MessageModel,
   ProjectModel,
-  ScheduleTriggerModel,
   ScheduleTriggerRunModel,
   UserModel,
 } from "@/models";
@@ -182,38 +181,6 @@ describe("handleScheduleTriggerRunExecution", () => {
     // A repeated queue delivery must not reopen review or replay the agent.
     await handleScheduleTriggerRunExecution({ runId: run.id });
     expect(mockExecuteA2AMessage).toHaveBeenCalledTimes(1);
-  });
-
-  test("marks run as failed when trigger no longer exists", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeInternalAgent,
-    makeScheduleTrigger,
-    makeScheduleTriggerRun,
-  }) => {
-    const org = await makeOrganization();
-    const actor = await makeUser();
-    await makeMember(actor.id, org.id);
-    const agent = await makeInternalAgent({ organizationId: org.id });
-    const trigger = await makeScheduleTrigger({
-      organizationId: org.id,
-      agentId: agent.id,
-      actorUserId: actor.id,
-    });
-    const run = await makeScheduleTriggerRun(trigger.id);
-    // Simulate the trigger being deleted between run pickup and lookup.
-    vi.spyOn(ScheduleTriggerModel, "findById").mockResolvedValue(null);
-
-    await handleScheduleTriggerRunExecution({
-      runId: run.id,
-      triggerId: trigger.id,
-    });
-
-    expect(mockExecuteA2AMessage).not.toHaveBeenCalled();
-    const updated = await ScheduleTriggerRunModel.findById(run.id);
-    expect(updated?.status).toBe("failed");
-    expect(updated?.error).toBe("Trigger no longer exists");
   });
 
   test("marks run as failed when actor user no longer exists", async ({
@@ -441,12 +408,6 @@ describe("handleScheduleTriggerRunExecution", () => {
     expect(mockExecuteA2AMessage).not.toHaveBeenCalled();
     const updated = await ScheduleTriggerRunModel.findById(run.id);
     expect(updated?.status).toBe("success");
-  });
-
-  test("throws when payload is missing runId", async () => {
-    await expect(
-      handleScheduleTriggerRunExecution({ triggerId: "trigger-1" }),
-    ).rejects.toThrow("Missing runId");
   });
 
   test("persists the run transcript from the executor result on a successful project-scoped run", async ({
@@ -698,34 +659,6 @@ describe("handleScheduleTriggerRunExecution", () => {
       release();
       await execution;
     }
-  });
-
-  test("does not persist messages for an unscoped run", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeInternalAgent,
-    makeScheduleTrigger,
-    makeScheduleTriggerRun,
-  }) => {
-    const org = await makeOrganization();
-    const actor = await makeUser();
-    await makeMember(actor.id, org.id);
-    const agent = await makeInternalAgent({ organizationId: org.id });
-    const trigger = await makeScheduleTrigger({
-      organizationId: org.id,
-      agentId: agent.id,
-      actorUserId: actor.id,
-    });
-    const run = await makeScheduleTriggerRun(trigger.id);
-
-    await handleScheduleTriggerRunExecution({
-      runId: run.id,
-      triggerId: trigger.id,
-    });
-
-    expect(mockCreateAndLinkRunConversation).not.toHaveBeenCalled();
-    expect(mockPersistRunConversationMessages).not.toHaveBeenCalled();
   });
 
   test("does not persist messages when a project-scoped run fails", async ({

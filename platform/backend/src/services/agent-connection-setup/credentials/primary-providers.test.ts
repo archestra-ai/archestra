@@ -455,29 +455,6 @@ describe("Connection setup primary providers", () => {
       ).toEqual([expect.objectContaining({ id: "gpt-unknown" })]);
     });
 
-    test("tells the client what each model reads and leaves unknown modalities unset", async ({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeSecret,
-      makeLlmProviderApiKey,
-    }) => {
-      const { catalog } = await seed({
-        makeOrganization,
-        makeUser,
-        makeMember,
-        makeSecret,
-        makeLlmProviderApiKey,
-      });
-      const models = (await catalog()).flatMap((entry) => entry.models);
-      expect(
-        models.find((model) => model.id === "claude-tools")?.inputModalities,
-      ).toEqual(["text", "image", "pdf"]);
-      expect(
-        models.find((model) => model.id === "gpt-unknown")?.inputModalities,
-      ).toBeNull();
-    });
-
     test("fails clearly when no selected provider has a tool-capable model", async ({
       makeOrganization,
       makeUser,

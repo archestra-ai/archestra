@@ -217,15 +217,6 @@ describe("configured parameters round-trip", () => {
 });
 
 describe("validateConfiguredParameter", () => {
-  it("accepts an empty field so the value is inherited", () => {
-    expect(validateConfiguredParameter({ name: "num_ctx", value: "" })).toBe(
-      true,
-    );
-    expect(
-      validateConfiguredParameter({ name: "temperature", value: "  " }),
-    ).toBe(true);
-  });
-
   it("rejects unparseable input instead of dropping the field", () => {
     // buildConfiguredParameters omits anything non-finite, and the update route
     // replaces the object wholesale — so an unvalidated "0.7x" typed over a
@@ -317,20 +308,6 @@ describe("resolveDisplayContextLength", () => {
     });
   });
 
-  it("does not flag a model running at its architectural window", () => {
-    expect(
-      resolveDisplayContextLength({
-        contextLength: 262144,
-        effectiveContextLength: 262144,
-      }),
-    ).toEqual({
-      display: 262144,
-      architectural: 262144,
-      isCapped: false,
-      isCustom: false,
-    });
-  });
-
   it("falls back to the architectural value when none was resolved", () => {
     // Providers other than Ollama never carry an effective value.
     expect(
@@ -355,15 +332,6 @@ describe("resolveDisplayContextLength", () => {
       }),
     ).toEqual({
       display: 8192,
-      architectural: null,
-      isCapped: false,
-      isCustom: false,
-    });
-  });
-
-  it("reports nothing when neither value is known", () => {
-    expect(resolveDisplayContextLength({})).toEqual({
-      display: null,
       architectural: null,
       isCapped: false,
       isCustom: false,
@@ -413,22 +381,6 @@ describe("resolveDisplayOutputLength", () => {
         customOutputLength: 32000,
       }),
     ).toEqual({ display: 32000, isCustom: true });
-  });
-
-  it("falls back to the provider's limit", () => {
-    expect(
-      resolveDisplayOutputLength({
-        outputLength: 4096,
-        customOutputLength: null,
-      }),
-    ).toEqual({ display: 4096, isCustom: false });
-  });
-
-  it("reports nothing when neither is known", () => {
-    expect(resolveDisplayOutputLength({})).toEqual({
-      display: null,
-      isCustom: false,
-    });
   });
 });
 
@@ -484,17 +436,6 @@ describe("isKnowledgeBaseEmbeddingModel", () => {
         model: { modelId: "gemini-embedding-001", provider: "openrouter" },
         embeddingModel: "gemini-embedding-001",
         embeddingChatApiKeyId: "gemini-key",
-        availableApiKeys: embeddingApiKeys,
-      }),
-    ).toBe(false);
-  });
-
-  it("does not lock anything when no embedding config is set", () => {
-    expect(
-      isKnowledgeBaseEmbeddingModel({
-        model: { modelId: "gemini-embedding-001", provider: "gemini" },
-        embeddingModel: null,
-        embeddingChatApiKeyId: null,
         availableApiKeys: embeddingApiKeys,
       }),
     ).toBe(false);

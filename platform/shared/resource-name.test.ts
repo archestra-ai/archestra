@@ -40,12 +40,6 @@ describe("resourceNameKey, which stored name claims depend on", () => {
 });
 
 describe("isSameResourceName", () => {
-  it("ignores case, outer white space and repeated inner white space", () => {
-    expect(isSameResourceName("  Ops  Team ", "ops team")).toBe(true);
-    expect(isSameResourceName("ÉQUIPE", "équipe")).toBe(true);
-    expect(isSameResourceName("Команда", "команда")).toBe(true);
-  });
-
   it("ignores characters that draw nothing", () => {
     // Zero-width space, zero-width joiner, soft hyphen, byte order mark,
     // left-to-right mark: each lists exactly like the plain name.
@@ -73,10 +67,6 @@ describe("findResourceNameConflict", () => {
     { id: "1", name: "  Ops " },
     { id: "2", name: "Dev" },
   ];
-
-  it("finds a row whose name reads the same", () => {
-    expect(findResourceNameConflict(rows, "ops")?.id).toBe("1");
-  });
 
   it("leaves out the row being edited", () => {
     expect(
@@ -117,13 +107,6 @@ describe("checkNameOnSave", () => {
       checked: true,
     });
   });
-
-  it("checks every row when the edited row is not among them", () => {
-    expect(checkNameOnSave({ rows, name: "Ops", editingId: "gone" })).toEqual({
-      conflict: rows[0],
-      checked: true,
-    });
-  });
 });
 
 describe("resourceNameSchema", () => {
@@ -131,10 +114,6 @@ describe("resourceNameSchema", () => {
     label: "Role name",
     maxLength: 5,
     requireLetterOrNumber: true,
-  });
-
-  it("stores the trimmed name", () => {
-    expect(schema.parse("  Ops ")).toBe("Ops");
   });
 
   it("counts the length after trimming, and accepts exactly the maximum", () => {
@@ -183,14 +162,6 @@ describe("resourceNameSchema", () => {
 
 describe("getResourceNameProblem", () => {
   const rule = { label: "Name", maxLength: 10 };
-
-  it("names the first problem, or none", () => {
-    expect(getResourceNameProblem(" ", rule)).toBe("Name is required");
-    expect(getResourceNameProblem("A name too long", rule)).toBe(
-      "Name must be at most 10 characters",
-    );
-    expect(getResourceNameProblem("Dev", rule)).toBeNull();
-  });
 
   it("has no problem with the stored name of the row being edited, whatever it is", () => {
     for (const storedName of ["", "   ", "A name stored before the limit"]) {

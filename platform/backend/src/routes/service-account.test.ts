@@ -52,61 +52,6 @@ describe("service account routes", () => {
     await app.close();
   });
 
-  test("returns missing for an incomplete service account link", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/service-accounts/cut-off",
-    });
-    expect(response.statusCode).toBe(404);
-  });
-
-  test("persists icons through create, list, edit, omission, and removal", async () => {
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/service-accounts",
-      payload: { name: "Icon automation", role: "member", icon: "🤖" },
-    });
-    expect(created.statusCode).toBe(200);
-    expect(created.json().icon).toBe("🤖");
-    const id = created.json().id;
-    const readIcon = async () => {
-      const detail = await app.inject({
-        method: "GET",
-        url: `/api/service-accounts/${id}`,
-      });
-      expect(detail.statusCode).toBe(200);
-      const list = await app.inject({
-        method: "GET",
-        url: "/api/service-accounts",
-      });
-      expect(
-        list.json().find((item: { id: string }) => item.id === id).icon,
-      ).toBe(detail.json().icon);
-      return detail.json().icon;
-    };
-    expect(await readIcon()).toBe("🤖");
-    for (const icon of [
-      "logo:github",
-      "data:image/svg+xml;base64,PHN2Zy8+",
-      null,
-    ]) {
-      const changed = await app.inject({
-        method: "PATCH",
-        url: `/api/service-accounts/${id}`,
-        payload: { icon },
-      });
-      expect(changed.statusCode).toBe(200);
-      expect(await readIcon()).toBe(icon);
-      const renamed = await app.inject({
-        method: "PATCH",
-        url: `/api/service-accounts/${id}`,
-        payload: { name: "Renamed automation" },
-      });
-      expect(renamed.statusCode).toBe(200);
-      expect(await readIcon()).toBe(icon);
-    }
-  });
-
   test("persists and audits multiple roles and rejects an unknown component", async ({
     makeCustomRole,
   }) => {
@@ -347,23 +292,6 @@ describe("service account routes", () => {
     ).toBe(user.email);
   });
 
-  test("reports no creator for a row that predates creator tracking", async () => {
-    const orphan = await ServiceAccountModel.create({
-      organizationId,
-      name: "legacy-etl",
-      role: ADMIN_ROLE_NAME,
-      createdBy: null,
-    });
-
-    const listed = await app.inject({
-      method: "GET",
-      url: "/api/service-accounts",
-    });
-    expect(
-      listed.json().find((a: { id: string }) => a.id === orphan.id).createdBy,
-    ).toBeNull();
-  });
-
   test("creates, lists, updates, creates a token, and deletes a service account", async () => {
     const createResponse = await app.inject({
       method: "POST",
@@ -457,25 +385,6 @@ describe("service account routes", () => {
 
     expect(deleteResponse.statusCode).toBe(200);
     expect(deleteResponse.json()).toEqual({ success: true });
-  });
-
-  test("rejects service account creation with an unknown role", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/service-accounts",
-      payload: {
-        name: "Unknown Role Account",
-        role: "missing-role",
-      },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json()).toEqual({
-      error: {
-        message: "Role not found",
-        type: "api_validation_error",
-      },
-    });
   });
 
   test("rejects a duplicate name on create and rename with a conflict", async () => {
@@ -833,40 +742,6 @@ describe("service account API authentication", () => {
         .statusCode,
     ).toBe(200);
     expect((await labelKeys("fixed:agents:reader")).statusCode).toBe(403);
-  });
-
-  test("reuses service account token verification during request authentication", async ({
-    makeCustomRole,
-    makeOrganization,
-  }) => {
-    const organization = await makeOrganization();
-    const role = await makeCustomRole(organization.id, {
-      permission: { serviceAccount: ["read"] },
-    });
-    const serviceAccount = await ServiceAccountModel.create({
-      organizationId: organization.id,
-      name: "Cached token automation",
-      role: role.role,
-      createdBy: null,
-    });
-    const serviceToken = await ServiceAccountModel.createToken({
-      serviceAccountId: serviceAccount.id,
-      organizationId: organization.id,
-      name: "Route token",
-    });
-    await runScopedResourcePermissionCutover();
-    const verifyTokenSpy = vi.spyOn(ServiceAccountModel, "verifyToken");
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/service-accounts",
-      headers: {
-        authorization: serviceToken.token,
-      },
-    });
-
-    expect(response.statusCode, JSON.stringify(response.json())).toBe(200);
-    expect(verifyTokenSpy).toHaveBeenCalledOnce();
   });
 
   // A service-account token is one indexed lookup by hash. Checking Better

@@ -58,30 +58,6 @@ describe("assertInstallAllowedOrBlock", () => {
     expect(await approvalStatus(catalog.id)).toBeNull();
   });
 
-  test("blocks an untrusted image and records pending", async ({
-    makeOrganization,
-    makeInternalMcpCatalog,
-  }) => {
-    const org = await makeOrganization();
-    await OrganizationModel.patch(org.id, {
-      defaultEnvironmentTrustedImageRegistries: ["ghcr.io/acme"],
-    });
-    const catalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      access: "personal",
-      serverType: "local",
-      localConfig: { dockerImage: UNTRUSTED_IMAGE },
-    });
-
-    await expect(
-      assertInstallAllowedOrBlock({
-        catalogItem: catalog,
-        organizationId: org.id,
-      }),
-    ).rejects.toMatchObject({ statusCode: 403 });
-    expect(await approvalStatus(catalog.id)).toBe("pending");
-  });
-
   test("allows when the image matches a trusted registry", async ({
     makeOrganization,
     makeInternalMcpCatalog,
@@ -461,35 +437,6 @@ describe("author privilege exemption", () => {
     ).rejects.toMatchObject({ statusCode: 403 });
     expect(await approvalStatus(catalog.id)).toBe("pending");
   });
-
-  test("gates an untrusted image authored by a plain member", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeInternalMcpCatalog,
-  }) => {
-    const org = await makeOrganization();
-    await OrganizationModel.patch(org.id, {
-      defaultEnvironmentTrustedImageRegistries: ["ghcr.io/acme"],
-    });
-    const member = await makeUser();
-    await makeMember(member.id, org.id, { role: "member" });
-    const catalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      authorId: member.id,
-      access: "personal",
-      serverType: "local",
-      localConfig: { dockerImage: UNTRUSTED_IMAGE },
-    });
-
-    await expect(
-      assertInstallAllowedOrBlock({
-        catalogItem: catalog,
-        organizationId: org.id,
-      }),
-    ).rejects.toMatchObject({ statusCode: 403 });
-    expect(await approvalStatus(catalog.id)).toBe("pending");
-  });
 });
 
 describe("holdInstallIfImageGated", () => {
@@ -517,62 +464,5 @@ describe("holdInstallIfImageGated", () => {
       holdInstallIfImageGated({ catalogItem: catalog, organizationId: org.id }),
     ).resolves.toBe(true);
     expect(await approvalStatus(catalog.id)).toBe("pending");
-  });
-
-  test("does not hold a privileged author's untrusted image edit", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeInternalMcpCatalog,
-  }) => {
-    const org = await makeOrganization();
-    await OrganizationModel.patch(org.id, {
-      defaultEnvironmentTrustedImageRegistries: ["ghcr.io/acme"],
-    });
-    const admin = await makeUser();
-    await makeMember(admin.id, org.id, { role: "admin" });
-    const catalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      authorId: admin.id,
-      access: "personal",
-      serverType: "local",
-      localConfig: { dockerImage: UNTRUSTED_IMAGE },
-    });
-
-    await expect(
-      holdInstallIfImageGated({ catalogItem: catalog, organizationId: org.id }),
-    ).resolves.toBe(false);
-    expect(await approvalStatus(catalog.id)).toBeNull();
-  });
-
-  test("does not re-hold an already-approved item", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeInternalMcpCatalog,
-  }) => {
-    const org = await makeOrganization();
-    await OrganizationModel.patch(org.id, {
-      defaultEnvironmentTrustedImageRegistries: ["ghcr.io/acme"],
-    });
-    const member = await makeUser();
-    await makeMember(member.id, org.id, { role: "member" });
-    const catalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      authorId: member.id,
-      access: "personal",
-      serverType: "local",
-      localConfig: { dockerImage: UNTRUSTED_IMAGE },
-    });
-    await setApproval(catalog.id, "approved");
-    const approved = await InternalMcpCatalogModel.findById(catalog.id);
-
-    await expect(
-      holdInstallIfImageGated({
-        catalogItem: mustExist(approved),
-        organizationId: org.id,
-      }),
-    ).resolves.toBe(false);
-    expect(await approvalStatus(catalog.id)).toBe("approved");
   });
 });

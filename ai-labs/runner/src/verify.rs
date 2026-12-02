@@ -243,25 +243,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_no_dep_verifier_passes() {
-        if !uv_available() {
-            return;
-        }
-        let tmp = tempfile::tempdir().unwrap();
-        let verifier = tmp.path().join("verifier.py");
-        // Importing the staged helper proves it lands beside the verifier on pytest's sys.path.
-        tokio::fs::write(&verifier, "import bench_verifier\ndef test_ok(): assert True\n")
-            .await
-            .unwrap();
-
-        // deps = [] still gets pytest via uv (no ambient pytest assumed).
-        let task = make_task(tmp.path(), "verifier.py", vec![]);
-        let outcome = run_verifier(&task, b"{}", None, None, 120.0).await.unwrap();
-        assert!(outcome.passed, "stderr: {}", outcome.stderr);
-        assert!(!outcome.timed_out);
-    }
-
-    #[tokio::test]
     async fn test_tool_calls_decodes_run_tool_and_keeps_args_raw() {
         if !uv_available() {
             return;

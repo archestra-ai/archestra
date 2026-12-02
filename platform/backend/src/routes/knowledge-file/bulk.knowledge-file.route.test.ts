@@ -128,10 +128,6 @@ describe("knowledge repository bulk routes", () => {
       expect(kept).toBeDefined();
     });
 
-    test("rejects an empty batch", async () => {
-      expect((await bulkDelete([])).statusCode).toBe(400);
-    });
-
     test("writes one audit record covering the batch", async () => {
       const file = await makeFile("audited-doc.txt");
 

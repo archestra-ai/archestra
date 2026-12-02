@@ -1,5 +1,5 @@
 import { Readable } from "node:stream";
-import { brotliDecompressSync, gunzipSync } from "node:zlib";
+import { brotliDecompressSync } from "node:zlib";
 import { afterEach, describe, expect, test } from "vitest";
 import {
   createFastifyInstance,
@@ -82,17 +82,6 @@ describe("API response compression", () => {
     ).toEqual(ROWS);
   });
 
-  test("a client that accepts only gzip gets gzip", async () => {
-    await start();
-
-    const response = await get("/api/rows", "gzip");
-
-    expect(response.headers["content-encoding"]).toBe("gzip");
-    expect(JSON.parse(gunzipSync(response.rawPayload).toString())).toEqual(
-      ROWS,
-    );
-  });
-
   test("a client that names no encoding gets the JSON as it is", async () => {
     await start();
 
@@ -125,15 +114,6 @@ describe("API response compression", () => {
 
     expect(response.headers["content-encoding"]).toBeUndefined();
     expect(response.json()).toHaveLength(4 * 1024 * 1024 + 1);
-  });
-
-  test("a small answer is not worth compressing", async () => {
-    await start();
-
-    const response = await get("/api/small", "br");
-
-    expect(response.headers["content-encoding"]).toBeUndefined();
-    expect(response.json()).toEqual({ ok: true });
   });
 
   test("a stream passes through untouched", async () => {

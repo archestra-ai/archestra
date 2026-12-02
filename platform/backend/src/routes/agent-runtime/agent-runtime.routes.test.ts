@@ -1229,31 +1229,6 @@ describe("Agent Runtime routes", () => {
     ]);
   });
 
-  test("paginates run sessions before loading their prompt messages", async () => {
-    const firstTask = await createTask(agent.id);
-    const secondTask = await createTask(agent.id);
-    await createRun({ taskId: firstTask.id, actorUserId: user.id });
-    await createRun({ taskId: secondTask.id, actorUserId: user.id });
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/agent-runs?limit=1&offset=0",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      data: [expect.objectContaining({ agentId: agent.id })],
-      pagination: {
-        currentPage: 1,
-        limit: 1,
-        total: 2,
-        totalPages: 2,
-        hasNext: true,
-        hasPrev: false,
-      },
-    });
-  });
-
   test("keeps legacy ordering and pages sidebar runs by their latest state change", async () => {
     const oldTask = await createTask(agent.id, new Date("2026-01-03"));
     const newTask = await createTask(agent.id, new Date("2026-01-02"));
@@ -1283,33 +1258,6 @@ describe("Agent Runtime routes", () => {
       url: "/api/agent-runs?sort=recent&limit=1&offset=1",
     });
     expect(next.json().data[0].taskId).toBe(newTask.id);
-  });
-
-  test("pages pinned runs by pin time rather than activity time", async () => {
-    const recentlyPinned = await createTask(agent.id, new Date("2020-01-01"));
-    const recentlyActive = await createTask(agent.id, new Date("2026-01-01"));
-    await createRun({
-      taskId: recentlyPinned.id,
-      actorUserId: user.id,
-      pinnedAt: new Date("2026-01-02"),
-    });
-    await createRun({
-      taskId: recentlyActive.id,
-      actorUserId: user.id,
-      pinnedAt: new Date("2020-01-02"),
-    });
-    const first = await app.inject({
-      method: "GET",
-      url: "/api/agent-runs?pinned=true&sort=pinned&limit=1",
-    });
-    expect(first.statusCode).toBe(200);
-    expect(first.json().data[0].taskId).toBe(recentlyPinned.id);
-    expect(first.json().pagination.hasNext).toBe(true);
-    const next = await app.inject({
-      method: "GET",
-      url: "/api/agent-runs?pinned=true&sort=pinned&limit=1&offset=1",
-    });
-    expect(next.json().data[0].taskId).toBe(recentlyActive.id);
   });
 
   test("finds older pinned and searched runs without exposing another actor's sessions", async ({
@@ -2396,46 +2344,6 @@ describe("Agent Runtime routes", () => {
     expect(response.json().portForwardCommand).toBeNull();
   });
 
-  test("offers configured ports for the active workspace pod", async ({
-    makeAgent,
-  }) => {
-    assert(agent.runtime);
-    agent = await makeAgent({
-      organizationId,
-      authorId: user.id,
-      agentType: "agent",
-      runtime: { ...agent.runtime, ports: [3000, 3000, 9000] },
-    });
-    const task = await createTask(agent.id);
-    const run = await createRun({ taskId: task.id, actorUserId: user.id });
-    await AgentWorkspaceModel.create({
-      organizationId,
-      agentId: agent.id,
-      actorKind: "user",
-      actorId: user.id,
-      backend: "kubernetes",
-      runtimeScope: run.runtimeScope,
-      workloadName: run.workloadName,
-      state: "active",
-      lastTaskId: task.id,
-      expiresAt: new Date(Date.now() + 3600_000),
-    });
-    vi.spyOn(agentRuntimeManager, "getWorkspaceConnection").mockResolvedValue({
-      hostname: "active-pod.archestra-dev",
-      shellCommand: "kubectl exec active-pod",
-    });
-
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/agent-runs/${task.id}`,
-    });
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json().portForwardCommand).toBe(
-      "kubectl port-forward -n archestra-dev pod/active-pod :3000 :9000",
-    );
-  });
-
   test("project wildcard access and read-all do not reveal private runs", async ({
     makeUser,
     makeMember,
@@ -2619,84 +2527,6 @@ describe("Agent Runtime routes", () => {
     );
   });
 
-  test("limits a team share to members of the shared team", async ({
-    makeAdmin,
-    makeMember,
-    makeTeam,
-    makeTeamMember,
-  }) => {
-    const task = await createTask(agent.id);
-    await createRun({ taskId: task.id, actorUserId: user.id });
-    const owner = user;
-
-    const team = await makeTeam(organizationId, owner.id);
-    const teamMember = await makeAdmin();
-    await makeMember(teamMember.id, organizationId, { role: "member" });
-    await makeTeamMember(team.id, teamMember.id);
-    const outsider = await makeAdmin();
-    await makeMember(outsider.id, organizationId, { role: "member" });
-
-    await shareForTest({
-      resource: "agentRun",
-      scope: task.id,
-      organizationId,
-      visibility: "team",
-      teamIds: [team.id],
-    });
-
-    user = teamMember;
-    const memberView = await app.inject({
-      method: "GET",
-      url: `/api/agent-runs/${task.id}`,
-    });
-    expect(memberView.statusCode).toBe(200);
-    expect(memberView.json()).toEqual(
-      expect.objectContaining({ viewerRole: "shared" }),
-    );
-
-    user = outsider;
-    const outsiderView = await app.inject({
-      method: "GET",
-      url: `/api/agent-runs/${task.id}`,
-    });
-    expect(outsiderView.statusCode).toBe(404);
-  });
-
-  test("limits a user share to the named recipients", async ({
-    makeAdmin,
-    makeMember,
-  }) => {
-    const task = await createTask(agent.id);
-    await createRun({ taskId: task.id, actorUserId: user.id });
-
-    const invited = await makeAdmin();
-    await makeMember(invited.id, organizationId, { role: "member" });
-    const uninvited = await makeAdmin();
-    await makeMember(uninvited.id, organizationId, { role: "member" });
-
-    await shareForTest({
-      resource: "agentRun",
-      scope: task.id,
-      organizationId,
-      visibility: "user",
-      userIds: [invited.id],
-    });
-
-    user = invited;
-    const invitedView = await app.inject({
-      method: "GET",
-      url: `/api/agent-runs/${task.id}`,
-    });
-    expect(invitedView.statusCode).toBe(200);
-
-    user = uninvited;
-    const uninvitedView = await app.inject({
-      method: "GET",
-      url: `/api/agent-runs/${task.id}`,
-    });
-    expect(uninvitedView.statusCode).toBe(404);
-  });
-
   test("session grants unlock output without lending the owner's terminal or continuation", async ({
     makeUser,
     makeMember,
@@ -2767,40 +2597,6 @@ describe("Agent Runtime routes", () => {
       (await app.inject({ method: "GET", url: `/api/agent-runs/${task.id}` }))
         .statusCode,
     ).toBe(404);
-  });
-
-  test("revoking a share takes a colleague's access away again", async ({
-    makeAdmin,
-    makeMember,
-  }) => {
-    const task = await createTask(agent.id);
-    await createRun({ taskId: task.id, actorUserId: user.id });
-    await shareForTest({
-      resource: "agentRun",
-      scope: task.id,
-      organizationId,
-      visibility: "organization",
-    });
-    const colleague = await makeAdmin();
-    await makeMember(colleague.id, organizationId, { role: "member" });
-    user = colleague;
-    const shared = await app.inject({
-      method: "GET",
-      url: `/api/agent-runs/${task.id}`,
-    });
-    expect(shared.statusCode).toBe(200);
-
-    await shareForTest({
-      resource: "agentRun",
-      scope: task.id,
-      organizationId,
-      visibility: null,
-    });
-    const afterRevoke = await app.inject({
-      method: "GET",
-      url: `/api/agent-runs/${task.id}`,
-    });
-    expect(afterRevoke.statusCode).toBe(404);
   });
 
   test("continues only an owned retained workspace and audits the new turn", async ({

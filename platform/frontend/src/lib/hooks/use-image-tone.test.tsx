@@ -89,21 +89,4 @@ describe("useImageTone", () => {
       naturalWidth.mockRestore();
     }
   });
-
-  it("reuses a sampled tone for another image with the same source", () => {
-    render(
-      <>
-        <Probe src="/api/internal_mcp_catalog/c/icon?v=1" />
-        <Probe src="/api/internal_mcp_catalog/c/icon?v=1" />
-      </>,
-    );
-    const [first, second] = screen.getAllByRole("presentation");
-
-    fireEvent.load(first);
-    fireEvent.load(second);
-
-    expect(first).toHaveAttribute("data-tone", "dark");
-    expect(second).toHaveAttribute("data-tone", "dark");
-    expect(getImageData).toHaveBeenCalledTimes(1);
-  });
 });

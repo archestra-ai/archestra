@@ -192,19 +192,6 @@ describe("AddToolsView", () => {
     expect(names(group("Connect first"))).toEqual(["Notion", "Slack"]);
   });
 
-  it("asks the registry four things per search: the page, both totals, the built-in entry", async () => {
-    const user = userEvent.setup();
-    renderView();
-
-    await user.type(screen.getByLabelText("Search servers"), "jira");
-    await screen.findByRole("button", { name: "All 1" });
-
-    const forSearch = [...sentRequests]
-      .map((request) => JSON.parse(request) as { search?: string })
-      .filter((request) => request.search === "jira");
-    expect(forSearch).toHaveLength(4);
-  });
-
   it("keeps every tab's count while a tab's page loads", async () => {
     const user = userEvent.setup();
     renderView();

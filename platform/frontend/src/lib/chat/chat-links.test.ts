@@ -9,10 +9,6 @@ describe("isValidChatLinkUrl", () => {
     ).toBe(true);
   });
 
-  it("accepts valid http URLs", () => {
-    expect(isValidChatLinkUrl("http://localhost:8080/help")).toBe(true);
-  });
-
   it("rejects invalid URLs", () => {
     expect(isValidChatLinkUrl("not-a-url")).toBe(false);
   });

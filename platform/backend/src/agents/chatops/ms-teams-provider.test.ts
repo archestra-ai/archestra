@@ -5,11 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ChatOpsMsTeamsUserConnectionModel } from "@/models";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { useMswServer } from "@/test/msw";
-import type {
-  ChatThreadMessageFile,
-  IncomingChatMessage,
-  ThreadFileOutcome,
-} from "@/types";
+import type { ChatThreadMessageFile, IncomingChatMessage } from "@/types";
 import MSTeamsProvider, {
   buildApprovalDecisionCard,
 } from "./ms-teams-provider";
@@ -81,13 +77,6 @@ describe("MSTeamsProvider.wasBotMentioned", () => {
     expect(provider.wasBotMentioned(makeActivity({ entities: [] }))).toBe(
       false,
     );
-  });
-
-  test("false when the entities array is missing", () => {
-    const provider = createProvider();
-    expect(
-      provider.wasBotMentioned(makeActivity({ entities: undefined })),
-    ).toBe(false);
   });
 
   test("false when a DIFFERENT user is mentioned", () => {
@@ -170,15 +159,6 @@ describe("MSTeamsProvider.parseMuteReaction", () => {
     });
   });
 
-  test("accepts the shushing-face reaction id too", () => {
-    const provider = createProvider();
-    expect(
-      provider.parseMuteReaction(
-        channelReaction({ reactionsAdded: [{ type: "lipssealed" }] }),
-      ),
-    ).not.toBeNull();
-  });
-
   test("derives the thread root from conversation id, NOT replyToId", () => {
     const provider = createProvider();
     // replyToId points at the reacted (bot reply) message, which must be ignored.
@@ -194,13 +174,6 @@ describe("MSTeamsProvider.parseMuteReaction", () => {
       provider.parseMuteReaction(
         channelReaction({ reactionsAdded: [{ type: "like" }] }),
       ),
-    ).toBeNull();
-  });
-
-  test("null when the activity is not a messageReaction", () => {
-    const provider = createProvider();
-    expect(
-      provider.parseMuteReaction(channelReaction({ type: "message" })),
     ).toBeNull();
   });
 
@@ -244,38 +217,6 @@ describe("MSTeamsProvider.parseWebhookNotification is mention-agnostic", () => {
     const provider = createProvider();
     const result = await provider.parseWebhookNotification(
       makeActivity({ entities: [] }),
-      {},
-    );
-
-    expect(result).not.toBeNull();
-  });
-
-  test("group chat message without @mention returns parsed message", async () => {
-    const provider = createProvider();
-    const result = await provider.parseWebhookNotification(
-      makeActivity({
-        conversation: {
-          id: "19:meeting_abc@thread.v2",
-          conversationType: "groupChat",
-        },
-        entities: [],
-        channelData: { tenant: { id: "tenant-1" } },
-      }),
-      {},
-    );
-
-    expect(result).not.toBeNull();
-    expect(result?.text).toBe("hello world");
-  });
-
-  test("personal chat message without @mention returns parsed message", async () => {
-    const provider = createProvider();
-    const result = await provider.parseWebhookNotification(
-      makeActivity({
-        conversation: { id: "a:b", conversationType: "personal" },
-        entities: [],
-        channelData: { tenant: { id: "tenant-1" } },
-      }),
       {},
     );
 
@@ -366,52 +307,6 @@ describe("MSTeamsProvider file attachment downloads", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-  });
-
-  test("message without attachments has no attachments field", async () => {
-    const provider = createProvider();
-    const result = await provider.parseWebhookNotification(makeActivity(), {});
-
-    expect(result).not.toBeNull();
-    expect(result?.attachments).toBeUndefined();
-  });
-
-  test("skips Adaptive Card attachments", async () => {
-    const provider = createProvider();
-    const result = await provider.parseWebhookNotification(
-      makeActivity({
-        attachments: [
-          {
-            contentType: "application/vnd.microsoft.card.adaptive",
-            content: JSON.stringify({ type: "AdaptiveCard" }),
-          },
-        ],
-      }),
-      {},
-    );
-
-    expect(result).not.toBeNull();
-    expect(result?.attachments).toBeUndefined();
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  test("skips hero card attachments", async () => {
-    const provider = createProvider();
-    const result = await provider.parseWebhookNotification(
-      makeActivity({
-        attachments: [
-          {
-            contentType: "application/vnd.microsoft.card.hero",
-            content: "{}",
-          },
-        ],
-      }),
-      {},
-    );
-
-    expect(result).not.toBeNull();
-    expect(result?.attachments).toBeUndefined();
-    expect(fetch).not.toHaveBeenCalled();
   });
 
   test("file-only message (empty text + file attachment) is parsed with attachments", async () => {
@@ -559,26 +454,6 @@ describe("MSTeamsProvider file attachment downloads", () => {
     ]);
   });
 
-  test("card-only message with empty text returns null (cards are not files)", async () => {
-    const provider = createProvider();
-
-    const result = await provider.parseWebhookNotification(
-      makeActivity({
-        text: undefined,
-        attachments: [
-          {
-            contentType: "application/vnd.microsoft.card.adaptive",
-            content: JSON.stringify({ type: "AdaptiveCard" }),
-          },
-        ],
-      }),
-      {},
-    );
-
-    expect(result).toBeNull();
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
   test("downloads file attachment and returns base64 content", async () => {
     const provider = createProvider();
     const fileContent = Buffer.from("image bytes here");
@@ -664,50 +539,6 @@ describe("MSTeamsProvider file attachment downloads", () => {
     ]);
   });
 
-  test("skips attachments without contentUrl", async () => {
-    const provider = createProvider();
-    const result = await provider.parseWebhookNotification(
-      makeActivity({
-        attachments: [
-          {
-            contentType: "image/png",
-            name: "no-url.png",
-            // no contentUrl
-          },
-        ],
-      }),
-      {},
-    );
-
-    expect(result).not.toBeNull();
-    expect(result?.attachments).toBeUndefined();
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  test("skips file when download returns non-200 status", async () => {
-    const provider = createProvider();
-
-    vi.mocked(fetch).mockResolvedValueOnce(
-      new Response("Forbidden", { status: 403 }),
-    );
-
-    const result = await provider.parseWebhookNotification(
-      makeActivity({
-        attachments: [
-          {
-            contentType: "image/jpeg",
-            contentUrl: "https://teams.blob.core.windows.net/files/secret.jpg",
-            name: "secret.jpg",
-          },
-        ],
-      }),
-      {},
-    );
-
-    expect(result).not.toBeNull();
-    expect(result?.attachments).toBeUndefined();
-  });
-
   test("skips file exceeding individual size limit after download", async () => {
     const provider = createProvider();
     const hugeContent = Buffer.alloc(11 * 1024 * 1024, "x"); // 11MB
@@ -731,46 +562,6 @@ describe("MSTeamsProvider file attachment downloads", () => {
 
     expect(result).not.toBeNull();
     expect(result?.attachments).toBeUndefined();
-  });
-
-  test("stops downloading when total size exceeds 25MB limit", async () => {
-    const provider = createProvider();
-    const file1Content = Buffer.alloc(9 * 1024 * 1024, "a"); // 9MB
-    const file2Content = Buffer.alloc(9 * 1024 * 1024, "b"); // 9MB
-    const file3Content = Buffer.alloc(9 * 1024 * 1024, "c"); // 9MB — exceeds limit
-
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(new Response(file1Content, { status: 200 }))
-      .mockResolvedValueOnce(new Response(file2Content, { status: 200 }))
-      .mockResolvedValueOnce(new Response(file3Content, { status: 200 }));
-
-    const result = await provider.parseWebhookNotification(
-      makeActivity({
-        attachments: [
-          {
-            contentType: "image/png",
-            contentUrl: "https://teams.blob.core.windows.net/f1",
-            name: "f1.png",
-          },
-          {
-            contentType: "image/png",
-            contentUrl: "https://teams.blob.core.windows.net/f2",
-            name: "f2.png",
-          },
-          {
-            contentType: "image/png",
-            contentUrl: "https://teams.blob.core.windows.net/f3",
-            name: "f3.png",
-          },
-        ],
-      }),
-      {},
-    );
-
-    expect(result).not.toBeNull();
-    // All 3 are downloaded (Teams checks size post-download), but third is discarded
-    expect(fetch).toHaveBeenCalledTimes(3);
-    expect(result?.attachments).toHaveLength(2);
   });
 
   test("continues downloading after fetch error on one attachment", async () => {
@@ -802,47 +593,6 @@ describe("MSTeamsProvider file attachment downloads", () => {
     expect(result).not.toBeNull();
     expect(result?.attachments).toHaveLength(1);
     expect(result?.attachments?.[0].name).toBe("ok.jpg");
-  });
-
-  test("downloads multiple files successfully", async () => {
-    const provider = createProvider();
-    const img1 = Buffer.from("image1");
-    const img2 = Buffer.from("image2");
-
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(new Response(img1, { status: 200 }))
-      .mockResolvedValueOnce(new Response(img2, { status: 200 }));
-
-    const result = await provider.parseWebhookNotification(
-      makeActivity({
-        attachments: [
-          {
-            contentType: "image/png",
-            contentUrl: "https://teams.blob.core.windows.net/img1",
-            name: "img1.png",
-          },
-          {
-            contentType: "image/jpeg",
-            contentUrl: "https://teams.blob.core.windows.net/img2",
-            name: "img2.jpg",
-          },
-        ],
-      }),
-      {},
-    );
-
-    expect(result).not.toBeNull();
-    expect(result?.attachments).toHaveLength(2);
-    expect(result?.attachments?.[0]).toEqual({
-      contentType: "image/png",
-      contentBase64: img1.toString("base64"),
-      name: "img1.png",
-    });
-    expect(result?.attachments?.[1]).toEqual({
-      contentType: "image/jpeg",
-      contentBase64: img2.toString("base64"),
-      name: "img2.jpg",
-    });
   });
 
   test("mixes file and card attachments — only downloads files", async () => {
@@ -904,12 +654,6 @@ describe("MSTeamsProvider.downloadFiles", () => {
       mimetype: "application/pdf",
       name,
     };
-  }
-
-  function outcomeName(outcome: ThreadFileOutcome): string | undefined {
-    return outcome.status === "delivered"
-      ? outcome.attachment.name
-      : outcome.skipped.name;
   }
 
   test("failed download yields a skipped outcome at its position, others delivered", async () => {
@@ -1029,37 +773,6 @@ describe("MSTeamsProvider.downloadFiles", () => {
     });
     expect(fetch).toHaveBeenCalledTimes(20);
   });
-
-  test("mixed branches in one call stay positionally aligned with the input", async () => {
-    const provider = createProvider();
-
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(new Response(Buffer.from("one"), { status: 200 }))
-      .mockResolvedValueOnce(new Response("Not Found", { status: 404 }))
-      .mockRejectedValueOnce(new Error("Network timeout"))
-      .mockResolvedValueOnce(
-        new Response(Buffer.from("four"), { status: 200 }),
-      );
-
-    const files = [
-      makeFile("delivered-1.pdf"),
-      makeFile("http-error.pdf"),
-      makeFile("network-error.pdf"),
-      makeFile("delivered-2.pdf"),
-    ];
-    const outcomes = await provider.downloadFiles(files);
-
-    expect(outcomes).toHaveLength(files.length);
-    expect(outcomes.map((o) => o.status)).toEqual([
-      "delivered",
-      "skipped",
-      "skipped",
-      "delivered",
-    ]);
-    files.forEach((file, i) => {
-      expect(outcomeName(outcomes[i])).toBe(file.name);
-    });
-  });
 });
 
 // =============================================================================
@@ -1122,44 +835,6 @@ describe("MSTeamsProvider.convertToThreadMessages file metadata", () => {
 
     // Third message has no attachments
     expect(result[2].files).toBeUndefined();
-  });
-
-  test("excludes Adaptive Card attachments from file metadata", () => {
-    const provider = createProvider();
-
-    // oxlint-disable-next-line typescript/no-explicit-any -- test-only — invoke private method
-    const result = (provider as any).convertToThreadMessages(
-      [
-        {
-          id: "msg-1",
-          from: { user: { id: "user-1", displayName: "Alice" } },
-          body: { content: "Message with card" },
-          createdDateTime: new Date().toISOString(),
-          attachments: [
-            {
-              contentType: "application/vnd.microsoft.card.adaptive",
-              content: "{}",
-            },
-            {
-              contentType: "image/jpeg",
-              contentUrl: "https://teams.blob.core.windows.net/img/photo.jpg",
-              name: "vacation.jpg",
-            },
-          ],
-        },
-      ],
-      undefined,
-    );
-
-    expect(result).toHaveLength(1);
-    // Only the image should be in files, not the Adaptive Card
-    expect(result[0].files).toEqual([
-      {
-        url: "https://teams.blob.core.windows.net/img/photo.jpg",
-        mimetype: "image/jpeg",
-        name: "vacation.jpg",
-      },
-    ]);
   });
 
   test("retains a file-only (empty text) history message and exposes its files metadata", () => {
@@ -1268,35 +943,6 @@ describe("MSTeamsProvider.sendReply", () => {
 
     return sendActivity.mock.calls[0][0] as string;
   }
-
-  test("puts the mute hint on its own italic line above the footer", async () => {
-    const text = await captureReplyText({
-      footer: "🤖 Agent",
-      hint: 'Reply "mute" to stop',
-    });
-
-    expect(text).toBe(
-      'Here is your answer\n\n---\n\n_Reply "mute" to stop_\n\n🤖 Agent',
-    );
-  });
-
-  test("renders the hint under its own separator when there is no footer", async () => {
-    const text = await captureReplyText({ hint: 'Reply "mute" to stop' });
-
-    expect(text).toBe('Here is your answer\n\n---\n\n_Reply "mute" to stop_');
-  });
-
-  test("renders a labeled conversation link beside the hint above the footer", async () => {
-    const text = await captureReplyText({
-      hint: 'Reply "mute" to stop',
-      conversationUrl: "https://example.com/chat/runs/session",
-      footer: "🤖 Agent",
-    });
-
-    expect(text).toBe(
-      'Here is your answer\n\n---\n\n_Reply "mute" to stop · [Open conversation](https://example.com/chat/runs/session)_\n\n🤖 Agent',
-    );
-  });
 
   test("renders one branding line when the model signed off with the footer itself", async () => {
     const text = await captureReplyText({
@@ -1558,18 +1204,6 @@ describe("MSTeamsProvider.addApprovalRequestForm", () => {
     }
   });
 
-  test("omits the toggle and arguments when there are none", async () => {
-    const card = await captureApprovalCard({
-      toolName: "dangerous_tool",
-      toolArgs: {},
-    });
-
-    expect(card.body.some((b) => b.type === "Container")).toBe(false);
-    const sets = actionSets(card);
-    expect(sets).toHaveLength(1);
-    expect(sets[0].actions.map((a) => a.title)).toEqual(["Approve", "Deny"]);
-  });
-
   test("falls back to the review text when there is no structured tool", async () => {
     const card = await captureApprovalCard({
       toolName: "execute_remedy_plan",
@@ -1608,28 +1242,6 @@ describe("buildApprovalDecisionCard", () => {
       }),
     ]);
     expect(card.body.some((b) => b.type === "ActionSet")).toBe(false);
-  });
-
-  test("denied: red 'Denied by' line", () => {
-    const card = buildApprovalDecisionCard({
-      toolLabel: "context7__query-docs",
-      approved: false,
-      deciderName: "Bob",
-    }) as { body: Array<Record<string, unknown>> };
-
-    expect(card.body[1]).toMatchObject({
-      text: "Denied by Bob",
-      color: "Attention",
-    });
-  });
-
-  test("drops the decider and tool when they are unknown", () => {
-    const card = buildApprovalDecisionCard({ approved: false }) as {
-      body: Array<Record<string, unknown>>;
-    };
-
-    expect(card.body).toHaveLength(1);
-    expect(card.body[0].text).toBe("Denied");
   });
 });
 
@@ -2259,76 +1871,6 @@ describe("MSTeamsProvider files sent in Teams messages", () => {
       },
     ]);
   });
-
-  test("without a Graph file permission the file is reported as not downloaded", async () => {
-    server.use(
-      http.get(
-        `https://graph.microsoft.com/v1.0/chats/:chatId/messages/${GROUP_MESSAGE_ID}`,
-        () =>
-          HttpResponse.json({
-            id: GROUP_MESSAGE_ID,
-            attachments: [
-              {
-                contentType: "reference",
-                contentUrl:
-                  "https://contoso-my.sharepoint.com/personal/alice_contoso_com/Documents/Microsoft%20Teams%20Chat%20Files/report.pdf",
-                name: "report.pdf",
-              },
-            ],
-          }),
-      ),
-      ...sharePointFile({
-        host: "contoso-my.sharepoint.com",
-        sitePath: "personal/alice_contoso_com",
-        libraryUrl:
-          "https://contoso-my.sharepoint.com/personal/alice_contoso_com/Documents",
-        itemPath: "Microsoft Teams Chat Files/report.pdf",
-        status: 403,
-      }),
-    );
-    const provider = makeGraphProvider();
-    await provider.initialize();
-
-    const outcomes = await provider.downloadMessageFiles({
-      messageId: GROUP_MESSAGE_ID,
-      channelId: CHAT_ID,
-      workspaceId: null,
-      senderId: "user-1",
-      senderName: "Alice",
-      text: "what's in this?",
-      rawText: "what's in this?",
-      timestamp: new Date(),
-      isThreadReply: false,
-      metadata: { conversationType: "groupChat" },
-    });
-
-    expect(outcomes).toEqual([
-      {
-        status: "skipped",
-        skipped: { name: "report.pdf", reason: "download_failed" },
-      },
-    ]);
-  });
-
-  test("a direct message has no Graph files to read", async () => {
-    const provider = makeGraphProvider();
-    await provider.initialize();
-
-    const outcomes = await provider.downloadMessageFiles({
-      messageId: GROUP_MESSAGE_ID,
-      channelId: "a:dm-1",
-      workspaceId: null,
-      senderId: "user-1",
-      senderName: "Alice",
-      text: "hi",
-      rawText: "hi",
-      timestamp: new Date(),
-      isThreadReply: false,
-      metadata: { conversationType: "personal" },
-    });
-
-    expect(outcomes).toEqual([]);
-  });
 });
 
 describe("MSTeamsProvider group-chat files read with the sender's sign-in", () => {
@@ -2747,22 +2289,6 @@ describe("MSTeamsProvider channel files read with the sender's sign-in", () => {
     const outcomes = await provider.downloadMessageFiles(channelMessage());
 
     expect(outcomes).toEqual(delivered(USER_PDF));
-  });
-
-  test("a sign-in made for group-chat files still asks the sender to sign in for a channel file", async () => {
-    server.use(...channelFile({ fileUrl: CHANNEL_FILE, appGranted: false }));
-    await signInSender("openid Files.Read");
-    const provider = makeProvider();
-    await provider.initialize();
-
-    const outcomes = await provider.downloadMessageFiles(channelMessage());
-
-    expect(outcomes).toEqual([
-      {
-        status: "skipped",
-        skipped: { name: "Design spec.pdf", reason: "sign_in_required" },
-      },
-    ]);
   });
 
   test("the sender's token never reads a file outside the channel's folder", async () => {

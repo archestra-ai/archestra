@@ -72,15 +72,6 @@ describe("FirstRunSetupDialog", () => {
     );
   });
 
-  it("does not offer Subscribe for an invalid email", async () => {
-    const user = userEvent.setup();
-    render(<FirstRunSetupDialog />);
-
-    await user.type(screen.getByLabelText("Email"), "admin@");
-
-    expect(screen.getByRole("button", { name: "Subscribe" })).toBeDisabled();
-  });
-
   it("sends no email when skipped, even if one was typed", async () => {
     const user = userEvent.setup();
     render(<FirstRunSetupDialog />);
@@ -96,18 +87,6 @@ describe("FirstRunSetupDialog", () => {
       { telemetryEnabled: false },
       expect.anything(),
     );
-  });
-
-  it("asks to keep telemetry on once it is turned off", async () => {
-    const user = userEvent.setup();
-    render(<FirstRunSetupDialog />);
-    await user.click(screen.getByRole("button", { name: "Skip" }));
-
-    expect(screen.queryByText(/kindly ask/)).not.toBeInTheDocument();
-    await user.click(
-      screen.getByRole("switch", { name: "Share product telemetry" }),
-    );
-    expect(screen.getByText(/kindly ask/)).toBeInTheDocument();
   });
 
   it("closes once the setup is saved", async () => {

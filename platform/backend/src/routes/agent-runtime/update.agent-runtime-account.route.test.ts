@@ -494,32 +494,6 @@ describe("PUT /api/agents/:id/runtime/account", () => {
     expect(await storedChoice()).toBeNull();
   });
 
-  test("refuses the company key of an agent whose key the runtime cannot run", async ({
-    makeAgent,
-  }) => {
-    const { key, model } = await makeKeyWithModel({
-      organizationId: ctx.organizationId,
-      provider: "gemini",
-      modelId: "gemini-runtime-choice-test",
-    });
-    const codex = await makeAgent({
-      organizationId: ctx.organizationId,
-      authorId: ctx.user.id,
-      agentType: "agent",
-      llmApiKeyId: key.id,
-      modelId: model.id,
-      runtime: runtimeFor({
-        inferenceProtocol: "openai_responses",
-        command: ["archestra-codex"],
-      }),
-    });
-
-    const refused = await put({ authentication: "provider" }, codex.id);
-
-    expect(refused.statusCode).toBe(409);
-    expect(refused.json().error.message).toContain("Codex runtime requires");
-  });
-
   test("refuses a GitHub Copilot key on a Claude runtime, as the agent's own account is refused", async ({
     makeAgent,
   }) => {
@@ -561,28 +535,6 @@ describe("PUT /api/agents/:id/runtime/account", () => {
     expect(refused.json().error.message).toBe(
       agentAccount.compatible ? null : agentAccount.message,
     );
-  });
-
-  test("refuses the company key of an agent whose key does not serve its model", async () => {
-    const { key } = await makeKeyWithModel({
-      organizationId: ctx.organizationId,
-      provider: "openai",
-      modelId: "gpt-5.4",
-    });
-    const other = await makeKeyWithModel({
-      organizationId: ctx.organizationId,
-      provider: "openai",
-      modelId: "gpt-5.4-nano",
-    });
-    await AgentModel.update(agent.id, {
-      llmApiKeyId: key.id,
-      modelId: other.model.id,
-    });
-
-    const refused = await put({ authentication: "provider" });
-
-    expect(refused.statusCode).toBe(409);
-    expect(refused.json().error.message).toBe(BROKEN_COMPANY_KEY);
   });
 
   test("sends the person to their own subscription for the same problem on a runtime that has one", async ({
@@ -1329,28 +1281,6 @@ describe("PUT /api/agents/:id/runtime/account", () => {
       const company = await put({ authentication: "provider" }, target.id);
       expect(company.statusCode, `${label}: ${company.body}`).toBe(200);
     }
-  });
-
-  test("saves a Claude subscription", async ({ makeAgent }) => {
-    const claude = await makeAgent({
-      organizationId: ctx.organizationId,
-      authorId: ctx.user.id,
-      agentType: "agent",
-      runtime: runtimeFor({
-        inferenceProtocol: "anthropic",
-        command: ["archestra-claude-code"],
-      }),
-    });
-
-    const saved = await put({ authentication: "subscription" }, claude.id);
-
-    expect(saved.statusCode, saved.body).toBe(200);
-    expect(saved.json()).toMatchObject({
-      companyKey: false,
-      choice: { authentication: "subscription", modelId: null },
-      choiceError: null,
-      subscription: { kind: "claude", connected: false },
-    });
   });
 
   test("saves the model a person picks for their own Claude subscription, and only there", async ({

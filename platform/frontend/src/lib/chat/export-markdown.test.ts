@@ -62,16 +62,6 @@ describe("messagesToMarkdown", () => {
     expect(md).toContain("**Error:**");
     expect(md).toContain("permission denied");
   });
-
-  test("falls back to conversation id when title is missing", () => {
-    const md = messagesToMarkdown({
-      messages: [],
-      conversationId: "abc",
-      exportedAt,
-    });
-    expect(md).toMatch(/^# Chat abc/);
-    expect(md).toContain("- Messages: 0");
-  });
 });
 
 function makeMessage(

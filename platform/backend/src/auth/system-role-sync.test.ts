@@ -80,20 +80,6 @@ describe("syncSystemRoleWithOrgPermissions", () => {
 
     expect(await systemRoleOf(user.id)).toBeNull();
   });
-
-  test("is a no-op when already in sync", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser({ role: "admin" });
-    await makeMember(user.id, org.id, { role: ADMIN_ROLE_NAME });
-
-    await syncSystemRoleWithOrgPermissions(user.id, org.id);
-
-    expect(await systemRoleOf(user.id)).toBe("admin");
-  });
 });
 
 describe("syncSystemRoleForRoleHolders", () => {

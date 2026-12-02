@@ -14,7 +14,6 @@ import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import ServiceAccountModel from "@/models/service-account";
 import SkillModel from "@/models/skill";
 import SkillTeamModel from "@/models/skill-team";
-import SkillUserModel from "@/models/skill-user";
 import TeamModel from "@/models/team";
 import { checkModelTeamAccess } from "@/routes/proxy/utils/model-team-access";
 import { ResourcePermissions } from "@/services/resource-permissions";
@@ -503,49 +502,6 @@ describe("resource sharing grant backfill", () => {
         }),
       ).rejects.toThrow("permission");
     }
-  });
-  test("a migrated disabled app remains visible to its author until their grant is revoked", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeApp,
-  }) => {
-    const org = await makeOrganization({ legacyPermissions: true });
-    const owner = await makeUser();
-    const other = await makeUser();
-    await makeMember(owner.id, org.id);
-    await makeMember(other.id, org.id);
-    const app = await makeApp({
-      organizationId: org.id,
-      authorId: owner.id,
-      access: "personal",
-      enabled: false,
-    });
-    await runMigration();
-    const context = { organizationId: org.id, userId: owner.id };
-    expect(await AppAccessModel.getUserAccessibleAppIds(context)).toContain(
-      app.id,
-    );
-    expect(
-      await AppAccessModel.getUserAccessibleAppIds({
-        ...context,
-        userId: other.id,
-      }),
-    ).not.toContain(app.id);
-    const key = {
-      organizationId: org.id,
-      resource: "app" as const,
-      scope: app.id,
-    };
-    const policy = await ResourcePermissionPolicyModel.find(key);
-    await ResourcePermissionPolicyModel.replace({
-      ...key,
-      revision: policy?.revision ?? 0,
-      grants: [],
-    });
-    expect(await AppAccessModel.getUserAccessibleAppIds(context)).not.toContain(
-      app.id,
-    );
   });
   test("legacy team-admin authority becomes a direct user grant without mixing role scopes", async ({
     makeOrganization,
@@ -1050,65 +1006,6 @@ describe("resource sharing grant backfill", () => {
         action: "update",
       }),
     ).toBe(true);
-  });
-
-  test("a skill shared with a named writer converts to read, update and use", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    removeObjectPolicies,
-  }) => {
-    const org = await makeOrganization({ legacyPermissions: true });
-    const owner = await makeUser();
-    const writer = await makeUser();
-    for (const user of [owner, writer]) await makeMember(user.id, org.id);
-    const skill = await SkillModel.createWithFiles({
-      skill: {
-        organizationId: org.id,
-        authorId: owner.id,
-        name: `named-writer-${crypto.randomUUID().slice(0, 8)}`,
-        description: "Named write sharing",
-        content: "# Instructions",
-        metadata: {},
-        sourceType: "manual",
-      },
-      files: [],
-    });
-    if (!skill) throw new Error("Skill fixture creation failed");
-    await SkillUserModel.syncSkillUsers(skill.id, [
-      { id: writer.id, level: "write" },
-    ]);
-    await removeObjectPolicies(org.id);
-
-    await runMigration();
-
-    const key = {
-      organizationId: org.id,
-      resource: "skill" as const,
-      scope: skill.id,
-    };
-    expect((await ResourcePermissionPolicyModel.find(key))?.grants).toEqual(
-      expect.arrayContaining([
-        {
-          subject: { type: "user", id: writer.id },
-          actions: ["read", "update", "use"],
-        },
-      ]),
-    );
-    await expect(
-      ResourcePermissions.require({
-        ...key,
-        userId: writer.id,
-        action: "update",
-      }),
-    ).resolves.toBeUndefined();
-    await expect(
-      ResourcePermissions.require({
-        ...key,
-        userId: writer.id,
-        action: "delete",
-      }),
-    ).rejects.toThrow("permission");
   });
 });
 

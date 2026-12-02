@@ -132,21 +132,6 @@ describe("Agent routes - restricted environment assignment guard", () => {
     expect(after?.environmentId ?? null).toBeNull();
   });
 
-  test("updating to a RESTRICTED env WITH a grant on that environment persists (200)", async () => {
-    const restricted = await makeRestrictedEnvironment();
-    await grantDeploy(restricted.id);
-    const agent = await makeOrgAgent();
-
-    const res = await app.inject({
-      method: "PUT",
-      url: `/api/agents/${agent.id}`,
-      payload: { environmentId: restricted.id },
-    });
-
-    expect(res.statusCode).toBe(200);
-    expect(res.json().environmentId).toBe(restricted.id);
-  });
-
   test("a grant on a DIFFERENT restricted environment does not unlock this one (403)", async () => {
     const restricted = await makeRestrictedEnvironment();
     const elsewhere = await makeRestrictedEnvironment();

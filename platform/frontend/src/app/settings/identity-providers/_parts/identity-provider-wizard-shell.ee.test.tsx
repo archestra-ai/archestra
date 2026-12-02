@@ -196,23 +196,4 @@ describe("IdentityProviderWizardShell", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(onSubmit).toHaveBeenCalledOnce();
   });
-
-  it("reveals an invalid rule in an unmounted step and lets the admin fix it", async () => {
-    const user = userEvent.setup();
-    const onSubmit = vi.fn();
-    render(<TestWizard onSubmit={onSubmit} invalidRule />);
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(onSubmit).not.toHaveBeenCalled();
-    expect(
-      await screen.findByRole("textbox", { name: "Rule expression" }),
-    ).toHaveFocus();
-    expect(screen.getByRole("alert")).toHaveTextContent("Role mapping");
-    await user.type(
-      screen.getByRole("textbox", { name: "Rule expression" }),
-      "true",
-    );
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
 });

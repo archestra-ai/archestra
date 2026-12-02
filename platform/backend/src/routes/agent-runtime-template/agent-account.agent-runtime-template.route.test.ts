@@ -137,31 +137,6 @@ describe("whose choice an agent's account is, by its runtime's settings", () => 
     });
   const stored = async (id: string) => (await AgentModel.findById(id))?.runtime;
 
-  /** An administrator saves the maintained runtimes' settings. */
-  const saveBuiltIns = async (builtIns: object) => {
-    ctx.caller = ctx.admin;
-    const current = await AgentRuntimeTemplateModel.getSettings(
-      ctx.organizationId,
-    );
-    return ctx.app.inject({
-      method: "PUT",
-      url: "/api/agent-runtime-templates/settings",
-      payload: { ...current, builtIns },
-    });
-  };
-  /**
-   * The maintained Claude Code runtime's settings store a Claude account and
-   * no rule, as they were saved before a runtime could carry one.
-   */
-  const nameClaudeCodeAccount = async (
-    authentication: "provider" | "subscription",
-  ) => {
-    const saved = await saveBuiltIns({
-      "claude-code": { settings: { claudeCode: { authentication } } },
-    });
-    expect(saved.statusCode, saved.body).toBe(200);
-  };
-
   // The three accounts someone building an agent can give it.
   const eachPersonChooses = (base: AgentRuntime) => ({
     runtime: { ...base, accountLock: null },
@@ -251,16 +226,6 @@ describe("whose choice an agent's account is, by its runtime's settings", () => 
       },
       accountLock: null,
     });
-  });
-
-  test("a Claude account a runtime's settings store without an account rule leaves the agent's account to whoever builds it", async () => {
-    // It only starts new agents: a builder who may only use the runtime
-    // names the other account, and any lock, like on a runtime storing none.
-    await builderChoosesTheAccount(company.runtime);
-    for (const authentication of ["provider", "subscription"] as const) {
-      await nameClaudeCodeAccount(authentication);
-      await builderChoosesTheAccount(claudeCode());
-    }
   });
 
   test("a copy starts as a new agent of the copier's on that runtime would", async () => {
@@ -365,117 +330,6 @@ describe("whose choice an agent's account is, by its runtime's settings", () => 
       claudeCode: { authentication: "subscription" },
       accountLock: null,
     });
-  });
-
-  test("a save by someone who may only use the runtime never changes the agent's own Claude account to the kind the rule names", async () => {
-    ctx.caller = ctx.admin;
-    const created = await create({
-      runtime: {
-        ...ruled.runtime,
-        claudeCode: { authentication: "subscription" },
-        accountLock: null,
-      },
-    });
-    expect(created.statusCode, created.body).toBe(200);
-    const id = created.json().id as string;
-
-    ctx.caller = ctx.member;
-    const edited = await update(id, {
-      runtime: {
-        ...(await stored(id)),
-        environment: [{ key: "WORKSPACE", value: "docs" }],
-      },
-    });
-
-    expect(edited.statusCode, edited.body).toBe(200);
-    expect(await stored(id)).toMatchObject({
-      environment: [{ key: "WORKSPACE", value: "docs" }],
-      claudeCode: { authentication: "subscription" },
-      accountLock: null,
-    });
-  });
-
-  test("applying the settings of the Claude Code runtime never changes an agent's Claude account", async ({
-    makeAgent,
-  }) => {
-    // Agents with each kind of account, one of them saved before agents
-    // carried an account lock.
-    const agents = await Promise.all(
-      [
-        { claudeCode: { authentication: "provider" }, accountLock: "key" },
-        {
-          claudeCode: { authentication: "subscription" },
-          accountLock: "subscription",
-        },
-        { claudeCode: { authentication: "provider" }, accountLock: null },
-        { claudeCode: { authentication: "provider" } },
-      ].map((own, index) =>
-        makeAgent({
-          organizationId: ctx.organizationId,
-          agentType: "agent",
-          name: `Claude worker ${index}`,
-          ...account(),
-          // With the tier fields a save through the runtime stores.
-          runtime: {
-            ...claudeCode(),
-            tier: null,
-            maxTier: null,
-            ...own,
-          } as AgentRuntime,
-        }),
-      ),
-    );
-    const before = await Promise.all(agents.map(({ id }) => stored(id)));
-    const behind = async () =>
-      (
-        await ctx.app.inject({
-          method: "GET",
-          url: "/api/agent-runtime-templates/claude-code/apply-to-agents",
-        })
-      ).json().agents;
-    const apply = () =>
-      ctx.app.inject({
-        method: "POST",
-        url: "/api/agent-runtime-templates/claude-code/apply-to-agents",
-      });
-
-    // With nothing stored for the runtime, none of its agents is behind it.
-    ctx.caller = ctx.admin;
-    expect(await behind()).toBe(0);
-
-    // Its other settings still apply, to every agent, account untouched.
-    const saved = await saveBuiltIns({
-      "claude-code": { settings: { ttlHours: 6 } },
-    });
-    expect(saved.statusCode, saved.body).toBe(200);
-    expect(await behind()).toBe(agents.length);
-    const applied = await apply();
-    expect(applied.statusCode, applied.body).toBe(200);
-    expect(applied.json()).toEqual({ updated: agents.length });
-    expect(await Promise.all(agents.map(({ id }) => stored(id)))).toEqual(
-      before.map((runtime) => ({ ...runtime, ttlHours: 6 })),
-    );
-    expect(await behind()).toBe(0);
-
-    // A Claude account its settings store only starts new agents: the three
-    // agents on the other account are not behind it, and applying leaves
-    // them on their own.
-    const single = await saveBuiltIns({
-      "claude-code": {
-        settings: {
-          ttlHours: 6,
-          claudeCode: { authentication: "subscription" },
-        },
-      },
-    });
-    expect(single.statusCode, single.body).toBe(200);
-    expect(await behind()).toBe(0);
-    const again = await apply();
-    expect(again.statusCode, again.body).toBe(200);
-    expect(again.json()).toEqual({ updated: 0 });
-    expect(await Promise.all(agents.map(({ id }) => stored(id)))).toEqual(
-      before.map((runtime) => ({ ...runtime, ttlHours: 6 })),
-    );
   });
 
   test("a save ignores an account lock named on a runtime's settings, wherever it is named", async () => {

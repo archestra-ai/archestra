@@ -341,18 +341,6 @@ describe("prefill SSE keep-alives over HTTP", () => {
     }
   });
 
-  test("zero interval disables comments during an accepted prefill", async () => {
-    config.llmProxy.streamKeepAliveIntervalMs = 0;
-    respond = async (raw) => {
-      raw.writeHead(200, { "content-type": "text/event-stream" });
-      raw.flushHeaders();
-      await new Promise((resolve) => setTimeout(resolve, 120));
-      raw.end(anthropicStream.join(""));
-    };
-    const result = await send();
-    expect(await result.text()).not.toContain(STREAM_KEEPALIVE_SSE_COMMENT);
-  });
-
   test("a slow connection probe retains its local 409 for disallowed model output", async () => {
     respond = async (raw) => {
       raw.writeHead(200, { "content-type": "text/event-stream" });

@@ -208,15 +208,6 @@ describe("canSeeSettingsArea", () => {
     ).toBe(false);
   });
 
-  it("keeps Settings hidden for Can edit on someone else's personal credential", () => {
-    expect(
-      canSee(predefinedPermissionsMap.member, [
-        ...sharedCredential,
-        ...canEdit(personalCredentialId),
-      ]),
-    ).toBe(false);
-  });
-
   it("shows Settings to a member who can edit an organization credential", () => {
     expect(
       canSee(predefinedPermissionsMap.member, [

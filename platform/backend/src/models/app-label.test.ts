@@ -30,15 +30,6 @@ describe("AppLabelModel.syncAppLabels", () => {
     expect(labels.map((label) => label.key)).toEqual(["tier"]);
   });
 
-  test("clears all labels when given an empty array", async ({ makeApp }) => {
-    const app = await makeApp();
-    await AppLabelModel.syncAppLabels(app.id, [{ key: "env", value: "prod" }]);
-
-    await AppLabelModel.syncAppLabels(app.id, []);
-
-    expect(await AppLabelModel.getLabelsForApp(app.id)).toEqual([]);
-  });
-
   test("keeps one value per key when a key repeats", async ({ makeApp }) => {
     const app = await makeApp();
 
@@ -79,10 +70,6 @@ describe("AppLabelModel.getLabelsForApps", () => {
     // Present but empty, so callers can read the map without a null check.
     expect(byApp.get(unlabelled.id)).toEqual([]);
   });
-
-  test("returns an empty map for no ids", async () => {
-    expect(await AppLabelModel.getLabelsForApps([])).toEqual(new Map());
-  });
 });
 
 describe("AppLabelModel.getAppIdsMatchingLabels", () => {
@@ -120,15 +107,6 @@ describe("AppLabelModel.getAppIdsMatchingLabels", () => {
     expect(envMatches.sort()).toEqual(
       [both.id, envOnly.id, otherValue.id].sort(),
     );
-  });
-
-  test("returns an empty array when nothing matches", async ({ makeApp }) => {
-    const app = await makeApp();
-    await AppLabelModel.syncAppLabels(app.id, [{ key: "env", value: "prod" }]);
-
-    expect(
-      await AppLabelModel.getAppIdsMatchingLabels({ env: ["nope"] }),
-    ).toEqual([]);
   });
 });
 

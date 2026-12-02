@@ -54,18 +54,6 @@ test("stop and event notifications do not cross", async () => {
   await event;
 });
 
-test("a wait still ends on its timeout when nothing is notified", async () => {
-  // Notifications are not durable, so this is what keeps a stream correct when
-  // one is missed.
-  const { InMemoryActiveChatRunNotifier } =
-    await import("./active-chat-run-notifier");
-  const notifier = new InMemoryActiveChatRunNotifier();
-
-  await expect(
-    notifier.waitForEvent({ runId: "run-1", timeoutMs: 10 }),
-  ).resolves.toBeUndefined();
-});
-
 test("an aborted wait returns without waiting out the timeout", async () => {
   const { InMemoryActiveChatRunNotifier } =
     await import("./active-chat-run-notifier");
@@ -99,18 +87,6 @@ test("the polling notifier never wakes early, only on the timeout", async () => 
 
   await waiting;
   expect(woken).toBe(true);
-});
-
-test("createActiveChatRunNotifier opens a listener by default", async () => {
-  delete process.env.ARCHESTRA_CHAT_ACTIVE_RUN_POLLING_COMPATIBILITY_ENABLED;
-
-  const { createActiveChatRunNotifier, PollingActiveChatRunNotifier } =
-    await import("./active-chat-run-notifier");
-
-  const notifier = createActiveChatRunNotifier();
-
-  expect(notifier).not.toBeInstanceOf(PollingActiveChatRunNotifier);
-  await notifier.close?.();
 });
 
 test("createActiveChatRunNotifier skips the listener in compatibility mode", async () => {

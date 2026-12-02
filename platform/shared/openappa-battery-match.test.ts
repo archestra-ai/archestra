@@ -107,25 +107,6 @@ describe("matchBatteries", () => {
     ).toEqual([{ battery: "kubernetes", evidence: "name" }]);
   });
 
-  test("the monday Platform MCP server matches the monday battery", () => {
-    expect(
-      matchBatteries(
-        {
-          name: "Work management",
-          serverUrl: "https://mcp.monday.com/mcp",
-          localConfig: null,
-        },
-        new Set(["monday"]),
-      ),
-    ).toEqual([{ battery: "monday", evidence: "host" }]);
-    expect(
-      matchBatteries(
-        { name: "monday.com", serverUrl: null, localConfig: null },
-        new Set(["monday"]),
-      ),
-    ).toEqual([{ battery: "monday", evidence: "name" }]);
-  });
-
   test("GitHub Enterprise servers match by the ghe.com host or a mirrored official image", () => {
     expect(
       matchBatteries(

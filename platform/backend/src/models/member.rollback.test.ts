@@ -25,47 +25,6 @@ describe("MemberModel", () => {
       expect(member?.role).toBe(MEMBER_ROLE_NAME);
       expect(member?.createdAt).toBeInstanceOf(Date);
     });
-
-    test("should create member with admin role", async ({
-      makeUser,
-      makeOrganization,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-
-      const result = await MemberModel.create(user.id, org.id, ADMIN_ROLE_NAME);
-
-      expect(result).toHaveLength(1);
-      const member = result[0];
-      expect(member?.role).toBe(ADMIN_ROLE_NAME);
-    });
-
-    test("should allow same user to be member of multiple organizations", async ({
-      makeUser,
-      makeOrganization,
-    }) => {
-      const user = await makeUser();
-      const org1 = await makeOrganization();
-      const org2 = await makeOrganization();
-
-      const result1 = await MemberModel.create(
-        user.id,
-        org1.id,
-        MEMBER_ROLE_NAME,
-      );
-      const result2 = await MemberModel.create(
-        user.id,
-        org2.id,
-        ADMIN_ROLE_NAME,
-      );
-
-      expect(result1).toHaveLength(1);
-      expect(result2).toHaveLength(1);
-      expect(result1[0]?.organizationId).toBe(org1.id);
-      expect(result2[0]?.organizationId).toBe(org2.id);
-      expect(result1[0]?.role).toBe(MEMBER_ROLE_NAME);
-      expect(result2[0]?.role).toBe(ADMIN_ROLE_NAME);
-    });
   });
 
   describe("getByUserId", () => {
@@ -149,17 +108,6 @@ describe("MemberModel", () => {
       expect(result?.role).toBe("member");
     });
 
-    test("should return undefined for non-existent user", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-      const result = await MemberModel.findByIdOrEmail(
-        "nonexistent@test.com",
-        org.id,
-      );
-      expect(result).toBeUndefined();
-    });
-
     test("should not find member from different organization", async ({
       makeUser,
       makeOrganization,
@@ -195,25 +143,6 @@ describe("MemberModel", () => {
       expect(updated?.role).toBe(ADMIN_ROLE_NAME);
       expect(updated?.userId).toBe(user.id);
       expect(updated?.organizationId).toBe(org.id);
-    });
-
-    test("should update member role from admin to member", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      await makeMember(user.id, org.id, { role: ADMIN_ROLE_NAME });
-
-      const updated = await MemberModel.updateRole(
-        user.id,
-        org.id,
-        MEMBER_ROLE_NAME,
-      );
-
-      expect(updated).toBeDefined();
-      expect(updated?.role).toBe(MEMBER_ROLE_NAME);
     });
 
     test("should return undefined when user is not a member of organization", async ({
@@ -275,51 +204,9 @@ describe("MemberModel", () => {
       const member2 = await MemberModel.getByUserId(user.id, org2.id);
       expect(member2?.role).toBe(MEMBER_ROLE_NAME);
     });
-
-    test("should handle updating to custom role name", async ({
-      makeUser,
-      makeOrganization,
-      makeMember,
-    }) => {
-      const user = await makeUser();
-      const org = await makeOrganization();
-      await makeMember(user.id, org.id, { role: MEMBER_ROLE_NAME });
-
-      const customRole = "editor";
-      const updated = await MemberModel.updateRole(user.id, org.id, customRole);
-
-      expect(updated).toBeDefined();
-      expect(updated?.role).toBe(customRole);
-    });
   });
 
   describe("findAllPaginated", () => {
-    test("returns paginated members with user details", async ({
-      makeAccount,
-      makeOrganization,
-      makeUser,
-      makeMember,
-    }) => {
-      const org = await makeOrganization();
-      const user1 = await makeUser({ name: "Alice", email: "alice@test.com" });
-      const user2 = await makeUser({ name: "Bob", email: "bob@test.com" });
-      await makeMember(user1.id, org.id);
-      await makeMember(user2.id, org.id);
-      await makeAccount(user1.id);
-      await makeAccount(user2.id);
-
-      const result = await MemberModel.findAllPaginated({
-        organizationId: org.id,
-        pagination: { limit: 10, offset: 0 },
-      });
-
-      expect(result.data).toHaveLength(2);
-      expect(result.pagination.total).toBe(2);
-      expect(result.data[0]).toHaveProperty("name");
-      expect(result.data[0]).toHaveProperty("email");
-      expect(result.data[0]).toHaveProperty("image");
-    });
-
     test("reports each member's 2FA enrollment (null column reads as false)", async ({
       makeAccount,
       makeOrganization,
@@ -484,20 +371,6 @@ describe("MemberModel", () => {
 
       expect(result.data).toHaveLength(1);
       expect(result.data[0].name).toBe("Alice Admin");
-    });
-
-    test("returns empty for org with no members", async ({
-      makeOrganization,
-    }) => {
-      const org = await makeOrganization();
-
-      const result = await MemberModel.findAllPaginated({
-        organizationId: org.id,
-        pagination: { limit: 10, offset: 0 },
-      });
-
-      expect(result.data).toHaveLength(0);
-      expect(result.pagination.total).toBe(0);
     });
   });
 

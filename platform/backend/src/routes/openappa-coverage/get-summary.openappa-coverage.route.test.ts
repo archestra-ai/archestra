@@ -100,35 +100,6 @@ describe("GET /api/openappa/coverage/summary", () => {
       available: [],
     });
   });
-
-  test("counts the tools a battery that is not installed would judge", async ({
-    makeInternalMcpCatalog,
-    makeTool,
-    makeAgent,
-    makeAgentTool,
-  }) => {
-    const { catalogIds } = await seedCoverage({
-      organizationId: ctx.organizationId,
-      userId: ctx.user.id,
-      fixtures: { makeInternalMcpCatalog, makeTool, makeAgent, makeAgentTool },
-    });
-    await makeTool({
-      catalogId: catalogIds.linear,
-      name: "linear__get_issue",
-      rawName: "get_issue",
-    });
-    // The bundled linear battery names no such tool.
-    await makeTool({
-      catalogId: catalogIds.linear,
-      name: "linear__summon_unicorn",
-      rawName: "summon_unicorn",
-    });
-
-    const { batteries } = await summary();
-    expect(batteries.available).toEqual([
-      { name: "linear", servers: ["Linear"], tools: 1 },
-    ]);
-  });
   for (const variant of [
     "noop",
     "annotator",

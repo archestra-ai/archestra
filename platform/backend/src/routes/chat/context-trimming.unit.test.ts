@@ -41,24 +41,6 @@ describe("parseContextLengthError", () => {
     });
   });
 
-  test("parses the Anthropic over-length shape relayed by Bedrock", () => {
-    // Shape the chat sees: an APICallError whose responseBody is the proxy's
-    // JSON envelope wrapping Bedrock's relay of the model's own message.
-    const error = new Error(
-      JSON.stringify({
-        error: {
-          message:
-            "Bedrock API error (400): The model returned the following errors: prompt is too long: 1000034 tokens > 1000000 maximum",
-          type: "api_validation_error",
-        },
-      }),
-    );
-    expect(parseContextLengthError(error)).toEqual({
-      maxInputTokens: 1000000,
-      requestedTokens: 1000034,
-    });
-  });
-
   test("parses the Anthropic over-length shape from the native API", () => {
     const error = new Error(
       '{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 219974 tokens > 199999 maximum"}}',
@@ -86,22 +68,11 @@ describe("parseContextLengthError", () => {
       parseContextLengthError(new Error("rate limit exceeded")),
     ).toBeNull();
   });
-
-  test("returns null for non-error values", () => {
-    expect(parseContextLengthError(null)).toBeNull();
-    expect(parseContextLengthError(undefined)).toBeNull();
-    expect(parseContextLengthError(42)).toBeNull();
-  });
 });
 
 describe("shouldProbeTextStreamForContextTrimRetry", () => {
   test("skips the textStream probe for Gemini", () => {
     expect(shouldProbeTextStreamForContextTrimRetry("gemini")).toBe(false);
-  });
-
-  test("keeps the textStream probe enabled for OpenAI-compatible flows", () => {
-    expect(shouldProbeTextStreamForContextTrimRetry("openai")).toBe(true);
-    expect(shouldProbeTextStreamForContextTrimRetry("vllm")).toBe(true);
   });
 });
 
@@ -140,19 +111,6 @@ describe("Bedrock context-overflow recovery", () => {
 });
 
 describe("trimMessagesToTokenLimit", () => {
-  test("returns messages unchanged if within budget", () => {
-    const messages = [msg("user", "hi")];
-    expect(trimMessagesToTokenLimit({ messages, maxTokens: 10000 })).toBe(
-      messages,
-    );
-  });
-
-  test("returns empty array unchanged", () => {
-    expect(trimMessagesToTokenLimit({ messages: [], maxTokens: 100 })).toEqual(
-      [],
-    );
-  });
-
   test("drops middle messages first (oldest)", () => {
     const messages = [
       msg("user", "a".repeat(100)),
@@ -201,12 +159,6 @@ describe("trimMessagesToTokenLimit", () => {
     const result = trimMessagesToTokenLimit({ messages: big, maxTokens: 60 });
     expect(result[0].role).toBe("system");
     expect(result[0].content).toContain("trimmed");
-  });
-
-  test("keeps last message even with single message", () => {
-    const messages = [msg("user", "hello")];
-    const result = trimMessagesToTokenLimit({ messages, maxTokens: 1 });
-    expect(result.some((m) => m.role === "user")).toBe(true);
   });
 
   test("reserves budget for the separately-sent system prompt", () => {

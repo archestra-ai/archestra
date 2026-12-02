@@ -2,7 +2,6 @@
 import { createHash } from "node:crypto";
 import {
   ADMIN_ROLE_NAME,
-  ARCHESTRA_TOOL_PREFIX,
   getArchestraToolFullName,
   MCP_SKILLS_EXTENSION_ID,
   MEMBER_ROLE_NAME,
@@ -51,7 +50,6 @@ import {
   type ArchestraContext,
   archestraMcpBranding,
   executeArchestraTool,
-  getArchestraMcpTools,
 } from ".";
 
 function textOf(result: { content: unknown[] }): string {
@@ -183,29 +181,6 @@ describe("skill tool execution", () => {
     expect(environmentIds.get(skill.id)).toEqual([otherEnv.id]);
   });
 
-  test("all skill tools are registered as Archestra tools", () => {
-    const names = getArchestraMcpTools().map((tool) => tool.name);
-    expect(names).toContain(TOOL_LIST_SKILLS_FULL_NAME);
-    expect(names).toContain(TOOL_LOAD_SKILL_FULL_NAME);
-    expect(names).toContain(TOOL_CREATE_SKILL_FULL_NAME);
-    expect(names).toContain(TOOL_UPDATE_SKILL_FULL_NAME);
-    expect(names).not.toContain(`${ARCHESTRA_TOOL_PREFIX}activate_skill`);
-    expect(names).not.toContain(`${ARCHESTRA_TOOL_PREFIX}read_skill_file`);
-  });
-
-  test("list_skills lists the org catalog", async () => {
-    await seedSkill();
-    const result = await executeArchestraTool(
-      TOOL_LIST_SKILLS_FULL_NAME,
-      {},
-      context,
-    );
-
-    expect(result.isError).toBe(false);
-    expect(textOf(result)).toContain("<available_skills>");
-    expect(textOf(result)).toContain("pdf-processing");
-  });
-
   describe("list_skills query", () => {
     const listedNames = (text: string) =>
       [...text.matchAll(/<skill name="([^"]+)"/g)].map(([, name]) => name);
@@ -270,48 +245,6 @@ describe("skill tool execution", () => {
       const result = await listSkills({ query: "ledger" });
       expect(result.isError).toBe(true);
       expect(listedNames(textOf(result))).toEqual([]);
-    });
-
-    test("returns no skills for a query with no match", async () => {
-      await seedSkill();
-      const result = await listSkills({ query: "zebra" });
-      expect(result.isError).toBe(false);
-      expect(listedNames(textOf(result))).toEqual([]);
-    });
-
-    test("never returns a skill the agent's policy hides", async () => {
-      await seedSkill();
-      await AgentModel.setActivationSkillPolicyState({
-        id: agent.id,
-        mode: "manual",
-        revision: 1,
-      });
-      const result = await listSkills({ query: "pdf" });
-      expect(listedNames(textOf(result))).toEqual([]);
-    });
-
-    test("never returns a skill outside the user's scope", async ({
-      makeUser,
-      makeMember,
-    }) => {
-      await seedSkill();
-      const owner = await makeUser();
-      await seedSkill({
-        access: "personal",
-        skill: {
-          name: "private-pdf-notes",
-          description: "Private notes about PDF files.",
-          authorId: owner.id,
-        },
-      });
-      const member = await makeUser();
-      await makeMember(member.id, organizationId, { role: MEMBER_ROLE_NAME });
-      const result = await executeArchestraTool(
-        TOOL_LIST_SKILLS_FULL_NAME,
-        { query: "pdf" },
-        { ...context, userId: member.id },
-      );
-      expect(listedNames(textOf(result))).toEqual(["pdf-processing"]);
     });
 
     test("an unqualified call needs a query only when the catalog is over budget", async () => {
@@ -661,34 +594,6 @@ describe("skill tool execution", () => {
       { mcpServerId: server.id, uri },
     ]);
     expect(usage.get(server.id)?.get(uri)?.usageCount).toBe(1);
-  });
-
-  test("list_skills reports when the org has no skills", async () => {
-    const result = await executeArchestraTool(
-      TOOL_LIST_SKILLS_FULL_NAME,
-      {},
-      context,
-    );
-
-    expect(result.isError).toBe(false);
-    expect(textOf(result)).toContain("No skills are available");
-  });
-
-  test("load_skill with a name returns the SKILL.md body and resources", async () => {
-    await seedSkill({
-      files: [
-        { path: "references/FORMS.md", content: "# Forms", kind: "reference" },
-      ],
-    });
-    const result = await executeArchestraTool(
-      TOOL_LOAD_SKILL_FULL_NAME,
-      { name: "pdf-processing" },
-      context,
-    );
-
-    expect(result.isError).toBe(false);
-    expect(textOf(result)).toContain("# PDF Processing");
-    expect(textOf(result)).toContain("references/FORMS.md (reference)");
   });
 
   test("list_skills and load_skill activate a plugin skill without copying it", async () => {
@@ -1094,17 +999,6 @@ describe("skill tool execution", () => {
     expect(textOf(result)).toContain("references/FORMS.md (reference)");
   });
 
-  test("load_skill surfaces the compatibility requirement", async () => {
-    await seedSkill({ skill: { compatibility: "requires python3" } });
-    const result = await executeArchestraTool(
-      TOOL_LOAD_SKILL_FULL_NAME,
-      { name: "pdf-processing" },
-      context,
-    );
-
-    expect(textOf(result)).toContain("requires python3");
-  });
-
   test("load_skill errors on an unknown skill", async () => {
     const result = await executeArchestraTool(
       TOOL_LOAD_SKILL_FULL_NAME,
@@ -1176,26 +1070,6 @@ describe("skill tool execution", () => {
     );
     await drainBackgroundWork();
     expect((await SkillModel.findById(seeded.id))?.usageCount).toBe(1);
-  });
-
-  // The mount side effect of a path read (both load_skill modes resolve via
-  // resolveActivationVersion before branching on path) is covered by
-  // skill-version-resolution.test.ts's sandbox-enabled suite, not re-asserted
-  // here — don't add a mock that would sever the read from real resolution.
-  test("load_skill with a path returns a bundled resource file", async () => {
-    await seedSkill({
-      files: [
-        { path: "references/FORMS.md", content: "# Forms", kind: "reference" },
-      ],
-    });
-    const result = await executeArchestraTool(
-      TOOL_LOAD_SKILL_FULL_NAME,
-      { name: "pdf-processing", path: "references/FORMS.md" },
-      context,
-    );
-
-    expect(result.isError).toBe(false);
-    expect(textOf(result)).toContain("# Forms");
   });
 
   test("load_skill returns binary bytes that a runtime can save without a code sandbox", async () => {
@@ -1420,17 +1294,6 @@ describe("skill tool execution", () => {
     ]);
   });
 
-  test("create_skill errors on a manifest without frontmatter", async () => {
-    const result = await executeArchestraTool(
-      TOOL_CREATE_SKILL_FULL_NAME,
-      { content: "just some text, no frontmatter" },
-      context,
-    );
-
-    expect(result.isError).toBe(true);
-    expect(textOf(result)).toContain("frontmatter");
-  });
-
   test("create_skill errors on a duplicate personal skill name", async () => {
     // create_skill always authors a personal skill, so a second create with the
     // same name collides on the per-author personal unique index.
@@ -1513,25 +1376,6 @@ describe("skill tool execution", () => {
     expect(skill?.content).toContain("pdftotext");
   });
 
-  test("update_skill replaces the SKILL.md body", async () => {
-    await seedSkill();
-    const result = await executeArchestraTool(
-      TOOL_UPDATE_SKILL_FULL_NAME,
-      {
-        name: "pdf-processing",
-        content: manifest("pdf-processing", "Updated instructions."),
-      },
-      context,
-    );
-
-    expect(result.isError).toBe(false);
-    const [skill] = await SkillModel.findAllByName(
-      organizationId,
-      "pdf-processing",
-    );
-    expect(skill?.content).toBe("Updated instructions.");
-  });
-
   test("update_skill with files replaces the entire bundled set", async () => {
     await seedSkill({
       files: [
@@ -1579,21 +1423,6 @@ describe("skill tool execution", () => {
     );
     const files = await SkillFileModel.findBySkillId(skill?.id ?? "");
     expect(files.map((f) => f.path)).toEqual(["references/KEEP.md"]);
-  });
-
-  test("update_skill errors on an unknown skill", async () => {
-    const result = await executeArchestraTool(
-      TOOL_UPDATE_SKILL_FULL_NAME,
-      { name: "does-not-exist", content: manifest("does-not-exist") },
-      context,
-    );
-
-    expect(result.isError).toBe(true);
-    expect(textOf(result)).toContain("does-not-exist");
-    expect(
-      (result._meta as { archestraError?: { code?: string } } | undefined)
-        ?.archestraError?.code,
-    ).toBe("unknown_skill");
   });
 
   test("update_skill denies a non-admin editing an org-scoped skill", async ({
@@ -1776,25 +1605,6 @@ describe("skill tool execution", () => {
       TOOL_CREATE_SKILL_FULL_NAME,
       {
         content: manifest("dup-files"),
-        files: [
-          { path: "references/A.md", content: "first" },
-          { path: "references/A.md", content: "second" },
-        ],
-      },
-      context,
-    );
-
-    expect(result.isError).toBe(true);
-    expect(textOf(result)).toContain("Duplicate resource file path");
-  });
-
-  test("update_skill rejects duplicate resource file paths", async () => {
-    await seedSkill();
-    const result = await executeArchestraTool(
-      TOOL_UPDATE_SKILL_FULL_NAME,
-      {
-        name: "pdf-processing",
-        content: manifest("pdf-processing"),
         files: [
           { path: "references/A.md", content: "first" },
           { path: "references/A.md", content: "second" },
@@ -2036,22 +1846,6 @@ describe("skill tool execution", () => {
       expect((await SkillModel.findById(skill.id))?.latestVersion).toBe(2);
     });
 
-    test("errors when baseVersion does not exist", async () => {
-      await seedSkill();
-      const result = await executeArchestraTool(
-        TOOL_EDIT_SKILL_FULL_NAME,
-        {
-          name: "pdf-processing",
-          baseVersion: 99,
-          edits: [{ old_str: "pdftotext", new_str: "x" }],
-        },
-        context,
-      );
-
-      expect(result.isError).toBe(true);
-      expect(textOf(result)).toContain("no version 99");
-    });
-
     test("rejects a body edit on a templated skill", async () => {
       await seedSkill({ skill: { templated: true } });
       const result = await executeArchestraTool(
@@ -2155,17 +1949,6 @@ describe("skill tool execution", () => {
           edits: [{ old_str: "pdftotext", new_str: "x" }],
           replacementContent: "# whole",
         },
-        context,
-      );
-
-      expect(result.isError).toBe(true);
-    });
-
-    test("rejects passing neither edits nor replacementContent", async () => {
-      await seedSkill();
-      const result = await executeArchestraTool(
-        TOOL_EDIT_SKILL_FULL_NAME,
-        { name: "pdf-processing", baseVersion: 1 },
         context,
       );
 

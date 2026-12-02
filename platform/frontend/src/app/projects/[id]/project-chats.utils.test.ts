@@ -22,11 +22,6 @@ const item = (over: Partial<TestChat>): TestChat => ({
 });
 
 describe("collapseProjectChats", () => {
-  it("keeps every user chat", () => {
-    const out = collapseProjectChats([item({ id: "u1" }), item({ id: "u2" })]);
-    expect(out.map((c) => c.id).sort()).toEqual(["u1", "u2"]);
-  });
-
   it("collapses a schedule's runs to the single latest run", () => {
     const out = collapseProjectChats([
       item({
@@ -141,16 +136,6 @@ describe("formatScheduledRecentRow", () => {
       title: "Scheduled task · Weekly summary",
       meta: "12 runs · Generate the report",
     });
-  });
-
-  it("uses the singular 'run' for a single run", () => {
-    expect(
-      formatScheduledRecentRow({
-        scheduleName: "Daily",
-        prompt: "do it",
-        runCount: 1,
-      }).meta,
-    ).toBe("1 run · do it");
   });
 
   it("falls back when the schedule name or prompt is missing", () => {

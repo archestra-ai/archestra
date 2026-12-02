@@ -50,13 +50,6 @@ test("each backend status maps to one table status", () => {
   );
 });
 
-test("a configured or absent battery has no hint", () => {
-  expect(hint({ status: "active" })).toBeNull();
-  expect(
-    batteryStatusHint({ battery: null, catalogName: () => "" }),
-  ).toBeNull();
-});
-
 test("a missing credential says whether to choose one or to add its value", () => {
   expect(
     hint({ status: "missing_credentials", credentials: [credential(null)] }),

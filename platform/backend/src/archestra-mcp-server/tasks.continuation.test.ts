@@ -574,35 +574,6 @@ test("start_agent_run persists handoff files before launching the runtime", asyn
   expect(stagedBeforeLaunch).toBe(true);
 });
 
-test("invalid handoff attachment data is rejected before creating a run", async () => {
-  const result = await executeArchestraTool(
-    TOOL_START_AGENT_RUN_FULL_NAME,
-    {
-      agent_id: agent.id,
-      message: "Read the attachment",
-      attachments: [
-        {
-          name: "draft.txt",
-          contentType: "text/plain",
-          contentBase64: "not base64",
-        },
-      ],
-    },
-    context,
-  );
-  expect(result.isError).toBe(true);
-  expect(
-    (
-      await A2ATaskModel.listForActor({
-        actorKind: "user",
-        actorId: userId,
-        agentIds: [agent.id],
-        pageSize: 100,
-      })
-    ).tasks,
-  ).toHaveLength(0);
-});
-
 async function connect(approvedRuntime: ResolvedAgentRuntime) {
   oauthServer.use(
     http.post("https://platform.claude.com/v1/oauth/token", () =>

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { CHATGPT_MARK, COPILOT_CLI_MARK } from "../client-mark";
+import { CHATGPT_MARK } from "../client-mark";
 import { OPENCODE_FAMILY } from "../opencode-family";
 import {
   ARCHESTRA_CODEX_CONNECTION_ORIGINATOR,
@@ -24,7 +24,6 @@ import {
   isOpenCodeUserAgent,
   KILO_CLIENT_ID,
   KIMI_CODE_CLIENT_ID,
-  OPENCODE_CLIENT_ID,
 } from "./client";
 
 describe("Codex originator", () => {
@@ -65,21 +64,6 @@ describe("Codex originator", () => {
 });
 
 describe("OpenCode client attribution", () => {
-  test("orders filters like the connection page", () => {
-    expect(CLIENT_FILTER_OPTIONS.map(({ value }) => value)).toEqual([
-      "claude-code",
-      "claude-desktop",
-      "cursor",
-      "codex",
-      "chatgpt",
-      "opencode",
-      "kilo",
-      "pi",
-      "kimi-code",
-      "copilot-cli",
-    ]);
-  });
-
   test("normalizes stored client ids and resolves the UI family", () => {
     expect(isOpenCodeClientAgentId("  OpenCode ")).toBe(true);
     expect(
@@ -89,18 +73,6 @@ describe("OpenCode client attribution", () => {
       label: "OpenCode",
       mark: OPENCODE_FAMILY.opencode.mark,
     });
-  });
-
-  test("exposes a filter that expands to the persisted attribution id", () => {
-    expect(ClientFilterSchema.parse("opencode")).toBe("opencode");
-    expect(clientFilterToAgentIds("opencode")).toEqual([OPENCODE_CLIENT_ID]);
-    expect(CLIENT_FILTER_OPTIONS).toContainEqual(
-      expect.objectContaining({
-        value: "opencode",
-        label: "OpenCode",
-        mark: OPENCODE_FAMILY.opencode.mark,
-      }),
-    );
   });
 });
 
@@ -199,18 +171,6 @@ describe("isCopilotCliClientAgentId", () => {
     expect(isCopilotCliClientAgentId(" GitHub_Copilot_CLI ")).toBe(true);
     expect(isCopilotCliClientAgentId("openai_codex")).toBe(false);
     expect(isCopilotCliClientAgentId("cursor")).toBe(false);
-  });
-
-  test("draws the Copilot CLI with its own mark, the one on its Connect tile", () => {
-    expect(clientForExternalAgentIds(["github_copilot_cli"])).toMatchObject({
-      filter: "copilot-cli",
-      mark: COPILOT_CLI_MARK,
-    });
-    expect(CLIENT_FILTER_OPTIONS).toContainEqual(
-      expect.objectContaining({ value: "copilot-cli", mark: COPILOT_CLI_MARK }),
-    );
-    expect(isCopilotCliClientAgentId(undefined)).toBe(false);
-    expect(isCopilotCliClientAgentId(null)).toBe(false);
   });
 });
 

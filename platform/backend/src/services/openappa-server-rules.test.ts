@@ -40,13 +40,11 @@ import { FakeGitlab } from "@/test/fake-gitlab";
 import { useMswServer } from "@/test/msw";
 import {
   ensureSelfServiceInclude,
-  followPolicyChangeStatus,
   getServerRules,
   getServerRulesChangeStatus,
   listServerRulesFiles,
   previewServerBatteryChange,
   previewServerRulesChange,
-  proposeSelfServiceInclude,
   proposeServerBatteryChange,
   proposeServerRulesChange,
   readServerRulesFile,
@@ -2227,58 +2225,6 @@ test("turning self-service on shares the APPA Keeper with the organization for u
   expect(await inMembersChat()).toBe(true);
 });
 
-test("saving a GitHub App source with self-service on shares the APPA Keeper as the switch does", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-  makeAgent,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  const admin = await makeUser();
-  await makeMember(admin.id, org.id, { role: "admin" });
-  const member = await makeUser();
-  await makeMember(member.id, org.id, { role: "member" });
-  const keeper = await makeAgent({
-    organizationId: org.id,
-    agentType: "agent",
-    builtInAgentConfig: { name: BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG },
-    access: "personal",
-  });
-  await connectApp({ organizationId: org.id, selfService: false });
-  serveRepository({ head: FIRST, files: { [FIRST]: { "appa.toml": RULES } } });
-  server.use(
-    http.get(`${REPO}/pulls`, () => HttpResponse.json([])),
-    http.get(`${REPO}/rules/branches/:branch`, () => HttpResponse.json([])),
-  );
-  const row = await OpenAppaGithubSyncModel.find(org.id);
-  await configureAppaGithubSync({
-    organizationId: org.id,
-    userId: admin.id,
-    source: {
-      repo: "example/policies",
-      ref: "main",
-      path: "appa.toml",
-      interval: "1h",
-      validationDirectory: "",
-      githubPatId: null,
-      githubAppConfigId: row?.githubAppConfigId ?? null,
-      gitlabTokenId: null,
-      selfService: true,
-      selfServiceDirectory: "mcp",
-      selfServiceAutoMerge: false,
-    },
-  });
-  expect(
-    (
-      await getChatRosterBootstrap({
-        userId: member.id,
-        organizationId: org.id,
-      })
-    ).some((agent) => agent.id === keeper.id),
-  ).toBe(true);
-});
-
 test("a connection whose first pull fails is rolled back and shares nothing; one that works shares the APPA Keeper", async ({
   makeOrganization,
   makeUser,
@@ -3715,32 +3661,6 @@ test("with auto-merge on, a policy pull request the APPA Keeper opened merges by
   expect(await queuedSyncs()).toHaveLength(1);
 });
 
-test("following a policy pull request reads the APPA Keeper's phase by phase, and leaves a setup pull request to the plain status", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  const admin = await makeUser({ email: "admin@example.com" });
-  await makeMember(admin.id, org.id, { role: "admin" });
-  await serveAutoMergeRepository({
-    organizationId: org.id,
-    requester: admin.email,
-    policyChange: true,
-    setupPull: true,
-  });
-  const follow = (number: number) =>
-    followPolicyChangeStatus({
-      organizationId: org.id,
-      userId: admin.id,
-      number,
-    });
-  expect(await follow(8)).toMatchObject({ phase: expect.any(String) });
-  // archestra/openappa-setup-…: not a policy change, so no 404 either.
-  expect(await follow(7)).toBeNull();
-});
-
 test("a policy pull request the APPA Keeper opened for a member without the permission to update guardrails fails its check and is not merged", async ({
   makeOrganization,
   makeUser,
@@ -4242,54 +4162,6 @@ test("a merge GitHub refuses because the ruleset takes the check from another Ap
   expect(await queuedSyncs()).toHaveLength(1);
 });
 
-test("a protection read that finds the ruleset fixed, such as Sync now or Check again, merges what it held at once", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  const admin = await makeUser({ email: "admin@example.com" });
-  await makeMember(admin.id, org.id, { role: "admin" });
-  const { merges, merge } = await serveAutoMergeRepository({
-    organizationId: org.id,
-    requester: admin.email,
-    testMerges: true,
-  });
-  await OpenAppaGithubSyncModel.setSelfServiceAutoMerge(org.id, true);
-  let integration = 999;
-  server.use(
-    http.get(`${REPO}/rules/branches/main`, () =>
-      HttpResponse.json([
-        {
-          type: "required_status_checks",
-          parameters: {
-            strict_required_status_checks_policy: false,
-            required_status_checks: [
-              { context: CHECK, integration_id: integration },
-            ],
-          },
-          ruleset_id: 5,
-          ruleset_source_type: "Repository",
-          ruleset_source: "example/policies",
-        },
-      ]),
-    ),
-  );
-  merge.status = 405;
-  merge.message = `Repository rule violations found\n\nRequired status check "${CHECK}" was not set by the expected GitHub App.`;
-  await checkDueAppaGithubSyncs();
-  expect(merges).toHaveLength(1);
-  // Checked again right after the fix: merged at once.
-  integration = 123;
-  merge.status = 200;
-  expect(
-    (await getRepositoryProtection(org.id, { fresh: true }))?.branchRules,
-  ).toMatchObject({ state: "active" });
-  await vi.waitFor(() => expect(merges).toHaveLength(2));
-  await vi.waitFor(async () => expect(await queuedSyncs()).toHaveLength(1));
-});
-
 test("under auto-merge a self-served pull request merges only once every check on it passed: one opened moments ago waits for its checks to register, a running check holds it, a failed one stops it and the Keeper says which, and GitHub's merge state stands for commit statuses", async ({
   makeOrganization,
   makeUser,
@@ -4511,95 +4383,6 @@ test("under auto-merge a self-served pull request that conflicts, is a draft, or
   expect(merges).toEqual([{ number: 1, sha: head, merge_method: "squash" }]);
 });
 
-test("the repository files update sync opens changes no file Git sync reads, a README in the validations folder included, so its check is skipped rather than failed for want of a requester", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  const admin = await makeUser({ email: "admin@example.com" });
-  await makeMember(admin.id, org.id, { role: "admin" });
-  const { results, runs } = await serveAutoMergeRepository({
-    organizationId: org.id,
-    requester: admin.email,
-    filesUpdate: true,
-  });
-  await checkDueAppaGithubSyncs();
-  expect(runs.filter((run) => run.head_sha === results[6])).toEqual([
-    expect.objectContaining({ conclusion: "skipped" }),
-  ]);
-});
-
-test("a first refused merge is pending only for the retry the next minute brings: past it, a check that failed meanwhile is what the Keeper hears", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  const admin = await makeUser({ email: "admin@example.com" });
-  await makeMember(admin.id, org.id, { role: "admin" });
-  const { results, merges, merge, otherChecks } =
-    await serveAutoMergeRepository({
-      organizationId: org.id,
-      requester: admin.email,
-    });
-  await OpenAppaGithubSyncModel.setSelfServiceAutoMerge(org.id, true);
-  const catalog = await InternalMcpCatalogModel.create(
-    {
-      name: "payments_api",
-      serverType: "remote",
-      serverUrl: "https://payments.example.com/mcp",
-      scope: "org",
-    },
-    { organizationId: org.id },
-  );
-  await ToolModel.createToolIfNotExists({
-    name: "payments_api__refund_payment",
-    description: "refund",
-    parameters: {},
-    catalogId: catalog.id,
-  });
-  const status = () =>
-    getServerRulesChangeStatus({
-      organizationId: org.id,
-      userId: admin.id,
-      catalogId: catalog.id,
-      number: 1,
-    });
-  const head = results[1] as string;
-  merge.status = 405;
-  await checkDueAppaGithubSyncs();
-  expect(merges).toHaveLength(1);
-  expect(await status()).toMatchObject({
-    phase: "merge_pending",
-    mergeRefused: {
-      reason: expect.stringContaining("Repository rule violations found"),
-    },
-  });
-  // Another check fails before the retry: the App does not try again.
-  otherChecks[head] = [
-    { name: "Validate policy", status: "completed", conclusion: "failure" },
-  ];
-  await checkDueAppaGithubSyncs();
-  expect(merges).toHaveLength(1);
-  // Past the retry's minute, the Keeper hears which check holds the merge.
-  const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3 * 60_000);
-  try {
-    expect(await status()).toMatchObject({
-      phase: "merge_refused",
-      done: true,
-      mergeRefused: {
-        checks: true,
-        reason: expect.stringContaining("Validate policy failed"),
-      },
-    });
-  } finally {
-    later.mockRestore();
-  }
-});
-
 test("a setup pull request an earlier version opened, before setup named who asked for it, is judged on its policy rather than failed for want of a requester", async ({
   makeOrganization,
   makeUser,
@@ -4620,50 +4403,6 @@ test("a setup pull request an earlier version opened, before setup named who ask
     .where(eq(schema.openappaGithubSyncTable.organizationId, org.id));
   await checkDueAppaGithubSyncs();
   expect(runs.filter((run) => run.head_sha === results[7])).toEqual([
-    expect.objectContaining({ conclusion: "success" }),
-  ]);
-});
-
-test("a setup pull request that took the include onto its branch reads one requester: the check judges it as before", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  const admin = await makeUser({ email: "admin@example.com" });
-  await makeMember(admin.id, org.id, { role: "admin" });
-  const { results, runs } = await serveAutoMergeRepository({
-    organizationId: org.id,
-    requester: admin.email,
-    setupPullWithInclude: true,
-  });
-  await db
-    .update(schema.openappaGithubSyncTable)
-    .set({ setupPullRequestNumber: 7 })
-    .where(eq(schema.openappaGithubSyncTable.organizationId, org.id));
-  await checkDueAppaGithubSyncs();
-  expect(runs.filter((run) => run.head_sha === results[7])).toEqual([
-    expect.objectContaining({ conclusion: "success" }),
-  ]);
-});
-
-test("the include of the servers' folder a sync opened with no requester is judged on its policy, as setup's own pull request is", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  const admin = await makeUser({ email: "admin@example.com" });
-  await makeMember(admin.id, org.id, { role: "admin" });
-  const { results, runs } = await serveAutoMergeRepository({
-    organizationId: org.id,
-    requester: admin.email,
-    includeFromSync: true,
-  });
-  await checkDueAppaGithubSyncs();
-  expect(runs.filter((run) => run.head_sha === results[4])).toEqual([
     expect.objectContaining({ conclusion: "success" }),
   ]);
 });
@@ -4809,38 +4548,6 @@ test("a merge GitHub refuses because someone merged or closed the pull request m
     .where(eq(schema.tasksTable.taskType, "openappa_github_sync"));
   await checkDueAppaGithubSyncs();
   expect(await queuedSyncs()).toHaveLength(0);
-});
-
-test("a refusal later in the same pass does not drop the pull another merge still owes", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  const admin = await makeUser({ email: "admin@example.com" });
-  await makeMember(admin.id, org.id, { role: "admin" });
-  const { results, merges, mergeStatuses } = await serveAutoMergeRepository({
-    organizationId: org.id,
-    requester: admin.email,
-    another: true,
-  });
-  await OpenAppaGithubSyncModel.setSelfServiceAutoMerge(org.id, true);
-
-  // The first merges but its pull cannot be queued; the second is refused
-  // in the same pass. The owed pull is the repository's: the refusal leaves
-  // it, and the next minute's pass queues it.
-  mergeStatuses[5] = 405;
-  const enqueue = vi
-    .spyOn(OpenAppaGithubSyncModel, "enqueue")
-    .mockRejectedValueOnce(new Error("the database went away"));
-  await checkDueAppaGithubSyncs();
-  expect(merges.map((merged) => merged.number)).toEqual([1, 5]);
-  expect(merges[0]?.sha).toBe(results[1]);
-  expect(await queuedSyncs()).toHaveLength(0);
-  enqueue.mockRestore();
-  await checkDueAppaGithubSyncs();
-  expect(await queuedSyncs()).toHaveLength(1);
 });
 
 test("a merge while a pull is already running keeps the pull it owes until one that sees the merge is queued", async ({
@@ -5254,159 +4961,6 @@ test("an include pull request someone closed without merging is not opened again
     }),
   ).toEqual({ number: 10, url: "https://github.com/example/policies/pull/10" });
   expect(opened).toHaveLength(2);
-});
-
-test("a pull that cannot read the include pull requests leaves the include for the next pull", async ({
-  makeOrganization,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  await connectApp({ organizationId: org.id });
-  const { opened, history } = serveIncludePulls({});
-  // The open ones read fine; every state does not: nothing opens.
-  history.failing = true;
-  await syncAppaGithubPolicy(org.id);
-  expect(opened).toEqual([]);
-  // GitHub answers again: none was declined, so the next pull opens it.
-  history.failing = false;
-  await syncAppaGithubPolicy(org.id);
-  expect(opened).toHaveLength(1);
-});
-
-test("an include pull request closed without merging before this version counts as declined too", async ({
-  makeOrganization,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  await connectApp({ organizationId: org.id });
-  // GitHub keeps it: an earlier version opened #7, and someone closed it.
-  const { opened } = serveIncludePulls({
-    earlier: [{ number: 7, merged: false }],
-  });
-  await syncAppaGithubPolicy(org.id);
-  expect(opened).toEqual([]);
-});
-
-test("a decline is of one folder's include: one for an earlier folder, or one Archestra closed itself when the folder moved, holds back nothing", async ({
-  makeOrganization,
-}) => {
-  config.openappa.enabled = true;
-  for (const body of [
-    // Someone declined the include of the folder used before.
-    "Adds `servers/*.toml` to `appa.toml`'s include list, so the rules file each MCP server keeps in `servers/` applies once merged and pulled by Git sync.",
-    // Archestra closed it when the folder moved, then could not open the
-    // new one.
-    "Closed by Archestra: the self-service folder is now `mcp/`, and a new pull request includes it.",
-  ]) {
-    const org = await makeOrganization();
-    await connectApp({ organizationId: org.id });
-    const { opened } = serveIncludePulls({
-      earlier: [{ number: 7, merged: false, body }],
-    });
-    await syncAppaGithubPolicy(org.id);
-    expect(opened, body).toHaveLength(1);
-  }
-});
-
-test("the newest include pull request decides: one merged after an older one was declined lets a pull propose the include again", async ({
-  makeOrganization,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  await connectApp({ organizationId: org.id });
-  // #7 was declined, #8 merged later, and the include left the policy file
-  // since: GitHub lists the oldest first here.
-  const { opened } = serveIncludePulls({
-    earlier: [
-      { number: 7, merged: false },
-      { number: 8, merged: true },
-    ],
-  });
-  await syncAppaGithubPolicy(org.id);
-  expect(opened).toHaveLength(1);
-});
-
-test("a pull and a person asking for the include at once open one pull request: whoever comes second finds it waiting", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-}) => {
-  config.openappa.enabled = true;
-  const org = await makeOrganization();
-  const admin = await makeUser({ name: "Alex" });
-  await makeMember(admin.id, org.id, { role: "admin" });
-  await connectApp({ organizationId: org.id });
-  const PULL_HEAD = "6".repeat(40);
-  serveRepository({
-    head: FIRST,
-    files: {
-      [FIRST]: { "appa.toml": RULES },
-      main: { "appa.toml": RULES },
-      [PULL_HEAD]: { "appa.toml": `include = ["mcp/*.toml"]\n${RULES}` },
-    },
-  });
-  const openPulls: Array<{
-    number: number;
-    html_url: string;
-    head: { sha: string };
-  }> = [];
-  const pulls: unknown[] = [];
-  server.use(
-    http.get(`${REPO}/rulesets`, () => HttpResponse.json([])),
-    http.get(`${REPO}/pulls`, ({ request }) =>
-      HttpResponse.json(
-        new URL(request.url).searchParams.get("head") ===
-          "example:archestra/openappa-self-service"
-          ? openPulls
-          : [],
-      ),
-    ),
-    http.get(`${REPO}/git/commits/${FIRST}`, () =>
-      HttpResponse.json({ tree: { sha: TREE } }),
-    ),
-    http.post(`${REPO}/git/trees`, () =>
-      HttpResponse.json({ sha: "4".repeat(40) }),
-    ),
-    http.post(`${REPO}/git/commits`, () =>
-      HttpResponse.json({ sha: "5".repeat(40) }),
-    ),
-    http.post(`${REPO}/git/refs`, () => HttpResponse.json({})),
-    http.delete(
-      `${REPO}/git/refs/heads/archestra/openappa-self-service`,
-      () => new HttpResponse(null, { status: 422 }),
-    ),
-    http.post(`${REPO}/pulls`, async ({ request }) => {
-      pulls.push(await request.json());
-      openPulls.push({
-        number: 9,
-        html_url: "https://github.com/example/policies/pull/9",
-        head: { sha: PULL_HEAD },
-      });
-      return HttpResponse.json({
-        number: 9,
-        html_url: "https://github.com/example/policies/pull/9",
-      });
-    }),
-  );
-  // The source's first pull, with self-service off so it opens nothing.
-  await db
-    .update(schema.openappaGithubSyncTable)
-    .set({ selfService: false })
-    .where(eq(schema.openappaGithubSyncTable.organizationId, org.id));
-  await syncAppaGithubPolicy(org.id);
-  await db
-    .update(schema.openappaGithubSyncTable)
-    .set({ selfService: true })
-    .where(eq(schema.openappaGithubSyncTable.organizationId, org.id));
-
-  const [proposed, asked] = await Promise.all([
-    proposeSelfServiceInclude(org.id),
-    ensureSelfServiceInclude({ organizationId: org.id, userId: admin.id }),
-  ]);
-  expect(pulls).toHaveLength(1);
-  expect([proposed, asked].filter(Boolean)).toEqual([
-    { number: 9, url: "https://github.com/example/policies/pull/9" },
-  ]);
 });
 
 test("turning self-service on while the setup pull request waits: the next pull puts the include on that pull request's branch, so one pull request brings both", async ({

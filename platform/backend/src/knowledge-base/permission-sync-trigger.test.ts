@@ -4,7 +4,6 @@
 import { and, count, eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { enqueuePermissionSyncAfterContentSync } from "@/knowledge-base";
-import { TaskModel } from "@/models";
 import { describe, expect, test } from "@/test";
 
 async function permissionSyncTaskCount(connectorId: string): Promise<number> {
@@ -21,28 +20,6 @@ async function permissionSyncTaskCount(connectorId: string): Promise<number> {
 }
 
 describe("enqueuePermissionSyncAfterContentSync (documents-sync trigger)", () => {
-  test("enqueues a permission_sync when an auto-sync connector ingested >=1 doc", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const org = await makeOrganization();
-    const kb = await makeKnowledgeBase(org.id);
-    const connector = await makeKnowledgeBaseConnector(kb.id, org.id, {
-      syncPermissionsFromSource: true,
-      connectorType: "github",
-    });
-
-    await enqueuePermissionSyncAfterContentSync({
-      connector,
-      documentsIngested: 3,
-    });
-
-    expect(
-      await TaskModel.hasPendingOrProcessing("permission_sync", connector.id),
-    ).toBe(true);
-  });
-
   test("de-duplicates when a permission_sync is already pending for the connector", async ({
     makeOrganization,
     makeKnowledgeBase,

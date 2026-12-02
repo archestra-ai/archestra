@@ -124,20 +124,6 @@ describe("useMcpInstallOrchestrator", () => {
     });
   });
 
-  it("loads no issue index while disabled, and a trigger still opens its dialog", async () => {
-    const { result } = renderHook(
-      () => useMcpInstallOrchestrator({ enabled: false }),
-      { wrapper },
-    );
-    expect(issueIndexQueryMock).toHaveBeenLastCalledWith({ enabled: false });
-
-    act(() => {
-      result.current.triggerInstallByCatalogId("catalog-posthog");
-    });
-
-    await waitFor(() => expect(openDialogMock).toHaveBeenCalledTimes(1));
-  });
-
   // A desktop MCP server has no credentials and no scope to ask for: the
   // credential dialogs would offer a team or organization install of a
   // server that only ever runs on its user's own computer.

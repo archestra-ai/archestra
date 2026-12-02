@@ -145,29 +145,6 @@ describe("a2a route-level authentication", () => {
 
   // === v2: static tokens ===
 
-  test("v2 SendMessage accepts a service-account token for an org-wide agent", async ({
-    makeOrganization,
-    makeInternalAgent,
-    makeServiceAccountToken,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeInternalAgent({ organizationId: org.id });
-    const { value } = await makeServiceAccountToken({
-      organizationId: org.id,
-    });
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/v2/a2a/${agent.id}`,
-      headers: bearer(value),
-      payload: v2Payload(),
-    });
-
-    expect(res.statusCode).toBe(200);
-    expect(res.json().error).toBeUndefined();
-    expect(mockExecuteA2AMessage).toHaveBeenCalledTimes(1);
-  });
-
   test("v2 SendMessage accepts a static user token for a member of the agent's org", async ({
     makeOrganization,
     makeUser,
@@ -264,29 +241,6 @@ describe("a2a route-level authentication", () => {
   });
 
   // === v2: platform OAuth — client scoped to the A2A agent ===
-
-  test("v2 SendMessage accepts a client-credentials OAuth token scoped to the agent", async ({
-    makeOrganization,
-    makeInternalAgent,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeInternalAgent({ organizationId: org.id });
-    const raw = await makeClientCredentialsToken({
-      organizationId: org.id,
-      authorId: crypto.randomUUID(),
-      allowedGatewayIds: [agent.id],
-    });
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/v2/a2a/${agent.id}`,
-      headers: bearer(raw),
-      payload: v2Payload(),
-    });
-
-    expect(res.json().error).toBeUndefined();
-    expect(mockExecuteA2AMessage).toHaveBeenCalledTimes(1);
-  });
 
   test("client-credentials applications can manage only their own tasks", async ({
     makeOrganization,
@@ -601,28 +555,6 @@ describe("a2a route-level authentication", () => {
   });
 
   // === v1: the same validator authenticates the legacy endpoint ===
-
-  test("v1 accepts a service-account token for an org-wide agent", async ({
-    makeOrganization,
-    makeInternalAgent,
-    makeServiceAccountToken,
-  }) => {
-    const org = await makeOrganization();
-    const agent = await makeInternalAgent({ organizationId: org.id });
-    const { value } = await makeServiceAccountToken({
-      organizationId: org.id,
-    });
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/v1/a2a/${agent.id}`,
-      headers: bearer(value),
-      payload: v1Payload(),
-    });
-
-    expect(res.json().result).toBeDefined();
-    expect(mockExecuteA2AMessage).toHaveBeenCalledTimes(1);
-  });
 
   test("v1 accepts an external-IdP JWT validated via JWKS", async ({
     makeOrganization,

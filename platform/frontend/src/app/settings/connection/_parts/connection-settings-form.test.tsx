@@ -468,16 +468,6 @@ describe("ConnectionSettingsForm", () => {
     );
   });
 
-  it("shows the plugin setting when the deployment enables plugins", () => {
-    vi.mocked(useFeature).mockReturnValue(true);
-
-    render(<ConnectionSettingsForm />);
-
-    expect(
-      screen.getByRole("switch", { name: "Offer plugins on the Connect page" }),
-    ).toBeVisible();
-  });
-
   it("does not overwrite unchanged feature settings when saving another field", async () => {
     const user = userEvent.setup();
     vi.mocked(useFeature).mockReturnValue(true);

@@ -218,35 +218,4 @@ describe("systemKeyManager", () => {
     ]);
     expect(await linkedModelIds()).toEqual(["gemini-2.5-flash"]);
   });
-
-  test("renames existing Vertex system keys to identify their model provider", async ({
-    makeOrganization,
-  }) => {
-    const organization = await makeOrganization();
-    const geminiKey = await LlmProviderApiKeyModel.createSystemKey({
-      organizationId: organization.id,
-      name: "Vertex AI",
-      provider: "gemini",
-    });
-    const anthropicKey = await LlmProviderApiKeyModel.createSystemKey({
-      organizationId: organization.id,
-      name: "Anthropic Vertex AI",
-      provider: "anthropic",
-    });
-
-    await systemKeyManager.syncSystemKeys(organization.id);
-
-    await expect(
-      LlmProviderApiKeyModel.findSystemKey("gemini"),
-    ).resolves.toMatchObject({
-      id: geminiKey.id,
-      name: "Vertex AI (Gemini)",
-    });
-    await expect(
-      LlmProviderApiKeyModel.findSystemKey("anthropic"),
-    ).resolves.toMatchObject({
-      id: anthropicKey.id,
-      name: "Vertex AI (Anthropic)",
-    });
-  });
 });

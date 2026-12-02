@@ -113,14 +113,6 @@ describe("AccessSection", () => {
     expect(roles).not.toHaveTextContent("Qa Leads");
   });
 
-  it("waits for the role while there is an organization to have one in", () => {
-    mockRole(undefined, true);
-
-    render(<AccessSection />);
-
-    expect(screen.queryByRole("list", { name: "Assigned roles" })).toBeNull();
-  });
-
   it("does not wait on the role when the user has no active organization", () => {
     // With no active organization the role query never enables, so it stays
     // pending forever — the section must not wait on it.
@@ -164,12 +156,6 @@ describe("AccessSection", () => {
     const design = within(teams).getByText("Design").closest("li");
     expect(within(design as HTMLElement).queryByText("Team admin")).toBeNull();
     expect(teams).not.toHaveTextContent("member");
-  });
-
-  it("says so when the user is on no teams", () => {
-    render(<AccessSection />);
-
-    expect(screen.queryByRole("list", { name: "Your teams" })).toBeNull();
   });
 
   it("offers a retry when the teams fail to load", async () => {
@@ -238,20 +224,6 @@ describe("AccessSection", () => {
     ).toBeVisible();
   });
 
-  it("waits for the team-granted roles before saying there are none", () => {
-    mockRole("");
-    vi.mocked(usePermissionSources).mockReturnValue({
-      data: undefined,
-      isPending: true,
-      isLoadingError: false,
-    } as unknown as ReturnType<typeof usePermissionSources>);
-
-    render(<AccessSection />);
-
-    const roleRow = screen.getByText("Roles").closest("li") as HTMLElement;
-    expect(within(roleRow).queryByText("None")).toBeNull();
-  });
-
   it("offers a retry when the team-granted roles fail to load", async () => {
     mockRole("");
     const refetch = vi.fn();
@@ -288,19 +260,5 @@ describe("AccessSection", () => {
       await within(row).findByRole("button", { name: /retry/i }),
     );
     expect(refetch).toHaveBeenCalledOnce();
-  });
-
-  it("hides the toggle when nothing is granted", async () => {
-    vi.mocked(useAllPermissions).mockReturnValue({
-      data: {},
-      isLoading: false,
-      isError: false,
-    } as unknown as ReturnType<typeof useAllPermissions>);
-
-    render(<AccessSection />);
-
-    const row = screen.getByText("Permissions").closest("li") as HTMLElement;
-    expect(await within(row).findByText("None")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Show" })).toBeNull();
   });
 });

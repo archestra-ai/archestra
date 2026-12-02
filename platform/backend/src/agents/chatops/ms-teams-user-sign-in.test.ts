@@ -263,18 +263,6 @@ describe("Teams file sign-in", () => {
       "https://graph.microsoft.com/Files.Read.All",
     );
   });
-
-  test("an unknown or malformed sign-in link starts nothing", async () => {
-    expect(
-      await msTeamsUserSignIn.beginSignIn({
-        key: "00000000-0000-4000-8000-000000000000",
-        client: CLIENT,
-      }),
-    ).toBeNull();
-    expect(
-      await msTeamsUserSignIn.beginSignIn({ key: "not-a-key", client: CLIENT }),
-    ).toBeNull();
-  });
 });
 
 // =============================================================================

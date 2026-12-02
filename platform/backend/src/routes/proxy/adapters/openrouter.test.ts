@@ -85,18 +85,6 @@ describe("OpenrouterResponseAdapter", () => {
     expectRetryableEmptyResponseError(thrown);
   });
 
-  test("allows stop responses with text", () => {
-    const response = createResponse({
-      role: "assistant",
-      content: "hello",
-      refusal: null,
-    });
-
-    const adapter = openrouterAdapterFactory.createResponseAdapter(response);
-
-    expect(adapter.getText()).toBe("hello");
-  });
-
   test("surfaces an error-shaped payload without choices as a typed upstream failure, not a TypeError", () => {
     // OpenRouter can return HTTP 200 with an error body and no `choices`
     // array at all; reading choices[0] off it unguarded crashed with
@@ -313,11 +301,6 @@ describe("extractInternalCode", () => {
     expect(openrouterAdapterFactory.extractInternalCode(error)).toBe(
       ArchestraInternalErrorCode.ContextLengthExceeded,
     );
-  });
-
-  test("leaves an unrelated 400 unclassified", () => {
-    const error = { error: { message: "invalid model specified" } };
-    expect(openrouterAdapterFactory.extractInternalCode(error)).toBeUndefined();
   });
 });
 

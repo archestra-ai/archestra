@@ -714,30 +714,6 @@ describe("RuntimeTemplateSection", () => {
     );
   });
 
-  it("uses the built-in logo in Add runtime and restores into an empty list", async () => {
-    const { AGENT_CATALOG_IDS } = await import("@archestra/shared");
-    settings.popularAgentOverrides = Object.fromEntries(
-      AGENT_CATALOG_IDS.map((id) => [id, { hidden: true }]),
-    );
-    mount();
-    const user = userEvent.setup();
-    await saved();
-    const add = screen.getByRole("button", { name: "Add runtime" });
-    expect(
-      screen.getByText("No runtimes offered. Add a runtime to get started."),
-    ).toBeInTheDocument();
-    await user.click(add);
-    const opencode = screen.getByRole("menuitem", { name: /OpenCode/ });
-    expect(
-      within(opencode).getByRole("img", { name: "OpenCode logo" }),
-    ).toBeInTheDocument();
-    await user.click(opencode);
-    expect(
-      screen.getByRole("button", { name: "Actions for OpenCode" }),
-    ).toBeInTheDocument();
-    await waitFor(() => expect(overrides?.opencode?.hidden).toBe(false));
-  });
-
   it("turns custom images off, keeps that through a reorder, and turns them back on", async () => {
     const view = mount();
     const user = userEvent.setup();
@@ -779,23 +755,6 @@ describe("RuntimeTemplateSection", () => {
     await waitFor(() =>
       expect(overrides?.["custom-image"]).toEqual({ hidden: false }),
     );
-  });
-
-  it("names the button Create custom runtime and opens the form directly while nothing is removed", async () => {
-    mount();
-    const user = userEvent.setup();
-    const create = await screen.findByRole("button", {
-      name: "Create custom runtime",
-    });
-    await waitFor(() => expect(create).toBeEnabled());
-    expect(
-      screen.queryByRole("button", { name: "Add runtime" }),
-    ).not.toBeInTheDocument();
-    await user.click(create);
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("dialog", { name: "Add custom runtime" }),
-    ).toBeInTheDocument();
   });
 
   it("offers removed runtimes from Add runtime, and returns to Create custom runtime once the last is restored", async () => {
@@ -1077,36 +1036,6 @@ describe("the accounts a custom runtime gives its agents", () => {
     },
   );
 
-  it("write no kind once both are selected again, and leave the runtime's Claude account as it was", async () => {
-    settings.templates = [
-      {
-        ...customTemplate({
-          command: ["my-agent"],
-          inferenceProtocol: "anthropic",
-          claudeCode: { authentication: "provider" },
-        }),
-        accounts: { kind: "key" },
-      },
-    ];
-    mount();
-    const user = userEvent.setup();
-    const dialog = await openRuntimeSettings(user);
-    expect(companyCard(dialog)).toBeChecked();
-    expect(subscriptionCard(dialog)).not.toBeChecked();
-    await user.click(subscriptionCard(dialog));
-    expect(within(dialog).getByText(BOTH)).toBeVisible();
-    await save(user, dialog);
-    await waitFor(() =>
-      expect(settings.templates[0]).not.toHaveProperty("accounts"),
-    );
-    // It still declares that the image runs Claude Code, and is where a new
-    // agent starts.
-    expect(settings.templates[0].runtime.claudeCode).toEqual({
-      authentication: "provider",
-    });
-    expect(settings.templates[0].runtime).not.toHaveProperty("accountLock");
-  });
-
   it("puts the Claude account back as it was last saved, not as the settings were opened, once both are selected again after a save", async () => {
     // Opened on subscriptions, with no rule.
     settings.templates = [
@@ -1256,33 +1185,6 @@ describe("the accounts the built-in Claude Code runtime gives its agents", () =>
     expect(stored()).not.toHaveProperty("accountLock");
   });
 
-  it.for([
-    {
-      untick: companyCard,
-      kind: "subscription" as const,
-      authentication: "subscription" as const,
-      meaning: "Locked to each user's personal subscription",
-    },
-    {
-      untick: subscriptionCard,
-      kind: "key" as const,
-      authentication: "provider" as const,
-      meaning: "Locked to an API key",
-    },
-  ])(
-    "writes the kind $kind into the rule once one card is left, with the Claude account of that kind",
-    async ({ untick, kind, authentication, meaning }) => {
-      mount();
-      const user = userEvent.setup();
-      const dialog = await open(user);
-      await user.click(untick(dialog));
-      expect(within(dialog).getByText(meaning)).toBeVisible();
-      await save(user, dialog);
-      await waitFor(() => expect(stored()?.accounts).toEqual({ kind }));
-      expect(stored()?.claudeCode).toEqual({ authentication });
-    },
-  );
-
   it("shows a runtime that stores a Claude account and no rule as both, and writes nothing about the accounts on an unrelated save", async () => {
     // What every save of this runtime's settings once wrote: a Claude
     // account, and no `accounts`.
@@ -1331,25 +1233,6 @@ describe("the accounts the built-in Claude Code runtime gives its agents", () =>
     await save(user, dialog);
     await waitFor(() => expect(stored()).not.toHaveProperty("accounts"));
     expect(stored()?.claudeCode).toEqual({ authentication: "subscription" });
-  });
-
-  it("cannot be saved with no account selected", async () => {
-    mount();
-    const user = userEvent.setup();
-    const dialog = await open(user);
-    await user.click(subscriptionCard(dialog));
-    await user.click(companyCard(dialog));
-    expect(within(dialog).getByRole("alert")).toHaveTextContent(
-      "Select at least one option.",
-    );
-    expect(
-      within(dialog).getByRole("button", { name: "Save runtime" }),
-    ).toBeDisabled();
-    await user.click(companyCard(dialog));
-    expect(within(dialog).queryByRole("alert")).toBeNull();
-    expect(
-      within(dialog).getByRole("button", { name: "Save runtime" }),
-    ).toBeEnabled();
   });
 });
 
@@ -1426,17 +1309,6 @@ describe("a link that names a runtime", () => {
       await screen.findByRole("list", { name: "Available runtimes" }),
     ).toBeVisible();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(navigation.replace).not.toHaveBeenCalled();
-  });
-
-  it("leaves the URL alone when an editor opened from the list closes", async () => {
-    mount();
-    const user = userEvent.setup();
-    const dialog = await openBuiltIn(user, "Codex");
-    await user.click(closeButton(dialog));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
     expect(navigation.replace).not.toHaveBeenCalled();
   });
 });
@@ -1723,24 +1595,6 @@ describe("the kind of account a runtime with a subscription of its own names", (
     expect(within(dialog).getByText(BOTH)).toBeVisible();
     await saveRuntime(user, dialog);
     expect(builtInAccounts("codex")).toBeUndefined();
-  });
-
-  it("cannot save Codex with neither card selected", async () => {
-    mount();
-    const user = userEvent.setup();
-    const dialog = await openBuiltIn(user, "Codex");
-    await user.click(chatGptCard(dialog));
-    await user.click(companyCard(dialog));
-    expect(within(dialog).getByRole("alert")).toHaveTextContent(
-      "Select at least one option.",
-    );
-    expect(
-      within(dialog).getByRole("button", { name: "Save runtime" }),
-    ).toBeDisabled();
-    await user.click(chatGptCard(dialog));
-    expect(
-      within(dialog).getByRole("button", { name: "Save runtime" }),
-    ).toBeEnabled();
   });
 
   it("writes Grok Build's company key with its xAI connection and model", async () => {

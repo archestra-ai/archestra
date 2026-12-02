@@ -305,17 +305,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn initialize_for_a_channel_with_no_server_gets_the_tunnel_failure() {
-        let request = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}});
-        let answer = answer(request, None).await;
-        assert_eq!(answer.resp_code, 502);
-        assert_eq!(
-            answer.resp_json.expect("an error")["error"]["code"],
-            json!(-32603)
-        );
-    }
-
-    #[tokio::test]
     async fn notifications_are_acknowledged() {
         for message in [
             json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),

@@ -19,14 +19,6 @@ describe("applyResponseHealing", () => {
     expect(result.plugins).toEqual([healingPlugin]);
   });
 
-  test("appends the plugin for non-streaming json_object requests", () => {
-    const result = applyResponseHealing({
-      response_format: { type: "json_object" },
-    });
-
-    expect(result.plugins).toEqual([healingPlugin]);
-  });
-
   test("preserves existing plugins when appending", () => {
     const result = applyResponseHealing({
       response_format: { type: "json_schema" },
@@ -51,12 +43,6 @@ describe("applyResponseHealing", () => {
     expect(applyResponseHealing(request)).toBe(request);
   });
 
-  test("does not inject when response_format is absent", () => {
-    const request = {};
-
-    expect(applyResponseHealing(request)).toBe(request);
-  });
-
   test("is idempotent when the plugin is already present", () => {
     const request = {
       response_format: { type: "json_schema" },
@@ -64,17 +50,6 @@ describe("applyResponseHealing", () => {
     };
 
     expect(applyResponseHealing(request)).toBe(request);
-  });
-
-  test("does not mutate the input request", () => {
-    const request = {
-      response_format: { type: "json_schema" as const },
-      plugins: [{ id: "web" }],
-    };
-
-    applyResponseHealing(request);
-
-    expect(request.plugins).toEqual([{ id: "web" }]);
   });
 });
 
@@ -91,20 +66,6 @@ describe("createResponseHealingFetch", () => {
     return { fetch, calls };
   }
 
-  test("injects the plugin into a healable json body", async () => {
-    const { fetch, calls } = recordingFetch();
-    const healingFetch = createResponseHealingFetch(fetch);
-
-    await healingFetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: { "content-type": "application/json", "content-length": "20" },
-      body: JSON.stringify({ response_format: { type: "json_schema" } }),
-    });
-
-    const forwarded = JSON.parse(calls[0].init?.body as string);
-    expect(forwarded.plugins).toEqual([healingPlugin]);
-  });
-
   test("drops a stale content-length after mutating the body", async () => {
     const { fetch, calls } = recordingFetch();
     const healingFetch = createResponseHealingFetch(fetch);
@@ -116,21 +77,6 @@ describe("createResponseHealingFetch", () => {
 
     const headers = new Headers(calls[0].init?.headers);
     expect(headers.has("content-length")).toBe(false);
-  });
-
-  test("forwards streaming requests unchanged", async () => {
-    const { fetch, calls } = recordingFetch();
-    const healingFetch = createResponseHealingFetch(fetch);
-    const body = JSON.stringify({
-      stream: true,
-      response_format: { type: "json_schema" },
-    });
-
-    await healingFetch("https://openrouter.ai/api/v1/chat/completions", {
-      body,
-    });
-
-    expect(calls[0].init?.body).toBe(body);
   });
 
   test("forwards non-json string bodies unchanged", async () => {

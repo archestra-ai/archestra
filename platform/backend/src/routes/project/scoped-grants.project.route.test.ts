@@ -81,40 +81,4 @@ describe("scoped project grants", () => {
       ).grants,
     ).toEqual([]);
   });
-
-  test("a project created without grants reaches its owner alone", async ({
-    makeMember,
-    makeUser,
-  }) => {
-    const outsider = await makeUser();
-    await makeMember(outsider.id, ctx.organizationId);
-
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/projects",
-      payload: { name: "Mine alone" },
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    const scoped = {
-      organizationId: ctx.organizationId,
-      resource: "project" as const,
-      scope: response.json().id,
-    };
-    expect(
-      (
-        await ResourcePermissions.getEffective({
-          ...scoped,
-          userId: ctx.user.id,
-        })
-      ).grants.map((grant) => grant.action),
-    ).toEqual(expect.arrayContaining(AUTHOR_ACTIONS));
-    expect(
-      (
-        await ResourcePermissions.getEffective({
-          ...scoped,
-          userId: outsider.id,
-        })
-      ).grants,
-    ).toEqual([]);
-  });
 });

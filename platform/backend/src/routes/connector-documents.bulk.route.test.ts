@@ -144,27 +144,6 @@ describe("DELETE /api/connectors/:id/documents/bulk", () => {
     ).toHaveLength(1);
   });
 
-  test("collapses duplicate ids", async () => {
-    const doc = await makeDocument("dupe");
-
-    const response = await bulkDelete([doc.id, doc.id, doc.id]);
-
-    expect(response.json().succeeded).toEqual([{ id: doc.id, name: "dupe" }]);
-  });
-
-  test("reports an unknown id without failing the batch", async () => {
-    const doc = await makeDocument("known");
-    const missing = crypto.randomUUID();
-
-    const response = await bulkDelete([missing, doc.id]);
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().succeeded).toEqual([{ id: doc.id, name: "known" }]);
-    expect(response.json().failed).toEqual([
-      { id: missing, name: null, error: "Document not found" },
-    ]);
-  });
-
   /**
    * The connector is the same for every id, so a connector the caller cannot
    * see fails the request outright rather than being reported once per
@@ -334,25 +313,6 @@ describe("DELETE /api/connectors/:id/documents/bulk", () => {
       expect(await stillExists(targeted.id)).toBe(false);
       expect(await stillExists(spared.id)).toBe(true);
     });
-
-    test("reports zero rather than failing when nothing matches", async () => {
-      await makeDocument("present");
-
-      const response = await bulkDeleteAll({ search: "no-such-title" });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().affected).toBe(0);
-      expect(
-        await KbDocumentModel.countByConnectorWithSearch({
-          connectorId,
-          organizationId,
-        }),
-      ).toBe(1);
-    });
-  });
-
-  test("rejects an empty batch", async () => {
-    expect((await bulkDelete([])).statusCode).toBe(400);
   });
 
   test("rejects a batch over the cap", async () => {

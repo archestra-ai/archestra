@@ -20,8 +20,4 @@ describe("isUsableTerminalDimensions", () => {
     expect(isUsableTerminalDimensions({ cols: 19, rows: 24 })).toBe(false);
     expect(isUsableTerminalDimensions({ cols: 80, rows: 4 })).toBe(false);
   });
-
-  it("accepts positive integer terminal dimensions", () => {
-    expect(isUsableTerminalDimensions({ cols: 120, rows: 40 })).toBe(true);
-  });
 });

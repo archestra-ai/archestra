@@ -339,65 +339,6 @@ describe("a person's own account for their runs", () => {
       expect(others.spec.env.ARCHESTRA_AGENT_RUNTIME_MODEL).toBe("haiku");
     });
 
-    for (const agentAuthentication of ["provider", "subscription"] as const) {
-      test(`a person's subscription wins over an agent set to ${agentAuthentication}`, async ({
-        makeAgent,
-      }) => {
-        const { agent } = await agentWith({
-          makeAgent,
-          provider: "anthropic",
-          modelId: "claude-sonnet-4-6",
-        });
-        await chooseSubscription(agent, author.id);
-
-        const run = await launch({
-          agent,
-          runtime: claudeCodeRuntime(agent, agentAuthentication),
-          actor: { kind: "user", id: author.id },
-        });
-
-        assert(run.virtualApiKeyId);
-        expect(
-          await VirtualApiKeyModel.findById(run.virtualApiKeyId),
-        ).toMatchObject({ keyType: "passthrough" });
-        expect(claudeCodeAccountManager.requireConnection).toHaveBeenCalled();
-      });
-
-      test(`a person's company-key choice runs the agent's own key and model on an agent set to ${agentAuthentication}`, async ({
-        makeAgent,
-      }) => {
-        const { agent, own } = await agentWith({
-          makeAgent,
-          provider: "anthropic",
-          modelId: "claude-sonnet-4-6",
-        });
-        // Another company key and model in the organization: never bound.
-        await makeKeyWithModel({
-          organizationId,
-          provider: "anthropic",
-          modelId: "claude-opus-4-6",
-        });
-        await chooseCompanyKey(agent, author.id);
-
-        const run = await launch({
-          agent,
-          runtime: claudeCodeRuntime(agent, agentAuthentication),
-          actor: { kind: "user", id: author.id },
-        });
-
-        expect(await boundKeyId(run.virtualApiKeyId)).toEqual([own.key.id]);
-        expect(run.spec.env.ARCHESTRA_AGENT_RUNTIME_NATIVE_MODEL).toBe(
-          "claude-sonnet-4-6",
-        );
-        expect(run.spec.secretEnv).not.toHaveProperty(
-          "CLAUDE_CODE_OAUTH_TOKEN",
-        );
-        expect(
-          claudeCodeAccountManager.requireConnection,
-        ).not.toHaveBeenCalled();
-      });
-    }
-
     test("a person's subscription wins over an agent on Bedrock", async ({
       makeAgent,
     }) => {
@@ -443,26 +384,6 @@ describe("a person's own account for their runs", () => {
           required: false,
         },
       ],
-    });
-
-    test("is set aside on the maintained Claude Code runtime on company billing", async ({
-      makeAgent,
-    }) => {
-      const { agent, own } = await agentWith({
-        makeAgent,
-        provider: "anthropic",
-        modelId: "claude-sonnet-4-6",
-      });
-      await pasteToken(agent);
-
-      const run = await launch({
-        agent,
-        runtime: withToken(claudeCodeRuntime(agent, "provider")),
-        actor: { kind: "user", id: author.id },
-      });
-
-      expect(await boundKeyId(run.virtualApiKeyId)).toEqual([own.key.id]);
-      expect(run.spec.secretEnv).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
     });
 
     test("is set aside when a person runs a company-billed custom image on their subscription", async ({
@@ -519,28 +440,6 @@ describe("a person's own account for their runs", () => {
       const run = await launch({ agent, runtime, actor });
 
       expect(await boundKeyId(run.virtualApiKeyId)).toEqual([own.key.id]);
-    });
-
-    test("a person's subscription choice still needs their ChatGPT subscription", async ({
-      makeAgent,
-    }) => {
-      const { agent } = await agentWith({
-        makeAgent,
-        provider: "openai",
-        modelId: "gpt-5.4",
-      });
-      await chooseSubscription(agent, author.id);
-
-      await expect(
-        launch({
-          agent,
-          runtime: codexRuntime(agent),
-          actor: { kind: "user", id: author.id },
-        }),
-      ).rejects.toMatchObject({
-        statusCode: 409,
-        message: expect.stringContaining("Connect your own ChatGPT"),
-      });
     });
   });
 

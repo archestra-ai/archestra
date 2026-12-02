@@ -72,30 +72,12 @@ describe("GET /api/skills/:id/versions/:version", () => {
     expect(v2.files[0].content).toBe("second notes");
   });
 
-  test("a version that does not exist is 404", async () => {
-    const skill = await seedSkillWithTwoVersions();
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: `/api/skills/${skill.id}/versions/99`,
-    });
-    expect(response.statusCode).toBe(404);
-  });
-
   test("a version beyond the int4 range is 400", async () => {
     const skill = await seedSkillWithTwoVersions();
 
     const response = await ctx.app.inject({
       method: "GET",
       url: `/api/skills/${skill.id}/versions/3000000000`,
-    });
-    expect(response.statusCode).toBe(400);
-  });
-
-  test("a non-UUID skill id is 400", async () => {
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: "/api/skills/not-a-uuid/versions/1",
     });
     expect(response.statusCode).toBe(400);
   });

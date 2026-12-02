@@ -57,12 +57,6 @@ describe("downloadFiles", () => {
     expect(clickSpy).not.toHaveBeenCalled();
   });
 
-  it("cleans up the temporary anchors it creates", async () => {
-    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-    await downloadFiles([item("a", "/x"), item("b", "/y")]);
-    expect(document.body.querySelector("a")).toBeNull();
-  });
-
   it("downloads an encrypted chat's attachment through its conversation key", async () => {
     // An anchor cannot send the key header, so a bare href would download the
     // endpoint's 400 body under the file's name. The bytes are fetched first

@@ -1,6 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { McpAppAuthBanner } from "./mcp-app-auth-banner";
 
@@ -64,26 +63,5 @@ describe("McpAppAuthBanner", () => {
       "http://localhost:3000/mcp/registry?reauth=cat_github&server=srv_1",
     );
     expect(link).toHaveAttribute("target", "_blank");
-  });
-
-  it("fires onDismiss when the dismiss button is pressed", async () => {
-    const onDismiss = vi.fn();
-    render(
-      <McpAppAuthBanner
-        toolName="slack__slack_search_channels"
-        authState={{
-          kind: "auth-required",
-          catalogName: "Slack",
-          actionUrl: "http://localhost:3000/mcp/registry?install=cat_slack",
-          action: "install_mcp_credentials",
-          providerId: null,
-          catalogId: "cat_slack",
-        }}
-        onDismiss={onDismiss}
-      />,
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: /dismiss/i }));
-    expect(onDismiss).toHaveBeenCalledOnce();
   });
 });

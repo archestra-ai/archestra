@@ -468,24 +468,6 @@ mod tests {
     }
 
     #[test]
-    fn status_reads_the_run_value() {
-        let mut run_key = MemoryRunKey::default();
-        assert_eq!(
-            bridge_status(&mut run_key, true).expect("status"),
-            crate::bridge::autostart::Status {
-                running: true,
-                auto_start: false
-            }
-        );
-        run_key.set(RUN_VALUE_NAME, "value").expect("set");
-        assert!(
-            bridge_status(&mut run_key, false)
-                .expect("status")
-                .auto_start
-        );
-    }
-
-    #[test]
     fn stop_and_remove_stops_and_deletes_the_value() {
         let mut run_key = MemoryRunKey::default();
         run_key

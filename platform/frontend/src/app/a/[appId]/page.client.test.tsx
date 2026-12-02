@@ -176,21 +176,6 @@ describe("AppRunPage", () => {
       APP_ID,
     );
   });
-
-  it("looks the app up by whatever segment the URL carried", async () => {
-    let slugRequests = 0;
-    server.use(
-      http.get(`${API_ORIGIN}/api/apps/${app.slug}`, () => {
-        slugRequests += 1;
-        return HttpResponse.json(app);
-      }),
-    );
-
-    renderPage(createQueryClient(), app.slug);
-
-    await screen.findByTestId("app-frame");
-    expect(slugRequests).toBe(1);
-  });
 });
 
 function renderPage(

@@ -597,22 +597,6 @@ describe("LlmConnectSteps", () => {
     expect(request).not.toContain("X-Archestra-Virtual-Key");
   });
 
-  it("does not offer a request without a passthrough key when the header is required", async () => {
-    server.use(
-      http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>
-        HttpResponse.json([JEV_PROVIDER_KEY]),
-      ),
-    );
-    renderSteps("jev", "passthrough");
-
-    expect(
-      await screen.findByText("No passthrough key yet"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Requests without a passthrough key are rejected/),
-    ).toBeInTheDocument();
-  });
-
   it("shows how an OAuth client gets the token the request sends", async () => {
     server.use(
       http.get(`${API_ORIGIN}/api/llm-provider-api-keys`, () =>

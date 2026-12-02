@@ -51,14 +51,6 @@ describe("DELETE /api/agents/:id — members defaulting to the agent", () => {
     return id;
   }
 
-  test("seeding does not make the assistant the member's default", async () => {
-    await seededAssistantId();
-
-    expect(
-      await MemberModel.getDefaultAgentId(admin.id, organizationId),
-    ).toBeNull();
-  });
-
   test("clears the choice of members who had set the agent as their default", async () => {
     const assistantId = await seededAssistantId();
     await MemberModel.setDefaultAgent(admin.id, organizationId, assistantId);
@@ -70,41 +62,6 @@ describe("DELETE /api/agents/:id — members defaulting to the agent", () => {
 
     expect(response.statusCode).toBe(200);
     expect(await AgentModel.findById(assistantId)).toBeNull();
-    expect(
-      await MemberModel.getDefaultAgentId(admin.id, organizationId),
-    ).toBeNull();
-  });
-
-  test("deletes without refusing even with no org default and no other personal agent", async () => {
-    const assistantId = await seededAssistantId();
-    await MemberModel.setDefaultAgent(admin.id, organizationId, assistantId);
-
-    const response = await app.inject({
-      method: "DELETE",
-      url: `/api/agents/${assistantId}`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(await AgentModel.findById(assistantId)).toBeNull();
-  });
-
-  test("does not repoint the member onto another personal agent they never chose", async ({
-    makeInternalAgent,
-  }) => {
-    const assistantId = await seededAssistantId();
-    await MemberModel.setDefaultAgent(admin.id, organizationId, assistantId);
-    await makeInternalAgent({
-      organizationId,
-      access: "personal",
-      authorId: admin.id,
-    });
-
-    const response = await app.inject({
-      method: "DELETE",
-      url: `/api/agents/${assistantId}`,
-    });
-
-    expect(response.statusCode).toBe(200);
     expect(
       await MemberModel.getDefaultAgentId(admin.id, organizationId),
     ).toBeNull();

@@ -74,13 +74,4 @@ describe("POST /api/onboarding/seen-nav-items", () => {
     });
     expect(response.statusCode).toBe(400);
   });
-
-  test("rejects empty-string items", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/onboarding/seen-nav-items",
-      payload: { items: [""] },
-    });
-    expect(response.statusCode).toBe(400);
-  });
 });

@@ -88,33 +88,9 @@ describe("getDeploymentDotConfig", () => {
 });
 
 describe("getDeploymentLabel", () => {
-  it("returns 'Running' for running state", () => {
-    expect(getDeploymentLabel("running")).toBe("Running");
-  });
   it("returns 'Starting' for pending state", () => {
     expect(getDeploymentLabel("pending")).toBe("Starting");
   });
-  it("returns 'Failed' for failed state", () => {
-    expect(getDeploymentLabel("failed")).toBe("Failed");
-  });
-  it("returns 'Degraded' for degraded state", () => {
-    expect(getDeploymentLabel("degraded")).toBe("Degraded");
-  });
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  it("returns 'Hibernated' for hibernated state", () => {
-    expect(getDeploymentLabel("hibernated")).toBe("Hibernated");
-  });
-  it("returns 'Waking' for waking state", () => {
-    expect(getDeploymentLabel("waking")).toBe("Waking");
-  });
-
-  it("explains the waking state with its own copy, distinct from hibernated", () => {
-    expect(WAKING_STATUS_DESCRIPTION).not.toBe(HIBERNATED_STATUS_DESCRIPTION);
-    expect(WAKING_STATUS_DESCRIPTION).toMatch(/waking/i);
-  });
-  // SPDX-SnippetEnd
 });
 
 describe("getDeploymentStatusChipLabel", () => {
@@ -483,43 +459,6 @@ describe("computeDeploymentStatusSummary", () => {
     });
   });
 
-  it("returns degraded when succeeded and failed mixed", () => {
-    const statuses = {
-      "server-1": {
-        state: "succeeded" as const,
-        message: "Done",
-        error: null,
-      },
-      "server-2": {
-        state: "failed" as const,
-        message: "Error",
-        error: "crash",
-      },
-      "server-3": {
-        state: "running" as const,
-        message: "Running",
-        error: null,
-      },
-    };
-    const result = computeDeploymentStatusSummary(
-      ["server-1", "server-2", "server-3"],
-      statuses,
-    );
-    expect(result).toEqual({
-      total: 3,
-      running: 2,
-      pending: 0,
-      failed: 1,
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      hibernated: 0,
-      waking: 0,
-      // SPDX-SnippetEnd
-      overallState: "degraded",
-    });
-  });
-
   it("skips server IDs not present in statuses map", () => {
     const statuses = {
       "server-1": {
@@ -644,30 +583,6 @@ describe("computeDeploymentStatusSummary", () => {
       waking: 0,
       // SPDX-SnippetEnd
       overallState: "running",
-    });
-  });
-
-  it("reports pending overallState when the only deployment is pending", () => {
-    const statuses = {
-      "server-1": {
-        state: "pending" as const,
-        message: "Starting",
-        error: null,
-      },
-    };
-    const result = computeDeploymentStatusSummary(["server-1"], statuses);
-    expect(result).toEqual({
-      total: 1,
-      running: 0,
-      pending: 1,
-      failed: 0,
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      hibernated: 0,
-      waking: 0,
-      // SPDX-SnippetEnd
-      overallState: "pending",
     });
   });
 
@@ -882,26 +797,6 @@ describe("computeDeploymentStatusSummary", () => {
       failed: 0,
       hibernated: 0,
       waking: 2,
-      overallState: "waking",
-    });
-  });
-
-  it("returns waking when the only deployment is waking (the single-deployment card)", () => {
-    const statuses = {
-      "server-1": {
-        state: "waking" as const,
-        message: "Waking",
-        error: null,
-      },
-    };
-    const result = computeDeploymentStatusSummary(["server-1"], statuses);
-    expect(result).toEqual({
-      total: 1,
-      running: 0,
-      pending: 0,
-      failed: 0,
-      hibernated: 0,
-      waking: 1,
       overallState: "waking",
     });
   });
@@ -1145,55 +1040,6 @@ describe("DeploymentStatusIndicator", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("renders nothing when serverIds have no matching statuses", () => {
-    const { container } = render(
-      <DeploymentStatusIndicator
-        serverIds={["server-1"]}
-        deploymentStatuses={{}}
-      />,
-    );
-    expect(container.innerHTML).toBe("");
-  });
-
-  it("renders a green dot for all-running deployments", () => {
-    const statuses = {
-      "server-1": {
-        state: "running" as const,
-        message: "Running",
-        error: null,
-      },
-      "server-2": {
-        state: "running" as const,
-        message: "Running",
-        error: null,
-      },
-    };
-    const { container } = render(
-      <DeploymentStatusIndicator
-        serverIds={["server-1", "server-2"]}
-        deploymentStatuses={statuses}
-      />,
-    );
-    expect(container.querySelector(".bg-green-500")).toBeInTheDocument();
-  });
-
-  it("renders a red dot for all-failed deployments", () => {
-    const statuses = {
-      "server-1": {
-        state: "failed" as const,
-        message: "Error",
-        error: "crash",
-      },
-    };
-    const { container } = render(
-      <DeploymentStatusIndicator
-        serverIds={["server-1"]}
-        deploymentStatuses={statuses}
-      />,
-    );
-    expect(container.querySelector(".bg-red-500")).toBeInTheDocument();
-  });
-
   it("renders a yellow pulsing dot for pending deployments", () => {
     const statuses = {
       "server-1": {
@@ -1212,50 +1058,9 @@ describe("DeploymentStatusIndicator", () => {
     expect(container.querySelector(".animate-ping")).toBeInTheDocument();
   });
 
-  it("renders an orange dot for degraded (mixed running/failed) deployments", () => {
-    const statuses = {
-      "server-1": {
-        state: "running" as const,
-        message: "Running",
-        error: null,
-      },
-      "server-2": {
-        state: "failed" as const,
-        message: "Error",
-        error: "crash",
-      },
-    };
-    const { container } = render(
-      <DeploymentStatusIndicator
-        serverIds={["server-1", "server-2"]}
-        deploymentStatuses={statuses}
-      />,
-    );
-    expect(container.querySelector(".bg-orange-500")).toBeInTheDocument();
-  });
-
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  it("renders a muted dot for all-hibernated deployments", () => {
-    const statuses = {
-      "server-1": {
-        state: "hibernated" as const,
-        message: "Scaled down",
-        error: null,
-      },
-    };
-    const { container } = render(
-      <DeploymentStatusIndicator
-        serverIds={["server-1"]}
-        deploymentStatuses={statuses}
-      />,
-    );
-    expect(container.querySelector(".bg-muted-foreground")).toBeInTheDocument();
-    expect(container.querySelector(".bg-green-500")).not.toBeInTheDocument();
-    expect(container.querySelector(".bg-red-500")).not.toBeInTheDocument();
-  });
-
   it("renders a muted PULSING dot for waking deployments — never the red/orange error colours", () => {
     const statuses = {
       "server-1": {

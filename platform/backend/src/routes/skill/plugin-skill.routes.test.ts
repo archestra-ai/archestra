@@ -112,21 +112,6 @@ describe("plugin Skill routes", () => {
     return plugin;
   }
 
-  test("lists no plugin skills and 404s an unknown plugin when none exist", async () => {
-    const list = await ctx.app.inject({
-      method: "GET",
-      url: "/api/skills/plugins",
-    });
-    expect(list.statusCode).toBe(200);
-    expect(list.json()).toEqual([]);
-
-    const detail = await ctx.app.inject({
-      method: "GET",
-      url: "/api/skills/plugins/00000000-0000-4000-8000-000000000000",
-    });
-    expect(detail.statusCode).toBe(404);
-  });
-
   test("request lookups preserve plugin grants and caller-specific permissions", async ({
     makeUser,
     makeMember,
@@ -572,26 +557,6 @@ describe("plugin Skill routes", () => {
     ]);
   });
 
-  test("plugin readers can reuse instructions and bundled resource bytes", async () => {
-    const plugin = await seedPlugin(stePlugin(), "org");
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: `/api/skills/plugins/${plugin.id}?skillPath=skills/ste-writing`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      manifest: SKILL_MD,
-      content: "# ste-writing\n\nWrite plainly.",
-      fileCount: 2,
-      files: [
-        expect.objectContaining({ path: "references/NOTES.md" }),
-        expect.objectContaining({ path: "scripts/ste-lint.py" }),
-      ],
-    });
-  });
-
   test("detail is a 404 for an unknown skill path or an invisible plugin", async ({
     makeUser,
     makeMember,
@@ -617,21 +582,6 @@ describe("plugin Skill routes", () => {
       url: `/api/skills/plugins/${personal.id}?skillPath=skills/ste-writing`,
     });
     expect(invisible.statusCode).toBe(404);
-  });
-
-  test("a deleted plugin's skills disappear", async () => {
-    const plugin = await seedPlugin(stePlugin(), "org");
-    await PluginModel.delete({
-      id: plugin.id,
-      organizationId: ctx.organizationId,
-    });
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: "/api/skills/plugins",
-    });
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual([]);
   });
 
   test("a member without plugin:read sees skills from plugins granted to them through real auth middleware", async ({

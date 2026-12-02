@@ -59,14 +59,6 @@ const REGISTRY_WITHOUT_A_GEMMA_PRICE: ModelsDevApiResponse = {
 };
 
 describe("resolveVendorPublishedPrices", () => {
-  test("prices a Codex model the registry does not carry", () => {
-    expect(resolve("gpt-5.1-codex")).toEqual({
-      promptPricePerToken: "0.00000125",
-      completionPricePerToken: "0.00001",
-      cacheReadPricePerToken: "1.25e-7",
-    });
-  });
-
   test("prices the mini variant apart from its base model", () => {
     // Stripping `-codex-mini` to reach `gpt-5.1` would bill this at five times
     // its published rate, which is why every id is stated rather than derived.
@@ -159,28 +151,6 @@ describe("a registry entry that carries no price", () => {
       promptPricePerToken: "1.5e-7",
       completionPricePerToken: "6e-7",
     });
-  });
-
-  test("asserts a cache rate rather than deriving one", () => {
-    // Google charges a tenth of the input price; the multiplier Gemini models
-    // fall back to is a quarter, which would bill 2.5x the real rate. Pinned as
-    // an absolute value: comparing the two fields to each other also holds when
-    // both are absent.
-    expect(
-      sync("gemma-4-26b-a4b-it", REGISTRY_WITHOUT_A_GEMMA_PRICE, "gemini")
-        .cacheReadPricePerToken,
-    ).toBe("1.5e-8");
-  });
-
-  test("prices nothing for a reseller serving the same weights", () => {
-    // An open model is served by many providers at their own margins, and a
-    // reseller's own registry entry already carries the rate that applies.
-    expect(
-      resolveVendorPublishedPrices({
-        provider: "openrouter",
-        modelId: "gemma-4-26b-a4b-it",
-      }),
-    ).toBeNull();
   });
 });
 

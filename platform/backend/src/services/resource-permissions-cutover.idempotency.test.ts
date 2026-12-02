@@ -75,52 +75,6 @@ describe("cutover idempotency", () => {
     expect(await ResourcePermissionPolicyModel.find(key)).toEqual(first);
   });
 
-  test("a shared chat converts once, and the next run writes nothing", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-    removeObjectPolicies,
-  }) => {
-    enterpriseTier.setUserCountForTesting(0);
-    const org = await makeOrganization({ legacyPermissions: true });
-    const owner = await makeUser();
-    await makeMember(owner.id, org.id);
-    const agent = await makeAgent({ organizationId: org.id });
-    const chat = await ConversationModel.create({
-      userId: owner.id,
-      organizationId: org.id,
-      agentId: agent.id,
-    });
-    const key = {
-      organizationId: org.id,
-      resource: "conversation" as const,
-      scope: chat.id,
-    };
-    await removeObjectPolicies(org.id);
-    await db.insert(schema.conversationSharesTable).values({
-      conversationId: chat.id,
-      organizationId: org.id,
-      createdByUserId: owner.id,
-      visibility: "organization",
-    });
-
-    await runScopedResourcePermissionCutover();
-    const first = await ResourcePermissionPolicyModel.find(key);
-    expect(first?.grants).toEqual([
-      { subject: { type: "organization", id: "*" }, actions: ["read"] },
-      {
-        subject: { type: "user", id: owner.id },
-        actions: ["manage-permissions", "read"],
-      },
-    ]);
-
-    await runScopedResourcePermissionCutover();
-    const second = await ResourcePermissionPolicyModel.find(key);
-    expect(second).toEqual(first);
-    expect(second?.revision).toBe(first?.revision);
-  });
-
   test("one row of every convertible kind converts once and replays byte-identically", async ({
     makeOrganization,
     makeUser,

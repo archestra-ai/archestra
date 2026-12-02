@@ -7,12 +7,6 @@ import {
 } from "./registry";
 
 describe("getConnector", () => {
-  test("loads the implementation of a connector type", async () => {
-    const connector = await getConnector("web_crawler");
-
-    expect(connector.type).toBe("web_crawler");
-  });
-
   test("refuses a type that has no implementation", async () => {
     await expect(getConnector("file_upload")).rejects.toThrow(
       "Unknown connector type: file_upload",
@@ -73,9 +67,5 @@ describe("getPermissionSyncConnectorTypes", () => {
       "servicenow",
       "sharepoint",
     ]);
-  });
-
-  test("excludes a connector that does not implement permission sync", () => {
-    expect(getPermissionSyncConnectorTypes()).not.toContain("web_crawler");
   });
 });

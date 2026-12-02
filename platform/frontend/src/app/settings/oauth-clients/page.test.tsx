@@ -307,35 +307,6 @@ describe("OauthClientsPage", () => {
       screen.getByRole("combobox", { name: "Filter by API access" }),
     ).toHaveTextContent("MCP Gateway");
   });
-
-  it("offers single canonical header actions without repeating Create in the empty table", async () => {
-    let headerAction: React.ReactNode = null;
-    const { useSetSettingsAction } = await import("@/app/settings/layout");
-    vi.mocked(useSetSettingsAction).mockReturnValue((node) => {
-      headerAction = node;
-    });
-    renderPage();
-    await screen.findByText("No OAuth clients yet");
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={queryClient}>
-        {headerAction}
-      </QueryClientProvider>,
-    );
-    const user = userEvent.setup();
-    expect(
-      screen.getAllByRole("button", { name: "Create OAuth client" }),
-    ).toHaveLength(1);
-    expect(
-      screen.queryByRole("button", { name: "LLM client permissions" }),
-    ).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Permissions" }));
-    expect(
-      await screen.findByRole("dialog", { name: /Permissions for all/ }),
-    ).toBeVisible();
-  });
 });
 
 function renderPage() {

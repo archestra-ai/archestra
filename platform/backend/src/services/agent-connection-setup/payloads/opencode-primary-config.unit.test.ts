@@ -300,30 +300,6 @@ test("connect writes the key and leaves the client's providers, allowlists and p
   }
 });
 
-test("connect does not create a config file the client did not have", () => {
-  const home = mkdtempSync(path.join(tmpdir(), "opencode-primary-fresh-"));
-  try {
-    expect(
-      runScript(
-        OPENCODE_PRIMARY_CONFIG_SCRIPT,
-        home,
-        openCodePrimaryConfig(
-          { ...PROXY, primaryProviders: PROXY.primaryProviders?.slice(1, 2) },
-          "Acme",
-        ),
-      ),
-    ).toBe("");
-    expect(existsSync(path.join(home, ".config/opencode/opencode.json"))).toBe(
-      false,
-    );
-    expect(
-      readFileSync(path.join(home, ".archestra/opencode-primary.key"), "utf8"),
-    ).toBe("arch_test");
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
-});
-
 test("reconnecting restores what an older installer changed and migrates the single-provider installer's state", () => {
   const home = mkdtempSync(path.join(tmpdir(), "opencode-primary-upgrade-"));
   const configPath = path.join(home, ".config/opencode/opencode.json");

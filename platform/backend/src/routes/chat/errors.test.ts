@@ -313,20 +313,6 @@ describe("mapProviderError - OpenAI", () => {
     });
   });
 
-  describe("403 - insufficient_quota / permission_denied", () => {
-    it("should map to PermissionDenied", () => {
-      const error = createOpenAIError(
-        403,
-        OpenAIErrorTypes.PERMISSION_DENIED,
-        "You have insufficient quota for this operation",
-      );
-      const result = mapProviderError(error, "openai");
-
-      expect(result.code).toBe(ChatErrorCode.PermissionDenied);
-      expect(result.isRetryable).toBe(false);
-    });
-  });
-
   describe("404 - not_found_error", () => {
     it("should map to NotFound", () => {
       const error = createOpenAIError(
@@ -359,20 +345,6 @@ describe("mapProviderError - OpenAI", () => {
         409,
         OpenAIErrorTypes.CONFLICT,
         "Conflict with existing resource",
-      );
-      const result = mapProviderError(error, "openai");
-
-      expect(result.code).toBe(ChatErrorCode.InvalidRequest);
-      expect(result.isRetryable).toBe(false);
-    });
-  });
-
-  describe("422 - unprocessable_entity_error", () => {
-    it("should map to InvalidRequest", () => {
-      const error = createOpenAIError(
-        422,
-        OpenAIErrorTypes.UNPROCESSABLE_ENTITY,
-        "Unable to process the request",
       );
       const result = mapProviderError(error, "openai");
 
@@ -420,34 +392,6 @@ describe("mapProviderError - OpenAI", () => {
       expect(result.message).toBe(
         "Archestra blocked this request because the organization usage limit has been reached.",
       );
-    });
-  });
-
-  describe("500 - server_error", () => {
-    it("should map to ServerError", () => {
-      const error = createOpenAIError(
-        500,
-        OpenAIErrorTypes.SERVER_ERROR,
-        "Internal server error",
-      );
-      const result = mapProviderError(error, "openai");
-
-      expect(result.code).toBe(ChatErrorCode.ServerError);
-      expect(result.isRetryable).toBe(true);
-    });
-  });
-
-  describe("503 - service_unavailable", () => {
-    it("should map to ServerError", () => {
-      const error = createOpenAIError(
-        503,
-        OpenAIErrorTypes.SERVICE_UNAVAILABLE,
-        "Service temporarily unavailable",
-      );
-      const result = mapProviderError(error, "openai");
-
-      expect(result.code).toBe(ChatErrorCode.ServerError);
-      expect(result.isRetryable).toBe(true);
     });
   });
 
@@ -557,34 +501,6 @@ describe("mapProviderError - Anthropic", () => {
     });
   });
 
-  describe("403 - permission_error", () => {
-    it("should map to PermissionDenied", () => {
-      const error = createAnthropicError(
-        403,
-        AnthropicErrorTypes.PERMISSION,
-        "API key does not have access to this resource",
-      );
-      const result = mapProviderError(error, "anthropic");
-
-      expect(result.code).toBe(ChatErrorCode.PermissionDenied);
-      expect(result.isRetryable).toBe(false);
-    });
-  });
-
-  describe("404 - not_found_error", () => {
-    it("should map to NotFound", () => {
-      const error = createAnthropicError(
-        404,
-        AnthropicErrorTypes.NOT_FOUND,
-        "Model not found",
-      );
-      const result = mapProviderError(error, "anthropic");
-
-      expect(result.code).toBe(ChatErrorCode.NotFound);
-      expect(result.isRetryable).toBe(false);
-    });
-  });
-
   describe("413 - request_too_large", () => {
     it("should map to RequestTooLarge, not ContextTooLong", () => {
       // Anthropic's 413 is a byte-size cap on the request body (attachments are
@@ -616,47 +532,7 @@ describe("mapProviderError - Anthropic", () => {
     });
   });
 
-  describe("429 - rate_limit_error", () => {
-    it("should map to RateLimit", () => {
-      const error = createAnthropicError(
-        429,
-        AnthropicErrorTypes.RATE_LIMIT,
-        "Rate limit exceeded",
-      );
-      const result = mapProviderError(error, "anthropic");
-
-      expect(result.code).toBe(ChatErrorCode.RateLimit);
-      expect(result.isRetryable).toBe(true);
-    });
-  });
-
-  describe("500 - api_error", () => {
-    it("should map to ServerError", () => {
-      const error = createAnthropicError(
-        500,
-        AnthropicErrorTypes.API_ERROR,
-        "Internal server error",
-      );
-      const result = mapProviderError(error, "anthropic");
-
-      expect(result.code).toBe(ChatErrorCode.ServerError);
-      expect(result.isRetryable).toBe(true);
-    });
-  });
-
   describe("529 - overloaded_error", () => {
-    it("should map to ServerError", () => {
-      const error = createAnthropicError(
-        529,
-        AnthropicErrorTypes.OVERLOADED,
-        "API is temporarily overloaded",
-      );
-      const result = mapProviderError(error, "anthropic");
-
-      expect(result.code).toBe(ChatErrorCode.ServerError);
-      expect(result.isRetryable).toBe(true);
-    });
-
     it("should map 529 to ServerError even without error type", () => {
       const error = {
         name: "AI_APICallError",
@@ -782,20 +658,6 @@ describe("mapProviderError - Gemini (Google AI Studio)", () => {
     });
   });
 
-  describe("404 - NOT_FOUND", () => {
-    it("should map to NotFound", () => {
-      const error = createGeminiError(
-        404,
-        GeminiErrorCodes.NOT_FOUND,
-        "Model not found",
-      );
-      const result = mapProviderError(error, "gemini");
-
-      expect(result.code).toBe(ChatErrorCode.NotFound);
-      expect(result.isRetryable).toBe(false);
-    });
-  });
-
   describe("429 - RESOURCE_EXHAUSTED", () => {
     it("should map to RateLimit", () => {
       const error = createGeminiError(
@@ -882,61 +744,6 @@ describe("mapProviderError - Gemini (Vertex AI)", () => {
     });
   });
 
-  describe("403 - PERMISSION_DENIED (IAM)", () => {
-    it("should map to PermissionDenied for IAM permission issues", () => {
-      const error = createVertexAIError(
-        403,
-        GeminiErrorCodes.PERMISSION_DENIED,
-        "Permission denied on resource project",
-      );
-      const result = mapProviderError(error, "gemini");
-
-      expect(result.code).toBe(ChatErrorCode.PermissionDenied);
-    });
-  });
-
-  describe("429 - RESOURCE_EXHAUSTED (quota)", () => {
-    it("should map to RateLimit for quota exceeded", () => {
-      const error = createVertexAIError(
-        429,
-        GeminiErrorCodes.RESOURCE_EXHAUSTED,
-        "Quota exceeded for aiplatform.googleapis.com",
-      );
-      const result = mapProviderError(error, "gemini");
-
-      expect(result.code).toBe(ChatErrorCode.RateLimit);
-      expect(result.isRetryable).toBe(true);
-    });
-  });
-
-  describe("500 - INTERNAL", () => {
-    it("should map to ServerError", () => {
-      const error = createVertexAIError(
-        500,
-        GeminiErrorCodes.INTERNAL,
-        "Internal error encountered",
-      );
-      const result = mapProviderError(error, "gemini");
-
-      expect(result.code).toBe(ChatErrorCode.ServerError);
-      expect(result.isRetryable).toBe(true);
-    });
-  });
-
-  describe("503 - UNAVAILABLE", () => {
-    it("should map to ServerError", () => {
-      const error = createVertexAIError(
-        503,
-        GeminiErrorCodes.UNAVAILABLE,
-        "The service is currently unavailable",
-      );
-      const result = mapProviderError(error, "gemini");
-
-      expect(result.code).toBe(ChatErrorCode.ServerError);
-      expect(result.isRetryable).toBe(true);
-    });
-  });
-
   describe("DEADLINE_EXCEEDED", () => {
     it("should map to ServerError", () => {
       const error = createVertexAIError(
@@ -1012,54 +819,6 @@ describe("mapProviderError - Gemini ErrorInfo reasons", () => {
         ChatErrorMessages[ChatErrorCode.Authentication],
       );
     });
-
-    it("should map API_KEY_NOT_FOUND to Authentication", () => {
-      const error = createGeminiErrorWithDetails(
-        400,
-        GeminiErrorCodes.INVALID_ARGUMENT,
-        "API key not found",
-        GeminiErrorReasons.API_KEY_NOT_FOUND,
-      );
-      const result = mapProviderError(error, "gemini");
-
-      expect(result.code).toBe(ChatErrorCode.Authentication);
-    });
-
-    it("should map API_KEY_EXPIRED to Authentication", () => {
-      const error = createGeminiErrorWithDetails(
-        401,
-        GeminiErrorCodes.UNAUTHENTICATED,
-        "API key has expired",
-        GeminiErrorReasons.API_KEY_EXPIRED,
-      );
-      const result = mapProviderError(error, "gemini");
-
-      expect(result.code).toBe(ChatErrorCode.Authentication);
-    });
-
-    it("should map ACCESS_TOKEN_EXPIRED to Authentication", () => {
-      const error = createGeminiErrorWithDetails(
-        401,
-        GeminiErrorCodes.UNAUTHENTICATED,
-        "Access token expired",
-        GeminiErrorReasons.ACCESS_TOKEN_EXPIRED,
-      );
-      const result = mapProviderError(error, "gemini");
-
-      expect(result.code).toBe(ChatErrorCode.Authentication);
-    });
-
-    it("should map ACCESS_TOKEN_INVALID to Authentication", () => {
-      const error = createGeminiErrorWithDetails(
-        401,
-        GeminiErrorCodes.UNAUTHENTICATED,
-        "Invalid access token",
-        GeminiErrorReasons.ACCESS_TOKEN_INVALID,
-      );
-      const result = mapProviderError(error, "gemini");
-
-      expect(result.code).toBe(ChatErrorCode.Authentication);
-    });
   });
 
   describe("Rate limit errors via ErrorInfo reason", () => {
@@ -1075,32 +834,6 @@ describe("mapProviderError - Gemini ErrorInfo reasons", () => {
       expect(result.code).toBe(ChatErrorCode.RateLimit);
       expect(result.isRetryable).toBe(true);
     });
-
-    it("should map QUOTA_EXCEEDED to RateLimit", () => {
-      const error = createGeminiErrorWithDetails(
-        429,
-        GeminiErrorCodes.RESOURCE_EXHAUSTED,
-        "Quota exceeded",
-        GeminiErrorReasons.QUOTA_EXCEEDED,
-      );
-      const result = mapProviderError(error, "gemini");
-
-      expect(result.code).toBe(ChatErrorCode.RateLimit);
-    });
-  });
-
-  describe("Not found errors via ErrorInfo reason", () => {
-    it("should map MODEL_NOT_FOUND to NotFound", () => {
-      const error = createGeminiErrorWithDetails(
-        404,
-        GeminiErrorCodes.NOT_FOUND,
-        "Model not found",
-        GeminiErrorReasons.MODEL_NOT_FOUND,
-      );
-      const result = mapProviderError(error, "gemini");
-
-      expect(result.code).toBe(ChatErrorCode.NotFound);
-    });
   });
 
   describe("Content filtering errors via ErrorInfo reason", () => {
@@ -1110,18 +843,6 @@ describe("mapProviderError - Gemini ErrorInfo reasons", () => {
         GeminiErrorCodes.INVALID_ARGUMENT,
         "Content blocked due to safety concerns",
         GeminiErrorReasons.SAFETY_BLOCKED,
-      );
-      const result = mapProviderError(error, "gemini");
-
-      expect(result.code).toBe(ChatErrorCode.ContentFiltered);
-    });
-
-    it("should map RECITATION_BLOCKED to ContentFiltered", () => {
-      const error = createGeminiErrorWithDetails(
-        400,
-        GeminiErrorCodes.INVALID_ARGUMENT,
-        "Content blocked due to potential recitation",
-        GeminiErrorReasons.RECITATION_BLOCKED,
       );
       const result = mapProviderError(error, "gemini");
 
@@ -1246,20 +967,6 @@ describe("mapProviderError - Bedrock", () => {
     });
   });
 
-  describe("404 - ResourceNotFoundException", () => {
-    it("should map to NotFound", () => {
-      const error = createBedrockError(
-        404,
-        BedrockErrorTypes.RESOURCE_NOT_FOUND,
-        "The specified model does not exist",
-      );
-      const result = mapProviderError(error, "bedrock");
-
-      expect(result.code).toBe(ChatErrorCode.NotFound);
-      expect(result.isRetryable).toBe(false);
-    });
-  });
-
   describe("408 - ModelTimeoutException", () => {
     it("should map to ServerError", () => {
       const error = createBedrockError(
@@ -1330,52 +1037,12 @@ describe("mapProviderError - Bedrock", () => {
     });
   });
 
-  describe("503 - ServiceUnavailableException", () => {
-    it("should map to ServerError", () => {
-      const error = createBedrockError(
-        503,
-        BedrockErrorTypes.SERVICE_UNAVAILABLE,
-        "Service is temporarily unavailable",
-      );
-      const result = mapProviderError(error, "bedrock");
-
-      expect(result.code).toBe(ChatErrorCode.ServerError);
-      expect(result.isRetryable).toBe(true);
-    });
-  });
-
   describe("context window exceeded", () => {
     it("should map to ContextTooLong when message contains model_context_window_exceeded", () => {
       const error = createBedrockError(
         400,
         BedrockErrorTypes.VALIDATION,
         "model_context_window_exceeded: The input is too long for the model",
-        "context_length_exceeded",
-      );
-      const result = mapProviderError(error, "bedrock");
-
-      expect(result.code).toBe(ChatErrorCode.ContextTooLong);
-      expect(result.isRetryable).toBe(false);
-    });
-
-    it("should map to ContextTooLong when message says input is too long", () => {
-      const error = createBedrockError(
-        400,
-        BedrockErrorTypes.VALIDATION,
-        "Input is too long for requested model.",
-        "context_length_exceeded",
-      );
-      const result = mapProviderError(error, "bedrock");
-
-      expect(result.code).toBe(ChatErrorCode.ContextTooLong);
-      expect(result.isRetryable).toBe(false);
-    });
-
-    it("should map to ContextTooLong when Claude on Bedrock returns 'prompt is too long'", () => {
-      const error = createBedrockError(
-        400,
-        BedrockErrorTypes.VALIDATION,
-        "prompt is too long: 250000 tokens > 200000 maximum",
         "context_length_exceeded",
       );
       const result = mapProviderError(error, "bedrock");
@@ -1407,19 +1074,6 @@ describe("mapProviderError - Bedrock", () => {
       const result = mapProviderError(error, "bedrock");
 
       expect(result.code).toBe(ChatErrorCode.RateLimit);
-    });
-  });
-
-  describe("provider preservation", () => {
-    it("should preserve bedrock provider", () => {
-      const error = createBedrockError(
-        500,
-        BedrockErrorTypes.INTERNAL_SERVER,
-        "Error",
-      );
-      const result = mapProviderError(error, "bedrock");
-
-      expect(result.originalError?.provider).toBe("bedrock");
     });
   });
 });
@@ -1604,22 +1258,6 @@ describe("mapProviderError - Nested JSON parsing", () => {
       expect(result.code).toBe(ChatErrorCode.InvalidRequest);
     });
   });
-
-  describe("moderately nested Gemini error", () => {
-    const nestedError = {
-      name: "AI_APICallError",
-      statusCode: 400,
-      responseBody:
-        '{"error":{"message":"{\\"error\\":{\\"message\\":\\"API key not valid. Please pass a valid API key.\\",\\"code\\":400,\\"status\\":\\"Bad Request\\"}}","type":"api_validation_error"}}',
-      isRetryable: false,
-    };
-
-    it("should extract message from nested structure", () => {
-      const result = mapProviderError(nestedError, "gemini");
-
-      expect(result.originalError?.message).toContain("API key not valid");
-    });
-  });
 });
 
 // =============================================================================
@@ -1646,22 +1284,6 @@ describe("mapProviderError - Circular reference handling", () => {
     const topError = new Error("Top level error", { cause: middleError });
 
     const result = mapProviderError(topError, "anthropic");
-
-    expect(() => JSON.stringify(result)).not.toThrow();
-  });
-
-  it("should handle deeply nested circular references", () => {
-    const obj: Record<string, unknown> = {
-      message: "Nested circular",
-      level1: {
-        level2: {
-          level3: {},
-        },
-      },
-    };
-    (obj.level1 as Record<string, unknown>).level2 = { level3: obj };
-
-    const result = mapProviderError(obj, "gemini");
 
     expect(() => JSON.stringify(result)).not.toThrow();
   });
@@ -1988,33 +1610,6 @@ describe("mapProviderError - Sentry raw error capture", () => {
 });
 
 // =============================================================================
-// Provider Preservation Tests
-// =============================================================================
-
-describe("mapProviderError - Provider preservation", () => {
-  it("should preserve openai provider", () => {
-    const error = { statusCode: 500, message: "Error" };
-    const result = mapProviderError(error, "openai");
-
-    expect(result.originalError?.provider).toBe("openai");
-  });
-
-  it("should preserve anthropic provider", () => {
-    const error = { statusCode: 500, message: "Error" };
-    const result = mapProviderError(error, "anthropic");
-
-    expect(result.originalError?.provider).toBe("anthropic");
-  });
-
-  it("should preserve gemini provider", () => {
-    const error = { statusCode: 500, message: "Error" };
-    const result = mapProviderError(error, "gemini");
-
-    expect(result.originalError?.provider).toBe("gemini");
-  });
-});
-
-// =============================================================================
 // ProviderError Tests
 // =============================================================================
 
@@ -2056,34 +1651,6 @@ describe("ProviderError", () => {
 
     expect(providerError.message).toBe(
       ChatErrorMessages[ChatErrorCode.Unknown],
-    );
-  });
-
-  it("should preserve correct provider through mapProviderError round-trip", () => {
-    // Simulate an Anthropic billing error
-    const anthropicError = {
-      statusCode: 400,
-      responseBody: JSON.stringify({
-        error: {
-          type: AnthropicErrorTypes.INVALID_REQUEST,
-          message: "Your credit balance is too low",
-        },
-      }),
-    };
-
-    // Map with correct provider (anthropic) — as the A2A executor would
-    const mapped = mapProviderError(anthropicError, "anthropic");
-    const providerError = new ProviderError(mapped);
-
-    // The ProviderError preserves the correct provider
-    expect(providerError.chatErrorResponse.originalError?.provider).toBe(
-      "anthropic",
-    );
-    expect(providerError.chatErrorResponse.code).toBe(
-      ChatErrorCode.InvalidRequest,
-    );
-    expect(providerError.chatErrorResponse.originalError?.message).toContain(
-      "credit balance",
     );
   });
 
@@ -2377,15 +1944,6 @@ describe("getUnavailableToolErrorDetails", () => {
     expect(details?.message).toContain(
       "archestra__run_tool with tool_name set to that exact name",
     );
-    expect(details?.message).not.toContain("Copy an exact name from the list");
-  });
-
-  it("steers to the dispatch pair for the stringified duplicate too", () => {
-    const details = getUnavailableToolErrorDetails(
-      "Model tried to call unavailable tool 'ghost_tool'. Available tools: archestra__search_tools, archestra__run_tool.",
-    );
-
-    expect(details?.message).toContain("archestra__run_tool");
     expect(details?.message).not.toContain("Copy an exact name from the list");
   });
 

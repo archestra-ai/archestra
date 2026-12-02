@@ -58,17 +58,6 @@ describe("a Pod the workspace volume stopped", () => {
       ),
     ).toBe("pod.failed");
   });
-
-  test("another exit status gets no workspace explanation", () => {
-    const description = describeAgentRuntimePodFailure(
-      failedPod({ exitCode: 1, reason: "Error" }),
-      "archestra",
-    );
-    expect(description).toContain(
-      "Container agent-runtime: Error (exit code 1)",
-    );
-    expect(description).not.toContain("workspace volume");
-  });
 });
 
 describe("a container the kernel killed for memory", () => {

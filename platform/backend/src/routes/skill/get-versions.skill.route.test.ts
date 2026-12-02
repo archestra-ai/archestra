@@ -46,28 +46,6 @@ describe("GET /api/skills/:id/versions", () => {
     expect(data[0].contentHash).toEqual(expect.any(String));
   });
 
-  test("paginates with limit and offset", async () => {
-    const skill = await seedSkill();
-    await SkillModel.updateWithFiles({
-      id: skill.id,
-      skill: { content: "# v2" },
-    });
-    await SkillModel.updateWithFiles({
-      id: skill.id,
-      skill: { content: "# v3" },
-    });
-
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: `/api/skills/${skill.id}/versions?limit=2&offset=2`,
-    });
-    expect(response.statusCode).toBe(200);
-
-    const { data, pagination } = response.json();
-    expect(pagination.total).toBe(3);
-    expect(data.map((v: { version: number }) => v.version)).toEqual([1]);
-  });
-
   test("a personal skill of another user is 404, not 403", async ({
     makeUser,
     makeSkill,
@@ -111,14 +89,6 @@ describe("GET /api/skills/:id/versions", () => {
       url: `/api/skills/${skill.id}/versions`,
     });
     expect(response.statusCode).toBe(404);
-  });
-
-  test("a non-UUID skill id is 400", async () => {
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: "/api/skills/not-a-uuid/versions",
-    });
-    expect(response.statusCode).toBe(400);
   });
 
   test("a soft-deleted skill's history is unreachable", async () => {

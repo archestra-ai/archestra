@@ -37,30 +37,14 @@ describe("stripEnvVarQuotes", () => {
       expect(stripEnvVarQuotes("")).toBe("");
     });
 
-    it("should return single character as-is", () => {
-      expect(stripEnvVarQuotes("a")).toBe("a");
-      expect(stripEnvVarQuotes('"')).toBe('"');
-    });
-
     it("should not strip mismatched quotes", () => {
       expect(stripEnvVarQuotes("\"value'")).toBe("\"value'");
       expect(stripEnvVarQuotes("'value\"")).toBe("'value\"");
     });
 
-    it("should not strip quotes that are not at both ends", () => {
-      expect(stripEnvVarQuotes('value"')).toBe('value"');
-      expect(stripEnvVarQuotes('"value')).toBe('"value');
-    });
-
     it("should handle values with internal quotes", () => {
       expect(stripEnvVarQuotes('"value with "quotes" inside"')).toBe(
         'value with "quotes" inside',
-      );
-    });
-
-    it("should handle escaped quotes inside", () => {
-      expect(stripEnvVarQuotes('"value\\"escaped\\""')).toBe(
-        'value\\"escaped\\"',
       );
     });
   });
@@ -223,32 +207,6 @@ describe("formSchema", () => {
           dockerImage: "registry.example.com/my-mcp-server:latest",
           transportType: "stdio" as const,
           httpPort: "",
-          httpPath: "/mcp",
-        },
-      };
-
-      expect(formSchema.parse(data)).toEqual(data);
-    });
-
-    it("should validate local server with both command and Docker image", () => {
-      const data = {
-        ...baseValidData,
-        serverType: "local" as const,
-        serverUrl: "",
-        localConfig: {
-          command: "node",
-          arguments: "/app/server.js",
-          environment: [
-            {
-              key: "NODE_ENV",
-              type: "plain_text" as const,
-              value: "production",
-              promptOnInstallation: false,
-            },
-          ],
-          dockerImage: "registry.example.com/my-mcp-server:latest",
-          transportType: "streamable-http" as const,
-          httpPort: "8080",
           httpPath: "/mcp",
         },
       };

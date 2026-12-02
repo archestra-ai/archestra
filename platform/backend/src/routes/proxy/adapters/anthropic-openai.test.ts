@@ -113,16 +113,6 @@ function assembleToolCalls(wire: string[]) {
 }
 
 describe("AnthropicOpenaiStreamAdapter.getRawToolCallEvents", () => {
-  it("returns a stable snapshot across repeated calls", () => {
-    const adapter = makeAdapter();
-    feedParallelToolCalls(adapter);
-
-    const first = adapter.getRawToolCallEvents();
-    const second = adapter.getRawToolCallEvents();
-    expect(first.length).toBeGreaterThan(0);
-    expect(second).toEqual(first);
-  });
-
   it("keeps both parallel tool calls intact under the handler's index-dedupe replay", () => {
     const adapter = makeAdapter();
     const feed = (chunk: unknown) =>

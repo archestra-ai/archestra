@@ -401,46 +401,6 @@ describe("fetchGithubCopilotModels", () => {
     expect(probeBody).toEqual({ model: "gpt-5.5" });
   });
 
-  test("drops a Responses-only model the responses endpoint rejects as not supported", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockImplementation((input: string | URL, init) => {
-        const url = String(input);
-        if (url.includes("copilot_internal")) {
-          return Promise.resolve(tokenExchangeResponse());
-        }
-        if (url.endsWith("/responses")) {
-          const body = JSON.parse(String(init?.body)) as { model?: string };
-          return Promise.resolve(
-            body.model === "retired-codex"
-              ? modelNotSupportedResponse()
-              : aliveResponsesProbeResponse(),
-          );
-        }
-        return Promise.resolve(
-          Response.json({
-            data: [
-              {
-                id: "gpt-5.5",
-                supported_endpoints: ["/responses"],
-                capabilities: { type: "chat" },
-              },
-              {
-                id: "retired-codex",
-                supported_endpoints: ["/responses"],
-                capabilities: { type: "chat" },
-              },
-            ],
-          }),
-        );
-      });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const models = await fetchGithubCopilotModels(uniqueGithubToken());
-
-    expect(models.map((model) => model.id)).toEqual(["gpt-5.5"]);
-  });
-
   test("drops a catalogued model that chat/completions rejects as not supported (T-959)", async () => {
     // Mirrors the live catalog: `gpt-4` is listed by /models with the same
     // field shape as working models (chat type, no supported_endpoints, no

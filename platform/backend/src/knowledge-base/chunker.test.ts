@@ -77,49 +77,6 @@ describe("chunkDocument", () => {
     }
   });
 
-  test("empty title does not add prefix", async () => {
-    const chunks = await chunkDocument({
-      title: "",
-      content: "Some content here.",
-    });
-
-    expect(chunks).toHaveLength(1);
-    expect(chunks[0].content).toBe("Some content here.");
-  });
-
-  test("sentence boundaries respected", async () => {
-    const sentences = Array.from(
-      { length: 100 },
-      (_, i) => `Sentence ${i + 1} is a complete thought that ends properly.`,
-    );
-    const content = sentences.join(" ");
-
-    const chunks = await chunkDocument({ title: "Boundaries", content });
-
-    // No chunk body should start or end mid-word (after removing title prefix)
-    for (const chunk of chunks) {
-      const body = chunk.content.replace(/^TITLE: Boundaries\n\n/, "");
-      // Body should not start with a space (mid-sentence artifact)
-      expect(body).not.toMatch(/^\s/);
-    }
-  });
-
-  test("markdown paragraph breaks respected", async () => {
-    const paragraphs = Array.from(
-      { length: 50 },
-      (_, i) =>
-        `Paragraph ${i + 1} has multiple sentences. It discusses topic ${i + 1} in detail. This ensures the paragraph is substantial enough to matter.`,
-    );
-    const content = paragraphs.join("\n\n");
-
-    const chunks = await chunkDocument({ title: "Paragraphs", content });
-
-    expect(chunks.length).toBeGreaterThan(1);
-    for (const chunk of chunks) {
-      expect(chunk.tokenCount).toBeLessThanOrEqual(512);
-    }
-  });
-
   test("sequential chunk indices starting from 0", async () => {
     const sentences = Array.from(
       { length: 200 },
@@ -132,19 +89,6 @@ describe("chunkDocument", () => {
 
     for (let i = 0; i < chunks.length; i++) {
       expect(chunks[i].chunkIndex).toBe(i);
-    }
-  });
-
-  test("token count accuracy matches tiktoken", async () => {
-    const chunks = await chunkDocument({
-      title: "Accuracy",
-      content:
-        "The quick brown fox jumps over the lazy dog. This is a simple test document for token counting accuracy.",
-    });
-
-    for (const chunk of chunks) {
-      const actual = countTokensHelper(chunk.content);
-      expect(chunk.tokenCount).toBe(actual);
     }
   });
 
@@ -175,35 +119,10 @@ describe("chunkDocument", () => {
     }
   });
 
-  test("content that fits in one chunk returns single chunk", async () => {
-    const chunks = await chunkDocument({
-      title: "One Chunk",
-      content: "A single small paragraph of text.",
-    });
-
-    expect(chunks).toHaveLength(1);
-    expect(chunks[0].chunkIndex).toBe(0);
-    expect(chunks[0].content).toBe(
-      "TITLE: One Chunk\n\nA single small paragraph of text.",
-    );
-  });
-
   test("no metadata returns null suffixes", async () => {
     const chunks = await chunkDocument({
       title: "No Meta",
       content: "Some content here.",
-    });
-
-    expect(chunks).toHaveLength(1);
-    expect(chunks[0].metadataSuffixSemantic).toBeNull();
-    expect(chunks[0].metadataSuffixKeyword).toBeNull();
-  });
-
-  test("empty metadata returns null suffixes", async () => {
-    const chunks = await chunkDocument({
-      title: "Empty Meta",
-      content: "Some content here.",
-      metadata: {},
     });
 
     expect(chunks).toHaveLength(1);

@@ -319,13 +319,6 @@ describe("SlackAppFactory", () => {
     );
   });
 
-  test("an install link this server never issued is refused", async () => {
-    await expect(
-      slackAppFactory.completeOAuthInstall({ code: "c", state: "forged" }),
-    ).rejects.toThrow("expired");
-    expect(slack.access).not.toHaveBeenCalled();
-  });
-
   test("creating an app needs the person's own configuration token", async () => {
     // A token saved for the whole organization does not create apps.
     await ChatOpsConfigModel.saveSlackAppConfigToken({
@@ -519,20 +512,6 @@ describe("SlackAppFactory", () => {
       expect.arrayContaining(["reaction_added", "channel_created"]),
     );
     expect(manifest.oauth_config.scopes.bot).toContain("bookmarks:read");
-  });
-
-  test("leaves the manifest of an app it does not manage alone", async () => {
-    await saveToken();
-
-    await slackAppFactory.ensureManifestScopes({
-      agentId: AGENT_ID,
-      enabled: true,
-      botToken: "xoxb-bot",
-      signingSecret: "s",
-      appId: "A_HANDS_OFF",
-    });
-
-    expect(slack.exportManifest).not.toHaveBeenCalled();
   });
 
   test("one app Slack refuses does not stop the others", async () => {

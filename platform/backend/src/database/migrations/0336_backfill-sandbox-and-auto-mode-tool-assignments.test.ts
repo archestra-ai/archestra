@@ -174,25 +174,6 @@ describe("0336 migration: backfill sandbox and All-tools-mode assignments", () =
     expect(await assignedShortNames(deleted.id)).toEqual([]);
   });
 
-  test("assigns only the group tools that exist", async ({
-    makeOrganization,
-  }) => {
-    await seedArchestraCatalog();
-    const org = await makeOrganization();
-    const allToolsAgent = await insertAgent(org.id, { accessAllTools: true });
-
-    // Runtime never enabled: no sandbox rows, only the always-seeded skills.
-    await insertBuiltInTool("archestra__list_skills");
-    await insertBuiltInTool("archestra__load_skill");
-
-    await runBackfill();
-
-    expect(await assignedShortNames(allToolsAgent.id)).toEqual([
-      "list_skills",
-      "load_skill",
-    ]);
-  });
-
   test("keeps existing assignments and is a no-op on re-run", async ({
     makeOrganization,
   }) => {

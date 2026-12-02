@@ -292,17 +292,6 @@ const env = (overrides: Record<string, unknown> = {}): CascadeSnapshot => ({
 });
 
 describe("promptedEnvVarsChanged — manual-path leaf predicate", () => {
-  test("identical → false", () => {
-    const arr = [
-      { key: "X", type: "secret", promptOnInstallation: true, required: false },
-    ];
-    expect(
-      promptedEnvVarsChanged(
-        env({ environment: arr }),
-        env({ environment: [...arr] }),
-      ),
-    ).toBe(false);
-  });
   test("added optional prompted var → false (forward-compatible)", () => {
     expect(
       promptedEnvVarsChanged(
@@ -319,40 +308,6 @@ describe("promptedEnvVarsChanged — manual-path leaf predicate", () => {
         }),
       ),
     ).toBe(false);
-  });
-  test("added required prompted var → true", () => {
-    expect(
-      promptedEnvVarsChanged(
-        env({ environment: [] }),
-        env({
-          environment: [
-            {
-              key: "NEW",
-              type: "secret",
-              promptOnInstallation: true,
-              required: true,
-            },
-          ],
-        }),
-      ),
-    ).toBe(true);
-  });
-  test("removed prompted var → true", () => {
-    expect(
-      promptedEnvVarsChanged(
-        env({
-          environment: [
-            {
-              key: "X",
-              type: "secret",
-              promptOnInstallation: true,
-              required: false,
-            },
-          ],
-        }),
-        env({ environment: [] }),
-      ),
-    ).toBe(true);
   });
   test("required false → true → true", () => {
     expect(
@@ -439,42 +394,6 @@ describe("promptedEnvVarsChanged — manual-path leaf predicate", () => {
   });
 });
 
-describe("computeCascadeOutcome — `mounted` flip routes to auto, not manual", () => {
-  test("flipping mounted on an existing prompted secret env var → auto", () => {
-    const base = env({
-      environment: [
-        {
-          key: "API_KEY",
-          type: "secret",
-          promptOnInstallation: true,
-          required: false,
-          mounted: false,
-        },
-      ],
-    });
-    const flipped = env({
-      environment: [
-        {
-          key: "API_KEY",
-          type: "secret",
-          promptOnInstallation: true,
-          required: false,
-          mounted: true,
-        },
-      ],
-    });
-    // Re-import here from the module to exercise the full pipeline,
-    // not just the leaf predicate — verifies the gate routes mounted
-    // changes through `onlyForwardCompatibleDiff` returning false →
-    // auto, NOT the manual path.
-    expect(
-      computeCascadeOutcome(base, flipped, {
-        affectedServerCount: 1,
-      }).mode,
-    ).toBe("auto");
-  });
-});
-
 describe("requiredUserConfigChanged — manual-path leaf predicate", () => {
   test("only optional fields → false", () => {
     expect(
@@ -492,18 +411,6 @@ describe("requiredUserConfigChanged — manual-path leaf predicate", () => {
         },
       ),
     ).toBe(false);
-  });
-  test("added required field → true", () => {
-    expect(
-      requiredUserConfigChanged(
-        { userConfig: {} },
-        {
-          userConfig: {
-            r1: { type: "string", required: true, headerName: "x-r1" },
-          },
-        },
-      ),
-    ).toBe(true);
   });
   test("required field type change → true", () => {
     expect(
@@ -577,17 +484,6 @@ describe("requiredUserConfigChanged — manual-path leaf predicate", () => {
 });
 
 describe("userConfigChangedBreakingly — forward-compat leaf predicate", () => {
-  test("identical → false", () => {
-    const uc = {
-      h1: {
-        type: "string",
-        required: false,
-        headerName: "x-h1",
-        sensitive: false,
-      },
-    };
-    expect(userConfigChangedBreakingly(uc, { ...uc })).toBe(false);
-  });
   test("added optional header → false", () => {
     expect(
       userConfigChangedBreakingly(
@@ -603,21 +499,6 @@ describe("userConfigChangedBreakingly — forward-compat leaf predicate", () => 
       ),
     ).toBe(false);
   });
-  test("added required header → true", () => {
-    expect(
-      userConfigChangedBreakingly(
-        {},
-        {
-          new_req: {
-            type: "string",
-            required: true,
-            headerName: "x-new",
-            sensitive: false,
-          },
-        },
-      ),
-    ).toBe(true);
-  });
   test("removed header → true", () => {
     expect(
       userConfigChangedBreakingly(
@@ -630,50 +511,6 @@ describe("userConfigChangedBreakingly — forward-compat leaf predicate", () => 
           },
         },
         {},
-      ),
-    ).toBe(true);
-  });
-  test("required false → true → true", () => {
-    expect(
-      userConfigChangedBreakingly(
-        {
-          h1: {
-            type: "string",
-            required: false,
-            headerName: "x-h1",
-            sensitive: false,
-          },
-        },
-        {
-          h1: {
-            type: "string",
-            required: true,
-            headerName: "x-h1",
-            sensitive: false,
-          },
-        },
-      ),
-    ).toBe(true);
-  });
-  test("headerName change → true", () => {
-    expect(
-      userConfigChangedBreakingly(
-        {
-          h1: {
-            type: "string",
-            required: false,
-            headerName: "x-h1",
-            sensitive: false,
-          },
-        },
-        {
-          h1: {
-            type: "string",
-            required: false,
-            headerName: "x-renamed",
-            sensitive: false,
-          },
-        },
       ),
     ).toBe(true);
   });

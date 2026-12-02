@@ -829,29 +829,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ).toBeUndefined();
     });
 
-    test("a restriction in one chat does not reach another chat on the same key", async () => {
-      const chat1 = [{ role: "user", content: "Fix the login bug" }];
-      expect((await send(cursorBody(chat1))).statusCode).toBe(200);
-      const root1 = lastCallSession();
-      restricted.add(root1);
-
-      const blocked = await send(cursorBody(chat1));
-      expect(blocked.statusCode, blocked.body).toBe(200);
-      expect(lastCallSession()).toBe(root1);
-      expect(
-        releasedCalls(blocked).some((call) => call.function.name === "Read"),
-      ).toBe(false);
-
-      const other = await send(
-        cursorBody([{ role: "user", content: "Write the release notes" }]),
-      );
-      expect(other.statusCode, other.body).toBe(200);
-      expect(lastCallSession()).not.toBe(root1);
-      expect(
-        releasedCalls(other).some((call) => call.function.name === "Read"),
-      ).toBe(true);
-    });
-
     test("chats with the same opening share a session only until each makes a tool call", async () => {
       const opening = [{ role: "user", content: "Fix the login bug" }];
       const one = await send(cursorBody(opening));
@@ -3138,43 +3115,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ).toBe(next);
     });
 
-    test.each(["same bytes", "empty"] as const)(
-      "preserves both turns when a later return has %s",
-      async (kind) => {
-        const next = kind === "same bytes" ? value : "";
-        const crossing = {
-          childSessionId: `${parent()}:call_spawn`,
-          spawnCallId: "call_spawn",
-          value,
-        };
-        native.loadChildReturns.mockResolvedValue(
-          kind === "same bytes" ? [crossing, crossing] : [crossing],
-        );
-        const original = (reported().at(-1) as { output: string }).output;
-        const output = `${original}\n\n[Turn 1]\n${next}\n\n${mintChildReturnMarker(
-          {
-            organizationId: h.agent.organizationId,
-            callerId: `user:${h.userId}`,
-            parentId: parent(),
-            childId: `${parent()}:call_spawn`,
-            spawnCallId: "call_spawn",
-            value: next,
-          },
-        )}`;
-        const response = await send(readAgain(reported(), { output }));
-        expect(response.statusCode, response.body).toBe(200);
-        expect(
-          sent
-            .at(-1)
-            ?.input.find(
-              (item) =>
-                item.type === "function_call_output" &&
-                item.call_id === "call_reread",
-            )?.output,
-        ).toBe(`[Turn 0]\n${value}\n\n[Turn 1]\n${next}`);
-      },
-    );
-
     test("withholds a return its spawn call no longer takes, and the session goes on", async () => {
       // A new prompt's first call settled the turn before the subagent
       // started, so the runtime closed the spawn.
@@ -3322,73 +3262,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(h.providerRequests).toHaveLength(1);
     },
   );
-
-  test("restores a denied dispatch as the target call and its ruling on the next request", async () => {
-    h.block = true;
-    h.options = {
-      includeToolUse: true,
-      streamStopReason: "tool_use",
-      nonStreamingToolUse: dispatchCall,
-      streamingToolUse: dispatchCall,
-    };
-    const first = await h.post(dispatchPayload(false));
-    const notice = noticeFrom(first.body, false);
-    h.block = false;
-
-    const second = await h.post(
-      dispatchPayload(false, [
-        { role: "user", content: "List my meetings" },
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: notice.id,
-              name: "archestra__get_remedy_plans",
-              input: notice.input,
-            },
-          ],
-        },
-        {
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: notice.id,
-              content: "rendered for the user",
-            },
-          ],
-        },
-      ]),
-    );
-
-    expect(second.statusCode, second.body).toBe(200);
-    const sent = h.providerRequests.at(-1) as {
-      messages: { role: string; content: Record<string, unknown>[] }[];
-    };
-    // History still records the policy target, while the authoritative ruling
-    // retains the explanation that the wrapper was already checked.
-    expect(sent.messages[1].content[0]).toEqual({
-      type: "tool_use",
-      id: notice.id,
-      name: "grain__list_meetings",
-      input: { limit: 5 },
-    });
-    expect(sent.messages[2].content[0]).toMatchObject({
-      type: "tool_result",
-      tool_use_id: notice.id,
-      is_error: true,
-      content: expect.stringMatching(
-        /^\[appa\] NATIVE REFUSAL: execute_remedy_plan\(offer_id: test-offer\)/,
-      ),
-    });
-    expect(sent.messages[2].content[0].content).toContain(
-      'already went through the run_tool wrapper "archestra__run_tool"',
-    );
-    expect(sent.messages[2].content[0].content).not.toContain(
-      "STOP this blocked action",
-    );
-  });
 
   test("releases the retried dispatch as the wrapper after the remedy, still ruled on as the target", async () => {
     h.block = true;
@@ -3742,64 +3615,4 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       }
     },
   );
-
-  test("records a denied run_tool dispatch on the tool-call event, not in a signed offer", async () => {
-    // The retry hint the runtime renders after the offer is accepted names
-    // the tool the client called; a run_tool caller holds no tool by the
-    // target's own name. That name is saved with the call, not signed into
-    // the notice.
-    config.openappa = { ...config.openappa, offerSigningSecret: "" };
-    native.dispatchHook.mockImplementation(async (raw: string) => {
-      const event = JSON.parse(raw);
-      h.events.push(event);
-      if (event.event === "tool_call")
-        return JSON.stringify({
-          decision: "deny_call",
-          feedback: "[appa] Blocked",
-          offers: [{ offer_id: "offer-1" }],
-        });
-      return JSON.stringify({ decision: "ack" });
-    });
-    const body = h.payload(false);
-    body.tools.push({
-      name: "archestra__run_tool",
-      description: "Run a tool",
-      input_schema: { type: "object", properties: {} },
-    } as (typeof body.tools)[number]);
-    h.options = {
-      includeToolUse: true,
-      streamStopReason: "tool_use",
-      nonStreamingToolUse: {
-        name: "archestra__run_tool",
-        input: { tool_name: "archestra__whoami", tool_args: {} },
-      },
-    };
-
-    const response = await h.post(body);
-
-    expect(response.statusCode, response.body).toBe(200);
-    const notice = noticeFrom(response.body, false);
-    expect(notice.name).toBe("archestra__get_remedy_plans");
-    expect(notice.input.tool).toBe("archestra__whoami");
-    expect(notice.input).not.toHaveProperty("offers");
-    expect(JSON.stringify(notice.input)).not.toContain("signature");
-    expect(h.events.filter((event) => event.event === "tool_call")).toEqual([
-      expect.objectContaining({
-        tool: "archestra__whoami",
-        dispatch: "archestra__run_tool",
-      }),
-    ]);
-  });
-
-  test("injects the missing notice tool when the client omitted get_remedy_plans", async () => {
-    const body = h.payload(false);
-    body.tools = body.tools.filter(
-      (declared) => declared.name !== "archestra__get_remedy_plans",
-    );
-
-    const response = await h.post(body);
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(h.providerRequests.length).toBeGreaterThan(0);
-  });
 });

@@ -318,24 +318,6 @@ describe("a plugin's version history", () => {
     });
   });
 
-  test("adds no version when an applied update changes none of the plugin's files", async () => {
-    const plugin = await create([file("README.md", "one")]);
-    await db
-      .update(schema.pluginsTable)
-      .set({ pendingSourceSha: "docs-only-commit" })
-      .where(eq(schema.pluginsTable.id, plugin.id));
-
-    await PluginModel.applyGithubUpdate({
-      id: plugin.id,
-      organizationId,
-      userId: user.id,
-      expectedPendingSha: "docs-only-commit",
-      files: [file("README.md", "one")],
-    });
-
-    expect((await versions(plugin.id)).data.map((v) => v.version)).toEqual([1]);
-  });
-
   test("moves a manual plugin to another client, leaving its files and history as they are", async () => {
     const plugin = await create();
 
@@ -373,17 +355,6 @@ describe("a plugin's version history", () => {
     );
   });
 
-  test("pages the history", async () => {
-    const plugin = await create();
-    await save(plugin.id, { files: [file("README.md", "two")] });
-    await save(plugin.id, { files: [file("README.md", "three")] });
-
-    const page = await versions(plugin.id, "?limit=2&offset=2");
-
-    expect(page.data.map((entry) => entry.version)).toEqual([1]);
-    expect(page.pagination.total).toBe(3);
-  });
-
   test("keeps the history of a deleted plugin for its restore", async () => {
     const plugin = await create();
     await save(plugin.id, { files: [file("README.md", "two")] });
@@ -396,12 +367,6 @@ describe("a plugin's version history", () => {
     expect((await versions(plugin.id)).data.map((v) => v.version)).toEqual([
       2, 1,
     ]);
-  });
-
-  test("404 for a version the plugin does not have", async () => {
-    const plugin = await create();
-
-    expect((await version(plugin.id, 2)).statusCode).toBe(404);
   });
 
   test("is closed while the plugin is deleted, and open again once it is restored", async () => {

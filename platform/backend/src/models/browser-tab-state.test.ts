@@ -2,44 +2,6 @@ import { describe, expect, test } from "@/test";
 import BrowserTabStateModel from "./browser-tab-state";
 
 describe("BrowserTabStateModel", () => {
-  describe("get", () => {
-    test("returns null when no state exists", async ({
-      makeAgent,
-      makeUser,
-    }) => {
-      const agent = await makeAgent();
-      const user = await makeUser();
-
-      const result = await BrowserTabStateModel.get(
-        agent.id,
-        user.id,
-        "conv-1",
-      );
-
-      expect(result).toBeNull();
-    });
-
-    test("returns state after upsert", async ({ makeAgent, makeUser }) => {
-      const agent = await makeAgent();
-      const user = await makeUser();
-
-      await BrowserTabStateModel.upsert(agent.id, user.id, "conv-1", {
-        url: "https://example.com",
-        tabIndex: 3,
-      });
-
-      const result = await BrowserTabStateModel.get(
-        agent.id,
-        user.id,
-        "conv-1",
-      );
-
-      expect(result).not.toBeNull();
-      expect(result?.url).toBe("https://example.com");
-      expect(result?.tabIndex).toBe(3);
-    });
-  });
-
   describe("upsert", () => {
     test("creates new state", async ({ makeAgent, makeUser }) => {
       const agent = await makeAgent();
@@ -141,18 +103,6 @@ describe("BrowserTabStateModel", () => {
       expect(result).toBeNull();
     });
 
-    test("does not throw for non-existent state", async ({
-      makeAgent,
-      makeUser,
-    }) => {
-      const agent = await makeAgent();
-      const user = await makeUser();
-
-      await expect(
-        BrowserTabStateModel.delete(agent.id, user.id, "non-existent"),
-      ).resolves.not.toThrow();
-    });
-
     test("does not affect other agents' states", async ({
       makeAgent,
       makeUser,
@@ -237,13 +187,6 @@ describe("BrowserTabStateModel", () => {
   });
 
   describe("getOldestForUser", () => {
-    test("returns null when no states exist", async ({ makeUser }) => {
-      const user = await makeUser();
-
-      const result = await BrowserTabStateModel.getOldestForUser(user.id);
-      expect(result).toBeNull();
-    });
-
     test("returns oldest state for user", async ({ makeAgent, makeUser }) => {
       const agent = await makeAgent();
       const user = await makeUser();

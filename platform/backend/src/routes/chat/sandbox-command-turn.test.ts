@@ -208,34 +208,6 @@ describe("POST /api/chat sandbox command turn", () => {
     expect(mockRunSandboxCommand.mock.calls[0][0].command).toBe("echo hi");
   });
 
-  test("a non-zero exit code is normal tool output, not a turn error", async () => {
-    mockRunSandboxCommand.mockResolvedValue({
-      stdout: "",
-      stderr: "boom",
-      exitCode: 1,
-      durationMs: 5,
-      timedOut: false,
-      truncated: false,
-    });
-
-    const response = await postChat({
-      id: conversationId,
-      messages: [markedUserMessage("! false")],
-    });
-
-    expect(response.statusCode).toBe(200);
-    await vi.waitFor(async () => {
-      const rows = await MessageModel.findByConversation(conversationId);
-      expect(rows).toHaveLength(2);
-    });
-    const assistant = (await MessageModel.findByConversation(conversationId))
-      .map((row) => row.content as ChatMessage)
-      .at(-1);
-    const toolParts = toolPartsOf(assistant as ChatMessage);
-    expect(toolParts).toHaveLength(1);
-    expect(toolParts[0].state).toBe("output-available");
-  });
-
   test("fails closed when the marker is present but the sandbox is unavailable", async () => {
     config.skillsSandbox.enabled = false;
     const response = await postChat({

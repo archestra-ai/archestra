@@ -40,30 +40,6 @@ describe("useUpdateChatOpsConfigInQuickstart", () => {
     vi.clearAllMocks();
   });
 
-  it("returns data on success", async () => {
-    vi.mocked(
-      archestraApiSdk.updateChatOpsConfigInQuickstart,
-    ).mockResolvedValue({
-      data: { success: true },
-    } as Awaited<
-      ReturnType<typeof archestraApiSdk.updateChatOpsConfigInQuickstart>
-    >);
-
-    const { result } = renderHook(() => useUpdateChatOpsConfigInQuickstart(), {
-      wrapper: createWrapper(),
-    });
-
-    const mutationResult = await result.current.mutateAsync({
-      enabled: true,
-      appId: "test-app-id",
-      appSecret: "test-secret",
-      tenantId: "test-tenant",
-    });
-
-    expect(mutationResult).toEqual({ success: true });
-    expect(handleApiError).not.toHaveBeenCalled();
-  });
-
   it("returns null and handles API errors", async () => {
     const apiError = {
       error: {

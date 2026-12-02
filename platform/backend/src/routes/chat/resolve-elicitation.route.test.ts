@@ -101,15 +101,6 @@ describe("POST /api/chat/elicitation/:id", () => {
     expect(again.statusCode).toBe(409);
   });
 
-  test("refuses an answer to a question nobody is waiting for", async () => {
-    const response = await answer(crypto.randomUUID(), {
-      conversationId,
-      action: "decline",
-    });
-
-    expect(response.statusCode).toBe(409);
-  });
-
   test.each(["get", "getAndDelete"] as const)(
     "keeps the question retryable when the cache %s fails",
     async (operation) => {

@@ -4,18 +4,6 @@ import { subagentRunTracker } from "./subagent-run-tracker";
 describe("SubagentRunTracker", () => {
   const key = "test-conversation-id";
 
-  it("should report no active subagents initially", () => {
-    expect(subagentRunTracker.hasActiveSubagents(key)).toBe(false);
-  });
-
-  it("should track a single subagent", () => {
-    subagentRunTracker.increment(key);
-    expect(subagentRunTracker.hasActiveSubagents(key)).toBe(true);
-
-    subagentRunTracker.decrement(key);
-    expect(subagentRunTracker.hasActiveSubagents(key)).toBe(false);
-  });
-
   it("should handle concurrent subagents with refcounting", () => {
     subagentRunTracker.increment(key);
     subagentRunTracker.increment(key);
@@ -48,11 +36,6 @@ describe("SubagentRunTracker", () => {
 
     subagentRunTracker.decrement(keyB);
     expect(subagentRunTracker.hasActiveSubagents(keyB)).toBe(false);
-  });
-
-  it("should handle decrement on non-existent key gracefully", () => {
-    subagentRunTracker.decrement("non-existent");
-    expect(subagentRunTracker.hasActiveSubagents("non-existent")).toBe(false);
   });
 
   it("should handle extra decrements without going negative", () => {

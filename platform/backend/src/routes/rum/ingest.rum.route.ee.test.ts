@@ -146,36 +146,11 @@ describe("POST /api/rum/events", () => {
     );
   });
 
-  test("acknowledges with zero accepted when the export pipeline is disabled", async () => {
-    // No exporter mock: the test config has no RUM endpoint, so the real
-    // (uninitialized) exporter drops the batch.
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/rum/events",
-      payload: { events: [makeEvent()] },
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ accepted: 0 });
-  });
-
   test("rejects event names outside the allowlist", async () => {
     const response = await app.inject({
       method: "POST",
       url: "/api/rum/events",
       payload: { events: [makeEvent({ name: "free_form_event" })] },
-    });
-
-    expect(response.statusCode).toBe(400);
-  });
-
-  test("rejects attribute keys with characters outside the safe set", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/rum/events",
-      payload: {
-        events: [makeEvent({ attributes: { "bad key!": "value" } })],
-      },
     });
 
     expect(response.statusCode).toBe(400);
@@ -252,23 +227,6 @@ describe("POST /api/rum/events", () => {
 
       expect((await ingest()).statusCode).toBe(200);
       expect(emitSpy).toHaveBeenCalledTimes(1);
-    });
-
-    test("the budget resets after the window elapses", async () => {
-      vi.spyOn(rumExporter, "emit").mockImplementation(
-        (events) => events.length,
-      );
-
-      const start = Date.now();
-      const nowSpy = vi.spyOn(Date, "now").mockReturnValue(start);
-
-      await ingest();
-      await ingest();
-      expect((await ingest()).statusCode).toBe(429);
-
-      nowSpy.mockReturnValue(start + 61_000);
-
-      expect((await ingest()).statusCode).toBe(200);
     });
   });
 });

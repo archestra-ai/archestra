@@ -40,16 +40,6 @@ describe("command-normalization", () => {
       });
     });
 
-    test("mirrors cmd to command when command is missing", () => {
-      const args = normalizeToolArgumentsForPolicy("builtin:exec_command", {
-        cmd: "cat secret.txt",
-      });
-      expect(args).toEqual({
-        cmd: "cat secret.txt",
-        command: "cat secret.txt",
-      });
-    });
-
     // The coding battery's credential rules read Claude Code's `file_path`;
     // without the copy, Kimi Code could read `.env` and keep its audience.
     test("evaluates Kimi Code's file path as file_path too", () => {

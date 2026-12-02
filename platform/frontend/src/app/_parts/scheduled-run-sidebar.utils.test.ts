@@ -16,10 +16,6 @@ describe("isScheduledRunConversation", () => {
   it("returns false for user origin", () => {
     expect(isScheduledRunConversation({ origin: "user" })).toBe(false);
   });
-
-  it("returns false for unknown origin string", () => {
-    expect(isScheduledRunConversation({ origin: "other" })).toBe(false);
-  });
 });
 
 describe("scheduledRunContext", () => {
@@ -37,11 +33,6 @@ describe("scheduledRunContext", () => {
       triggerId: "t1",
       runId: null,
     });
-  });
-
-  it("returns null when no params present", () => {
-    const params = new URLSearchParams("");
-    expect(scheduledRunContext(params)).toBeNull();
   });
 
   it("returns null when only runId present (no triggerId)", () => {

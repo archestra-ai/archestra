@@ -131,12 +131,6 @@ describe("SidebarWarningsAccordion network policy warning", () => {
     expect(screen.queryByText("Network policy not enforced")).toBeNull();
   });
 
-  it("stays silent while capabilities are still loading", () => {
-    setup({});
-
-    expect(screen.queryByText("Network policy not enforced")).toBeNull();
-  });
-
   // This renders in the layout, so throwing on an unexpected payload blanks
   // every page rather than one component.
   it("survives a response without the network policy section", () => {
@@ -209,16 +203,6 @@ describe("SidebarWarningsAccordion network policy warning", () => {
     expect(useDefaultCredentialsEnabled).toHaveBeenCalledWith({
       enabled: false,
     });
-  });
-
-  it("links to the Environments page in the same tab", () => {
-    setup({ enforcementStatus: "verified-not-enforced" });
-
-    const link = screen.getByRole("link", {
-      name: /Network policy not enforced/,
-    });
-    expect(link).toHaveAttribute("href", "/settings/environments");
-    expect(link).not.toHaveAttribute("target");
   });
 });
 

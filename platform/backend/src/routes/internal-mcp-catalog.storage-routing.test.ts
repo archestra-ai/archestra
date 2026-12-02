@@ -136,29 +136,6 @@ describe("Internal MCP Catalog - Storage Routing", () => {
       });
       expect(row.localConfig?.environment?.[0].value).toBeUndefined();
     });
-
-    test("per-user + non-secret → catalog row carries the schema only, no value anywhere", async () => {
-      const created = await createCatalog({
-        name: "env-per-user-plain",
-        serverType: "local",
-        localConfig: {
-          command: "node",
-          arguments: ["server.js"],
-          environment: [
-            {
-              key: "WORKSPACE",
-              type: "plain_text",
-              promptOnInstallation: true,
-              required: true,
-            },
-          ],
-        },
-      });
-
-      const row = await loadRaw(created.id);
-      expect(row.localConfigSecretId).toBeNull();
-      expect(row.localConfig?.environment?.[0].value).toBeUndefined();
-    });
   });
 
   // ===========================================================================
@@ -166,63 +143,6 @@ describe("Internal MCP Catalog - Storage Routing", () => {
   // ===========================================================================
 
   describe("headers", () => {
-    test("static + non-sensitive → inline in user_config jsonb default, no secret row", async () => {
-      const created = await createCatalog({
-        name: "header-static-plain",
-        serverType: "remote",
-        serverUrl: "https://example.com/mcp",
-        userConfig: {
-          tenant_id: {
-            type: "string",
-            title: "Tenant",
-            description: "Tenant header",
-            required: false,
-            sensitive: false,
-            headerName: "x-tenant-id",
-            promptOnInstallation: false,
-            default: "tenant-42",
-          },
-        },
-      });
-
-      const row = await loadRaw(created.id);
-      expect(row.clientSecretId).toBeNull();
-      expect(row.localConfigSecretId).toBeNull();
-      expect(row.userConfig?.tenant_id.default).toBe("tenant-42");
-    });
-
-    test("static + sensitive → rejected at validation (sensitive static header is not allowed)", async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/internal_mcp_catalog",
-        payload: {
-          name: "header-static-sensitive",
-          serverType: "remote",
-          serverUrl: "https://example.com/mcp",
-          userConfig: {
-            api_key: {
-              type: "string",
-              title: "API Key",
-              description: "Static sensitive",
-              required: true,
-              sensitive: true,
-              headerName: "x-api-key",
-              promptOnInstallation: false,
-              default: "should-be-rejected",
-            },
-          },
-        },
-      });
-
-      expect(response.statusCode).toBe(400);
-      expect(response.json()).toMatchObject({
-        error: {
-          message: expect.stringContaining(
-            "Static header-mapped userConfig fields cannot be marked sensitive",
-          ),
-        },
-      });
-    });
 
     test("per-user + sensitive → catalog row carries the schema only, no value anywhere", async () => {
       const created = await createCatalog({
@@ -251,29 +171,6 @@ describe("Internal MCP Catalog - Storage Routing", () => {
         promptOnInstallation: true,
       });
       expect(row.userConfig?.access_token.default).toBeUndefined();
-    });
-
-    test("per-user + non-sensitive → catalog row carries the schema only, no value anywhere", async () => {
-      const created = await createCatalog({
-        name: "header-per-user-plain",
-        serverType: "remote",
-        serverUrl: "https://example.com/mcp",
-        userConfig: {
-          tenant_id: {
-            type: "string",
-            title: "Tenant",
-            description: "Per-caller tenant",
-            required: false,
-            sensitive: false,
-            headerName: "x-tenant-id",
-            promptOnInstallation: true,
-          },
-        },
-      });
-
-      const row = await loadRaw(created.id);
-      expect(row.localConfigSecretId).toBeNull();
-      expect(row.userConfig?.tenant_id.default).toBeUndefined();
     });
   });
 

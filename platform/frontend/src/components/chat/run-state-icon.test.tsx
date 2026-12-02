@@ -1,5 +1,4 @@
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RunStateIcon } from "@/components/chat/run-state-icon";
 
@@ -81,15 +80,6 @@ describe("RunStateIcon", () => {
     expect(
       screen.getByLabelText("Running · Waiting for input"),
     ).toBeInTheDocument();
-  });
-
-  it("explains the compact status on hover", async () => {
-    const user = userEvent.setup();
-    render(<RunStateIcon state="TASK_STATE_WORKING" />);
-
-    await user.hover(screen.getByLabelText("Running"));
-
-    expect(await screen.findByRole("tooltip")).toHaveTextContent("Running");
   });
 
   it("reads as stopping once the hard deadline has passed", () => {

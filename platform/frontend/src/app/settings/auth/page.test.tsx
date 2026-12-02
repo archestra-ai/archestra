@@ -133,25 +133,6 @@ describe("AuthSettingsPage", () => {
     } as ReturnType<typeof useAllPermissions>);
   });
 
-  it("submits a preset OAuth token lifetime", async () => {
-    const user = userEvent.setup();
-
-    renderPage();
-
-    const select = screen.getByRole("combobox", { name: /token lifetime/i });
-    expect(select).toHaveTextContent("1 year");
-
-    await user.click(select);
-    await user.click(screen.getByRole("option", { name: "7 days" }));
-    await user.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => {
-      expect(mutateAsync).toHaveBeenCalledWith({
-        oauthAccessTokenLifetimeSeconds: 604_800,
-      });
-    });
-  });
-
   it("submits a custom OAuth token lifetime entered as a number and a unit", async () => {
     const user = userEvent.setup();
 

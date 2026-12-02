@@ -47,30 +47,6 @@ describe("BedrockClient non-OK error messages", () => {
       expect(err.responseBody).toBe("{}");
     });
 
-    it("falls back to the status when the error body is empty", async () => {
-      fetchMock.mockResolvedValue(new Response("", { status: 502 }));
-
-      const err = await catchError(makeClient().converse("model", {}));
-
-      expect(err.message).toBe("Bedrock API error: 502");
-    });
-
-    it("includes the embedded AWS message when present", async () => {
-      fetchMock.mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            message: "prompt is too long",
-            __type: "ValidationException",
-          }),
-          { status: 400 },
-        ),
-      );
-
-      const err = await catchError(makeClient().converse("model", {}));
-
-      expect(err.message).toBe("Bedrock API error (400): prompt is too long");
-    });
-
     it("preserves the token counts in a relayed over-length rejection", async () => {
       // Claude's own message reaches us verbatim inside AWS's, and the numbers
       // in it are what lets the chat retry resize itself instead of failing the

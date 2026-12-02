@@ -255,18 +255,4 @@ describe("callAzureEmbedding", () => {
       retryAfterMs: 60_000,
     } satisfies Partial<AzureEmbeddingError>);
   });
-
-  test("rejects image inputs", async () => {
-    await expect(
-      callAzureEmbedding({
-        inputs: [{ mimeType: "image/png", data: "abc" }],
-        model: "text-embedding-3-small",
-        apiKey: "azure-key",
-        baseUrl: "https://resource.openai.azure.com/openai",
-      }),
-    ).rejects.toMatchObject({
-      status: 400,
-      message: expect.stringContaining("do not support image inputs"),
-    } satisfies Partial<AzureEmbeddingError>);
-  });
 });

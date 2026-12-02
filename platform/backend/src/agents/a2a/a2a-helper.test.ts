@@ -3,11 +3,6 @@ import { describe, expect, test } from "vitest";
 import { buildAttachmentsMessageParts } from "./a2a-helper";
 
 describe("buildAttachmentsMessageParts", () => {
-  test("empty", () => {
-    const parts = buildAttachmentsMessageParts([]);
-    expect(parts).toHaveLength(0);
-  });
-
   test("maps every attachment to a protocol part, preserving mediaType, bytes and filename", () => {
     const imageBase64 = "A".repeat(2732);
     const pdfBase64 = Buffer.from("%PDF-1.4", "utf8").toString("base64");

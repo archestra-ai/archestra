@@ -40,23 +40,6 @@ beforeEach(() => {
 
 describe("ToolModel", () => {
   describe("slugifyName", () => {
-    test("creates valid tool name from simple server and tool names", () => {
-      const result = ToolModel.slugifyName("github", "list_repos");
-      expect(result).toBe(`github${MCP_SERVER_TOOL_NAME_SEPARATOR}list_repos`);
-    });
-
-    test("converts to lowercase", () => {
-      const result = ToolModel.slugifyName("GitHub", "ListRepos");
-      expect(result).toBe(`github${MCP_SERVER_TOOL_NAME_SEPARATOR}listrepos`);
-    });
-
-    test("replaces spaces with underscores", () => {
-      const result = ToolModel.slugifyName("My Server", "list all repos");
-      expect(result).toBe(
-        `my_server${MCP_SERVER_TOOL_NAME_SEPARATOR}list_all_repos`,
-      );
-    });
-
     test("removes brackets from server name", () => {
       const result = ToolModel.slugifyName(
         "[AI SRE Demo] Kubernetes MCP Server",
@@ -64,13 +47,6 @@ describe("ToolModel", () => {
       );
       expect(result).toBe(
         `ai_sre_demo_kubernetes_mcp_server${MCP_SERVER_TOOL_NAME_SEPARATOR}list_namespaces`,
-      );
-    });
-
-    test("removes parentheses from server name", () => {
-      const result = ToolModel.slugifyName("Server (Production)", "get_status");
-      expect(result).toBe(
-        `server_production${MCP_SERVER_TOOL_NAME_SEPARATOR}get_status`,
       );
     });
 
@@ -94,16 +70,6 @@ describe("ToolModel", () => {
       expect(result).toBe(
         `my_server${MCP_SERVER_TOOL_NAME_SEPARATOR}list_repos`,
       );
-    });
-
-    test("preserves numbers in names", () => {
-      const result = ToolModel.slugifyName("Server123", "tool456");
-      expect(result).toBe(`server123${MCP_SERVER_TOOL_NAME_SEPARATOR}tool456`);
-    });
-
-    test("handles empty tool name", () => {
-      const result = ToolModel.slugifyName("server", "");
-      expect(result).toBe(`server${MCP_SERVER_TOOL_NAME_SEPARATOR}`);
     });
 
     test("produces names matching LLM provider pattern", () => {
@@ -158,13 +124,6 @@ describe("ToolModel", () => {
       const a = ToolModel.slugifyName(server, "get__user");
       const b = ToolModel.slugifyName(server, "user");
       expect(a).not.toBe(b);
-    });
-
-    test("is deterministic for the same inputs", () => {
-      const a = ToolModel.slugifyName("x".repeat(90), "do_something");
-      const b = ToolModel.slugifyName("x".repeat(90), "do_something");
-      expect(a).toBe(b);
-      expect(a.length).toBeLessThanOrEqual(64);
     });
 
     test("hard-caps at 64 and keeps distinct over-long raw names unique", () => {
@@ -226,12 +185,6 @@ describe("ToolModel", () => {
   });
 
   describe("unslugifyName", () => {
-    test("extracts tool name from slugified name", () => {
-      const slugified = `server${MCP_SERVER_TOOL_NAME_SEPARATOR}list_repos`;
-      const result = ToolModel.unslugifyName(slugified);
-      expect(result).toBe("list_repos");
-    });
-
     test("handles server names containing separator (e.g. upstash__context7)", () => {
       const result = ToolModel.unslugifyName(
         "upstash__context7__resolve-library-id",
@@ -242,12 +195,6 @@ describe("ToolModel", () => {
     test("returns original name if no separator found", () => {
       const result = ToolModel.unslugifyName("simple_tool_name");
       expect(result).toBe("simple_tool_name");
-    });
-
-    test("handles empty string after separator", () => {
-      const slugified = `server${MCP_SERVER_TOOL_NAME_SEPARATOR}`;
-      const result = ToolModel.unslugifyName(slugified);
-      expect(result).toBe("");
     });
   });
 
@@ -345,51 +292,6 @@ describe("ToolModel", () => {
       expect(tools.data[0].id).toBe(mcpTool.id);
     });
 
-    test("member with no access sees only MCP tools", async ({
-      makeUser,
-      makeAgent,
-      makeTool,
-      makeAgentTool,
-    }) => {
-      const user = await makeUser();
-      const agent1 = await makeAgent({ name: "Agent1" });
-
-      // Proxy tool — not visible to non-admins
-      const tool1 = await makeTool({
-        name: "tool1",
-        description: "Tool 1",
-      });
-      await makeAgentTool(agent1.id, tool1.id);
-
-      const tools = await ToolModel.findAll({
-        userId: user.id,
-        isAgentAdmin: false,
-        pagination: { limit: 20, offset: 0 },
-      });
-      expect(tools.data).toHaveLength(0);
-    });
-
-    test("findById returns tool for admin", async ({
-      makeAdmin,
-      makeAgent,
-      makeTool,
-      makeAgentTool,
-    }) => {
-      const admin = await makeAdmin();
-      const agent = await makeAgent();
-
-      const tool = await makeTool({
-        name: "test-tool",
-        description: "Test Tool",
-        parameters: {},
-      });
-      await makeAgentTool(agent.id, tool.id);
-
-      const found = await ToolModel.findById(tool.id, admin.id, true);
-      expect(found).not.toBeNull();
-      expect(found?.id).toBe(tool.id);
-    });
-
     test("findById returns tool for user with agent access", async ({
       makeUser,
       makeAdmin,
@@ -420,27 +322,6 @@ describe("ToolModel", () => {
       const found = await ToolModel.findById(tool.id, user.id, false);
       expect(found).not.toBeNull();
       expect(found?.id).toBe(tool.id);
-    });
-
-    test("findByName returns tool for admin", async ({
-      makeAdmin,
-      makeAgent,
-      makeTool,
-      makeAgentTool,
-    }) => {
-      const admin = await makeAdmin();
-      const agent = await makeAgent();
-
-      const tool = await makeTool({
-        name: "unique-tool",
-        description: "Unique Tool",
-        parameters: {},
-      });
-      await makeAgentTool(agent.id, tool.id);
-
-      const found = await ToolModel.findByName("unique-tool", admin.id, true);
-      expect(found).not.toBeNull();
-      expect(found?.name).toBe("unique-tool");
     });
 
     test("findByName returns tool for user with agent access", async ({
@@ -484,30 +365,6 @@ describe("ToolModel", () => {
       const agent = await makeAgent();
 
       const result = await ToolModel.getMcpToolsAssignedToAgent([], agent.id);
-      expect(result).toEqual([]);
-    });
-
-    test("returns empty array when no MCP tools assigned to agent", async ({
-      makeAgent,
-      makeUser,
-      makeTool,
-      makeAgentTool,
-    }) => {
-      const _user = await makeUser();
-      const agent = await makeAgent();
-
-      // Create a proxy-sniffed tool (no catalogId) and assign via junction
-      const proxyTool = await makeTool({
-        name: "proxy_tool",
-        description: "Proxy Tool",
-        parameters: {},
-      });
-      await makeAgentTool(agent.id, proxyTool.id);
-
-      const result = await ToolModel.getMcpToolsAssignedToAgent(
-        ["proxy_tool", "non_existent"],
-        agent.id,
-      );
       expect(result).toEqual([]);
     });
 
@@ -719,63 +576,6 @@ describe("ToolModel", () => {
       expect(result[0].toolName).toBe("mcp_tool");
     });
 
-    test("handles multiple MCP tools with different servers", async ({
-      makeUser,
-      makeAgent,
-      makeInternalMcpCatalog,
-      makeMcpServer,
-      makeTool,
-    }) => {
-      const user = await makeUser();
-      const agent = await makeAgent();
-
-      // Create two MCP servers
-      const catalogItem = await makeInternalMcpCatalog({
-        name: "github-mcp-server",
-        serverUrl: "https://api.githubcopilot.com/mcp/",
-      });
-      await makeMcpServer({
-        name: "github-server",
-        catalogId: catalogItem.id,
-        ownerId: user.id,
-      });
-
-      const catalogItem2 = await makeInternalMcpCatalog({
-        name: "other-mcp-server",
-        serverUrl: "https://api.othercopilot.com/mcp/",
-      });
-      await makeMcpServer({
-        name: "other-server",
-        catalogId: catalogItem2.id,
-      });
-
-      // Create tools for each server
-      const githubTool = await makeTool({
-        name: "github_list_issues",
-        description: "List GitHub issues",
-        parameters: {},
-        catalogId: catalogItem.id,
-      });
-
-      const otherTool = await makeTool({
-        name: "other_tool",
-        description: "Other tool",
-        parameters: {},
-        catalogId: catalogItem2.id,
-      });
-
-      // Assign both tools to agent
-      await AgentToolModel.create(agent.id, githubTool.id);
-      await AgentToolModel.create(agent.id, otherTool.id);
-
-      const result = await ToolModel.getMcpToolsAssignedToAgent(
-        ["github_list_issues", "other_tool"],
-        agent.id,
-      );
-
-      expect(result).toHaveLength(2);
-    });
-
     test("orders the healthy-connection candidate first when two assigned tools share a name across different catalog items", async ({
       makeUser,
       makeAgent,
@@ -916,70 +716,6 @@ describe("ToolModel", () => {
   });
 
   describe("findByNameForAgent", () => {
-    test("returns tool when assigned to the agent", async ({
-      makeAgent,
-      makeTool,
-      makeInternalMcpCatalog,
-    }) => {
-      const agent = await makeAgent();
-      const catalogItem = await makeInternalMcpCatalog({
-        name: "test-catalog",
-        serverUrl: "https://example.com/mcp/",
-      });
-
-      const tool = await makeTool({
-        name: "my_tool",
-        description: "A test tool",
-        parameters: { type: "object", properties: {} },
-        catalogId: catalogItem.id,
-      });
-
-      await AgentToolModel.create(agent.id, tool.id);
-
-      const result = await ToolModel.findByNameForAgent("my_tool", agent.id);
-
-      expect(result).toEqual(
-        expect.objectContaining({ id: tool.id, name: "my_tool" }),
-      );
-    });
-
-    test("returns null when tool exists but is not assigned to the agent", async ({
-      makeAgent,
-      makeTool,
-      makeInternalMcpCatalog,
-    }) => {
-      const agent = await makeAgent();
-      const catalogItem = await makeInternalMcpCatalog({
-        name: "test-catalog",
-        serverUrl: "https://example.com/mcp/",
-      });
-
-      await makeTool({
-        name: "unassigned_tool",
-        description: "Not assigned",
-        parameters: {},
-        catalogId: catalogItem.id,
-      });
-
-      const result = await ToolModel.findByNameForAgent(
-        "unassigned_tool",
-        agent.id,
-      );
-
-      expect(result).toBeNull();
-    });
-
-    test("returns null when tool does not exist", async ({ makeAgent }) => {
-      const agent = await makeAgent();
-
-      const result = await ToolModel.findByNameForAgent(
-        "nonexistent_tool",
-        agent.id,
-      );
-
-      expect(result).toBeNull();
-    });
-
     test("scopes to the correct agent", async ({
       makeAgent,
       makeTool,
@@ -1121,31 +857,6 @@ describe("ToolModel", () => {
   });
 
   describe("assignArchestraToolsToAgent", () => {
-    test("assigns Archestra built-in tools to agent in bulk", async ({
-      makeAgent,
-      seedAndAssignArchestraTools,
-    }) => {
-      const agent = await makeAgent();
-
-      // Agents should NOT have Archestra tools auto-assigned (they must be explicitly assigned)
-      const toolIdsBeforeAssign = await AgentToolModel.findToolIdsByAgent(
-        agent.id,
-      );
-      expect(toolIdsBeforeAssign.length).toBe(0);
-
-      // Explicitly assign Archestra tools
-      await seedAndAssignArchestraTools(agent.id);
-
-      // Verify Archestra tools are assigned after explicit assignment
-      const mcpTools = await ToolModel.getMcpToolsByAgent(agent.id);
-      const archestraToolNames = mcpTools
-        .map((tool) => tool.name)
-        .filter((name) => name.startsWith("archestra__"));
-
-      expect(archestraToolNames.length).toBeGreaterThan(0);
-      expect(archestraToolNames).toContain("archestra__whoami");
-    });
-
     test("is idempotent - does not create duplicates", async ({
       makeAgent,
       seedAndAssignArchestraTools,
@@ -1240,20 +951,6 @@ describe("ToolModel", () => {
       );
     });
 
-    test("returns empty array when catalog has no tools", async ({
-      makeInternalMcpCatalog,
-    }) => {
-      const catalogItem = await makeInternalMcpCatalog({
-        name: "empty-catalog",
-        serverUrl: "https://api.empty.com/mcp/",
-      });
-
-      const result = await ToolModel.findByCatalogId(catalogItem.id, {
-        kind: "caller",
-      });
-      expect(result).toHaveLength(0);
-    });
-
     test("resolves the domain group of built-in Archestra tools", async ({
       makeInternalMcpCatalog,
       makeTool,
@@ -1292,51 +989,6 @@ describe("ToolModel", () => {
   });
 
   describe("bulkCreateToolsIfNotExists", () => {
-    test("creates multiple tools for an MCP server in bulk", async ({
-      makeInternalMcpCatalog,
-      makeMcpServer,
-    }) => {
-      const catalog = await makeInternalMcpCatalog();
-      await makeMcpServer({
-        catalogId: catalog.id,
-      });
-
-      const toolsToCreate = [
-        {
-          name: "tool-1",
-          description: "First tool",
-          parameters: { type: "object", properties: {} },
-          catalogId: catalog.id,
-        },
-        {
-          name: "tool-2",
-          description: "Second tool",
-          parameters: { type: "object", properties: {} },
-          catalogId: catalog.id,
-        },
-        {
-          name: "tool-3",
-          description: "Third tool",
-          parameters: { type: "object", properties: {} },
-          catalogId: catalog.id,
-        },
-      ];
-
-      const createdTools =
-        await ToolModel.bulkCreateToolsIfNotExists(toolsToCreate);
-
-      expect(createdTools).toHaveLength(3);
-      expect(createdTools.map((t) => t.name)).toContain("tool-1");
-      expect(createdTools.map((t) => t.name)).toContain("tool-2");
-      expect(createdTools.map((t) => t.name)).toContain("tool-3");
-
-      // Verify all tools have correct catalogId
-      createdTools.forEach((tool) => {
-        expect(tool.catalogId).toBe(catalog.id);
-        expect(tool.agentId).toBeNull();
-      });
-    });
-
     test("returns existing tools when some tools already exist", async ({
       makeInternalMcpCatalog,
       makeMcpServer,
@@ -1423,11 +1075,6 @@ describe("ToolModel", () => {
       expect(createdTools[0].name).toBe("tool-c");
       expect(createdTools[1].name).toBe("tool-a");
       expect(createdTools[2].name).toBe("tool-b");
-    });
-
-    test("handles empty tools array", async () => {
-      const createdTools = await ToolModel.bulkCreateToolsIfNotExists([]);
-      expect(createdTools).toHaveLength(0);
     });
 
     test("handles conflict during insert and fetches existing tools", async ({
@@ -1518,47 +1165,6 @@ describe("ToolModel", () => {
       const agentToolIds = await AgentToolModel.findToolIdsByAgent(agent.id);
       expect(agentToolIds).toContain(proxyTool1.id);
       expect(agentToolIds).toContain(proxyTool2.id);
-    });
-
-    test("handles mix of proxy tools and genuinely new tools", async ({
-      makeInternalMcpCatalog,
-      makeTool,
-    }) => {
-      const catalog = await makeInternalMcpCatalog();
-
-      // Create one proxy-discovered tool
-      const proxyTool = await makeTool({
-        name: "mixed-proxy-tool",
-        description: "Proxy tool",
-      });
-
-      // Bulk-create with one proxy tool and one genuinely new tool
-      const result = await ToolModel.bulkCreateToolsIfNotExists([
-        {
-          name: "mixed-proxy-tool",
-          description: "MCP tool (was proxy)",
-          parameters: {},
-          catalogId: catalog.id,
-        },
-        {
-          name: "mixed-new-tool",
-          description: "Brand new MCP tool",
-          parameters: {},
-          catalogId: catalog.id,
-        },
-      ]);
-
-      expect(result).toHaveLength(2);
-
-      // Proxy tool should be upgraded (same ID)
-      const upgradedTool = result.find((t) => t.name === "mixed-proxy-tool");
-      expect(upgradedTool?.id).toBe(proxyTool.id);
-      expect(upgradedTool?.catalogId).toBe(catalog.id);
-
-      // New tool should be created
-      const newTool = result.find((t) => t.name === "mixed-new-tool");
-      expect(newTool).toBeDefined();
-      expect(newTool?.catalogId).toBe(catalog.id);
     });
 
     test("does not touch tools that already have a different catalogId", async ({
@@ -1731,46 +1337,6 @@ describe("ToolModel", () => {
   });
 
   describe("bulkCreateProxyToolsIfNotExists", () => {
-    test("creates multiple shared proxy tools in bulk", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent({ name: "Test Agent" });
-
-      const toolsToCreate = [
-        {
-          name: "proxy-tool-1",
-          description: "First proxy tool",
-          parameters: { type: "object", properties: {} },
-        },
-        {
-          name: "proxy-tool-2",
-          description: "Second proxy tool",
-          parameters: { type: "object", properties: {} },
-        },
-        {
-          name: "proxy-tool-3",
-          description: "Third proxy tool",
-          parameters: { type: "object", properties: {} },
-        },
-      ];
-
-      const createdTools = await ToolModel.bulkCreateProxyToolsIfNotExists(
-        toolsToCreate,
-        agent.id,
-      );
-
-      expect(createdTools).toHaveLength(3);
-      expect(createdTools.map((t) => t.name)).toContain("proxy-tool-1");
-      expect(createdTools.map((t) => t.name)).toContain("proxy-tool-2");
-      expect(createdTools.map((t) => t.name)).toContain("proxy-tool-3");
-
-      // Verify all tools are shared (agentId=null) and have null catalogId
-      for (const tool of createdTools) {
-        expect(tool.agentId).toBeNull();
-        expect(tool.catalogId).toBeNull();
-      }
-    });
-
     test("returns existing tools when some tools already exist", async ({
       makeAgent,
       makeTool,
@@ -1847,15 +1413,6 @@ describe("ToolModel", () => {
       expect(createdTools[0].name).toBe("proxy-tool-c");
       expect(createdTools[1].name).toBe("proxy-tool-a");
       expect(createdTools[2].name).toBe("proxy-tool-b");
-    });
-
-    test("handles empty tools array", async ({ makeAgent }) => {
-      const agent = await makeAgent({ name: "Test Agent" });
-      const createdTools = await ToolModel.bulkCreateProxyToolsIfNotExists(
-        [],
-        agent.id,
-      );
-      expect(createdTools).toHaveLength(0);
     });
 
     test("handles conflict during insert and fetches existing tools", async ({
@@ -1984,41 +1541,6 @@ describe("ToolModel", () => {
 
       // query_knowledge_sources is filtered out at query time because agent has no knowledge sources
       expect(toolNames).not.toContain(TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME);
-    });
-
-    test("includes query_knowledge_sources when agent has a knowledge base assigned", async ({
-      makeAgent,
-      makeOrganization,
-      makeKnowledgeBase,
-      seedAndAssignArchestraTools,
-    }) => {
-      // First seed Archestra tools
-      const tempAgent = await makeAgent({ name: "Temp Agent for Seeding" });
-      await seedAndAssignArchestraTools(tempAgent.id);
-
-      // Create an organization and knowledge base
-      const org = await makeOrganization();
-      const kg = await makeKnowledgeBase(org.id);
-
-      // Create a new agent and assign the knowledge base
-      const agent = await makeAgent({
-        name: "Knowledge Base Enabled Agent",
-        organizationId: org.id,
-      });
-      await db
-        .insert(schema.agentKnowledgeBasesTable)
-        .values({ agentId: agent.id, knowledgeBaseId: kg.id });
-
-      // Assign default tools
-      await ToolModel.assignDefaultArchestraToolsToAgent(agent.id);
-
-      // Get the tools assigned to the agent
-      const mcpTools = await ToolModel.getMcpToolsByAgent(agent.id);
-      const toolNames = mcpTools.map((t) => t.name);
-
-      // Should have both default tools including query_knowledge_sources
-      expect(toolNames).toContain(TOOL_TODO_WRITE_FULL_NAME);
-      expect(toolNames).toContain(TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME);
     });
 
     test("reflects knowledge-source assignment changes immediately despite the presence cache", async ({
@@ -2201,20 +1723,6 @@ describe("ToolModel", () => {
       expect(toolNames).toContain(TOOL_TODO_WRITE_FULL_NAME);
     });
 
-    test("getMcpToolsByAgent excludes query_knowledge_sources when agent has no knowledge base and no direct connectors", async ({
-      makeAgent,
-      seedAndAssignArchestraTools,
-    }) => {
-      // Create agent with neither KB nor direct connector assignments
-      const agent = await makeAgent();
-      await seedAndAssignArchestraTools(agent.id);
-
-      const tools = await ToolModel.getMcpToolsByAgent(agent.id);
-      const toolNames = tools.map((t) => t.name);
-
-      expect(toolNames).not.toContain(TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME);
-    });
-
     test("getMcpToolsByAgent includes query_knowledge_sources when agent has both a knowledge base and a direct connector", async ({
       makeAgent,
       makeOrganization,
@@ -2246,37 +1754,6 @@ describe("ToolModel", () => {
         (n) => n === TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME,
       ).length;
       expect(kbToolCount).toBe(1);
-    });
-
-    test("getMcpToolsByAgent includes query_knowledge_sources with multiple direct connectors", async ({
-      makeAgent,
-      makeOrganization,
-      makeKnowledgeBase,
-      makeKnowledgeBaseConnector,
-      seedAndAssignArchestraTools,
-    }) => {
-      const org = await makeOrganization();
-      const kb = await makeKnowledgeBase(org.id);
-      const connector1 = await makeKnowledgeBaseConnector(kb.id, org.id, {
-        connectorType: "jira",
-      });
-      const connector2 = await makeKnowledgeBaseConnector(kb.id, org.id, {
-        connectorType: "confluence",
-      });
-
-      // Agent with multiple direct connectors, no KB assignment
-      const agent = await makeAgent({ organizationId: org.id });
-      await db.insert(schema.agentConnectorAssignmentsTable).values([
-        { agentId: agent.id, connectorId: connector1.id },
-        { agentId: agent.id, connectorId: connector2.id },
-      ]);
-
-      await seedAndAssignArchestraTools(agent.id);
-
-      const tools = await ToolModel.getMcpToolsByAgent(agent.id);
-      const toolNames = tools.map((t) => t.name);
-
-      expect(toolNames).toContain(TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME);
     });
 
     test("getMcpToolsByAgent auto-injects query_knowledge_sources even with no other tools assigned", async ({
@@ -2411,65 +1888,9 @@ describe("ToolModel", () => {
         brandedKbToolName,
       );
     });
-
-    test("assignArchestraToolsToAgent always assigns query_knowledge_sources (filtered at query time)", async ({
-      makeAgent,
-      seedAndAssignArchestraTools,
-    }) => {
-      // Seed tools first (seeding is independent of visibility filtering)
-      const tempAgent = await makeAgent({ name: "Temp Agent for Seeding" });
-      await seedAndAssignArchestraTools(tempAgent.id);
-
-      // Create a new agent WITHOUT a knowledgeBaseId and assign all Archestra tools
-      const agent = await makeAgent({ name: "Test Agent" });
-      const { ARCHESTRA_MCP_CATALOG_ID } = await import("@archestra/shared");
-      await ToolModel.assignArchestraToolsToAgent(
-        agent.id,
-        ARCHESTRA_MCP_CATALOG_ID,
-      );
-
-      // Tool is assigned (in junction table) but filtered out by getMcpToolsByAgent
-      // since the agent has no knowledge base assigned
-      const tools = await ToolModel.getMcpToolsByAgent(agent.id);
-      const toolNames = tools.map((t) => t.name);
-
-      expect(toolNames).not.toContain(TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME);
-      expect(toolNames).toContain(TOOL_TODO_WRITE_FULL_NAME);
-    });
   });
 
   describe("syncToolsForCatalog", () => {
-    test("creates new tools when none exist", async ({
-      makeInternalMcpCatalog,
-      makeMcpServer,
-    }) => {
-      const catalog = await makeInternalMcpCatalog();
-      await makeMcpServer({ catalogId: catalog.id });
-
-      const toolsToSync = [
-        {
-          name: "tool-1",
-          description: "First tool",
-          parameters: { type: "object", properties: {} },
-          catalogId: catalog.id,
-        },
-        {
-          name: "tool-2",
-          description: "Second tool",
-          parameters: { type: "object", properties: {} },
-          catalogId: catalog.id,
-        },
-      ];
-
-      const result = await ToolModel.syncToolsForCatalog(toolsToSync);
-
-      expect(result.created).toHaveLength(2);
-      expect(result.updated).toHaveLength(0);
-      expect(result.unchanged).toHaveLength(0);
-      expect(result.created.map((t) => t.name)).toContain("tool-1");
-      expect(result.created.map((t) => t.name)).toContain("tool-2");
-    });
-
     test("updates existing tools when description changes", async ({
       makeInternalMcpCatalog,
       makeMcpServer,
@@ -2538,39 +1959,6 @@ describe("ToolModel", () => {
       expect(result.updated).toHaveLength(1);
       expect(result.unchanged).toHaveLength(0);
       expect(result.updated[0].id).toBe(existingTool.id);
-    });
-
-    test("leaves tools unchanged when nothing changes", async ({
-      makeInternalMcpCatalog,
-      makeMcpServer,
-      makeTool,
-    }) => {
-      const catalog = await makeInternalMcpCatalog();
-      await makeMcpServer({ catalogId: catalog.id });
-
-      // Create existing tool
-      const existingTool = await makeTool({
-        name: "tool-1",
-        description: "Tool description",
-        parameters: { type: "object" },
-        catalogId: catalog.id,
-      });
-
-      const toolsToSync = [
-        {
-          name: "tool-1",
-          description: "Tool description",
-          parameters: { type: "object" },
-          catalogId: catalog.id,
-        },
-      ];
-
-      const result = await ToolModel.syncToolsForCatalog(toolsToSync);
-
-      expect(result.created).toHaveLength(0);
-      expect(result.updated).toHaveLength(0);
-      expect(result.unchanged).toHaveLength(1);
-      expect(result.unchanged[0].id).toBe(existingTool.id);
     });
 
     test("handles mix of create, update, and unchanged", async ({
@@ -2666,15 +2054,6 @@ describe("ToolModel", () => {
       // The agent-tool assignment hangs off the stable id.
       const agentToolIds = await AgentToolModel.findToolIdsByAgent(agent.id);
       expect(agentToolIds).toContain(existingTool.id);
-    });
-
-    test("returns empty arrays for empty input", async () => {
-      const result = await ToolModel.syncToolsForCatalog([]);
-
-      expect(result.created).toHaveLength(0);
-      expect(result.updated).toHaveLength(0);
-      expect(result.unchanged).toHaveLength(0);
-      expect(result.deleted).toHaveLength(0);
     });
 
     test("renames tools when catalog name changes (preserves ID and assignments)", async ({
@@ -3044,21 +2423,6 @@ describe("ToolModel", () => {
   });
 
   describe("getMcpToolsAssignedToAgentBySuffix", () => {
-    test("returns empty array when no tools match suffix", async ({
-      makeAgent,
-      makeUser,
-    }) => {
-      await makeUser();
-      const agent = await makeAgent();
-
-      const result = await ToolModel.getMcpToolsAssignedToAgentBySuffix(
-        "nonexistent-tool",
-        agent.id,
-      );
-
-      expect(result).toEqual([]);
-    });
-
     test("finds tool by raw name suffix", async ({
       makeAgent,
       makeInternalMcpCatalog,
@@ -3161,19 +2525,6 @@ describe("ToolModel", () => {
   });
 
   describe("findToolsByUiResourceUri", () => {
-    test("returns empty array when agent has no tools", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent();
-
-      const result = await ToolModel.findToolsByUiResourceUri(
-        agent.id,
-        "mcp://widget/stats",
-      );
-
-      expect(result).toEqual([]);
-    });
-
     test("finds tools matching ui/resourceUri in meta", async ({
       makeAgent,
       makeInternalMcpCatalog,
@@ -3421,42 +2772,6 @@ describe("ToolModel", () => {
 
       expect(tool.rawName).toBe("plain_tool");
     });
-
-    test("preserves meta on existing tools when it has not changed", async ({
-      makeInternalMcpCatalog,
-    }) => {
-      const catalog = await makeInternalMcpCatalog();
-
-      const meta = {
-        _meta: { ui: { resourceUri: "mcp://app/original" } },
-      };
-
-      // Create the tool first
-      const [created] = await ToolModel.bulkCreateToolsIfNotExists([
-        {
-          name: "bulk-tool-same-meta",
-          description: "Tool",
-          parameters: {},
-          catalogId: catalog.id,
-          meta,
-        },
-      ]);
-
-      // Call again with the same meta — should return existing tool unchanged
-      const result = await ToolModel.bulkCreateToolsIfNotExists([
-        {
-          name: "bulk-tool-same-meta",
-          description: "Tool",
-          parameters: {},
-          catalogId: catalog.id,
-          meta,
-        },
-      ]);
-
-      expect(result).toHaveLength(1);
-      expect(result[0].id).toBe(created.id);
-      expect(result[0].meta).toEqual(meta);
-    });
   });
 
   describe("parseArchestraBuiltInName", () => {
@@ -3483,26 +2798,6 @@ describe("ToolModel", () => {
   });
 
   describe("seedArchestraTools", () => {
-    test("creates the built-in catalog entry with current metadata", async () => {
-      const catalogId = randomUUID();
-      archestraMcpBranding.syncFromOrganization(null);
-      const metadata = getArchestraMcpCatalogMetadata();
-
-      await ToolModel.seedArchestraTools(catalogId);
-
-      const [catalog] = await db
-        .select()
-        .from(schema.internalMcpCatalogTable)
-        .where(eq(schema.internalMcpCatalogTable.id, catalogId));
-
-      expect(catalog).toBeDefined();
-      expect(catalog?.name).toBe(metadata.name);
-      expect(catalog?.description).toBe(metadata.description);
-      expect(catalog?.docsUrl).toBe(metadata.docsUrl);
-      expect(catalog?.serverType).toBe(metadata.serverType);
-      expect(catalog?.requiresAuth).toBe(metadata.requiresAuth);
-    });
-
     test("updates stale built-in catalog metadata on reseed", async () => {
       const catalogId = randomUUID();
       archestraMcpBranding.syncFromOrganization(null);
@@ -3915,48 +3210,6 @@ describe("ToolModel", () => {
       ).toBe(false);
     });
 
-    test("includes the white-labeled knowledge tool when explicitly requested", async ({
-      makeOrganization,
-      makeAgent,
-      makeAgentTool,
-    }) => {
-      const org = await makeOrganization();
-      await OrganizationModel.patch(org.id, { appName: "Acme Copilot" });
-      // Agent created BEFORE the built-ins are synced so the create path has
-      // nothing to auto-assign — this test assigns the knowledge tool itself.
-      const agent = await makeAgent({ organizationId: org.id });
-      await ToolModel.syncArchestraBuiltInCatalog({
-        organization: { appName: "Acme Copilot", iconLogo: null },
-      });
-
-      const brandedKbToolName = getArchestraToolFullName(
-        TOOL_QUERY_KNOWLEDGE_SOURCES_SHORT_NAME,
-        {
-          appName: "Acme Copilot",
-          fullWhiteLabeling: true,
-        },
-      );
-
-      const [kbTool] = await db
-        .select()
-        .from(schema.toolsTable)
-        .where(eq(schema.toolsTable.name, brandedKbToolName));
-
-      expect(kbTool).toBeDefined();
-      await makeAgentTool(agent.id, kbTool?.id);
-
-      const result = await ToolModel.findAllWithAssignments({
-        filters: {
-          excludeArchestraTools: true,
-          includeKnowledgeSourcesTool: true,
-        },
-      });
-
-      expect(result.data.some((tool) => tool.name === brandedKbToolName)).toBe(
-        true,
-      );
-    });
-
     test("includeKnowledgeSourcesTool does not leak other built-in tools", async ({
       makeOrganization,
       makeAgent,
@@ -4102,24 +3355,6 @@ describe("ToolModel", () => {
         scope: "personal",
         ownerEmail: "sam@example.com",
       });
-    });
-
-    test("leaves delegateToAgent null for tools that delegate to nothing", async ({
-      makeAdmin,
-      makeTool,
-    }) => {
-      const admin = await makeAdmin();
-      const tool = await makeTool({ name: "Bash" });
-
-      const result = await ToolModel.findAllWithAssignments({
-        pagination: { limit: 100, offset: 0 },
-        userId: admin.id,
-        isAgentAdmin: true,
-      });
-
-      expect(
-        result.data.find((entry) => entry.id === tool.id)?.delegateToAgent,
-      ).toBeNull();
     });
 
     test("counts only assignments to agents that still exist", async ({

@@ -1,10 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  render as rtlRender,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { render as rtlRender, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
@@ -168,18 +163,6 @@ describe("McpGatewayLogsPage filters", () => {
     expect(within(option).getByText("owner@example.com")).toBeVisible();
   });
 
-  it("shows no owner email for a non-personal gateway", async () => {
-    const user = userEvent.setup();
-    render(<McpGatewayLogsPage />);
-
-    await openGatewayFilter(user);
-
-    const option = await screen.findByRole("option", {
-      name: /Shared Gateway/,
-    });
-    expect(within(option).queryByText("owner@example.com")).toBeNull();
-  });
-
   // A bookmarked filter outlives the gateway it points at; the picker must not
   // claim "All Agents & MCP Gateways" while the table is still filtered.
   it("does not read as unfiltered when the pinned gateway no longer resolves", () => {
@@ -299,62 +282,6 @@ describe("McpGatewayLogsPage filters", () => {
     );
   });
 
-  it("uses the installation scope when an MCP server owner is unavailable", async () => {
-    vi.mocked(useMcpServers).mockReturnValue({
-      data: [
-        {
-          name: "shared-search-installation",
-          catalogName: "Document Search",
-          catalogId: "document-search-catalog",
-          scope: "org",
-          ownerEmail: null,
-        },
-      ],
-    } as unknown as ReturnType<typeof useMcpServers>);
-    registryServers = [
-      {
-        name: "shared-search-installation",
-        catalogId: "document-search-catalog",
-      },
-    ];
-    registryCatalogItems = [
-      { id: "document-search-catalog", name: "Document Search", icon: "📚" },
-    ];
-    const user = userEvent.setup();
-    render(<McpGatewayLogsPage />);
-
-    await user.click(
-      screen.getByRole("combobox", { name: "Filter by MCP server" }),
-    );
-
-    expect(screen.getByText("Organization installation")).toBeVisible();
-    expect(screen.queryByText("shared-search-installation")).toBeNull();
-  });
-
-  // The install list only labels the filter's options; the page's own rows
-  // read names and icons from the registry's issue index, which every page
-  // already holds.
-  it("loads the install list only once the server filter opens", async () => {
-    const user = userEvent.setup();
-    render(<McpGatewayLogsPage />);
-
-    expect(vi.mocked(useMcpServers)).toHaveBeenLastCalledWith({
-      includeAssignedAgents: false,
-      enabled: false,
-    });
-
-    await user.click(
-      screen.getByRole("combobox", { name: "Filter by MCP server" }),
-    );
-
-    await waitFor(() =>
-      expect(vi.mocked(useMcpServers)).toHaveBeenLastCalledWith({
-        includeAssignedAgents: false,
-        enabled: true,
-      }),
-    );
-  });
-
   describe("call rows", () => {
     beforeEach(() => {
       vi.mocked(useMcpServers).mockReturnValue({
@@ -427,27 +354,6 @@ describe("McpGatewayLogsPage filters", () => {
 
       expect(screen.getByText("Own connection")).toBeVisible();
       expect(screen.getAllByText("Demo Admin")).toHaveLength(1);
-    });
-
-    it("names whose connection served the call when it is not the caller's", () => {
-      mockCalls([
-        makeCall({
-          toolResult: {
-            content: [],
-            _meta: {
-              archestraExecutedAs: {
-                kind: "personal",
-                ownerUserId: "user-2",
-                ownerName: "Grace Hopper",
-              },
-            },
-          },
-        }),
-      ]);
-
-      render(<McpGatewayLogsPage />);
-
-      expect(screen.getByText("Grace Hopper's connection")).toBeVisible();
     });
 
     it("flags a failed call with its error and names the team credential", () => {

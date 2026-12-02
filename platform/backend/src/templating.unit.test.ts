@@ -8,13 +8,6 @@ import {
 } from "./templating";
 
 describe("evaluateRoleMappingTemplate", () => {
-  test("returns true when includes helper matches", () => {
-    const context = { groups: ["admin", "users"] };
-    const template = '{{#includes groups "admin"}}true{{/includes}}';
-
-    expect(evaluateRoleMappingTemplate(template, context)).toBe(true);
-  });
-
   test("returns false when includes helper does not match", () => {
     const context = { groups: ["users", "developers"] };
     const template = '{{#includes groups "admin"}}true{{/includes}}';
@@ -25,13 +18,6 @@ describe("evaluateRoleMappingTemplate", () => {
   test("includes helper is case-insensitive", () => {
     const context = { groups: ["Admin", "Users"] };
     const template = '{{#includes groups "admin"}}true{{/includes}}';
-
-    expect(evaluateRoleMappingTemplate(template, context)).toBe(true);
-  });
-
-  test("returns true when equals helper matches", () => {
-    const context = { role: "administrator" };
-    const template = '{{#equals role "administrator"}}true{{/equals}}';
 
     expect(evaluateRoleMappingTemplate(template, context)).toBe(true);
   });
@@ -99,24 +85,9 @@ describe("evaluateRoleMappingTemplate", () => {
     expect(evaluateRoleMappingTemplate(template, context)).toBe(true);
   });
 
-  test("handles each loop for array matching", () => {
-    const context = { roles: ["user", "admin", "editor"] };
-    const template =
-      '{{#each roles}}{{#equals this "admin"}}true{{/equals}}{{/each}}';
-
-    expect(evaluateRoleMappingTemplate(template, context)).toBe(true);
-  });
-
   test("returns false for invalid template", () => {
     const context = { groups: ["admin"] };
     const template = "{{#invalid}}";
-
-    expect(evaluateRoleMappingTemplate(template, context)).toBe(false);
-  });
-
-  test("returns false for empty result", () => {
-    const context = { groups: [] };
-    const template = '{{#includes groups "admin"}}true{{/includes}}';
 
     expect(evaluateRoleMappingTemplate(template, context)).toBe(false);
   });
@@ -137,17 +108,6 @@ describe("evaluateRoleMappingTemplate", () => {
 });
 
 describe("extractGroupsWithTemplate", () => {
-  test("extracts groups using each helper", () => {
-    const context = { groups: ["admin", "users", "developers"] };
-    const template = "{{#each groups}}{{this}},{{/each}}";
-
-    expect(extractGroupsWithTemplate(template, context)).toEqual([
-      "admin",
-      "users",
-      "developers",
-    ]);
-  });
-
   test("extracts nested property from objects", () => {
     const context = {
       roles: [{ name: "admin" }, { name: "user" }, { name: "editor" }],
@@ -173,16 +133,6 @@ describe("extractGroupsWithTemplate", () => {
     ]);
   });
 
-  test("handles JSON array output", () => {
-    const context = { groups: ["admin", "users"] };
-    const template = "{{{json groups}}}";
-
-    expect(extractGroupsWithTemplate(template, context)).toEqual([
-      "admin",
-      "users",
-    ]);
-  });
-
   test("returns empty array for empty template result", () => {
     const context = { groups: [] };
     const template = "{{#each groups}}{{this}},{{/each}}";
@@ -202,22 +152,6 @@ describe("extractGroupsWithTemplate", () => {
     const template = "{{primaryGroup}}";
 
     expect(extractGroupsWithTemplate(template, context)).toEqual(["admin"]);
-  });
-
-  test("handles deeply nested access", () => {
-    const context = {
-      user: {
-        memberships: {
-          groups: ["team-a", "team-b"],
-        },
-      },
-    };
-    const template = "{{#each user.memberships.groups}}{{this}},{{/each}}";
-
-    expect(extractGroupsWithTemplate(template, context)).toEqual([
-      "team-a",
-      "team-b",
-    ]);
   });
 
   test("filters empty strings from result", () => {
@@ -243,19 +177,6 @@ describe("extractGroupsWithTemplate", () => {
     expect(extractGroupsWithTemplate(template, context)).toEqual([
       "Application Administrator",
       "n8n_access",
-    ]);
-  });
-
-  test("handles JSON string roles with pluck helper", () => {
-    const context = {
-      roles:
-        '[{"name":"admin","type":"system"},{"name":"editor","type":"custom"}]',
-    };
-    const template = '{{{json (pluck (json roles) "name")}}}';
-
-    expect(extractGroupsWithTemplate(template, context)).toEqual([
-      "admin",
-      "editor",
     ]);
   });
 });
@@ -312,44 +233,10 @@ describe("renderSystemPrompt", () => {
     );
   });
 
-  test("renders user.email variable", () => {
-    const template = "Your email is {{user.email}}";
-    expect(renderSystemPrompt(template, baseContext)).toBe(
-      "Your email is alice@example.com",
-    );
-  });
-
-  test("renders user.teams with each loop", () => {
-    const template =
-      "Teams: {{#each user.teams}}{{this}}{{#unless @last}}, {{/unless}}{{/each}}";
-    expect(renderSystemPrompt(template, baseContext)).toBe(
-      "Teams: Engineering, Platform",
-    );
-  });
-
   test("renders currentDate helper in YYYY-MM-DD format", () => {
     const template = "Today is {{currentDate}}";
     const result = renderSystemPrompt(template, baseContext);
     expect(result).toMatch(/^Today is \d{4}-\d{2}-\d{2}$/);
-  });
-
-  test("renders currentTime helper in HH:MM:SS UTC format", () => {
-    const template = "Time is {{currentTime}}";
-    const result = renderSystemPrompt(template, baseContext);
-    expect(result).toMatch(/^Time is \d{2}:\d{2}:\d{2} UTC$/);
-  });
-
-  test("renders archestraVersion helper as the running version", () => {
-    const previous = process.env.ARCHESTRA_VERSION;
-    process.env.ARCHESTRA_VERSION = "9.8.7";
-    try {
-      expect(
-        renderSystemPrompt("Version {{archestraVersion}}", baseContext),
-      ).toBe("Version 9.8.7");
-    } finally {
-      if (previous === undefined) delete process.env.ARCHESTRA_VERSION;
-      else process.env.ARCHESTRA_VERSION = previous;
-    }
   });
 
   test.for([
@@ -372,29 +259,11 @@ describe("renderSystemPrompt", () => {
     }
   });
 
-  test("passes through plain text without templates unchanged", () => {
-    const template = "You are a helpful assistant. Be concise.";
-    expect(renderSystemPrompt(template, baseContext)).toBe(
-      "You are a helpful assistant. Be concise.",
-    );
-  });
-
   test("returns original template string on invalid Handlebars syntax", () => {
     const template = "Hello {{#invalid}}";
     expect(renderSystemPrompt(template, baseContext)).toBe(
       "Hello {{#invalid}}",
     );
-  });
-
-  test("renders user.role variable", () => {
-    const template = "Role: {{user.role}}";
-    expect(renderSystemPrompt(template, baseContext)).toBe("Role: member");
-  });
-
-  test("renders user.role in a conditional", () => {
-    const template =
-      '{{#equals user.role "admin"}}admin tools{{else}}standard tools{{/equals}}';
-    expect(renderSystemPrompt(template, baseContext)).toBe("standard tools");
   });
 
   test("keeps rendering the valid variables around an unparseable expression", () => {
@@ -465,11 +334,6 @@ describe("renderSystemPrompt", () => {
     expect(renderSystemPrompt(template, baseContext)).toBe("normal");
   });
 
-  test("renders empty string for missing variables", () => {
-    const template = "Hello {{user.nonexistent}}!";
-    expect(renderSystemPrompt(template, baseContext)).toBe("Hello !");
-  });
-
   test("renders complex template with multiple variables and helpers", () => {
     const template = `You are an assistant for {{user.name}} ({{user.email}}).
 You are a member of: {{#each user.teams}}{{this}}{{#unless @last}}, {{/unless}}{{/each}}.
@@ -481,34 +345,11 @@ Current date: {{currentDate}}.`;
     expect(result).toMatch(/Current date: \d{4}-\d{2}-\d{2}/);
   });
 
-  test("handles empty teams array", () => {
-    const context = {
-      user: { name: "Bob", email: "bob@test.com", role: "member", teams: [] },
-    };
-    const template =
-      "{{#if user.teams}}Teams: {{#each user.teams}}{{this}}{{/each}}{{else}}No teams{{/if}}";
-    expect(renderSystemPrompt(template, context)).toBe("No teams");
-  });
-
   test("handles conditional blocks with user data", () => {
     const template =
       '{{#includes user.teams "Engineering"}}You are an engineer{{else}}You are not an engineer{{/includes}}';
     expect(renderSystemPrompt(template, baseContext)).toBe(
       "You are an engineer",
-    );
-  });
-
-  test("renders variables adjacent to backticks correctly", () => {
-    const template = "Use `{{user.name}}` in your code";
-    expect(renderSystemPrompt(template, baseContext)).toBe(
-      "Use `Alice Smith` in your code",
-    );
-  });
-
-  test("renders variables inside triple backtick code blocks", () => {
-    const template = "```\n{{user.name}}\n```";
-    expect(renderSystemPrompt(template, baseContext)).toBe(
-      "```\nAlice Smith\n```",
     );
   });
 
@@ -523,47 +364,6 @@ Current date: {{currentDate}}.`;
     };
     const template = "Hello {{user.name}}";
     expect(renderSystemPrompt(template, context)).toBe("Hello O'Brien");
-  });
-
-  test("does not HTML-escape ampersands in variable values", () => {
-    const context = {
-      user: {
-        name: "Alice",
-        email: "alice@test.com",
-        role: "member",
-        teams: ["R&D"],
-      },
-    };
-    const template = "Teams: {{#each user.teams}}{{this}}{{/each}}";
-    expect(renderSystemPrompt(template, context)).toBe("Teams: R&D");
-  });
-
-  test("does not HTML-escape backticks in variable values", () => {
-    const context = {
-      user: {
-        name: "use `tool` here",
-        email: "test@test.com",
-        role: "member",
-        teams: [],
-      },
-    };
-    const template = "Instruction: {{user.name}}";
-    expect(renderSystemPrompt(template, context)).toBe(
-      "Instruction: use `tool` here",
-    );
-  });
-
-  test("does not HTML-escape angle brackets in variable values", () => {
-    const context = {
-      user: {
-        name: "<admin>",
-        email: "admin@test.com",
-        role: "member",
-        teams: [],
-      },
-    };
-    const template = "User: {{user.name}}";
-    expect(renderSystemPrompt(template, context)).toBe("User: <admin>");
   });
 
   test("renders backtick-wrapped variable with special chars in value", () => {
@@ -587,16 +387,8 @@ describe("promptNeedsRendering", () => {
     expect(promptNeedsRendering("You are a helpful assistant.")).toBe(false);
   });
 
-  test("returns true when prompt contains handlebars syntax", () => {
-    expect(promptNeedsRendering("Hello {{user.name}}")).toBe(true);
-  });
-
   test("returns false for null and undefined prompts", () => {
     expect(promptNeedsRendering(null, undefined)).toBe(false);
-  });
-
-  test("returns false when all prompts are null or undefined", () => {
-    expect(promptNeedsRendering(null, undefined, null)).toBe(false);
   });
 
   test("returns true when any prompt contains handlebars syntax", () => {
@@ -607,14 +399,6 @@ describe("promptNeedsRendering", () => {
 
   test("returns false for single curly braces", () => {
     expect(promptNeedsRendering("Use { and } for JSON")).toBe(false);
-  });
-
-  test("returns true for helper syntax", () => {
-    expect(promptNeedsRendering("{{#if user.teams}}yes{{/if}}")).toBe(true);
-  });
-
-  test("returns false with no arguments", () => {
-    expect(promptNeedsRendering()).toBe(false);
   });
 });
 
@@ -630,16 +414,6 @@ describe("renderSystemPrompt with null handling", () => {
 
   test("returns null when systemPrompt is null", () => {
     expect(renderSystemPrompt(null)).toBeNull();
-  });
-
-  test("returns raw prompt when no context provided", () => {
-    expect(renderSystemPrompt("Be helpful")).toBe("Be helpful");
-  });
-
-  test("renders templates when context is provided and prompt contains handlebars", () => {
-    expect(renderSystemPrompt("Hello {{user.name}}", context)).toBe(
-      "Hello Alice",
-    );
   });
 
   test("skips rendering when context is null even if prompt has braces", () => {

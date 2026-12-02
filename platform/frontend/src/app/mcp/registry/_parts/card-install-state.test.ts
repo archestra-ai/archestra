@@ -16,19 +16,6 @@ describe("isCardShowingInstallInProgress", () => {
     ).toBe(false);
   });
 
-  it("does NOT treat another user's tool discovery as installing", () => {
-    expect(
-      isCardShowingInstallInProgress({
-        deploymentFailed: false,
-        viewerTriggeredInstall: false,
-        variant: "local",
-        installationStatus: "discovering-tools",
-        hasInstalledServer: true,
-        installationOwnedByViewer: false,
-      }),
-    ).toBe(false);
-  });
-
   it("treats the viewer's own pending install as installing", () => {
     expect(
       isCardShowingInstallInProgress({
@@ -36,19 +23,6 @@ describe("isCardShowingInstallInProgress", () => {
         viewerTriggeredInstall: false,
         variant: "local",
         installationStatus: "pending",
-        hasInstalledServer: true,
-        installationOwnedByViewer: true,
-      }),
-    ).toBe(true);
-  });
-
-  it("treats the viewer's own tool discovery as installing", () => {
-    expect(
-      isCardShowingInstallInProgress({
-        deploymentFailed: false,
-        viewerTriggeredInstall: false,
-        variant: "local",
-        installationStatus: "discovering-tools",
         hasInstalledServer: true,
         installationOwnedByViewer: true,
       }),

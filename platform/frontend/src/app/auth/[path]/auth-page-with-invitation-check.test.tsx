@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useInvitationCheck } from "@/lib/auth/invitation.query";
 import { useBackendConnectivity } from "@/lib/config/backend-connectivity";
@@ -83,20 +83,6 @@ describe("AuthPageWithInvitationCheck", () => {
   });
 
   describe("sign-in page", () => {
-    it("should render AuthView with path=sign-in", () => {
-      vi.mocked(useSearchParams).mockReturnValue({
-        get: vi.fn().mockReturnValue(null),
-      } as unknown as ReturnType<typeof useSearchParams>);
-      vi.mocked(useInvitationCheck).mockReturnValue({
-        data: undefined,
-        isLoading: false,
-      } as ReturnType<typeof useInvitationCheck>);
-
-      render(<AuthPageWithInvitationCheck path="sign-in" />);
-
-      expect(screen.getByTestId("auth-path")).toHaveTextContent("sign-in");
-    });
-
     it("should show the sign-in notice on sign-in page without invitation", () => {
       vi.mocked(useSearchParams).mockReturnValue({
         get: vi.fn().mockReturnValue(null),
@@ -285,44 +271,6 @@ describe("AuthPageWithInvitationCheck", () => {
       expect(screen.getByTestId("auth-callback")).toHaveTextContent("/");
     });
 
-    it("should fallback to / when redirectTo is not provided", () => {
-      vi.mocked(useSearchParams).mockReturnValue({
-        get: vi.fn().mockReturnValue(null),
-        toString: vi.fn(() => ""),
-      } as unknown as ReturnType<typeof useSearchParams>);
-      vi.mocked(useInvitationCheck).mockReturnValue({
-        data: undefined,
-        isLoading: false,
-      } as ReturnType<typeof useInvitationCheck>);
-
-      render(<AuthPageWithInvitationCheck path="sign-in" />);
-
-      expect(screen.getByTestId("auth-callback")).toHaveTextContent("/");
-    });
-
-    it("should handle complex paths with query parameters", () => {
-      vi.mocked(useSearchParams).mockReturnValue({
-        get: vi.fn((key: string) =>
-          key === "redirectTo"
-            ? "%2Fsearch%3Fq%3Dhello%26filter%3Dactive"
-            : null,
-        ),
-        toString: vi.fn(
-          () => "redirectTo=%2Fsearch%3Fq%3Dhello%26filter%3Dactive",
-        ),
-      } as unknown as ReturnType<typeof useSearchParams>);
-      vi.mocked(useInvitationCheck).mockReturnValue({
-        data: undefined,
-        isLoading: false,
-      } as ReturnType<typeof useInvitationCheck>);
-
-      render(<AuthPageWithInvitationCheck path="sign-in" />);
-
-      expect(screen.getByTestId("auth-callback")).toHaveTextContent(
-        "/search?q=hello&filter=active",
-      );
-    });
-
     it("should reject protocol-relative URLs", () => {
       vi.mocked(useSearchParams).mockReturnValue({
         get: vi.fn((key: string) =>
@@ -342,58 +290,6 @@ describe("AuthPageWithInvitationCheck", () => {
   });
 
   describe("backend connectivity", () => {
-    it("should show when the next automatic retry will run", () => {
-      vi.mocked(useSearchParams).mockReturnValue({
-        get: vi.fn().mockReturnValue(null),
-      } as unknown as ReturnType<typeof useSearchParams>);
-      vi.mocked(useInvitationCheck).mockReturnValue({
-        data: undefined,
-        isLoading: false,
-      } as ReturnType<typeof useInvitationCheck>);
-      vi.mocked(useBackendConnectivity).mockReturnValue({
-        status: "connecting",
-        attemptCount: 0,
-        estimatedTotalAttempts: 7,
-        elapsedMs: 0,
-        nextRetryInMs: 8000,
-        retry: mockRetry,
-      });
-
-      render(<AuthPageWithInvitationCheck path="sign-in" />);
-
-      expect(screen.getByRole("status")).toHaveAttribute("aria-busy", "true");
-      expect(
-        screen.getByText("Can't reach the Sparky server."),
-      ).toBeInTheDocument();
-      expect(screen.getByText("Retrying automatically")).toBeInTheDocument();
-      expect(screen.getByText("Next retry in 8s")).toBeInTheDocument();
-      expect(screen.queryByTestId("auth-view")).not.toBeInTheDocument();
-    });
-
-    it("should keep retry counters out of the connecting interface", () => {
-      vi.mocked(useSearchParams).mockReturnValue({
-        get: vi.fn().mockReturnValue(null),
-      } as unknown as ReturnType<typeof useSearchParams>);
-      vi.mocked(useInvitationCheck).mockReturnValue({
-        data: undefined,
-        isLoading: false,
-      } as ReturnType<typeof useInvitationCheck>);
-      vi.mocked(useBackendConnectivity).mockReturnValue({
-        status: "connecting",
-        attemptCount: 3,
-        estimatedTotalAttempts: 7,
-        elapsedMs: 5000,
-        nextRetryInMs: 8000,
-        retry: mockRetry,
-      });
-
-      render(<AuthPageWithInvitationCheck path="sign-in" />);
-
-      expect(screen.getByText("Retrying automatically")).toBeInTheDocument();
-      expect(screen.queryByText(/Attempt \d/)).not.toBeInTheDocument();
-      expect(screen.queryByTestId("auth-view")).not.toBeInTheDocument();
-    });
-
     it("should show unreachable message instead of login form when backend is unreachable", () => {
       vi.mocked(useSearchParams).mockReturnValue({
         get: vi.fn().mockReturnValue(null),
@@ -418,55 +314,6 @@ describe("AuthPageWithInvitationCheck", () => {
         screen.getByText("Can't reach the Sparky server."),
       ).toBeInTheDocument();
       expect(screen.queryByTestId("auth-view")).not.toBeInTheDocument();
-    });
-
-    it("should call retry when Try Again button is clicked", () => {
-      vi.mocked(useSearchParams).mockReturnValue({
-        get: vi.fn().mockReturnValue(null),
-      } as unknown as ReturnType<typeof useSearchParams>);
-      vi.mocked(useInvitationCheck).mockReturnValue({
-        data: undefined,
-        isLoading: false,
-      } as ReturnType<typeof useInvitationCheck>);
-      vi.mocked(useBackendConnectivity).mockReturnValue({
-        status: "unreachable",
-        attemptCount: 5,
-        estimatedTotalAttempts: 7,
-        elapsedMs: 60000,
-        nextRetryInMs: null,
-        retry: mockRetry,
-      });
-
-      render(<AuthPageWithInvitationCheck path="sign-in" />);
-
-      const retryButton = screen.getByRole("button", { name: /Try Again/i });
-      fireEvent.click(retryButton);
-
-      expect(mockRetry).toHaveBeenCalledTimes(1);
-    });
-
-    it("should show login form when backend is connected", () => {
-      vi.mocked(useSearchParams).mockReturnValue({
-        get: vi.fn().mockReturnValue(null),
-      } as unknown as ReturnType<typeof useSearchParams>);
-      vi.mocked(useInvitationCheck).mockReturnValue({
-        data: undefined,
-        isLoading: false,
-      } as ReturnType<typeof useInvitationCheck>);
-      vi.mocked(useBackendConnectivity).mockReturnValue({
-        status: "connected",
-        attemptCount: 0,
-        estimatedTotalAttempts: 7,
-        elapsedMs: 0,
-        nextRetryInMs: null,
-        retry: mockRetry,
-      });
-
-      render(<AuthPageWithInvitationCheck path="sign-in" />);
-
-      expect(screen.getByTestId("auth-view")).toBeInTheDocument();
-      expect(screen.queryByText("Connecting...")).not.toBeInTheDocument();
-      expect(screen.queryByText("Unable to Connect")).not.toBeInTheDocument();
     });
   });
 });

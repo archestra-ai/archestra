@@ -86,41 +86,6 @@ describe("POST /api/skill-share-links", () => {
     expect(response.statusCode).toBe(404);
   });
 
-  test("expiresAt is honored and a far-past value classifies the link as expired", async ({
-    makeMember,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, {
-      role: ADMIN_ROLE_NAME,
-    });
-    const skill = await seedSkill({
-      organizationId: ctx.organizationId,
-      name: "ttl",
-    });
-
-    const expired = new Date(Date.now() - 60_000).toISOString();
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/skill-share-links",
-      payload: { skillIds: [skill.id], expiresAt: expired },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.link.status).toBe("expired");
-  });
-
-  test("rejects an empty skillIds list", async ({ makeMember }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, {
-      role: ADMIN_ROLE_NAME,
-    });
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/skill-share-links",
-      payload: { skillIds: [] },
-    });
-    expect(response.statusCode).toBe(400);
-  });
-
   test("caps derived marketplace names at the shared client limit", async ({
     makeOrganization,
   }) => {

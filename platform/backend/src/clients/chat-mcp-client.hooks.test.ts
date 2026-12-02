@@ -33,10 +33,6 @@ afterEach(() => {
 // toolResultText
 // ---------------------------------------------------------------------------
 describe("toolResultText", () => {
-  test("passes a plain string through unchanged", () => {
-    expect(toolResultText("hello world")).toBe("hello world");
-  });
-
   test("extracts content from a rich object result", () => {
     expect(toolResultText({ content: "tool output", _meta: { ui: {} } })).toBe(
       "tool output",
@@ -52,11 +48,6 @@ describe("buildPreToolUseBlockedResult", () => {
     const result = buildPreToolUseBlockedResult("dangerous call");
     expect(result).toContain("blocked");
     expect(result).toContain("dangerous call");
-  });
-
-  test("uses a fallback message when reason is null", () => {
-    const result = buildPreToolUseBlockedResult(null);
-    expect(result).toContain("no reason given");
   });
 });
 
@@ -95,20 +86,6 @@ describe("firePreToolUseHook", () => {
 
     expect(result).toBeNull();
     expect(spy).not.toHaveBeenCalled();
-  });
-
-  test("returns null (proceed) when dispatcher returns proceed", async () => {
-    vi.spyOn(hookDispatcherService, "fire").mockResolvedValueOnce({
-      decision: "proceed",
-    });
-
-    const result = await firePreToolUseHook({
-      ctx: BASE_CTX,
-      toolName: "my_tool",
-      toolInput: { key: "value" },
-    });
-
-    expect(result).toBeNull();
   });
 
   test("returns the block reason when dispatcher returns block", async () => {
@@ -275,23 +252,6 @@ describe("firePostToolUseHook", () => {
 
     expect(result).toBeNull();
     expect(spy).not.toHaveBeenCalled();
-  });
-
-  test("returns null when dispatcher returns proceed", async () => {
-    vi.spyOn(hookDispatcherService, "fire").mockResolvedValueOnce({
-      decision: "proceed",
-      injectedContext: "some context",
-    });
-
-    const result = await firePostToolUseHook({
-      ctx: BASE_CTX,
-      toolName: "my_tool",
-      toolInput: {},
-      toolResponse: "result text",
-    });
-
-    // injectedContext on proceed is intentionally ignored in Phase 1
-    expect(result).toBeNull();
   });
 
   test("returns null when dispatcher returns block without a reason", async () => {

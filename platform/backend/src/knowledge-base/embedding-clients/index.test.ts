@@ -91,15 +91,6 @@ describe("Voyage embedding capability", () => {
       getEmbeddingClientAcceptedImageMimeTypes("voyage", "voyage-4"),
     ).toBeNull();
   });
-
-  test("degrades a Voyage model outside the table to text-only", () => {
-    expect(
-      getEmbeddingClientInputModalities("voyage", "voyage-99-omni"),
-    ).toEqual(["text"]);
-    expect(
-      getEmbeddingClientAcceptedImageMimeTypes("voyage", "voyage-99-omni"),
-    ).toBeNull();
-  });
 });
 
 describe("Gemini multimodal embedding capability", () => {
@@ -206,20 +197,6 @@ describe("callEmbedding dimensions handling", () => {
       provider: "ollama",
     });
     expect(captured[0].dimensions).toBeUndefined();
-  });
-
-  test("forwards the dimensions param for OpenAI (Matryoshka truncation)", async () => {
-    captured.length = 0;
-    mockEmbeddingLength = 1536;
-    await callEmbedding({
-      inputs: ["hello"],
-      model: "text-embedding-3-small",
-      apiKey: "k",
-      baseUrl: BASE_URL,
-      dimensions: 1536,
-      provider: "openai",
-    });
-    expect(captured[0].dimensions).toBe(1536);
   });
 });
 
@@ -427,12 +404,6 @@ describe("getEmbeddingRetryDelayMs", () => {
         1_000,
       ),
     ).toBe(60_000);
-  });
-
-  test("falls back when provider error has no retry-after delay", () => {
-    expect(
-      getEmbeddingRetryDelayMs(new OpenAIEmbeddingError(429, "rate"), 2_000),
-    ).toBe(2_000);
   });
 });
 

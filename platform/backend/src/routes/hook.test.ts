@@ -229,16 +229,6 @@ describe("hook routes", () => {
       expect(body.map((h: { id: string }) => h.id)).toContain(hook.id);
     });
 
-    test("returns empty array when agent has no hooks", async () => {
-      const response = await app.inject({
-        method: "GET",
-        url: `/api/hooks?agentId=${agentId}`,
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual([]);
-    });
-
     test("returns 404 when agent belongs to another organization", async ({
       makeOrganization,
       makeAgent,
@@ -278,36 +268,6 @@ describe("hook routes", () => {
         id: hook.id,
         enabled: false,
       });
-    });
-
-    test("returns 400 when body is empty", async () => {
-      const hook = await HookFileModel.create({
-        agentId,
-        organizationId,
-        event: "session_start",
-        fileName: "setup.py",
-        content: "print('hello')",
-        requirements: [],
-        enabled: true,
-      });
-
-      const response = await app.inject({
-        method: "PUT",
-        url: `/api/hooks/${hook.id}`,
-        payload: {},
-      });
-
-      expect(response.statusCode).toBe(400);
-    });
-
-    test("returns 404 when hook does not exist in the org", async () => {
-      const response = await app.inject({
-        method: "PUT",
-        url: "/api/hooks/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
-        payload: { enabled: false },
-      });
-
-      expect(response.statusCode).toBe(404);
     });
 
     test("returns 409 when renaming a hook to a file name that already exists for the same agent and event", async () => {

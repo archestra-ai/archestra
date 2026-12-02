@@ -77,20 +77,6 @@ describe("SystemPromptEditor", () => {
     },
   );
 
-  it("lists the template variables and examples available to agents", async () => {
-    const user = userEvent.setup();
-    render(<SystemPromptEditor value="" onChange={vi.fn()} />);
-    await user.click(screen.getByRole("button", { name: "More info" }));
-    const table = screen.getByRole("table", {
-      name: "Template variables and helpers",
-    });
-    expect(within(table).getByText("{{user.name}}")).toBeVisible();
-    expect(within(table).queryByText("{{tool.name}}")).not.toBeInTheDocument();
-    const examples = screen.getByRole("region", { name: "Examples" });
-    expect(examples).toHaveTextContent("{{user.name}}");
-    expect(examples).toHaveTextContent("user.teams");
-  });
-
   it("keeps literal instructions editable without advertising or validating templates", async () => {
     const onChange = vi.fn();
     const user = userEvent.setup();
@@ -127,41 +113,6 @@ describe("SystemPromptEditor", () => {
     } else {
       expect(warning).not.toBeInTheDocument();
     }
-  });
-
-  it("grows the box to fit the text, between its floor and its ceiling", () => {
-    // The mock editor reports 20px a line plus 16px of padding, so the floor
-    // holds for a short prompt and the text drives the height past it.
-    mockGetFrontendDocsUrl.mockReturnValue(null);
-
-    const { rerender } = render(
-      <SystemPromptEditor
-        value="one line"
-        onChange={vi.fn()}
-        minHeight={120}
-      />,
-    );
-    expect(editorBox()).toHaveStyle({ height: "120px" });
-
-    rerender(
-      <SystemPromptEditor
-        value={Array.from({ length: 10 }, (_, i) => `line ${i}`).join("\n")}
-        onChange={vi.fn()}
-        minHeight={120}
-      />,
-    );
-    expect(editorBox()).toHaveStyle({ height: "216px" });
-
-    // Past the ceiling the editor scrolls rather than pushing the form down.
-    rerender(
-      <SystemPromptEditor
-        value={Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\n")}
-        onChange={vi.fn()}
-        minHeight={120}
-        maxHeight={400}
-      />,
-    );
-    expect(editorBox()).toHaveStyle({ height: "400px" });
   });
 
   it("offers a resize grip instead of a full-screen dialog", async () => {

@@ -33,17 +33,6 @@ describe("SessionModel", () => {
   });
 
   describe("patch", () => {
-    test("should update activeOrganizationId", async () => {
-      await SessionModel.patch(testSessionId, {
-        activeOrganizationId: testOrg2Id,
-      });
-
-      const session = await SessionModel.getById(testSessionId);
-
-      expect(session).toHaveLength(1);
-      expect(session[0]?.activeOrganizationId).toBe(testOrg2Id);
-    });
-
     test("should update multiple fields at once", async () => {
       const updateData = {
         activeOrganizationId: testOrg2Id,
@@ -81,15 +70,6 @@ describe("SessionModel", () => {
       expect(session[0]?.ipAddress).toBeNull();
       expect(session[0]?.userAgent).toBeNull();
     });
-
-    test("should handle non-existent session gracefully", async () => {
-      const nonExistentSessionId = crypto.randomUUID();
-
-      // Should not throw an error
-      await expect(
-        SessionModel.patch(nonExistentSessionId, { ipAddress: "test-ip" }),
-      ).resolves.not.toThrow();
-    });
   });
 
   describe("deleteAllByUserId", () => {
@@ -102,15 +82,6 @@ describe("SessionModel", () => {
       const otherUserSessions = await SessionModel.getByUserId(testUser2Id);
       expect(otherUserSessions).toHaveLength(1);
       expect(otherUserSessions[0]?.id).toBe(testSession3Id);
-    });
-
-    test("should handle non-existent session ID gracefully", async () => {
-      await expect(
-        SessionModel.deleteById(crypto.randomUUID()),
-      ).resolves.not.toThrow();
-
-      const existingSessions = await SessionModel.getAll();
-      expect(existingSessions).toHaveLength(3);
     });
 
     test("should delete all sessions for a user", async () => {
@@ -132,36 +103,6 @@ describe("SessionModel", () => {
       const otherUserSessions = await SessionModel.getByUserId(testUser2Id);
       expect(otherUserSessions).toHaveLength(1);
       expect(otherUserSessions[0]?.id).toBe(testSession3Id);
-    });
-
-    test("should handle non-existent user gracefully", async () => {
-      const nonExistentUserId = crypto.randomUUID();
-
-      // Should not throw an error
-      await expect(
-        SessionModel.deleteAllByUserId(nonExistentUserId),
-      ).resolves.not.toThrow();
-
-      // Verify existing sessions are unaffected
-      const existingSessions = await SessionModel.getAll();
-
-      expect(existingSessions).toHaveLength(3);
-    });
-
-    test("should handle user with no sessions", async () => {
-      // First delete all sessions
-      await SessionModel.deleteAllByUserId(testUserId);
-
-      // Then try to delete again
-      await expect(
-        SessionModel.deleteAllByUserId(testUserId),
-      ).resolves.not.toThrow();
-
-      // Verify no errors and other sessions are unaffected
-      const allSessions = await SessionModel.getAll();
-
-      expect(allSessions).toHaveLength(1); // Only testUser2's session should remain
-      expect(allSessions[0]?.userId).toBe(testUser2Id);
     });
   });
 

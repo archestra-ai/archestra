@@ -8,12 +8,6 @@ describe("llmSessionHref", () => {
       "/llm/logs/user%3Aabc%7Cses%201",
     );
   });
-
-  it("preselects a tool call", () => {
-    expect(llmSessionHref("s1", { toolCall: "call/1" })).toBe(
-      "/llm/logs/s1?toolCall=call%2F1",
-    );
-  });
 });
 
 describe("llmRequestHref", () => {

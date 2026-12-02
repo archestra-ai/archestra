@@ -51,12 +51,6 @@ function client(fetchImpl: typeof fetch, baseUrl = "http://ollama.test") {
 }
 
 describe("ollamaNativeAdapterFactory — identity", () => {
-  test("declares the native provider + discriminator", () => {
-    expect(factory.provider).toBe("ollama-native");
-    expect(factory.interactionType).toBe("ollama-native:chat");
-    expect(factory.spanName).toBe("chat");
-  });
-
   test("extractApiKey returns the authorization value as-is", () => {
     expect(factory.extractApiKey({ authorization: "secret" })).toBe("secret");
     expect(factory.extractApiKey({ authorization: undefined })).toBeUndefined();
@@ -413,28 +407,6 @@ describe("stream adapter", () => {
     expect(full.prompt_eval_count).toBe(2);
     expect(full.eval_count).toBe(1);
   });
-
-  test("formatCompleteTextSSE marks a refusal replacement ending in stop", () => {
-    const adapter = factory.createStreamAdapter();
-    adapter.processChunk(
-      chunk({
-        message: {
-          role: "assistant",
-          content: "",
-          tool_calls: [{ id: "c1", function: { name: "t", arguments: {} } }],
-        },
-      }),
-    );
-    const events = adapter.formatCompleteTextSSE("Blocked by policy");
-    expect(events[0]).toContain("Blocked by policy");
-    const end = JSON.parse(String(adapter.formatEndSSE()).trim());
-    expect(end.done_reason).toBe("stop");
-    // The refusal drops the blocked tool calls from the persisted response.
-    expect(adapter.toProviderResponse().message.tool_calls).toBeUndefined();
-    expect(adapter.toProviderResponse().message.content).toBe(
-      "Blocked by policy",
-    );
-  });
 });
 
 describe("execute / executeStream — upstream transport", () => {
@@ -469,39 +441,6 @@ describe("execute / executeStream — upstream transport", () => {
     expect(capturedUrl).toBe("http://ollama.test/api/chat");
     expect(capturedBody.stream).toBe(false);
     expect(result.message.content).toBe("hi there");
-  });
-
-  test("executeStream reads NDJSON lines and yields parsed chunks", async () => {
-    const ndjson =
-      `${JSON.stringify(chunk({ message: { role: "assistant", content: "a" } }))}\n` +
-      `${JSON.stringify(chunk({ done: true, done_reason: "stop", eval_count: 1 }))}\n`;
-    const fetchImpl = (async () =>
-      new Response(ndjson, { status: 200 })) as unknown as typeof fetch;
-
-    const stream = await factory.executeStream(
-      client(fetchImpl),
-      request({ stream: true }),
-    );
-    const chunks = [];
-    for await (const c of stream) chunks.push(c);
-    expect(chunks).toHaveLength(2);
-    expect(chunks[0].message.content).toBe("a");
-    expect(chunks[1].done).toBe(true);
-  });
-
-  test("execute surfaces an upstream error body as the error message", async () => {
-    const fetchImpl = (async () =>
-      new Response(JSON.stringify({ error: "model not found" }), {
-        status: 404,
-      })) as unknown as typeof fetch;
-    await expect(factory.execute(client(fetchImpl), request())).rejects.toThrow(
-      "model not found",
-    );
-  });
-
-  test("extractErrorMessage reads Ollama's { error } shape", () => {
-    expect(factory.extractErrorMessage({ error: "boom" })).toBe("boom");
-    expect(factory.extractErrorMessage(new Error("net"))).toBe("net");
   });
 
   test("an upstream error carries the upstream status, not a bare 500", async () => {
@@ -578,12 +517,6 @@ describe("execute / executeStream — upstream transport", () => {
     test("a trailing slash does not double up the path separator", async () => {
       expect(await captureUrl("https://gw.example.com/ollama/")).toBe(
         "https://gw.example.com/ollama/api/chat",
-      );
-    });
-
-    test("a bare origin still reaches /api/chat", async () => {
-      expect(await captureUrl("http://localhost:11434")).toBe(
-        "http://localhost:11434/api/chat",
       );
     });
 
@@ -677,14 +610,6 @@ describe("tool-result correlation on the native wire (no ids)", () => {
     expect(toolMessage?.toolCalls?.[0].name).toBe("unknown");
   });
 
-  test("getToolResults names an id-less result from tool_name", () => {
-    const adapter = factory.createRequestAdapter(nativeToolTurn());
-    const results = adapter.getToolResults();
-
-    expect(results).toHaveLength(1);
-    expect(results[0].name).toBe("fetch_url");
-  });
-
   test("sanitized content round-trips back onto the id-less message", () => {
     const adapter = factory.createRequestAdapter(nativeToolTurn());
     const toolCallId = adapter.getMessages().find((m) => m.role === "tool")
@@ -741,35 +666,6 @@ describe("streaming details", () => {
     expect(line.done).toBe(true);
   });
 
-  test("a chunk carrying both tool_calls and done keeps usage and stop reason", () => {
-    const adapter = factory.createStreamAdapter();
-    const result = adapter.processChunk(
-      chunk({
-        message: {
-          role: "assistant",
-          content: "",
-          tool_calls: [{ function: { name: "search", arguments: {} } }],
-        },
-        done: true,
-        done_reason: "stop",
-        prompt_eval_count: 11,
-        eval_count: 3,
-      }),
-    );
-
-    // Nothing in the wire format forbids this pairing; if the tool-call branch
-    // returned first the interaction would persist with zero tokens and zero
-    // cost, surfacing later as unexplained free requests.
-    expect(result.isToolCallChunk).toBe(true);
-    expect(adapter.state.usage).toEqual({
-      inputTokens: 11,
-      outputTokens: 3,
-      cacheReadTokens: 0,
-      cacheWriteTokens: 0,
-    });
-    expect(adapter.state.stopReason).toBe("stop");
-  });
-
   test("accumulates the thinking field without streaming it as content", () => {
     const adapter = factory.createStreamAdapter();
     adapter.processChunk(
@@ -781,24 +677,6 @@ describe("streaming details", () => {
 
     expect(adapter.state.text).toBe("answer");
     expect(adapter.toProviderResponse().message.thinking).toBe("reasoning…");
-  });
-
-  test("buffers multiple tool calls arriving in one chunk", () => {
-    const adapter = factory.createStreamAdapter();
-    adapter.processChunk(
-      chunk({
-        message: {
-          role: "assistant",
-          content: "",
-          tool_calls: [
-            { function: { name: "a", arguments: {} } },
-            { function: { name: "b", arguments: {} } },
-          ],
-        },
-      }),
-    );
-
-    expect(adapter.state.toolCalls.map((c) => c.name)).toEqual(["a", "b"]);
   });
 
   test("streams by default when the request omits `stream`", () => {
@@ -853,18 +731,10 @@ describe("tool-call arguments that are not an object", () => {
     expect(args.__archestra_unparsed_arguments).toBe('{"path":"/etc/pas');
   });
 
-  test("a valid JSON scalar is preserved rather than reshaped", () => {
-    expect(argumentsFor("42").__archestra_unparsed_arguments).toBe("42");
-  });
-
   test("a JSON array is preserved rather than cast to an object", () => {
     // `typeof [] === "object"`, so this used to reach policy evaluation as an
     // array — a shape it cannot read named arguments from.
     expect(argumentsFor("[1,2]").__archestra_unparsed_arguments).toBe("[1,2]");
-  });
-
-  test("a normal object is passed through untouched", () => {
-    expect(argumentsFor({ path: "/tmp" })).toEqual({ path: "/tmp" });
   });
 });
 

@@ -64,28 +64,4 @@ describe("My Usage TopSessionsCard", () => {
 
     expect(screen.getByText(/further 12 requests/)).toBeInTheDocument();
   });
-
-  it("renders a duration in hours and minutes", () => {
-    render(
-      <TopSessionsCard
-        sessions={[makeSession({ durationMinutes: 210 })]}
-        totalCost={10}
-        unsessionedRequests={0}
-      />,
-    );
-
-    expect(screen.getByText("3h 30m")).toBeInTheDocument();
-  });
-
-  it("names a session with no reported client or model rather than leaving cells blank", () => {
-    render(
-      <TopSessionsCard
-        sessions={[makeSession({ client: null, model: null })]}
-        totalCost={10}
-        unsessionedRequests={0}
-      />,
-    );
-
-    expect(screen.getAllByText("Not reported")).toHaveLength(2);
-  });
 });

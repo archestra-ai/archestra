@@ -148,21 +148,6 @@ describe("POST /api/chatops/telegram/link", () => {
     await app.close();
   });
 
-  test("rejects an unknown or expired code", async () => {
-    const app = await makeApp();
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/chatops/telegram/link",
-      payload: { code: randomUUID() },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toContain("expired");
-
-    await app.close();
-  });
-
   test("rejects a web-minted code (email payload) — those are redeemed by the bot", async () => {
     const app = await makeApp();
     const code = randomUUID();

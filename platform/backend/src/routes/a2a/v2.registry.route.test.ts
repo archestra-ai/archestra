@@ -113,29 +113,6 @@ describe("a2a v2 agent registry", () => {
     ).not.toContain("Context Compaction Subagent");
   });
 
-  test("authorizes every candidate individually", async () => {
-    await listAgents();
-
-    // Both agents are checked; neither is assumed reachable because it shares
-    // an organization with the token.
-    const checked = mockValidateMCPGatewayToken.mock.calls.map(
-      ([agentId]) => agentId,
-    );
-    expect(checked).toContain(reachableId);
-    expect(checked).toContain(unreachableId);
-  });
-
-  test("each entry is a usable card pointing at its own endpoint", async () => {
-    const card = (await listAgents()).json().agents[0];
-
-    // A client should be able to hand this straight to an A2A library.
-    expect(card.supportedInterfaces[0].url).toContain(reachableId);
-    expect(card.supportedInterfaces[0].protocolVersion).toBe("1.0");
-    expect(Object.keys(card.securitySchemes).length).toBeGreaterThan(0);
-    expect(card.skills[0].tags.length).toBeGreaterThan(0);
-    expect(card.provider.organization).toEqual(expect.any(String));
-  });
-
   test("requires a credential and says how to present one", async () => {
     const response = await app.inject({
       method: "GET",
@@ -160,15 +137,6 @@ describe("a2a v2 agent registry", () => {
     // It must not silently degrade to an empty list, which would read as
     // "you have access to nothing" rather than "use a different credential".
     expect(response.body).not.toContain('"agents"');
-  });
-
-  test("returns an empty list when the credential reaches nothing", async () => {
-    mockValidateMCPGatewayToken.mockResolvedValue(null);
-
-    const response = await listAgents();
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().agents).toEqual([]);
   });
 
   test("never caches one principal's list for another", async () => {

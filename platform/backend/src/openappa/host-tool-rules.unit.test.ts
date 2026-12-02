@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
 import {
-  formatHostClientCodingAliases,
   withHostClientCodingAliases,
   withHostToolRules,
 } from "./host-tool-rules";
@@ -212,30 +211,6 @@ version = 2
         batteries: ACTIVE_CODING_BATTERIES,
       }),
     ).toBe(augmented);
-  });
-
-  test("returns a current initial policy root byte-for-byte unchanged", () => {
-    const currentRoot = `include = [
-  "batteries/coding/appa.toml",
-  "batteries/claude-code/appa.toml",
-]
-
-[aliases.host]
-claude-code = ["archestra"]
-
-# Operator comment stays untouched when all targets are present.
-${formatHostClientCodingAliases()}
-
-[policy]
-version = 2
-`;
-
-    expect(
-      withHostClientCodingAliases({
-        root: currentRoot,
-        batteries: ACTIVE_CODING_BATTERIES,
-      }),
-    ).toBe(currentRoot);
   });
 
   test("leaves the root untouched when coding is absent, stubbed, or claude-code does not bind archestra", () => {

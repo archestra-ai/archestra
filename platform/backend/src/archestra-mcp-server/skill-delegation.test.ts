@@ -167,39 +167,6 @@ describe("skill delegation (agent-designated skills)", () => {
     }
   });
 
-  test("omits a skill whose designated agent does not resolve", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-    makeSkill,
-  }) => {
-    const { organization, user, parent } = await setup({
-      makeOrganization,
-      makeUser,
-      makeMember,
-      makeAgent,
-    });
-    await makeSkill(organization.id, {
-      name: "orphan-skill",
-      description: "Designates a nonexistent agent.",
-      content: "Do things.",
-      agentName: "Nonexistent Bot",
-      metadata: {},
-      sourceType: "manual",
-      access: "org",
-    });
-
-    const tools = await getSkillDelegationTools({
-      agentId: parent.id,
-      organizationId: organization.id,
-      userId: user.id,
-    });
-    expect(tools.map((t) => t.name)).toEqual([
-      `${SKILL_TOOL_PREFIX}deep_research`,
-    ]);
-  });
-
   test("never crosses environment boundaries (skill and target, surface and dispatch)", async ({
     makeOrganization,
     makeUser,

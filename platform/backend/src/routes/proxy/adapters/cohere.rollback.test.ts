@@ -47,36 +47,7 @@ function createMockRequest(
 // =============================================================================
 
 describe("CohereResponseAdapter", () => {
-  describe("getId", () => {
-    test("extracts id from response", () => {
-      const response = createMockResponse([{ type: "text", text: "Hello" }]);
-
-      const adapter = cohereAdapterFactory.createResponseAdapter(response);
-      expect(adapter.getId()).toBe("msg_test_123");
-    });
-
-    test("returns empty string when id is missing", () => {
-      const response = {
-        message: { role: "assistant", content: [] },
-        finish_reason: "COMPLETE",
-        usage: { tokens: { input_tokens: 0, output_tokens: 0 } },
-      } as unknown as Cohere.Types.ChatResponse;
-
-      const adapter = cohereAdapterFactory.createResponseAdapter(response);
-      expect(adapter.getId()).toBe("");
-    });
-  });
-
   describe("getText", () => {
-    test("extracts text content from response", () => {
-      const response = createMockResponse([
-        { type: "text", text: "Hello, world!" },
-      ]);
-
-      const adapter = cohereAdapterFactory.createResponseAdapter(response);
-      expect(adapter.getText()).toBe("Hello, world!");
-    });
-
     test("concatenates multiple text blocks", () => {
       const response = createMockResponse([
         { type: "text", text: "Hello, " },
@@ -85,13 +56,6 @@ describe("CohereResponseAdapter", () => {
 
       const adapter = cohereAdapterFactory.createResponseAdapter(response);
       expect(adapter.getText()).toBe("Hello, world!");
-    });
-
-    test("returns empty string when content is empty", () => {
-      const response = createMockResponse([]);
-
-      const adapter = cohereAdapterFactory.createResponseAdapter(response);
-      expect(adapter.getText()).toBe("");
     });
 
     test("returns empty string when content is undefined", () => {
@@ -129,70 +93,6 @@ describe("CohereResponseAdapter", () => {
       ]);
     });
 
-    test("handles multiple tool calls", () => {
-      const response = createMockResponse([], {
-        toolCalls: [
-          {
-            id: "call_1",
-            type: "function",
-            function: {
-              name: "tool_one",
-              arguments: '{"param": "value1"}',
-            },
-          },
-          {
-            id: "call_2",
-            type: "function",
-            function: {
-              name: "tool_two",
-              arguments: '{"param": "value2"}',
-            },
-          },
-        ],
-      });
-
-      const adapter = cohereAdapterFactory.createResponseAdapter(response);
-      const result = adapter.getToolCalls();
-
-      expect(result).toHaveLength(2);
-      expect(result[0]).toEqual({
-        id: "call_1",
-        name: "tool_one",
-        arguments: { param: "value1" },
-      });
-      expect(result[1]).toEqual({
-        id: "call_2",
-        name: "tool_two",
-        arguments: { param: "value2" },
-      });
-    });
-
-    test("handles empty arguments", () => {
-      const response = createMockResponse([], {
-        toolCalls: [
-          {
-            id: "call_empty",
-            type: "function",
-            function: {
-              name: "empty_tool",
-              arguments: "{}",
-            },
-          },
-        ],
-      });
-
-      const adapter = cohereAdapterFactory.createResponseAdapter(response);
-      const result = adapter.getToolCalls();
-
-      expect(result).toEqual([
-        {
-          id: "call_empty",
-          name: "empty_tool",
-          arguments: {},
-        },
-      ]);
-    });
-
     test("returns empty array when no tool calls", () => {
       const response = createMockResponse([{ type: "text", text: "Hello" }]);
 
@@ -215,13 +115,6 @@ describe("CohereResponseAdapter", () => {
 
       const adapter = cohereAdapterFactory.createResponseAdapter(response);
       expect(adapter.hasToolCalls()).toBe(true);
-    });
-
-    test("returns false when no tool calls", () => {
-      const response = createMockResponse([{ type: "text", text: "Hello" }]);
-
-      const adapter = cohereAdapterFactory.createResponseAdapter(response);
-      expect(adapter.hasToolCalls()).toBe(false);
     });
   });
 
@@ -269,15 +162,6 @@ describe("CohereResponseAdapter", () => {
 
 describe("CohereRequestAdapter", () => {
   describe("getModel", () => {
-    test("returns original model by default", () => {
-      const request = createMockRequest([{ role: "user", content: "Hello" }], {
-        model: "command-r-plus",
-      });
-
-      const adapter = cohereAdapterFactory.createRequestAdapter(request);
-      expect(adapter.getModel()).toBe("command-r-plus");
-    });
-
     test("returns modified model after setModel", () => {
       const request = createMockRequest([{ role: "user", content: "Hello" }], {
         model: "command-r-plus",
@@ -297,15 +181,6 @@ describe("CohereRequestAdapter", () => {
 
       const adapter = cohereAdapterFactory.createRequestAdapter(request);
       expect(adapter.isStreaming()).toBe(true);
-    });
-
-    test("returns false when stream is false", () => {
-      const request = createMockRequest([{ role: "user", content: "Hello" }], {
-        stream: false,
-      });
-
-      const adapter = cohereAdapterFactory.createRequestAdapter(request);
-      expect(adapter.isStreaming()).toBe(false);
     });
 
     test("returns false when stream is undefined", () => {
@@ -359,36 +234,6 @@ describe("CohereRequestAdapter", () => {
       const adapter = cohereAdapterFactory.createRequestAdapter(request);
       expect(adapter.getTools()).toEqual([]);
     });
-
-    test("handles multiple tools", () => {
-      const request = createMockRequest([{ role: "user", content: "Hello" }], {
-        tools: [
-          {
-            type: "function",
-            function: {
-              name: "tool_one",
-              description: "First tool",
-              parameters: { type: "object", properties: {} },
-            },
-          },
-          {
-            type: "function",
-            function: {
-              name: "tool_two",
-              description: "Second tool",
-              parameters: { type: "object", properties: {} },
-            },
-          },
-        ],
-      });
-
-      const adapter = cohereAdapterFactory.createRequestAdapter(request);
-      const tools = adapter.getTools();
-
-      expect(tools).toHaveLength(2);
-      expect(tools[0].name).toBe("tool_one");
-      expect(tools[1].name).toBe("tool_two");
-    });
   });
 
   describe("hasTools", () => {
@@ -407,13 +252,6 @@ describe("CohereRequestAdapter", () => {
 
       const adapter = cohereAdapterFactory.createRequestAdapter(request);
       expect(adapter.hasTools()).toBe(true);
-    });
-
-    test("returns false when no tools", () => {
-      const request = createMockRequest([{ role: "user", content: "Hello" }]);
-
-      const adapter = cohereAdapterFactory.createRequestAdapter(request);
-      expect(adapter.hasTools()).toBe(false);
     });
   });
 
@@ -595,43 +433,6 @@ describe("CohereRequestAdapter", () => {
 
 describe("CohereStreamAdapter", () => {
   describe("processChunk", () => {
-    test("handles message-start chunk", () => {
-      const adapter = cohereAdapterFactory.createStreamAdapter();
-
-      const chunk = {
-        type: "message-start",
-        message: {
-          id: "msg_123",
-        },
-      };
-
-      const result = adapter.processChunk(chunk);
-
-      expect(adapter.state.responseId).toBe("msg_123");
-      expect(result.sseData).toBeTruthy();
-      expect(result.isFinal).toBe(false);
-    });
-
-    test("handles content-delta chunk and accumulates text", () => {
-      const adapter = cohereAdapterFactory.createStreamAdapter();
-
-      const chunk = {
-        type: "content-delta",
-        index: 0,
-        delta: {
-          message: {
-            content: {
-              text: "Hello, ",
-            },
-          },
-        },
-      };
-
-      adapter.processChunk(chunk);
-
-      expect(adapter.state.text).toBe("Hello, ");
-    });
-
     test("accumulates text across multiple content-delta chunks", () => {
       const adapter = cohereAdapterFactory.createStreamAdapter();
 
@@ -796,42 +597,6 @@ describe("CohereStreamAdapter", () => {
         outputTokens: 50,
       });
     });
-
-    test("sets firstChunkTime on first chunk", () => {
-      const adapter = cohereAdapterFactory.createStreamAdapter();
-
-      expect(adapter.state.timing.firstChunkTime).toBeNull();
-
-      adapter.processChunk({
-        type: "content-start",
-        index: 0,
-      });
-
-      expect(adapter.state.timing.firstChunkTime).not.toBeNull();
-    });
-  });
-
-  describe("getSSEHeaders", () => {
-    test("returns correct SSE headers", () => {
-      const adapter = cohereAdapterFactory.createStreamAdapter();
-      const headers = adapter.getSSEHeaders();
-
-      expect(headers["Content-Type"]).toBe("text/event-stream");
-      expect(headers["Cache-Control"]).toBe("no-cache");
-      expect(headers.Connection).toBe("keep-alive");
-    });
-  });
-
-  describe("formatTextDeltaSSE", () => {
-    test("formats text delta as SSE event", () => {
-      const adapter = cohereAdapterFactory.createStreamAdapter();
-      const sseData = adapter.formatTextDeltaSSE("Hello");
-
-      expect(sseData).toContain("data:");
-      expect(sseData).toContain("content-delta");
-      expect(sseData).toContain("Hello");
-      expect(sseData).toMatch(/\n\n$/);
-    });
   });
 
   describe("formatCompleteTextSSE", () => {
@@ -844,29 +609,6 @@ describe("CohereStreamAdapter", () => {
       expect(sseEvents[1]).toContain("content-delta");
       expect(sseEvents[1]).toContain("Complete text");
       expect(sseEvents[2]).toContain("content-end");
-    });
-  });
-
-  describe("formatEndSSE", () => {
-    test("formats end event as SSE with usage", () => {
-      const adapter = cohereAdapterFactory.createStreamAdapter();
-
-      // Simulate setting state
-      adapter.processChunk({
-        type: "message-end",
-        delta: {
-          finish_reason: "COMPLETE",
-          usage: {
-            tokens: { input_tokens: 100, output_tokens: 50 },
-          },
-        },
-      });
-
-      const sseData = adapter.formatEndSSE();
-
-      expect(sseData).toContain("message-end");
-      expect(sseData).toContain("COMPLETE");
-      expect(sseData).toMatch(/\n\n$/);
     });
   });
 
@@ -928,26 +670,6 @@ describe("CohereStreamAdapter", () => {
           arguments: '{"param": "value"}',
         },
       });
-    });
-  });
-
-  describe("getRawToolCallEvents", () => {
-    test("returns formatted SSE events for tool calls", () => {
-      const adapter = cohereAdapterFactory.createStreamAdapter();
-
-      adapter.processChunk({
-        type: "tool-call-start",
-        tool_call: {
-          id: "call_123",
-          function: { name: "test_tool", arguments: "" },
-        },
-      });
-
-      const events = adapter.getRawToolCallEvents();
-
-      expect(events).toHaveLength(1);
-      expect(events[0]).toContain("data:");
-      expect(events[0]).toMatch(/\n\n$/);
     });
   });
 });

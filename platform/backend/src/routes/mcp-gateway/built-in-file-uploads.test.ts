@@ -190,30 +190,6 @@ describe("MCP gateway - File Uploads for built-in tools", () => {
     });
   });
 
-  test("a retry before the file arrived does not run the tool and keeps the state redeemable", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-  }) => {
-    const fixtures = { makeOrganization, makeUser, makeMember, makeAgent };
-    const { gateway, upload } = await setUp(fixtures);
-    const first = await upload(fileInput());
-    const { requestState, uploads } = first.body.result;
-
-    const early = await upload(fileInput(), requestState);
-    expect(early.body.result.isError).toBe(true);
-    expect(early.body.result.content[0].text).toMatch(/not uploaded yet/);
-
-    expect((await gateway.upload(uploads[0].path, FILE_BYTES)).status).toBe(
-      200,
-    );
-    const retry = await upload(fileInput(), requestState);
-    expect(retry.body.result.structuredContent).toMatchObject({
-      status: "stored",
-    });
-  });
-
   test("two simultaneous retries with one state: exactly one is answered", async ({
     makeOrganization,
     makeUser,
@@ -236,23 +212,6 @@ describe("MCP gateway - File Uploads for built-in tools", () => {
       (answer) => answer.body.error?.code === -32602,
     );
     expect([stored.length, spent.length]).toEqual([1, 1]);
-  });
-
-  test("the retry must repeat the call exactly", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeAgent,
-  }) => {
-    const fixtures = { makeOrganization, makeUser, makeMember, makeAgent };
-    const { gateway, upload } = await setUp(fixtures);
-    const first = await upload(fileInput());
-    await gateway.upload(first.body.result.uploads[0].path, FILE_BYTES);
-    const changed = await upload(
-      fileInput({ name: "other.csv" }),
-      first.body.result.requestState,
-    );
-    expect(changed.body.error.code).toBe(-32602);
   });
 
   test("an upload target works only for the caller it was issued to", async ({

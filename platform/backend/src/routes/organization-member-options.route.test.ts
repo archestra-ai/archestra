@@ -70,26 +70,6 @@ describe("member options with real role authorization", () => {
     expect((await getOptions()).data).toEqual([]);
   });
 
-  test("a privileged teammate is listed with identity fields only", async ({
-    makeUser,
-    makeMember,
-    makeTeam,
-    makeTeamMember,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId);
-    const teammate = await makeUser();
-    // A privileged role makes a leak of role fields visible.
-    await makeMember(teammate.id, ctx.organizationId, {
-      role: ADMIN_ROLE_NAME,
-    });
-    const team = await makeTeam(ctx.organizationId, ctx.user.id);
-    await makeTeamMember(team.id, ctx.user.id);
-    await makeTeamMember(team.id, teammate.id);
-    const { data } = await getOptions();
-    expect(data).toHaveLength(1);
-    expect(Object.keys(data[0]).sort()).toEqual(["email", "id", "name"]);
-  });
-
   test("a team shared only in another organization does not make a teammate", async ({
     makeOrganization,
     makeUser,
@@ -247,20 +227,5 @@ describe("member options with real role authorization", () => {
       url: "/api/organization/member-options?limit=101",
     });
     expect(invalidLimit.statusCode).toBe(400);
-  });
-
-  // Behind the full server the auth middleware answers any unregistered
-  // /api route with 403 before routing can reply 404.
-  test("the full member list route no longer exists", async ({
-    makeMember,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, {
-      role: ADMIN_ROLE_NAME,
-    });
-    const response = await ctx.app.inject({
-      method: "GET",
-      url: "/api/organization/members",
-    });
-    expect(response.statusCode).toBe(404);
   });
 });

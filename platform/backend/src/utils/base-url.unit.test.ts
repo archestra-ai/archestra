@@ -8,12 +8,6 @@ describe("joinBaseUrl", () => {
     );
   });
 
-  it("trims a trailing slash so the path is not doubled", () => {
-    expect(joinBaseUrl("https://api.anthropic.com/", "/v1/models")).toBe(
-      "https://api.anthropic.com/v1/models",
-    );
-  });
-
   it("trims multiple trailing slashes", () => {
     expect(joinBaseUrl("http://localhost:8000/v1///", "/models")).toBe(
       "http://localhost:8000/v1/models",

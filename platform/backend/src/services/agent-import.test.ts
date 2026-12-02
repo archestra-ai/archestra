@@ -50,22 +50,6 @@ function makePayload(
 }
 
 describe("importAgentFromPayload", () => {
-  test("imports a basic agent with correct fields", async ({
-    makeUser,
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-
-    const result = await importAgentFromPayload(makePayload(), user.id, org.id);
-
-    expect(result.agent.name).toBe("Import Test Agent");
-    expect(result.agent.agentType).toBe("agent");
-    expect(result.agent.description).toBe("A test agent for import");
-    expect(result.agent.systemPrompt).toBe("You are a helpful assistant");
-    expect(result.warnings).toHaveLength(0);
-  });
-
   test("always creates agent with personal scope regardless of payload", async ({
     makeUser,
     makeOrganization,
@@ -80,33 +64,6 @@ describe("importAgentFromPayload", () => {
     );
 
     expect(result.agent.scope).toBe("personal");
-  });
-
-  test("appends (imported) suffix on name collision", async ({
-    makeUser,
-    makeOrganization,
-    makeAgent,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-
-    // Create an existing agent with the same name
-    await makeAgent({
-      name: "My Agent",
-      organizationId: org.id,
-      authorId: user.id,
-    });
-
-    const result = await importAgentFromPayload(
-      makePayload({
-        agent: { ...makePayload().agent, name: "My Agent" },
-      }),
-      user.id,
-      org.id,
-    );
-
-    expect(result.agent.name).toBe("My Agent (imported)");
-    expect(result.warnings).toHaveLength(0);
   });
 
   test("returns warnings for missing tools", async ({

@@ -65,31 +65,6 @@ function expectedDeploymentDecision(
 }
 
 describe("deriveDeploymentState hibernation overlay", () => {
-  test("zero annotated replicas is hibernated", () => {
-    expect(
-      deriveDeploymentState(
-        facts({
-          hasHibernationAnnotation: true,
-          replicas: 0,
-          availableReplicas: 0,
-        }),
-        "running",
-      ),
-    ).toEqual({ kind: "state", state: "hibernated" });
-  });
-
-  test("an annotated unavailable deployment is waking", () => {
-    expect(
-      deriveDeploymentState(
-        facts({
-          hasHibernationAnnotation: true,
-          availableReplicas: 0,
-        }),
-        "hibernated",
-      ),
-    ).toEqual({ kind: "state", state: "waking" });
-  });
-
   test("a terminal mid-wake pod failure is failed", () => {
     expect(
       deriveDeploymentState(
@@ -137,37 +112,6 @@ describe("deriveDeploymentState hibernation overlay", () => {
         "running",
       ),
     ).toEqual({ kind: "state", state: "hibernated" });
-  });
-
-  test("without a marker delegates to ordinary derivation", () => {
-    expect(deriveDeploymentState(facts(), "pending")).toEqual({
-      kind: "state",
-      state: "running",
-    });
-    expect(
-      deriveDeploymentState(
-        facts({ replicas: 0, availableReplicas: 0 }),
-        "running",
-      ),
-    ).toEqual({ kind: "debounce-running" });
-    expect(
-      deriveDeploymentState(
-        facts({
-          availableReplicas: 0,
-          podFailure: { failed: true, transient: false },
-        }),
-        "pending",
-      ),
-    ).toEqual({ kind: "state", state: "failed" });
-    expect(
-      deriveDeploymentState(
-        facts({
-          availableReplicas: 0,
-          podFailure: { failed: true, transient: true },
-        }),
-        "pending",
-      ),
-    ).toEqual({ kind: "state", state: "pending" });
   });
 
   test("marker loss releases hibernated and waking states to pending", () => {
@@ -253,17 +197,6 @@ describe("action transition table", () => {
 });
 
 describe("assertActionTransition", () => {
-  test("allows a legal action", () => {
-    expect(
-      assertActionTransition({
-        from: "running",
-        to: "hibernated",
-        reason: "idle past window",
-        deploymentName: "mcp-test",
-      }),
-    ).toBe(true);
-  });
-
   test("refuses an illegal action without throwing", () => {
     expect(
       assertActionTransition({

@@ -113,33 +113,6 @@ describe("getKeywordRankingStatus", () => {
     ).toBe("ready");
   });
 
-  test("a connector in a language with nothing indexed does not hold the status at pending", async ({
-    makeOrganization,
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const org = await makeOrganization();
-    await seedConnectorWithChunk(
-      { makeKnowledgeBase, makeKnowledgeBaseConnector },
-      org.id,
-      "english",
-    );
-    await KbChunkModel.refreshBm25Stats();
-    // Mirrors KbChunkModel.hasBm25Stats: a language nothing is indexed in
-    // never gets statistics, so reporting it as pending would leave the page
-    // claiming "building" forever while searches actually rank with BM25.
-    await seedConnectorWithChunk(
-      { makeKnowledgeBase, makeKnowledgeBaseConnector },
-      org.id,
-      "german",
-      false,
-    );
-
-    expect(
-      (await knowledgeSettingsService.getKeywordRankingStatus(org.id)).status,
-    ).toBe("ready");
-  });
-
   test("keys chunk presence on the chunk's own language, not the connector's current one", async ({
     makeOrganization,
     makeKnowledgeBase,

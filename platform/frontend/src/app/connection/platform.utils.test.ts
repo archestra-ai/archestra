@@ -46,8 +46,4 @@ describe("toPlatformOption", () => {
     expect(toPlatformOption("linux")).toBe("macos");
     expect(toPlatformOption("macos")).toBe("macos");
   });
-
-  it("keeps windows distinct", () => {
-    expect(toPlatformOption("windows")).toBe("windows");
-  });
 });

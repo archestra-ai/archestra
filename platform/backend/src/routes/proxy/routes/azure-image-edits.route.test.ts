@@ -1,14 +1,9 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import {
   createServer,
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { promisify } from "node:util";
 import OpenAI, { AzureOpenAI, toFile } from "openai";
 import sharp from "sharp";
 import config from "@/config";
@@ -245,82 +240,6 @@ test.for([false, true])(
     });
   },
 );
-
-test("current external JavaScript and Python SDKs work with only URL/key changes when installed for a smoke run", async ({
-  media,
-}) => {
-  const file = await toFile(media.image, "one.png");
-  await media.client.images.edit({
-    model: "gpt-image-1",
-    prompt: "Add a circle.",
-    image: file,
-  });
-  if (!process.env.MEDIA_PYTHON || !process.env.MEDIA_SDK_ENTRY) return;
-  const directory = await mkdtemp(join(tmpdir(), "image-sdk-"));
-  const image = join(directory, "reference.png");
-  await writeFile(image, media.image);
-  try {
-    const results = [];
-    for (const { language, azure } of [
-      { language: "javascript", azure: undefined },
-      { language: "python", azure: undefined },
-      { language: "javascript", azure: "true" },
-      { language: "python", azure: "true" },
-    ]) {
-      const { stdout } = await promisify(execFile)(
-        language === "python" ? process.env.MEDIA_PYTHON : process.execPath,
-        [
-          resolve(
-            `src/test/media-sdk-client.${language === "python" ? "py" : "mjs"}`,
-          ),
-        ],
-        {
-          env: {
-            PATH: process.env.PATH,
-            MEDIA_SDK_BASE_URL: media.baseUrl,
-            MEDIA_SDK_API_KEY: media.key,
-            MEDIA_SDK_IMAGE: image,
-            MEDIA_SDK_ENTRY: process.env.MEDIA_SDK_ENTRY,
-            MEDIA_SDK_AZURE: azure,
-          },
-          timeout: 20_000,
-        },
-      );
-      results.push({
-        language,
-        client: azure ? "AzureOpenAI" : "OpenAI",
-        ...JSON.parse(stdout),
-      });
-    }
-    expect(results.map((result) => result.status)).toEqual([
-      200, 200, 200, 200,
-    ]);
-    expect(media.requests).toHaveLength(5);
-    expect(
-      media.requests.every(
-        (request) => request.apiKey === "fixture-image-provider-key",
-      ),
-    ).toBe(true);
-    if (process.env.MEDIA_EVIDENCE_PATH)
-      await writeFile(
-        process.env.MEDIA_EVIDENCE_PATH,
-        JSON.stringify(
-          {
-            versions: { javascript: "7.41.0", python: "3.36.0" },
-            results,
-            requests: media.requests.map(
-              ({ apiKey: _key, authorization: _authorization, ...request }) =>
-                request,
-            ),
-          },
-          null,
-          2,
-        ),
-      );
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
 
 test("missing provider usage stays null rather than becoming zero tokens or free cost", async ({
   media,

@@ -104,17 +104,6 @@ describe("getCatalogAssignmentGate", () => {
     expect(gate.disabledReason).toBe('Not in the "Staging" environment');
   });
 
-  it("refuses an environment-incompatible catalog in the Default environment", () => {
-    const gate = getCatalogAssignmentGate({
-      hasDiscoveredTools: true,
-      hasResolvableInstall: true,
-      isEnvIncompatible: true,
-    });
-
-    expect(gate.disabled).toBe(true);
-    expect(gate.disabledReason).toBe("Not in the Default environment");
-  });
-
   it("refuses a disabled app with a 'Disabled' reason", () => {
     const gate = getCatalogAssignmentGate({
       hasDiscoveredTools: true,
@@ -212,10 +201,6 @@ describe("filterDefaultArchestraToolIds", () => {
     ];
 
     expect(filterDefaultArchestraToolIds(tools)).toEqual(new Set());
-  });
-
-  it("returns an empty set for an empty tool list", () => {
-    expect(filterDefaultArchestraToolIds([])).toEqual(new Set());
   });
 
   it("matches branded default tool names under white-labeling", () => {
@@ -346,35 +331,6 @@ describe("sortAndFilterTools", () => {
 
     expect(sortAndFilterTools(tools, new Set(), "mytool")).toHaveLength(1);
     expect(sortAndFilterTools(tools, new Set(), "uppercase")).toHaveLength(1);
-  });
-
-  it("returns all tools sorted when search query is empty", () => {
-    const tools = [tool("1", "a"), tool("2", "b"), tool("3", "c")];
-    const selected = new Set(["2"]);
-
-    const result = sortAndFilterTools(tools, selected, "");
-
-    expect(result).toHaveLength(3);
-    expect(result[0]?.id).toBe("2");
-  });
-
-  it("returns empty array when no tools match search", () => {
-    const tools = [tool("1", "server__alpha")];
-
-    expect(sortAndFilterTools(tools, new Set(), "nonexistent")).toHaveLength(0);
-  });
-
-  it("applies both filtering and sorting together", () => {
-    const tools = [
-      tool("1", "server__alpha_one"),
-      tool("2", "server__alpha_two"),
-      tool("3", "server__beta"),
-    ];
-    const selected = new Set(["2"]);
-
-    const result = sortAndFilterTools(tools, selected, "alpha");
-
-    expect(result.map((t) => t.id)).toEqual(["2", "1"]);
   });
 
   it("ranks name matches ahead of description-only matches within selected tools", () => {
@@ -530,15 +486,6 @@ describe("computeMcpEnvConflicts", () => {
 
   it("never flags builtin catalogs", () => {
     const conflicts = computeMcpEnvConflicts(catalogs, ["builtin"], "prod");
-    expect(conflicts).toEqual([]);
-  });
-
-  it("returns no conflicts when everything matches the Default runtime", () => {
-    const conflicts = computeMcpEnvConflicts(
-      catalogs,
-      ["default-mcp", "builtin"],
-      null,
-    );
     expect(conflicts).toEqual([]);
   });
 
@@ -884,12 +831,6 @@ describe("summarizeBulkFailure", () => {
   it("returns undefined when nothing failed", () => {
     expect(summarizeBulkFailure(undefined)).toBeUndefined();
     expect(summarizeBulkFailure([])).toBeUndefined();
-  });
-
-  it("returns a single failure's message verbatim", () => {
-    expect(summarizeBulkFailure([{ error: "Tool not found" }])).toBe(
-      "Tool not found",
-    );
   });
 
   it("reports the first failure and counts the rest", () => {

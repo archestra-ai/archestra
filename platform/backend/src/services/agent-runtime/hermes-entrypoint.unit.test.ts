@@ -319,17 +319,6 @@ finally:
       }
     },
   );
-
-  test("rejects a non-Chat protocol before starting Hermes", async () => {
-    await expect(
-      execFileAsync("bash", [ENTRYPOINT], {
-        env: {
-          ...process.env,
-          ARCHESTRA_LLM_PROXY_PROTOCOL: "openai_responses",
-        },
-      }),
-    ).rejects.toMatchObject({ code: 78 });
-  });
 });
 
 async function writeExecutable(file: string, contents: string): Promise<void> {

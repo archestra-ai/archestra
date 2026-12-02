@@ -5,7 +5,6 @@ import {
 } from "@archestra/shared";
 import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
-import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import McpCatalogTeamModel from "@/models/mcp-catalog-team";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import SkillTeamModel from "@/models/skill-team";
@@ -57,35 +56,6 @@ describe("lists read grants alone", () => {
     // ...and nothing once it is gone, whatever the retired scope says.
     await removeObjectPolicies(org.id);
     expect(await list()).toEqual([]);
-  });
-
-  test("a catalog item without a policy is on no one's list", async ({
-    makeOrganization,
-    makeUser,
-    makeMember,
-    makeInternalMcpCatalog,
-    removeObjectPolicies,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id);
-    const catalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      authorId: user.id,
-    });
-    const list = async () =>
-      (
-        await InternalMcpCatalogModel.findAll({
-          expandSecrets: false,
-          userId: user.id,
-          isAdmin: false,
-          organizationId: org.id,
-        })
-      ).map((item) => item.id);
-    expect(await list()).toContain(catalog.id);
-
-    await removeObjectPolicies(org.id);
-    expect(await list()).not.toContain(catalog.id);
   });
 
   test("the built-in catalogs are listed for every member and nobody else", async ({

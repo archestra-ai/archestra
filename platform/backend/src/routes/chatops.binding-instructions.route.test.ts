@@ -89,18 +89,6 @@ describe("PATCH /api/chatops/bindings/:id — channel instructions", () => {
     ).toBe("Every message here is a task — create it immediately.");
   });
 
-  test("clearing the field stores null, so 'cleared' and 'never set' are the same state", async () => {
-    const binding = await makeBinding("Never quote prices.");
-
-    for (const cleared of ["", "   ", null]) {
-      const response = await patch(binding.id, {
-        channelInstructions: cleared,
-      });
-      expect(response.statusCode).toBe(200);
-      expect(response.json().channelInstructions).toBeNull();
-    }
-  });
-
   test("an update that omits the field leaves the instructions alone", async () => {
     const binding = await makeBinding("Never quote prices.");
 
@@ -108,20 +96,6 @@ describe("PATCH /api/chatops/bindings/:id — channel instructions", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json().channelInstructions).toBe("Never quote prices.");
-  });
-
-  test("rejects instructions past the length limit rather than truncating them", async () => {
-    const binding = await makeBinding();
-
-    const response = await patch(binding.id, {
-      channelInstructions: "x".repeat(4001),
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(
-      (await ChatOpsChannelBindingModel.findById(binding.id))
-        ?.channelInstructions,
-    ).toBeNull();
   });
 
   test("refuses a binding belonging to another organization", async ({

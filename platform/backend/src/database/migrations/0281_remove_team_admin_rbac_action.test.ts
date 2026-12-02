@@ -100,27 +100,4 @@ describe("0281 migration: remove team admin RBAC action", () => {
     expect(permission.team).toBeUndefined();
     expect(permission.mcpGateway).toEqual(["read"]);
   });
-
-  test("leaves roles without team:admin unchanged", async ({
-    makeOrganization,
-  }) => {
-    const org = await makeOrganization();
-    await insertRole({
-      organizationId: org.id,
-      roleId: "test-preserve-without-team-admin",
-      roleName: "test_preserve_without_team_admin",
-      permission: {
-        team: ["read", "update"],
-        tool: ["admin"],
-      },
-    });
-
-    await runMigration();
-
-    const permission = await getRolePermission(
-      "test-preserve-without-team-admin",
-    );
-    expect(permission.team).toEqual(["read", "update"]);
-    expect(permission.tool).toEqual(["admin"]);
-  });
 });

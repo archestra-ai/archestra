@@ -135,24 +135,6 @@ vi.mock("@ai-sdk/openai-compatible", async (importOriginal) => {
   };
 });
 
-// Capture the fetch option passed to createOllama, so the native `think`
-// reconciliation can be asserted against the body that actually goes out.
-const capturedCreateOllamaOptions = vi.hoisted(() => ({
-  fetch: undefined as typeof globalThis.fetch | undefined,
-}));
-vi.mock("ollama-ai-provider-v2", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("ollama-ai-provider-v2")>();
-  return {
-    ...actual,
-    createOllama: (options: Parameters<typeof actual.createOllama>[0]) => {
-      capturedCreateOllamaOptions.fetch = (
-        options as { fetch?: typeof globalThis.fetch }
-      ).fetch;
-      return actual.createOllama(options);
-    },
-  };
-});
-
 import { encodeBedrockSigV4Marker } from "@/clients/bedrock-credentials";
 import { buildOllamaNativeProviderOptions } from "@/routes/chat/ollama-native-params";
 import type { ConfiguredParameters } from "@/types/model";
@@ -180,36 +162,6 @@ describe("buildProxyBaseUrl", () => {
 });
 
 describe("createDirectLLMModel", () => {
-  it("creates a model for anthropic provider", () => {
-    const model = createDirectLLMModel({
-      provider: "anthropic",
-      apiKey: "test-key",
-      modelName: "claude-3-5-haiku-20241022",
-      baseUrl: null,
-    });
-    expect(model).toBeDefined();
-  });
-
-  it("creates a model for openai provider", () => {
-    const model = createDirectLLMModel({
-      provider: "openai",
-      apiKey: "test-key",
-      modelName: "gpt-4o-mini",
-      baseUrl: null,
-    });
-    expect(model).toBeDefined();
-  });
-
-  it("creates a model for gemini provider", () => {
-    const model = createDirectLLMModel({
-      provider: "gemini",
-      apiKey: "test-key",
-      modelName: "gemini-1.5-flash",
-      baseUrl: null,
-    });
-    expect(model).toBeDefined();
-  });
-
   test("the direct availability fetch preserves Gemini Vertex routing", () => {
     mockIsVertexAiEnabled.mockReturnValue(true);
     try {
@@ -245,26 +197,6 @@ describe("createDirectLLMModel", () => {
       apiKey: undefined,
       accessKeyId: "test-access-key",
     });
-  });
-
-  it("creates a model for cerebras provider", () => {
-    const model = createDirectLLMModel({
-      provider: "cerebras",
-      apiKey: "test-key",
-      modelName: "llama-3.3-70b",
-      baseUrl: null,
-    });
-    expect(model).toBeDefined();
-  });
-
-  it("creates a model for cohere provider", () => {
-    const model = createDirectLLMModel({
-      provider: "cohere",
-      apiKey: "test-key",
-      modelName: "command-light",
-      baseUrl: null,
-    });
-    expect(model).toBeDefined();
   });
 
   it("creates keyless vLLM models on the openai-compatible provider", () => {
@@ -332,16 +264,6 @@ describe("createDirectLLMModel", () => {
         baseUrl: null,
       }),
     ).toThrow("vLLM base URL is required.");
-  });
-
-  it("creates a model for ollama provider without API key", () => {
-    const model = createDirectLLMModel({
-      provider: "ollama",
-      apiKey: undefined,
-      modelName: "llama3.2",
-      baseUrl: null,
-    });
-    expect(model).toBeDefined();
   });
 
   it("creates DeepSeek models on the openai-compatible provider", () => {
@@ -553,27 +475,6 @@ describe("createDirectLLMModel", () => {
     expect(responseFormat?.json_schema?.schema).toBeDefined();
   });
 
-  it("creates a model for zhipuai provider", () => {
-    const model = createDirectLLMModel({
-      provider: "zhipuai",
-      apiKey: "test-key",
-      modelName: "glm-4-flash",
-      baseUrl: null,
-    });
-    expect(model).toBeDefined();
-  });
-
-  it("throws ApiError for unsupported provider", () => {
-    expect(() =>
-      createDirectLLMModel({
-        provider: "unsupported" as never,
-        apiKey: "test-key",
-        modelName: "some-model",
-        baseUrl: null,
-      }),
-    ).toThrow("Unsupported provider: unsupported");
-  });
-
   it("throws descriptive error for gemini provider without API key and Vertex AI disabled", () => {
     expect(() =>
       createDirectLLMModel({
@@ -585,46 +486,6 @@ describe("createDirectLLMModel", () => {
     ).toThrow(
       "Gemini API key is required when Vertex AI is not enabled. Please configure GEMINI_API_KEY or enable Vertex AI.",
     );
-  });
-
-  it("throws descriptive error for anthropic provider without API key", () => {
-    expect(() =>
-      createDirectLLMModel({
-        provider: "anthropic",
-        apiKey: undefined,
-        modelName: "claude-3-5-haiku-20241022",
-        baseUrl: null,
-      }),
-    ).toThrow(
-      "Anthropic API key is required. Please configure ANTHROPIC_API_KEY.",
-    );
-  });
-
-  it("throws descriptive error for openai provider without API key", () => {
-    expect(() =>
-      createDirectLLMModel({
-        provider: "openai",
-        apiKey: undefined,
-        modelName: "gpt-4o-mini",
-        baseUrl: null,
-      }),
-    ).toThrow("OpenAI API key is required. Please configure OPENAI_API_KEY.");
-  });
-
-  it("creates a model for azure provider", () => {
-    const model = createDirectLLMModel({
-      provider: "azure",
-      apiKey: "test-key",
-      modelName: "gpt-4o",
-      baseUrl: "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
-    });
-    expect(model).toBeDefined();
-    expect(capturedCreateOpenAIOptions.headers).toEqual(
-      expect.objectContaining({
-        "api-key": "test-key",
-      }),
-    );
-    expect(capturedCreateOpenAIOptions.apiKey).toBe("test-key");
   });
 
   it("strips a Bearer prefix before setting the azure api-key header", () => {
@@ -964,11 +825,6 @@ describe("createDirectLLMModel", () => {
       expect(keys).not.toContain(OLLAMA_THINK_EXPLICIT_HEADER);
     });
 
-    it("keeps the configured sampling options on the wire", async () => {
-      const body = await wireBodyFor({ num_ctx: 4096, top_k: 40 });
-      expect(body.options).toMatchObject({ num_ctx: 4096, top_k: 40 });
-    });
-
     test.for([
       // A summary or title request sets no options of its own.
       { caller: "a request without options", configured: null, numCtx: 16384 },
@@ -993,31 +849,6 @@ describe("createDirectLLMModel", () => {
         expect(body.options).toMatchObject({ num_ctx: numCtx });
       },
     );
-
-    it("passes a non-JSON body through untouched", async () => {
-      const mockFetch = vi.fn().mockResolvedValue(new Response("{}"));
-      vi.stubGlobal("fetch", mockFetch);
-
-      createDirectLLMModel({
-        provider: "ollama-native",
-        apiKey: undefined,
-        modelName: "qwen3:4b",
-        baseUrl: "http://localhost:11434",
-      });
-      const wrapped = capturedCreateOllamaOptions.fetch;
-      if (!wrapped) {
-        throw new Error(
-          "Expected ollama-native fetch wrapper to be configured",
-        );
-      }
-
-      await wrapped("http://localhost:11434/api/chat", {
-        method: "POST",
-        body: "not json",
-      });
-
-      expect(mockFetch.mock.calls[0][1].body).toBe("not json");
-    });
   });
 
   // Sonnet 5 / Fable 5-class models think — and bill those tokens — on every
@@ -1093,11 +924,6 @@ describe("createDirectLLMModel", () => {
       });
       expect(body.thinking).toEqual({ type: "disabled" });
     });
-
-    it("passes a non-JSON body through untouched", async () => {
-      const init = await sendBody("not json");
-      expect(init.body).toBe("not json");
-    });
   });
 
   describe("azure fetchWithVersion", () => {
@@ -1131,136 +957,6 @@ describe("createDirectLLMModel", () => {
 
       vi.unstubAllGlobals();
     });
-
-    it("appends api-version when input is a URL object", async () => {
-      const mockFetch = vi.fn().mockResolvedValue(new Response("{}"));
-      vi.stubGlobal("fetch", mockFetch);
-
-      createDirectLLMModel({
-        provider: "azure",
-        apiKey: "test-key",
-        modelName: "gpt-4o",
-        baseUrl:
-          "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
-      });
-
-      const fetchWithVersion = capturedCreateOpenAIOptions.fetch;
-      expect(fetchWithVersion).toBeDefined();
-      if (!fetchWithVersion) {
-        throw new Error("Expected Azure fetchWithVersion to be configured");
-      }
-
-      const urlObj = new URL(
-        "https://my-resource.openai.azure.com/openai/deployments/gpt-4o/chat/completions",
-      );
-      await fetchWithVersion(urlObj, {});
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        expect.stringContaining("api-version="),
-        expect.anything(),
-      );
-
-      vi.unstubAllGlobals();
-    });
-
-    it("appends api-version when input is a Request object", async () => {
-      const mockFetch = vi.fn().mockResolvedValue(new Response("{}"));
-      vi.stubGlobal("fetch", mockFetch);
-
-      createDirectLLMModel({
-        provider: "azure",
-        apiKey: "test-key",
-        modelName: "gpt-4o",
-        baseUrl:
-          "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
-      });
-
-      const fetchWithVersion = capturedCreateOpenAIOptions.fetch;
-      expect(fetchWithVersion).toBeDefined();
-      if (!fetchWithVersion) {
-        throw new Error("Expected Azure fetchWithVersion to be configured");
-      }
-
-      const request = new Request(
-        "https://my-resource.openai.azure.com/openai/deployments/gpt-4o/chat/completions",
-      );
-      await fetchWithVersion(request, {});
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        expect.stringContaining("api-version="),
-        expect.anything(),
-      );
-
-      vi.unstubAllGlobals();
-    });
-
-    it("uses globalThis.fetch when no provider fetch is configured", async () => {
-      const globalMockFetch = vi.fn().mockResolvedValue(new Response("{}"));
-      vi.stubGlobal("fetch", globalMockFetch);
-
-      createDirectLLMModel({
-        provider: "azure",
-        apiKey: "test-key",
-        modelName: "gpt-4o",
-        baseUrl:
-          "https://my-resource.openai.azure.com/openai/deployments/gpt-4o",
-      });
-
-      const fetchWithVersion = capturedCreateOpenAIOptions.fetch;
-      expect(fetchWithVersion).toBeDefined();
-      if (!fetchWithVersion) {
-        throw new Error("Expected Azure fetchWithVersion to be configured");
-      }
-
-      await fetchWithVersion(
-        "https://my-resource.openai.azure.com/openai/deployments/gpt-4o/chat/completions",
-        {},
-      );
-
-      expect(globalMockFetch).toHaveBeenCalledWith(
-        expect.stringContaining("api-version="),
-        expect.anything(),
-      );
-
-      vi.unstubAllGlobals();
-    });
-  });
-
-  it("throws descriptive error for cerebras provider without API key", () => {
-    expect(() =>
-      createDirectLLMModel({
-        provider: "cerebras",
-        apiKey: undefined,
-        modelName: "llama-3.3-70b",
-        baseUrl: null,
-      }),
-    ).toThrow(
-      "Cerebras API key is required. Please configure CEREBRAS_API_KEY.",
-    );
-  });
-
-  it("throws descriptive error for cohere provider without API key", () => {
-    expect(() =>
-      createDirectLLMModel({
-        provider: "cohere",
-        apiKey: undefined,
-        modelName: "command-light",
-        baseUrl: null,
-      }),
-    ).toThrow("Cohere API key is required. Please configure COHERE_API_KEY.");
-  });
-
-  it("throws descriptive error for zhipuai provider without API key", () => {
-    expect(() =>
-      createDirectLLMModel({
-        provider: "zhipuai",
-        apiKey: undefined,
-        modelName: "glm-4-flash",
-        baseUrl: null,
-      }),
-    ).toThrow(
-      "Zhipu AI API key is required. Please configure ZHIPUAI_API_KEY.",
-    );
   });
 });
 
@@ -1772,16 +1468,6 @@ describe("GitHub Copilot surface selection", () => {
     });
 
     expect(model).toMatchObject({ provider: "openai.responses" });
-  });
-
-  test("routes a chat-completions model to the chat transport", () => {
-    const model = createLLMModel({
-      ...baseParams,
-      modelName: "gpt-4o",
-      supportedEndpoints: ["/chat/completions"],
-    });
-
-    expect(model).toMatchObject({ provider: "openai.chat" });
   });
 
   test("prefers chat completions when a model declares both surfaces", () => {

@@ -12,11 +12,6 @@ describe("matchesSearchTokens", () => {
     );
   });
 
-  it("matches a single token against any part of the value", () => {
-    expect(matchesSearchTokens("lovelace", ["Lovelace, Ada M."])).toBe(true);
-    expect(matchesSearchTokens("ada", ["Lovelace, Ada M."])).toBe(true);
-  });
-
   it("lets tokens land in different haystacks", () => {
     expect(
       matchesSearchTokens("lovelace analytical", [

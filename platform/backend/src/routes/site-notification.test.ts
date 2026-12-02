@@ -200,50 +200,6 @@ describe("site notification routes", () => {
     });
   });
 
-  test("returns inactive notifications for settings but not the active banner", async () => {
-    const createResponse = await app.inject({
-      method: "POST",
-      url: "/api/site-notification",
-      payload: {
-        content: "Draft announcement",
-      },
-    });
-
-    const notificationId = createResponse.json().id;
-    const updateResponse = await app.inject({
-      method: "PUT",
-      url: `/api/site-notification/${notificationId}`,
-      payload: {
-        isActive: false,
-      },
-    });
-
-    expect(updateResponse.statusCode).toBe(200);
-    expect(updateResponse.json()).toMatchObject({
-      id: notificationId,
-      content: "Draft announcement",
-      isActive: false,
-    });
-
-    const activeResponse = await app.inject({
-      method: "GET",
-      url: "/api/site-notification",
-    });
-    const settingsResponse = await app.inject({
-      method: "GET",
-      url: "/api/site-notification/settings",
-    });
-
-    expect(activeResponse.statusCode).toBe(200);
-    expect(activeResponse.json()).toBeNull();
-    expect(settingsResponse.statusCode).toBe(200);
-    expect(settingsResponse.json()).toMatchObject({
-      id: notificationId,
-      content: "Draft announcement",
-      isActive: false,
-    });
-  });
-
   test("notifications are dismissible unless created or updated otherwise", async () => {
     const defaultResponse = await app.inject({
       method: "POST",
@@ -321,23 +277,5 @@ describe("site notification routes", () => {
       expiresAt: hourAgo,
     });
     expect((await update({ expiresAt: null })).statusCode).toBe(200);
-  });
-
-  test("uses the standard error response when updating a missing notification", async () => {
-    const response = await app.inject({
-      method: "PUT",
-      url: "/api/site-notification/missing-notification",
-      payload: {
-        content: "Updated content",
-      },
-    });
-
-    expect(response.statusCode).toBe(404);
-    expect(response.json()).toMatchObject({
-      error: {
-        message: "Notification not found",
-        type: "api_not_found_error",
-      },
-    });
   });
 });

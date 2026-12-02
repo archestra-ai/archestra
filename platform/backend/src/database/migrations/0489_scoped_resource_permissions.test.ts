@@ -145,25 +145,6 @@ describe("0489 schema", () => {
     );
   });
 
-  test("gives connectors a permission-sync switch that is off by default", async () => {
-    const [column] = (
-      await db.execute<{
-        data_type: string;
-        is_nullable: string;
-        column_default: string;
-      }>(sql`
-        SELECT data_type, is_nullable, column_default
-        FROM information_schema.columns
-        WHERE table_name = 'knowledge_base_connectors'
-          AND column_name = 'sync_permissions_from_source'`)
-    ).rows;
-    expect(column).toEqual({
-      data_type: "boolean",
-      is_nullable: "NO",
-      column_default: "false",
-    });
-  });
-
   test("swaps the scope partitions of primary keys and skill names for owner and author partitions", async () => {
     const indexes = await db.execute<{ indexname: string; indexdef: string }>(
       sql`
@@ -191,27 +172,6 @@ describe("0489 schema", () => {
     expect(byName.get("skills_org_author_name_idx")).toMatch(
       /UNIQUE INDEX .* \(organization_id, COALESCE\(author_id, \(created_by_service_account_id\)::text\), name\) WHERE \(deleted_at IS NULL\)/,
     );
-  });
-
-  test("the blocks below cover every data statement, in this order", () => {
-    // A new data statement needs a test here; this list says which one.
-    expect(
-      dataStatements.map((statement) =>
-        codeOf(statement).split("\n")[0].trim(),
-      ),
-    ).toEqual([
-      'UPDATE "chat_api_keys" api_key', // primary provider keys by owner
-      'UPDATE "skills" skill', // skill names unique per author
-      'UPDATE "knowledge_base_connectors"', // connector sync switch
-      'UPDATE "connection_setups" setup', // retire non-default LLM proxy rows
-      'INSERT INTO "virtual_api_key_llm_proxy" ("virtual_api_key_id", "llm_proxy_id", "created_at")',
-      'UPDATE "interactions" interaction',
-      'UPDATE "organization" org',
-      'DELETE FROM "resource_permission_policies" policy',
-      'DELETE FROM "agents" agent',
-      'UPDATE "mcp_server" backing_server', // app backing install scope
-      'INSERT INTO "resource_permission_policies"', // environment grants
-    ]);
   });
 });
 

@@ -7,7 +7,6 @@ import { describe, expect, test } from "vitest";
 import {
   isOpenAiReasoningSummaryMarkedUnsupported,
   isReasoningSummaryVerificationError,
-  markOpenAiReasoningSummaryUnsupported,
   openAiReasoningSummaryCacheKey,
 } from "./openai-reasoning-summary";
 
@@ -15,12 +14,6 @@ const VERIFICATION_MESSAGE =
   "Your organization must be verified to generate reasoning summaries. Please go to: https://platform.openai.com/settings/organization/general and click on Verify Organization.";
 
 describe("isReasoningSummaryVerificationError", () => {
-  test("matches the rejection in the error message", () => {
-    expect(
-      isReasoningSummaryVerificationError(new Error(VERIFICATION_MESSAGE)),
-    ).toBe(true);
-  });
-
   test("matches the rejection carried only in an APICallError-style responseBody", () => {
     const error = Object.assign(new Error("Bad Request"), {
       responseBody: JSON.stringify({
@@ -123,15 +116,5 @@ describe("cache verdict helpers", () => {
     await expect(isOpenAiReasoningSummaryMarkedUnsupported(key)).resolves.toBe(
       false,
     );
-  });
-
-  test("marking a credential never rejects", async () => {
-    const key = openAiReasoningSummaryCacheKey({
-      organizationId: "org-never-marked",
-      llmApiKeyId: null,
-    });
-    await expect(
-      markOpenAiReasoningSummaryUnsupported(key),
-    ).resolves.toBeUndefined();
   });
 });

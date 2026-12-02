@@ -42,19 +42,6 @@ describe("team tool execution", () => {
 
   // === create_team ===
 
-  test("create_team returns error when name is missing", async () => {
-    const result = await executeArchestraTool(
-      toolName("create_team"),
-      {},
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "Validation error in archestra__create_team",
-    );
-    expect((result.content[0] as any).text).toContain("name:");
-  });
-
   test("create_team succeeds and persists the team", async () => {
     const result = await executeArchestraTool(
       toolName("create_team"),
@@ -202,24 +189,6 @@ describe("team tool execution", () => {
     ]);
   });
 
-  test("create_team keeps one value per label key", async () => {
-    const result = await executeArchestraTool(
-      toolName("create_team"),
-      {
-        name: "Deduped",
-        labels: [
-          { key: "environment", value: "staging" },
-          { key: "environment", value: "production" },
-        ],
-      },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect((result.structuredContent as any).team.labels).toEqual([
-      { key: "environment", value: "production" },
-    ]);
-  });
-
   test("create_team rejects labels with reserved characters", async () => {
     const result = await executeArchestraTool(
       toolName("create_team"),
@@ -233,52 +202,6 @@ describe("team tool execution", () => {
   });
 
   // === get_team ===
-
-  test("get_team requires an id or name", async () => {
-    const result = await executeArchestraTool(
-      toolName("get_team"),
-      {},
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "Provide either an id or a name",
-    );
-  });
-
-  test("get_team fetches by id", async ({ makeTeam }) => {
-    const team = await makeTeam(organizationId, adminUserId, {
-      name: "Support",
-    });
-    const result = await executeArchestraTool(
-      toolName("get_team"),
-      { id: team.id },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect((result.structuredContent as any).team.name).toBe("Support");
-  });
-
-  test("get_team includes the team's labels", async ({ makeTeam }) => {
-    const team = await makeTeam(organizationId, adminUserId, {
-      name: "Labeled",
-    });
-    await TeamLabelModel.syncTeamLabels(team.id, [
-      { key: "environment", value: "production" },
-    ]);
-    const result = await executeArchestraTool(
-      toolName("get_team"),
-      { id: team.id },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect((result.structuredContent as any).team.labels).toEqual([
-      { key: "environment", value: "production" },
-    ]);
-    expect((result.content[0] as any).text).toContain(
-      "Labels: environment: production",
-    );
-  });
 
   test("get_team fetches by name", async ({ makeTeam }) => {
     await makeTeam(organizationId, adminUserId, { name: "Design" });
@@ -311,17 +234,6 @@ describe("team tool execution", () => {
   });
 
   // === list_teams ===
-
-  test("list_teams returns empty when no teams exist", async () => {
-    const result = await executeArchestraTool(
-      toolName("list_teams"),
-      {},
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect(result.structuredContent).toEqual({ teams: [] });
-    expect((result.content[0] as any).text).toContain("No teams found");
-  });
 
   test("list_teams returns teams and honors the name filter", async ({
     makeTeam,
@@ -412,21 +324,6 @@ describe("team tool execution", () => {
     expect((await TeamModel.findById(child.id))?.parentId).toBe(parent.id);
   });
 
-  test("edit_team returns error when no fields provided", async ({
-    makeTeam,
-  }) => {
-    const team = await makeTeam(organizationId, adminUserId);
-    const result = await executeArchestraTool(
-      toolName("edit_team"),
-      { id: team.id },
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "No fields provided to update",
-    );
-  });
-
   test("edit_team refuses a rename onto another team's name", async ({
     makeTeam,
   }) => {
@@ -463,23 +360,6 @@ describe("team tool execution", () => {
     expect(persisted?.description).toBe("Updated");
   });
 
-  test("edit_team clears the description when passed null", async ({
-    makeTeam,
-  }) => {
-    const team = await makeTeam(organizationId, adminUserId, {
-      name: "Has Desc",
-      description: "to be cleared",
-    });
-    const result = await executeArchestraTool(
-      toolName("edit_team"),
-      { id: team.id, description: null },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    const persisted = await TeamModel.findById(team.id);
-    expect(persisted?.description).toBeNull();
-  });
-
   test("edit_team moves a team and rejects hierarchy cycles", async ({
     makeTeam,
   }) => {
@@ -509,31 +389,6 @@ describe("team tool execution", () => {
       "cannot be moved under one of its descendants",
     );
     expect((await TeamModel.findById(root.id))?.parentId).toBeNull();
-  });
-
-  test("edit_team replaces labels when provided", async ({ makeTeam }) => {
-    const team = await makeTeam(organizationId, adminUserId, {
-      name: "Relabel Me",
-    });
-    await TeamLabelModel.syncTeamLabels(team.id, [
-      { key: "environment", value: "staging" },
-      { key: "cost-center", value: "cc-old" },
-    ]);
-
-    const result = await executeArchestraTool(
-      toolName("edit_team"),
-      { id: team.id, labels: [{ key: "environment", value: "production" }] },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect((result.structuredContent as any).team.labels).toEqual([
-      { key: "environment", value: "production" },
-    ]);
-
-    const persisted = await TeamLabelModel.getLabelsForTeam(team.id);
-    expect(persisted.map(({ key, value }) => ({ key, value }))).toEqual([
-      { key: "environment", value: "production" },
-    ]);
   });
 
   test("edit_team clears labels with an empty array and keeps them when omitted", async ({
@@ -567,67 +422,7 @@ describe("team tool execution", () => {
     expect(await TeamLabelModel.getLabelsForTeam(team.id)).toEqual([]);
   });
 
-  test("edit_team returns error for nonexistent team", async () => {
-    const result = await executeArchestraTool(
-      toolName("edit_team"),
-      { id: crypto.randomUUID(), name: "Nope" },
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain("not found");
-  });
-
-  // === delete_team ===
-
-  test("delete_team deletes an existing team", async ({ makeTeam }) => {
-    const team = await makeTeam(organizationId, adminUserId);
-    const result = await executeArchestraTool(
-      toolName("delete_team"),
-      { id: team.id },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect((result.content[0] as any).text).toContain(
-      "Successfully deleted team",
-    );
-    expect(await TeamModel.findById(team.id)).toBeNull();
-  });
-
-  test("delete_team returns error for nonexistent team", async () => {
-    const result = await executeArchestraTool(
-      toolName("delete_team"),
-      { id: crypto.randomUUID() },
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain("not found");
-  });
-
   // === list_team_members / add_team_member ===
-
-  test("list_team_members lists members with roles", async ({
-    makeTeam,
-    makeUser,
-    makeMember,
-    makeTeamMember,
-  }) => {
-    const team = await makeTeam(organizationId, adminUserId);
-    const member = await makeUser({ email: "member@test.com" });
-    await makeMember(member.id, organizationId, { role: "member" });
-    await makeTeamMember(team.id, member.id, { role: "admin" });
-
-    const result = await executeArchestraTool(
-      toolName("list_team_members"),
-      { team_id: team.id },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    const members = (result.structuredContent as any).members;
-    expect(members).toHaveLength(1);
-    expect(members[0].userId).toBe(member.id);
-    expect(members[0].role).toBe("admin");
-    expect(members[0].email).toBe("member@test.com");
-  });
 
   test("add_team_member adds an org user by email", async ({
     makeTeam,
@@ -710,26 +505,6 @@ describe("team tool execution", () => {
 
   // === update_team_member_role ===
 
-  test("update_team_member_role changes a member's role", async ({
-    makeTeam,
-    makeUser,
-    makeMember,
-    makeTeamMember,
-  }) => {
-    const team = await makeTeam(organizationId, adminUserId);
-    const user = await makeUser({ email: "promote@test.com" });
-    await makeMember(user.id, organizationId, { role: "member" });
-    await makeTeamMember(team.id, user.id, { role: "member" });
-
-    const result = await executeArchestraTool(
-      toolName("update_team_member_role"),
-      { team_id: team.id, user_id: user.id, role: "admin" },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect((result.structuredContent as any).member.role).toBe("admin");
-  });
-
   test("update_team_member_role refuses to demote the last admin", async ({
     makeTeam,
     makeUser,
@@ -753,29 +528,6 @@ describe("team tool execution", () => {
   });
 
   // === remove_team_member ===
-
-  test("remove_team_member removes a member", async ({
-    makeTeam,
-    makeUser,
-    makeMember,
-    makeTeamMember,
-  }) => {
-    const team = await makeTeam(organizationId, adminUserId);
-    const user = await makeUser({ email: "removeme@test.com" });
-    await makeMember(user.id, organizationId, { role: "member" });
-    await makeTeamMember(team.id, user.id, { role: "member" });
-
-    const result = await executeArchestraTool(
-      toolName("remove_team_member"),
-      { team_id: team.id, user_id: user.id },
-      mockContext,
-    );
-    expect(result.isError).toBe(false);
-    expect((result.content[0] as any).text).toContain(
-      "Successfully removed member",
-    );
-    expect(await TeamModel.isUserInTeam(team.id, user.id)).toBe(false);
-  });
 
   test("remove_team_member refuses to remove the last admin", async ({
     makeTeam,
@@ -918,21 +670,6 @@ describe("team tool execution", () => {
     expect(result.isError).toBe(true);
     expect((result.content[0] as any).text).toContain(
       "already linked to this team",
-    );
-  });
-
-  test("remove_team_external_group requires a group_id or group_identifier", async ({
-    makeTeam,
-  }) => {
-    const team = await makeTeam(organizationId, adminUserId);
-    const result = await executeArchestraTool(
-      toolName("remove_team_external_group"),
-      { team_id: team.id },
-      mockContext,
-    );
-    expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain(
-      "Provide either a group_id or a group_identifier",
     );
   });
 

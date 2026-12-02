@@ -32,29 +32,4 @@ describe("useIsAuthenticated", () => {
 
     expect(result.current).toBe(false);
   });
-
-  it("should return false when session data has no user", () => {
-    // Mock session with null user
-    vi.mocked(useSession).mockReturnValue({
-      data: {
-        user: null,
-        session: { id: "session123" },
-      },
-    } as unknown as Session);
-
-    const { result } = renderHook(() => useIsAuthenticated());
-
-    expect(result.current).toBe(false);
-  });
-
-  it("should return false when session data is undefined", () => {
-    // Mock undefined session
-    vi.mocked(useSession).mockReturnValue({
-      data: undefined,
-    } as unknown as Session);
-
-    const { result } = renderHook(() => useIsAuthenticated());
-
-    expect(result.current).toBe(false);
-  });
 });

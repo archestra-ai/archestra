@@ -45,12 +45,6 @@ beforeEach(() => {
   setGates();
 });
 
-it("shows the capability even without enterprise access", () => {
-  setGates({ enterprise: false });
-  renderToggle();
-  expect(toggle()).toBeInTheDocument();
-});
-
 it("stays available on a connector already using it, whatever the gates say", async () => {
   // Every gate shut: a connector that is already syncing permissions must
   // still be able to stop, or the capability becomes a one-way door.

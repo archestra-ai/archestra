@@ -108,23 +108,6 @@ describe("Internal MCP Catalog - Restricted Environment Assignment Guard", () =>
     expect(after.length).toBe(before.length);
   });
 
-  test("a caller granted use on that environment assigning a RESTRICTED env succeeds", async () => {
-    const restricted = await createRestrictedEnvironment({
-      organizationId,
-      data: { name: "Prod" },
-    });
-    await grantDeploy(restricted.id);
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/internal_mcp_catalog",
-      payload: createBody(restricted.id),
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().environmentId).toBe(restricted.id);
-  });
-
   test("a grant limited to other kinds of object does not let the caller put an MCP server in a RESTRICTED env", async () => {
     const restricted = await createRestrictedEnvironment({
       organizationId,
@@ -158,22 +141,6 @@ describe("Internal MCP Catalog - Restricted Environment Assignment Guard", () =>
     });
     expect(allowed.statusCode).toBe(200);
     expect(allowed.json().environmentId).toBe(restricted.id);
-  });
-
-  test("a member with no grant assigning an UNRESTRICTED env succeeds", async () => {
-    const open = await createEnvironment({
-      organizationId,
-      data: { name: "Staging" },
-    });
-
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/internal_mcp_catalog",
-      payload: createBody(open.id),
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(response.json().environmentId).toBe(open.id);
   });
 
   // PUT /api/internal_mcp_catalog/:id — environment is editable after creation

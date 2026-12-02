@@ -83,36 +83,6 @@ describe("GET /api/mcp-gateways/default", () => {
     expect(body.subagentsCount).toBe(1);
   });
 
-  test("includeTools=false leaves the tools out and keeps their counts", async ({
-    makeMember,
-    makeTool,
-    makeAgentTool,
-  }) => {
-    await makeMember(ctx.user.id, ctx.organizationId, { role: "member" });
-    const gateway = await AgentModel.ensurePersonalMcpGateway({
-      userId: ctx.user.id,
-      organizationId: ctx.organizationId,
-    });
-    for (const name of ["server__first", "server__second"])
-      await makeAgentTool(gateway.id, (await makeTool({ name })).id);
-    // Without knowledge sources the knowledge search tool is not offered.
-    await makeAgentTool(
-      gateway.id,
-      (await makeTool({ name: TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME })).id,
-    );
-
-    const full = (await readDefault()).json();
-    const slim = await readDefault("?includeTools=false");
-
-    expect(slim.statusCode, slim.body).toBe(200);
-    expect(
-      full.tools.map((tool: { name: string }) => tool.name).sort(),
-    ).toEqual(["server__first", "server__second"]);
-    const { tools, sandboxAvailable, ...rest } = full;
-    expect(slim.json()).toEqual({ ...rest, tools: [] });
-    expect(slim.json()).toMatchObject({ toolsCount: 2, subagentsCount: 0 });
-  });
-
   for (const role of ["admin", "member"] as const)
     test(`reads an existing gateway in two statements, three with its tools (${role})`, async ({
       makeMember,

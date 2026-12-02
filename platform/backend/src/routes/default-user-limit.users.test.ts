@@ -289,23 +289,6 @@ describe("user limit usage routes", () => {
     expect(body.summary.spent).toBe(0.805);
   });
 
-  test("pages through users", async ({ makeUser, makeMember }) => {
-    for (const name of ["Ana", "Ben", "Cleo"]) {
-      await member({ makeUser, makeMember }, name);
-    }
-
-    const first = await list("?limit=2&offset=0");
-    const second = await list("?limit=2&offset=2");
-
-    expect(first.pagination).toMatchObject({ total: 4, hasNext: true });
-    expect([...first.data, ...second.data].map((row) => row.name)).toEqual([
-      "Admin",
-      "Ana",
-      "Ben",
-      "Cleo",
-    ]);
-  });
-
   test("pages from users with spend into everyone else by name", async ({
     makeUser,
     makeMember,

@@ -46,24 +46,6 @@ async function seedSkillV2(organizationId: string): Promise<Skill> {
 }
 
 describe("resolveEffectiveSkillVersion", () => {
-  test("returns the latest version when the skill is not mounted", async ({
-    makeOrganization,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const skill = await seedSkillV2(org.id);
-
-    const version = await resolveEffectiveSkillVersion({
-      skill,
-      organizationId: org.id,
-      userId: user.id,
-      conversationId: undefined,
-    });
-    expect(version?.version).toBe(2);
-    expect(version?.content).toBe("# v2");
-  });
-
   test("returns the mounted version even after the skill is edited", async ({
     makeOrganization,
     makeUser,

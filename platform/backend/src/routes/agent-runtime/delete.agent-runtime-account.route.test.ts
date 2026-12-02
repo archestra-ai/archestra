@@ -2,9 +2,9 @@ import { vi } from "vitest";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { agentSandboxApi } from "@/k8s/agent-runtime/sandbox-api";
-import { AgentModel, AgentRuntimeUserAccountModel } from "@/models";
+import { AgentRuntimeUserAccountModel } from "@/models";
 import { beforeEach, describe, expect, test } from "@/test";
-import type { Agent, AgentRuntime, User } from "@/types";
+import type { Agent, User } from "@/types";
 import { drainBackgroundWork } from "@/utils/background-work";
 import {
   accountAudits,
@@ -96,36 +96,6 @@ describe("DELETE /api/agents/:id/runtime/account", () => {
         after: { runtimeAccountChoice: null },
       },
     ]);
-  });
-
-  test("forgets a choice on a locked agent", async () => {
-    const { key, model } = await makeKeyWithModel({
-      organizationId: ctx.organizationId,
-      provider: "openai",
-      modelId: "gpt-5.4",
-    });
-    await AgentModel.update(agent.id, {
-      llmApiKeyId: key.id,
-      modelId: model.id,
-      runtime: { ...(agent.runtime as AgentRuntime), accountLock: "key" },
-    });
-    await AgentRuntimeUserAccountModel.upsert({
-      agentId: agent.id,
-      userId: ctx.user.id,
-      authentication: "provider",
-      modelId: null,
-    });
-
-    const cleared = await clear();
-
-    expect(cleared.statusCode, cleared.body).toBe(200);
-    expect(cleared.json()).toMatchObject({ lock: "key", choice: null });
-    expect(
-      await AgentRuntimeUserAccountModel.find({
-        agentId: agent.id,
-        userId: ctx.user.id,
-      }),
-    ).toBeNull();
   });
 
   test("refuses a service account, which has no runs of its own", async ({

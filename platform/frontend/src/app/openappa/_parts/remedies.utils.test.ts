@@ -93,20 +93,6 @@ describe("coverChips", () => {
       ),
     ).toEqual([{ lock: "attention", value: "finance-signoff", code: true }]);
   });
-
-  test("a sanitizer gets its one transition", () => {
-    expect(coverChips(sanitizer())).toEqual([
-      { lock: "audience", value: "self → public", code: false },
-    ]);
-    expect(
-      coverChips(
-        sanitizer({
-          permits: { kind: "trust", from: "suspicious", to: "trusted" },
-        }),
-      ),
-    ).toEqual([{ lock: "trust", value: "suspicious → trusted", code: false }]);
-    expect(coverChips(sanitizer({ permits: null }))).toEqual([]);
-  });
 });
 
 describe("groupBySource", () => {

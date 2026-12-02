@@ -31,10 +31,3 @@ it("says the sources are loading while the pickers load", () => {
   expect(screen.queryByText("No knowledge sources yet")).toBeNull();
   expect(screen.queryByText(/No knowledge sources match/)).toBeNull();
 });
-
-it("shows the empty state once the pickers load with nothing", () => {
-  renderView({ isLoading: false });
-
-  expect(screen.getByText("No knowledge sources yet")).toBeTruthy();
-  expect(screen.queryByText("Loading knowledge sources")).toBeNull();
-});

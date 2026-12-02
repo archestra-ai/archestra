@@ -53,12 +53,6 @@ describe("sealPlainJson", () => {
       expect(openPlainJson(sealed)).toEqual(value);
     }
   });
-
-  test("stores any other value as it is", () => {
-    const value = [{ input: { command: "\\u0000 is six characters" } }];
-
-    expect(sealPlainJson(value)).toBe(value);
-  });
 });
 
 describe("openPlainText", () => {

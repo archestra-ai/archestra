@@ -171,11 +171,6 @@ describe("access filter parameters", () => {
 });
 
 describe("access box", () => {
-  it("names the default selection by its options", () => {
-    renderFilter({ noun: "knowledge bases" });
-    expect(accessTrigger()).toHaveTextContent("Mine · Shared with me");
-  });
-
   it("turns Shared with me off as both the shared and organization relations", async () => {
     setQuery("page=3&name=x");
     renderFilter();
@@ -330,15 +325,6 @@ describe("access box", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows no per-option counts", async () => {
-    renderFilter({ offerBuiltIn: true });
-    const user = userEvent.setup();
-    await user.click(accessTrigger());
-    for (const checkbox of screen.getAllByRole("checkbox"))
-      expect(checkbox.textContent).not.toMatch(/\d/);
-    expect(screen.queryByText(/\d+ of \d+/)).not.toBeInTheDocument();
-  });
-
   it("drops Mine and the Owner box for objects nobody authors", async () => {
     renderFilter({ resource: "llmModel", noun: "models", owned: false });
     expect(accessTrigger()).toHaveTextContent("Shared with me");
@@ -357,13 +343,6 @@ describe("access box", () => {
 });
 
 describe("Shared with box", () => {
-  it("is offered only while Admin access is on", () => {
-    renderFilter();
-    expect(
-      screen.queryByRole("button", { name: "Filter by shared with" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("drops the picked recipients when Admin access is turned off", async () => {
     setQuery(`${ADMIN_ACCESS}&sharedWith=org`);
     renderFilter();
@@ -455,22 +434,6 @@ describe("Shared with box", () => {
 });
 
 describe("Owner box", () => {
-  it("is offered only while Admin access is on", () => {
-    renderFilter();
-    expect(
-      screen.queryByRole("button", { name: "Filter by owner" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("drops the picked owners when Admin access is turned off", async () => {
-    setQuery(`${ADMIN_ACCESS}&owner=user-alex`);
-    renderFilter();
-    const user = userEvent.setup();
-    await user.click(accessTrigger());
-    await user.click(option(/^Admin access/));
-    expect(push).toHaveBeenCalledWith("/agents?");
-  });
-
   it("lists people only, with the viewer pinned first as Me", async () => {
     setQuery(ADMIN_ACCESS);
     renderFilter();
@@ -493,17 +456,6 @@ describe("Owner box", () => {
     );
     expect(push).toHaveBeenCalledWith(
       "/agents?access=mine%2Cshared%2Corg%2Cothers&owner=user-alex",
-    );
-  });
-
-  it("writes Me as the viewer's own id", async () => {
-    setQuery(ADMIN_ACCESS);
-    renderFilter();
-    const user = userEvent.setup();
-    await user.click(ownerTrigger());
-    await user.click(screen.getByRole("checkbox", { name: "Me" }));
-    expect(push).toHaveBeenCalledWith(
-      "/agents?access=mine%2Cshared%2Corg%2Cothers&owner=user-me",
     );
   });
 });

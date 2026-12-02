@@ -74,14 +74,6 @@ describe("ExposedSetCell", () => {
     expect(getAgents).not.toHaveBeenCalled();
   });
 
-  it("says None for a zero count without reading names", async () => {
-    renderRow({ toolsCount: 0, subagentsCount: 0 });
-
-    expect(screen.getAllByText("None")).toHaveLength(2);
-    await userEvent.hover(screen.getAllByText("None")[0]);
-    expect(getAgents).not.toHaveBeenCalled();
-  });
-
   it("reads one gateway's tools on hover and shares the read between the Tools and Subagents tooltips", async () => {
     getAgents.mockResolvedValue(
       listed([

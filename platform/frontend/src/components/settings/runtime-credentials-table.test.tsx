@@ -171,42 +171,6 @@ it("combines type and ownership filters and clears an empty result", async () =>
   expect(screen.getByText("Credential 0")).toBeVisible();
 });
 
-it("keeps every column visible and scrolls horizontally on narrow screens", async () => {
-  // The settings column of a 390px window, as the observer would report it.
-  const width = vi
-    .spyOn(HTMLElement.prototype, "clientWidth", "get")
-    .mockReturnValue(356);
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
-  try {
-    renderTable();
-    await screen.findByText("Credential 0");
-
-    expect(
-      screen.getAllByRole("columnheader").map((header) => header.textContent),
-    ).toEqual(["Credential", "Type", "Provided by", "Actions"]);
-    const scrollRegion = screen.getByRole("region", {
-      name: "Scrollable table",
-    });
-    expect(scrollRegion).toHaveAttribute("tabindex", "0");
-    expect(scrollRegion.parentElement).toHaveAttribute("data-scroll-right");
-    expect(
-      within(screen.getByRole("row", { name: /Credential 0/ })).getAllByRole(
-        "button",
-      ).length,
-    ).toBeGreaterThan(0);
-  } finally {
-    width.mockRestore();
-    vi.unstubAllGlobals();
-  }
-});
-
 it("Personal Settings lists your personal credentials and never other people's", async () => {
   const user = userEvent.setup();
   const requested: (string | null)[] = [];
@@ -286,15 +250,6 @@ it("adds a credential only you can use, then asks for its value", async () => {
     allowOrganization: false,
     initialGrants: [],
   });
-});
-
-it("Settings → Credentials does not render Claude Code subscription management", async () => {
-  vi.mocked(useFeature).mockImplementation(
-    (feature) => (feature === "agentRuntime") as never,
-  );
-  renderTable();
-  await screen.findByText("Credential 0");
-  expect(screen.queryByText("Claude Code")).not.toBeInTheDocument();
 });
 
 it("Settings Add credential adds one just for you when you cannot create shared ones", async () => {

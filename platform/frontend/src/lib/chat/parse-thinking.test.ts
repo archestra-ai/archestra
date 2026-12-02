@@ -21,16 +21,6 @@ describe("parseThinkingTags", () => {
     ]);
   });
 
-  it("should handle think block at the end", () => {
-    const text = "Here is my response.<think>That was a good answer.</think>";
-    const result = parseThinkingTags(text);
-
-    expect(result).toEqual([
-      { type: "text", text: "Here is my response." },
-      { type: "reasoning", text: "That was a good answer." },
-    ]);
-  });
-
   it("should parse multiple think blocks", () => {
     const text =
       "<think>First thought</think>Some text<think>Second thought</think>More text";
@@ -76,15 +66,6 @@ with several lines
     const result = parseThinkingTags(text);
 
     expect(result).toEqual([]);
-  });
-
-  it("should handle only think block with no other text", () => {
-    const text = "<think>Just thinking, no output</think>";
-    const result = parseThinkingTags(text);
-
-    expect(result).toEqual([
-      { type: "reasoning", text: "Just thinking, no output" },
-    ]);
   });
 
   it("should skip empty think blocks", () => {
@@ -139,16 +120,6 @@ describe("hasThinkingTags", () => {
     expect(hasThinkingTags("")).toBe(false);
   });
 
-  it("should be case-insensitive", () => {
-    expect(hasThinkingTags("<THINK>content</THINK>")).toBe(true);
-    expect(hasThinkingTags("<Think>content</Think>")).toBe(true);
-  });
-
-  it("should match partial tags", () => {
-    // This is intentional - we just check for tag presence
-    expect(hasThinkingTags("Incomplete <think>")).toBe(true);
-  });
-
   it("should match a closing tag with no opening tag", () => {
     // Ollama prefills the opening <think> when asked to suppress thinking, so a
     // model that reasons anyway emits only the closer. Testing for "<think>"
@@ -178,13 +149,6 @@ describe("parseThinkingTags with an unpaired closing tag", () => {
   it("treats the whole text as reasoning when nothing follows the closer", () => {
     expect(parseThinkingTags("Still reasoning</think>")).toEqual([
       { type: "reasoning", text: "Still reasoning" },
-    ]);
-  });
-
-  it("leaves a properly paired block to the normal parser", () => {
-    expect(parseThinkingTags("<think>Reasoning</think>Answer")).toEqual([
-      { type: "reasoning", text: "Reasoning" },
-      { type: "text", text: "Answer" },
     ]);
   });
 

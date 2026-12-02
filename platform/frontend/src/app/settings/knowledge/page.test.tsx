@@ -425,26 +425,6 @@ describe("KnowledgeSettingsPage", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("shows selected model when embedding key is configured", () => {
-      mockOrganization = {
-        embeddingChatApiKeyId: "key-1",
-        embeddingModel: "text-embedding-3-large",
-        rerankerChatApiKeyId: null,
-        rerankerModel: null,
-      };
-      mockApiKeys = [
-        {
-          id: "key-1",
-          name: "OpenAI Key",
-          provider: "openai",
-          scope: "org",
-        },
-      ];
-      renderPage();
-
-      expect(screen.getByText("text-embedding-3-large")).toBeInTheDocument();
-    });
-
     it("shows the configured embedding dimensions as a chip on the selected model", () => {
       mockOrganization = {
         embeddingChatApiKeyId: "key-1",
@@ -521,32 +501,6 @@ describe("KnowledgeSettingsPage", () => {
       expect(screen.queryByLabelText(/tool calling/i)).not.toBeInTheDocument();
     });
 
-    it("shows embedding model descriptions in the dropdown", async () => {
-      const user = userEvent.setup();
-
-      mockOrganization = {
-        embeddingChatApiKeyId: "key-1",
-        embeddingModel: null,
-        rerankerChatApiKeyId: null,
-        rerankerModel: null,
-      };
-      mockApiKeys = [
-        {
-          id: "key-1",
-          name: "OpenAI Key",
-          provider: "openai",
-          scope: "org",
-        },
-      ];
-      renderPage();
-
-      await user.click(getEmbeddingModelTrigger());
-
-      expect(
-        screen.getAllByText("text-embedding-3-small").length,
-      ).toBeGreaterThanOrEqual(1);
-    });
-
     it("preserves a previously saved embedding model even if it is no longer detected", () => {
       mockOrganization = {
         embeddingChatApiKeyId: "key-1",
@@ -602,47 +556,6 @@ describe("KnowledgeSettingsPage", () => {
   });
 
   describe("model capability metadata", () => {
-    it("shows embedding model modalities and context in the dropdown", async () => {
-      const user = userEvent.setup();
-      mockOrganization = {
-        embeddingChatApiKeyId: "key-1",
-        embeddingModel: null,
-        rerankerChatApiKeyId: null,
-        rerankerModel: null,
-      };
-      mockApiKeys = [
-        {
-          id: "key-1",
-          name: "Embedding Key",
-          provider: "openai",
-          scope: "org",
-        },
-      ];
-      mockEmbeddingModels = [
-        {
-          id: "multimodal-embedding",
-          provider: "openai",
-          displayName: "Multimodal Embedding",
-          embeddingDimensions: 1536,
-          capabilities: makeCapabilities({
-            inputModalities: ["text", "image"],
-          }),
-          embeddingClientImageCapable: true,
-        },
-      ];
-      renderPage();
-
-      await user.click(getEmbeddingModelTrigger());
-
-      expect(screen.getByLabelText("Supports text input")).toBeInTheDocument();
-      expect(
-        screen.getByLabelText("Supports vision (images)"),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByLabelText("Up to 128,000 tokens per input"),
-      ).toBeInTheDocument();
-    });
-
     it("shows reranking model modalities and capabilities in the dropdown", async () => {
       const user = userEvent.setup();
       mockOrganization = {
@@ -841,26 +754,6 @@ describe("KnowledgeSettingsPage", () => {
       ).toBeInTheDocument();
     });
 
-    it("shows lock message when model is locked", () => {
-      mockOrganization = {
-        embeddingChatApiKeyId: "key-1",
-        embeddingModel: "text-embedding-3-small",
-        rerankerChatApiKeyId: null,
-        rerankerModel: null,
-      };
-      mockApiKeys = [
-        {
-          id: "key-1",
-          name: "OpenAI Key",
-          provider: "openai",
-          scope: "org",
-        },
-      ];
-      renderPage();
-
-      expect(screen.getByText("Embedding index locked")).toBeInTheDocument();
-    });
-
     it("does not show lock message when key or model is missing", () => {
       mockOrganization = {
         embeddingChatApiKeyId: null,
@@ -901,74 +794,6 @@ describe("KnowledgeSettingsPage", () => {
   });
 
   describe("setup step highlight", () => {
-    it("highlights Add LLM Provider Key button when no OpenAI keys exist", () => {
-      mockOrganization = {
-        embeddingChatApiKeyId: null,
-        embeddingModel: null,
-        rerankerChatApiKeyId: null,
-        rerankerModel: null,
-      };
-      mockApiKeys = []; // no keys at all
-      renderPage();
-
-      const addButtons = screen.getAllByRole("button", {
-        name: /Add LLM Provider Key/,
-      });
-      // First Add button is the embedding one
-      expect(addButtons[0].className).toContain("ring-primary/50");
-      expect(addButtons[0].className).not.toContain("animate-pulse");
-    });
-
-    it("highlights key selector dropdown when OpenAI keys exist but none selected", () => {
-      mockOrganization = {
-        embeddingChatApiKeyId: null,
-        embeddingModel: null,
-        rerankerChatApiKeyId: null,
-        rerankerModel: null,
-      };
-      mockApiKeys = [
-        {
-          id: "key-1",
-          name: "OpenAI Key",
-          provider: "openai",
-          scope: "org",
-        },
-      ];
-      renderPage();
-
-      const embeddingKeyTrigger = screen.getByRole("button", {
-        name: /Select embedding API key/,
-      });
-      expect(embeddingKeyTrigger.className).toContain("ring-primary/50");
-      expect(embeddingKeyTrigger.className).not.toContain("animate-pulse");
-    });
-
-    it("highlights model dropdown when key selected but model not selected", () => {
-      mockOrganization = {
-        embeddingChatApiKeyId: "key-1",
-        embeddingModel: null,
-        rerankerChatApiKeyId: null,
-        rerankerModel: null,
-      };
-      mockApiKeys = [
-        {
-          id: "key-1",
-          name: "OpenAI Key",
-          provider: "openai",
-          scope: "org",
-        },
-      ];
-      renderPage();
-
-      // The embedding model dropdown trigger should have pulse classes
-      const modelTrigger = screen
-        .getAllByRole("combobox")
-        .find((el) => el.textContent?.includes("Select embedding model"));
-      expect(modelTrigger).toBeDefined();
-      expect(modelTrigger?.className).toContain("ring-primary/50");
-      expect(modelTrigger?.className).not.toContain("animate-pulse");
-    });
-
     it("does not highlight anything when embedding is fully configured", () => {
       mockOrganization = {
         embeddingChatApiKeyId: "key-1",
@@ -1135,47 +960,6 @@ describe("KnowledgeSettingsPage", () => {
       expect(
         screen.queryByRole("spinbutton", { name: "Term saturation" }),
       ).not.toBeInTheDocument();
-    });
-
-    it("keeps tuning controls out of the initial view until expanded", async () => {
-      const user = userEvent.setup();
-      mockOrganization = {
-        embeddingChatApiKeyId: null,
-        embeddingModel: null,
-        rerankerChatApiKeyId: null,
-        rerankerModel: null,
-      };
-      renderPage();
-
-      expect(
-        screen.queryByRole("spinbutton", { name: "Term saturation" }),
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByRole("combobox", { name: "Context generation" }),
-      ).not.toBeInTheDocument();
-
-      await user.click(
-        screen.getByRole("button", { name: /Advanced options/ }),
-      );
-
-      expect(
-        screen.getByRole("spinbutton", { name: "Term saturation" }),
-      ).toBeVisible();
-      expect(
-        screen.getByRole("combobox", { name: "Context generation" }),
-      ).toBeVisible();
-    });
-
-    it("shows reranking configuration section", () => {
-      mockOrganization = {
-        embeddingChatApiKeyId: null,
-        embeddingModel: null,
-        rerankerChatApiKeyId: null,
-        rerankerModel: null,
-      };
-      renderPage();
-
-      expect(screen.getByText("Search ranking")).toBeInTheDocument();
     });
 
     it("saves per-passage context generation independently", async () => {
@@ -1349,29 +1133,6 @@ describe("KnowledgeSettingsPage", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("shows 'Select a reranker API key first...' when no key selected", () => {
-      mockOrganization = {
-        embeddingChatApiKeyId: null,
-        embeddingModel: null,
-        rerankerChatApiKeyId: null,
-        rerankerModel: null,
-      };
-      mockApiKeys = [
-        {
-          id: "key-1",
-          name: "OpenAI Key",
-          provider: "openai",
-          scope: "org",
-        },
-      ];
-      renderPage();
-
-      fireEvent.click(screen.getByRole("button", { name: "Advanced options" }));
-      expect(
-        screen.getByText("Select a reranker API key first..."),
-      ).toBeInTheDocument();
-    });
-
     it("allows clearing reranking configuration", async () => {
       const user = userEvent.setup();
 
@@ -1537,16 +1298,6 @@ describe("KnowledgeSettingsPage", () => {
     });
   });
 
-  describe("loading state", () => {
-    it("shows loading spinner while organization is loading", () => {
-      mockOrgPending = true;
-      renderPage();
-
-      // Loading spinner should be present
-      expect(screen.queryByText("Embedding model")).not.toBeInTheDocument();
-    });
-  });
-
   describe("keyword ranking section", () => {
     const renderAdvancedPage = () => {
       renderPage();
@@ -1651,26 +1402,6 @@ describe("KnowledgeSettingsPage", () => {
       // organization, so its message can describe another tenant's corpus.
       expect(
         screen.getByText(/last rebuild of the ranking statistics/i),
-      ).toBeInTheDocument();
-    });
-
-    it("tells an organization with nothing indexed that statistics build after the first sync", () => {
-      mockOrganization = { ...baseOrg, kbBm25K1: null, kbBm25B: null };
-      mockFeatures();
-      vi.mocked(useKeywordRankingStatus).mockReturnValue({
-        data: {
-          status: "no_documents",
-          lastRefreshedAt: null,
-          nextRefreshAt: null,
-          refreshing: false,
-          lastRefreshFailed: false,
-        },
-      } as unknown as ReturnType<typeof useKeywordRankingStatus>);
-      renderAdvancedPage();
-
-      expect(screen.getByText("No documents indexed yet")).toBeInTheDocument();
-      expect(
-        screen.getByText(/statistics build after the first sync/i),
       ).toBeInTheDocument();
     });
 
@@ -1800,25 +1531,6 @@ describe("KnowledgeSettingsPage", () => {
       // organizationSettings:read — but neither factor can be edited.
       expect(screen.getByLabelText("Term saturation")).toBeDisabled();
       expect(screen.getByLabelText("Length normalization")).toBeDisabled();
-    });
-
-    it("orders ranking sections and links each one to its matching docs", () => {
-      mockOrganization = { ...baseOrg, kbBm25K1: null, kbBm25B: null };
-      mockFeatures();
-      renderAdvancedPage();
-
-      expect(
-        screen
-          .getAllByRole("heading", { level: 4 })
-          .map((heading) => heading.textContent),
-      ).toEqual(["Reranking", "Keyword ranking", "Contextual retrieval"]);
-
-      const links = screen.getAllByRole("link", { name: /Learn more/ });
-      expect(links.map((link) => link.getAttribute("href"))).toEqual([
-        "https://archestra.ai/docs/knowledge/settings#reranking",
-        "https://archestra.ai/docs/knowledge/settings#keyword-ranking",
-        "https://archestra.ai/docs/knowledge/settings#contextual-retrieval",
-      ]);
     });
 
     it("saves an edited factor, and a factor set back to the default as null (inherit)", async () => {

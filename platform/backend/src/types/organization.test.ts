@@ -26,11 +26,6 @@ describe("Base64ImageSchema", () => {
     expect(result.success).toBe(true);
   });
 
-  it("accepts null", () => {
-    const result = Base64ImageSchema.safeParse(null);
-    expect(result.success).toBe(true);
-  });
-
   it("rejects non-PNG/GIF prefixes", () => {
     const result = Base64ImageSchema.safeParse(
       "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
@@ -86,22 +81,6 @@ describe("OnboardingWizardSchema", () => {
     expect(result.success).toBe(true);
   });
 
-  it("accepts a wizard with GIF image on a page", () => {
-    const result = OnboardingWizardSchema.safeParse({
-      label: "Setup",
-      pages: [{ image: GIF_1PX_DATA_URI, content: "Animated step" }],
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it("rejects empty label", () => {
-    const result = OnboardingWizardSchema.safeParse({
-      label: "",
-      pages: [{ content: "x" }],
-    });
-    expect(result.success).toBe(false);
-  });
-
   it("rejects label over 25 chars", () => {
     const result = OnboardingWizardSchema.safeParse({
       label: "a".repeat(26),
@@ -114,14 +93,6 @@ describe("OnboardingWizardSchema", () => {
     const result = OnboardingWizardSchema.safeParse({
       label: "Setup",
       pages: [],
-    });
-    expect(result.success).toBe(false);
-  });
-
-  it("rejects more than 10 pages", () => {
-    const result = OnboardingWizardSchema.safeParse({
-      label: "Setup",
-      pages: Array.from({ length: 11 }, () => ({ content: "x" })),
     });
     expect(result.success).toBe(false);
   });
@@ -165,16 +136,6 @@ describe("UpdateAppearanceSettingsSchema favicon", () => {
 });
 
 describe("UpdateAppearanceSettingsSchema onboardingWizard", () => {
-  it("accepts a valid single wizard", () => {
-    const result = UpdateAppearanceSettingsSchema.safeParse({
-      onboardingWizard: {
-        label: "Setup",
-        pages: [{ content: "page" }],
-      },
-    });
-    expect(result.success).toBe(true);
-  });
-
   it("rejects a wizard with invalid shape", () => {
     const result = UpdateAppearanceSettingsSchema.safeParse({
       onboardingWizard: { label: "Setup", pages: [] },

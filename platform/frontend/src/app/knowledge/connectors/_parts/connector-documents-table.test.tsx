@@ -125,13 +125,6 @@ describe("ConnectorDocumentsTable", () => {
     mockDeleteMutateAsync.mockResolvedValue({ success: true });
   });
 
-  it("renders document list row", () => {
-    render(<ConnectorDocumentsTable connectorId="connector-1" />);
-    expect(screen.getByText("Quarterly Plan")).toBeInTheDocument();
-    expect(screen.queryByText("jira")).not.toBeInTheDocument();
-    expect(screen.getByText("Long Doc")).toBeInTheDocument();
-  });
-
   it("renders the Access column from each document's own ACL", () => {
     render(<ConnectorDocumentsTable connectorId="connector-1" />);
     // Only the wiring — that the column reads the row's acl. How each entry

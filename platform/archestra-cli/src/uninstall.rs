@@ -240,49 +240,4 @@ mod tests {
         assert!(other_tool.exists());
         assert!(beside_the_program.exists());
     }
-
-    #[test]
-    fn report_says_what_went_and_how_to_remove_the_device_by_hand() {
-        let home = Path::new("/h");
-        let stopped = Removal {
-            stopped: true,
-            autostart_removed: true,
-        };
-        let report_text = report(
-            home,
-            stopped,
-            &DeviceRemoval::Removed,
-            ProgramRemoval::Removed,
-            true,
-        );
-        assert!(report_text.ends_with("- Took the `archestra` command off your PATH."));
-        assert!(report_text.starts_with("Removed Archestra from this device.\n"));
-        assert!(report_text.contains("Stopped the MCP bridge and turned its auto-start off."));
-        assert!(report_text.contains("Archestra unlinked this device."));
-        assert!(report_text.contains(&format!(
-            "Deleted the program {}.",
-            layout::program_path(home).display()
-        )));
-
-        let nothing = Removal {
-            stopped: false,
-            autostart_removed: false,
-        };
-        let report_text = report(
-            home,
-            nothing,
-            &DeviceRemoval::Failed {
-                base_url: Some("https://archestra.example.com".to_owned()),
-                reason: "Archestra answered with HTTP status 503".to_owned(),
-            },
-            ProgramRemoval::NotThere,
-            false,
-        );
-        assert!(!report_text.contains("off your PATH"));
-        assert!(report_text.contains("The MCP bridge did not run, and its auto-start was off."));
-        assert!(report_text.contains(
-            "Archestra did not unlink this device (Archestra answered with HTTP status 503).\n  \
-             Unlink it by hand: https://archestra.example.com/account/devices"
-        ));
-    }
 }

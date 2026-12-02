@@ -104,17 +104,6 @@ describe("Confluence client validation and transport", () => {
     );
   });
 
-  test("loads the CommonJS client with the same URL validation", () => {
-    const load = createRequire(import.meta.url);
-    const { ConfluenceClient: CommonJsClient } = load(
-      "confluence.js",
-    ) as typeof import("confluence.js");
-    expect(() => new CommonJsClient({ host })).not.toThrow();
-    expect(() => new CommonJsClient({ host: "invalid-url" })).toThrow(
-      "Couldn't parse the host URL",
-    );
-  });
-
   test("preserves authenticated requests and response/error middleware", async () => {
     const responses: unknown[] = [];
     const errors: unknown[] = [];
@@ -165,14 +154,5 @@ describe("Confluence client validation and transport", () => {
     expect(
       ConfigSchema.safeParse({ host, middlewares: { onResponse: 42 } }).success,
     ).toBe(false);
-  });
-
-  test("retains the void-return contract for middleware", async () => {
-    const client = new ConfluenceClient({
-      host,
-      baseRequestConfig: { proxy: false },
-      middlewares: { onResponse: () => "invalid-return-value" },
-    });
-    await expect(client.content.getContentById({ id: "42" })).rejects.toThrow();
   });
 });

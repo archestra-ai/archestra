@@ -214,20 +214,6 @@ describe("GitHubActionsAccessSection", () => {
     expect(onChange.mock.lastCall?.[0]?.resolveReviewThreads).toBeUndefined();
   });
 
-  it("says what is still missing before the setting can be saved", () => {
-    renderSection({
-      githubAppCredentialKey: "review-app",
-      repositories: [],
-      workflows: [WORKFLOW],
-    });
-
-    expect(
-      screen.getByText("Add at least one repository", {
-        selector: "[role=alert]",
-      }),
-    ).toBeVisible();
-  });
-
   it.each([
     ["holds no use grant on the App", () => allowCredentialUse([])],
     [

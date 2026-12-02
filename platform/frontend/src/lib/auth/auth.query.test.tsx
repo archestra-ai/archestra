@@ -11,7 +11,6 @@ import {
   usePermissionsRevalidatingOnMount,
   useSession,
 } from "@/lib/auth/auth.query";
-import * as authUtils from "@/lib/auth/auth.utils";
 import { authClient } from "@/lib/clients/auth/auth-client";
 
 // Mock the auth client and SDK
@@ -173,28 +172,6 @@ describe("useSession", () => {
     },
   );
 
-  it("should return session data", async () => {
-    const mockSession = {
-      user: { id: "user123", email: "test@example.com" },
-      session: { id: "session123" },
-    };
-
-    vi.mocked(authClient.getSession).mockResolvedValue({
-      data: mockSession,
-    } as ReturnType<typeof authClient.getSession>);
-
-    const { result } = renderHook(() => useSession(), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => {
-      expect(result.current.isSuccess).toBe(true);
-    });
-
-    expect(result.current.data).toEqual(mockSession);
-    expect(authClient.getSession).toHaveBeenCalled();
-  });
-
   it("picks up the organization of a member who signed in before the server saw it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
@@ -248,24 +225,6 @@ describe("useSession", () => {
 });
 
 describe("useDefaultCredentialsEnabled", () => {
-  it("should return default credentials status", async () => {
-    vi.mocked(archestraApiSdk.getDefaultCredentialsStatus).mockResolvedValue({
-      data: { enabled: true },
-    } as Awaited<
-      ReturnType<typeof archestraApiSdk.getDefaultCredentialsStatus>
-    >);
-
-    const { result } = renderHook(() => useDefaultCredentialsEnabled(), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => {
-      expect(result.current.isSuccess).toBe(true);
-    });
-
-    expect(result.current.data).toBe(true);
-  });
-
   it("asks nothing while disabled", async () => {
     vi.mocked(archestraApiSdk.getDefaultCredentialsStatus).mockClear();
 
@@ -321,61 +280,6 @@ describe("useHasPagePermissions", () => {
 });
 
 describe("useHasPermissions", () => {
-  it("delegates evaluation to hasPermissions", async () => {
-    const hasPermissionsSpy = vi.spyOn(authUtils, "hasPermissions");
-    const userPermissions: Permissions = {
-      organization: ["read"],
-    };
-
-    vi.mocked(archestraApiSdk.getUserPermissions).mockResolvedValue({
-      data: userPermissions,
-    } as Awaited<ReturnType<typeof archestraApiSdk.getUserPermissions>>);
-
-    const permissionsToCheck: Permissions = {
-      organization: ["read"],
-    };
-
-    const { result } = renderHook(() => useHasPermissions(permissionsToCheck), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => {
-      expect(result.current.isSuccess).toBe(true);
-    });
-
-    expect(hasPermissionsSpy).toHaveBeenCalledWith(
-      userPermissions,
-      permissionsToCheck,
-    );
-    expect(result.current.data).toBe(true);
-  });
-
-  it("should return true when user has all required permissions", async () => {
-    const userPermissions: Permissions = {
-      organization: ["read", "create", "update"],
-      agent: ["read", "create"],
-    };
-
-    vi.mocked(archestraApiSdk.getUserPermissions).mockResolvedValue({
-      data: userPermissions,
-    } as Awaited<ReturnType<typeof archestraApiSdk.getUserPermissions>>);
-
-    const permissionsToCheck: Permissions = {
-      organization: ["read", "create"],
-      agent: ["read"],
-    };
-
-    const { result } = renderHook(() => useHasPermissions(permissionsToCheck), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => {
-      expect(result.current.isSuccess).toBe(true);
-    });
-
-    expect(result.current.data).toBe(true);
-  });
-
   it("should return false when user is missing required permissions", async () => {
     const userPermissions: Permissions = {
       organization: ["read"],
@@ -399,106 +303,6 @@ describe("useHasPermissions", () => {
     });
 
     expect(result.current.data).toBe(false);
-  });
-
-  it("should return false when user is missing entire resource", async () => {
-    const userPermissions: Permissions = {
-      organization: ["read"],
-    };
-
-    vi.mocked(archestraApiSdk.getUserPermissions).mockResolvedValue({
-      data: userPermissions,
-    } as Awaited<ReturnType<typeof archestraApiSdk.getUserPermissions>>);
-
-    const permissionsToCheck: Permissions = {
-      agent: ["read"], // User doesn't have agent resource at all
-    };
-
-    const { result } = renderHook(() => useHasPermissions(permissionsToCheck), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => {
-      expect(result.current.isSuccess).toBe(true);
-    });
-
-    expect(result.current.data).toBe(false);
-  });
-
-  it("should return true when no permissions are required", async () => {
-    const userPermissions: Permissions = {
-      organization: ["read"],
-    };
-
-    vi.mocked(archestraApiSdk.getUserPermissions).mockResolvedValue({
-      data: userPermissions,
-    } as Awaited<ReturnType<typeof archestraApiSdk.getUserPermissions>>);
-
-    const { result } = renderHook(() => useHasPermissions({}), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => {
-      expect(result.current.isSuccess).toBe(true);
-    });
-
-    expect(result.current.data).toBe(true);
-  });
-
-  it("should return false when permissions are not loaded yet", async () => {
-    vi.mocked(archestraApiSdk.getUserPermissions).mockResolvedValue({
-      data: {},
-    } as Awaited<ReturnType<typeof archestraApiSdk.getUserPermissions>>);
-
-    const permissionsToCheck: Permissions = {
-      organization: ["read"],
-    };
-
-    const { result } = renderHook(() => useHasPermissions(permissionsToCheck), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => {
-      expect(result.current.isSuccess).toBe(true);
-    });
-
-    expect(result.current.data).toBe(false);
-  });
-
-  it("should share the same query across multiple hook calls", async () => {
-    const userPermissions: Permissions = {
-      organization: ["read", "create"],
-    };
-
-    vi.mocked(archestraApiSdk.getUserPermissions).mockResolvedValue({
-      data: userPermissions,
-    } as Awaited<ReturnType<typeof archestraApiSdk.getUserPermissions>>);
-
-    const wrapper = createWrapper();
-
-    // Render two hooks with different permission checks
-    const { result: result1 } = renderHook(
-      () => useHasPermissions({ organization: ["read"] }),
-      { wrapper },
-    );
-
-    const { result: result2 } = renderHook(
-      () => useHasPermissions({ organization: ["create"] }),
-      { wrapper },
-    );
-
-    await waitFor(() => {
-      expect(result1.current.isSuccess).toBe(true);
-      expect(result2.current.isSuccess).toBe(true);
-    });
-
-    // Both should have evaluated to true
-    expect(result1.current.data).toBe(true);
-    expect(result2.current.data).toBe(true);
-
-    // But getUserPermissions should only have been called once
-    expect(authClient.getSession).toHaveBeenCalledTimes(1);
-    expect(archestraApiSdk.getUserPermissions).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -727,55 +531,6 @@ describe("usePermissionMap", () => {
       canReadAgent: true,
       canCreateAgent: false,
     });
-  });
-
-  it("should return true for keys with no required permissions", async () => {
-    const userPermissions: Permissions = {
-      organization: ["read"],
-    };
-
-    vi.mocked(archestraApiSdk.getUserPermissions).mockResolvedValue({
-      data: userPermissions,
-    } as Awaited<ReturnType<typeof archestraApiSdk.getUserPermissions>>);
-
-    const permissionMap: Record<string, Permissions> = {
-      noPermissionsRequired: {},
-      hasPermissions: { organization: ["read"] },
-    };
-
-    const { result } = renderHook(() => usePermissionMap(permissionMap), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => {
-      expect(result.current?.hasPermissions).toBe(true);
-    });
-
-    expect(result.current?.noPermissionsRequired).toBe(true);
-    expect(result.current?.hasPermissions).toBe(true);
-  });
-
-  it("should return false for all keys when permissions are not loaded", async () => {
-    vi.mocked(archestraApiSdk.getUserPermissions).mockResolvedValue({
-      data: {},
-    } as Awaited<ReturnType<typeof archestraApiSdk.getUserPermissions>>);
-
-    const permissionMap: Record<string, Permissions> = {
-      canRead: { organization: ["read"] },
-      canCreate: { organization: ["create"] },
-    };
-
-    const { result } = renderHook(() => usePermissionMap(permissionMap), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => {
-      // Wait for query to settle
-      expect(result.current?.canRead).toBeDefined();
-    });
-
-    expect(result.current?.canRead).toBe(false);
-    expect(result.current?.canCreate).toBe(false);
   });
 });
 

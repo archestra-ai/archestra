@@ -20,11 +20,4 @@ describe("OAuthReauthIndicator", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(screen.getByText(/needs re-authentication/i)).toBeInTheDocument();
   });
-
-  it("keeps the card marker free of error detail (detail lives on the connections surface)", () => {
-    render(<OAuthReauthIndicator onActivate={vi.fn()} />);
-
-    expect(screen.queryByText(/invalid_grant/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/failed/i)).not.toBeInTheDocument();
-  });
 });

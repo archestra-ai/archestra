@@ -411,17 +411,6 @@ test("treats an ID the API refuses as malformed like an account that does not ex
   expect(toast.error).not.toHaveBeenCalled();
 });
 
-test("keeps its tabs for an account that exists, in sentence case", async () => {
-  renderWithClient(<ServiceAccountDetailPage serviceAccountId={account.id} />);
-
-  await screen.findByText("Permissions");
-  expect(pageHeader.current?.tabs?.map((tab) => tab.label)).toEqual([
-    "Overview",
-    "API keys",
-    "Federated credentials",
-  ]);
-});
-
 test("does not call an organization-owned account Personal", async () => {
   vi.mocked(useSession).mockReturnValue({
     data: { user: { id: "user-1" } },

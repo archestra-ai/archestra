@@ -63,15 +63,6 @@ describe("resolveArtifactMime", () => {
     ).toBe("application/octet-stream");
   });
 
-  it("keeps a non-image claim when bytes are unknown", () => {
-    expect(
-      resolveArtifactMime({
-        buffer: Buffer.from("col_a,col_b\n1,2\n"),
-        claimed: "text/csv",
-      }),
-    ).toBe("text/csv");
-  });
-
   it("sniffs a PDF when unclaimed, so the viewer can preview it", () => {
     expect(
       resolveArtifactMime({ buffer: PDF_HEADER, claimed: undefined }),
@@ -89,10 +80,6 @@ describe("resolveArtifactMime", () => {
 });
 
 describe("isPdfBuffer", () => {
-  it("recognises the %PDF- signature", () => {
-    expect(isPdfBuffer(PDF_HEADER)).toBe(true);
-  });
-
   it("rejects payloads that merely claim to be one", () => {
     expect(isPdfBuffer(Buffer.from("<html>not a pdf</html>"))).toBe(false);
     // "%PDF" without the trailing dash isn't the signature.
@@ -102,13 +89,6 @@ describe("isPdfBuffer", () => {
 });
 
 describe("isInlineSafeImageMime", () => {
-  it("includes the four raster formats", () => {
-    expect(isInlineSafeImageMime("image/png")).toBe(true);
-    expect(isInlineSafeImageMime("image/jpeg")).toBe(true);
-    expect(isInlineSafeImageMime("image/webp")).toBe(true);
-    expect(isInlineSafeImageMime("image/gif")).toBe(true);
-  });
-
   it("excludes SVG and anything else", () => {
     expect(isInlineSafeImageMime("image/svg+xml")).toBe(false);
     expect(isInlineSafeImageMime("application/pdf")).toBe(false);

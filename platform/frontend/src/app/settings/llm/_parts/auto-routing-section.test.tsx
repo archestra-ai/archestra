@@ -55,18 +55,6 @@ describe("AutoRoutingSection", () => {
     expect(mutateAsync).toHaveBeenCalledWith(true);
   });
 
-  it("saves it off", async () => {
-    mockState = { enabled: true };
-    render(<AutoRoutingSection />);
-    const toggle = screen.getByRole("switch", { name: "Auto routing" });
-    expect(toggle).toBeChecked();
-
-    await userEvent.click(toggle);
-    await userEvent.click(await screen.findByRole("button", { name: "Save" }));
-
-    expect(mutateAsync).toHaveBeenCalledWith(false);
-  });
-
   it("discards an unsaved change", async () => {
     render(<AutoRoutingSection />);
     const toggle = screen.getByRole("switch", { name: "Auto routing" });

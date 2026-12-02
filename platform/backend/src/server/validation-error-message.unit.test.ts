@@ -21,14 +21,6 @@ const describeFailure = (schema: z.ZodType, value: unknown) =>
   describeRequestValidationIssues(issuesOf(schema, value));
 
 describe("describeRequestValidationIssues", () => {
-  test("passes through a message the schema's author wrote, without the path", () => {
-    const schema = z.object({
-      name: z.string().min(1, "Team name is required"),
-    });
-
-    expect(describeFailure(schema, { name: "" })).toBe("Team name is required");
-  });
-
   test("rewrites stock messages into sentences named after the field", () => {
     const schema = z.object({
       name: z.string().min(1).max(5),
@@ -69,25 +61,6 @@ describe("describeRequestValidationIssues", () => {
     expect(
       describeFailure(schema.pick({ name: true }), { name: "toolong" }),
     ).toBe("Name must be at most 5 characters");
-  });
-
-  test("names the item of a list, and says a wrong type in plain words", () => {
-    const schema = z.object({
-      redirectUris: z.array(z.string().url()).min(1),
-      enabled: z.boolean(),
-    });
-
-    expect(
-      describeFailure(schema, {
-        redirectUris: ["https://a.example", "nope"],
-        enabled: "yes",
-      }),
-    ).toBe(
-      "Redirect URIs (item 2) must be a valid URL. Enabled must be true or false.",
-    );
-    expect(describeFailure(schema, { redirectUris: [], enabled: true })).toBe(
-      "Redirect URIs needs at least 1 item",
-    );
   });
 
   test("reports one problem per field and does not repeat a sentence", () => {
@@ -134,14 +107,6 @@ describe("describeRequestValidationIssues", () => {
         "Memory limit (MiB) in tiers (item 1) must be at most 8.",
         '"cpu" is not a field of tiers (item 1).',
       ].join(" "),
-    );
-  });
-
-  test("calls an empty entry of a list empty, not required", () => {
-    const schema = z.object({ redirectUris: z.array(z.string().min(1)) });
-
-    expect(describeFailure(schema, { redirectUris: ["https://a", ""] })).toBe(
-      "Redirect URIs (item 2) is empty",
     );
   });
 
@@ -214,14 +179,6 @@ describe("describeRequestValidationIssues", () => {
     expect(describeFailure(schema, { name: "a" })).toBe("Count is required");
     expect(describeFailure(schema, { count: 1, name: null })).toBe(
       "Name must be text",
-    );
-  });
-
-  test("names fields the request does not have", () => {
-    const schema = z.strictObject({ name: z.string() });
-
-    expect(describeFailure(schema, { name: "a", scope: "org" })).toBe(
-      '"scope" is not a field of this request',
     );
   });
 

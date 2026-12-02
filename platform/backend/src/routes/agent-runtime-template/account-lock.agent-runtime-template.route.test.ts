@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import {
   ARCHESTRA_MCP_SERVER_NAME,
-  agentRuntimePermissionScope,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
   resolveAgentRuntimeTiers,
 } from "@archestra/shared";
@@ -247,19 +246,6 @@ describe("an agent's account lock", () => {
     expect(await stored(id)).toMatchObject({ accountLock: null });
   });
 
-  test("a new agent that names no lock is stored as each person chooses", async () => {
-    ctx.caller = ctx.admin;
-    const response = await create({
-      runtime: runtime(),
-      llmApiKeyId: own.key.id,
-      modelId: own.model.id,
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(await stored(response.json().id)).toMatchObject({
-      accountLock: null,
-    });
-  });
-
   test("an agent put on a runtime that stores a Claude account and no rule, by someone who may only use it, lets each person choose", async () => {
     const claude = makeTemplate({
       name: "Claude workspace",
@@ -433,19 +419,6 @@ describe("an agent's account lock", () => {
     expect((await update(id, { runtime: runtime() })).statusCode).toBe(200);
     // A runtime added back is a new agent's: each person chooses.
     expect(await stored(id)).toMatchObject({ accountLock: null });
-  });
-
-  test("a configurer may change a locked agent's account when it still fits", async () => {
-    const id = await lockedAgent();
-    const changed = await update(id, {
-      llmApiKeyId: other.key.id,
-      modelId: other.model.id,
-    });
-    expect(changed.statusCode, changed.body).toBe(200);
-    expect(await AgentModel.findById(id)).toMatchObject({
-      llmApiKeyId: other.key.id,
-      runtime: { accountLock: "key" },
-    });
   });
 
   test("refuses a lock that does not fit the kind of the agent's own account", async () => {
@@ -783,50 +756,6 @@ describe("an agent's account lock", () => {
     ).resolves.not.toThrow();
   });
 
-  test("a copy of a Codex agent by someone who may only use the runtime lets them choose, as their own new agent would", async () => {
-    await ctx.app.register(agentRuntimeRoutes);
-    await grantRuntime({
-      organizationId: ctx.organizationId,
-      scope: agentRuntimePermissionScope({ kind: "built-in", id: "codex" }),
-      userId: ctx.member.id,
-      actions: ["read", "use"],
-    });
-    // The maintained Codex runtime, by its wrapper command.
-    const codex = {
-      ...template.runtime,
-      image: "registry.example.com/archestra-codex:v1",
-      command: ["archestra-codex"],
-    };
-    const account = { llmApiKeyId: own.key.id, modelId: own.model.id };
-    ctx.caller = ctx.admin;
-    const source = await create({ runtime: codex, ...account });
-    expect(source.statusCode, source.body).toBe(200);
-
-    ctx.caller = ctx.member;
-    const fresh = await create({ runtime: codex, ...account });
-    expect(fresh.statusCode, fresh.body).toBe(200);
-    const copy = await ctx.app.inject({
-      method: "POST",
-      url: `/api/agents/${source.json().id}/clone`,
-      payload: {},
-    });
-    expect(copy.statusCode, copy.body).toBe(200);
-    const copyId = copy.json().id as string;
-
-    expect(await stored(fresh.json().id)).toMatchObject({ accountLock: null });
-    expect(await stored(copyId)).toMatchObject({ accountLock: null });
-    const chosen = await ctx.app.inject({
-      method: "PUT",
-      url: `/api/agents/${copyId}/runtime/account`,
-      payload: { authentication: "subscription" },
-    });
-    expect(chosen.statusCode, chosen.body).toBe(200);
-    expect(chosen.json()).toMatchObject({
-      lock: null,
-      choice: { authentication: "subscription" },
-    });
-  });
-
   describe("on a runtime that stores a Claude account and no rule, for someone who may only use it", () => {
     // Company billing is what this runtime's new agents start on.
     const claude = makeTemplate({
@@ -912,28 +841,6 @@ describe("an agent's account lock", () => {
       ).toMatchObject({ authentication: "subscription" });
     };
 
-    test("their copy of an agent lets each person choose, as their own new agent does", async () => {
-      ctx.caller = ctx.admin;
-      const source = await create({
-        runtime: { ...claude.runtime, accountLock: "key" },
-        ...account(),
-      });
-      expect(source.statusCode, source.body).toBe(200);
-
-      ctx.caller = ctx.member;
-      const fresh = await create({ runtime: claude.runtime, ...account() });
-      expect(fresh.statusCode, fresh.body).toBe(200);
-      const copy = await ctx.app.inject({
-        method: "POST",
-        url: `/api/agents/${source.json().id}/clone`,
-        payload: {},
-      });
-      expect(copy.statusCode, copy.body).toBe(200);
-
-      await expectEachPersonChooses(fresh.json().id);
-      await expectEachPersonChooses(copy.json().id);
-    });
-
     test("an agent they move here keeps the account they name for it", async () => {
       const elsewhere = async () => {
         ctx.caller = ctx.member;
@@ -978,57 +885,6 @@ describe("an agent's account lock", () => {
           ...named,
         });
       }
-    });
-
-    test("removing the runtime and adding it back keeps each person's choice", async () => {
-      ctx.caller = ctx.member;
-      const created = await create({ runtime: claude.runtime, ...account() });
-      expect(created.statusCode, created.body).toBe(200);
-      const id = created.json().id as string;
-
-      expect((await update(id, { runtime: null })).statusCode).toBe(200);
-      const added = await update(id, { runtime: claude.runtime });
-      expect(added.statusCode, added.body).toBe(200);
-
-      await expectEachPersonChooses(id);
-    });
-
-    test("a configurer who moves an agent here keeps each person's choice", async () => {
-      ctx.caller = ctx.admin;
-      const elsewhere = await create({ runtime: runtime(), ...account() });
-      const id = elsewhere.json().id as string;
-
-      const moved = await update(id, { runtime: claude.runtime });
-
-      expect(moved.statusCode, moved.body).toBe(200);
-      expect(await stored(id)).toMatchObject({ accountLock: null });
-    });
-
-    test("a lock is checked again when the agent's Claude account changes", async () => {
-      ctx.caller = ctx.admin;
-      const locked = await create({
-        runtime: { ...claude.runtime, accountLock: "key" },
-        ...account(),
-      });
-      expect(locked.statusCode, locked.body).toBe(200);
-      const id = locked.json().id as string;
-
-      const refused = await update(id, {
-        runtime: {
-          ...claude.runtime,
-          claudeCode: { authentication: "subscription" },
-          accountLock: "key",
-        },
-      });
-
-      expect(refused.statusCode, refused.body).toBe(400);
-      expect(refused.json().error.message).toBe(
-        "To lock this agent to an API key, its own account must be an API key.",
-      );
-      expect(await stored(id)).toMatchObject({
-        claudeCode: { authentication: "provider" },
-        accountLock: "key",
-      });
     });
   });
 

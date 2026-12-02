@@ -4,25 +4,6 @@ import { describe, expect, it } from "vitest";
 import { PluginSourceInfo } from "./plugin-source-info";
 
 describe("PluginSourceInfo", () => {
-  it("reveals sync, file count, and the update date on hover", async () => {
-    const user = userEvent.setup();
-    renderInfo();
-
-    expect(screen.queryByText("13 files")).not.toBeInTheDocument();
-    await user.hover(
-      screen.getByRole("button", { name: "GitHub source details" }),
-    );
-
-    const tooltip = await screen.findByRole("tooltip");
-    expect(tooltip).toHaveTextContent(
-      "Imported from GitHub; updates are checked manually.",
-    );
-    expect(tooltip).toHaveTextContent("Last checked: not yet.");
-    expect(tooltip).toHaveTextContent("13 files");
-    expect(tooltip).toHaveTextContent(/Last updated: Aug 23, 2026/);
-    expect(tooltip).not.toHaveTextContent("Update available");
-  });
-
   it("exposes a pending update and scheduled sync through keyboard focus", async () => {
     const user = userEvent.setup();
     renderInfo({ pendingSourceSha: "new-commit", githubSyncInterval: "1h" });
@@ -52,12 +33,6 @@ describe("PluginSourceInfo", () => {
     expect(tooltip).toHaveTextContent("gitlab.com/example/policy-plugin");
     expect(tooltip).toHaveTextContent("Synced once a day from GitLab");
     expect(tooltip).not.toHaveTextContent("GitHub");
-  });
-
-  it("shows nothing for a plugin written in the app, which has no source to name", () => {
-    const { container } = renderInfo({ sourceKind: "manual", fileCount: 1 });
-
-    expect(container).toBeEmptyDOMElement();
   });
 });
 

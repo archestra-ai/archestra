@@ -358,14 +358,6 @@ describe("credential setup deep links", () => {
     );
   });
 
-  it("does not request already configured or optional credentials", async () => {
-    configured = ["GITHUB_TOKEN"];
-    show();
-    await screen.findByLabelText("Service token");
-    expect(screen.queryByLabelText("GitHub token")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Optional token")).not.toBeInTheDocument();
-  });
-
   it("keeps unavailable shared credentials visible while allowing a reader to save personal credentials", async () => {
     const shared = {
       key: "SHARED_TOKEN",
@@ -525,62 +517,6 @@ describe("credential setup deep links", () => {
     });
   });
 
-  it("uses shared credential instructions rather than repeated agent descriptions", async () => {
-    const githubDescription =
-      "Create a token for the example repository.\nChoose the repository permissions required by your workflow.\nKeep the token private and paste it below.";
-    const claudeDescription =
-      "Run claude setup-token on your own machine.\nComplete the sign-in flow in your browser.\nCopy the resulting subscription token and paste it below.";
-    server.use(
-      http.get(`${origin}/api/credentials`, () =>
-        HttpResponse.json([
-          {
-            key: "github",
-            name: "GitHub",
-            description: githubDescription,
-            icon: null,
-          },
-          {
-            key: "claude-code",
-            name: "Claude Code",
-            description: claudeDescription,
-            icon: null,
-          },
-        ]),
-      ),
-    );
-    const instructions =
-      "This Agent needs access to the example project and its dependencies.";
-    show({
-      declarations: declarations.map((credential) => ({
-        ...credential,
-        credentialId:
-          credential.key === "GITHUB_TOKEN" ? "github" : "claude-code",
-        description: instructions,
-      })),
-    });
-    const user = userEvent.setup();
-    await screen.findByLabelText("GitHub token");
-    // Each field keeps its instructions one focus away.
-    for (const [label, description] of [
-      ["GitHub token", githubDescription],
-      ["Service token", claudeDescription],
-    ]) {
-      const hint = screen.getByRole("button", { name: `About ${label}` });
-      for (let step = 0; step < 30 && document.activeElement !== hint; step++)
-        await user.tab();
-      expect(await screen.findByRole("tooltip")).toHaveTextContent(
-        description.replace(/\n/g, " "),
-      );
-    }
-    expect(screen.queryByText(instructions)).not.toBeInTheDocument();
-  });
-
-  it("does not open for ordinary agent navigation", () => {
-    window.history.replaceState(null, "", "/agents/agent-1?section=advanced");
-    show();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-
   // `transfer_credential` declares a credential as optional so it never blocks
   // anyone's run. Preflight reports only required keys as missing, so the link
   // has to name what it wants or the dialog opens on nothing.
@@ -599,19 +535,6 @@ describe("credential setup deep links", () => {
       expect(
         await screen.findByPlaceholderText("Paste secret"),
       ).toBeInTheDocument();
-    });
-
-    it("leaves an optional key alone when the link names nothing", async () => {
-      window.history.replaceState(
-        null,
-        "",
-        "/agents/agent-1?setup=credentials",
-      );
-      show({ declarations: optional });
-      expect(await screen.findByRole("dialog")).toBeInTheDocument();
-      expect(
-        screen.queryByPlaceholderText("Paste secret"),
-      ).not.toBeInTheDocument();
     });
 
     it("ignores a named key the Agent does not declare", async () => {

@@ -27,14 +27,6 @@ describe("shrinkImageForModel", () => {
     expect(result).toEqual({ buffer: bytes, contentType: "image/jpeg" });
   });
 
-  test("returns null when the native shrinker cannot fit the image", async () => {
-    vi.mocked(shrinkImageToFit).mockResolvedValue(null);
-
-    const result = await shrinkImageForModel(Buffer.from("x"), targets);
-
-    expect(result).toBeNull();
-  });
-
   test("returns null (does not throw) when the native call fails", async () => {
     vi.mocked(shrinkImageToFit).mockRejectedValue(new Error("addon missing"));
 

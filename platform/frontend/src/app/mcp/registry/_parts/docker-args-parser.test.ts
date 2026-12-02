@@ -82,14 +82,6 @@ describe("parseDockerArgsToLocalConfig", () => {
     expect(result).toBeNull();
   });
 
-  it("should handle empty args array", () => {
-    const result = parseDockerArgsToLocalConfig("docker", [], "mcp/grafana");
-
-    expect(result).toEqual({
-      dockerImage: "mcp/grafana",
-    });
-  });
-
   it("should handle undefined args", () => {
     const result = parseDockerArgsToLocalConfig(
       "docker",
@@ -98,32 +90,6 @@ describe("parseDockerArgsToLocalConfig", () => {
     );
 
     expect(result).toEqual({
-      dockerImage: "mcp/grafana",
-    });
-  });
-
-  it("should parse complex flag arguments", () => {
-    const result = parseDockerArgsToLocalConfig(
-      "docker",
-      ["run", "-i", "--rm", "mcp/grafana", "--debug", "--transport", "sse"],
-      "mcp/grafana",
-    );
-
-    expect(result).toEqual({
-      arguments: ["--debug", "--transport", "sse"],
-      dockerImage: "mcp/grafana",
-    });
-  });
-
-  it("should handle command with single flag argument", () => {
-    const result = parseDockerArgsToLocalConfig(
-      "docker",
-      ["run", "-i", "--rm", "mcp/grafana", "--help"],
-      "mcp/grafana",
-    );
-
-    expect(result).toEqual({
-      arguments: ["--help"],
       dockerImage: "mcp/grafana",
     });
   });

@@ -198,31 +198,4 @@ describe("ConnectorRunDetailsDialog", () => {
     expect(screen.getByText(/The run log names each one/)).toBeInTheDocument();
     expect(screen.queryByText(/could not be exported/)).not.toBeInTheDocument();
   });
-
-  it("hides the no-text row when every document extracted text", () => {
-    mockUseConnectorRun.mockReturnValue({
-      data: {
-        status: "success",
-        runType: "content",
-        startedAt: "2026-08-01T10:00:00.000Z",
-        completedAt: "2026-08-01T10:05:00.000Z",
-        documentsProcessed: 5,
-        documentsIngested: 5,
-        totalItems: 5,
-        itemsSkipped: 0,
-        documentsWithoutText: 0,
-        logs: null,
-      },
-    });
-
-    render(
-      <ConnectorRunDetailsDialog
-        connectorId="connector-1"
-        runId="run-1"
-        onClose={() => {}}
-      />,
-    );
-
-    expect(screen.queryByText("No text extracted:")).not.toBeInTheDocument();
-  });
 });

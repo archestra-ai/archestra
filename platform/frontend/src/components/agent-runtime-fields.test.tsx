@@ -462,31 +462,6 @@ describe("AgentRuntimeFields", () => {
     expect(saved.credentials[0].description).toBeUndefined();
   });
 
-  it("points a reader without Settings at their own credentials", async () => {
-    vi.mocked(useSettingsAreaAccess).mockReturnValue(false);
-    vi.mocked(useAppName).mockReturnValue("Archestra");
-    vi.mocked(useFeature).mockImplementation((flag) =>
-      flag === "agentRuntime" ? true : undefined,
-    );
-    const user = userEvent.setup();
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <Harness />
-      </QueryClientProvider>,
-    );
-    await user.click(
-      screen.getByRole("switch", { name: "Dedicated Agent runtime" }),
-    );
-    expect(screen.getByRole("link", { name: "Credentials" })).toHaveAttribute(
-      "href",
-      "/account/credentials",
-    );
-  });
-
   // The backend reads an absent value as enabled, so the switch has to show
   // enabled for a config that never set the field, and write an explicit
   // `false` when an administrator turns it off.

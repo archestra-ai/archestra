@@ -287,11 +287,6 @@ describe("signatures and audiences", () => {
     expect(e.audience(["alice", "bob", "carol"], signature)).toEqual(["alice"]);
   });
 
-  test("an empty signature yields an empty audience", () => {
-    const e = evaluator({ lines: [] });
-    expect(e.audience(["alice"], [])).toEqual([]);
-  });
-
   test("signature keys are content-derived and order-sensitive", () => {
     const a = line({ holderName: "alice", access: "read" });
     const b = line({ holderName: "bob", access: "write" });

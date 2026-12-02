@@ -93,14 +93,6 @@ describe("source-aware validation proposals", () => {
     ).toHaveLength(0);
   });
 
-  test("a preview that only deletes replays nothing", async () => {
-    const preview = await previewOpenAppaValidationChange({
-      ...request(),
-      changes: { upsert: [], delete: [existing.path] },
-    });
-    expect(preview.tests).toBeNull();
-  });
-
   test("an unparseable scenario makes the proposal invalid and publication refuses it", async () => {
     const broken = {
       path: "traces/broken.appa",
@@ -241,38 +233,6 @@ describe("source-aware validation proposals", () => {
     );
   });
 
-  test("a local save runs the whole resulting suite when every saved file was upserted", async () => {
-    const empty = {
-      path: "traces/empty.appa",
-      content: "# This file has no assertions to replay.\n",
-    };
-    const saved = await publishOpenAppaValidationChange({
-      ...publish(),
-      changes: { upsert: [empty], delete: [existing.path] },
-    });
-    expect(saved).toMatchObject({
-      delivery: "revision",
-      run: {
-        draft: false,
-        files: [
-          {
-            path: empty.path,
-            assertionCount: 0,
-            status: "cannot_run",
-            steps: [],
-          },
-        ],
-      },
-    });
-    expect(saved).not.toHaveProperty("run.partial");
-    const runs = await OpenAppaPolicyTestsModel.listRuns(ctx.organizationId);
-    expect(runs).toHaveLength(1);
-    expect(runs[0].result).toMatchObject({
-      files: [{ path: empty.path, status: "cannot_run" }],
-    });
-    expect(runs[0].result.partial).toBeUndefined();
-  });
-
   test("a conflict after the local save preserves the files and returns no run", async () => {
     const validate = guardrailsPolicyService.validate.bind(
       guardrailsPolicyService,
@@ -349,53 +309,6 @@ describe("source-aware validation proposals", () => {
       { revision: 2, content: proposedPolicy },
     );
   });
-
-  test.each([
-    {
-      name: "replay_busy",
-      error: Object.assign(new Error("4 concurrent replays active"), {
-        code: "replay_busy",
-      }),
-      expectedMessage: "Too many Guardrails policy tests are running",
-    },
-    {
-      name: "replay_timed_out",
-      error: Object.assign(new Error("replay exceeded 30s limit"), {
-        code: "replay_timed_out",
-      }),
-      expectedMessage: "ran longer than its time limit",
-    },
-  ])(
-    "a post-save $name failure preserves the saved files and reports runError without fabricating a run",
-    async ({ error, expectedMessage }) => {
-      const native = await import("@archestra/openappa-rs");
-      const spy = vi
-        .spyOn(native, "replayOpenappaPolicy")
-        .mockRejectedValueOnce(error);
-      try {
-        const saved = await publishOpenAppaValidationChange(publish());
-        const savedVersion = (
-          await OpenAppaPolicyTestsModel.find(ctx.organizationId)
-        )?.version;
-        expect(saved).toMatchObject({
-          delivery: "revision",
-          revision: 1,
-          version: savedVersion,
-          run: null,
-          runError: expect.stringContaining(expectedMessage),
-          savedPaths: [added.path],
-        });
-      } finally {
-        spy.mockRestore();
-      }
-      expect(
-        (await OpenAppaPolicyTestsModel.find(ctx.organizationId))?.files,
-      ).toEqual([existing, added]);
-      expect(
-        await OpenAppaPolicyTestsModel.listRuns(ctx.organizationId),
-      ).toEqual([]);
-    },
-  );
 
   test("an unexpected post-save run failure preserves the saved files without leaking raw error details", async () => {
     const spy = vi

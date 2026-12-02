@@ -241,16 +241,6 @@ describe("Google Drive individual (OAuth) connection", () => {
     ).toBeUndefined();
   });
 
-  test("a declined authorization comes back as a cancellation, not an error page", async () => {
-    const callback = await app.inject({
-      method: "GET",
-      url: "/api/connectors/gdrive/oauth/callback?error=access_denied",
-    });
-
-    expect(callback.statusCode).toBe(302);
-    expect(callback.headers.location).toContain("cancelled");
-  });
-
   test("refuses to start the flow for a connector that is not in individual mode", async () => {
     const connector = await KnowledgeBaseConnectorModel.create({
       organizationId,

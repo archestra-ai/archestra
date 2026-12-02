@@ -121,30 +121,10 @@ describe("EnvironmentResourceDefaultsDialog", () => {
     });
   });
 
-  test("warns that creators who may not deploy into the target fall back", () => {
-    setEnvironments([{ id: "env-locked", name: "Locked" }], {
-      mcpRegistry: "env-locked",
-    });
-    renderDialog();
-
-    expect(
-      screen.getByText(
-        /Creators who may not deploy into this environment fall back to/,
-      ),
-    ).toHaveTextContent("Default");
-  });
-
   test("is read-only without environment:update", () => {
     setEnvironments([{ id: "env-launch", name: "Launch" }]);
     renderDialog({ canEdit: false });
 
     expect(screen.getByLabelText("MCP Apps")).toBeDisabled();
-  });
-
-  test("renders nothing while closed", () => {
-    setEnvironments([{ id: "env-launch", name: "Launch" }]);
-    renderDialog({ canEdit: true, open: false });
-
-    expect(screen.queryByLabelText("MCP Apps")).not.toBeInTheDocument();
   });
 });

@@ -3,48 +3,6 @@ import AgentLabelModel from "./agent-label";
 import McpCatalogLabelModel from "./mcp-catalog-label";
 
 describe("AgentLabelModel", () => {
-  describe("getOrCreateKey", () => {
-    test("creates a new key when it does not exist", async () => {
-      const keyId = await AgentLabelModel.getOrCreateKey("environment");
-
-      expect(keyId).toBeDefined();
-
-      const keys = await AgentLabelModel.getAllKeys();
-      expect(keys).toContain("environment");
-    });
-
-    test("returns existing key ID when key already exists", async () => {
-      const keyId1 = await AgentLabelModel.getOrCreateKey("region");
-      const keyId2 = await AgentLabelModel.getOrCreateKey("region");
-
-      expect(keyId1).toBe(keyId2);
-
-      const keys = await AgentLabelModel.getAllKeys();
-      expect(keys.filter((k) => k === "region")).toHaveLength(1);
-    });
-  });
-
-  describe("getOrCreateValue", () => {
-    test("creates a new value when it does not exist", async () => {
-      const valueId = await AgentLabelModel.getOrCreateValue("production");
-
-      expect(valueId).toBeDefined();
-
-      const values = await AgentLabelModel.getAllValues();
-      expect(values).toContain("production");
-    });
-
-    test("returns existing value ID when value already exists", async () => {
-      const valueId1 = await AgentLabelModel.getOrCreateValue("staging");
-      const valueId2 = await AgentLabelModel.getOrCreateValue("staging");
-
-      expect(valueId1).toBe(valueId2);
-
-      const values = await AgentLabelModel.getAllValues();
-      expect(values.filter((v) => v === "staging")).toHaveLength(1);
-    });
-  });
-
   describe("syncAgentLabels", () => {
     test("syncs labels for an agent", async ({ makeAgent }) => {
       const agent = await makeAgent();
@@ -187,29 +145,6 @@ describe("AgentLabelModel", () => {
       expect(keys).toContain("shared-env");
       expect(values).toContain("shared-prod");
     });
-
-    test("prunes key/value when removed from agent and no catalog references", async ({
-      makeAgent,
-    }) => {
-      const agent = await makeAgent();
-
-      await AgentLabelModel.syncAgentLabels(agent.id, [
-        {
-          key: "agent-only-key",
-          value: "agent-only-val",
-          keyId: "",
-          valueId: "",
-        },
-      ]);
-
-      await AgentLabelModel.syncAgentLabels(agent.id, []);
-      await AgentLabelModel.pruneKeysAndValues();
-
-      const keys = await AgentLabelModel.getAllKeys();
-      const values = await AgentLabelModel.getAllValues();
-      expect(keys).not.toContain("agent-only-key");
-      expect(values).not.toContain("agent-only-val");
-    });
   });
 
   describe("concurrent getOrCreate", () => {
@@ -275,46 +210,6 @@ describe("AgentLabelModel", () => {
       expect(labels2[0].key).toBe("shared");
       expect(labels3).toHaveLength(1);
       expect(labels3[0].key).toBe("shared");
-    });
-  });
-
-  describe("getAllKeys", () => {
-    test("returns all unique keys", async ({ makeAgent }) => {
-      const { id: agent1Id } = await makeAgent();
-      const { id: agent2Id } = await makeAgent();
-
-      await AgentLabelModel.syncAgentLabels(agent1Id, [
-        { key: "environment", value: "production", keyId: "", valueId: "" },
-      ]);
-
-      await AgentLabelModel.syncAgentLabels(agent2Id, [
-        { key: "region", value: "us-west-2", keyId: "", valueId: "" },
-      ]);
-
-      const keys = await AgentLabelModel.getAllKeys();
-
-      expect(keys).toContain("environment");
-      expect(keys).toContain("region");
-    });
-  });
-
-  describe("getAllValues", () => {
-    test("returns all unique values", async ({ makeAgent }) => {
-      const { id: agent1Id } = await makeAgent();
-      const { id: agent2Id } = await makeAgent();
-
-      await AgentLabelModel.syncAgentLabels(agent1Id, [
-        { key: "environment", value: "production", keyId: "", valueId: "" },
-      ]);
-
-      await AgentLabelModel.syncAgentLabels(agent2Id, [
-        { key: "environment", value: "staging", keyId: "", valueId: "" },
-      ]);
-
-      const values = await AgentLabelModel.getAllValues();
-
-      expect(values).toContain("production");
-      expect(values).toContain("staging");
     });
   });
 

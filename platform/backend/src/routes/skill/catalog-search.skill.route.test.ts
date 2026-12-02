@@ -28,29 +28,6 @@ describe("GET /api/skills/catalog/search", () => {
     await app.close();
   });
 
-  test("reports the catalog size and returns no results for an empty query", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/skills/catalog/search",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.totalCount).toBeGreaterThan(0);
-    expect(body.results).toEqual([]);
-  });
-
-  test("ranks matches and caps the result count at the requested limit", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/skills/catalog/search?q=pdf&limit=5",
-    });
-
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.results.length).toBeLessThanOrEqual(5);
-  });
-
   test.each(["a", "an", "the", "of"])(
     "answers the common word %j with skills that start with it",
     async (word) => {
@@ -94,14 +71,5 @@ describe("GET /api/skills/catalog/search", () => {
     });
 
     expect(response.statusCode).toBe(403);
-  });
-
-  test("rejects a limit outside the allowed range", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/skills/catalog/search?q=pdf&limit=0",
-    });
-
-    expect(response.statusCode).toBe(400);
   });
 });

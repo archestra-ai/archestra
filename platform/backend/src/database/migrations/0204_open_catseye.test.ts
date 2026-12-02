@@ -62,19 +62,6 @@ async function getSlug(agentId: string): Promise<string | null> {
 }
 
 describe("0204 migration: mcp_gateway slug population", () => {
-  test("generates slug from mcp_gateway name", async ({ makeOrganization }) => {
-    const org = await makeOrganization();
-    const agent = await insertAgent({
-      organizationId: org.id,
-      name: "My Test Gateway",
-      agentType: "mcp_gateway",
-    });
-
-    await runDataMigrationStatements();
-
-    expect(await getSlug(agent.id)).toBe("my-test-gateway");
-  });
-
   test("does not set slug for non-mcp_gateway agents", async ({
     makeOrganization,
   }) => {

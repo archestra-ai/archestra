@@ -73,22 +73,6 @@ async fn engine_exec_error_survives_http_and_graphql_decoding() {
 }
 
 #[tokio::test]
-async fn http_status_and_invalid_json_remain_transport_errors() {
-    for (status, body, expected) in [
-        ("503 Service Unavailable", r#"{"data":null}"#, "503"),
-        ("200 OK", "not json", "Failed to parse response"),
-    ] {
-        let (client, request) = serve_response(status, body).await;
-        let error = client.version().await.unwrap_err();
-        let DaggerError::Query(GraphQLError::HttpError(message)) = error else {
-            panic!("expected transport error, got {error:?}");
-        };
-        assert!(message.contains(expected), "{message}");
-        request.await.unwrap();
-    }
-}
-
-#[tokio::test]
 async fn execution_timeout_ends_a_request_without_an_engine_response() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();

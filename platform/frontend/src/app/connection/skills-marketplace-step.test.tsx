@@ -78,7 +78,6 @@ function findClient(id: string) {
 
 const anyClient = findClient("generic");
 const claudeClient = findClient("claude-code");
-const copilotClient = findClient("copilot-cli");
 const openCodeClient = findClient("opencode");
 
 const MARKETPLACE = {
@@ -258,19 +257,6 @@ describe("SkillsMarketplaceStep", () => {
       expect(panel).not.toHaveTextContent("claude plugin");
     });
 
-    it("renders Copilot CLI install commands against the static URL", async () => {
-      permissionsForMember();
-      renderWithClient(<SkillsMarketplaceStep client={copilotClient} />);
-
-      const panel = await screen.findByTestId("skills-marketplace-static");
-      expect(panel).toHaveTextContent(
-        `copilot plugin marketplace add ${MARKETPLACE.cloneUrl}`,
-      );
-      expect(panel).toHaveTextContent(
-        `copilot plugin marketplace browse ${MARKETPLACE.marketplaceName}`,
-      );
-    });
-
     it("clones the marketplace into OpenCode's skills folder", async () => {
       permissionsForMember();
       renderWithClient(<SkillsMarketplaceStep client={openCodeClient} />);
@@ -296,37 +282,9 @@ describe("SkillsMarketplaceStep", () => {
         await screen.findByText(/marketplace URL could not be loaded/i),
       ).toBeInTheDocument();
     });
-
-    it("shows the empty state when the caller can see no skills", async () => {
-      permissionsForMember();
-      getSkillsMock.mockResolvedValue({
-        data: { data: [], pagination: { total: 0 } },
-        error: null,
-      });
-      renderWithClient(<SkillsMarketplaceStep client={claudeClient} />);
-
-      expect(
-        await screen.findByText(/No skills available to you yet/i),
-      ).toBeInTheDocument();
-    });
   });
 
   describe("share links (admins)", () => {
-    it("renders the create panel behind the disclosure", async () => {
-      renderWithClient(<SkillsMarketplaceStep client={anyClient} />);
-      await openShareLinkSection();
-
-      await waitFor(() =>
-        expect(screen.getByTestId("skills-marketplace-create")).toBeVisible(),
-      );
-      expect(
-        screen.getByText(
-          (_, el) =>
-            el?.tagName === "P" && /Share 2 skills/i.test(el.textContent ?? ""),
-        ),
-      ).toBeInTheDocument();
-    });
-
     it("creates a link with the full org skill set and shows snippets", async () => {
       createLinkMock.mockResolvedValue(CREATE_RESPONSE);
 

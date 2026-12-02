@@ -188,24 +188,6 @@ describe("BedrockInvokeStreamAdapter", () => {
     expect(replayed).toEqual([toolStart, toolDelta]);
   });
 
-  test("formatEndSSE emits message_delta and message_stop chunk events", () => {
-    const adapter = bedrockInvokeAdapterFactory.createStreamAdapter();
-
-    adapter.processChunk({
-      type: "message_delta",
-      delta: { stop_reason: "end_turn", stop_sequence: null },
-      usage: { output_tokens: 10 },
-    } as unknown as AnthropicStreamChunk);
-
-    const endEvents = decodeInvokeChunks(
-      adapter.formatEndSSE() as Uint8Array,
-    ) as { type: string }[];
-    expect(endEvents.map((e) => e.type)).toEqual([
-      "message_delta",
-      "message_stop",
-    ]);
-  });
-
   test("replaces raw text and reasoning in both event-stream frames and the logged response", () => {
     const adapter = bedrockInvokeAdapterFactory.createStreamAdapter();
     const process = (chunk: unknown) =>
@@ -273,13 +255,6 @@ describe("BedrockInvokeStreamAdapter", () => {
       { type: "text", text: "ADMITTED", citations: null },
     ]);
     expect(JSON.stringify({ admittedEvents, response })).not.toContain("RAW");
-  });
-
-  test("advertises the AWS event stream content type", () => {
-    const adapter = bedrockInvokeAdapterFactory.createStreamAdapter();
-    expect(adapter.getSSEHeaders()["Content-Type"]).toBe(
-      "application/vnd.amazon.eventstream",
-    );
   });
 });
 

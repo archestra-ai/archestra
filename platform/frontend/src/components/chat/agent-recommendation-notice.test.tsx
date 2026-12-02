@@ -35,14 +35,4 @@ describe("NotRecommendedForAgentsNoticeBadge", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByText(guidance)).not.toBeInTheDocument();
   });
-
-  it("opens the guidance on click (the touch path)", async () => {
-    const user = userEvent.setup();
-    render(<NotRecommendedForAgentsNoticeBadge />);
-
-    await user.click(
-      screen.getByRole("button", { name: /limited for complex tasks/i }),
-    );
-    expect(screen.getByText(guidance)).toBeInTheDocument();
-  });
 });

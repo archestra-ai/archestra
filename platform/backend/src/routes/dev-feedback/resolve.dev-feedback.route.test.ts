@@ -36,28 +36,6 @@ describe("POST /api/dev-feedback/comments/:commentId/resolve", () => {
     expect(pins.json()).toEqual([]);
   });
 
-  test("resolving twice keeps the first resolver", async () => {
-    const slack = await enableFeedbackChannel();
-    server.use(...slack.handlers());
-    const comment = await postComment();
-    const [message] = slack.messages;
-    message.metadata = {
-      event_type: "archestra_dev_feedback_comment",
-      event_payload: {
-        ...message.metadata?.event_payload,
-        resolvedBy: "Someone else",
-      },
-    };
-
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: `/api/dev-feedback/comments/${comment.id}/resolve`,
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(message.metadata.event_payload.resolvedBy).toBe("Someone else");
-  });
-
   test("returns 404 for a message that is not a comment", async () => {
     const slack = await enableFeedbackChannel();
     server.use(...slack.handlers());

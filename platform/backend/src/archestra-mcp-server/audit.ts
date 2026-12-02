@@ -13,6 +13,7 @@ import AgentWorkspaceModel from "@/models/agent-workspace";
 import AppModel from "@/models/app";
 import AuditLogModel from "@/models/audit-log";
 import GuardrailsPolicyModel from "@/models/guardrails-policy";
+import HookFileModel from "@/models/hook-file";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import KnowledgeBaseModel from "@/models/knowledge-base";
 import KnowledgeBaseConnectorModel from "@/models/knowledge-base-connector";
@@ -22,7 +23,9 @@ import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import PluginModel from "@/models/plugin";
+import ProjectModel from "@/models/project";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import ScheduleTriggerModel from "@/models/schedule-trigger";
 import SkillModel from "@/models/skill";
 import TeamModel from "@/models/team";
@@ -94,10 +97,18 @@ type ArchestraToolAuditCapture = {
 };
 
 /**
+ * Whether a tool writes an audit row.
+ * @public — the coverage test uses it to find mutating tools that write none.
+ */
+export function isToolAudited(toolName: string): boolean {
+  return getToolAuditSpec(toolName) !== undefined;
+}
+
+/**
  * Spec for a tool by its full (`archestra__x`) or short name; undefined for
- * read-only tools and for mutations whose HTTP twins are deliberately
- * unaudited (hooks, projects, app data store, sandbox files) — parity with
- * `AUDIT_DECISIONS` is the contract.
+ * read-only tools and for the mutations `UNAUDITED_MUTATING_TOOLS` lists with
+ * a reason. Each spec carries the event and snapshot of the tool's route in
+ * `AUDITABLE_ROUTES`.
  */
 function getToolAuditSpec(
   toolName: string,
@@ -457,6 +468,72 @@ const TOOL_AUDIT_SPECS: Record<string, ArchestraToolAuditSpec> = {
   edit_agent: agentEditSpec,
   edit_mcp_gateway: agentEditSpec,
   patch_agent_skill_policy: { ...agentEditSpec, skipUnchanged: true },
+
+  // Hooks
+  create_hook: {
+    resourceType: "hook",
+    action: "hook.created",
+    idFromResult: (s) =>
+      str((s?.hook as Record<string, unknown> | undefined)?.id),
+    fetchById: (id, orgId) => HookFileModel.findByIdForAudit(id, orgId),
+  },
+  update_hook: {
+    resourceType: "hook",
+    action: "hook.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => HookFileModel.findByIdForAudit(id, orgId),
+  },
+  delete_hook: {
+    resourceType: "hook",
+    action: "hook.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => HookFileModel.findByIdForAudit(id, orgId),
+  },
+
+  // Projects
+  create_project_from_conversation: {
+    resourceType: "project",
+    action: "project.created",
+    idFromResult: (s) => str(s?.project_id),
+    fetchById: (id, orgId) => ProjectModel.findByIdForAudit(id, orgId),
+  },
+  link_app_to_project: {
+    resourceType: "project",
+    action: "project.updated",
+    idFromArgs: (a) => str(a.project_id),
+    fetchById: (id, orgId) => ProjectModel.findByIdForAudit(id, orgId),
+    skipUnchanged: true,
+  },
+  unlink_app_from_project: {
+    resourceType: "project",
+    action: "project.updated",
+    idFromArgs: (a) => str(a.project_id),
+    fetchById: (id, orgId) => ProjectModel.findByIdForAudit(id, orgId),
+    skipUnchanged: true,
+  },
+
+  // Runtime credentials, named by key as on the `/api/credentials/:key` routes.
+  create_runtime_credential: {
+    resourceType: "credential",
+    action: "credential.created",
+    idFromResult: (s) => str(s?.key),
+    fetchById: (key, orgId) =>
+      RuntimeCredentialDefinitionModel.findByKeyForAudit(key, orgId),
+  },
+  update_runtime_credential: {
+    resourceType: "credential",
+    action: "credential.updated",
+    idFromArgs: (a) => str(a.key),
+    fetchById: (key, orgId) =>
+      RuntimeCredentialDefinitionModel.findByKeyForAudit(key, orgId),
+  },
+  delete_runtime_credential: {
+    resourceType: "credential",
+    action: "credential.deleted",
+    idFromArgs: (a) => str(a.key),
+    fetchById: (key, orgId) =>
+      RuntimeCredentialDefinitionModel.findByKeyForAudit(key, orgId),
+  },
 
   // The policy is named by its scope and the resource type together.
   update_resource_permissions: {

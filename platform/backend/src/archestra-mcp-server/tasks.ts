@@ -1415,6 +1415,9 @@ const registry = defineArchestraTools([
           "Workspace deleted. Its files cannot be recovered; saved transcripts are still available.",
         );
       } catch (error) {
+        // The workspace service refuses a missing or running workspace with
+        // its reason.
+        if (error instanceof ApiError) return errorResult(error.message);
         return catchError(error, "deleting the workspace");
       }
     },
@@ -2931,6 +2934,7 @@ async function requireAccessibleRun(params: {
     actor: params.actor,
     callerAgentId: params.callerAgentId,
     access: params.access,
+    runId: params.runId,
   });
 }
 
@@ -2953,11 +2957,14 @@ async function requireAccessibleTask({
   actor,
   callerAgentId,
   access = "admin",
+  runId,
 }: {
   taskId: string;
   actor: A2AActor;
   callerAgentId?: string;
   access?: RunAccess;
+  /** The run's first turn, which a share may name instead of this one. */
+  runId?: string;
 }): Promise<
   | { row: Awaited<ReturnType<typeof A2ATaskModel.findById>> & object }
   | { error: string }
@@ -2989,7 +2996,10 @@ async function requireAccessibleTask({
     context !== null &&
     context.actorKind === actor.kind &&
     context.actorId === actor.id;
-  if (!isOwn && !(await othersMayReach({ taskId, row, actor, access }))) {
+  if (
+    !isOwn &&
+    !(await othersMayReach({ taskId, runId, row, actor, access }))
+  ) {
     return notFound;
   }
   return { row };
@@ -2997,6 +3007,7 @@ async function requireAccessibleTask({
 
 async function othersMayReach(params: {
   taskId: string;
+  runId?: string;
   row: { agentId: string | null };
   actor: A2AActor;
   access: RunAccess;
@@ -3025,13 +3036,21 @@ async function othersMayReach(params: {
         organizationId: actor.organizationId,
       });
       if (!session) return false;
-      return (
-        (await mayAttachAgentRun(session, viewer)) ||
-        mayReadAgentRunOutput(
-          { taskId: params.taskId, projectId: session.projectId },
-          viewer,
+      if (await mayAttachAgentRun(session, viewer)) return true;
+      // Shares name a turn's task: this one, or the run's first.
+      for (const taskId of new Set([
+        params.taskId,
+        params.runId ?? params.taskId,
+      ])) {
+        if (
+          await mayReadAgentRunOutput(
+            { taskId, projectId: session.projectId },
+            viewer,
+          )
         )
-      );
+          return true;
+      }
+      return false;
     }
   }
 }

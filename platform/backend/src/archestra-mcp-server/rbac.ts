@@ -125,11 +125,12 @@ export const TOOL_PERMISSIONS: Record<
   get_agent_skill_policy: { resource: "skill", action: "read" },
   patch_agent_skill_policy: { resource: "skill", action: "read" },
 
-  // Agent lifecycle hooks — mirror the REST hook routes' permissions
-  list_hooks: { resource: "agent", action: "read" },
-  create_hook: { resource: "agent", action: "update" },
-  update_hook: { resource: "agent", action: "update" },
-  delete_hook: { resource: "agent", action: "update" },
+  // As on the hook routes, which any member may call: the hook service
+  // checks read or update on the agent or MCP gateway named.
+  list_hooks: null,
+  create_hook: null,
+  update_hook: null,
+  delete_hook: null,
 
   // MCP Gateways — checked in the handlers, as for agents.
   create_mcp_gateway: null,
@@ -739,10 +740,6 @@ const SCOPED_RESOURCE_TOOLS: Partial<
     { resource: ScopedResource; action: ResourcePermissionAction }
   >
 > = {
-  list_hooks: { resource: "agent", action: "read" },
-  create_hook: { resource: "agent", action: "update" },
-  update_hook: { resource: "agent", action: "update" },
-  delete_hook: { resource: "agent", action: "update" },
   app_data_get: { resource: "app", action: "use" },
   app_data_set: { resource: "app", action: "use" },
   app_data_list: { resource: "app", action: "use" },

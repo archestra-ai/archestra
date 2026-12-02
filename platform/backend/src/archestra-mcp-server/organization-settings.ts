@@ -77,7 +77,7 @@ const registry = defineArchestraTools([
       const caller = toolCaller(context);
       if (!caller) return errorResult(NO_CALLER_MESSAGE);
       return callService("updating Skills settings", async () =>
-        structuredSuccessResult(
+        settingsResult(
           await updateSkillsSettings({
             organizationId: caller.organizationId,
             body: args,
@@ -95,7 +95,7 @@ const registry = defineArchestraTools([
       const caller = toolCaller(context);
       if (!caller) return errorResult(NO_CALLER_MESSAGE);
       return callService("updating Connection settings", async () =>
-        structuredSuccessResult(
+        settingsResult(
           await updateConnectionSettings({
             organizationId: caller.organizationId,
             body: args,
@@ -113,7 +113,7 @@ const registry = defineArchestraTools([
       const caller = toolCaller(context);
       if (!caller) return errorResult(NO_CALLER_MESSAGE);
       return callService("updating Knowledge settings", async () =>
-        structuredSuccessResult(
+        settingsResult(
           await updateKnowledgeSettings({
             organizationId: caller.organizationId,
             body: args,
@@ -131,7 +131,7 @@ const registry = defineArchestraTools([
       const caller = toolCaller(context);
       if (!caller) return errorResult(NO_CALLER_MESSAGE);
       return callService("updating MCP settings", async () =>
-        structuredSuccessResult(
+        settingsResult(
           await updateMcpSettings({
             organizationId: caller.organizationId,
             body: args,
@@ -149,7 +149,7 @@ const registry = defineArchestraTools([
       const caller = toolCaller(context);
       if (!caller) return errorResult(NO_CALLER_MESSAGE);
       return callService("updating agent settings", async () =>
-        structuredSuccessResult(
+        settingsResult(
           await updateAgentSettings({
             organizationId: caller.organizationId,
             userId: caller.userId,
@@ -168,7 +168,7 @@ const registry = defineArchestraTools([
       const caller = toolCaller(context);
       if (!caller) return errorResult(NO_CALLER_MESSAGE);
       return callService("updating integration settings", async () =>
-        structuredSuccessResult(
+        settingsResult(
           await updateIntegrationSettings({
             organizationId: caller.organizationId,
             body: args,
@@ -186,7 +186,7 @@ const registry = defineArchestraTools([
       const caller = toolCaller(context);
       if (!caller) return errorResult(NO_CALLER_MESSAGE);
       return callService("updating the default environment", async () =>
-        structuredSuccessResult(
+        settingsResult(
           await updateDefaultEnvironment({
             organizationId: caller.organizationId,
             body: args,
@@ -204,9 +204,7 @@ const registry = defineArchestraTools([
       const caller = toolCaller(context);
       if (!caller) return errorResult(NO_CALLER_MESSAGE);
       return callService("updating security settings", async () =>
-        structuredSuccessResult(
-          await updateSecuritySettings({ ...caller, body: args }),
-        ),
+        settingsResult(await updateSecuritySettings({ ...caller, body: args })),
       );
     },
   }),
@@ -219,9 +217,7 @@ const registry = defineArchestraTools([
       const caller = toolCaller(context);
       if (!caller) return errorResult(NO_CALLER_MESSAGE);
       return callService("updating auth settings", async () =>
-        structuredSuccessResult(
-          await updateAuthSettings({ ...caller, body: args }),
-        ),
+        settingsResult(await updateAuthSettings({ ...caller, body: args })),
       );
     },
   }),
@@ -229,3 +225,26 @@ const registry = defineArchestraTools([
 
 export const toolEntries = registry.toolEntries;
 export const tools = registry.tools;
+
+/**
+ * An update returns the whole organization row, whose logo and favicon
+ * columns can be megabytes of base64. The tools leave them out, as
+ * get_organization_settings does.
+ */
+const IMAGE_FIELDS = [
+  "logo",
+  "logoDark",
+  "favicon",
+  "iconLogo",
+  "iconLogoDark",
+] as const;
+
+function settingsResult(updated: object) {
+  return structuredSuccessResult(
+    Object.fromEntries(
+      Object.entries(updated).filter(
+        ([key]) => !(IMAGE_FIELDS as readonly string[]).includes(key),
+      ),
+    ),
+  );
+}

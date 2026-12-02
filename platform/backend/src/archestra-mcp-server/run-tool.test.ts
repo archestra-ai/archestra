@@ -1193,7 +1193,8 @@ describe("run_tool", () => {
     }) => {
       const organizationId = mockContext.organizationId as string;
       const user = await makeUser();
-      // no agent:read, so list_hooks is refused before the assignment gate
+      // no auditLog:read, so list_audit_logs is refused before the
+      // assignment gate
       const role = await makeCustomRole(organizationId, {
         permission: { team: ["read"] },
       });
@@ -1201,15 +1202,12 @@ describe("run_tool", () => {
 
       const result = await executeArchestraTool(
         TOOL_RUN_TOOL_FULL_NAME,
-        {
-          tool_name: "list_hooks",
-          tool_args: { agent_id: crypto.randomUUID() },
-        },
+        { tool_name: "list_audit_logs", tool_args: {} },
         { ...dynamicContext, userId: user.id },
       );
 
       expect(result.isError).toBe(true);
-      expect((result.content[0] as any).text).toContain("agent:read");
+      expect((result.content[0] as any).text).toContain("auditLog:read");
     });
   });
 

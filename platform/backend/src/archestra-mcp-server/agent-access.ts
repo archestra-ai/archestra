@@ -16,17 +16,21 @@ export async function agentAccessDenied(params: {
   agentId: string;
   context: ArchestraContext;
   action: "read" | "update";
+  /** For settings an LLM proxy does not have, which its route refuses. */
+  refuseLlmProxy?: boolean;
 }): Promise<CallToolResult | null> {
   const { context, agentId, action } = params;
   if (!context.userId || !context.organizationId)
     return errorResult("User context not available.");
   try {
-    await requireAgentAccess({
+    const agent = await requireAgentAccess({
       agentId,
       organizationId: context.organizationId,
       userId: context.userId,
       action,
     });
+    if (params.refuseLlmProxy && agent.agentType === "llm_proxy")
+      return errorResult("An LLM proxy has no knowledge sources.");
     return null;
   } catch (error) {
     if (error instanceof ApiError) return errorResult(error.message);

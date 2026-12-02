@@ -1501,6 +1501,7 @@ async function handleAssignKnowledgeBaseToAgent(params: {
       agentId: args.agent_id,
       context,
       action: "update",
+      refuseLlmProxy: true,
     });
     if (denied) return denied;
     // Resolve the KB in the caller's org first, mirroring the connector
@@ -1551,6 +1552,7 @@ async function handleUnassignKnowledgeBaseFromAgent(params: {
       agentId: args.agent_id,
       context,
       action: "update",
+      refuseLlmProxy: true,
     });
     if (denied) return denied;
     // Same check as assigning: the caller must be able to reach the KB.
@@ -1603,6 +1605,7 @@ async function handleAssignKnowledgeConnectorToAgent(params: {
       agentId: args.agent_id,
       context,
       action: "update",
+      refuseLlmProxy: true,
     });
     if (denied) return denied;
     // Environment isolation: a connector can only be assigned to an agent in the
@@ -1656,6 +1659,7 @@ async function handleUnassignKnowledgeConnectorFromAgent(params: {
       agentId: args.agent_id,
       context,
       action: "update",
+      refuseLlmProxy: true,
     });
     if (denied) return denied;
     const connector = await findManageableConnector({

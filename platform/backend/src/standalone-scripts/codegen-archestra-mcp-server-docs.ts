@@ -66,7 +66,8 @@ const docsGroupOrder: Record<ArchestraToolGroupId, number> = {
   limits: 15,
   logs: 16,
   teams: 17,
-  plugins: 18,
+  permissions: 18,
+  plugins: 19,
 };
 const docsGroupLabelOverrides: Partial<Record<ArchestraToolGroupId, string>> = {
   meta: "Tool Discovery",

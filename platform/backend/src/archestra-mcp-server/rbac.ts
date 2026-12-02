@@ -179,6 +179,20 @@ export const TOOL_PERMISSIONS: Record<
   // then the grant on the object, as each route does.
   transfer_ownership: null,
   // Roles
+  // Organization settings
+  get_organization_settings: null,
+  update_skills_settings: {
+    resource: "organizationSettings",
+    action: "update",
+  },
+  update_connection_settings: {
+    resource: "organizationSettings",
+    action: "update",
+  },
+  update_knowledge_settings: {
+    resource: "organizationSettings",
+    action: "update",
+  },
   // Identity providers (read only; secrets removed)
   list_identity_providers: { resource: "identityProvider", action: "read" },
   get_identity_provider: { resource: "identityProvider", action: "read" },

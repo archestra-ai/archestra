@@ -28,6 +28,7 @@ import ModelPoolModel from "@/models/model-pool";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaYellModel from "@/models/openappa-yell";
+import OrganizationModel from "@/models/organization";
 import OrganizationRoleModel from "@/models/organization-role";
 import PluginModel from "@/models/plugin";
 import ProjectModel from "@/models/project";
@@ -348,6 +349,14 @@ const agentCreateSpec: ArchestraToolAuditSpec = {
   idFromResult: (s) => str(s?.id),
   fetchById: agentFetch,
 };
+/** A settings group's PATCH, as the routes record it under /api/organization. */
+const organizationSettingsSpec: ArchestraToolAuditSpec = {
+  resourceType: "organization",
+  action: "organization.updated",
+  useOrganizationAsResource: true,
+  fetchById: (id, orgId) => OrganizationModel.findByIdForAudit(id, orgId),
+};
+
 const agentEditSpec: ArchestraToolAuditSpec = {
   resourceType: "agent",
   action: "agent.updated",
@@ -602,6 +611,11 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
     idFromArgs: (a) => str(a.id),
     fetchById: (id, orgId) => EnvironmentModel.findByIdForAudit(id, orgId),
   },
+
+  // Organization settings
+  update_skills_settings: organizationSettingsSpec,
+  update_connection_settings: organizationSettingsSpec,
+  update_knowledge_settings: organizationSettingsSpec,
 
   // OAuth clients
   update_oauth_client: {

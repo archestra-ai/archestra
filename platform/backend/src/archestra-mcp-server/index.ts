@@ -140,6 +140,10 @@ import {
   tools as openappaTools,
 } from "./openappa";
 import {
+  toolEntries as organizationSettingsToolEntries,
+  tools as organizationSettingsTools,
+} from "./organization-settings";
+import {
   toolEntries as ownershipToolEntries,
   tools as ownershipTools,
 } from "./ownership";
@@ -255,6 +259,7 @@ function getToolEntries(): Partial<
       ...teamToolEntries,
       ...resourcePermissionToolEntries,
       ...ownershipToolEntries,
+      ...organizationSettingsToolEntries,
       ...identityProviderToolEntries,
       ...oauthClientToolEntries,
       ...memberToolEntries,
@@ -307,6 +312,7 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...teamTools,
       ...resourcePermissionTools,
       ...ownershipTools,
+      ...organizationSettingsTools,
       ...identityProviderTools,
       ...oauthClientTools,
       ...memberTools,

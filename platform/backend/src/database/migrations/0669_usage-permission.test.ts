@@ -9,9 +9,12 @@ const migration = fs.readFileSync(
   "utf8",
 );
 
+// The test database runs each query as a prepared statement, which takes one
+// command at a time, so the migration runs statement by statement as the
+// migrator does.
 async function runMigration() {
   for (const statement of migration.split("--> statement-breakpoint")) {
-    await db.execute(sql.raw(statement));
+    if (statement.trim()) await db.execute(sql.raw(statement));
   }
 }
 

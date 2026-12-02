@@ -71,6 +71,10 @@
     "definitionHash": "8bcbe433c2e4bbf51ca1325f55953c55d2b837a514034b0bbc6b58c1957f891a",
     "searchText": "create new AI agent assistant, set name description system prompt, model API key, assign MCP tools, knowledge bases connectors, sub-agent delegation, progressive subagent loading, labels emoji icon, suggested prompts, container runtime Claude Code Codex custom image, network egress policy, sharing permissions grants users teams"
   },
+  "create_environment": {
+    "definitionHash": "f1de591f855bfb50ca2727245676d3949c9c85a4e616eb4cbfac85e2a0c8b914",
+    "searchText": "create deployment environment for MCP servers, Kubernetes namespace, network policy, trusted image registries"
+  },
   "create_guardrails_repository": {
     "definitionHash": "dbd34e7a29c95419788f69bfc0b5fc896f5d455f2a00f5d9a1e1c53b193d2fb1",
     "searchText": "create private guardrails policy repository from template, seed policies and battery declarations, enable Git sync GitHub App or GitLab token, owner organization group namespace, repo name, sync interval, setup pull request merge request, policy as code version control"
@@ -99,6 +103,10 @@
     "definitionHash": "3ea672ed3cd7a9534a3703bb05aa81e0ef8130605ce3ad8dd408649708f5fed0",
     "searchText": "create register add MCP server private registry catalog, local Kubernetes pod or remote HTTP URL, command arguments environment variables secrets, Docker image, image pull policy, OAuth authentication headers, streamable-http stdio transport, share grants users teams roles permissions, labels, deploy custom tool server"
   },
+  "create_model_pool": {
+    "definitionHash": "616df4863a0f0e4bfb34e69d3fd17e345f963d8defdb618fbfa807f4d2374257",
+    "searchText": "create model pool, group models under one name, failover load balancing"
+  },
   "create_plugin": {
     "definitionHash": "fac38a7454b1ea78d97b23cf60fd0bd453a133a7cb5dbda73eca1f8957562a22",
     "searchText": "create plugin from file set, upload plugin files path content, publish coding agent extension for Claude Code, Claude Desktop, Codex, Copilot CLI, Cursor, hooks configuration, POSIX Windows platforms, share access grants users teams roles organization permissions, executable file mode, base64"
@@ -106,6 +114,10 @@
   "create_project_from_conversation": {
     "definitionHash": "00d9c98c84d2b20a0facb40805438e1e359cab9e22a1ec8c3f6e0007db2fc2fa",
     "searchText": "convert current chat conversation into new project, move chat to project, transfer chat files attachments, name defaults to chat title, project description, key value labels tags, organize conversation workspace, save discussion as project"
+  },
+  "create_role": {
+    "definitionHash": "9c5feb65dfbf17e6cdf327d341c7eb5e97e48e95feff294efc11f4797a2075b4",
+    "searchText": "create custom role with permissions, RBAC access control, define new role"
   },
   "create_runtime_credential": {
     "definitionHash": "37e8d3dbf25c45c4edd1696640e4b4b45573a244987456becae4f114206198e3",
@@ -115,6 +127,10 @@
     "definitionHash": "bc13a85a8f81502410ff405de6f23bb7b15b34c3a0cc4674caab103580498be1",
     "searchText": "create scheduled task, recurring agent run, cron job schedule, timezone, prompt message template, automate daily weekly report, remind agent periodically, enable schedule, project agent automation trigger, timer"
   },
+  "create_service_account": {
+    "definitionHash": "da8e9a426054135a0638da75dfe4b604e0a717cf65eff4027f50758fc5e9908a",
+    "searchText": "create service account machine identity for automation and API access with a role"
+  },
   "create_skill": {
     "definitionHash": "cd37aa7a01d30bf1c9afa6065bb1cae33f8763d21bdaf3442a3cce63a84de939",
     "searchText": "create new agent skill from SKILL.md manifest, YAML frontmatter name description, markdown instructions, Handlebars templated body, allowed tools, bundled files references scripts assets, personal skill, chat slash command, initial permission grants for users teams roles organization, save custom reusable prompt workflow"
@@ -123,9 +139,21 @@
     "definitionHash": "9986c34238dba642589e0b0c5f42f9bd2765f63fa3741f9c6214e1e41efbd86c",
     "searchText": "create new team organization, nested sub-team under parent team, hierarchy, assign organization roles permissions inherited by members, key-value labels tags, team description, group users, control resource access, set up department or group"
   },
+  "create_virtual_key": {
+    "definitionHash": "5cdb59bb88a98f6dc5982180b777d59befc359f98620ad43741958f23cdc1edf",
+    "searchText": "create virtual API key for LLM proxy, map provider keys, model pools, auto routers, expiry, spend cap, billing team"
+  },
+  "delete_agent": {
+    "definitionHash": "ddc88c996cd117cd4d9319cffc3cdcfd171be8ac84d6aec6f04ade95cf4040e2",
+    "searchText": "delete remove agent or MCP gateway, move to trash, restore later, unpin default agent for members and projects, clean up unused agents"
+  },
   "delete_app": {
     "definitionHash": "ce49118bca7469504ad670e09daa596168189f0cd5d69a279bae346d2f39cc0d",
     "searchText": "delete app, soft delete, remove app, unpublish app, stop serving app, remove MCP server backing, archive owned app, take down HTML app by app id"
+  },
+  "delete_environment": {
+    "definitionHash": "3b08380755733a1d02f6a3a747822272c25defae47c2726be4db70584d024891",
+    "searchText": "delete deployment environment"
   },
   "delete_file": {
     "definitionHash": "afebd00071980284aec287cfd493175f5967f59f4b6b63bc36a6c32042846028",
@@ -147,9 +175,33 @@
     "definitionHash": "ec231f38191aa2e645338af9816f8d00c25bf3584beebbcd7f35b65b12ba9dd6",
     "searchText": "delete remove limit by ID, usage limit, quota, rate limit, spending cap, token budget restriction, lift or clear a limit, limit management"
   },
+  "delete_llm_model": {
+    "definitionHash": "d788792df322db45a72739ec9e9f45c7675c350c782096cdca5b9c57701fe5f9",
+    "searchText": "remove unconfigured discovered LLM model entry, clean up model list"
+  },
+  "delete_llm_provider_key": {
+    "definitionHash": "70f9eb4da1f613c2b8887884456157a5220fc857ecf273e0d091466be4ede755",
+    "searchText": "delete LLM provider API key, remove provider credential, dependent virtual keys and OAuth clients"
+  },
+  "delete_mcp_registry_entry": {
+    "definitionHash": "6c9370f7b7ca2c4e728d0e5d9802be344378798397eef540093c1dc987bc235a",
+    "searchText": "delete remove private MCP registry catalog entry with all its installations and stored credentials, clean up internal MCP catalog"
+  },
+  "delete_model_pool": {
+    "definitionHash": "07f9243974924c9ea29c47eeb4c144fdcca109411730c08862d066522da555dc",
+    "searchText": "delete model pool"
+  },
+  "delete_oauth_client": {
+    "definitionHash": "8ab01a276ed0010890397c9732ea2339aa52542b1bcab7847ba4cf12358cd51d",
+    "searchText": "delete remove OAuth client app credentials, revoke access"
+  },
   "delete_plugin": {
     "definitionHash": "e068789855580d08674f9d1383be2f86d01544d5f4751d636e83aba37b2c35db",
     "searchText": "delete plugin, remove plugin from catalog, uninstall plugin listing, stop Git sync, retire extension, remove from setup commands, plugin id cleanup, plugin management"
+  },
+  "delete_role": {
+    "definitionHash": "95d7380838cacd44e5c7db5965360c404dab90ecc143aa2d61390f5414d2df52",
+    "searchText": "delete custom role, RBAC cleanup"
   },
   "delete_runtime_credential": {
     "definitionHash": "d25d8f448efab706129ef06007713a016567bf94cdb70f1882bc1a92c9eb68d3",
@@ -159,9 +211,21 @@
     "definitionHash": "23b8dad0b6bb6b432cf3205e1c8684c86e9a0bb4398cb3da411411a3643dc517",
     "searchText": "delete remove scheduled task schedule trigger cron job recurring automation, erase run history executions, cancel stop recurring schedule permanently, by schedule trigger id"
   },
+  "delete_service_account": {
+    "definitionHash": "c8abe02a457d5587b88a5631430540d47728251c453491090d2a425c9b53648e",
+    "searchText": "delete service account machine identity"
+  },
+  "delete_skill": {
+    "definitionHash": "ab3dad2de95089568d2601fd028e4988f02edfb4471b4c01dfafc6494fc9e5c0",
+    "searchText": "delete agent skill, move to trash, restore later"
+  },
   "delete_team": {
     "definitionHash": "9a764734e4fee7988a9fc3498b6cb5eab116a84fefd5e1c5b9b0fb0d059a4c2b",
     "searchText": "delete remove team by ID, disband group, remove all team members memberships, organization user group management, admin cleanup"
+  },
+  "delete_virtual_key": {
+    "definitionHash": "15086dbb6d3b85e27f65f43c552f78142d266636864970493dc441198ec4c78f",
+    "searchText": "delete revoke virtual API key for LLM proxy"
   },
   "delete_workspace": {
     "definitionHash": "bdddda5a288bbe6b18386d374e6d3bbb75dd9049f0cc74e33ea88ae77eabe4bf",
@@ -243,6 +307,14 @@
     "definitionHash": "1272d917046e280e51ee451ce37950981170793fa4092d10f0305f5b447411f4",
     "searchText": "get app render diagnostics, runtime errors, CSP content security policy violations, check app rendered clean after edit, debug broken app display, sandbox render status, console errors, verify app works"
   },
+  "get_audit_log": {
+    "definitionHash": "c9ba4805c1f5aab51fabfd81dbee32dcd334581f6b087e2fcf23c739ce6c2a25",
+    "searchText": "read one audit log event, before and after snapshot, actor, change details"
+  },
+  "get_environment": {
+    "definitionHash": "2cb609180ff30a184295c967e16f0d370e28668135ce8fa558c9b22baa16387c",
+    "searchText": "read one deployment environment, namespace, network policy, image rules"
+  },
   "get_guardrails_policy": {
     "definitionHash": "18eb7a5d967d21ea22ad5a16946145a45d3990d34b3168b4c81e72a6a99d814f",
     "searchText": "get read organization guardrails policy toml revision, included batteries, MCP server aliases, effective composed enforcement status, credential bindings, enforcement active check, Git sync setup, deployment hint, recover lost publish response, review policy before editing"
@@ -258,6 +330,10 @@
   "get_guardrails_server_rules_change_status": {
     "definitionHash": "62ee9a1653a3e86fabeee77e5ac61f1007d7c2074506e90d3f6a0332aee54843",
     "searchText": "track MCP server guardrails rules pull request status, phase check pending failed passed, merge pending refused, merged applied closed, auto merge progress, wait for phase change, long poll, Git sync applied, next step instruction"
+  },
+  "get_identity_provider": {
+    "definitionHash": "0c3ddddcab1c8efb3c9b2d8300b7a34187a0ff97159cd8e4f201b039632412ba",
+    "searchText": "read one SSO identity provider OIDC SAML configuration, role mapping, team sync settings, secrets redacted"
   },
   "get_knowledge_base": {
     "definitionHash": "ab5cf0494a339772a4610aed3c6767151e0edb3f3d6e33b3aff4a97c97a5edb8",
@@ -283,6 +359,10 @@
     "definitionHash": "21ce7e009ed6850446240175e73d723a7fe8f8d86378d25f25fa5a4e6440a128",
     "searchText": "get LLM interaction by ID, view single model request log, prompt and response content, inspect AI call details, debug chat completion, audit language model usage, trace conversation history entry"
   },
+  "get_llm_provider_key": {
+    "definitionHash": "d3f2650889c2d7ec3ea9c0c3f27087d3d4949f7ff19055cc9fe5db3440243fe9",
+    "searchText": "read one LLM provider API key metadata, provider, scope, base URL, plan"
+  },
   "get_llm_proxy_token_usage": {
     "definitionHash": "82ff98a0b8752330938b6402e5c37d46ad04b26a4e568ff59868cdeee0e41731",
     "searchText": "LLM proxy token usage total input output tokens consumption statistics, track AI model usage, monitor costs, prompt completion token count, usage metrics report"
@@ -307,6 +387,18 @@
     "definitionHash": "4ec488d9226cab78deb39f625cc3d75523710531908f50f4a87fffff6003045c",
     "searchText": "list MCP servers catalog, browse available integrations, find candidate servers for agent tool assignment, filter by access mine shared organization others, shared with team role user service account, owner creator, my MCP servers"
   },
+  "get_member": {
+    "definitionHash": "5f9e794cad5bd3482eb8ba176f4e18826a6f891e77827e386297101905c1763e",
+    "searchText": "look up one organization member by user id or email, name, role"
+  },
+  "get_member_owned_resources": {
+    "definitionHash": "94bdefb721e3aafbb94ff43c40cddf2585f7308494edbe1ae14a0cd1e83d58dc",
+    "searchText": "what members own before removal, shared resources moving to new owner, personal resources deleted, offboarding preview"
+  },
+  "get_oauth_client": {
+    "definitionHash": "f4790b801dda26fa9cf770b8b0eeb3df60b7054df6e6c88810e668ff96baafa5",
+    "searchText": "read one OAuth client, client id, scopes, allowed gateways, provider keys, redirect URIs, sign-in mode"
+  },
   "get_openappa_policy_tests": {
     "definitionHash": "aceddd350b3e32a3f634ad0adf798875d0a2ee4f624f8ca2176a152653c6fddf",
     "searchText": "read OpenAPPA policy test files, .appa validation tests, guardrails policy tests version, configured directory, Git commit, git sync repository, review policy tests before proposing changes, list validation test suite"
@@ -314,6 +406,10 @@
   "get_openappa_yell": {
     "definitionHash": "0d6ea43017b0650b066c4539e21a3acd13f8bf9e43a4da58e486f6f21898272b",
     "searchText": "get OpenAPPA yell report by id, read saved report details, view diagnostic message, originating user or service account, organization reports, inspect agent complaint feedback issue, lookup report author"
+  },
+  "get_organization_settings": {
+    "definitionHash": "f6cde5cf4272b6b6841fd7b83471d4c7e2d96edb512bf5af3b6efac2bb293c78",
+    "searchText": "read organization settings configuration, every settings group, default model, auth, security, connection, knowledge, MCP, integration options, admin overview"
   },
   "get_plugin": {
     "definitionHash": "d54e962cce6d1cba4963489827e7651bc582d8721d334b8ac06ca6503681d765",
@@ -331,6 +427,10 @@
     "definitionHash": "5b4566be5c53b15d6e0101325283410cc99daf2886b30dc20eec4c8147d6f1cb",
     "searchText": "read view permissions access grants sharing: who can access an agent, skill, project, model, credential or every object of a type; organization default access policy, roles, teams, users, service accounts, inherited grants, effective actions, revision"
   },
+  "get_role": {
+    "definitionHash": "a20d1f39c7b4ca5db8017f368448722db9b861ae50cd87e3ba709658ee5a8dd9",
+    "searchText": "read one role and its permissions, RBAC custom role details"
+  },
   "get_runtime_credential": {
     "definitionHash": "842931e5c5933e673346338ee8a49e9993e77c22eba54e8858ada892924240b4",
     "searchText": "get runtime credential details by key, view stored credential definition, metadata, where credential is used, usage references, inspect secret configuration, API key, token, auth credential lookup"
@@ -347,9 +447,17 @@
     "definitionHash": "36fcdd67de64157906cc27b9892006ed7cbde1d770ea0a491673108e8568daf4",
     "searchText": "get scheduled task run transcript, cron job execution history, messages, tool calls arguments results errors, guardrail decisions, review outcomes, debug why run failed or blocked, troubleshoot automation, session id, audit agent run log"
   },
+  "get_service_account": {
+    "definitionHash": "d58adff22b329af0590f3377f6c119382c2a68e3a84fc739382fec9fa784cada",
+    "searchText": "read one service account, role, status"
+  },
   "get_team": {
     "definitionHash": "4aa110f171171e783f89142b4cf141a8a575ccf1242fc957e2168c025e0151b6",
     "searchText": "get team details by ID or name, lookup group in organization, team info, member count, how many members, find team, view team"
+  },
+  "get_virtual_key": {
+    "definitionHash": "875f27a0d1eead41d968c80d9bd94b18ff3d3b92984c92afd3ada5ca6eb014a1",
+    "searchText": "read one virtual API key, mapped provider keys, model pools, teams, labels, expiry"
   },
   "inspect_guardrails_server": {
     "definitionHash": "e0d3e21a122f6a27eb460d065cb5d64dfaa740b2b9f82632a8189410e25e9046",
@@ -375,6 +483,14 @@
     "definitionHash": "fcc42af9b74315b0d40885ec235d0e0c1066de81ff2d88c75aa3994229d14e94",
     "searchText": "list apps, search find app id by name or labels, filter by owner, created by me, shared with team or organization, access permissions, app metadata description scope latest version, browse my apps catalog"
   },
+  "list_audit_logs": {
+    "definitionHash": "86d4cf9faf1cf4e9ccbc8dc092db0271bbfaef6d708798d2fe197479d722c112",
+    "searchText": "list audit log events, who changed what and when, actor, action, resource, filter by time, security review compliance history"
+  },
+  "list_environments": {
+    "definitionHash": "1da66076456b3a1811159374c22a1bf8d13696456b95ec505e71157f59e70a82",
+    "searchText": "list deployment environments for MCP servers, Kubernetes namespaces, network policy"
+  },
   "list_guardrails_battery_fits": {
     "definitionHash": "345caf06abeaa59ac5fb036f36981d051d175fc016bf451be14e0528fb2d088a",
     "searchText": "list guardrail batteries compatible with MCP servers, undeclared battery suggestions, include entry, namespace aliases tool prefixes, credential variables to bind, newly covered tools, rule kinds read write approval neutral, current rule, policy setup, filter by server catalog ID"
@@ -382,6 +498,10 @@
   "list_hooks": {
     "definitionHash": "3e449ceca3ca9f90bf08d8b724d871514cf6c9ae8fd968ced95260e298220b75",
     "searchText": "list agent lifecycle hooks, view configured hook scripts, Python shell scripts, session start, pre tool use, post tool use events, sandbox, block tool calls, inject context, audit agent automation guardrails, Claude Code style hooks"
+  },
+  "list_identity_providers": {
+    "definitionHash": "417f202c7a48ab67aed8ad256bdf47af637c5d764b49325e4cd4d26742631204",
+    "searchText": "list single sign-on SSO identity providers OIDC SAML, configuration, role mapping, team sync, secrets redacted"
   },
   "list_llm_interactions": {
     "definitionHash": "df8e7bcb46a0fc72fd70bfec3c0ca8b3be589396c043018457623096595670b9",
@@ -391,6 +511,10 @@
     "definitionHash": "63162fa4bc0890ec0e10e11614d3d31eda49ab2e081a6300d3fb4a3642f18b9c",
     "searchText": "list available LLM models and provider API keys, filter by provider or model name, find model id and key id for creating or editing an agent, choose AI model, OpenAI Anthropic Gemini Bedrock Mistral Ollama Azure"
   },
+  "list_llm_provider_keys": {
+    "definitionHash": "7541dfd483791ac342123a2b81fa30145442ac4935eb2c5d097f1255ffab5d44",
+    "searchText": "list LLM provider API keys, OpenAI Anthropic Gemini credentials metadata, primary key, scope, filter by provider"
+  },
   "list_llm_sessions": {
     "definitionHash": "f0f7126c8f306cbedd1e66d65eecb7b75b1b267d316d41032a3f955bf32c1ee7",
     "searchText": "list LLM gateway sessions, AI model proxy conversation history, token usage summaries, cost tracking, filter by profile, user, session ID, date range, pagination cursor, audit LLM activity, monitor usage"
@@ -398,6 +522,18 @@
   "list_mcp_server_deployments": {
     "definitionHash": "56b8b31cb5cf21a69b76350b1ffc08b4b58ff8e7bb224164b6ff84cc5075c1ed",
     "searchText": "list installed MCP servers, deployed server instances, deployment status, server type, catalog info, team owner, organization or agent environment scope, view running integrations, check which tools servers are installed"
+  },
+  "list_members": {
+    "definitionHash": "2be431ce08ae78f54b724df381bd0314b401dfb70cce81ddb8bbb551bdf3ae1e",
+    "searchText": "list organization members users, roles, emails, two-factor status, deactivated users, search by name or email, filter by role, roster directory"
+  },
+  "list_model_pools": {
+    "definitionHash": "4848aacfe9c0bfe138c5b7cd4bb20a0a180ccb77a380c70851cea2c269210306",
+    "searchText": "list model pools, groups of models called by one name, load balancing failover"
+  },
+  "list_oauth_clients": {
+    "definitionHash": "c1daca701dea73c18335af9c0622f0b4456ceec30dbaf797efb1b2e78bbdd034",
+    "searchText": "list OAuth clients apps that sign in to LLM proxy, MCP gateways or A2A agents, scopes, capabilities, search filter"
   },
   "list_openappa_consults": {
     "definitionHash": "0183fe2b55446ee9645786c58de68908882e0ade66ee1f25e530f9834d9753f7",
@@ -419,6 +555,10 @@
     "definitionHash": "26aa69d8205fcb7836197c65fd02538a7b052e5794b8ff6a624679b82093cb6b",
     "searchText": "list projects search browse find project id by name or description, my projects, shared with me or team, organization-wide projects, filter by owner user, shared with role team user service account, admin access, discover accessible workspaces"
   },
+  "list_roles": {
+    "definitionHash": "e28cfc449c07f17998b92597a7e6e33b4a5e217385a7e3e577821cb598b3bd11",
+    "searchText": "list roles, predefined and custom roles, permissions per role, RBAC access control"
+  },
   "list_runtime_credentials": {
     "definitionHash": "fead2e48f19b2801c29b4f4640043421fcca3f5ce881f84b8ef7e663f3459065",
     "searchText": "list runtime credentials, reusable credential definitions, connection status personal organization configured, credential metadata, secrets inventory, auth integrations, choose GitHub App for OpenAPPA sync, check connected accounts, available API keys tokens"
@@ -430,6 +570,10 @@
   "list_schedule_triggers": {
     "definitionHash": "ecd87210d4f963e7340dc05f43313b3b47e3542852b517357093ab8653dd5c22",
     "searchText": "list scheduled agent triggers, cron jobs, recurring automations, schedule timezone, enabled disabled status, last fired time, filter by project, agent, all organization users, paginate, review or audit agent schedules, find schedule to edit"
+  },
+  "list_service_accounts": {
+    "definitionHash": "ea8e5b111604967680095a227d84a663d95741f518306ad2df1027221e5845e7",
+    "searchText": "list service accounts, machine identities, bots, roles, API automation users"
   },
   "list_skills": {
     "definitionHash": "50cdd55b779f2458c4cb53281effb3f0d46000cd6653c6d78cb385bcc6688340",
@@ -446,6 +590,10 @@
   "list_teams": {
     "definitionHash": "faab25141c3c9edc3d48d98585b86136e98de44894d82469e34fbff3cf698e9b",
     "searchText": "list teams organization groups, search filter by team name substring case-insensitive, find team, browse all teams, team directory, get team IDs, workspace groups"
+  },
+  "list_virtual_keys": {
+    "definitionHash": "80725dfc38962b444eec2ea50b570c247c48760078f96bc55353438466252950",
+    "searchText": "list virtual API keys for LLM proxy, mapped provider keys, model pools, auto routers, expiry, spend cap"
   },
   "llm_complete": {
     "definitionHash": "46967dbde74c1143c63fb1bda69569bb705230ae3c7fbdc087088ef3ae88333a",
@@ -522,6 +670,10 @@
   "reload_mcp_server_tools": {
     "definitionHash": "810c3adedf94420e874957804d087c3c02b909f0ffbb2621c225eba1236cab48",
     "searchText": "reload refresh resync MCP server tools, rediscover tool list from live deployed server, update tool catalog with added removed changed tools, names descriptions input schemas, fix stale outdated tool list for agents, sync tool definitions by deployment server ID"
+  },
+  "remove_members": {
+    "definitionHash": "5eeefb182ccc37ee11e8a93d6054cd175ca49405ced6525e1a9c42c08a714d2c",
+    "searchText": "remove members from organization, offboard users, withdraw pending signups, hand shared resources to new owner, delete personal resources"
   },
   "remove_team_external_group": {
     "definitionHash": "f80b1c4613be9dc9c5adc72398459e26f51d0beb2cc269c1dde47901a046dab1",
@@ -619,6 +771,10 @@
     "definitionHash": "6d70e7f875c4bb8b5dcd798c8666cfd02b11884023b77be5d3fcaf9fbb3612f9",
     "searchText": "transfer credential to remote agent, share secret API key environment variable, CLI authentication handoff, declare credential get paste link, secure secret entry, ephemeral one-time credential grant TTL, provide token to subagent run, AWS key"
   },
+  "transfer_ownership": {
+    "definitionHash": "d44c2f674618a9de1b5aaff69e5b9d1da6c80f76ac939c492a9efa321ff83bce",
+    "searchText": "transfer hand over change owner of agent, MCP gateway, skill, plugin, project, app, private registry entry or remote agent to another member, reassign ownership"
+  },
   "transfer_workspace_file": {
     "definitionHash": "192a11942d4b2474394c7ffc3ac02af804b7404fd555f020940ddb705a2825a6",
     "searchText": "transfer file upload download remote agent workspace, copy large files binaries archives deliverables, authorize transfer shell command, send file directly from client, resumable download, sha256 checksum size, agent run, move file to local machine, retrieve output artifacts"
@@ -635,9 +791,33 @@
     "definitionHash": "04818d439a9e66298f370fcc90d212b55851d5239f6a3163291f49d116318d4e",
     "searchText": "unassign detach remove disconnect unlink knowledge connector from knowledge base, data source integration, RAG document source, stop syncing connector to knowledge base, manage knowledge base sources"
   },
+  "uninstall_mcp_server": {
+    "definitionHash": "1aa16260f40cd6a0d59ad73967ec46f12fa969d9c504b808eb4a577854c37886",
+    "searchText": "uninstall disconnect remove installed MCP server connection, trash with stored credentials, restore later, stop local deployment, personal team organization connections"
+  },
   "unlink_app_from_project": {
     "definitionHash": "9d5ae0141ce6896098b089c1ddae4cdd2b3f03467e01cfea01f12ddb3418f6c2",
     "searchText": "unlink app from project, remove app association, detach application from project, disconnect app, project app links management, undo link, project id, app id"
+  },
+  "update_agent_settings": {
+    "definitionHash": "6644f59096ce46f0b997d56167911924b888b5293b12ce99015007ac91321bca",
+    "searchText": "change agent settings, default model and provider key, auto routing, fast and smart models, default agent, skill slash commands, Agent Runtime tiers CPU memory"
+  },
+  "update_auth_settings": {
+    "definitionHash": "d5f0005821b409a2b9576f68e3f18fd68268495ed8455ced6c9640a33454ff3a",
+    "searchText": "change authentication settings, sign-in options, require two-factor 2FA, session lifetime, default role for new members, departing member items heir"
+  },
+  "update_connection_settings": {
+    "definitionHash": "ecfd59b19d90fc675c9121879da1dcd726fabfd276477dce47537dd18c902286",
+    "searchText": "change Connect page settings, default MCP gateway, shown clients, client provider keys, offer skills and LLM proxy, onboarding connection options"
+  },
+  "update_default_environment": {
+    "definitionHash": "689da0707dfccdb57e8ee6a0e1264cef41a1c910c2510421294f6a037e8b97ae",
+    "searchText": "change default environment for MCP deployments, name, description, Kubernetes namespace, network policy, image validation, trusted registries"
+  },
+  "update_environment": {
+    "definitionHash": "f62bcd2cd09488ab86800e0acad0bb96529819adeb9ff37c4e63ccc6434e7e3a",
+    "searchText": "edit deployment environment, rename, namespace, network policy, image validation, resource defaults"
   },
   "update_guardrails_policy": {
     "definitionHash": "2df157c180637f00cb1021ff4728a2d6a7cf669314661e81976c3681ef29e0ce",
@@ -651,6 +831,10 @@
     "definitionHash": "ddace8f7ca9f6310b73316dc3e3ddbd66958b6ac365994e2489531c5462d91dd",
     "searchText": "update edit modify lifecycle hook script, change event session start, pre tool use, post tool use, rename Python or shell script file, replace script content, Python dependencies requirements, enable disable hook, toggle automation"
   },
+  "update_integration_settings": {
+    "definitionHash": "d6f54b5c182d4c741245babd79dc32c0cd9c6d715723ee24464ada9c9425725a",
+    "searchText": "hide or rename built-in integrations, model providers display names, messaging channels Slack Teams, knowledge connectors, coding agent templates order"
+  },
   "update_knowledge_base": {
     "definitionHash": "82a6435cdebe5fe3c3075c0e7113df9b61f3f381f2247e29863796f774b35622",
     "searchText": "update edit knowledge base, rename knowledge base, change description, set environment for indexed uploaded files, modify RAG document collection settings, knowledge base ID"
@@ -659,9 +843,33 @@
     "definitionHash": "56a67df4ff1831b5736da7297ff8a86be745fd25d346528f496083661fd2e652",
     "searchText": "update edit knowledge connector data source integration, rename, change description, enable disable, visibility organization-wide team-scoped auto-sync permissions, assign teams, modify provider configuration settings, knowledge base sync source"
   },
+  "update_knowledge_settings": {
+    "definitionHash": "ad1763694f6532152a648e559944764acfdf40e6768f9dde839acdf5f72c4c69",
+    "searchText": "change knowledge base settings, embedding model, reranker, OCR model, provider keys, sync schedules, configure retrieval search"
+  },
   "update_limit": {
     "definitionHash": "2398afc83c255442cea94796fb559eda45228e58ddcd0638a8a2ad17f297ee59",
     "searchText": "update edit existing usage limit quota, change limit value, rate limit requests tokens token cost budget, MCP server calls, tool calls, per model, reset cleanup interval hourly daily weekly monthly, hard block or soft enforcement, reason note, per-user spending cap"
+  },
+  "update_llm_model": {
+    "definitionHash": "9b284be5a9c28dc77102869db6b0c39ebf248148ebcf8899ed27719a3df909cf",
+    "searchText": "edit LLM model, custom prices per million tokens, context length, output length, modalities, embedding dimensions, Ollama parameters, hide model, labels, pricing"
+  },
+  "update_llm_provider_key": {
+    "definitionHash": "c4dfa63b253bbf0fcaa3af88b2a937c1058b99ada24785870fbdc8323116d50d",
+    "searchText": "rename LLM provider API key, set primary key for provider, labels"
+  },
+  "update_mcp_settings": {
+    "definitionHash": "156b8f4bb135cabdc42ac7e867e425a8da332ba3390bb4a54061e7c577e49705",
+    "searchText": "change MCP settings, online MCP catalog availability, idle hibernation scale to zero servers"
+  },
+  "update_model_pool": {
+    "definitionHash": "dad26ecda08fe36fac2512b8f39fb9ec839df762d6eb1d8a2561c8affe7f1c86",
+    "searchText": "edit model pool, rename, change member models"
+  },
+  "update_oauth_client": {
+    "definitionHash": "7ee2789620810adb4bdc41fd28329a1325d92661dd82989bdac6a9b27f6bb2e5",
+    "searchText": "edit OAuth client, rename, scopes, allowed gateways and agents, provider keys, model pools, auto routers, redirect URIs, billing team, spend cap, labels"
   },
   "update_plugin": {
     "definitionHash": "1b11e1835852b1a3db0979d956b8b34e636d31f40fff0dd2b5a29240bbf92c9e",
@@ -671,6 +879,10 @@
     "definitionHash": "23557e819150e19c7e016ce0c24e71ecd7dce96e949c73f542f8215ab228ae96",
     "searchText": "change set replace permissions access grants sharing: share an object or every object of a type with a user, team, role, service account or organization; grant read use update delete manage access, revoke access, organization default access policy"
   },
+  "update_role": {
+    "definitionHash": "5a83c7cf92fb34473c30e5719a38f746d9c0183190df346dedfda8f31d14b6b2",
+    "searchText": "edit custom role, rename, change permissions, RBAC"
+  },
   "update_runtime_credential": {
     "definitionHash": "c8d7e00a34d44684361bb724e998eaa3f3df4862a117be2b4a49dbb5ac997fc8",
     "searchText": "update edit runtime credential metadata by key, rename credential, change description, icon, GitHub URL, GitLab URL, GitHub App ID, installation ID, OAuth client ID, app credential key, configure integration connection settings"
@@ -679,13 +891,29 @@
     "definitionHash": "74d63dad8ce4fb7906a4dff370e20ecd4d122be1af2878e3d7ad6fc8c99902a0",
     "searchText": "edit update scheduled task schedule trigger, change cron expression, timezone, recurring agent run prompt message template, enable disable pause resume schedule, rename, reassign agent or project, modify automation timing"
   },
+  "update_security_settings": {
+    "definitionHash": "eb575d975874bc4ae4715415dc4e881dbc3fad1805aa91d1cb6d9861107d4b4d",
+    "searchText": "change security settings, default tool guardrails, chat file uploads, built-in browser Playwright toggle"
+  },
+  "update_service_account": {
+    "definitionHash": "f82566e4823e2b2de291ac9f433aa3fb2c7cae695119f38a482b4fd8f730aab9",
+    "searchText": "edit service account, rename, change role, disable enable"
+  },
   "update_skill": {
     "definitionHash": "fd69b8f05df9e6f4f9febda1fbb9aed66898b912b0d97637b215dd4097cca354",
     "searchText": "update agent skill, replace SKILL.md manifest, rename skill, edit skill instructions, YAML frontmatter description, allowed tools, templated Handlebars, delegate agent, replace bundled resource files scripts references, modify existing skill"
   },
+  "update_skills_settings": {
+    "definitionHash": "d30c7ae165a92543f7c45f3877cc71b29f9fd268457b3328fdba361e4e492a86",
+    "searchText": "change skills settings, enable disable online skill catalog, skill marketplace anonymous access, organization skill options"
+  },
   "update_team_member_role": {
     "definitionHash": "d1f24a04c4f5c6bb562c62fe77d35a2e0fad014d35d62c2faa2eee6d06f27b40",
     "searchText": "change team member role, promote user to team admin, demote admin to member, update team permissions, grant or revoke admin access, manage team membership roles"
+  },
+  "update_virtual_key": {
+    "definitionHash": "921959f3579667f738bec5c60092a0d58154e59307c310feecf3ea33809b19eb",
+    "searchText": "edit virtual API key, rename, provider key mappings, model pools, auto routers, expiry, spend cap, labels"
   },
   "upload_file": {
     "definitionHash": "4ee4d243e8865cf0c40673e4996d70fa8ab0805ec68add042604022520b52505",

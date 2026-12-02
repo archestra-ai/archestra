@@ -23,7 +23,7 @@ use std::{
 use crate::deployments::HostCredentials;
 
 pub(crate) const ENGINE_VERSION: &str =
-    "f7c7f1bd9781ff5eb416b99022db4d54f9619b3c:archestra-live-v3";
+    "00d7f4e8cf4b041161674198ff34d5344b501892:archestra-live-v3";
 const MAX_FILES: usize = 32;
 const MAX_FILE_BYTES: usize = 256 * 1024;
 /// A root policy can be 1 MiB, and composition adds its batteries' contracts to it.

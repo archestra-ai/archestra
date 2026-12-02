@@ -5,7 +5,7 @@ import { ApiError } from "@/types";
 
 /**
  * The teams whose costs the caller may read: `teamIds` is undefined for the
- * whole organization. `llmCost:read` opens everything; without it, a signed-in
+ * whole organization. `usage:read` opens everything; without it, a signed-in
  * team admin reads the teams they administer and their sub-teams — the same
  * teams whose limits they can read — and `teamAdmin` is true.
  *
@@ -16,7 +16,7 @@ export async function getCostAccess(
   teamId?: string,
 ): Promise<{ teamIds: string[] | undefined; teamAdmin: boolean }> {
   const result = await hasPermission(
-    { llmCost: ["read"] },
+    { usage: ["read"] },
     request.headers,
     request.serviceAccount,
     {

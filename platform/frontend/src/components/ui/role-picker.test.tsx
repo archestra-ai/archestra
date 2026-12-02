@@ -85,7 +85,6 @@ describe("RolePicker", () => {
         agent: ["read", "create", "delete"],
         log: ["read"],
         guardrailsLog: ["read"],
-        clientConnection: ["read"],
         mcpGateway: ["read", "create", "delete"],
       },
     } as unknown as ReturnType<typeof useAllPermissions>);

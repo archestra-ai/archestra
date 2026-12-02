@@ -2210,7 +2210,7 @@ async function handleObservedLLMProxy<
       isSubscriptionCredential:
         openAiCodexPassthrough !== undefined ||
         provider.isSubscriptionCredential?.(apiKey) === true,
-      autodetectEnabled: config.llmCost.subscriptionAutodetect,
+      autodetectEnabled: config.usage.subscriptionAutodetect,
     });
     let billingMode = credentialBillingMode;
 
@@ -2292,7 +2292,7 @@ async function handleObservedLLMProxy<
               isSubscriptionCredential:
                 target.adapter.isSubscriptionCredential?.(target.apiKey) ===
                 true,
-              autodetectEnabled: config.llmCost.subscriptionAutodetect,
+              autodetectEnabled: config.usage.subscriptionAutodetect,
             });
           }
           if (target.adapter.provider === "anthropic") {
@@ -2339,7 +2339,7 @@ async function handleObservedLLMProxy<
       const memberBillingMode = utils.resolveInteractionBillingMode({
         isSubscriptionCredential:
           adapter.isSubscriptionCredential?.(apiKey) === true,
-        autodetectEnabled: config.llmCost.subscriptionAutodetect,
+        autodetectEnabled: config.usage.subscriptionAutodetect,
       });
       return { row, adapter, apiKey, billingMode: memberBillingMode };
     };

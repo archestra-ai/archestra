@@ -78,28 +78,18 @@ jobs:
           kind="$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" --jq 'if has("pull_request") then "pull request" else .state end')"
           [ "$kind" = open ] || { echo "::error::#$ISSUE_NUMBER is not an open issue ($kind)."; exit 1; }
 
-      # The staging API is private. This account can open the IAP tunnel to
-      # its TLS forwarder and nothing else.
-      - name: Authenticate to Google Cloud
-        uses: archestra-ai/.github/actions/google-auth@v1.32.0
-        with:
-          service_account: ${{ vars.ISSUE_TRIAGE_GCP_SERVICE_ACCOUNT }}
-          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
-
-      - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
-
-      - name: Open the staging API tunnel
-        run: .github/scripts/staging-api-tunnel.sh
-
+      # The staging API is private: the action opens an IAP tunnel to it and
+      # starts the run, signing in to both with this job's OIDC token.
       - name: Start the agent run
+        uses: $/.github/actions/start-staging-agent-run
+        with:
+          gcp-service-account: ${{ vars.ISSUE_TRIAGE_GCP_SERVICE_ACCOUNT }}
+          workload-identity-provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          service-account-id: ${{ vars.ISSUE_TRIAGE_SERVICE_ACCOUNT_ID }}
+          agent-id: ${{ vars.ISSUE_TRIAGE_AGENT_ID }}
+          script: .github/scripts/issue-triage.py
         env:
           ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
-          BASE_URL: https://backend.archestra.dev
-          PUBLIC_URL: https://frontend.archestra.dev
-          SERVICE_ACCOUNT_ID: ${{ vars.ISSUE_TRIAGE_SERVICE_ACCOUNT_ID }}
-          AGENT_ID: ${{ vars.ISSUE_TRIAGE_AGENT_ID }}
-        run: python3 .github/scripts/issue-triage.py
 
   # A failure here means no agent run started, so the Grafana runtime alerts
   # (archestra-ai/infra services/runtime-alert-context) never see it.

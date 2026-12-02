@@ -1,0 +1,51 @@
+name: Retry Nightly Platform E2E
+
+# Re-runs the failed jobs of the nightly Platform E2E run on main once before
+# anyone hears about it. The nightly legs run on spot runners, so a lost
+# runner fails a leg that would pass on a second try. The run's own "Report a
+# nightly failure" job stays quiet on the first attempt and alerts from the
+# second one, so a failure that survives the retry still reaches #alerts.
+#
+# workflow_run, because a run cannot re-run its own jobs while it is still in
+# progress. Nothing here checks out or runs code: the one step asks the GitHub
+# API for a re-run of a scheduled run on main.
+on: # zizmor: ignore[dangerous-triggers] see above: no code runs, and only scheduled runs on main are retried.
+  workflow_run:
+    workflows: [Platform E2E Tests]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    name: Re-run the failed jobs once
+    # A lost runner ends its job, and so the run, as cancelled. The second
+    # attempt completes with run_attempt 2, so it is never retried again.
+    if: >-
+      github.repository == 'archestra-ai/archestra' &&
+      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write # Re-run the failed jobs of the nightly run.
+    steps:
+      # If this fails, the first attempt's failure reaches nobody, so try
+      # more than once before giving up.
+      - name: Re-run the failed jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh run rerun "${RUN_ID}" --failed; then
+              exit 0
+            fi
+            echo "Re-run request ${attempt} failed, retrying in 20s..."
+            sleep 20
+          done
+          echo "::error::Could not re-run the failed jobs of run ${RUN_ID}; its failure was not reported to #alerts."
+          exit 1

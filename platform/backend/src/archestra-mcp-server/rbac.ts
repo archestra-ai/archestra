@@ -281,13 +281,11 @@ export const TOOL_PERMISSIONS: Record<
   list_llm_sessions: { resource: "log", action: "read" },
   get_llm_session_logs: { resource: "log", action: "read" },
 
-  // Tool Assignment
-  bulk_assign_tools_to_agents: { resource: "agent", action: "update" },
-  bulk_remove_tools_from_agents: { resource: "agent", action: "update" },
-  bulk_assign_tools_to_mcp_gateways: {
-    resource: "mcpGateway",
-    action: "update",
-  },
+  // Tool Assignment — as on the REST routes, each agent or gateway named is
+  // checked for update in the handler; there is no fixed permission.
+  bulk_assign_tools_to_agents: null,
+  bulk_remove_tools_from_agents: null,
+  bulk_assign_tools_to_mcp_gateways: null,
 
   // Knowledge Management
   query_knowledge_sources: { resource: "knowledgeSource", action: "query" },
@@ -766,12 +764,6 @@ const SCOPED_RESOURCE_TOOLS: Partial<
   delete_app: { resource: "app", action: "delete" },
   list_skills: { resource: "skill", action: "read" },
   load_skill: { resource: "skill", action: "use" },
-  bulk_assign_tools_to_agents: { resource: "agent", action: "update" },
-  bulk_remove_tools_from_agents: { resource: "agent", action: "update" },
-  bulk_assign_tools_to_mcp_gateways: {
-    resource: "mcpGateway",
-    action: "update",
-  },
   get_agent: { resource: "agent", action: "read" },
   list_agents: { resource: "agent", action: "read" },
   edit_agent: { resource: "agent", action: "update" },

@@ -1196,15 +1196,15 @@ describe("OrganizationCostsPage", () => {
     expect(
       await screen.findByRole("combobox", { name: "by Model" }),
     ).toBeVisible();
-    fireEvent.click(screen.getByRole("combobox", { name: /^by / }));
+    await userEvent.click(screen.getByRole("combobox", { name: /^by / }));
     expect(
       (await screen.findAllByRole("option")).map((item) => item.textContent),
     ).toEqual(["Time", "Team", "Model"]);
-    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
-    fireEvent.click(
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(
       screen.getByRole("combobox", { name: "Team All my teams" }),
     );
-    fireEvent.click(
+    await userEvent.click(
       await screen.findByRole("option", { name: "Platform Search" }),
     );
     await waitFor(() =>

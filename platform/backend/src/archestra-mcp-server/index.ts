@@ -97,6 +97,10 @@ import {
   tools as identityTools,
 } from "./identity";
 import {
+  toolEntries as identityProviderToolEntries,
+  tools as identityProviderTools,
+} from "./identity-providers";
+import {
   toolEntries as knowledgeManagementToolEntries,
   tools as knowledgeManagementTools,
 } from "./knowledge-management";
@@ -251,6 +255,7 @@ function getToolEntries(): Partial<
       ...teamToolEntries,
       ...resourcePermissionToolEntries,
       ...ownershipToolEntries,
+      ...identityProviderToolEntries,
       ...oauthClientToolEntries,
       ...memberToolEntries,
       ...roleToolEntries,
@@ -302,6 +307,7 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...teamTools,
       ...resourcePermissionTools,
       ...ownershipTools,
+      ...identityProviderTools,
       ...oauthClientTools,
       ...memberTools,
       ...roleTools,

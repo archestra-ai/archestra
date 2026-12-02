@@ -79,6 +79,9 @@ export const TOOL_GET_RESOURCE_PERMISSIONS_SHORT_NAME =
 export const TOOL_UPDATE_RESOURCE_PERMISSIONS_SHORT_NAME =
   "update_resource_permissions";
 export const TOOL_TRANSFER_OWNERSHIP_SHORT_NAME = "transfer_ownership";
+export const TOOL_LIST_IDENTITY_PROVIDERS_SHORT_NAME =
+  "list_identity_providers";
+export const TOOL_GET_IDENTITY_PROVIDER_SHORT_NAME = "get_identity_provider";
 export const TOOL_LIST_OAUTH_CLIENTS_SHORT_NAME = "list_oauth_clients";
 export const TOOL_GET_OAUTH_CLIENT_SHORT_NAME = "get_oauth_client";
 export const TOOL_UPDATE_OAUTH_CLIENT_SHORT_NAME = "update_oauth_client";
@@ -380,6 +383,8 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_GET_RESOURCE_PERMISSIONS_SHORT_NAME,
   TOOL_UPDATE_RESOURCE_PERMISSIONS_SHORT_NAME,
   TOOL_TRANSFER_OWNERSHIP_SHORT_NAME,
+  TOOL_LIST_IDENTITY_PROVIDERS_SHORT_NAME,
+  TOOL_GET_IDENTITY_PROVIDER_SHORT_NAME,
   TOOL_LIST_OAUTH_CLIENTS_SHORT_NAME,
   TOOL_GET_OAUTH_CLIENT_SHORT_NAME,
   TOOL_UPDATE_OAUTH_CLIENT_SHORT_NAME,
@@ -667,6 +672,8 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   get_resource_permissions: "permissions",
   update_resource_permissions: "permissions",
   transfer_ownership: "permissions",
+  list_identity_providers: "organization",
+  get_identity_provider: "organization",
   list_oauth_clients: "organization",
   get_oauth_client: "organization",
   update_oauth_client: "organization",

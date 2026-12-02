@@ -30,6 +30,8 @@ export const TOOL_ROUTE_TWINS: Partial<
     RouteId.TransferMcpCatalogOwnership,
     RouteId.TransferRemoteAgentOwnership,
   ],
+  list_identity_providers: [RouteId.GetIdentityProviders],
+  get_identity_provider: [RouteId.GetIdentityProvider],
   list_oauth_clients: [RouteId.GetOauthClients],
   get_oauth_client: [RouteId.GetOauthClient],
   update_oauth_client: [RouteId.UpdateOauthClient],

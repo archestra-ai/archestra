@@ -11,6 +11,10 @@ import {
 import logger from "@/logging";
 import AccountModel from "@/models/account";
 import IdentityProviderModel from "@/models/identity-provider.ee";
+import {
+  getIdentityProvider,
+  listIdentityProviders,
+} from "@/services/identity-provider-read.ee";
 import { resolveSessionExternalIdpToken } from "@/services/identity-providers/session-token";
 import { isParseableTemplate } from "@/templating";
 import {
@@ -68,8 +72,7 @@ const identityProviderRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ organizationId }, reply) => {
-      const providers = await IdentityProviderModel.findAll(organizationId);
-      return reply.send(providers.map(redactIdentityProviderSecrets));
+      return reply.send(await listIdentityProviders(organizationId));
     },
   );
 
@@ -241,14 +244,9 @@ const identityProviderRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params, organizationId }, reply) => {
-      const provider = await IdentityProviderModel.findById(
-        params.id,
-        organizationId,
+      return reply.send(
+        await getIdentityProvider({ id: params.id, organizationId }),
       );
-      if (!provider) {
-        throw new ApiError(404, "Identity provider not found");
-      }
-      return reply.send(redactIdentityProviderSecrets(provider));
     },
   );
 

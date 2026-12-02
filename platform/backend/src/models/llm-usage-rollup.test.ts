@@ -397,16 +397,21 @@ describe("LlmUsageRollupModel", () => {
       .from(schema.llmUsageRollupStateTable);
     const window = (await LlmUsageRollupModel.window("7d")) as UsageWindow;
     expect(window.served?.agentUsage).toBeNull();
-    expect(await LlmUsageRollupModel.nextHourWithoutAgentUsage()).toEqual({
-      hour: hourOf(
-        new Date((state.rolledThrough as Date).getTime() - 3600_000),
-      ),
-      side: "from",
-    });
+    expect(await LlmUsageRollupModel.nextHourWithoutAgentUsage("from")).toEqual(
+      {
+        hour: hourOf(
+          new Date((state.rolledThrough as Date).getTime() - 3600_000),
+        ),
+        side: "from",
+      },
+    );
 
     await drain();
     expect(await agentUsageRows()).toEqual(rolled);
-    expect(await LlmUsageRollupModel.nextHourWithoutAgentUsage()).toBeNull();
+    for (const side of ["from", "through"] as const)
+      expect(
+        await LlmUsageRollupModel.nextHourWithoutAgentUsage(side),
+      ).toBeNull();
     const backfilled = (await LlmUsageRollupModel.window("7d")) as UsageWindow;
     expect(backfilled.served?.agentUsage?.from).toBe(hourOf(oldest.createdAt));
   });
@@ -451,14 +456,16 @@ describe("LlmUsageRollupModel", () => {
 
     const window = (await LlmUsageRollupModel.window("7d")) as UsageWindow;
     expect(window.served?.agentUsage?.to).toBe(hourOf(through));
-    expect(await LlmUsageRollupModel.nextHourWithoutAgentUsage()).toEqual({
-      hour: hourOf(through),
-      side: "through",
-    });
+    expect(
+      await LlmUsageRollupModel.nextHourWithoutAgentUsage("through"),
+    ).toEqual({ hour: hourOf(through), side: "through" });
 
     await drain();
     expect(await agentMarkedHours()).toEqual([]);
-    expect(await LlmUsageRollupModel.nextHourWithoutAgentUsage()).toBeNull();
+    for (const side of ["from", "through"] as const)
+      expect(
+        await LlmUsageRollupModel.nextHourWithoutAgentUsage(side),
+      ).toBeNull();
     const rows = await agentUsageRows();
     expect(rows.sessions.map((row) => row.sessionId).sort()).toEqual([
       "session-3",

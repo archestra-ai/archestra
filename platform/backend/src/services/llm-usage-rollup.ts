@@ -15,12 +15,12 @@ import { LlmUsageRollupModel } from "@/models";
  * took, so the walk takes a bounded share of database time.
  *
  * With neither to do, it fills in the agent usage rows (session starts and
- * tool calls) of rolled hours that have none: hours an older version rolled
- * during a rollout or after a rollback, then hours rolled before those rows
- * existed, newest first. Agent usage reads those hours from raw rows
- * meanwhile. Last, it refreshes an hour rolled before the rollup kept `run`,
+ * tool calls) of hours an older version rolled during a rollout or after a
+ * rollback. Then it refreshes an hour rolled before the rollup kept `run`,
  * newest first, until none is left; Adoption reads those hours from raw rows
- * meanwhile.
+ * meanwhile. Last, it fills in the agent usage rows of hours rolled before
+ * those rows existed, newest first. Agent usage reads hours without them from
+ * raw rows meanwhile.
  */
 class LlmUsageRollupService {
   async run(
@@ -47,8 +47,9 @@ class LlmUsageRollupService {
         (rollFirst
           ? (await this.roll()) || (await this.recompute())
           : (await this.recompute()) || (await this.roll())) ||
-        (await this.fill()) ||
-        (await this.refresh());
+        (await this.fill("through")) ||
+        (await this.refresh()) ||
+        (await this.fill("from"));
       if (!done) break;
       if (done === "rolled") rolled++;
       else if (done === "recomputed") recomputed++;
@@ -75,8 +76,8 @@ class LlmUsageRollupService {
     return "refreshed";
   }
 
-  private async fill(): Promise<"filled" | null> {
-    const gap = await LlmUsageRollupModel.nextHourWithoutAgentUsage();
+  private async fill(side: "from" | "through"): Promise<"filled" | null> {
+    const gap = await LlmUsageRollupModel.nextHourWithoutAgentUsage(side);
     if (!gap) return null;
     await LlmUsageRollupModel.fillAgentUsageHour(gap);
     return "filled";

@@ -325,7 +325,7 @@ class LlmUsageRollupModel {
       if (advanced.rowCount === 0) return;
       await recompute(tx, hour);
       // Agent usage rows too, unless they stop short of this hour: hours an
-      // older version rolled come first (see nextHourWithoutAgentUsage).
+      // older version rolled are filled in first (nextHourWithoutAgentUsage).
       const extended = await tx.execute(sql`
         UPDATE ${schema.llmUsageRollupStateTable}
         SET agent_usage_through = ${hour}::timestamp + interval '1 hour'
@@ -436,29 +436,30 @@ class LlmUsageRollupModel {
   }
 
   /**
-   * The next rolled hour without agent usage rows, next to the hours that
-   * have them: first the hour at `agent_usage_through`, rolled by an older
-   * version (during a rollout or after a rollback); then the hour before
-   * `agent_usage_from`, rolled before these rows existed, down to the hour of
-   * the oldest interaction or tool call. Newest first, since recent hours are
-   * the ones read most.
+   * The next rolled hour without agent usage rows on one side of the hours
+   * that have them: on the `through` side, the hour at `agent_usage_through`,
+   * rolled by an older version (during a rollout or after a rollback); on the
+   * `from` side, the hour before `agent_usage_from`, rolled before these rows
+   * existed, down to the hour of the oldest interaction or tool call (newest
+   * first, since recent hours are the ones read most).
    */
-  static async nextHourWithoutAgentUsage(): Promise<AgentUsageGap | null> {
-    const result = await db.execute<{
-      after: string | null;
-      before: string | null;
-    }>(sql`
-      SELECT
-        CASE WHEN state.agent_usage_through < state.rolled_through
-          THEN state.agent_usage_through::text END AS after,
-        CASE WHEN state.agent_usage_from - interval '1 hour' >= ${oldestHour}
-          THEN (state.agent_usage_from - interval '1 hour')::text END AS before
-      FROM ${schema.llmUsageRollupStateTable} AS state
-      WHERE state.id = ${STATE_ID}`);
-    const [row] = result.rows;
-    if (row?.after) return { hour: row.after, side: "through" };
-    if (row?.before) return { hour: row.before, side: "from" };
-    return null;
+  static async nextHourWithoutAgentUsage(
+    side: AgentUsageGap["side"],
+  ): Promise<AgentUsageGap | null> {
+    const result = await db.execute<{ hour: string }>(
+      side === "through"
+        ? sql`
+          SELECT agent_usage_through::text AS hour
+          FROM ${schema.llmUsageRollupStateTable}
+          WHERE id = ${STATE_ID} AND agent_usage_through < rolled_through`
+        : sql`
+          SELECT (agent_usage_from - interval '1 hour')::text AS hour
+          FROM ${schema.llmUsageRollupStateTable}
+          WHERE id = ${STATE_ID}
+            AND agent_usage_from - interval '1 hour' >= ${oldestHour}`,
+    );
+    const hour = result.rows[0]?.hour;
+    return hour ? { hour, side } : null;
   }
 
   /**

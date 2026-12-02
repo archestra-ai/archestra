@@ -7,9 +7,12 @@ import {
   TOOL_LIST_LLM_SESSIONS_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
-import { userHasPermission } from "@/auth/utils";
 import InteractionModel from "@/models/interaction";
-import { UuidIdSchema } from "@/types";
+import {
+  canSeeAllLlmProxyLogs,
+  getLlmProxyLog,
+} from "@/services/llm-proxy-log";
+import { ApiError, UuidIdSchema } from "@/types";
 import {
   catchError,
   defineArchestraTool,
@@ -61,12 +64,10 @@ const InteractionArgsSchema = z
 
 async function logScope(context: ArchestraContext) {
   if (!context.organizationId || !context.userId) return null;
-  const canSeeAll = await userHasPermission(
-    context.userId,
-    context.organizationId,
-    "log",
-    "admin",
-  );
+  const canSeeAll = await canSeeAllLlmProxyLogs({
+    userId: context.userId,
+    organizationId: context.organizationId,
+  });
   return {
     organizationId: context.organizationId,
     ownUserId: canSeeAll ? undefined : context.userId,
@@ -112,21 +113,17 @@ const registry = defineArchestraTools([
     schema: InteractionArgsSchema,
     async handler({ args, context }) {
       try {
-        const scope = await logScope(context);
-        if (!scope)
+        if (!context.organizationId || !context.userId)
           return errorResult("User and organization context required.");
-        const interaction = await InteractionModel.findById({
-          id: args.interaction_id,
-          organizationId: scope.organizationId,
+        return structuredSuccessResult({
+          interaction: await getLlmProxyLog({
+            id: args.interaction_id,
+            userId: context.userId,
+            organizationId: context.organizationId,
+          }),
         });
-        if (
-          !interaction ||
-          (scope.ownUserId && interaction.userId !== scope.ownUserId)
-        ) {
-          return errorResult("Interaction not found.");
-        }
-        return structuredSuccessResult({ interaction });
       } catch (error) {
+        if (error instanceof ApiError) return errorResult(error.message);
         return catchError(error, "getting an LLM interaction");
       }
     },

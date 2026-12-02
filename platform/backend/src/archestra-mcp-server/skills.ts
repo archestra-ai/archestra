@@ -35,7 +35,11 @@ import {
 import { skillVisibleInEnvironment } from "@/services/environments/environment-isolation";
 import { getExternalMcpSkill } from "@/services/external-mcp-skills";
 import { ResourcePermissions } from "@/services/resource-permissions";
-import { authorizeSkillModify, deleteSkill } from "@/services/skill-access";
+import {
+  assertSkillEnvironmentsAssignable,
+  authorizeSkillModify,
+  deleteSkill,
+} from "@/services/skill-access";
 import {
   formatExternalSkillActivation,
   formatExternalSkillName,
@@ -540,6 +544,15 @@ const registry = defineArchestraTools([
       const agentEnvironmentId = await AgentModel.findEnvironmentId(
         context.agent.id,
       );
+      const environmentIds = agentEnvironmentId ? [agentEnvironmentId] : [];
+      // As on POST /api/skills: the caller must be able to assign the skill to
+      // these environments.
+      try {
+        await assertSkillEnvironmentsAssignable({ ...ctx, environmentIds });
+      } catch (error) {
+        if (error instanceof ApiError) return errorResult(error.message);
+        throw error;
+      }
       const resourceId = crypto.randomUUID();
       if (args.initialGrants?.length) {
         // SPDX-SnippetBegin
@@ -583,7 +596,7 @@ const registry = defineArchestraTools([
           sourceType: "manual",
         },
         files: toSkillFiles(args.files ?? []),
-        environmentIds: agentEnvironmentId ? [agentEnvironmentId] : [],
+        environmentIds,
       });
       if (!skill) {
         return errorResult(`A skill named "${parsed.name}" already exists.`);
@@ -687,10 +700,7 @@ const registry = defineArchestraTools([
       try {
         updated = await SkillModel.updateWithFiles({
           id: skill.id,
-          skill: {
-            ...toSkillInsertFields(parsed),
-            scope: skill.scope,
-          },
+          skill: toSkillInsertFields(parsed),
           files:
             args.files === undefined ? undefined : toSkillFiles(args.files),
         });

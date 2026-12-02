@@ -61,6 +61,7 @@ import { assertCanAssignEnvironment } from "@/services/environments/environment"
 import { transferResourceOwnership } from "@/services/resource-ownership";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
+  assertSkillEnvironmentsAssignable,
   authorizeSkillModify,
   deleteSkill,
   findSkillOrThrow,
@@ -2184,38 +2185,6 @@ async function assertOnlineSkillCatalogEnabled(
         "can still be written by hand, but they cannot be discovered or " +
         "imported from GitHub or GitLab.",
     );
-  }
-}
-
-/**
- * Assigning a skill to restricted environments asks for a `use` grant on each
- * environment, the same question the agent and MCP-catalog assignment paths
- * ask. An empty set (skill available in every environment, including the org
- * default) is gated like assigning the default environment. Throws 403/404 if
- * the caller may not assign an environment.
- */
-async function assertSkillEnvironmentsAssignable(params: {
-  userId: string;
-  organizationId: string;
-  environmentIds: string[];
-}): Promise<void> {
-  const { userId, organizationId, environmentIds } = params;
-  if (environmentIds.length === 0) {
-    await assertCanAssignEnvironment({
-      environmentId: null,
-      organizationId,
-      userId,
-      resource: "skill",
-    });
-    return;
-  }
-  for (const environmentId of environmentIds) {
-    await assertCanAssignEnvironment({
-      environmentId,
-      organizationId,
-      userId,
-      resource: "skill",
-    });
   }
 }
 

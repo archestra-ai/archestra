@@ -2,8 +2,10 @@
   "$comment": "Redirects for moved/renamed/deleted docs pages, merged into the archestra-website redirect table at build. URL = /docs/<path below docs/pages, without .md; a folder's index.md is the folder URL>. On move/rename/delete, append { source, destination, permanent: true } pointing at the final URL (no chains); if there is no equivalent, let it 404.",
   "redirects": [
     {"source": "/docs/admin/logs", "destination": "/docs/insights/logs", "permanent": true},
+    {"source": "/docs/insights/adoption", "destination": "/docs/insights/usage", "permanent": true},
+    {"source": "/docs/insights/costs", "destination": "/docs/insights/usage", "permanent": true},
     {"source": "/docs/llm-proxy/costs-and-limits", "destination": "/docs/llm-proxy/cost-controls", "permanent": true},
-    {"source": "/docs/llm-proxy/costs-and-limits/costs", "destination": "/docs/insights/costs", "permanent": true},
+    {"source": "/docs/llm-proxy/costs-and-limits/costs", "destination": "/docs/insights/usage", "permanent": true},
     {"source": "/docs/llm-proxy/costs-and-limits/limits", "destination": "/docs/llm-proxy/cost-controls/limits", "permanent": true},
     {"source": "/docs/llm-proxy/costs-and-limits/exports", "destination": "/docs/llm-proxy/cost-controls/exports", "permanent": true},
     {"source": "/docs/admin/identity/entra-agent-id", "destination": "/docs/agents/identity/entra", "permanent": true},

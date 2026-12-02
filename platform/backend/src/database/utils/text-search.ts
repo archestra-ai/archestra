@@ -83,20 +83,17 @@ export function buildTokenizedSearchFilter({
  * built from Unicode's own decompositions, so it is not a hand-kept list.
  * Other scripts are only lower-cased.
  *
- * Cost: the letter table (about 700 characters) is part of the statement
- * text each time the expression is used, and the folded value is computed
- * for every candidate row, so a search or sort on it reads all of an
- * organization's rows and cannot use an index on the column. That is fine
- * for a members list; for a table of many thousands of rows per
- * organization, add `unaccent` with an expression index first and replace
- * this body: callers stay as they are.
+ * ASCII text only needs lower-casing. In UTF-8 its byte and character lengths
+ * match, so it skips the large translation table entirely. Non-ASCII text
+ * still uses the full folding expression. A search or sort on this expression
+ * cannot use an index on the original column.
  */
 export function foldedText(value: SQLWrapper): SQL<string> {
   let folded: SQL = sql`lower(${value})`;
   for (const [ligature, letters] of LIGATURES) {
     folded = sql`replace(${folded}, ${sql.raw(`'${ligature}'`)}, ${sql.raw(`'${letters}'`)})`;
   }
-  return sql<string>`translate(${folded}, ${sql.raw(`'${FOLD_TABLE.from}'`)}, ${sql.raw(`'${FOLD_TABLE.to}'`)})`;
+  return sql<string>`case when octet_length(${value}) = length(${value}) then lower(${value}) else translate(${folded}, ${sql.raw(`'${FOLD_TABLE.from}'`)}, ${sql.raw(`'${FOLD_TABLE.to}'`)}) end`;
 }
 
 // ===================================================================

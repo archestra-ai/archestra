@@ -457,6 +457,8 @@ export async function handleCreateResource<
     });
 
     const createParams: Parameters<typeof AgentModel.create>[0] = {
+      // Without it the model falls back to the first organization.
+      organizationId: context.organizationId,
       name: args.name,
       // The retired visibility column is NOT NULL; nothing reads it. Who can
       // reach the agent is its initial grants alone.

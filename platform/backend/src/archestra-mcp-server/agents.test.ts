@@ -287,6 +287,23 @@ describe("agent tool execution", () => {
     );
   });
 
+  test("create_agent and create_mcp_gateway create in the caller's organization", async ({
+    makeOrganization,
+  }) => {
+    // Another organization first, so a fallback to the first one shows.
+    await makeOrganization();
+    for (const tool of ["create_agent", "create_mcp_gateway"]) {
+      const result = await executeArchestraTool(
+        `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}${tool}`,
+        { name: `Org-bound ${tool}` },
+        mockContext,
+      );
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      const created = await AgentModel.findById(extractCreatedId(result));
+      expect(created?.organizationId).toBe(mockContext.organizationId);
+    }
+  });
+
   test("create_agent stores the agent's own network policy and edit_agent clears it", async () => {
     const created = await executeArchestraTool(
       `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}create_agent`,

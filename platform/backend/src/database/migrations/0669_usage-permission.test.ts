@@ -9,6 +9,12 @@ const migration = fs.readFileSync(
   "utf8",
 );
 
+async function runMigration() {
+  for (const statement of migration.split("--> statement-breakpoint")) {
+    await db.execute(sql.raw(statement));
+  }
+}
+
 async function rolePermission(id: string) {
   const [role] = await db
     .select({ permission: schema.organizationRolesTable.permission })
@@ -52,7 +58,7 @@ describe("moving llmCost and clientConnection to usage", () => {
     });
     const untouched = await legacy({ agent: ["read"], log: ["read"] });
 
-    await db.execute(sql.raw(migration));
+    await runMigration();
 
     expect(await rolePermission(costs.id)).toEqual({
       usage: ["read"],
@@ -109,7 +115,7 @@ describe("moving llmCost and clientConnection to usage", () => {
       role: "member,fixed:client-connections:reader",
     });
 
-    await db.execute(sql.raw(migration));
+    await runMigration();
 
     const roleOf = async (id: string) =>
       (

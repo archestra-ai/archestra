@@ -159,8 +159,12 @@ ENV COREPACK_HOME=/usr/local/share/corepack \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     COREPACK_ENABLE_AUTO_PIN=0 \
     COREPACK_DEFAULT_TO_LATEST=0
+# The base image keeps its own npm under /usr/lib/nodejs, linked from /usr/bin.
+# /usr/local/bin comes first on PATH, so nothing runs it once the npm below is
+# installed; remove it with its bundled dependencies (tar 7.5.21 among them).
 RUN corepack disable \
  && rm -rf /usr/local/lib/node_modules/corepack /usr/local/lib/node_modules/npm \
+      /usr/lib/nodejs/npm /usr/bin/npm /usr/bin/npx \
  && curl -fsSL https://registry.npmjs.org/npm/-/npm-11.21.1.tgz -o /tmp/npm.tgz \
  && echo 'dd77c48eb845f4856c2cdba347cfb52bd877a2655a1ea48ff0c4796e3df9dd7b  /tmp/npm.tgz' | sha256sum -c - \
  && mkdir -p /usr/local/lib/node_modules/npm \

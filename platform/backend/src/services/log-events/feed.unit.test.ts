@@ -51,8 +51,8 @@ describe("summarize", () => {
   test("a search filters only facts the database did not search", () => {
     const facts = [
       fact({ source: "llm", count: 9 }),
-      fact({ source: "connections", count: 1, text: "cursor priya raman" }),
-      fact({ source: "connections", count: 1, text: "codex marcus webb" }),
+      fact({ source: "guardrails", count: 1, text: "fetch priya raman" }),
+      fact({ source: "guardrails", count: 1, text: "read_file marcus webb" }),
     ];
 
     expect(run(facts, { q: "priya" }).total).toBe(10);

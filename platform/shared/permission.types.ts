@@ -28,7 +28,6 @@ export const resources = [
   "app",
   "guardrailsPolicy",
   "guardrailsLog",
-  "clientConnection",
   "mcpGateway",
   "llmProxy",
   "log",
@@ -40,7 +39,7 @@ export const resources = [
   "credential",
   "chat",
   "project",
-  "llmCost",
+  "usage",
   "costExport",
   "llmLimit",
   "llmProviderApiKey",
@@ -80,7 +79,6 @@ export const resourceLabels: Record<Resource, string> = {
   app: "Apps",
   guardrailsPolicy: "Guardrails Policy",
   guardrailsLog: "Guardrails Logs",
-  clientConnection: "Client Connections",
   mcpGateway: "MCP Gateways",
   llmProxy: "LLM Proxy",
   log: "LLM & MCP Logs",
@@ -97,7 +95,7 @@ export const resourceLabels: Record<Resource, string> = {
   ac: "Roles",
   chat: "Chats",
   project: "Projects",
-  llmCost: "LLM Cost Analytics",
+  usage: "Usage",
   costExport: "Cost Exports",
   llmLimit: "LLM Limits",
   llmProviderApiKey: "LLM Provider API Keys",
@@ -124,8 +122,6 @@ export const resourceDescriptions: Record<Resource, string> = {
     "Guardrails (OpenAPPA) policies that inspect and filter prompts and tool calls",
   guardrailsLog:
     "What Guardrails recorded: its consults of external services, and the yells agents raise when it blocks them",
-  clientConnection:
-    "Coding clients and agents members connect through the Connect page, and how much each one is used",
   log: "Request logs from the LLM Proxy and MCP tool calls",
   chat: "Conversations with agents and models in the chat interface",
   project:
@@ -135,7 +131,8 @@ export const resourceDescriptions: Record<Resource, string> = {
     "Keys issued by the platform for accessing models through the LLM Proxy",
   llmModel: "Models listed in the model catalog for chat and agent use",
   llmLimit: "Rate, token, and spend limits for LLM usage",
-  llmCost: "Organization-wide LLM token usage and cost reports",
+  usage:
+    "Organization-wide usage reports: what models cost, and how much agents and connected clients are used",
   costExport:
     "Scheduled FOCUS exports of LLM cost and usage to a blob provider",
   mcpRegistry:
@@ -187,13 +184,13 @@ export const resourceCategories: Record<string, Resource[]> = {
     "llmVirtualKey",
     "llmModel",
     "llmLimit",
-    "llmCost",
+    "usage",
     "costExport",
   ],
   Other: ["chat", "project", "knowledgeSource"],
   // Who can see what happened: each is `read` for your own records and
   // `admin` for everyone's.
-  Logs: ["log", "guardrailsLog", "clientConnection", "auditLog"],
+  Logs: ["log", "guardrailsLog", "auditLog"],
   Administration: [
     "accessPolicies",
     "member",

@@ -16,7 +16,7 @@ The LLM Proxy sits between your clients and your model providers. Clients keep t
 - One URL for every provider. The [Unified Model API](/docs/llm-proxy/unified-model) sends `anthropic:claude-sonnet-4-6` to Anthropic and `openai:gpt-5.4` to OpenAI.
 - Failover between provider keys. A [model pool](/docs/llm-proxy/model-pools) serves one model name from several keys, and moves to the next key when one fails.
 - A cheaper model for easy work. An [auto router](/docs/llm-proxy/auto-routing) sends each session to a fast, normal, or smart model, within a daily budget.
-- Cost per person, team, and app, with budgets that block requests when spend reaches them. Claude and ChatGPT subscription traffic shows separately, at $0 billed. See [Costs & Limits](/docs/llm-proxy/cost-controls).
+- Cost per person, team, and app, with budgets that block requests when spend reaches them. Claude and ChatGPT subscription traffic shows separately, at $0 billed. See [Cost Management](/docs/llm-proxy/cost-controls).
 - A log of every request, with the model, the caller, tokens, and cost. See [Logs](/docs/insights/logs).
 
 ```mermaid

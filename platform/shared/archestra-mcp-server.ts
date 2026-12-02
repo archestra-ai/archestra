@@ -70,6 +70,10 @@ export const TOOL_ADD_TEAM_EXTERNAL_GROUP_SHORT_NAME =
   "add_team_external_group";
 export const TOOL_REMOVE_TEAM_EXTERNAL_GROUP_SHORT_NAME =
   "remove_team_external_group";
+export const TOOL_GET_RESOURCE_PERMISSIONS_SHORT_NAME =
+  "get_resource_permissions";
+export const TOOL_UPDATE_RESOURCE_PERMISSIONS_SHORT_NAME =
+  "update_resource_permissions";
 export const TOOL_CREATE_LIMIT_SHORT_NAME = "create_limit";
 export const TOOL_GET_LIMITS_SHORT_NAME = "get_limits";
 export const TOOL_UPDATE_LIMIT_SHORT_NAME = "update_limit";
@@ -321,6 +325,8 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_LIST_TEAM_EXTERNAL_GROUPS_SHORT_NAME,
   TOOL_ADD_TEAM_EXTERNAL_GROUP_SHORT_NAME,
   TOOL_REMOVE_TEAM_EXTERNAL_GROUP_SHORT_NAME,
+  TOOL_GET_RESOURCE_PERMISSIONS_SHORT_NAME,
+  TOOL_UPDATE_RESOURCE_PERMISSIONS_SHORT_NAME,
   TOOL_CREATE_LIMIT_SHORT_NAME,
   TOOL_GET_LIMITS_SHORT_NAME,
   TOOL_UPDATE_LIMIT_SHORT_NAME,
@@ -448,6 +454,7 @@ export const ARCHESTRA_TOOL_GROUPS = [
   { id: "mcp_gateways", label: "MCP Gateways" },
   { id: "mcp_servers", label: "MCP Servers" },
   { id: "teams", label: "Teams" },
+  { id: "permissions", label: "Permissions" },
   { id: "limits", label: "Limits" },
   { id: "logs", label: "Logs" },
   { id: "tool_assignment", label: "Tool Assignment" },
@@ -558,6 +565,8 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   add_team_external_group: "teams",
   remove_team_external_group: "teams",
 
+  get_resource_permissions: "permissions",
+  update_resource_permissions: "permissions",
   create_limit: "limits",
   get_limits: "limits",
   update_limit: "limits",

@@ -60,7 +60,7 @@ function generatePredefinedRolesSections(): string {
     } else if (role === PLATFORM_ADMIN_ROLE_NAME) {
       section +=
         "Platform Admin holds every permission except `log:admin`, " +
-        "`guardrailsLog:admin`, `clientConnection:admin`, `auditLog:admin`, " +
+        "`guardrailsLog:admin`, `auditLog:admin`, " +
         "and `member:impersonate`. It manages users, roles, settings, and " +
         "resources, but sees only its own logs, Guardrails records, client " +
         "connections, and audit records and cannot sign in as another member. " +

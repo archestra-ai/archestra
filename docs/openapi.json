@@ -211643,1970 +211643,6 @@
         }
       }
     },
-    "/api/connected-clients/log": {
-      "get": {
-        "operationId": "getConnectedClientLog",
-        "tags": [
-          "Connection Setups"
-        ],
-        "description": "Log of agent connections, newest first (the caller's own clients unless they hold [`clientConnection:admin`](/docs/reference/permissions#clientConnection:admin)): an event each time a member connected a coding client through the Connect page, with the machine and what the setup included, each time one was disconnected, and each agent's first OAuth sign-in to the gateway under the name it registered.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`clientConnection:read`](/docs/reference/permissions#clientConnection:read): View the connection events of your own coding clients and agents\n\n[`clientConnection:read`](/docs/reference/permissions#clientConnection:read) returns the events of the caller's own clients. [`clientConnection:admin`](/docs/reference/permissions#clientConnection:admin) includes every member's.",
-        "parameters": [
-          {
-            "schema": {
-              "default": 20,
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100
-            },
-            "in": "query",
-            "name": "limit",
-            "required": false
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "query",
-            "name": "cursor",
-            "required": false
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "query",
-            "name": "userId",
-            "required": false,
-            "description": "Only events for this user's clients"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "connected",
-                "disconnected"
-              ]
-            },
-            "in": "query",
-            "name": "action",
-            "required": false,
-            "description": "Only connects or only disconnects"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-            },
-            "in": "query",
-            "name": "startDate",
-            "required": false,
-            "description": "Events on or after this date (ISO 8601)"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-            },
-            "in": "query",
-            "name": "endDate",
-            "required": false,
-            "description": "Events on or before this date (ISO 8601)"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "action": {
-                            "type": "string",
-                            "enum": [
-                              "connected",
-                              "disconnected"
-                            ]
-                          },
-                          "occurredAt": {
-                            "type": "string",
-                            "format": "date-time"
-                          },
-                          "userId": {
-                            "type": "string"
-                          },
-                          "userName": {
-                            "type": "string"
-                          },
-                          "userEmail": {
-                            "type": "string"
-                          },
-                          "clientId": {
-                            "nullable": true,
-                            "type": "string"
-                          },
-                          "agentName": {
-                            "type": "string"
-                          },
-                          "via": {
-                            "type": "string",
-                            "enum": [
-                              "setup",
-                              "oauthSignIn"
-                            ]
-                          },
-                          "platform": {
-                            "anyOf": [
-                              {
-                                "type": "string",
-                                "enum": [
-                                  "macos",
-                                  "linux",
-                                  "windows"
-                                ]
-                              },
-                              {
-                                "type": "string",
-                                "nullable": true,
-                                "enum": [
-                                  null
-                                ]
-                              }
-                            ]
-                          },
-                          "deviceName": {
-                            "nullable": true,
-                            "type": "string"
-                          },
-                          "mcpGateway": {
-                            "nullable": true,
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "name": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "name"
-                            ],
-                            "additionalProperties": false
-                          },
-                          "llmProxy": {
-                            "nullable": true,
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "name": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "name"
-                            ],
-                            "additionalProperties": false
-                          },
-                          "includeSkills": {
-                            "type": "boolean"
-                          },
-                          "skillCount": {
-                            "type": "number"
-                          },
-                          "disconnectedBy": {
-                            "nullable": true,
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "name": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "name"
-                            ],
-                            "additionalProperties": false
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "action",
-                          "occurredAt",
-                          "userId",
-                          "userName",
-                          "userEmail",
-                          "clientId",
-                          "agentName",
-                          "via",
-                          "platform",
-                          "deviceName",
-                          "mcpGateway",
-                          "llmProxy",
-                          "includeSkills",
-                          "skillCount",
-                          "disconnectedBy"
-                        ],
-                        "additionalProperties": false
-                      }
-                    },
-                    "pagination": {
-                      "type": "object",
-                      "properties": {
-                        "limit": {
-                          "type": "integer",
-                          "minimum": 1,
-                          "maximum": 9007199254740991
-                        },
-                        "nextCursor": {
-                          "nullable": true,
-                          "type": "string"
-                        },
-                        "hasNext": {
-                          "type": "boolean"
-                        }
-                      },
-                      "required": [
-                        "limit",
-                        "nextCursor",
-                        "hasNext"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "data",
-                    "pagination"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_validation_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authentication_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authorization_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_not_found_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_conflict_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_internal_server_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        },
-        "x-required-permissions": {
-          "kind": "static",
-          "note": "`clientConnection:read` returns the events of the caller's own clients. `clientConnection:admin` includes every member's.",
-          "permissions": [
-            "clientConnection:read"
-          ]
-        }
-      }
-    },
-    "/api/connected-clients/adoption": {
-      "get": {
-        "operationId": "getAgentAdoption",
-        "tags": [
-          "Connection Setups"
-        ],
-        "description": "How many organization members there are, and each member with agents or traffic: their agents (set up through the Connect page, signed in to the gateway, or seen calling it or the LLM proxy) and the last MCP gateway and LLM proxy use seen from them. A member is active when their agents made gateway or LLM proxy calls in the window (the last 30 days unless picked); setups and sign-ins alone only show the installer ran. Every other member is not connected; the adoption members endpoint lists every member a page at a time.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`clientConnection:admin`](/docs/reference/permissions#clientConnection:admin): View every member's connection events, and Adoption: who has connected and how much each client is used (also requires Read)",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-            },
-            "in": "query",
-            "name": "startDate",
-            "required": false,
-            "description": "Traffic on or after this date (ISO 8601); the last 30 days when left out"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-            },
-            "in": "query",
-            "name": "endDate",
-            "required": false,
-            "description": "Traffic on or before this date (ISO 8601); now when left out"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "since": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "until": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "memberCount": {
-                      "type": "number"
-                    },
-                    "members": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "userId": {
-                            "type": "string"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "email": {
-                            "type": "string"
-                          },
-                          "status": {
-                            "type": "string",
-                            "enum": [
-                              "active",
-                              "inactive",
-                              "notConnected"
-                            ]
-                          },
-                          "gatewayLastSeenAt": {
-                            "nullable": true,
-                            "type": "string",
-                            "format": "date-time"
-                          },
-                          "llmLastSeenAt": {
-                            "nullable": true,
-                            "type": "string",
-                            "format": "date-time"
-                          },
-                          "agents": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "clientId": {
-                                  "nullable": true,
-                                  "type": "string"
-                                },
-                                "name": {
-                                  "type": "string"
-                                },
-                                "status": {
-                                  "type": "string",
-                                  "enum": [
-                                    "active",
-                                    "inactive",
-                                    "notConnected"
-                                  ]
-                                },
-                                "setupAt": {
-                                  "nullable": true,
-                                  "type": "string",
-                                  "format": "date-time"
-                                },
-                                "signedIn": {
-                                  "type": "boolean"
-                                },
-                                "viaToken": {
-                                  "type": "boolean"
-                                },
-                                "lastGatewayCallAt": {
-                                  "nullable": true,
-                                  "type": "string",
-                                  "format": "date-time"
-                                },
-                                "lastLlmCallAt": {
-                                  "nullable": true,
-                                  "type": "string",
-                                  "format": "date-time"
-                                }
-                              },
-                              "required": [
-                                "clientId",
-                                "name",
-                                "status",
-                                "setupAt",
-                                "signedIn",
-                                "viaToken",
-                                "lastGatewayCallAt",
-                                "lastLlmCallAt"
-                              ],
-                              "additionalProperties": false
-                            }
-                          },
-                          "gatewayUses": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "via": {
-                                  "type": "object",
-                                  "properties": {
-                                    "id": {
-                                      "nullable": true,
-                                      "type": "string"
-                                    },
-                                    "name": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "id",
-                                    "name"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                "agent": {
-                                  "type": "object",
-                                  "properties": {
-                                    "clientId": {
-                                      "nullable": true,
-                                      "type": "string"
-                                    },
-                                    "name": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "clientId",
-                                    "name"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                "calls": {
-                                  "type": "number"
-                                },
-                                "lastSeenAt": {
-                                  "type": "string",
-                                  "format": "date-time"
-                                }
-                              },
-                              "required": [
-                                "via",
-                                "agent",
-                                "calls",
-                                "lastSeenAt"
-                              ],
-                              "additionalProperties": false
-                            }
-                          },
-                          "llmUses": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "via": {
-                                  "type": "object",
-                                  "properties": {
-                                    "id": {
-                                      "nullable": true,
-                                      "type": "string"
-                                    },
-                                    "name": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "id",
-                                    "name"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                "agent": {
-                                  "type": "object",
-                                  "properties": {
-                                    "clientId": {
-                                      "nullable": true,
-                                      "type": "string"
-                                    },
-                                    "name": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "clientId",
-                                    "name"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                "calls": {
-                                  "type": "number"
-                                },
-                                "lastSeenAt": {
-                                  "type": "string",
-                                  "format": "date-time"
-                                }
-                              },
-                              "required": [
-                                "via",
-                                "agent",
-                                "calls",
-                                "lastSeenAt"
-                              ],
-                              "additionalProperties": false
-                            }
-                          }
-                        },
-                        "required": [
-                          "userId",
-                          "name",
-                          "email",
-                          "status",
-                          "gatewayLastSeenAt",
-                          "llmLastSeenAt",
-                          "agents",
-                          "gatewayUses",
-                          "llmUses"
-                        ],
-                        "additionalProperties": false
-                      }
-                    }
-                  },
-                  "required": [
-                    "since",
-                    "until",
-                    "memberCount",
-                    "members"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_validation_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authentication_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authorization_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_not_found_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_conflict_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_internal_server_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        },
-        "x-required-permissions": {
-          "kind": "static",
-          "permissions": [
-            "clientConnection:admin"
-          ]
-        }
-      }
-    },
-    "/api/connected-clients/adoption/members": {
-      "get": {
-        "operationId": "getAgentAdoptionMembers",
-        "tags": [
-          "Connection Setups"
-        ],
-        "description": "Every organization member a page at a time, as the adoption summary describes them over the same window: members without an agent or traffic are not connected. Filter by state and search names, emails and agent names; sort by state (members without an agent first), name, or last MCP or LLM proxy call (newest first).\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`clientConnection:admin`](/docs/reference/permissions#clientConnection:admin): View every member's connection events, and Adoption: who has connected and how much each client is used (also requires Read)",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-            },
-            "in": "query",
-            "name": "startDate",
-            "required": false,
-            "description": "Traffic on or after this date (ISO 8601); the last 30 days when left out"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-            },
-            "in": "query",
-            "name": "endDate",
-            "required": false,
-            "description": "Traffic on or before this date (ISO 8601); now when left out"
-          },
-          {
-            "schema": {
-              "default": 25,
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1000
-            },
-            "in": "query",
-            "name": "limit",
-            "required": false
-          },
-          {
-            "schema": {
-              "default": 0,
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "in": "query",
-            "name": "offset",
-            "required": false
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "active",
-                "inactive",
-                "notConnected"
-              ]
-            },
-            "in": "query",
-            "name": "state",
-            "required": false,
-            "description": "Only members in this state"
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "query",
-            "name": "search",
-            "required": false,
-            "description": "Matches names, emails and agent names"
-          },
-          {
-            "schema": {
-              "default": "state",
-              "type": "string",
-              "enum": [
-                "state",
-                "user",
-                "gateway",
-                "llm"
-              ]
-            },
-            "in": "query",
-            "name": "sortBy",
-            "required": false
-          },
-          {
-            "schema": {
-              "default": "asc",
-              "type": "string",
-              "enum": [
-                "asc",
-                "desc"
-              ]
-            },
-            "in": "query",
-            "name": "sortDirection",
-            "required": false
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "userId": {
-                            "type": "string"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "email": {
-                            "type": "string"
-                          },
-                          "status": {
-                            "type": "string",
-                            "enum": [
-                              "active",
-                              "inactive",
-                              "notConnected"
-                            ]
-                          },
-                          "gatewayLastSeenAt": {
-                            "nullable": true,
-                            "type": "string",
-                            "format": "date-time"
-                          },
-                          "llmLastSeenAt": {
-                            "nullable": true,
-                            "type": "string",
-                            "format": "date-time"
-                          },
-                          "agents": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "clientId": {
-                                  "nullable": true,
-                                  "type": "string"
-                                },
-                                "name": {
-                                  "type": "string"
-                                },
-                                "status": {
-                                  "type": "string",
-                                  "enum": [
-                                    "active",
-                                    "inactive",
-                                    "notConnected"
-                                  ]
-                                },
-                                "setupAt": {
-                                  "nullable": true,
-                                  "type": "string",
-                                  "format": "date-time"
-                                },
-                                "signedIn": {
-                                  "type": "boolean"
-                                },
-                                "viaToken": {
-                                  "type": "boolean"
-                                },
-                                "lastGatewayCallAt": {
-                                  "nullable": true,
-                                  "type": "string",
-                                  "format": "date-time"
-                                },
-                                "lastLlmCallAt": {
-                                  "nullable": true,
-                                  "type": "string",
-                                  "format": "date-time"
-                                }
-                              },
-                              "required": [
-                                "clientId",
-                                "name",
-                                "status",
-                                "setupAt",
-                                "signedIn",
-                                "viaToken",
-                                "lastGatewayCallAt",
-                                "lastLlmCallAt"
-                              ],
-                              "additionalProperties": false
-                            }
-                          },
-                          "gatewayUses": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "via": {
-                                  "type": "object",
-                                  "properties": {
-                                    "id": {
-                                      "nullable": true,
-                                      "type": "string"
-                                    },
-                                    "name": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "id",
-                                    "name"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                "agent": {
-                                  "type": "object",
-                                  "properties": {
-                                    "clientId": {
-                                      "nullable": true,
-                                      "type": "string"
-                                    },
-                                    "name": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "clientId",
-                                    "name"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                "calls": {
-                                  "type": "number"
-                                },
-                                "lastSeenAt": {
-                                  "type": "string",
-                                  "format": "date-time"
-                                }
-                              },
-                              "required": [
-                                "via",
-                                "agent",
-                                "calls",
-                                "lastSeenAt"
-                              ],
-                              "additionalProperties": false
-                            }
-                          },
-                          "llmUses": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "via": {
-                                  "type": "object",
-                                  "properties": {
-                                    "id": {
-                                      "nullable": true,
-                                      "type": "string"
-                                    },
-                                    "name": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "id",
-                                    "name"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                "agent": {
-                                  "type": "object",
-                                  "properties": {
-                                    "clientId": {
-                                      "nullable": true,
-                                      "type": "string"
-                                    },
-                                    "name": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "clientId",
-                                    "name"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                "calls": {
-                                  "type": "number"
-                                },
-                                "lastSeenAt": {
-                                  "type": "string",
-                                  "format": "date-time"
-                                }
-                              },
-                              "required": [
-                                "via",
-                                "agent",
-                                "calls",
-                                "lastSeenAt"
-                              ],
-                              "additionalProperties": false
-                            }
-                          }
-                        },
-                        "required": [
-                          "userId",
-                          "name",
-                          "email",
-                          "status",
-                          "gatewayLastSeenAt",
-                          "llmLastSeenAt",
-                          "agents",
-                          "gatewayUses",
-                          "llmUses"
-                        ],
-                        "additionalProperties": false
-                      }
-                    },
-                    "pagination": {
-                      "type": "object",
-                      "properties": {
-                        "currentPage": {
-                          "type": "integer",
-                          "minimum": 1,
-                          "maximum": 9007199254740991
-                        },
-                        "limit": {
-                          "type": "integer",
-                          "minimum": 1,
-                          "maximum": 9007199254740991
-                        },
-                        "total": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "totalPages": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "hasNext": {
-                          "type": "boolean"
-                        },
-                        "hasPrev": {
-                          "type": "boolean"
-                        }
-                      },
-                      "required": [
-                        "currentPage",
-                        "limit",
-                        "total",
-                        "totalPages",
-                        "hasNext",
-                        "hasPrev"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "data",
-                    "pagination"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_validation_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authentication_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authorization_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_not_found_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_conflict_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_internal_server_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        },
-        "x-required-permissions": {
-          "kind": "static",
-          "permissions": [
-            "clientConnection:admin"
-          ]
-        }
-      }
-    },
-    "/api/connected-clients/adoption/usage": {
-      "get": {
-        "operationId": "getAgentAdoptionUsage",
-        "tags": [
-          "Connection Setups"
-        ],
-        "description": "MCP gateway and LLM proxy calls from members' agents per UTC day over the window (the last 30 days unless picked), for one member or the whole organization. Counts the same traffic as the adoption summary.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`clientConnection:admin`](/docs/reference/permissions#clientConnection:admin): View every member's connection events, and Adoption: who has connected and how much each client is used (also requires Read)",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-            },
-            "in": "query",
-            "name": "startDate",
-            "required": false,
-            "description": "Traffic on or after this date (ISO 8601); the last 30 days when left out"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-            },
-            "in": "query",
-            "name": "endDate",
-            "required": false,
-            "description": "Traffic on or before this date (ISO 8601); now when left out"
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "query",
-            "name": "userId",
-            "required": false,
-            "description": "Only this member's calls; the whole organization when left out"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "since": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "until": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "days": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "date": {
-                            "type": "string"
-                          },
-                          "gatewayCalls": {
-                            "type": "number"
-                          },
-                          "llmCalls": {
-                            "type": "number"
-                          }
-                        },
-                        "required": [
-                          "date",
-                          "gatewayCalls",
-                          "llmCalls"
-                        ],
-                        "additionalProperties": false
-                      }
-                    }
-                  },
-                  "required": [
-                    "since",
-                    "until",
-                    "days"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_validation_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authentication_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authorization_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_not_found_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_conflict_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_internal_server_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        },
-        "x-required-permissions": {
-          "kind": "static",
-          "permissions": [
-            "clientConnection:admin"
-          ]
-        }
-      }
-    },
     "/api/connected-clients/disconnect-reference": {
       "get": {
         "operationId": "getDisconnectReference",
@@ -217388,7 +215424,7 @@
         "tags": [
           "Cost Exports"
         ],
-        "description": "Schedule an export of LLM cost and usage to a blob provider. The first file covers the period in progress, once it completes.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`costExport:create`](/docs/reference/permissions#costExport:create): Schedule cost exports to a blob provider\n[`llmCost:read`](/docs/reference/permissions#llmCost:read): View organization-wide LLM usage cost statistics and analytics",
+        "description": "Schedule an export of LLM cost and usage to a blob provider. The first file covers the period in progress, once it completes.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`costExport:create`](/docs/reference/permissions#costExport:create): Schedule cost exports to a blob provider\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used",
         "requestBody": {
           "required": true,
           "content": {
@@ -217799,7 +215835,7 @@
           "kind": "static",
           "permissions": [
             "costExport:create",
-            "llmCost:read"
+            "usage:read"
           ]
         }
       }
@@ -217810,7 +215846,7 @@
         "tags": [
           "Cost Exports"
         ],
-        "description": "Update a scheduled cost export.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`costExport:update`](/docs/reference/permissions#costExport:update): Change, pause, resume, and run cost exports\n[`llmCost:read`](/docs/reference/permissions#llmCost:read): View organization-wide LLM usage cost statistics and analytics",
+        "description": "Update a scheduled cost export.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`costExport:update`](/docs/reference/permissions#costExport:update): Change, pause, resume, and run cost exports\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used",
         "requestBody": {
           "required": true,
           "content": {
@@ -218220,7 +216256,7 @@
           "kind": "static",
           "permissions": [
             "costExport:update",
-            "llmCost:read"
+            "usage:read"
           ]
         }
       },
@@ -218509,7 +216545,7 @@
         "tags": [
           "Cost Exports"
         ],
-        "description": "Queue a run of a cost export now: it writes every completed period not exported yet, or rewrites the most recent completed period when none is due. Returns 202 with the export (`running: true`); the outcome lands in its `lastRun*` fields. 409 when a run is already queued or in progress.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`costExport:update`](/docs/reference/permissions#costExport:update): Change, pause, resume, and run cost exports\n[`llmCost:read`](/docs/reference/permissions#llmCost:read): View organization-wide LLM usage cost statistics and analytics",
+        "description": "Queue a run of a cost export now: it writes every completed period not exported yet, or rewrites the most recent completed period when none is due. Returns 202 with the export (`running: true`); the outcome lands in its `lastRun*` fields. 409 when a run is already queued or in progress.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`costExport:update`](/docs/reference/permissions#costExport:update): Change, pause, resume, and run cost exports\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used",
         "parameters": [
           {
             "schema": {
@@ -218876,7 +216912,7 @@
           "kind": "static",
           "permissions": [
             "costExport:update",
-            "llmCost:read"
+            "usage:read"
           ]
         }
       }
@@ -440068,7 +438104,7 @@
         "tags": [
           "Logs"
         ],
-        "description": "Every log type in one timeline, newest first: LLM Proxy requests, MCP Gateway tool calls, Guardrails consults and yells, client connection events, and audit events. Each type is filtered by its own permission and left out when the caller cannot read it. Returns one page; pass `nextCursor` back as `cursor` for the next.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nRequires [`log:read`](/docs/reference/permissions#log:read), [`guardrailsLog:read`](/docs/reference/permissions#guardrailsLog:read), [`clientConnection:read`](/docs/reference/permissions#clientConnection:read), or [`auditLog:read`](/docs/reference/permissions#auditLog:read). Each type is returned under its own permission: LLM Proxy and MCP Gateway under `log`, Guardrails under `guardrailsLog`, client connections under `clientConnection`, and audit events under `auditLog`. `read` returns the caller's own records, and `admin` returns everyone's.",
+        "description": "Every log type in one timeline, newest first: LLM Proxy requests, MCP Gateway tool calls, Guardrails consults and yells, client connection events, and audit events. Each type is filtered by its own permission and left out when the caller cannot read it. Returns one page; pass `nextCursor` back as `cursor` for the next.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nRequires [`log:read`](/docs/reference/permissions#log:read), [`guardrailsLog:read`](/docs/reference/permissions#guardrailsLog:read), or [`auditLog:read`](/docs/reference/permissions#auditLog:read). Each type is returned under its own permission: LLM Proxy, MCP Gateway and client connections under `log`, Guardrails under `guardrailsLog`, and audit events under `auditLog`. `read` returns the caller's own records, and `admin` returns everyone's.",
         "parameters": [
           {
             "schema": {
@@ -440154,14 +438190,6 @@
             },
             "in": "query",
             "name": "mcpServer",
-            "required": false
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "query",
-            "name": "connectionAction",
             "required": false
           },
           {
@@ -440260,7 +438288,6 @@
                               "llm",
                               "mcp",
                               "guardrails",
-                              "connections",
                               "audit"
                             ]
                           },
@@ -440499,36 +438526,6 @@
                               "rule",
                               "tool",
                               "reason"
-                            ],
-                            "additionalProperties": false
-                          },
-                          "connection": {
-                            "type": "object",
-                            "properties": {
-                              "action": {
-                                "type": "string",
-                                "enum": [
-                                  "connected",
-                                  "first_seen",
-                                  "authorized",
-                                  "token_refreshed",
-                                  "disconnected"
-                                ]
-                              },
-                              "client": {
-                                "type": "string"
-                              },
-                              "gateway": {
-                                "type": "string"
-                              },
-                              "clientVersion": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "action",
-                              "client",
-                              "gateway"
                             ],
                             "additionalProperties": false
                           },
@@ -440856,7 +438853,7 @@
         },
         "x-required-permissions": {
           "kind": "dynamic",
-          "note": "Requires `log:read`, `guardrailsLog:read`, `clientConnection:read`, or `auditLog:read`. Each type is returned under its own permission: LLM Proxy and MCP Gateway under `log`, Guardrails under `guardrailsLog`, client connections under `clientConnection`, and audit events under `auditLog`. `read` returns the caller's own records, and `admin` returns everyone's.",
+          "note": "Requires `log:read`, `guardrailsLog:read`, or `auditLog:read`. Each type is returned under its own permission: LLM Proxy, MCP Gateway and client connections under `log`, Guardrails under `guardrailsLog`, and audit events under `auditLog`. `read` returns the caller's own records, and `admin` returns everyone's.",
           "permissions": []
         }
       }
@@ -440867,7 +438864,7 @@
         "tags": [
           "Logs"
         ],
-        "description": "Counts for the log events the filters match in the window: the total, each filter's values (counted as if that filter were off), and one bucket per hour. Each type is filtered by its own permission, as in the timeline.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nRequires [`log:read`](/docs/reference/permissions#log:read), [`guardrailsLog:read`](/docs/reference/permissions#guardrailsLog:read), [`clientConnection:read`](/docs/reference/permissions#clientConnection:read), or [`auditLog:read`](/docs/reference/permissions#auditLog:read). Each type is returned under its own permission: LLM Proxy and MCP Gateway under `log`, Guardrails under `guardrailsLog`, client connections under `clientConnection`, and audit events under `auditLog`. `read` returns the caller's own records, and `admin` returns everyone's.",
+        "description": "Counts for the log events the filters match in the window: the total, each filter's values (counted as if that filter were off), and one bucket per hour. Each type is filtered by its own permission, as in the timeline.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nRequires [`log:read`](/docs/reference/permissions#log:read), [`guardrailsLog:read`](/docs/reference/permissions#guardrailsLog:read), or [`auditLog:read`](/docs/reference/permissions#auditLog:read). Each type is returned under its own permission: LLM Proxy, MCP Gateway and client connections under `log`, Guardrails under `guardrailsLog`, and audit events under `auditLog`. `read` returns the caller's own records, and `admin` returns everyone's.",
         "parameters": [
           {
             "schema": {
@@ -440953,14 +438950,6 @@
             },
             "in": "query",
             "name": "mcpServer",
-            "required": false
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "query",
-            "name": "connectionAction",
             "required": false
           },
           {
@@ -441183,25 +439172,6 @@
                             "additionalProperties": false
                           }
                         },
-                        "connectionAction": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "value": {
-                                "type": "string"
-                              },
-                              "count": {
-                                "type": "number"
-                              }
-                            },
-                            "required": [
-                              "value",
-                              "count"
-                            ],
-                            "additionalProperties": false
-                          }
-                        },
                         "auditAction": {
                           "type": "array",
                           "items": {
@@ -441329,7 +439299,6 @@
                         "model",
                         "mcpServer",
                         "decision",
-                        "connectionAction",
                         "auditAction",
                         "auditCategory",
                         "resourceType",
@@ -441359,7 +439328,6 @@
                               "llm",
                               "mcp",
                               "guardrails",
-                              "connections",
                               "audit"
                             ]
                           },
@@ -441730,7 +439698,7 @@
         },
         "x-required-permissions": {
           "kind": "dynamic",
-          "note": "Requires `log:read`, `guardrailsLog:read`, `clientConnection:read`, or `auditLog:read`. Each type is returned under its own permission: LLM Proxy and MCP Gateway under `log`, Guardrails under `guardrailsLog`, client connections under `clientConnection`, and audit events under `auditLog`. `read` returns the caller's own records, and `admin` returns everyone's.",
+          "note": "Requires `log:read`, `guardrailsLog:read`, or `auditLog:read`. Each type is returned under its own permission: LLM Proxy, MCP Gateway and client connections under `log`, Guardrails under `guardrailsLog`, and audit events under `auditLog`. `read` returns the caller's own records, and `admin` returns everyone's.",
           "permissions": []
         }
       }
@@ -589325,7 +587293,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "LLM Proxy usage by authentication method and credential, including legacy proxy profiles. Each request is counted once. Billed spend excludes subscription-covered list-price estimates. Credential details are paginated; totals and time series cover the entire filtered result. Null credential IDs mean unavailable or not applicable; provider secrets are never returned. Callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage. With labelKey, also return separately paginated label groups. Labels are captured at request admission: authenticated virtual-key or OAuth-client labels override labels on its billing team. Caller metadata cannot override these labels. Label edits and deletions do not rewrite history; requests without a snapshot value form the null/unassigned group. All totals, trends and groupings apply the same label filters. With includeProviderKeys or includeModelPools, also return usage grouped by the provider key that served each call or the model pool it went through; null groups are calls with no recorded key or no pool. A request a model pool failed over writes one row per attempt: failed attempts count as requests at zero cost and tokens, and failedOverAttempts counts them.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`llmCost:read`](/docs/reference/permissions#llmCost:read): View organization-wide LLM usage cost statistics and analytics",
+        "description": "LLM Proxy usage by authentication method and credential, including legacy proxy profiles. Each request is counted once. Billed spend excludes subscription-covered list-price estimates. Credential details are paginated; totals and time series cover the entire filtered result. Null credential IDs mean unavailable or not applicable; provider secrets are never returned. Callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage. With labelKey, also return separately paginated label groups. Labels are captured at request admission: authenticated virtual-key or OAuth-client labels override labels on its billing team. Caller metadata cannot override these labels. Label edits and deletions do not rewrite history; requests without a snapshot value form the null/unassigned group. All totals, trends and groupings apply the same label filters. With includeProviderKeys or includeModelPools, also return usage grouped by the provider key that served each call or the model pool it went through; null groups are calls with no recorded key or no pool. A request a model pool failed over writes one row per attempt: failed attempts count as requests at zero cost and tokens, and failedOverAttempts counts them.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used",
         "parameters": [
           {
             "schema": {
@@ -590493,7 +588461,7 @@
         "x-required-permissions": {
           "kind": "static",
           "permissions": [
-            "llmCost:read"
+            "usage:read"
           ]
         }
       }
@@ -590504,7 +588472,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "Get usage statistics for every team in the active organization. A caller without [`llmCost:read`](/docs/reference/permissions#llmCost:read) who administers a team gets only the teams they administer and their sub-teams; each request then counts for the teams whose spend limits it charges. Filtering by `teamId` does the same for one team.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nRequires [`llmCost:read`](/docs/reference/permissions#llmCost:read) for every team in the active organization. A session-authenticated team admin without it receives only the teams they administer and their sub-teams; any other caller gets 403, and so does a team admin filtering by another team.",
+        "description": "Get usage statistics for every team in the active organization. A caller without [`usage:read`](/docs/reference/permissions#usage:read) who administers a team gets only the teams they administer and their sub-teams; each request then counts for the teams whose spend limits it charges. Filtering by `teamId` does the same for one team.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nRequires [`usage:read`](/docs/reference/permissions#usage:read) for every team in the active organization. A session-authenticated team admin without it receives only the teams they administer and their sub-teams; any other caller gets 403, and so does a team admin filtering by another team.",
         "parameters": [
           {
             "schema": {
@@ -590889,7 +588857,7 @@
         },
         "x-required-permissions": {
           "kind": "dynamic",
-          "note": "Requires `llmCost:read` for every team in the active organization. A session-authenticated team admin without it receives only the teams they administer and their sub-teams; any other caller gets 403, and so does a team admin filtering by another team.",
+          "note": "Requires `usage:read` for every team in the active organization. A session-authenticated team admin without it receives only the teams they administer and their sub-teams; any other caller gets 403, and so does a team admin filtering by another team.",
           "permissions": []
         }
       }
@@ -590900,7 +588868,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "Get usage statistics for every agent in the active organization. Callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage of each agent.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`llmCost:read`](/docs/reference/permissions#llmCost:read): View organization-wide LLM usage cost statistics and analytics\n\nReturns aggregate usage for every agent in the active organization.",
+        "description": "Get usage statistics for every agent in the active organization. Callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage of each agent.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used\n\nReturns aggregate usage for every agent in the active organization.",
         "parameters": [
           {
             "schema": {
@@ -591277,7 +589245,7 @@
           "kind": "static",
           "note": "Returns aggregate usage for every agent in the active organization.",
           "permissions": [
-            "llmCost:read"
+            "usage:read"
           ]
         }
       }
@@ -591288,7 +589256,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "Get model usage statistics for every interaction in the active organization.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`llmCost:read`](/docs/reference/permissions#llmCost:read): View organization-wide LLM usage cost statistics and analytics\n\nReturns aggregate model usage for the active organization.",
+        "description": "Get model usage statistics for every interaction in the active organization.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used\n\nReturns aggregate model usage for the active organization.",
         "parameters": [
           {
             "schema": {
@@ -591657,7 +589625,7 @@
           "kind": "static",
           "note": "Returns aggregate model usage for the active organization.",
           "permissions": [
-            "llmCost:read"
+            "usage:read"
           ]
         }
       }
@@ -591668,7 +589636,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "Get organization-wide per-user usage statistics (requests, tokens, cost and model mix), for AI-adoption reporting. Paginated because user cardinality is unbounded. Only traffic that carries a resolved user identity is included; requests authenticated with a shared credential and no user context are not attributed to anyone. Callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`llmCost:read`](/docs/reference/permissions#llmCost:read): View organization-wide LLM usage cost statistics and analytics\n\nReturns the caller's usage. [`member:read`](/docs/reference/permissions#member:read) includes identified users across the active organization.",
+        "description": "Get organization-wide per-user usage statistics (requests, tokens, cost and model mix), for AI-adoption reporting. Paginated because user cardinality is unbounded. Only traffic that carries a resolved user identity is included; requests authenticated with a shared credential and no user context are not attributed to anyone. Callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used\n\nReturns the caller's usage. [`member:read`](/docs/reference/permissions#member:read) includes identified users across the active organization.",
         "parameters": [
           {
             "schema": {
@@ -591822,6 +589790,9 @@
                             "type": "number"
                           },
                           "subscriptionCost": {
+                            "type": "number"
+                          },
+                          "subscriptionRequests": {
                             "type": "number"
                           },
                           "activeDays": {
@@ -591981,6 +589952,7 @@
                           "totalTokens",
                           "billedCost",
                           "subscriptionCost",
+                          "subscriptionRequests",
                           "activeDays",
                           "lastActiveAt"
                         ],
@@ -592274,7 +590246,7 @@
           "kind": "static",
           "note": "Returns the caller's usage. `member:read` includes identified users across the active organization.",
           "permissions": [
-            "llmCost:read"
+            "usage:read"
           ]
         }
       }
@@ -593237,7 +591209,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "Get per-MCP-App cost: what each app cost to build (the LLM spend of the session that authored it) and what it costs to run (its own archestra.llm.complete() calls, plus how often it is opened). Includes an estimated chat-equivalent cost per app, derived from the organization's measured average cost per chat session over the same timeframe — the baseline is returned alongside so the estimate is auditable. Paginated. Apps outside the caller's visibility are excluded.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`app:read`](/docs/reference/permissions#app:read): Open Apps\n[`llmCost:read`](/docs/reference/permissions#llmCost:read): View organization-wide LLM usage cost statistics and analytics\n\nApp details are limited to apps visible to the caller; `app:admin` includes every app in the active organization.",
+        "description": "Get per-MCP-App cost: what each app cost to build (the LLM spend of the session that authored it) and what it costs to run (its own archestra.llm.complete() calls, plus how often it is opened). Includes an estimated chat-equivalent cost per app, derived from the organization's measured average cost per chat session over the same timeframe — the baseline is returned alongside so the estimate is auditable. Paginated. Apps outside the caller's visibility are excluded.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`app:read`](/docs/reference/permissions#app:read): Open Apps\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used\n\nApp details are limited to apps visible to the caller; `app:admin` includes every app in the active organization.",
         "parameters": [
           {
             "schema": {
@@ -593709,7 +591681,7 @@
           "note": "App details are limited to apps visible to the caller; `app:admin` includes every app in the active organization.",
           "permissions": [
             "app:read",
-            "llmCost:read"
+            "usage:read"
           ]
         }
       }
@@ -593720,7 +591692,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "Get per-skill cost. `contextTokens` is the skill's own footprint — the tokens its activation blocks added to the model's context, measured when they were injected. The `attributed*` figures are the spend of the turns that then ran with the skill in context, which is shared with everything else in those turns rather than being the skill's bill alone — they are computed for the returned page, so they are not a sortable column. Paginated; skills outside the caller's scope are excluded.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`llmCost:read`](/docs/reference/permissions#llmCost:read): View organization-wide LLM usage cost statistics and analytics\n[`skill:read`](/docs/reference/permissions#skill:read): Open Skills\n\nSkill details are limited to skills visible to the caller; `skill:admin` includes every skill in the active organization.",
+        "description": "Get per-skill cost. `contextTokens` is the skill's own footprint — the tokens its activation blocks added to the model's context, measured when they were injected. The `attributed*` figures are the spend of the turns that then ran with the skill in context, which is shared with everything else in those turns rather than being the skill's bill alone — they are computed for the returned page, so they are not a sortable column. Paginated; skills outside the caller's scope are excluded.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`skill:read`](/docs/reference/permissions#skill:read): Open Skills\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used\n\nSkill details are limited to skills visible to the caller; `skill:admin` includes every skill in the active organization.",
         "parameters": [
           {
             "schema": {
@@ -594157,8 +592129,8 @@
           "kind": "static",
           "note": "Skill details are limited to skills visible to the caller; `skill:admin` includes every skill in the active organization.",
           "permissions": [
-            "llmCost:read",
-            "skill:read"
+            "skill:read",
+            "usage:read"
           ]
         }
       }
@@ -594169,7 +592141,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "Get organization-wide usage totals and leaders for the active organization. Agent administration permission is not required. Without [`member:read`](/docs/reference/permissions#member:read), the top agent reflects only the caller's own usage, since an agent can be someone's personal one.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`llmCost:read`](/docs/reference/permissions#llmCost:read): View organization-wide LLM usage cost statistics and analytics\n\nReturns aggregate usage for the active organization.",
+        "description": "Get organization-wide usage totals and leaders for the active organization. Agent administration permission is not required. Without [`member:read`](/docs/reference/permissions#member:read), the top agent reflects only the caller's own usage, since an agent can be someone's personal one.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used\n\nReturns aggregate usage for the active organization.",
         "parameters": [
           {
             "schema": {
@@ -594479,7 +592451,7 @@
           "kind": "static",
           "note": "Returns aggregate usage for the active organization.",
           "permissions": [
-            "llmCost:read"
+            "usage:read"
           ]
         }
       }
@@ -594490,7 +592462,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "Get the Costs overview and model chart from shared aggregates. Active user counts are self-scoped without member:read; no user identities are returned. A caller without [`llmCost:read`](/docs/reference/permissions#llmCost:read) who administers a team gets only the requests charged to the teams they administer and their sub-teams, with active users counted within them. Filtering by `teamId` does the same for one team.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nRequires [`llmCost:read`](/docs/reference/permissions#llmCost:read) for the whole organization. A session-authenticated team admin without it receives only requests charged to the teams they administer and their sub-teams; any other caller gets 403, and so does a team admin filtering by another team.",
+        "description": "Get the Costs overview and model chart from shared aggregates. Active user counts are self-scoped without member:read; no user identities are returned. A caller without [`usage:read`](/docs/reference/permissions#usage:read) who administers a team gets only the requests charged to the teams they administer and their sub-teams, with active users counted within them. Filtering by `teamId` does the same for one team.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nRequires [`usage:read`](/docs/reference/permissions#usage:read) for the whole organization. A session-authenticated team admin without it receives only requests charged to the teams they administer and their sub-teams; any other caller gets 403, and so does a team admin filtering by another team.",
         "parameters": [
           {
             "schema": {
@@ -594941,7 +592913,7 @@
         },
         "x-required-permissions": {
           "kind": "dynamic",
-          "note": "Requires `llmCost:read` for the whole organization. A session-authenticated team admin without it receives only requests charged to the teams they administer and their sub-teams; any other caller gets 403, and so does a team admin filtering by another team.",
+          "note": "Requires `usage:read` for the whole organization. A session-authenticated team admin without it receives only requests charged to the teams they administer and their sub-teams; any other caller gets 403, and so does a team admin filtering by another team.",
           "permissions": []
         }
       }
@@ -594952,7 +592924,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "Get organization-wide cost savings statistics for the active organization. Agent administration permission is not required.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`llmCost:read`](/docs/reference/permissions#llmCost:read): View organization-wide LLM usage cost statistics and analytics\n\nReturns aggregate cost savings for the active organization.",
+        "description": "Get organization-wide cost savings statistics for the active organization. Agent administration permission is not required.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used\n\nReturns aggregate cost savings for the active organization.",
         "parameters": [
           {
             "schema": {
@@ -595290,7 +593262,7 @@
           "kind": "static",
           "note": "Returns aggregate cost savings for the active organization.",
           "permissions": [
-            "llmCost:read"
+            "usage:read"
           ]
         }
       }
@@ -595301,7 +593273,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "Get MCP tool-call counts grouped by any combination of `day`, `mcpServerName`, `toolName`, `userId`, `agentId` and `appId` — one row per group, with its call and error counts. Group by `day` (UTC calendar days) for a daily series, e.g. `groupBy=day,toolName`. Counts `tools/call` requests made by agents, gateways and apps. Callers without [`member:read`](/docs/reference/permissions#member:read) see only their own calls.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`llmCost:read`](/docs/reference/permissions#llmCost:read): View organization-wide LLM usage cost statistics and analytics",
+        "description": "Get MCP tool-call counts grouped by any combination of `day`, `mcpServerName`, `toolName`, `userId`, `agentId` and `appId` — one row per group, with its call and error counts. Group by `day` (UTC calendar days) for a daily series, e.g. `groupBy=day,toolName`. Counts `tools/call` requests made by agents, gateways and apps. Callers without [`member:read`](/docs/reference/permissions#member:read) see only their own calls.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used",
         "parameters": [
           {
             "schema": {
@@ -595807,7 +593779,7 @@
         "x-required-permissions": {
           "kind": "static",
           "permissions": [
-            "llmCost:read"
+            "usage:read"
           ]
         }
       }
@@ -595818,7 +593790,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "Get LLM requests, tokens and spend grouped by any combination of `day`, `teamId`, `agentId`, `userId`, `credentialId` (virtual key, passthrough key or OAuth client), `provider` and `model` — one row per group. For example `groupBy=teamId,provider,model` answers which providers and models each team used and what they cost, `groupBy=agentId,userId` who used each agent, and `groupBy=day,credentialId` gives a daily series per virtual key. Each dimension is attributed as on its own statistics endpoint: team as in GET /api/statistics/teams, agent as in GET /api/statistics/agents, credential as in GET /api/statistics/llm-proxy, model as the billed model of GET /api/statistics/models. Grouped by agent, person or credential, or filtered by credential, callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`llmCost:read`](/docs/reference/permissions#llmCost:read): View organization-wide LLM usage cost statistics and analytics",
+        "description": "Get LLM requests, failed requests, tokens and spend grouped by any combination of `day`, `teamId`, `agentId`, `userId`, `credentialId` (virtual key, passthrough key or OAuth client), `provider`, `model` and `source` (what sent the requests: chat, the API, a messaging channel, a schedule and so on) — one row per group. For example `groupBy=teamId,provider,model` answers which providers and models each team used and what they cost, `groupBy=agentId,userId` who used each agent, and `groupBy=day,credentialId` gives a daily series per virtual key. Each dimension is attributed as on its own statistics endpoint: team as in GET /api/statistics/teams, agent as in GET /api/statistics/agents, credential as in GET /api/statistics/llm-proxy, model as the billed model of GET /api/statistics/models. Grouped by agent, person or credential, or filtered by credential, callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used",
         "parameters": [
           {
             "schema": {
@@ -595885,14 +593857,15 @@
                   "userId",
                   "credentialId",
                   "provider",
-                  "model"
+                  "model",
+                  "source"
                 ]
               }
             },
             "in": "query",
             "name": "groupBy",
             "required": false,
-            "description": "Comma-separated dimensions to group by: day, teamId, agentId, userId, credentialId, provider, model. Defaults to teamId,provider,model."
+            "description": "Comma-separated dimensions to group by: day, teamId, agentId, userId, credentialId, provider, model, source. Defaults to teamId,provider,model."
           },
           {
             "schema": {
@@ -595996,8 +593969,17 @@
                             "description": "Billed model. A request that billed several models counts its tokens and spend under each one, and its request under the model it asked for. Present when grouped by model.",
                             "type": "string"
                           },
+                          "source": {
+                            "description": "What sent the requests, e.g. chat, api, chatops:slack or schedule-trigger. Null for requests recorded before the source was kept. Present when grouped by source.",
+                            "nullable": true,
+                            "type": "string"
+                          },
                           "requests": {
                             "type": "number"
+                          },
+                          "failedRequests": {
+                            "type": "number",
+                            "description": "Requests whose response was an error."
                           },
                           "inputTokens": {
                             "type": "number"
@@ -596026,6 +594008,7 @@
                         },
                         "required": [
                           "requests",
+                          "failedRequests",
                           "inputTokens",
                           "outputTokens",
                           "cacheReadTokens",
@@ -596083,6 +594066,10 @@
                         "requests": {
                           "type": "number"
                         },
+                        "failedRequests": {
+                          "type": "number",
+                          "description": "Requests whose response was an error."
+                        },
                         "inputTokens": {
                           "type": "number"
                         },
@@ -596110,6 +594097,7 @@
                       },
                       "required": [
                         "requests",
+                        "failedRequests",
                         "inputTokens",
                         "outputTokens",
                         "cacheReadTokens",
@@ -596367,7 +594355,450 @@
         "x-required-permissions": {
           "kind": "static",
           "permissions": [
-            "llmCost:read"
+            "usage:read"
+          ]
+        }
+      }
+    },
+    "/api/statistics/agent-usage": {
+      "get": {
+        "operationId": "getAgentUsage",
+        "tags": [
+          "Statistics"
+        ],
+        "description": "Get how much agents are used: LLM requests, failed requests, tokens, spend and MCP tool calls, grouped by any combination of `day`, `agent`, `kind`, `source` and `userId` — one row per group. `agent` is an agent built in the app or a connected client such as Claude Code or Cursor, and `kind` tells the two apart. Client traffic is what members' own clients send through LLM proxies and MCP gateways. Callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used",
+        "parameters": [
+          {
+            "schema": {
+              "default": "24h",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "5m",
+                    "15m",
+                    "30m",
+                    "1h",
+                    "24h",
+                    "7d",
+                    "30d",
+                    "90d",
+                    "12m",
+                    "all"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "pattern": "^custom:[\\s\\S]{0,}_[\\s\\S]{0,}$",
+                  "description": "Custom timeframe must be in format 'custom:startTime_endTime'"
+                }
+              ]
+            },
+            "in": "query",
+            "name": "timeframe",
+            "required": false
+          },
+          {
+            "schema": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "agent",
+                  "kind",
+                  "source",
+                  "userId"
+                ]
+              }
+            },
+            "in": "query",
+            "name": "groupBy",
+            "required": false,
+            "description": "Comma-separated dimensions to group by: day, agent, kind, source, userId. Defaults to agent."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "day": {
+                            "type": "string",
+                            "description": "UTC calendar day (YYYY-MM-DD). Present when grouped by day."
+                          },
+                          "kind": {
+                            "description": "`agent` for an agent built in the app, `client` for a connected client. Present when grouped by kind or agent.",
+                            "type": "string",
+                            "enum": [
+                              "agent",
+                              "client"
+                            ]
+                          },
+                          "agentKey": {
+                            "description": "Stable key of the agent or client. Present when grouped by agent.",
+                            "type": "string"
+                          },
+                          "agentName": {
+                            "type": "string"
+                          },
+                          "agentId": {
+                            "description": "The agent's id; null for a connected client.",
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "clientId": {
+                            "description": "The connected client's id when it is a known one; null otherwise.",
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "source": {
+                            "description": "What started the request or call: chat, a messaging channel, a schedule, the API and so on. For a connected client, the door it came through: `llm_proxy` or `mcp_gateway`.",
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "userId": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "userName": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "requests": {
+                            "type": "number",
+                            "description": "LLM requests."
+                          },
+                          "failedRequests": {
+                            "type": "number",
+                            "description": "LLM requests the model failed."
+                          },
+                          "toolCalls": {
+                            "type": "number",
+                            "description": "MCP tool calls."
+                          },
+                          "sessions": {
+                            "type": "number",
+                            "description": "Sessions started: each session counts once, where its first LLM request in the range falls."
+                          },
+                          "totalTokens": {
+                            "type": "number"
+                          },
+                          "billedCost": {
+                            "type": "number"
+                          },
+                          "subscriptionCost": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "requests",
+                          "failedRequests",
+                          "toolCalls",
+                          "sessions",
+                          "totalTokens",
+                          "billedCost",
+                          "subscriptionCost"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "totals": {
+                      "type": "object",
+                      "properties": {
+                        "requests": {
+                          "type": "number",
+                          "description": "LLM requests."
+                        },
+                        "failedRequests": {
+                          "type": "number",
+                          "description": "LLM requests the model failed."
+                        },
+                        "toolCalls": {
+                          "type": "number",
+                          "description": "MCP tool calls."
+                        },
+                        "sessions": {
+                          "type": "number",
+                          "description": "Sessions started: each session counts once, where its first LLM request in the range falls."
+                        },
+                        "totalTokens": {
+                          "type": "number"
+                        },
+                        "billedCost": {
+                          "type": "number"
+                        },
+                        "subscriptionCost": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "requests",
+                        "failedRequests",
+                        "toolCalls",
+                        "sessions",
+                        "totalTokens",
+                        "billedCost",
+                        "subscriptionCost"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "totals"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "static",
+          "permissions": [
+            "usage:read"
           ]
         }
       }
@@ -596378,7 +594809,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "Get app usage grouped by any combination of `day`, `appId` and `userId` — one row per group: times the app was opened, tool calls it made, and the LLM requests, tokens and spend it generated. Group by `day` (UTC calendar days) for a daily series. Apps outside the caller's visibility are excluded, and callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`app:read`](/docs/reference/permissions#app:read): Open Apps\n[`llmCost:read`](/docs/reference/permissions#llmCost:read): View organization-wide LLM usage cost statistics and analytics",
+        "description": "Get app usage grouped by any combination of `day`, `appId` and `userId` — one row per group: times the app was opened, tool calls it made, and the LLM requests, tokens and spend it generated. Group by `day` (UTC calendar days) for a daily series. Apps outside the caller's visibility are excluded, and callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`app:read`](/docs/reference/permissions#app:read): Open Apps\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used",
         "parameters": [
           {
             "schema": {
@@ -596890,7 +595321,7 @@
           "kind": "static",
           "permissions": [
             "app:read",
-            "llmCost:read"
+            "usage:read"
           ]
         }
       }
@@ -596901,7 +595332,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "Get skill usage grouped by any combination of `day`, `skillId` and `userId` — one row per group: activations, the context tokens they added, and how many distinct people activated a skill. Group by `day` (UTC calendar days) for a daily series. Covers the organization's own skills. Skills outside the caller's scope are excluded, and callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`llmCost:read`](/docs/reference/permissions#llmCost:read): View organization-wide LLM usage cost statistics and analytics\n[`skill:read`](/docs/reference/permissions#skill:read): Open Skills",
+        "description": "Get skill usage grouped by any combination of `day`, `skillId` and `userId` — one row per group: activations, the context tokens they added, and how many distinct people activated a skill. Group by `day` (UTC calendar days) for a daily series. Covers the organization's own skills. Skills outside the caller's scope are excluded, and callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`skill:read`](/docs/reference/permissions#skill:read): Open Skills\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used",
         "parameters": [
           {
             "schema": {
@@ -597365,8 +595796,8 @@
         "x-required-permissions": {
           "kind": "static",
           "permissions": [
-            "llmCost:read",
-            "skill:read"
+            "skill:read",
+            "usage:read"
           ]
         }
       }
@@ -597377,7 +595808,7 @@
         "tags": [
           "Statistics"
         ],
-        "description": "Break down one model's recorded usage by person, credential, agent or client. Totals and timelines use the same model and timeframe. Unattributed usage remains visible. The personal endpoint always reports only the caller's activity. Callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage, since a key or agent can be someone's personal one.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`llmCost:read`](/docs/reference/permissions#llmCost:read): View organization-wide LLM usage cost statistics and analytics",
+        "description": "Break down one model's recorded usage by person, credential, agent or client. Totals and timelines use the same model and timeframe. Unattributed usage remains visible. The personal endpoint always reports only the caller's activity. Callers without [`member:read`](/docs/reference/permissions#member:read) see only their own usage, since a key or agent can be someone's personal one.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`usage:read`](/docs/reference/permissions#usage:read): View organization-wide usage: what models cost, and how much agents and connected clients are used",
         "parameters": [
           {
             "schema": {
@@ -597834,7 +596265,7 @@
         "x-required-permissions": {
           "kind": "static",
           "permissions": [
-            "llmCost:read"
+            "usage:read"
           ]
         }
       }

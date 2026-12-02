@@ -16,7 +16,7 @@ There are three ways, from quickest to most automated:
 
 ## Download a View
 
-Open **Usage**, set up the [cost explorer](/docs/insights/costs#slice-usage-in-the-cost-explorer) view you want, then click **Export** above its table and pick **CSV**, **JSON**, or **Parquet**. The file holds the table as it is on screen, for the selected date range.
+Open **Usage**, set up the [cost explorer](/docs/insights/usage#slice-usage-in-the-cost-explorer) view you want, then click **Export** above its table and pick **CSV**, **JSON**, or **Parquet**. The file holds the table as it is on screen, for the selected date range.
 
 - A split **Summary** exports every metric: one line per row and split value, with requests, tokens, billed spend, and subscription estimate side by side.
 

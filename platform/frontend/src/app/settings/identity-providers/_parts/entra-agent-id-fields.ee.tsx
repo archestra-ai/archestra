@@ -64,7 +64,7 @@ export function EntraAgentIdFields(props: {
         name="oidcConfig.enterpriseManagedCredentials.entraAgentId.blueprintClientId"
         render={({ field }) => (
           <FormItem>
-            <FormLabel>Agent identity blueprint client ID</FormLabel>
+            <FormLabel>Agent Identity Blueprint Client ID</FormLabel>
             <FormDescription>
               The blueprint&apos;s application (client) ID. Leave empty to turn
               Entra Agent ID off.
@@ -86,7 +86,7 @@ export function EntraAgentIdFields(props: {
         name="oidcConfig.enterpriseManagedCredentials.entraAgentId.clientSecret"
         render={({ field }) => (
           <FormItem>
-            <FormLabel>Blueprint client secret</FormLabel>
+            <FormLabel>Blueprint Client Secret</FormLabel>
             <FormDescription>
               For testing. In production, use a certificate below instead.
             </FormDescription>
@@ -109,7 +109,7 @@ export function EntraAgentIdFields(props: {
           name="oidcConfig.enterpriseManagedCredentials.entraAgentId.certificateThumbprint"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Certificate thumbprint</FormLabel>
+              <FormLabel>Certificate Thumbprint</FormLabel>
               <FormDescription>
                 As Entra shows it under the blueprint&apos;s certificates.
               </FormDescription>
@@ -130,7 +130,7 @@ export function EntraAgentIdFields(props: {
           name="oidcConfig.enterpriseManagedCredentials.entraAgentId.blueprintScope"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Blueprint scope (optional)</FormLabel>
+              <FormLabel>Blueprint Scope (Optional)</FormLabel>
               <FormDescription>
                 Addresses the user&apos;s token to the blueprint. Defaults to{" "}
                 <code>api://&lt;blueprint-client-id&gt;/.default</code>.
@@ -153,7 +153,7 @@ export function EntraAgentIdFields(props: {
         name="oidcConfig.enterpriseManagedCredentials.entraAgentId.privateKeyPem"
         render={({ field }) => (
           <FormItem>
-            <FormLabel>Certificate private key</FormLabel>
+            <FormLabel>Certificate Private Key</FormLabel>
             <FormDescription>
               PKCS#8 PEM key of the certificate uploaded to the blueprint. Used
               instead of the client secret when set.

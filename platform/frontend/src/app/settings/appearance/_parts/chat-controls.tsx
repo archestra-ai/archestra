@@ -2,8 +2,8 @@
 
 import { Info, Plus, X } from "lucide-react";
 import { useId, useRef } from "react";
-import { SettingsBlock } from "@/components/settings/settings-block";
 import { Button } from "@/components/ui/button";
+import { FieldDescription } from "@/components/ui/field-description";
 import { InlineNotice } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -29,101 +29,95 @@ export function ChatPrompts({
   const keys = useRowKeys(values.length);
   const id = useId();
   return (
-    <div className="space-y-8">
-      <SettingsBlock
-        title={<span id={`${id}-label`}>Chat placeholders</span>}
-        description={
-          <span id={`${id}-description`}>
-            Text shown in the empty chat input. Up to 20 placeholders, 80
-            characters each.
+    <div className="space-y-2">
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-2">
+          <Label id={`${id}-label`}>Chat placeholders</Label>
+          <FieldDescription id={`${id}-description`}>
+            Text shown in the empty chat input. Up to 20 prompts, 80 characters
+            each.
+          </FieldDescription>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="text-xs tabular-nums text-muted-foreground">
+            {values.length}/20
           </span>
-        }
-        control={
-          <div className="flex shrink-0 items-center gap-2.5">
-            <span className="text-xs tabular-nums text-muted-foreground">
-              {values.length}/20
-            </span>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={disabled || values.length >= 20}
-              onClick={() => onChange([...values, ""])}
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={disabled || values.length >= 20}
+            onClick={() => onChange([...values, ""])}
+          >
+            <Plus />
+            <span>Add prompt</span>
+          </Button>
+        </div>
+      </div>
+      <fieldset
+        aria-labelledby={`${id}-label`}
+        aria-describedby={`${id}-description`}
+        className="max-h-80 space-y-2 overflow-y-auto"
+      >
+        {values.map((value, index) => (
+          <div key={keys[index]} className="flex min-w-0 items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="w-5 shrink-0 text-center font-mono text-xs text-muted-foreground"
             >
-              <Plus />
-              <span>Add placeholder</span>
+              {String(index + 1).padStart(2, "0")}
+            </span>
+            <Input
+              aria-label={`Chat placeholder ${index + 1}`}
+              aria-describedby={`${id}-description`}
+              value={value}
+              maxLength={80}
+              placeholder="Ask a question…"
+              disabled={disabled}
+              className="min-w-0"
+              onChange={(event) =>
+                onChange(
+                  values.map((item, i) =>
+                    i === index ? event.target.value : item,
+                  ),
+                )
+              }
+            />
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              className="text-muted-foreground"
+              aria-label={`Remove placeholder ${index + 1}`}
+              disabled={disabled}
+              onClick={() => {
+                keys.splice(index, 1);
+                onChange(values.filter((_, i) => i !== index));
+              }}
+            >
+              <X />
             </Button>
           </div>
-        }
-      >
-        <fieldset
-          aria-labelledby={`${id}-label`}
-          aria-describedby={`${id}-description`}
-          className="max-h-80 space-y-2 overflow-y-auto"
-        >
-          {values.map((value, index) => (
-            <div key={keys[index]} className="flex min-w-0 items-center gap-2">
-              <span
-                aria-hidden="true"
-                className="w-5 shrink-0 text-center font-mono text-xs text-muted-foreground"
-              >
-                {String(index + 1).padStart(2, "0")}
-              </span>
-              <Input
-                aria-label={`Chat placeholder ${index + 1}`}
-                aria-describedby={`${id}-description`}
-                value={value}
-                maxLength={80}
-                placeholder="Ask a question…"
-                disabled={disabled}
-                className="min-w-0"
-                onChange={(event) =>
-                  onChange(
-                    values.map((item, i) =>
-                      i === index ? event.target.value : item,
-                    ),
-                  )
-                }
-              />
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                className="text-muted-foreground"
-                aria-label={`Remove placeholder ${index + 1}`}
-                disabled={disabled}
-                onClick={() => {
-                  keys.splice(index, 1);
-                  onChange(values.filter((_, i) => i !== index));
-                }}
-              >
-                <X />
-              </Button>
-            </div>
-          ))}
-          {values.length === 0 && (
-            <p className="text-sm text-muted-foreground">
-              The default placeholder is used until you add one.
-            </p>
-          )}
-        </fieldset>
-      </SettingsBlock>
-      <SettingsBlock
-        title="Animate placeholders"
-        description={
-          <span id={`${id}-animation-description`}>
-            A single placeholder stays static.
-          </span>
-        }
-        control={
-          <Switch
-            id={`${id}-animation`}
-            aria-label="Animate placeholders"
-            checked={animated}
-            onCheckedChange={onAnimationChange}
-            disabled={disabled}
-            aria-describedby={`${id}-animation-description`}
-          />
-        }
-      />
+        ))}
+        {values.length === 0 && (
+          <FieldDescription className="py-3">
+            The default prompt is used until you add one.
+          </FieldDescription>
+        )}
+      </fieldset>
+      <div className="flex items-center justify-between gap-4">
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-animation`}>Animate placeholders</Label>
+          <FieldDescription id={`${id}-animation-description`}>
+            Single prompts stay static.
+          </FieldDescription>
+        </div>
+        <Switch
+          id={`${id}-animation`}
+          checked={animated}
+          onCheckedChange={onAnimationChange}
+          disabled={disabled}
+          aria-describedby={`${id}-animation-description`}
+        />
+      </div>
     </div>
   );
 }
@@ -142,21 +136,21 @@ export function ChatShortcutLinks({
   const keys = useRowKeys(values.length);
   const id = useId();
   return (
-    <SettingsBlock
-      title={<span id={`${id}-label`}>Chat links</span>}
-      description={
-        <span id={`${id}-description`}>
-          Shortcuts on new chats. Labels up to 25 characters.
-        </span>
-      }
-      control={
-        <div className="flex shrink-0 items-center gap-2.5">
+    <div className="space-y-2">
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-2">
+          <Label id={`${id}-label`}>Chat links</Label>
+          <FieldDescription id={`${id}-description`}>
+            Shortcuts on new chats. Labels up to 25 characters.
+          </FieldDescription>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
           <span className="text-xs tabular-nums text-muted-foreground">
             {values.length}/3
           </span>
           <Button
             size="sm"
-            variant="outline"
+            variant="ghost"
             disabled={disabled || values.length >= 3}
             onClick={() => onChange([...values, { label: "", url: "" }])}
           >
@@ -164,8 +158,7 @@ export function ChatShortcutLinks({
             <span>Add link</span>
           </Button>
         </div>
-      }
-    >
+      </div>
       <fieldset
         aria-labelledby={`${id}-label`}
         aria-describedby={`${id}-description`}
@@ -252,10 +245,12 @@ export function ChatShortcutLinks({
           );
         })}
         {values.length === 0 && (
-          <p className="text-sm text-muted-foreground">No shortcuts yet</p>
+          <FieldDescription className="py-3">
+            No shortcuts configured.
+          </FieldDescription>
         )}
       </fieldset>
-    </SettingsBlock>
+    </div>
   );
 }
 
@@ -274,46 +269,38 @@ export function ChatErrorSettings({
 }) {
   const id = useId();
   return (
-    <div className="space-y-8">
-      <SettingsBlock
-        title="Support message"
-        description={
-          <span id={`${id}-support-description`}>
-            Shown when a chat response fails.
-          </span>
-        }
-        control={
-          <Input
-            id={`${id}-support`}
-            aria-label="Support message"
-            aria-describedby={`${id}-support-description`}
-            value={message}
-            maxLength={500}
-            placeholder="Contact your support team for assistance"
-            disabled={disabled}
-            className="w-full sm:w-80"
-            onChange={(event) => onMessageChange(event.target.value)}
-          />
-        }
-      />
-      <SettingsBlock
-        title="Show detailed errors"
-        description={
-          <span id={`${id}-details-description`}>
+    <div className="space-y-4">
+      <Label>Chat errors</Label>
+      <div className="space-y-2">
+        <Label htmlFor={`${id}-support`}>Support message</Label>
+        <FieldDescription id={`${id}-support-description`}>
+          Shown when a chat response fails.
+        </FieldDescription>
+        <Input
+          id={`${id}-support`}
+          aria-describedby={`${id}-support-description`}
+          value={message}
+          maxLength={500}
+          placeholder="Contact your support team for assistance"
+          disabled={disabled}
+          onChange={(event) => onMessageChange(event.target.value)}
+        />
+      </div>
+      <div className="flex items-center justify-between gap-4">
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-details`}>Show detailed errors</Label>
+          <FieldDescription id={`${id}-details-description`}>
             Include provider, model, and technical diagnostics.
-          </span>
-        }
-        control={
-          <Switch
-            id={`${id}-details`}
-            aria-label="Show detailed errors"
-            checked={!simplified}
-            onCheckedChange={(showDetails) => onSimplifiedChange(!showDetails)}
-            disabled={disabled}
-            aria-describedby={`${id}-details-description`}
-          />
-        }
-      />
+          </FieldDescription>
+        </div>
+        <Switch
+          id={`${id}-details`}
+          checked={!simplified}
+          onCheckedChange={(showDetails) => onSimplifiedChange(!showDetails)}
+          disabled={disabled}
+          aria-describedby={`${id}-details-description`}
+        />
+      </div>
     </div>
   );
 }

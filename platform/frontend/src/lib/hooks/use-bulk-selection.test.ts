@@ -49,33 +49,6 @@ describe("useBulkSelection", () => {
     ]);
   });
 
-  it("counts the page's own rows apart from rows ticked on another page", () => {
-    const { result } = renderHook(() =>
-      useBulkSelection({
-        rows,
-        getId: (row) => row.id,
-        filterSignature: "all",
-      }),
-    );
-
-    // "one" was ticked on the first page; the second page holds the rest.
-    act(() => {
-      result.current.setRowSelection({ one: true });
-      result.current.onPageRowIdsChange(["two", "three"]);
-    });
-    act(() =>
-      result.current.setRowSelection((current) => ({
-        ...current,
-        two: true,
-        three: true,
-      })),
-    );
-
-    expect(result.current.selected).toHaveLength(3);
-    expect(result.current.selectAllMatching.pageFullySelected).toBe(true);
-    expect(result.current.selectAllMatching.pageCount).toBe(2);
-  });
-
   it("clears a server-paginated escalation after a manual deselect", () => {
     const { result } = renderHook(() => {
       const [rowSelection, setRowSelection] = useState<RowSelectionState>({});

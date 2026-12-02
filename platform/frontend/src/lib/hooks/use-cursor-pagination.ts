@@ -4,7 +4,6 @@ import { useCallback } from "react";
 import type { CursorPaginationState } from "@/components/ui/data-table-pagination";
 import { DEFAULT_TABLE_LIMIT } from "@/consts";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { parseTablePagination } from "@/lib/utils/table-pagination";
 
 interface UseCursorPaginationOptions {
   defaultPageSize?: number;
@@ -33,10 +32,14 @@ export function useCursorPagination({
   const pathname = usePathname();
 
   const cursor = searchParams.get("cursor") || null;
-  // A cursor is always at least the second page, whatever `page` says.
-  const parsed = parseTablePagination(searchParams, { defaultPageSize });
-  const pageIndex = cursor ? Math.max(1, parsed.pageIndex) : 0;
-  const pageSize = parsed.pageSize;
+  const pageIndex = cursor
+    ? Math.max(1, Number.parseInt(searchParams.get("page") || "2", 10) - 1)
+    : 0;
+  const pageSize = Math.max(
+    1,
+    Number.parseInt(searchParams.get("pageSize") || `${defaultPageSize}`, 10) ||
+      defaultPageSize,
+  );
 
   const navigate = useCallback(
     (updates: Record<string, string | null>) => {

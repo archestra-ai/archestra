@@ -16,19 +16,12 @@ import {
   vi,
 } from "vitest";
 import type { SettingsPageHeader } from "@/app/settings/layout";
-import {
-  useAllPermissions,
-  useHasPermissions,
-  useSession,
-} from "@/lib/auth/auth.query";
-import { authClient } from "@/lib/clients/auth/auth-client";
+import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { RoleDetailPage } from "./role-detail-page.ee";
 
 vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
-// Invitations are listed by the auth client, not the generated API client.
-vi.mock("@/lib/clients/auth/auth-client");
 
 const layout = vi.hoisted(() => ({
   setPageHeader: vi.fn(),
@@ -84,31 +77,6 @@ beforeEach(() => {
   vi.mocked(useRouter).mockReturnValue({ push: vi.fn() } as never);
   vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams() as never);
   vi.mocked(useHasPermissions).mockReturnValue({ data: true } as never);
-  vi.mocked(useAllPermissions).mockReturnValue({
-    data: predefinedPermissionsMap.admin,
-  } as never);
-  server.use(
-    http.get(`${API_ORIGIN}/api/roles`, () =>
-      HttpResponse.json({
-        data: [adminRole, customRole],
-        pagination: {
-          currentPage: 1,
-          limit: 100,
-          total: 2,
-          totalPages: 1,
-          hasNext: false,
-          hasPrev: false,
-        },
-      }),
-    ),
-  );
-  vi.mocked(useSession).mockReturnValue({
-    data: { session: { activeOrganizationId: "org-1" } },
-    isPending: false,
-  } as never);
-  vi.mocked(authClient.organization.listInvitations)
-    .mockClear()
-    .mockResolvedValue({ data: [] });
   server.use(
     http.get(`${API_ORIGIN}/api/roles/:roleId`, ({ params }) =>
       HttpResponse.json(params.roleId === "admin" ? adminRole : customRole),
@@ -130,10 +98,7 @@ function renderPage(roleId: string) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
-  return {
-    queryClient,
-    ...render(<RoleDetailPage roleId={roleId} />, { wrapper }),
-  };
+  return render(<RoleDetailPage roleId={roleId} />, { wrapper });
 }
 
 /** The header the page last handed the settings layout. */
@@ -142,11 +107,9 @@ function lastHeader(): SettingsPageHeader {
 }
 
 /** The page's action buttons, rendered on their own so they can be queried. */
-function renderActions(queryClient: QueryClient) {
+function renderActions() {
   const node = layout.setActionButton.mock.lastCall?.[0];
-  return render(
-    <QueryClientProvider client={queryClient}>{node}</QueryClientProvider>,
-  );
+  return render(<>{node}</>);
 }
 
 describe("RoleDetailPage", () => {
@@ -160,36 +123,24 @@ describe("RoleDetailPage", () => {
     expect(lastHeader().description).toBe("Reads everything, changes nothing.");
   });
 
-  it("a custom role's Edit opens the 2-step edit wizard dialog", async () => {
+  it("a custom role's Edit opens the edit page and its menu offers Delete", async () => {
     const push = vi.fn();
     vi.mocked(useRouter).mockReturnValue({ push } as never);
-    const { queryClient } = renderPage("role-1");
+    renderPage("role-1");
     await screen.findByRole("region", { name: "Agents" });
-    const actions = renderActions(queryClient);
+    const actions = renderActions();
     const edit = within(actions.container).getByRole("button", {
       name: "Edit",
     });
     expect(edit).toBeEnabled();
     edit.click();
-    const dialog = await screen.findByRole("dialog", {
-      name: "Edit custom role",
-    });
-    expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveValue(
-      "Reviewer",
-    );
-    expect(
-      within(dialog).getByRole("button", { name: "Details" }),
-    ).toBeVisible();
-    expect(
-      within(dialog).getByRole("button", { name: "Permissions" }),
-    ).toBeVisible();
-    expect(push).not.toHaveBeenCalled();
+    expect(push).toHaveBeenCalledWith("/settings/roles/role-1/edit");
   });
 
   it("a built-in role cannot be edited, only started from", async () => {
-    const { queryClient } = renderPage("admin");
+    renderPage("admin");
     await screen.findByRole("region", { name: "Agents" });
-    const actions = renderActions(queryClient);
+    const actions = renderActions();
     expect(
       within(actions.container).getByRole("button", { name: "Edit" }),
     ).toBeDisabled();
@@ -249,65 +200,6 @@ describe("RoleDetailPage", () => {
     expect(screen.getByRole("region", { name: "Agents" })).toBeVisible();
   });
 
-  it("lists the pending invitations that carry the role, counted as the server counts them", async () => {
-    server.use(
-      http.get(`${API_ORIGIN}/api/roles/:roleId`, () =>
-        HttpResponse.json({
-          ...customRole,
-          usage: { users: 0, invitations: 1, teams: 0, serviceAccounts: 0 },
-        }),
-      ),
-      http.get(`${API_ORIGIN}/api/members`, () => HttpResponse.json(page({}))),
-    );
-    vi.mocked(authClient.organization.listInvitations).mockResolvedValue({
-      data: [
-        {
-          id: "inv-1",
-          email: "newcomer@example.test",
-          role: "member,reviewer",
-          status: "pending",
-          expiresAt: new Date(Date.now() + 86_400_000),
-        },
-        {
-          id: "inv-2",
-          email: "someone-else@example.test",
-          role: "member",
-          status: "pending",
-          expiresAt: new Date(Date.now() + 86_400_000),
-        },
-        {
-          id: "inv-3",
-          email: "cancelled@example.test",
-          role: "reviewer",
-          status: "canceled",
-          expiresAt: new Date(Date.now() + 86_400_000),
-        },
-      ],
-    });
-    renderPage("role-1");
-
-    // Only an invitation holds the role, so its tile opens by itself: the
-    // delete dialog's "See who holds it" lands on the holder.
-    const invitations = await screen.findByRole("tab", {
-      name: /Invitations/,
-    });
-    await waitFor(() =>
-      expect(invitations).toHaveAttribute("aria-selected", "true"),
-    );
-    expect(invitations).toHaveTextContent("1");
-    const panel = screen.getByRole("tabpanel");
-    const row = await within(panel).findByRole("link", {
-      name: /newcomer@example.test/,
-    });
-    // An invitation is cancelled on the Users page's Invitations tab.
-    expect(row).toHaveAttribute(
-      "href",
-      "/settings/users?tab=invitations&name=newcomer%40example.test",
-    );
-    expect(within(panel).queryByText("someone-else@example.test")).toBeNull();
-    expect(within(panel).queryByText("cancelled@example.test")).toBeNull();
-  });
-
   it("keeps the permissions readable for a viewer who may not list people", async () => {
     // Only the people lists need their own read permissions; the role page
     // itself does not, so it must not ask for them on the viewer's behalf.
@@ -335,51 +227,5 @@ describe("RoleDetailPage", () => {
     expect(asked).not.toContain("/api/teams");
     expect(asked).not.toContain("/api/members");
     expect(asked).not.toContain("/api/service-accounts");
-    expect(authClient.organization.listInvitations).not.toHaveBeenCalled();
-  });
-
-  it("renders immediately with zero skeletons when the role and its usage are already in the list cache", () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    queryClient.setQueryData(
-      [
-        "roles",
-        "list",
-        "paginated",
-        { limit: 10, offset: 0, kind: "custom", withUsage: true },
-      ],
-      {
-        data: [
-          {
-            ...customRole,
-            usage: { users: 0, invitations: 0, teams: 0, serviceAccounts: 0 },
-          },
-        ],
-        pagination: {
-          currentPage: 1,
-          limit: 10,
-          total: 1,
-          totalPages: 1,
-          hasNext: false,
-          hasPrev: false,
-        },
-      },
-    );
-
-    const { container } = render(
-      <QueryClientProvider client={queryClient}>
-        <RoleDetailPage roleId="role-1" />
-      </QueryClientProvider>,
-    );
-
-    // Synchronous first render: real title, 0 skeletons, and empty holder state immediately.
-    expect(lastHeader().documentTitle).toBe("Reviewer");
-    expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(
-      0,
-    );
-    expect(
-      screen.getByText("No team passes this role to its members."),
-    ).toBeVisible();
   });
 });

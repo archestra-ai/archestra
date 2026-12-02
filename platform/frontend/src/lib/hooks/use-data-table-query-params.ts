@@ -1,16 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback } from "react";
+import { DEFAULT_TABLE_LIMIT } from "@/consts";
 import type {
   QueryParamsAdapter,
   QueryParamUpdates,
 } from "@/lib/hooks/use-query-params-adapter";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import {
-  type PaginationChange,
-  paginationHistoryMode,
-  parseTablePagination,
-} from "@/lib/utils/table-pagination";
 
 /**
  * Use URL-backed table state for server-paginated or shareable table views.
@@ -19,82 +15,37 @@ import {
  */
 export function useDataTableQueryParams(params?: {
   defaultPageSize?: number;
-  /** See `parseTablePagination`: the page-size parameter of older links. */
-  legacyPageSizeParam?: string;
   queryParamsAdapter?: QueryParamsAdapter;
 }) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const legacyPageSizeParam = params?.legacyPageSizeParam;
-  const currentQueryString = searchParams.toString();
-
-  // Reflect pagination and filter edits synchronously while `router.push` /
-  // `router.replace` settles. Without this, controlled controls such as
-  // `<Select value={`${pageSize}`}>` revert to the old value until
-  // `useSearchParams()` catches up.
-  const [optimisticQuery, setOptimisticQuery] = useState<{
-    fromPathname: string;
-    fromQuery: string;
-    nextQuery: string;
-  } | null>(null);
-
-  const observedQueryRef = useRef({
-    pathname,
-    query: currentQueryString,
-  });
-  const stagedQueryRef = useRef(currentQueryString);
-  if (
-    observedQueryRef.current.pathname !== pathname ||
-    observedQueryRef.current.query !== currentQueryString
-  ) {
-    observedQueryRef.current = { pathname, query: currentQueryString };
-    stagedQueryRef.current = currentQueryString;
-  }
-
-  useEffect(() => {
-    if (
-      optimisticQuery &&
-      (optimisticQuery.fromPathname !== pathname ||
-        optimisticQuery.fromQuery !== currentQueryString)
-    ) {
-      setOptimisticQuery(null);
-    }
-  }, [currentQueryString, optimisticQuery, pathname]);
-
-  const localSearchParams = useMemo(() => {
-    if (
-      optimisticQuery &&
-      optimisticQuery.fromPathname === pathname &&
-      optimisticQuery.fromQuery === currentQueryString
-    ) {
-      return new URLSearchParams(optimisticQuery.nextQuery);
-    }
-    return searchParams;
-  }, [currentQueryString, optimisticQuery, pathname, searchParams]);
-
   const activeSearchParams =
-    params?.queryParamsAdapter?.searchParams ?? localSearchParams;
+    params?.queryParamsAdapter?.searchParams ?? searchParams;
 
-  const { pageIndex, pageSize, offset } = parseTablePagination(
-    activeSearchParams,
-    {
-      defaultPageSize: params?.defaultPageSize,
-      legacyPageSizeParam,
-    },
+  const defaultPageSize = params?.defaultPageSize ?? DEFAULT_TABLE_LIMIT;
+  // A hand-edited `page=abc` parses to NaN, which `Math.max` would pass on.
+  const pageIndex = Math.max(
+    0,
+    (Number.parseInt(activeSearchParams.get("page") || "1", 10) || 1) - 1,
   );
+  const pageSize = Math.max(
+    1,
+    Number.parseInt(
+      activeSearchParams.get("pageSize") || `${defaultPageSize}`,
+      10,
+    ) || defaultPageSize,
+  );
+  const offset = pageIndex * pageSize;
 
   const updateQueryParams = useCallback(
-    (
-      updates: QueryParamUpdates,
-      options?: { history?: "push" | "replace" },
-    ) => {
+    (updates: QueryParamUpdates) => {
       if (params?.queryParamsAdapter) {
-        params.queryParamsAdapter.updateQueryParams(updates, options);
+        params.queryParamsAdapter.updateQueryParams(updates);
         return;
       }
 
-      const nextParams = new URLSearchParams(stagedQueryRef.current);
+      const nextParams = new URLSearchParams(searchParams.toString());
       // A keyset cursor belongs to the listing it was issued for, so any
       // other change starts that listing over from the newest page.
       if (!("cursor" in updates) && nextParams.has("cursor")) {
@@ -109,25 +60,12 @@ export function useDataTableQueryParams(params?: {
         }
       }
       const nextQueryString = nextParams.toString();
-      stagedQueryRef.current = nextQueryString;
-      setOptimisticQuery({
-        fromPathname: observedQueryRef.current.pathname,
-        fromQuery: observedQueryRef.current.query,
-        nextQuery: nextQueryString,
-      });
-      const href = nextQueryString
-        ? `${pathname}?${nextQueryString}`
-        : pathname;
-      if (
-        options?.history === "replace" &&
-        typeof router.replace === "function"
-      ) {
-        router.replace(href, { scroll: false });
-      } else {
-        router.push(href, { scroll: false });
-      }
+      router.push(
+        nextQueryString ? `${pathname}?${nextQueryString}` : pathname,
+        { scroll: false },
+      );
     },
-    [pathname, router, params?.queryParamsAdapter],
+    [pathname, router, searchParams, params?.queryParamsAdapter],
   );
 
   /**
@@ -145,21 +83,13 @@ export function useDataTableQueryParams(params?: {
   );
 
   const setPagination = useCallback(
-    (
-      pagination: { pageIndex: number; pageSize: number },
-      change?: PaginationChange,
-    ) => {
-      updateQueryParams(
-        {
-          page: String(pagination.pageIndex + 1),
-          pageSize: String(pagination.pageSize),
-          // The size now lives in `pageSize`; a link keeps one of the two.
-          ...(legacyPageSizeParam ? { [legacyPageSizeParam]: null } : {}),
-        },
-        { history: paginationHistoryMode(change) },
-      );
+    (pagination: { pageIndex: number; pageSize: number }) => {
+      updateQueryParams({
+        page: String(pagination.pageIndex + 1),
+        pageSize: String(pagination.pageSize),
+      });
     },
-    [updateQueryParams, legacyPageSizeParam],
+    [updateQueryParams],
   );
 
   return {

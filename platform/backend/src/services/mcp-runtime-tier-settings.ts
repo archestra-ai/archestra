@@ -5,7 +5,6 @@ import {
   type McpRuntimeTierSettingsInput,
   ResolvedMcpRuntimeTiersSchema,
   resolveMcpRuntimeTiers,
-  runtimeTierMemoryProblems,
 } from "@archestra/shared";
 import type { Transaction } from "@/database";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
@@ -31,11 +30,6 @@ export async function prepareMcpRuntimeTierChange(params: {
   // Readers and reference writers serialize on this same organization row.
   await OrganizationModel.lockRowForUpdate(organizationId, tx);
   const current = await organizationMcpRuntimeTiers(organizationId, tx);
-  const memoryProblems = runtimeTierMemoryProblems({
-    tiers: input?.tiers ?? [],
-    stored: current.tiers,
-  });
-  if (memoryProblems.length) throw new ApiError(400, memoryProblems.join("; "));
   const explicitlyMapped = new Set(
     input?.tiers.flatMap((tier) =>
       tier.previousName ? [tier.previousName.toLowerCase()] : [],

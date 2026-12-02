@@ -1,14 +1,7 @@
 "use client";
 
-import {
-  DocsPage,
-  findAllowedCidrsProblem,
-  findAllowedDomainsProblem,
-  getDocsUrl,
-  splitNetworkPolicyList,
-} from "@archestra/shared";
+import { DocsPage, getDocsUrl } from "@archestra/shared";
 import { Info, TriangleAlert } from "lucide-react";
-import { useId } from "react";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { FieldDescription } from "@/components/ui/field-description";
@@ -26,33 +19,6 @@ import type { EnvironmentWithAssignedCount } from "@/lib/environment.query";
 type NetworkPolicy = NonNullable<EnvironmentWithAssignedCount["networkPolicy"]>;
 type EgressMode = NetworkPolicy["egressMode"];
 type DomainPreset = NetworkPolicy["domainPreset"];
-
-/**
- * What is wrong with the allowlists as typed, one sentence per field that
- * names the entry, by the rules the API applies on save. A field the mode or
- * the cluster leaves out of the policy has no problem: its text is not sent.
- */
-export function getNetworkPolicyFieldProblems(params: {
-  egressMode: EgressMode;
-  allowedCidrsText: string;
-  allowedDomainsText: string;
-  supportsFqdn: boolean;
-}): { cidrs: string | null; domains: string | null } {
-  return {
-    cidrs:
-      params.egressMode === "off"
-        ? null
-        : findAllowedCidrsProblem(
-            splitNetworkPolicyList(params.allowedCidrsText),
-          ),
-    domains:
-      params.egressMode === "restricted" && params.supportsFqdn
-        ? findAllowedDomainsProblem(
-            splitNetworkPolicyList(params.allowedDomainsText),
-          )
-        : null,
-  };
-}
 
 /**
  * The egress controls of a network policy: mode, CIDRs, domain preset and
@@ -98,19 +64,6 @@ export function NetworkPolicyFields({
   // enforce; the notice is what stops "no warning" from reading as "verified".
   const enforcementUnverified =
     enforcementStatus === "unknown" || enforcementStatus === null;
-  const cidrsProblemId = useId();
-  const domainsProblemId = useId();
-  // Checked as typed, so a wrong entry is named under its field instead of in
-  // a toast after a refused save. Nothing is reported while enforcement is
-  // unavailable: the fields are disabled and the policy is left as stored.
-  const problems = enforcementUnavailable
-    ? { cidrs: null, domains: null }
-    : getNetworkPolicyFieldProblems({
-        egressMode,
-        allowedCidrsText,
-        allowedDomainsText,
-        supportsFqdn,
-      });
   return (
     <div className="space-y-4">
       {enforcementUnavailable ? (
@@ -257,10 +210,7 @@ export function NetworkPolicyFields({
           placeholder={"10.20.0.0/16\nfd00:1234::/64"}
           className="min-h-20 font-mono text-sm"
           disabled={disabled || enforcementUnavailable || egressMode === "off"}
-          aria-invalid={problems.cidrs ? true : undefined}
-          aria-describedby={problems.cidrs ? cidrsProblemId : undefined}
         />
-        <FieldProblem id={cidrsProblemId} text={problems.cidrs} />
       </div>
 
       <div className="space-y-2">
@@ -313,10 +263,7 @@ export function NetworkPolicyFields({
           placeholder={"api.example.com\n*.registry.example.com"}
           className="min-h-20 font-mono text-sm"
           disabled={disabled || egressMode !== "restricted" || !supportsFqdn}
-          aria-invalid={problems.domains ? true : undefined}
-          aria-describedby={problems.domains ? domainsProblemId : undefined}
         />
-        <FieldProblem id={domainsProblemId} text={problems.domains} />
       </div>
     </div>
   );
@@ -336,16 +283,6 @@ function FieldLabel({
       <Label htmlFor={htmlFor}>{label}</Label>
       <div className="text-xs text-muted-foreground">{description}</div>
     </div>
-  );
-}
-
-/** The sentence under a field whose value the API would refuse. */
-function FieldProblem({ id, text }: { id: string; text: string | null }) {
-  if (!text) return null;
-  return (
-    <p id={id} className="text-xs text-destructive">
-      {text}
-    </p>
   );
 }
 

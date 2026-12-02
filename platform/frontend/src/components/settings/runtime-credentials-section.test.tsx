@@ -185,7 +185,7 @@ describe("RuntimeCredentialsSection", () => {
     });
   });
 
-  it("creates a reusable definition with the chosen availability, leaving the stable key to the server", async () => {
+  it("creates a reusable definition with a generated stable key and chosen availability", async () => {
     const user = userEvent.setup();
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -212,14 +212,13 @@ describe("RuntimeCredentialsSection", () => {
 
     expect(mocks.create).toHaveBeenCalledWith(
       expect.objectContaining({
+        key: "credential-gitlab-pat",
         name: "GitLab PAT",
         allowPersonal: true,
         allowOrganization: false,
       }),
       expect.any(Object),
     );
-    // The server derives the key from the name, so the form sends none.
-    expect(mocks.create.mock.calls[0][0]).not.toHaveProperty("key");
   });
 
   it("opens the value dialog after adding an organization secret", async () => {

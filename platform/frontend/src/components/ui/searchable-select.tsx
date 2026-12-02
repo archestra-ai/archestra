@@ -294,7 +294,7 @@ export function SearchableSelect({
           aria-label={ariaLabel ?? placeholder}
           tabIndex={showSearch ? undefined : 0}
           className={cn(
-            "scrollbar-thin max-h-[min(300px,calc(var(--radix-popover-content-available-height)-3rem))] overflow-y-auto p-1",
+            "max-h-[min(300px,calc(var(--radix-popover-content-available-height)-3rem))] overflow-y-auto p-1",
             listClassName,
           )}
           onWheelCapture={(event) => event.stopPropagation()}

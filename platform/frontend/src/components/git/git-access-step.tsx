@@ -269,20 +269,8 @@ function GitlabTokenForm({
             data-1p-ignore
             spellCheck={false}
             aria-invalid={!host}
-            aria-describedby={host ? undefined : "gitlab-token-url-error"}
             onChange={(event) => setUrl(event.target.value)}
           />
-          {host ? null : (
-            // "Save token" stays off for an address that is not one; without
-            // this line nothing on the form said why.
-            <FieldDescription
-              id="gitlab-token-url-error"
-              role="alert"
-              className="text-destructive"
-            >
-              {GITLAB_URL_INVALID}
-            </FieldDescription>
-          )}
         </div>
         <div className="space-y-2">
           <Label htmlFor="gitlab-token-name">Name</Label>
@@ -334,9 +322,6 @@ function GitlabTokenForm({
     </div>
   );
 }
-
-/** Same wording as the GitHub address field of this wizard. */
-const GITLAB_URL_INVALID = "Enter a web address, like https://gitlab.com.";
 
 function hostOf(value: string): string | null {
   const raw = value.trim() || DEFAULT_GIT_WEB_URLS.gitlab;

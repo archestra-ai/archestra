@@ -11,7 +11,6 @@ const actual = await vi.importActual<typeof import("@/lib/organization.query")>(
 
 export const appearanceKeys = actual.appearanceKeys;
 export const organizationKeys = actual.organizationKeys;
-export const InvitationEmailTakenError = actual.InvitationEmailTakenError;
 
 export const useAppearanceSettings = vi.fn();
 export const useInvitation = vi.fn();
@@ -24,7 +23,6 @@ export const useCancelInvitation = vi.fn();
 export const useCreateInvitation = vi.fn();
 export const useOrganization = vi.fn();
 export const useOrganizationWithImages = vi.fn();
-export const useOrganizationReadOnOpen = vi.fn(() => true);
 export const useOrganizationDefaultModelSummary = vi.fn();
 export const useOrganizationOnboardingStatus = vi.fn();
 export const useUpdateAppearanceSettings = vi.fn();

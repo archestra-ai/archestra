@@ -30,7 +30,9 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   UnsavedChangesDialog,
-  usePageUnsavedChangesGuard,
+  useBeforeUnloadWhileDirty,
+  useGuardedInAppNavigation,
+  useUnsavedChangesGuard,
 } from "@/components/unsaved-changes-guard";
 import { getA2aRemoteAgentDeleteDescription } from "@/lib/a2a-remote-agent-delete";
 import { a2aRemoteAgentDetailHref } from "@/lib/a2a-remote-agent-route";
@@ -42,11 +44,13 @@ import {
   useUpdateA2aRemoteAgent,
 } from "@/lib/a2a-remote-agents.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useRouter } from "@/lib/navigation";
 
 const CREATE_BACK_HREF = "/agents/new";
 const LIST_HREF = "/agents";
 
 export function CreateA2aRemoteAgentPage() {
+  const router = useRouter();
   const permission = useHasPermissions({ agent: ["create"] });
   const createMutation = useCreateA2aRemoteAgent();
   const [formDirty, setFormDirty] = useState(false);
@@ -76,11 +80,7 @@ export function CreateA2aRemoteAgentPage() {
                 { ...submission, source: submission.source },
                 {
                   onSuccess: (agent) => {
-                    // Saved: the form's edits are no longer unsaved work.
-                    if (agent)
-                      navigationGuard.leaveWithoutAsking(
-                        a2aRemoteAgentDetailHref(agent.id),
-                      );
+                    if (agent) router.push(a2aRemoteAgentDetailHref(agent.id));
                   },
                 },
               );
@@ -107,6 +107,7 @@ export function CreateA2aRemoteAgentPage() {
 }
 
 export function A2aRemoteAgentDetailPage({ id }: { id: string }) {
+  const router = useRouter();
   const query = useA2aRemoteAgent(id);
   const capabilities = useExternalAgentCapabilities();
   const updateMutation = useUpdateA2aRemoteAgent(id);
@@ -298,8 +299,7 @@ export function A2aRemoteAgentDetailPage({ id }: { id: string }) {
         isPending={deleteMutation.isPending}
         onConfirm={() => {
           deleteMutation.mutate(agent.id, {
-            // The agent is gone, and its unsaved edits with it.
-            onSuccess: () => navigationGuard.leaveWithoutAsking(LIST_HREF),
+            onSuccess: () => router.push(LIST_HREF),
           });
         }}
       />
@@ -310,6 +310,30 @@ export function A2aRemoteAgentDetailPage({ id }: { id: string }) {
       />
     </>
   );
+}
+
+function usePageUnsavedChangesGuard(isDirty: boolean) {
+  const router = useRouter();
+  const pendingHrefRef = useRef<string | null>(null);
+  useBeforeUnloadWhileDirty(isDirty);
+  const guard = useUnsavedChangesGuard({
+    isDirty,
+    onOpenChange: (open) => {
+      if (open) return;
+      const href = pendingHrefRef.current;
+      pendingHrefRef.current = null;
+      if (href) router.push(href);
+    },
+  });
+  const requestNavigate = useCallback(
+    (href: string) => {
+      pendingHrefRef.current = href;
+      guard.requestClose();
+    },
+    [guard],
+  );
+  useGuardedInAppNavigation({ isDirty, onRequestNavigate: requestNavigate });
+  return { ...guard, requestNavigate };
 }
 
 function DetailShell({

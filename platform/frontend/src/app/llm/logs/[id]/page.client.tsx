@@ -10,7 +10,7 @@ import {
   LockKeyhole,
   TriangleAlert,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { sessionTitleOf } from "@/app/llm/logs/_parts/logs-table-format";
 import Link from "@/components/link";
 import { PageBackLink } from "@/components/page-back-link";
@@ -30,7 +30,6 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
-import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import {
   useExportSessionInteractions,
@@ -413,7 +412,39 @@ export default function SessionDetailPage() {
   }
 
   if (unavailableSession) {
-    return <UnavailableSessionView appName={appName} />;
+    return (
+      <div className="flex h-full min-h-0 w-full items-center justify-center overflow-y-auto p-6">
+        <title>{`Session unavailable - ${appName}`}</title>
+        <Empty className="flex-none py-12 md:py-12">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <LockKeyhole aria-hidden="true" />
+            </EmptyMedia>
+            <div role="alert" className="space-y-2">
+              <h1 className="text-lg font-medium tracking-tight">
+                Session unavailable
+              </h1>
+              <EmptyDescription>
+                You may not have permission to view this session, or it may no
+                longer exist.
+              </EmptyDescription>
+            </div>
+          </EmptyHeader>
+          <EmptyContent>
+            <p className="text-sm text-muted-foreground">
+              If someone shared this link with you, ask an administrator to
+              check your log access.
+            </p>
+            <Button variant="outline" asChild>
+              <Link href="/llm/logs">
+                <ArrowLeft aria-hidden="true" />
+                <span>Back to Sessions</span>
+              </Link>
+            </Button>
+          </EmptyContent>
+        </Empty>
+      </div>
+    );
   }
 
   const conversationRowId = sessionData?.lastInteractionId ?? null;
@@ -899,47 +930,5 @@ function capHandoffs(
 function byCreatedAt<T extends { createdAt: string }>(records: T[]): T[] {
   return [...records].sort(
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
-  );
-}
-
-function UnavailableSessionView({ appName }: { appName: string }) {
-  usePageTitle("Session unavailable");
-  useEffect(() => {
-    if (appName) {
-      document.title = `Session unavailable - ${appName}`;
-    }
-  }, [appName]);
-
-  return (
-    <div className="flex h-full min-h-0 w-full items-center justify-center overflow-y-auto p-6">
-      <Empty className="flex-none py-12 md:py-12">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <LockKeyhole aria-hidden="true" />
-          </EmptyMedia>
-          <div role="alert" className="space-y-2">
-            <h1 className="text-lg font-medium tracking-tight">
-              Session unavailable
-            </h1>
-            <EmptyDescription>
-              You may not have permission to view this session, or it may no
-              longer exist.
-            </EmptyDescription>
-          </div>
-        </EmptyHeader>
-        <EmptyContent>
-          <p className="text-sm text-muted-foreground">
-            If someone shared this link with you, ask an administrator to check
-            your log access.
-          </p>
-          <Button variant="outline" asChild>
-            <Link href="/llm/logs">
-              <ArrowLeft aria-hidden="true" />
-              <span>Back to Sessions</span>
-            </Link>
-          </Button>
-        </EmptyContent>
-      </Empty>
-    </div>
   );
 }

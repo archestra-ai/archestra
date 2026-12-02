@@ -117,31 +117,21 @@ export function useUpdateEnvironment() {
 export function useUpdateEnvironmentResourceDefaults() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({
-      defaults,
-    }: {
-      defaults: archestraApiTypes.UpdateEnvironmentResourceDefaultsData["body"];
-      /**
-       * Which kind now lands where, for the toast. "Default environment
-       * updated" is what renaming the built-in Default environment answers,
-       * and that environment is not what changes here.
-       */
-      successMessage: string;
-    }) => {
+    mutationFn: async (
+      body: archestraApiTypes.UpdateEnvironmentResourceDefaultsData["body"],
+    ) => {
       const { data, error } =
-        await archestraApiSdk.updateEnvironmentResourceDefaults({
-          body: defaults,
-        });
+        await archestraApiSdk.updateEnvironmentResourceDefaults({ body });
       if (error) {
         handleApiError(error);
         return null;
       }
       return data;
     },
-    onSuccess: (defaults, { successMessage }) => {
+    onSuccess: (defaults) => {
       if (!defaults) return;
       queryClient.invalidateQueries({ queryKey: environmentKeys.list() });
-      toast.success(successMessage);
+      toast.success("Default environment updated");
     },
   });
 }

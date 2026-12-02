@@ -26,11 +26,6 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import {
-  UnsavedChangesDialog,
-  usePageUnsavedChangesGuard,
-} from "@/components/unsaved-changes-guard";
-import { WebhookAddressWarning } from "@/components/webhook-address-warning";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import {
   useJiraChatOpsConfig,
@@ -102,7 +97,6 @@ function JiraSiteSetup({
     },
   });
   const ingressMode = form.watch("ingressMode");
-  const guard = usePageUnsavedChangesGuard(canEdit && form.formState.isDirty);
 
   return (
     <Card>
@@ -247,16 +241,10 @@ function JiraSiteSetup({
                   placeholder="Save the site to get its webhook URL"
                 />
                 <p className="text-xs text-muted-foreground">
-                  Jira Cloud sends events to this address, which must be public
-                  and use HTTPS. Configure comment-created and comment-updated
-                  events for the projects you connect below.
+                  Jira Cloud must be able to reach this HTTPS address. Configure
+                  comment-created and comment-updated events for the projects
+                  you connect below.
                 </p>
-                {config.webhookUrl && (
-                  <WebhookAddressWarning
-                    address={config.webhookUrl}
-                    vendor="Jira Cloud"
-                  />
-                )}
               </div>
             </>
           )}
@@ -305,11 +293,6 @@ function JiraSiteSetup({
           )}
         </form>
       </CardContent>
-      <UnsavedChangesDialog
-        open={guard.confirmOpen}
-        onKeepEditing={guard.keepEditing}
-        onDiscard={guard.discardChanges}
-      />
     </Card>
   );
 }

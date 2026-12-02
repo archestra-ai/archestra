@@ -15,12 +15,10 @@ import {
 import { ApiError } from "@/types";
 import { FAILED_QUERY_CLIENT_MESSAGE, hasFailedQueryText } from "@/utils/db";
 import { incomingRequestAbortTracker } from "@/utils/incoming-request-abort";
-import { violatedNameClaimIndex } from "@/utils/name-conflict";
 import {
   getNetworkErrorCode,
   isFetchConnectivityError,
 } from "@/utils/network-errors";
-import { describeRequestValidationIssues } from "./validation-error-message";
 
 export function handleServerError(
   this: FastifyInstance,
@@ -94,16 +92,9 @@ export function handleServerError(
 
   // Handle Zod validation errors (from fastify-type-provider-zod)
   if (hasZodFastifySchemaValidationErrors(error)) {
-    const pathMessage = error.message || "Validation error";
-    // The product shows what `/api/` answers to the person who filled the
-    // form, so those routes get sentences. Proxy and gateway routes mirror
-    // vendor APIs for SDK clients, where the path to the bad value
-    // (`body/tools/0/type`) is the useful part.
-    const message = request.url.startsWith("/api/")
-      ? describeRequestValidationIssues(error.validation)
-      : pathMessage;
+    const message = error.message || "Validation error";
     this.log.info(
-      { ...requestContext, error: pathMessage, statusCode: 400 },
+      { ...requestContext, error: message, statusCode: 400 },
       "HTTP 400 validation error occurred",
     );
 
@@ -296,23 +287,6 @@ export function handleServerError(
       requestContext,
       outboundTarget: null,
       errorCode: unattributedNetworkErrorCode,
-    });
-  }
-
-  // A save that loses a race for a name is answered by its route, with the
-  // resource's own sentence (utils/name-conflict.ts). This is the net under a
-  // route that does not: the loser still gets a conflict instead of a 500,
-  // and the warning names the index so the route can be given its answer.
-  const nameClaimIndex =
-    error instanceof ApiError ? undefined : violatedNameClaimIndex(error);
-  if (nameClaimIndex) {
-    const conflict = new ApiError(409, "That name is already in use");
-    this.log.warn(
-      { ...requestContext, statusCode: 409, constraint: nameClaimIndex },
-      "HTTP 409 a save lost a race for a name and its route has no answer for it",
-    );
-    return reply.status(409).send({
-      error: { message: conflict.message, type: conflict.type },
     });
   }
 

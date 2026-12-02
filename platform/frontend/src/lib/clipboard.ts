@@ -24,10 +24,6 @@ export async function copyToClipboard(text: string): Promise<void> {
 // === Internal helpers ===
 
 function legacyCopyToClipboard(text: string) {
-  const previousFocus =
-    document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null;
   const textArea = document.createElement("textarea");
   textArea.value = text;
   // Keep the textarea invisible without affecting layout or scroll position
@@ -43,7 +39,5 @@ function legacyCopyToClipboard(text: string) {
     }
   } finally {
     document.body.removeChild(textArea);
-    // Selecting the temporary textarea moves focus; restore it even on failure.
-    previousFocus?.focus({ preventScroll: true });
   }
 }

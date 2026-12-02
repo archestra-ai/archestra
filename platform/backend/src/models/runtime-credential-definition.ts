@@ -7,14 +7,6 @@ import type {
   RuntimeCredentialDefinition,
   UpdateRuntimeCredentialDefinition,
 } from "@/types";
-import { assertNameUpdateMatched } from "@/utils/name-conflict";
-import {
-  keptNameCondition,
-  type NameClaim,
-  releaseNameClaim,
-  syncNameClaimOnInsert,
-  syncNameClaimOnUpdate,
-} from "./_shared/name-claim";
 import CreatedByModel from "./created-by";
 import ResourcePermissionPolicyModel from "./resource-permission-policy";
 import type { ResourceAccessFilter } from "./resource-permission-subject";
@@ -96,8 +88,6 @@ export default class RuntimeCredentialDefinitionModel {
     definition: InsertRuntimeCredentialDefinition;
     /** Explicit starting audience; omitted starts it with its creator. */
     initialPermissionGrants?: ResourcePermissionGrant[];
-    /** From the name check; the credential then holds its name against a racing save. */
-    nameClaim?: NameClaim;
   }): Promise<RuntimeCredentialDefinition> {
     // The access policy is written with the row it governs, so a failure
     // cannot leave a credential nobody can manage.
@@ -116,13 +106,6 @@ export default class RuntimeCredentialDefinitionModel {
           }),
         )
         .returning();
-      await syncNameClaimOnInsert(tx, {
-        kind: "credential",
-        resourceId: created.id,
-        organizationId: created.organizationId,
-        name: created.name,
-        claim: params.nameClaim,
-      });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -218,43 +201,21 @@ export default class RuntimeCredentialDefinitionModel {
     organizationId: string;
     key: string;
     definition: UpdateRuntimeCredentialDefinition;
-    /** From the name check, when the name changes. */
-    nameClaim?: NameClaim;
   }): Promise<RuntimeCredentialDefinition | null> {
-    const { name } = params.definition;
-    return withDbTransaction(async (tx) => {
-      const [updated] = await tx
-        .update(schema.runtimeCredentialDefinitionsTable)
-        .set({
-          ...params.definition,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            keptNameCondition(
-              schema.runtimeCredentialDefinitionsTable.name,
-              params.nameClaim,
-            ),
-            eq(
-              schema.runtimeCredentialDefinitionsTable.organizationId,
-              params.organizationId,
-            ),
-            eq(schema.runtimeCredentialDefinitionsTable.key, params.key),
+    const [updated] = await db
+      .update(schema.runtimeCredentialDefinitionsTable)
+      .set({ ...params.definition, updatedAt: new Date() })
+      .where(
+        and(
+          eq(
+            schema.runtimeCredentialDefinitionsTable.organizationId,
+            params.organizationId,
           ),
-        )
-        .returning();
-      assertNameUpdateMatched(updated, typeof params.nameClaim === "object");
-      if (updated && name !== undefined) {
-        await syncNameClaimOnUpdate(tx, {
-          kind: "credential",
-          resourceId: updated.id,
-          organizationId: updated.organizationId,
-          name: updated.name,
-          claim: params.nameClaim,
-        });
-      }
-      return updated ?? null;
-    });
+          eq(schema.runtimeCredentialDefinitionsTable.key, params.key),
+        ),
+      )
+      .returning();
+    return updated ?? null;
   }
 
   static async delete(params: {
@@ -275,10 +236,6 @@ export default class RuntimeCredentialDefinitionModel {
         )
         .returning();
       if (!deleted) return null;
-      await releaseNameClaim(tx, {
-        kind: "credential",
-        resourceId: deleted.id,
-      });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise

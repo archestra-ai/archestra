@@ -6,7 +6,6 @@ import {
   OFFLINE_ACCESS_OAUTH_SCOPE,
   RouteId,
 } from "@archestra/shared";
-import { getRedirectUriProblem } from "@archestra/shared/oauth";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { RateLimiterRes } from "rate-limiter-flexible";
@@ -329,26 +328,6 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
         },
         "[auth:oauth2/authorize] Authorization request received",
       );
-
-      // A redirect_uri that could never be registered now is no place to send
-      // a browser, even for a client that saved it before the rule: the
-      // provider would answer with a redirect to that very URI, which a
-      // browser drops without a word. Show the error page instead.
-      const redirectUriProblem = query.redirect_uri
-        ? getRedirectUriProblem(query.redirect_uri)
-        : null;
-      if (redirectUriProblem) {
-        logger.info(
-          { clientId, redirectUri: query.redirect_uri },
-          "[auth:oauth2/authorize] Refused redirect_uri, showing the error page",
-        );
-        return reply.redirect(
-          oauthErrorPageUrl({
-            error: "invalid_request",
-            description: `redirect_uri: ${redirectUriProblem}`,
-          }),
-        );
-      }
 
       if (
         clientId &&
@@ -1450,20 +1429,6 @@ type BetterAuthRelayReply = {
   header: (name: string, value: string) => unknown;
   send: (payload?: string) => unknown;
 };
-
-/**
- * The provider's own error page: where it sends a sign-in that it cannot
- * hand back to the application.
- */
-function oauthErrorPageUrl(params: {
-  error: string;
-  description: string;
-}): string {
-  const url = new URL("/api/auth/error", config.frontendBaseUrl);
-  url.searchParams.set("error", params.error);
-  url.searchParams.set("error_description", params.description);
-  return url.toString();
-}
 
 /**
  * Copy a better-auth `Response` onto a Fastify reply.

@@ -130,8 +130,6 @@ for (const provider of providers) {
       if (mode === "add") {
         await page
           .getByRole("button", { name: "Add blob provider", exact: true })
-          // The page header's button; an empty table repeats the action.
-          .first()
           .click();
       } else {
         await page

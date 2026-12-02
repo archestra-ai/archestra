@@ -1,6 +1,6 @@
 import { archestraApiClient } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
@@ -29,7 +29,6 @@ vi.mock("@/app/settings/layout", () => ({
   useSetSettingsAction: vi.fn(() => () => undefined),
 }));
 
-import { toast } from "sonner";
 import {
   useAllPermissions,
   useHasPermissions,
@@ -82,26 +81,21 @@ beforeEach(() => {
   vi.mocked(useEnterpriseFeature).mockReturnValue(true);
 });
 
-test("opens an account's page from its row and its editor dialog from the pencil", async () => {
+test("opens an account's page from its row and its editor from the pencil", async () => {
   const user = userEvent.setup();
   renderPage();
 
   await user.click(await screen.findByText("Never used"));
   expect(push).toHaveBeenCalledWith(`/settings/service-accounts/${account.id}`);
 
-  push.mockClear();
   await user.click(
     screen.getByRole("button", {
       name: "Edit service account Automation worker",
     }),
   );
-  const dialog = await screen.findByRole("dialog", {
-    name: "Edit service account",
-  });
-  expect(within(dialog).getByLabelText("Display name")).toHaveValue(
-    "Automation worker",
+  expect(push).toHaveBeenLastCalledWith(
+    `/settings/service-accounts/${account.id}/edit`,
   );
-  expect(push).not.toHaveBeenCalled();
 });
 
 test("marks an account that has a description and reveals it on hover", async () => {
@@ -182,119 +176,6 @@ test("offers row edits only on accounts the user holds an update grant for", asy
       name: "Edit service account Automation worker",
     }),
   ).not.toBeInTheDocument();
-});
-
-test("asks before disabling an account, then says it is disabled", async () => {
-  const requests: unknown[] = [];
-  server.use(
-    http.patch(`${origin}/api/service-accounts/bulk`, async ({ request }) => {
-      requests.push(await request.json());
-      return HttpResponse.json({ succeeded: [account.id], failed: [] });
-    }),
-  );
-  const user = userEvent.setup();
-  renderPage();
-
-  await user.click(
-    await screen.findByRole("button", {
-      name: "Disable service account Automation worker",
-    }),
-  );
-  // One click only asks; nothing is sent yet.
-  const dialog = await screen.findByRole("dialog", {
-    name: "Disable service account",
-  });
-  expect(dialog).toHaveTextContent('Disable "Automation worker"?');
-  expect(requests).toHaveLength(0);
-
-  await user.click(within(dialog).getByRole("button", { name: "Disable" }));
-  await waitFor(() =>
-    expect(requests).toEqual([{ ids: [account.id], disabled: true }]),
-  );
-  await waitFor(() =>
-    expect(toast.success).toHaveBeenCalledWith("Disabled 1 service account"),
-  );
-});
-
-test("names the account in the delete confirmation", async () => {
-  mockServiceAccountGrants([
-    { resource: "serviceAccount", action: "delete", scope: account.id },
-  ]);
-  const user = userEvent.setup();
-  renderPage();
-
-  await user.click(
-    await screen.findByRole("button", {
-      name: "Delete service account Automation worker",
-    }),
-  );
-  expect(
-    await screen.findByRole("dialog", { name: "Delete service account" }),
-  ).toHaveTextContent(
-    'Delete "Automation worker"? Its API keys stop working immediately. To stop it reversibly, disable it instead.',
-  );
-});
-
-test("does not advise disabling an account that is disabled already", async () => {
-  mockServiceAccountGrants([
-    { resource: "serviceAccount", action: "delete", scope: account.id },
-  ]);
-  server.use(
-    http.get(`${origin}/api/service-accounts`, () =>
-      HttpResponse.json([{ ...account, disabled: true }]),
-    ),
-  );
-  const user = userEvent.setup();
-  renderPage();
-
-  await user.click(
-    await screen.findByRole("button", {
-      name: "Delete service account Automation worker",
-    }),
-  );
-  const dialog = await screen.findByRole("dialog", {
-    name: "Delete service account",
-  });
-  expect(dialog).toHaveTextContent(
-    'Delete "Automation worker"? Its API keys stop working immediately.',
-  );
-  expect(dialog).not.toHaveTextContent("disable it instead");
-});
-
-test("counts keys as a number and says how many of them are active", async () => {
-  server.use(
-    http.get(`${origin}/api/service-accounts`, () =>
-      HttpResponse.json([
-        { ...account, tokenCount: 2, activeTokenCount: 1 },
-        {
-          ...account,
-          id: "account-3",
-          name: "Keys all off",
-          tokenCount: 2,
-          activeTokenCount: 0,
-        },
-        {
-          ...account,
-          id: "account-2",
-          name: "No keys yet",
-          tokenCount: 0,
-          activeTokenCount: 0,
-        },
-      ]),
-    ),
-  );
-  renderPage();
-
-  const partly = (await screen.findByText("Automation worker")).closest("tr");
-  expect(partly).toHaveTextContent("1 of 2 active");
-  // The status and the count use one word for a key that works.
-  const none = screen.getByText("Keys all off").closest("tr");
-  expect(none).toHaveTextContent("No active key");
-  expect(none).toHaveTextContent("0 of 2 active");
-  const empty = screen.getByText("No keys yet").closest("tr");
-  // One word for "has no keys": the status. The count is a count.
-  expect(empty).toHaveTextContent("No keys");
-  expect(empty).not.toHaveTextContent("None");
 });
 
 function renderPage() {

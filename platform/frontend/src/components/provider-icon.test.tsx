@@ -6,28 +6,9 @@ import { render, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ClientIcon as ConnectTileIcon } from "@/app/connection/client-icon";
 import { CONNECT_CLIENTS } from "@/app/connection/clients";
-import { AgentIcon } from "@/app/connections/logs/_parts/agent-icon";
-import { ClientFilterOption } from "@/components/log-filter-option";
 import { ClientIcon } from "./provider-icon";
 
 describe("ClientIcon", () => {
-  it("keeps Pi's identity in connected-agent history and the logs filter", () => {
-    const family = clientForExternalAgentIds(["pi"]);
-    if (!family) throw new Error("Pi is not a known client");
-    const history = render(
-      <AgentIcon agent={{ clientId: "pi", name: "Pi coding agent" }} />,
-    );
-    const filter = render(<ClientFilterOption client={family} />);
-    const historyMark = within(history.container).getByRole("img", {
-      name: "Pi logo",
-    });
-    const filterMark = within(filter.container).getByRole("img", {
-      name: "Pi logo",
-    });
-    expect(historyMark.innerHTML).toBe(filterMark.innerHTML);
-    expect(within(filter.container).getByText("Pi")).toBeVisible();
-  });
-
   it.each([...OPENCODE_FAMILY_CLIENT_IDS, "pi"])(
     "draws the %s client in the logs as its Connect tile does",
     (id) => {

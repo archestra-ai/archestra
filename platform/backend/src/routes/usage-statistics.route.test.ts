@@ -35,7 +35,7 @@ describe("grouped usage authorization", () => {
       user = await makeUser();
       role = (
         await makeCustomRole(organizationId, {
-          permission: { llmCost: ["read"], app: ["read"], skill: ["read"] },
+          permission: { usage: ["read"], app: ["read"], skill: ["read"] },
         })
       ).role;
       await makeMember(user.id, organizationId, { role });
@@ -74,7 +74,7 @@ describe("grouped usage authorization", () => {
     async (endpoint) => {
       await db
         .update(schema.organizationRolesTable)
-        .set({ permission: JSON.stringify({ llmCost: ["read"] }) })
+        .set({ permission: JSON.stringify({ usage: ["read"] }) })
         .where(eq(schema.organizationRolesTable.role, role));
       const response = await app.inject({
         method: "GET",

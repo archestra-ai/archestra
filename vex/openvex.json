@@ -3,8 +3,8 @@
   "@id": "https://github.com/archestra-ai/archestra/blob/main/vex/openvex.json",
   "author": "Archestra (https://archestra.ai)",
   "role": "Document Creator",
-  "timestamp": "2026-12-02T12:47:40Z",
-  "version": 287,
+  "timestamp": "2026-12-02T15:04:31Z",
+  "version": 297,
   "statements": [
     {
       "vulnerability": {
@@ -8583,6 +8583,196 @@
       "timestamp": "2026-12-02T12:14:36Z",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1. The crash needs a Node.js whose node:zlib has no zstd support (before 22.15.0 and 23.8.0): there tar's ZstdDecompress constructor throws outside any error handler. The image runs npm on Node.js 24, where the constructor succeeds and the four bytes of zstd magic end in an ordinary error: npm install of that file exits with ZSTD_error_dictionary_wrong."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140242"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T15:04:31Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. A PAX size of Infinity passes tar's check, so tar treats the rest of the archive as that entry's body, and re-packing such an entry throws outside any handler. npm never re-packs entries it read from an archive: it creates archives only with tar.c() over a file list from npm-packlist, which passes a file whose name starts with @ as ./@name, so tar stores it as a file instead of reading it as an archive. npm install of a package tarball with this header fails with TAR_BAD_ARCHIVE and installs nothing, and npm pack of a package holding such an archive as @evil.tar stores it as an ordinary file. No long-running process in the image extracts archives with this tar, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140242"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T15:04:31Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. A PAX size of Infinity passes tar's check, so tar treats the rest of the archive as that entry's body, and re-packing such an entry throws outside any handler. npm never re-packs entries it read from an archive: it creates archives only with tar.c() over a file list from npm-packlist, which passes a file whose name starts with @ as ./@name, so tar stores it as a file instead of reading it as an archive. npm install of a package tarball with this header fails with TAR_BAD_ARCHIVE and installs nothing, and npm pack of a package holding such an archive as @evil.tar stores it as an ordinary file. No long-running process in the image extracts archives with this tar, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140242"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T15:04:31Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. A PAX size of Infinity passes tar's check, so tar treats the rest of the archive as that entry's body, and re-packing such an entry throws outside any handler. npm never re-packs entries it read from an archive: it creates archives only with tar.c() over a file list from npm-packlist, which passes a file whose name starts with @ as ./@name, so tar stores it as a file instead of reading it as an archive. npm install of a package tarball with this header fails with TAR_BAD_ARCHIVE and installs nothing, and npm pack of a package holding such an archive as @evil.tar stores it as an ordinary file. No long-running process in the image extracts archives with this tar, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140242"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T15:04:31Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. A PAX size of Infinity passes tar's check, so tar treats the rest of the archive as that entry's body, and re-packing such an entry throws outside any handler. npm never re-packs entries it read from an archive: it creates archives only with tar.c() over a file list from npm-packlist, which passes a file whose name starts with @ as ./@name, so tar stores it as a file instead of reading it as an archive. npm install of a package tarball with this header fails with TAR_BAD_ARCHIVE and installs nothing, and npm pack of a package holding such an archive as @evil.tar stores it as an ordinary file. No long-running process in the image extracts archives with this tar, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140242"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T15:04:31Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. A PAX size of Infinity passes tar's check, so tar treats the rest of the archive as that entry's body, and re-packing such an entry throws outside any handler. npm never re-packs entries it read from an archive: it creates archives only with tar.c() over a file list from npm-packlist, which passes a file whose name starts with @ as ./@name, so tar stores it as a file instead of reading it as an archive. npm install of a package tarball with this header fails with TAR_BAD_ARCHIVE and installs nothing, and npm pack of a package holding such an archive as @evil.tar stores it as an ordinary file. No long-running process in the image extracts archives with this tar, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140242"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T15:04:31Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. A PAX size of Infinity passes tar's check, so tar treats the rest of the archive as that entry's body, and re-packing such an entry throws outside any handler. npm never re-packs entries it read from an archive: it creates archives only with tar.c() over a file list from npm-packlist, which passes a file whose name starts with @ as ./@name, so tar stores it as a file instead of reading it as an archive. npm install of a package tarball with this header fails with TAR_BAD_ARCHIVE and installs nothing, and npm pack of a package holding such an archive as @evil.tar stores it as an ordinary file. No long-running process in the image extracts archives with this tar, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140242"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T15:04:31Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 inside npm 11.21.1, inside the npm 12.2.1 that OpenClaw depends on, inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it, and as a dependency that OpenClaw declares and never loads. A PAX size of Infinity passes tar's check, so tar treats the rest of the archive as that entry's body, and re-packing such an entry throws outside any handler. npm never re-packs entries it read from an archive: it creates archives only with tar.c() over a file list from npm-packlist, which passes a file whose name starts with @ as ./@name, so tar stores it as a file instead of reading it as an archive. npm install of a package tarball with this header fails with TAR_BAD_ARCHIVE and installs nothing, and npm pack of a package holding such an archive as @evil.tar stores it as an ordinary file. No long-running process in the image extracts archives with this tar, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140242"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T15:04:31Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1 and inside pnpm 11.28.7, where only pnpm's bundled node-gyp loads it. A PAX size of Infinity passes tar's check, so tar treats the rest of the archive as that entry's body, and re-packing such an entry throws outside any handler. npm never re-packs entries it read from an archive: it creates archives only with tar.c() over a file list from npm-packlist, which passes a file whose name starts with @ as ./@name, so tar stores it as a file instead of reading it as an archive. npm install of a package tarball with this header fails with TAR_BAD_ARCHIVE and installs nothing, and npm pack of a package holding such an archive as @evil.tar stores it as an ordinary file. No long-running process in the image extracts archives with this tar, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140242"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/mcp-server-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T15:04:31Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.18.0, whose bundled tar the image replaces with it. A PAX size of Infinity passes tar's check, so tar treats the rest of the archive as that entry's body, and re-packing such an entry throws outside any handler. npm never re-packs entries it read from an archive: it creates archives only with tar.c() over a file list from npm-packlist, which passes a file whose name starts with @ as ./@name, so tar stores it as a file instead of reading it as an archive. npm install of a package tarball with this header fails with TAR_BAD_ARCHIVE and installs nothing, and npm pack of a package holding such an archive as @evil.tar stores it as an ordinary file. No long-running process in the image extracts archives with this tar, so an attacker can only make the install of their own package fail."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-140242"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.22"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-02T15:04:31Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1. A PAX size of Infinity passes tar's check, so tar treats the rest of the archive as that entry's body, and re-packing such an entry throws outside any handler. npm never re-packs entries it read from an archive: it creates archives only with tar.c() over a file list from npm-packlist, which passes a file whose name starts with @ as ./@name, so tar stores it as a file instead of reading it as an archive. npm install of a package tarball with this header fails with TAR_BAD_ARCHIVE and installs nothing, and npm pack of a package holding such an archive as @evil.tar stores it as an ordinary file. No long-running process in the image extracts archives with this tar, so an attacker can only make the install of their own package fail."
     },
     {
       "vulnerability": {

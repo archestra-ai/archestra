@@ -162,6 +162,27 @@ async function continueWithOrganization(value = "my-org") {
 }
 
 describe("CopilotOrganizationConnectDialog", () => {
+  it("asks for the GitHub and the organization, in the setup stepper", async () => {
+    render(<CopilotOrganizationConnectDialog open onOpenChange={vi.fn()} />);
+
+    const stepper = within(
+      screen.getByRole("list", { name: "Setup progress" }),
+    );
+    for (const label of ["Organization", "GitHub App", "Access"])
+      expect(stepper.getByText(label)).toBeInTheDocument();
+    expect(screen.getByLabelText("GitHub URL")).toHaveValue(
+      "https://github.com",
+    );
+    const field = screen.getByLabelText("Organization");
+    expect(field).toHaveAttribute("placeholder", "acme");
+    expect(field).toHaveAccessibleDescription(
+      "The GitHub organization with the Copilot plan.",
+    );
+    // The step holds only the field; what the App may do comes with the App.
+    expect(screen.queryByText("What this allows")).toBeNull();
+    expect(screen.queryByText(/Copilot requests/)).toBeNull();
+  });
+
   it("shows the backend's organization error, shortened, in place of the help line", async () => {
     vi.mocked(useCheckCopilotGithubOrganization).mockReturnValue({
       ...mutation(),
@@ -227,6 +248,24 @@ describe("CopilotOrganizationConnectDialog", () => {
     );
     await user.click(screen.getByRole("button", { name: "Check again" }));
     expect(fromCredential.mutate).toHaveBeenCalledTimes(2);
+  });
+
+  it("goes to Access once a picked App connects, with only who may use it", async () => {
+    vi.mocked(useConnectCopilotGithubAppCredential).mockReturnValue(
+      mutation(installed) as never,
+    );
+    const user = await continueWithOrganization();
+    await user.click(
+      screen.getByRole("button", { name: /Use an App I already have/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "Use this App" }));
+
+    expect(screen.getByText("Access picker")).toBeInTheDocument();
+    expect(screen.queryByText(/models/)).toBeNull();
+    expect(screen.queryByText(/Claude or Gemini/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
   });
 
   it("registers a new App with the shared manifest rows", async () => {
@@ -407,6 +446,50 @@ describe("CopilotOrganizationConnectDialog", () => {
     expect(screen.getByLabelText("GitHub URL")).toBeDisabled();
   });
 
+  it("installs a new App made from Access onto the connected key", async () => {
+    vi.mocked(useConnectCopilotGithubAppCredential).mockReturnValue(
+      mutation(installed) as never,
+    );
+    vi.mocked(usePendingCopilotGithubApp).mockReturnValue({
+      data: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof usePendingCopilotGithubApp>);
+    const install = mutation({ status: "waiting" });
+    vi.mocked(useInstallCopilotGithubApp).mockReturnValue(install as never);
+    const user = await continueWithOrganization();
+    await user.click(
+      screen.getByRole("button", { name: /Use an App I already have/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "Use this App" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(
+      screen.getByRole("button", { name: /Create a new GitHub App/ }),
+    );
+    // The install row's Check again asks the backend to finish the install.
+    vi.mocked(usePendingCopilotGithubApp).mockReturnValue({
+      data: {
+        account: "my-org",
+        accountUrl: "https://github.com/my-org",
+        name: "My Org Copilot 2",
+        htmlUrl: "https://github.com/apps/my-org-copilot-2",
+        installUrl:
+          "https://github.com/apps/my-org-copilot-2/installations/new",
+      },
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof usePendingCopilotGithubApp>);
+    vi.spyOn(window, "open").mockReturnValue(null);
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(
+      screen.getByRole("button", { name: /Create a new GitHub App/ }),
+    );
+    await user.click(screen.getByRole("button", { name: /Install on GitHub/ }));
+    await user.click(screen.getByRole("button", { name: /Check again/ }));
+    expect(install.mutate).toHaveBeenCalledWith(
+      { replaceKeyId: "key-1" },
+      expect.anything(),
+    );
+  });
+
   it("reconnects at the App step with the key's own organization", async () => {
     const user = userEvent.setup();
     const fromCredential = mutation(installed);
@@ -450,6 +533,25 @@ describe("CopilotOrganizationConnectDialog", () => {
       expect.anything(),
     );
   });
+  it("shows the just-connected App on the App step after going back from Access", async () => {
+    vi.mocked(useConnectCopilotGithubAppCredential).mockReturnValue(
+      mutation(installed) as never,
+    );
+    const user = await continueWithOrganization();
+    await user.click(
+      screen.getByRole("button", { name: /Use an App I already have/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "Use this App" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+
+    expect(
+      screen.getByRole("link", { name: "My Org Copilot" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Continue" }),
+    ).toBeInTheDocument();
+  });
+
   it("takes an optional name, the default named after the organization's name on GitHub", async () => {
     const fromCredential = mutation(installed);
     vi.mocked(useConnectCopilotGithubAppCredential).mockReturnValue(
@@ -499,6 +601,25 @@ describe("CopilotOrganizationConnectDialog", () => {
       expect.objectContaining({ name: "Copilot" }),
       expect.anything(),
     );
+  });
+
+  it("says what the App may do in one line under the three ways to get it", async () => {
+    const user = await continueWithOrganization();
+
+    expect(
+      screen.getByText(
+        /The App can only make Copilot requests, billed to my-org/,
+      ),
+    ).toHaveTextContent(
+      "The App can only make Copilot requests, billed to my-org. Set a spending cap in Cost Management.",
+    );
+    expect(
+      screen.getByRole("link", { name: "Cost Management" }),
+    ).toHaveAttribute("href", "/llm/limits");
+    await user.click(
+      screen.getByRole("button", { name: /Use an App I already have/ }),
+    );
+    expect(screen.queryByText(/can only make Copilot requests/)).toBeNull();
   });
 });
 

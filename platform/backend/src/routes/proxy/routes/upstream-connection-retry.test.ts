@@ -266,7 +266,7 @@ describe("upstream connection retry over HTTP", () => {
   test("bills the successful attempt without inheriting failed-attempt overage", async () => {
     failure = "first-event";
     failedAttemptOverage = true;
-    config.llmCost.subscriptionAutodetect = true;
+    config.usage.subscriptionAutodetect = true;
     const response = await send(true, "sk-ant-oat-test-subscription");
     expect(response.statusCode).toBe(200);
     await app.close();

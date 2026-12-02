@@ -15,15 +15,14 @@ To forward **Audit** events to your SIEM, configure [audit log export](/docs/adm
 
 ## What Gets Logged
 
-**Logs** shows every type on one timeline, newest first. Click a type's tile to see only that type and its own filters, and scroll to go further back.
+**Logs** has a tab for each type, newest first. Each tab has its own filters.
 
-| Type | One row per | Open a row for |
+| Tab | One row per | Open a row for |
 | --- | --- | --- |
 | **LLM Proxy** | Session: agent, model, tokens, spend | The whole conversation. **Export JSON** saves it. |
 | **MCP Gateway** | Tool call: tool, gateway, account used, result | The arguments and the full result |
 | **Audit** | Change: who, what, when, and if it succeeded | The values before and after, the source IP, and any admin acting as someone else |
 | **Guardrails** | Request to a service used by [Guardrails](/docs/agents/guardrails): service, tool, outcome. Or a [yell](/docs/agents/guardrails/policies#yells): the report, who sent it, and whether it is resolved | The service request and reply, or the whole report |
-| **Client connections** | Connection event: a client app connected, was authorized, refreshed its token, or disconnected | Who connected which app to which gateway, and when |
 
 Open an **LLM Proxy** session to see every request and the MCP tool calls it triggered on one timeline; select a row for its timing, tokens, cost, conversation, and raw request and response. Requests handled by an [auto router](/docs/llm-proxy/auto-routing) are marked **auto→** and open to an **Auto routing** panel showing the router, tier scores, chosen model, and estimated savings. An **MCP Gateway** tool call shows where it sat in its session, or nearby calls from the same caller when it is not linked to one. Timing measures request processing before the log is saved, including the full stream for LLM requests. Older records may have no timing.
 
@@ -32,8 +31,6 @@ When your coding agent [hands a task to a Remote Agent](/docs/agents/runtime/han
 If a model response stream ends cleanly before its provider reports token counts, the request still appears in the session with any response received so far. Its token count shows **Unknown** rather than zero; zero means the provider actually reported zero.
 
 A session's **Status** shows **Failed** when a request failed or a Chat turn ended in an error, even if every request row looks healthy. The session page lists those errors under **Failed turns**, as the user saw them, and marks the last request before each one **Turn failed**. **Export JSON** includes them.
-
-To see who has connected agents and how much each is used, see [Adoption](/docs/insights/adoption).
 
 ## Keep Prompts Out of the Logs
 
@@ -55,14 +52,11 @@ By default, logs keep the conversation text but not the images, audio, and files
 
 Each type has its own permission. Its `read` action shows your own records, and its `admin` action shows everyone's.
 
-| Type | Your own | Everyone's |
+| Tab | Your own | Everyone's |
 | --- | --- | --- |
 | LLM Proxy, MCP Gateway | [`log:read`](/docs/reference/permissions#log:read) | [`log:admin`](/docs/reference/permissions#log:admin) |
 | Guardrails | [`guardrailsLog:read`](/docs/reference/permissions#guardrailsLog:read) | [`guardrailsLog:admin`](/docs/reference/permissions#guardrailsLog:admin) |
-| Client connections | [`clientConnection:read`](/docs/reference/permissions#clientConnection:read) | [`clientConnection:admin`](/docs/reference/permissions#clientConnection:admin) |
 | Audit | [`auditLog:read`](/docs/reference/permissions#auditLog:read) | [`auditLog:admin`](/docs/reference/permissions#auditLog:admin) |
-
-With [`clientConnection:read`](/docs/reference/permissions#clientConnection:read) alone, **Client connections** lists only your own connect and disconnect events. **Adoption** covers every member, so it needs [`clientConnection:admin`](/docs/reference/permissions#clientConnection:admin).
 
 Sharing an agent or a gateway with someone does not let them read its logs.
 

@@ -241,5 +241,5 @@ A failed test names what went wrong and, where the error makes it clear, what to
 
 What to know:
 
-- A failed scheduled export shows the same message on its row in **Costs & Limits → FinOps Export**.
+- A failed scheduled export shows the same message on its row in **Cost Management → FinOps Export**.
 - A test runs on a web pod and exports run on a worker pod. When tests pass and exports fail, check that the worker pods sign in as the same identity.

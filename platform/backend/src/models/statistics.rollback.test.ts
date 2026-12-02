@@ -218,6 +218,9 @@ describe("StatisticsModel", () => {
     expect(overview.totalTokens).toBe(427);
     expect(users.data[0].billedCost).toBe(0);
     expect(users.data[0].subscriptionCost).toBeCloseTo(4, 5);
+    // One of the two requests was on a subscription, whatever it cost.
+    expect(users.data[0].requests).toBe(2);
+    expect(users.data[0].subscriptionRequests).toBe(1);
     const breakdown = await StatisticsModel.getMyUsageBreakdown({
       timeframe: "24h",
       userId: user.id,

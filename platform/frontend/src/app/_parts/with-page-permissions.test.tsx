@@ -145,7 +145,7 @@ describe("WithPagePermissions", () => {
         isTeamAdmin,
         isTeamAdminPending: false,
       } as ReturnType<typeof useTeamLimitAccess>);
-      renderAt("/llm/costs");
+      renderAt("/usage");
       if (opens) expect(screen.getByText("Page content")).toBeVisible();
       else expect(screen.queryByText("Page content")).not.toBeInTheDocument();
     },
@@ -154,13 +154,11 @@ describe("WithPagePermissions", () => {
   it.each([
     [{ log: ["read"] }, "/logs", true],
     [{ guardrailsLog: ["read"] }, "/logs", true],
-    [{ clientConnection: ["read"] }, "/logs", true],
     [{ auditLog: ["read"] }, "/logs", true],
     [{ guardrailsLog: ["read"] }, "/consults/logs/yells/yell-1", true],
     [{ log: ["read", "admin"] }, "/consults/logs/yells/yell-1", false],
     [{ guardrailsPolicy: ["read"] }, "/logs", false],
-    [{ clientConnection: ["admin"] }, "/connections/logs", true],
-    [{ clientConnection: ["read"] }, "/connections/logs", false],
+    [{ usage: ["read"] }, "/usage", true],
     [{ guardrailsLog: ["read"] }, "/consults/logs", true],
     [{ log: ["read"] }, "/consults/logs", false],
   ] as [Permissions, string, boolean][])(

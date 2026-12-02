@@ -1,5 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { usePermissionMap } from "@/lib/auth/auth.query";
+import { useFeature } from "@/lib/config/config.query";
 import { usePathname, useSearchParams } from "@/lib/navigation";
 import { LogsSectionLayout } from "./logs-section-layout";
 
@@ -50,5 +52,49 @@ describe("LogsSectionLayout", () => {
     expect(screen.queryAllByRole("link", { name: "MCP Gateway" })).toHaveLength(
       0,
     );
+  });
+
+  it("keeps the header for a sibling segment's list route", () => {
+    // Each segment passes its own list path, so /mcp/logs is a detail route to
+    // the LLM layout and a list route to its own.
+    vi.mocked(usePathname).mockReturnValue("/mcp/logs");
+
+    render(
+      <LogsSectionLayout listPath="/mcp/logs">
+        <div>mcp list</div>
+      </LogsSectionLayout>,
+    );
+
+    expect(screen.getByRole("heading", { name: "Logs" })).toBeVisible();
+  });
+
+  it("orders the tabs by the request's path: proxy, gateway, guardrails, then audit", () => {
+    vi.mocked(usePathname).mockReturnValue("/llm/logs");
+    vi.mocked(useFeature).mockReturnValue(true);
+    vi.mocked(usePermissionMap).mockReturnValue({
+      "/consults/logs": true,
+      "/audit/logs": true,
+    });
+
+    render(
+      <LogsSectionLayout listPath="/llm/logs">
+        <div>list content</div>
+      </LogsSectionLayout>,
+    );
+
+    const tabs = screen
+      .getAllByRole("link")
+      .map((link) => link.textContent)
+      .filter((name) =>
+        ["LLM Proxy", "MCP Gateway", "Guardrails", "Audit"].includes(
+          name ?? "",
+        ),
+      );
+    expect([...new Set(tabs)]).toEqual([
+      "LLM Proxy",
+      "MCP Gateway",
+      "Guardrails",
+      "Audit",
+    ]);
   });
 });

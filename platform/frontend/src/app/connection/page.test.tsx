@@ -768,21 +768,22 @@ describe("ConnectPage (no connect request)", () => {
   );
 
   it.each([true, false])(
-    "shows the Statistics link only to client connection admins (%s)",
+    "shows the Statistics link only to usage readers (%s)",
     (allowed) => {
       vi.mocked(useHasPermissions).mockImplementation(
         (permissions) =>
           ({
-            data: permissions.clientConnection?.includes("admin")
-              ? allowed
-              : false,
+            data: permissions.usage?.includes("read") ? allowed : false,
           }) as ReturnType<typeof useHasPermissions>,
       );
       mockOrganization({});
       render(<ConnectionPage />);
       const link = screen.queryByRole("link", { name: "Statistics" });
       if (allowed) {
-        expect(link).toHaveAttribute("href", "/connections/logs");
+        expect(link).toHaveAttribute(
+          "href",
+          "/usage?timeframe=30d&metric=sessions&group=agent&split=person&chart=bars&view=summary&columns=split&sort=total&direction=desc&rows=15",
+        );
       } else {
         expect(link).not.toBeInTheDocument();
       }

@@ -28,14 +28,13 @@ What to know:
 - Automated runs, with no signed-in person, use only the agents you selected.
 - For long coding tasks, pick a subagent with a [dedicated runtime](/docs/agents/runtime).
 
-
 ![Subagents configured with Weighted round robin across Claude Code, Codex, and OpenCode runtime subagents](/docs/automated_screenshots/agents-subagents_runtime-delegation.webp)
 
 ## Agent Runtime Routing
 
 When several [dedicated runtime](/docs/agents/runtime) subagents are assigned to an agent, by default the model chooses the subagent to delegate work to.
 
-**Agent Runtime Delegation** setting allows to configure routing to subagent runtimes on both parent agents and [MCP Gateways](/docs/mcp/gateway#subagents):
+The **Agent Runtime Delegation** setting configures routing to subagent runtimes on both parent agents and [MCP Gateways](/docs/mcp/gateway#subagents):
 
 - **Direct:** (default) the model picks which subagent to call.
 - **Round robin:** rotates runs evenly.

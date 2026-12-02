@@ -503,7 +503,7 @@ function groupByDay(rows: LogEvent[]) {
 }
 
 const DESCRIPTION =
-  "Every request, tool call, guardrail decision, connection and admin change in one place.";
+  "Every request, tool call, guardrail decision and admin change in one place.";
 
 // Only fields the search really matches, so the hint is a promise.
 const SEARCH_PLACEHOLDER: Record<LogSource | "all", string> = {

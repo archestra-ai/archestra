@@ -76,17 +76,14 @@ Required permissions:
 
 ## Off, Observe, and Enforce
 
-You don't have to turn Guardrails straight to full blocking on day one. Under **Settings → Guardrails**, **Guardrails mode** lets you pick one of three modes:
+You don't have to start with full blocking on day one. Under **Settings → Guardrails**, choose one of three modes:
 
-- **Off:** your policy isn't applied.
-- **Observe:** every call is checked and labeled, but Archestra approves remedies for the agent so work keeps moving. Use this to see what your policy would catch before you start blocking people. Calls that no remedy can lift (such as tools marked `blocked`) are still refused.
-- **Enforce:** a blocked call waits until the agent or a person applies a remedy. Saving your first policy switches Guardrails to Enforce unless you already picked a mode.
+- **Off:** Guardrails are turned off.
+- **Observe:** Archestra checks every tool call and logs what would have been blocked, without stopping the agent. Use this to test a new policy on real traffic before you start blocking people. Tools explicitly marked `blocked` are still blocked.
+- **Enforce:** Calls that break your policy wait until a person approves them or the agent works around the restriction. Saving your first policy turns on Enforce unless you already picked a mode.
 
-Two other settings sit right below the mode:
+If you run background agents with [Agent Runtime](/docs/agents/runtime) where no one is watching the screen, set **Approvals** to **Automatic in Agent Runtime** so they don't pause waiting for a click. For sensitive actions that should always require a human sign-off, even in Observe, add them under **Approvals that need a person**.
 
-- **Approvals:** who answers when Enforce needs a person's sign-off: **Ask the person**, **Automatic in Agent Runtime** (unattended runs), or **Always automatic**.
-- **Approvals that need a person:** specific marks that always wait for a person, even in Observe or with automatic approvals on. Tools tagged `enforced` in your policy behave the same way.
-
-A session keeps the mode it started with, and its subagents and forks follow it. Switching between Observe and Enforce takes effect on new sessions.
+Mode changes apply to new sessions.
 
 **Next:** Check how to [manage your policy](/docs/agents/guardrails/policies) to cover more tools, [test your policy](/docs/agents/guardrails/policies#validating-the-policy), and [deal with agents stuck because of the policy](/docs/agents/guardrails/policies#yells).

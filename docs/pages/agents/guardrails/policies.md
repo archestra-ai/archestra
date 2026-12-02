@@ -81,7 +81,6 @@ Open a report and click **Investigate in chat**. The agent compares the report w
 
 What to know:
 
-- A yell only reports. It never lets a blocked call through and never turns Guardrails off for the session.
 - Reports stay in your deployment unless you [enable external diagnostic forwarding](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_YELL_FORWARDING_ENABLED) to the shared OpenAPPA reporting service. To turn reports off, set [`ARCHESTRA_OPENAPPA_YELL_ENABLED=false`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_YELL_ENABLED).
 
 Required permissions:

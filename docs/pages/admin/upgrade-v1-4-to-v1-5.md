@@ -44,8 +44,9 @@ Usage and client activity:
 
 ## Guardrails
 
-If you use Guardrails on v1.4.18 or later with Break the glass settings, check three things:
+If you use Guardrails on v1.4.18 or later with Break the glass settings:
 
-- **Waivers and `X-Archestra-Unattended` are removed:** if you set [`ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE=allow`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE) or **Other blocked calls → Waive the block**, refused calls stay refused after the upgrade and your deployment runs in [Enforce](/docs/agents/guardrails#off-observe-and-enforce). To keep agents moving while you tune your policy, switch **Guardrails mode** to **Observe** under **Settings → Guardrails** once the rollout finishes. Clients sending `X-Archestra-Unattended` no longer get automatic approvals; only Agent Runtime runs count as unattended.
-- **Rolling upgrade:** wait until every replica runs v1.5 before switching Guardrails to **Observe** or changing approval settings. If you already run with [`ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE) set to `unattended` or `everywhere`, upgrade all replicas at once (for example with `archestra.deploymentStrategy.type: Recreate`), because v1.4 replicas cannot continue sessions started by v1.5 under those settings.
-- **Rollback to v1.4:** before any v1.4 replica takes traffic, switch **Guardrails mode** from **Observe** back to **Enforce** or **Off**. v1.4 treats a saved `observe` mode as waiving every block. Start new sessions after rolling back.
+- **If you used [`ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE=allow`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_SOFT_BLOCK_MODE) (or Waive the block):** v1.5 no longer waives blocked calls. Switch **Guardrails mode** to **Observe** under **Settings → Guardrails** once the upgrade finishes.
+- **If you sent `X-Archestra-Unattended`:** this header is removed. Only [Agent Runtime](/docs/agents/runtime) runs count as unattended.
+- **Rolling upgrade:** wait until all replicas run v1.5 before changing Guardrails settings. If [`ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE`](/docs/admin/deployment/configuration#ARCHESTRA_OPENAPPA_HUMAN_APPROVAL_MODE) is `unattended` or `everywhere`, upgrade all replicas at once (for example `archestra.deploymentStrategy.type: Recreate`).
+- **Rolling back to v1.4:** switch **Guardrails mode** off **Observe** first, because v1.4 treats `observe` as waiving every block. Start new sessions after rolling back.

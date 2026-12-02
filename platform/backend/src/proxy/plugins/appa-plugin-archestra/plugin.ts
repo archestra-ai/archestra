@@ -2431,6 +2431,10 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       // The answer stays in this subagent's own conversation; its parent
       // reads the runtime's notice and decides.
       if (outcome.kind === "deferred") return { decision: "release" };
+      // A busy hold is not a ruling: a call is still open, so nothing crossed
+      // and the runtime's reply stays its own, as a native child's does.
+      if (outcome.kind === "held" && outcome.busy)
+        return { decision: "release" };
       if (outcome.kind === "held")
         return { decision: "replace", responseText: outcome.reason };
       return outcome.value === context.responseText

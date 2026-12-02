@@ -641,7 +641,7 @@ export const CHANNEL_BINDINGS = {
   ],
 } as const;
 
-/** Monthly budgets on Cost Controls → Limits, by the kind of record they apply to. */
+/** Monthly budgets on Cost Management → Limits, by the kind of record they apply to. */
 export const LIMITS = [
   { entity: "organization", name: "id", dollars: 2500 },
   { entity: "teams", name: "Platform Engineering", dollars: 800 },
@@ -675,8 +675,7 @@ export const USAGE = [
 ] as const;
 
 /**
- * Coding clients members set up through the Connect page, for Adoption and the
- * Client connections type in Logs. Sofia and Daniel set up nothing, so
+ * Coding clients members set up through the Connect page, for Usage. Sofia and Daniel set up nothing, so
  * Coverage shows who has not connected; Marcus's Cursor makes no calls, so he
  * is connected but inactive. Times count back from the capture, inside the
  * three days the Logs page reads; `disconnectedHoursAgo` adds a disconnect.

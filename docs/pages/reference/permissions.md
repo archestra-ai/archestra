@@ -23,7 +23,7 @@ Admin holds every permission, including user management, roles, and organization
 
 ### Platform Admin
 
-Platform Admin holds every permission except `log:admin`, `guardrailsLog:admin`, `clientConnection:admin`, `auditLog:admin`, and `member:impersonate`. It manages users, roles, settings, and resources, but sees only its own logs, Guardrails records, client connections, and audit records and cannot sign in as another member. Because of [No Privilege Escalation](/docs/admin/access-control#no-privilege-escalation), it cannot grant a role that holds the withheld permissions.
+Platform Admin holds every permission except `log:admin`, `guardrailsLog:admin`, `auditLog:admin`, and `member:impersonate`. It manages users, roles, settings, and resources, but sees only its own logs, Guardrails records, client connections, and audit records and cannot sign in as another member. Because of [No Privilege Escalation](/docs/admin/access-control#no-privilege-escalation), it cannot grant a role that holds the withheld permissions.
 
 ### Editor
 
@@ -41,7 +41,7 @@ Full access to core resources, but cannot change organization settings or manage
 | LLM Virtual Keys | `read`, `create` |
 | LLM Models | `read`, `update` |
 | LLM Limits | `read`, `create`, `update`, `delete` |
-| LLM Cost Analytics | `read` |
+| Usage | `read` |
 | MCP Gateways | `read`, `create`, `delete` |
 | MCP Registry | `read`, `create` |
 | MCP Server Installations | `read`, `create`, `update`, `delete` |
@@ -52,7 +52,6 @@ Full access to core resources, but cannot change organization settings or manage
 | Projects | `read`, `create`, `update`, `delete` |
 | LLM & MCP Logs | `read` |
 | Guardrails Logs | `read` |
-| Client Connections | `read` |
 | API Keys | `read`, `create`, `delete` |
 | OAuth Clients | `read`, `create` |
 | Users | `read` |
@@ -124,17 +123,15 @@ Each granular role grants one slice of the permissions below, so you can give a 
 | LLM | Virtual Key Writer | `fixed:llm-virtual-keys:writer` | `llmVirtualKey:read`, `llmVirtualKey:create` |
 | LLM | Model Reader | `fixed:llm-models:reader` | `llmModel:read` |
 | LLM | Model Writer | `fixed:llm-models:writer` | `llmModel:read`, `llmModel:update` |
-| LLM Costs & Limits | Cost Reader | `fixed:llm-costs:reader` | `llmCost:read` |
+| LLM Costs & Limits | Usage Reader | `fixed:llm-costs:reader` | `usage:read` |
 | LLM Costs & Limits | Limit Reader | `fixed:llm-limits:reader` | `llmLimit:read` |
 | LLM Costs & Limits | Limit Writer | `fixed:llm-limits:writer` | `llmLimit:read`, `llmLimit:create`, `llmLimit:update`, `llmLimit:delete` |
 | LLM Costs & Limits | Cost Export Reader | `fixed:cost-exports:reader` | `costExport:read` |
 | LLM Costs & Limits | Cost Export Writer | `fixed:cost-exports:writer` | `costExport:read`, `costExport:create`, `costExport:update`, `costExport:delete` |
-| Logs & Audit | Log Reader | `fixed:logs:reader` | `log:read`, `guardrailsLog:read`, `clientConnection:read` |
-| Logs & Audit | Log Admin | `fixed:logs:admin` | `log:read`, `log:admin`, `guardrailsLog:read`, `guardrailsLog:admin`, `clientConnection:read`, `clientConnection:admin` |
+| Logs & Audit | Log Reader | `fixed:logs:reader` | `log:read`, `guardrailsLog:read` |
+| Logs & Audit | Log Admin | `fixed:logs:admin` | `log:read`, `log:admin`, `guardrailsLog:read`, `guardrailsLog:admin` |
 | Logs & Audit | Guardrails Log Reader | `fixed:yells:reader` | `guardrailsLog:read` |
 | Logs & Audit | Guardrails Log Admin | `fixed:yells:admin` | `guardrailsLog:read`, `guardrailsLog:admin` |
-| Logs & Audit | Client Connection Reader | `fixed:client-connections:reader` | `clientConnection:read` |
-| Logs & Audit | Client Connection Admin | `fixed:client-connections:admin` | `clientConnection:read`, `clientConnection:admin` |
 | Logs & Audit | Audit Log Reader | `fixed:audit-log:reader` | `auditLog:read` |
 | Logs & Audit | Audit Log Admin | `fixed:audit-log:admin` | `auditLog:read`, `auditLog:admin` |
 | Users & Teams | User Reader | `fixed:users:reader` | `member:read` |
@@ -214,7 +211,7 @@ A [custom role](/docs/admin/access-control#custom-roles) can hold any of these p
 | <span id="llmLimit:create"></span>`llmLimit:create` | Create new usage limits |
 | <span id="llmLimit:update"></span>`llmLimit:update` | Modify existing usage limits |
 | <span id="llmLimit:delete"></span>`llmLimit:delete` | Remove usage limits |
-| <span id="llmCost:read"></span>`llmCost:read` | View organization-wide LLM usage cost statistics and analytics |
+| <span id="usage:read"></span>`usage:read` | View organization-wide usage: what models cost, and how much agents and connected clients are used |
 | <span id="costExport:read"></span>`costExport:read` | View scheduled cost exports and their run status |
 | <span id="costExport:create"></span>`costExport:create` | Schedule cost exports to a blob provider |
 | <span id="costExport:update"></span>`costExport:update` | Change, pause, resume, and run cost exports |
@@ -247,8 +244,6 @@ A [custom role](/docs/admin/access-control#custom-roles) can hold any of these p
 | <span id="log:admin"></span>`log:admin` | View every LLM and MCP log in your organization (also requires Read) |
 | <span id="guardrailsLog:read"></span>`guardrailsLog:read` | View the Guardrails consults and yells of your own sessions, and resolve those yells |
 | <span id="guardrailsLog:admin"></span>`guardrailsLog:admin` | View and resolve every Guardrails consult and yell in your organization (also requires Read) |
-| <span id="clientConnection:read"></span>`clientConnection:read` | View the connection events of your own coding clients and agents |
-| <span id="clientConnection:admin"></span>`clientConnection:admin` | View every member's connection events, and Adoption: who has connected and how much each client is used (also requires Read) |
 | <span id="auditLog:read"></span>`auditLog:read` | View audit log records of your own administrative actions |
 | <span id="auditLog:admin"></span>`auditLog:admin` | View every audit event in your organization (also requires Read) |
 

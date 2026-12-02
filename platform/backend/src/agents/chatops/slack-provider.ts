@@ -138,6 +138,14 @@ class SlackProvider implements ChatOpsProvider {
     defaultTtl: TimeInMs.Hour,
   });
   /**
+   * Whether a Slack user id is a person (true) or a bot (false), as users.info
+   * reported it. Decides who sent a message that carries an app's `bot_id`.
+   */
+  private userIsPersonCache = new LRUCacheManager<boolean>({
+    maxSize: 1000,
+    defaultTtl: TimeInMs.Hour,
+  });
+  /**
    * The suggested prompts last set per DM, so reopening the Messages tab does
    * not re-send an unchanged list on every open.
    */
@@ -522,8 +530,23 @@ class SlackProvider implements ChatOpsProvider {
       this.channelDescriptionCache.delete(event.channel);
     }
 
-    // Skip bot messages to avoid loops
-    if (event.bot_id || event.subtype === "bot_message") {
+    // Skip bot messages to avoid loops. An app that posts with a person's
+    // user token also stamps its `bot_id` on the message, but the sender is
+    // still that person, so such a message is handled like a typed one.
+    if (
+      event.subtype === "bot_message" ||
+      (event.bot_id && !(await this.isPostedByPersonThroughApp(event)))
+    ) {
+      logger.debug(
+        {
+          channelId: event.channel,
+          messageTs: event.ts,
+          botId: event.bot_id,
+          userId: event.user,
+          subtype: event.subtype,
+        },
+        "[SlackProvider] Skipping bot message",
+      );
       return null;
     }
 
@@ -1219,6 +1242,28 @@ class SlackProvider implements ChatOpsProvider {
         text: slackThreadMessageText(message),
       }));
 
+      // A message an app posted with a person's user token carries the
+      // app's `bot_id`, but it is that person's message.
+      const personThroughAppIds = new Set<string>();
+      await Promise.all(
+        [
+          ...new Set(
+            trimmedMessages
+              .filter((msg) => msg.bot_id && msg.user)
+              .map((msg) => msg.user as string),
+          ),
+        ].map(async (userId) => {
+          const sample = trimmedMessages.find(
+            (msg) => msg.bot_id && msg.user === userId,
+          );
+          if (sample && (await this.isPostedByPersonThroughApp(sample))) {
+            personThroughAppIds.add(userId);
+          }
+        }),
+      );
+      const isBotMessage = (msg: { bot_id?: string; user?: string }) =>
+        Boolean(msg.bot_id) && !(msg.user && personThroughAppIds.has(msg.user));
+
       // Keep text-less USER messages that carry downloadable files: a
       // screenshot posted alone is a turn the model must know about — its
       // file is either delivered or surfaced as skipped by the manager. Bot
@@ -1230,7 +1275,7 @@ class SlackProvider implements ChatOpsProvider {
           msg.ts &&
           msg.ts !== params.excludeMessageId &&
           (msg.text ||
-            (!msg.bot_id &&
+            (!isBotMessage(msg) &&
               msg.user !== this.botUserId &&
               (msg.files as SlackFile[] | undefined)?.some(
                 (f) => f.url_private_download || f.url_private,
@@ -1242,7 +1287,8 @@ class SlackProvider implements ChatOpsProvider {
         ...new Set(
           filtered
             .filter(
-              (msg) => msg.user && !msg.bot_id && msg.user !== this.botUserId,
+              (msg) =>
+                msg.user && !isBotMessage(msg) && msg.user !== this.botUserId,
             )
             .map((msg) => msg.user as string),
         ),
@@ -1265,7 +1311,7 @@ class SlackProvider implements ChatOpsProvider {
         // under its own name, like a person.
         const isFromBot = this.botId
           ? msg.bot_id === this.botId || msg.user === this.botUserId
-          : Boolean(msg.bot_id) || msg.user === this.botUserId;
+          : isBotMessage(msg) || msg.user === this.botUserId;
         const otherBot = msg as {
           bot_profile?: { name?: string };
           username?: string;
@@ -1273,8 +1319,8 @@ class SlackProvider implements ChatOpsProvider {
         const otherBotName = otherBot.bot_profile?.name ?? otherBot.username;
         const senderName = isFromBot
           ? msg.user || "Unknown"
-          : msg.bot_id
-            ? otherBotName || msg.bot_id
+          : isBotMessage(msg)
+            ? otherBotName || (msg.bot_id as string)
             : userNameMap.get(msg.user as string) || msg.user || "Unknown";
 
         return {
@@ -1351,6 +1397,52 @@ class SlackProvider implements ChatOpsProvider {
         "[SlackProvider] Failed to get user email",
       );
       return null;
+    }
+  }
+
+  /**
+   * Whether a message that carries a `bot_id` was sent by a person: an app
+   * (n8n, Zapier, a script) posting with that person's user token. Slack keeps
+   * `user` as the person and adds the posting app's `bot_id`. A bot posting as
+   * itself has a bot user in `user`, or none.
+   *
+   * Anything Slack does not confirm as a person counts as a bot, so a failed
+   * lookup can't let two bots answer each other.
+   */
+  private async isPostedByPersonThroughApp(message: {
+    user?: string;
+    bot_id?: string;
+  }): Promise<boolean> {
+    const userId = message.user;
+    if (
+      !userId ||
+      userId === SLACKBOT_USER_ID ||
+      userId === this.botUserId ||
+      this.siblingBotUserIds.has(userId) ||
+      // This bot's own app never posts for a person.
+      (this.botId && message.bot_id === this.botId)
+    ) {
+      return false;
+    }
+
+    const cached = this.userIsPersonCache.get(userId);
+    if (cached !== undefined) return cached;
+    if (!this.client) return false;
+
+    try {
+      const { user } = await this.client.users.info({ user: userId });
+      // An unconfirmed answer is not cached, so the next message asks again.
+      if (!user) return false;
+      const isPerson =
+        user.is_bot === false && !user.is_workflow_bot && !user.deleted;
+      this.userIsPersonCache.set(userId, isPerson);
+      return isPerson;
+    } catch (error) {
+      logger.debug(
+        { error: errorMessage(error), userId },
+        "[SlackProvider] Could not tell whether a message's sender is a person",
+      );
+      return false;
     }
   }
 
@@ -3073,6 +3165,8 @@ const MARKDOWN_BLOCK_CHAR_LIMIT = 12_000;
 
 // assistant.threads.setSuggestedPrompts takes at most four prompts.
 const SLACK_MAX_SUGGESTED_PROMPTS = 4;
+/** Slackbot's user id, the same in every workspace. users.info reports it as not a bot. */
+const SLACKBOT_USER_ID = "USLACKBOT";
 
 /**
  * The context lines that close a reply: an even-more-subtle hint (e.g. the

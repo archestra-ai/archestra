@@ -146,7 +146,7 @@ test("counts distinct active users beyond a roster page and self-scopes without 
     (await app.inject({ url: "/api/statistics/costs" })).json().activeUsers,
   ).toBe(52);
   const role = await makeCustomRole(organizationId, {
-    permission: { llmCost: ["read"] },
+    permission: { usage: ["read"] },
   });
   await MemberModel.updateRole(user.id, organizationId, role.role);
   const response = await app.inject({ url: "/api/statistics/costs" });
@@ -319,7 +319,7 @@ test("without member:read, agent and credential breakdowns cover only the caller
   });
 
   const role = await makeCustomRole(organizationId, {
-    permission: { llmCost: ["read"] },
+    permission: { usage: ["read"] },
   });
   await MemberModel.updateRole(user.id, organizationId, role.role);
   expect(await breakdowns()).toEqual({

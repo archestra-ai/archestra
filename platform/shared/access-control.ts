@@ -46,7 +46,7 @@ export const allAvailableActions: Record<Resource, Action[]> = {
   // frozen at creation and never gained the new action.
   llmModel: ["read", "update"],
   llmLimit: ["read", "create", "update", "delete"],
-  llmCost: ["read"],
+  usage: ["read"],
   costExport: ["read", "create", "update", "delete"],
 
   // MCP
@@ -68,9 +68,6 @@ export const allAvailableActions: Record<Resource, Action[]> = {
   // `log`, so triaging Guardrails does not also open every member's LLM and
   // MCP logs.
   guardrailsLog: ["read", "admin"],
-  // "read" shows the connection events of your own clients; "admin" shows
-  // every member's, and the Adoption page built from them.
-  clientConnection: ["read", "admin"],
 
   // Administration (overrides better-auth defaults to add "read" where needed)
   apiKey: ["read", "create", "delete"],
@@ -109,7 +106,7 @@ export const editorPermissions: Record<Resource, Action[]> = {
   llmVirtualKey: ["read", "create"],
   llmModel: ["read", "update"],
   llmLimit: ["read", "create", "update", "delete"],
-  llmCost: ["read"],
+  usage: ["read"],
   // Cost exports send organization-wide spend out of the platform.
   costExport: [],
 
@@ -130,7 +127,6 @@ export const editorPermissions: Record<Resource, Action[]> = {
   // resource's `admin`, reserved for admin-tier roles.
   log: ["read"],
   guardrailsLog: ["read"],
-  clientConnection: ["read"],
 
   // Administration (overrides better-auth defaults to add "read" where needed)
   apiKey: ["read", "create", "delete"],
@@ -173,7 +169,7 @@ export const memberPermissions: Record<Resource, Action[]> = {
   llmVirtualKey: ["read", "create"],
   llmModel: ["read"],
   llmLimit: [],
-  llmCost: [],
+  usage: [],
   costExport: [],
 
   // MCP
@@ -195,7 +191,6 @@ export const memberPermissions: Record<Resource, Action[]> = {
   project: ["read", "create", "update", "delete"],
   log: [],
   guardrailsLog: [],
-  clientConnection: [],
 
   // Administration (overrides better-auth defaults to add "read" where needed)
   apiKey: ["read", "create", "delete"],
@@ -267,10 +262,8 @@ export const adminPermissions: Record<Resource, Action[]> = {
 /**
  * Platform Admin: runs the deployment — full user, role, and settings
  * management — while org-wide log and yell visibility and impersonation stay
- * withheld. They keep log:read / auditLog:read / guardrailsLog:read /
- * clientConnection:read, so their
- * OWN activity stays visible to
- * them. Combined with the no-escalation rule (a role can only be granted by
+ * withheld. They keep log:read / auditLog:read / guardrailsLog:read, so their
+ * OWN activity stays visible to them. Combined with the no-escalation rule (a role can only be granted by
  * someone holding every permission it carries), holders cannot hand
  * themselves or anyone else a role that would widen their visibility.
  */
@@ -279,7 +272,6 @@ export const platformAdminPermissions: Record<Resource, Action[]> = {
   log: ["read"],
   auditLog: ["read"],
   guardrailsLog: ["read"],
-  clientConnection: ["read"],
   member: allAvailableActions.member.filter((a) => a !== "impersonate"),
 };
 
@@ -406,8 +398,8 @@ export const permissionDescriptions: Record<string, string> = {
   "llmLimit:create": "Create new usage limits",
   "llmLimit:update": "Modify existing usage limits",
   "llmLimit:delete": "Remove usage limits",
-  "llmCost:read":
-    "View organization-wide LLM usage cost statistics and analytics",
+  "usage:read":
+    "View organization-wide usage: what models cost, and how much agents and connected clients are used",
   "costExport:read": "View scheduled cost exports and their run status",
   "costExport:create": "Schedule cost exports to a blob provider",
   "costExport:update": "Change, pause, resume, and run cost exports",
@@ -462,10 +454,6 @@ export const permissionDescriptions: Record<string, string> = {
     "View the Guardrails consults and yells of your own sessions, and resolve those yells",
   "guardrailsLog:admin":
     "View and resolve every Guardrails consult and yell in your organization (also requires Read)",
-  "clientConnection:read":
-    "View the connection events of your own coding clients and agents",
-  "clientConnection:admin":
-    "View every member's connection events, and Adoption: who has connected and how much each client is used (also requires Read)",
   "accessPolicies:read": "View access policies for all resource types",
   "accessPolicies:update":
     "Edit access policies and grant access across all resource types",
@@ -696,14 +684,6 @@ export const requiredEndpointPermissionsMap: Partial<
   // A reference for the member's own cleanup prompt; the handler takes a
   // browser session only.
   [RouteId.GetDisconnectReference]: {},
-  // Who connected which agent is per-employee activity, so the org-wide log
-  // of it takes org-wide log visibility (admin tier) plus reading members.
-  // clientConnection:read shows the caller's own events; :admin, everyone's.
-  [RouteId.GetConnectedClientLog]: { clientConnection: ["read"] },
-  // The same per-employee activity, summarized per member.
-  [RouteId.GetAgentAdoption]: { clientConnection: ["admin"] },
-  [RouteId.GetAgentAdoptionUsage]: { clientConnection: ["admin"] },
-  [RouteId.GetAgentAdoptionMembers]: { clientConnection: ["admin"] },
   /**
    * Existence check for a connected remote, used by the Claude Code startup
    * guard on machines with no session. Returns only ok/missing.
@@ -1460,16 +1440,16 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.ListCostExports]: { costExport: ["read"] },
   [RouteId.CreateCostExport]: {
     costExport: ["create"],
-    llmCost: ["read"],
+    usage: ["read"],
   },
   [RouteId.UpdateCostExport]: {
     costExport: ["update"],
-    llmCost: ["read"],
+    usage: ["read"],
   },
   [RouteId.DeleteCostExport]: { costExport: ["delete"] },
   [RouteId.RunCostExport]: {
     costExport: ["update"],
-    llmCost: ["read"],
+    usage: ["read"],
   },
   [RouteId.UpdateKnowledgeSettings]: {
     organizationSettings: ["update"],
@@ -1597,27 +1577,27 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetUserToken]: {},
   [RouteId.GetUserTokenValue]: {},
   [RouteId.RotateUserToken]: {},
-  // Handlers require llmCost:read, or scope a team admin to the teams they
+  // Handlers require usage:read, or scope a team admin to the teams they
   // administer (see services/cost-access.ts).
   [RouteId.GetTeamStatistics]: {},
-  [RouteId.GetModelUsage]: { llmCost: ["read"] },
+  [RouteId.GetModelUsage]: { usage: ["read"] },
   [RouteId.GetMyModelUsage]: {},
-  [RouteId.GetProxyCostStatistics]: { llmCost: ["read"] },
+  [RouteId.GetProxyCostStatistics]: { usage: ["read"] },
   [RouteId.GetAgentStatistics]: {
-    llmCost: ["read"],
+    usage: ["read"],
   },
   [RouteId.GetModelStatistics]: {
-    llmCost: ["read"],
+    usage: ["read"],
   },
   // Per-user usage is employee-level data, so the route additionally checks
   // `member:read` at request time: callers without it see only their own usage
   // rather than the whole org (see the GetUserStatistics handler).
   [RouteId.GetUserStatistics]: {
-    llmCost: ["read"],
+    usage: ["read"],
   },
   // Deliberately open to any authenticated user: it reports only the caller's
   // own usage, so it needs no permission over other people's data. This is what
-  // keeps the Costs page useful to someone without `llmCost:read`, who sees the
+  // keeps the Costs page useful to someone without `usage:read`, who sees the
   // personal summary and none of the organization-wide charts.
   [RouteId.GetMyStatistics]: {},
   // Open for the same reason as GetMyStatistics: it explains the caller's own
@@ -1628,40 +1608,43 @@ export const requiredEndpointPermissionsMap: Partial<
   // the routes resolve the same visibility the Apps page and the skills list use,
   // so cost reporting never lists an app or skill the caller has no access to.
   [RouteId.GetAppStatistics]: {
-    llmCost: ["read"],
+    usage: ["read"],
     app: ["read"],
   },
   [RouteId.GetSkillStatistics]: {
-    llmCost: ["read"],
+    usage: ["read"],
     skill: ["read"],
   },
   [RouteId.GetOverviewStatistics]: {
-    llmCost: ["read"],
+    usage: ["read"],
   },
   // Same team admin scoping as GetTeamStatistics.
   [RouteId.GetCostStatistics]: {},
   [RouteId.GetCostSavingsStatistics]: {
-    llmCost: ["read"],
+    usage: ["read"],
   },
   // Grouped usage reporting. Like GetUserStatistics, the routes additionally
   // require member:read before returning anyone else's usage, and app/skill
   // usage narrow to the apps and skills the caller can see.
   [RouteId.GetMcpToolCallUsage]: {
-    llmCost: ["read"],
+    usage: ["read"],
   },
   // Same organization-wide totals as GetTeamStatistics and
   // GetProxyCostStatistics, cut finer. Like GetProxyCostStatistics, a
   // credential breakdown narrows to the caller's own usage without member:read,
   // since a virtual key can be one person's own (see the handler).
   [RouteId.GetLlmUsage]: {
-    llmCost: ["read"],
+    usage: ["read"],
   },
+  // Agents built in the app and connected clients. Like GetLlmUsage, the
+  // handler narrows to the caller's own usage without member:read.
+  [RouteId.GetAgentUsage]: { usage: ["read"] },
   [RouteId.GetAppUsage]: {
-    llmCost: ["read"],
+    usage: ["read"],
     app: ["read"],
   },
   [RouteId.GetSkillUsage]: {
-    llmCost: ["read"],
+    usage: ["read"],
     skill: ["read"],
   },
   // Secrets Routes
@@ -2323,7 +2306,7 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/llm/model-pools": { llmModel: ["read"] },
   // Intentionally ungated: this page is fixed to the caller's own usage.
   "/llm/usage": {},
-  "/llm/costs": { llmCost: ["read"] },
+  "/usage": { usage: ["read"] },
   "/llm/limits": { llmLimit: ["read"] },
   "/llm/cost-exports": { costExport: ["read"] },
   "/llm/auto-routing": { llmProxy: ["read"] },
@@ -2358,9 +2341,6 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/consults/logs/[id]": { guardrailsLog: ["read"] },
   "/consults/logs/yells/[id]": { guardrailsLog: ["read"] },
   "/audit/logs/[id]": { auditLog: ["read"] },
-  // Shows every member's connections and the adoption built from them.
-  "/connections/logs": { clientConnection: ["admin"] },
-  "/connections/logs/[id]": { clientConnection: ["read"] },
 
   // Knowledge
   "/knowledge/knowledge-bases": { knowledgeSource: ["read"] },
@@ -2412,11 +2392,7 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
  * and the page shows what the caller may read.
  */
 export const alternativePagePermissionsMap: Record<string, Permissions[]> = {
-  "/logs": [
-    { guardrailsLog: ["read"] },
-    { clientConnection: ["read"] },
-    { auditLog: ["read"] },
-  ],
+  "/logs": [{ guardrailsLog: ["read"] }, { auditLog: ["read"] }],
 };
 
 // === Internal helpers

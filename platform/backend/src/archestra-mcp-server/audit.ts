@@ -22,6 +22,7 @@ import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import PluginModel from "@/models/plugin";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import ScheduleTriggerModel from "@/models/schedule-trigger";
 import SkillModel from "@/models/skill";
 import TeamModel from "@/models/team";
@@ -75,9 +76,11 @@ type ArchestraToolAuditSpec = {
    * HTTP registry's `resourceIdSource: "organizationContext"`.
    */
   useOrganizationAsResource?: boolean;
+  /** `args` are the tool's arguments, for a target the id alone does not name. */
   fetchById?: (
     id: string,
     organizationId: string,
+    args: Record<string, unknown>,
   ) => Promise<Record<string, unknown> | null>;
 };
 
@@ -144,7 +147,7 @@ export async function captureToolAuditBefore(params: {
       !spec.action.endsWith(".created")
     ) {
       capture.before = sanitizeAuditSnapshot(
-        await spec.fetchById(capture.targetId, ctx.organizationId),
+        await spec.fetchById(capture.targetId, ctx.organizationId, params.args),
       );
     }
   } catch (err) {
@@ -193,7 +196,7 @@ export async function recordToolAudit(params: {
             resourceId &&
             spec.fetchById
           ? sanitizeAuditSnapshot(
-              await spec.fetchById(resourceId, ctx.organizationId),
+              await spec.fetchById(resourceId, ctx.organizationId, args),
             )
           : null;
 
@@ -454,6 +457,16 @@ const TOOL_AUDIT_SPECS: Record<string, ArchestraToolAuditSpec> = {
   edit_agent: agentEditSpec,
   edit_mcp_gateway: agentEditSpec,
   patch_agent_skill_policy: { ...agentEditSpec, skipUnchanged: true },
+
+  // The policy is named by its scope and the resource type together.
+  update_resource_permissions: {
+    resourceType: "resourcePermissions",
+    action: "resourcePermissions.updated",
+    idFromArgs: (args) => str(args.scope),
+    fetchById: (scope, orgId, args) =>
+      ResourcePermissionPolicyModel.findByIdForAudit(scope, orgId, args),
+    skipUnchanged: true,
+  },
 
   // Teams (incl. membership and external-group mutations — team.updated with
   // the members/externalGroups diff, same as the HTTP child routes).

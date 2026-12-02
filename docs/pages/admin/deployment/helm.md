@@ -130,3 +130,7 @@ Reconnect notification streams to a live replica. An interrupted tool call can a
 For Docker, set the same [shutdown environment variables](/docs/admin/deployment/configuration#shutdown) and allow at least `max(drain, worker timeout) + cleanup + 40` seconds in `docker stop --time` or Compose's `stop_grace_period`.
 
 New companion and agent runtime images are published at `ghcr.io/archestra-ai`. The main platform image remains at `archestra/platform` on Docker Hub; the chart runs its `<version>-slim` tag. If you mirror images internally, mirror that tag, import the release’s companion images from GHCR, and preserve your Helm registry overrides. Existing releases remain at their original addresses.
+
+## Uninstall
+
+`helm uninstall` keeps the bundled database's disk. To start fresh, delete it too, as in [Bundled Database](/docs/admin/deployment/database#bundled-database).

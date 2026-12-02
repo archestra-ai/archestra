@@ -1126,6 +1126,7 @@ class McpClient {
         targetMcpServerId: targetMcpServerId,
         toolCall,
         owner,
+        authInfo,
         encryptedChatContent,
         startedAt,
       });
@@ -1263,6 +1264,7 @@ class McpClient {
               catalogItem,
               targetMcpServerId,
               tokenAuth,
+              authInfo,
               encryptedChatContent,
               startedAt,
               enterpriseTransportCredential,
@@ -1498,6 +1500,7 @@ class McpClient {
               catalogItem,
               targetMcpServerId,
               tokenAuth,
+              authInfo,
               encryptedChatContent,
               startedAt,
               enterpriseTransportCredential,
@@ -1761,6 +1764,7 @@ class McpClient {
               catalogItem,
               targetMcpServerId,
               tokenAuth,
+              authInfo,
               encryptedChatContent,
               startedAt,
               enterpriseTransportCredential,
@@ -2538,6 +2542,7 @@ class McpClient {
           owner,
           error: "Tool is missing catalogId",
           mcpServerName: tool.catalogName || "unknown",
+          authInfo,
           encryptedChatContent,
           startedAt,
         }),
@@ -2555,6 +2560,7 @@ class McpClient {
           owner,
           error: `No catalog item found for tool catalog ID ${tool.catalogId}`,
           mcpServerName: tool.catalogName || "unknown",
+          authInfo,
           encryptedChatContent,
           startedAt,
         }),
@@ -2570,6 +2576,7 @@ class McpClient {
     targetMcpServerId,
     toolCall,
     owner,
+    authInfo,
     encryptedChatContent,
     startedAt,
     serverLookup,
@@ -2577,6 +2584,7 @@ class McpClient {
     targetMcpServerId: string;
     toolCall: CommonToolCall;
     owner: ToolOwner;
+    authInfo?: ToolCallAuthInfo;
     encryptedChatContent?: ToolCallContentDisposition;
     startedAt?: number;
     serverLookup?: ListingServerLookup;
@@ -2604,6 +2612,7 @@ class McpClient {
           owner,
           error: `MCP server not found when getting secrets for MCP server ${targetMcpServerId}`,
           mcpServerName: "unknown",
+          authInfo,
           encryptedChatContent,
           startedAt,
         }),
@@ -3768,7 +3777,9 @@ class McpClient {
     owner: ToolOwner;
     error: string;
     mcpServerName?: string;
-    authInfo?: ToolCallAuthInfo;
+    // Required (though it may be undefined) so no refusal is recorded without
+    // the caller it refused.
+    authInfo: ToolCallAuthInfo | undefined;
     structuredError?: McpToolError;
     encryptedChatContent?: ToolCallContentDisposition;
     startedAt?: number;
@@ -3895,6 +3906,7 @@ class McpClient {
     catalogItem: InternalMcpCatalog;
     targetMcpServerId: string;
     tokenAuth?: TokenAuthContext;
+    authInfo: ToolCallAuthInfo | undefined;
     enterpriseTransportCredential?: ResolvedEnterpriseTransportCredential | null;
     toolCatalogId: string | null;
     toolCatalogName: string | null;
@@ -3916,6 +3928,7 @@ class McpClient {
       catalogItem,
       targetMcpServerId,
       tokenAuth,
+      authInfo,
       enterpriseTransportCredential,
       toolCatalogId,
       toolCatalogName,
@@ -4036,6 +4049,7 @@ class McpClient {
           owner,
           error: authError.message,
           mcpServerName,
+          authInfo,
           structuredError: authError,
           encryptedChatContent,
           startedAt,
@@ -4047,6 +4061,7 @@ class McpClient {
         owner,
         error: retryErrorMsg,
         mcpServerName,
+        authInfo,
         encryptedChatContent,
         startedAt,
       });

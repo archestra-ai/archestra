@@ -14,7 +14,7 @@ FROM dhi.io/node:24.22.3-alpine3.23@sha256:056085462c7ee6d47db4e10ab26a9ff63c6cb
 # Multi-stage build for minimal final image
 # Alpine is pinned to 3.23 (not the floating `-alpine`): 3.24's git and musl
 # are reported vulnerable until 3.24 publishes the fixes 3.23 already has.
-FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:3063a96db5a98dab390a524122d99f01befd26cb5a8a7112509ceeab239f1d6f AS python-builder
+FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:efca22607107f757edbc8e486a850bf6ef47be4c198a0fae1742d71b0db1cb95 AS python-builder
 
 # Install Python build dependencies
 RUN apk add --no-cache \
@@ -120,7 +120,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 # Final stage - minimal runtime image with Python 3.12
-FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:3063a96db5a98dab390a524122d99f01befd26cb5a8a7112509ceeab239f1d6f
+FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:efca22607107f757edbc8e486a850bf6ef47be4c198a0fae1742d71b0db1cb95
 
 # Install runtime dependencies only (npm copied from node-builder stage to avoid Alpine CVE)
 RUN apk add --no-cache \

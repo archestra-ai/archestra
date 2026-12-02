@@ -37,6 +37,7 @@ import {
 } from "@/models";
 import AgentRuntimeTemplateModel from "@/models/agent-runtime-template";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import { initializeObservabilityMetrics } from "@/observability";
 import { getAgentActivationSkills } from "@/services/agent-activation-skills";
 import {
   agentNetworkRuntimeChanged,
@@ -383,6 +384,14 @@ function buildEditLink(agentType: "agent" | "mcp_gateway", id: string): string {
   return `${config.frontendBaseUrl}${EDIT_PATH_BUILDERS[agentType](id)}`;
 }
 
+/** The edit-tool arguments a built-in agent accepts, as PUT /api/agents/:id. */
+const BUILT_IN_AGENT_EDITABLE_ARGS = new Set([
+  "id",
+  "systemPrompt",
+  "llmApiKeyId",
+  "modelId",
+]);
+
 export async function handleCreateResource<
   TArgs extends {
     name: string;
@@ -456,7 +465,10 @@ export async function handleCreateResource<
       existing: null,
     });
 
+    // Initial grants are checked against the id the agent is created with.
+    const resourceId = crypto.randomUUID();
     const createParams: Parameters<typeof AgentModel.create>[0] = {
+      id: resourceId,
       // Without it the model falls back to the first organization.
       organizationId: context.organizationId,
       name: args.name,
@@ -552,7 +564,7 @@ export async function handleCreateResource<
         resource: targetAgentType === "mcp_gateway" ? "mcpGateway" : "agent",
         grants: args.initialGrants,
         target: {
-          id: crypto.randomUUID(),
+          id: resourceId,
           name: args.name,
           authorId: context.userId,
         },
@@ -562,6 +574,8 @@ export async function handleCreateResource<
     const created = await AgentModel.create(createParams, context.userId, {
       initialPermissionGrants: args.initialGrants ?? [],
     });
+    // As on POST /api/agents: new label keys reach metrics only on re-init.
+    await initializeObservabilityMetrics();
     if (created.networkPolicy) {
       syncAgentNetworkRuntimes({
         agentId: created.id,
@@ -845,16 +859,41 @@ export async function handleEditResource<
     if (!context.userId || !context.organizationId) {
       return errorResult(NO_CALLER_MESSAGE);
     }
-    if (!context.userId || !context.organizationId) {
-      return errorResult("user/organization context not available.");
-    }
 
-    const existingAgent = await AgentModel.findById(args.id);
+    // As on PUT /api/agents/:id: looked up as the caller, fenced to the
+    // caller's organization, and refused as not found when the caller cannot
+    // read it, so a refused edit never reveals the agent or its type.
+    const existingAgent = await AgentModel.findById(
+      args.id,
+      context.userId,
+      true,
+    );
     if (
       !existingAgent ||
       existingAgent.organizationId !== context.organizationId
     ) {
       return errorResult(`${toolLabel} not found.`);
+    }
+
+    const checker = await getAgentTypePermissionChecker({
+      userId: context.userId,
+      organizationId: context.organizationId,
+    });
+    try {
+      checker.require(existingAgent.agentType, {
+        action: "update",
+        scope: existingAgent.id,
+      });
+    } catch (error) {
+      try {
+        checker.require(existingAgent.agentType, {
+          action: "read",
+          scope: existingAgent.id,
+        });
+      } catch {
+        return errorResult(`${toolLabel} not found.`);
+      }
+      throw error;
     }
 
     if (existingAgent.agentType !== expectedType) {
@@ -863,14 +902,20 @@ export async function handleEditResource<
       );
     }
 
-    const checker = await getAgentTypePermissionChecker({
-      userId: context.userId,
-      organizationId: context.organizationId,
-    });
-    checker.require(existingAgent.agentType, {
-      action: "update",
-      scope: existingAgent.id,
-    });
+    // As on the route, a built-in agent takes only its prompt and model.
+    if (existingAgent.builtInAgentConfig) {
+      const notEditable = Object.entries(args)
+        .filter(
+          ([field, value]) =>
+            value !== undefined && !BUILT_IN_AGENT_EDITABLE_ARGS.has(field),
+        )
+        .map(([field]) => field);
+      if (notEditable.length > 0) {
+        return errorResult(
+          `Built-in agents only accept changes to ${[...BUILT_IN_AGENT_EDITABLE_ARGS].filter((field) => field !== "id").join(", ")}. Not editable here: ${notEditable.join(", ")}.`,
+        );
+      }
+    }
 
     // Who can reach the record is not editable here: access lives in its
     // permission policy, which the resource permissions API writes on its own.
@@ -955,6 +1000,10 @@ export async function handleEditResource<
 
     if (!updated) {
       return errorResult(`failed to update ${toolLabel}.`);
+    }
+    // As on PUT /api/agents/:id: only labels can bring a new metric label key.
+    if (args.labels !== undefined) {
+      await initializeObservabilityMetrics();
     }
     // A Slack bot of this agent follows its name and icon (best effort).
     void slackAppFactory.syncAgentIdentity(args.id);
@@ -1078,7 +1127,10 @@ async function resolveRuntimeAndModelForWrite(params: {
   runtimeInput: AgentRuntimeToolInput | null | undefined;
   llmApiKeyId: string | null | undefined;
   modelId: string | null | undefined;
-  existing: Pick<Agent, AgentModelField | "modelPoolId"> | null;
+  existing: Pick<
+    Agent,
+    AgentModelField | "modelPoolId" | "builtInAgentConfig"
+  > | null;
 }): Promise<Partial<Pick<Agent, AgentModelField | AgentAccountField>>> {
   const { context, runtimeInput, existing } = params;
   if (
@@ -1141,6 +1193,7 @@ async function resolveRuntimeAndModelForWrite(params: {
     userId: context.userId,
     previous: existing,
     runtime,
+    builtIn: existing?.builtInAgentConfig != null,
     account,
   });
   const { llmApiKeyId, modelId } = account;
@@ -1283,65 +1336,52 @@ async function resolveAgentRuntimeToolInput(params: {
   return AgentRuntimeSchema.parse({ ...started, ...own, ...overrides });
 }
 
+/**
+ * As PUT /api/agents/:id: each knowledge base and connector must be in the
+ * caller's organization and readable by the caller.
+ */
 async function validateKnowledgeAssignments(params: {
-  userId?: string;
-  organizationId?: string;
+  userId: string;
+  organizationId: string;
   knowledgeBaseIds?: string[];
   connectorIds?: string[];
 }) {
-  const { organizationId, knowledgeBaseIds, connectorIds } = params;
+  const { userId, organizationId, knowledgeBaseIds, connectorIds } = params;
+  if (!knowledgeBaseIds?.length && !connectorIds?.length) return;
+  const access =
+    await knowledgeSourceAccessControlService.buildAccessControlContext({
+      userId,
+      organizationId,
+    });
 
-  if (!organizationId) {
-    throw new Error(
-      "organization context not available for knowledge validation",
-    );
-  }
-
-  if (knowledgeBaseIds) {
-    const access = params.userId
-      ? await knowledgeSourceAccessControlService.buildAccessControlContext({
-          userId: params.userId,
-          organizationId,
-        })
-      : null;
-    for (const kbId of knowledgeBaseIds) {
-      const knowledgeBase = await KnowledgeBaseModel.findById(kbId);
-      if (
-        !knowledgeBase ||
-        knowledgeBase.organizationId !== organizationId ||
-        !(access
-          ? knowledgeSourceAccessControlService.canAccessKnowledgeBase(
-              access,
-              knowledgeBase,
-            )
-          : (
-              await knowledgeSourceAccessControlService.filterPublishedToOrganization(
-                {
-                  organizationId,
-                  resource: "knowledgeBase",
-                  sources: [knowledgeBase],
-                  action: "read",
-                },
-              )
-            ).length > 0)
-      ) {
-        throw createValidationError(
-          ["knowledgeBaseIds"],
-          `Knowledge base not found for this organization: ${kbId}`,
-        );
-      }
+  for (const kbId of knowledgeBaseIds ?? []) {
+    const knowledgeBase = await KnowledgeBaseModel.findById(kbId);
+    if (
+      !knowledgeBase ||
+      knowledgeBase.organizationId !== organizationId ||
+      !knowledgeSourceAccessControlService.canAccessKnowledgeBase(
+        access,
+        knowledgeBase,
+      )
+    ) {
+      throw createValidationError(
+        ["knowledgeBaseIds"],
+        `Knowledge base not found for this organization: ${kbId}`,
+      );
     }
   }
 
-  if (connectorIds) {
-    for (const connectorId of connectorIds) {
-      const connector = await KnowledgeBaseConnectorModel.findById(connectorId);
-      if (!connector || connector.organizationId !== organizationId) {
-        throw createValidationError(
-          ["connectorIds"],
-          `Knowledge connector not found for this organization: ${connectorId}`,
-        );
-      }
+  for (const connectorId of connectorIds ?? []) {
+    const connector = await KnowledgeBaseConnectorModel.findById(connectorId);
+    if (
+      !connector ||
+      connector.organizationId !== organizationId ||
+      !knowledgeSourceAccessControlService.canAccessConnector(access, connector)
+    ) {
+      throw createValidationError(
+        ["connectorIds"],
+        `Knowledge connector not found for this organization: ${connectorId}`,
+      );
     }
   }
 }

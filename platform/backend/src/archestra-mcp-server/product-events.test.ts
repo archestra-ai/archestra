@@ -2,10 +2,14 @@ import {
   ARCHESTRA_MCP_SERVER_NAME,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
 } from "@archestra/shared";
-import { beforeEach, describe, expect, test, vi } from "@/test";
+import { vi } from "vitest";
+import { beforeEach, describe, expect, test } from "@/test";
 import { recordProductEvents } from "@/test/product-analytics";
 import type { Agent } from "@/types";
 import { type ArchestraContext, executeArchestraTool } from ".";
+
+// Metric registration needs the server's OpenMetrics registry.
+vi.mock("@/observability");
 
 const toolName = (shortName: string) =>
   `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}${shortName}`;

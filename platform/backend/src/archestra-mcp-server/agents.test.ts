@@ -2,6 +2,7 @@
 
 import {
   ARCHESTRA_MCP_CATALOG_ID,
+  BUILT_IN_AGENT_IDS,
   ARCHESTRA_MCP_SERVER_NAME,
   type ArchestraToolShortName,
   agentRuntimePermissionScope,
@@ -39,6 +40,9 @@ import { grantRoleEverywhere } from "@/test/wildcard-grants";
 import type { Agent } from "@/types";
 import { type ArchestraContext, executeArchestraTool } from ".";
 import { archestraMcpBranding } from "./branding";
+
+// Metric registration needs the server's OpenMetrics registry.
+vi.mock("@/observability");
 
 describe("agent tool execution", () => {
   let testAgent: Agent;
@@ -328,6 +332,77 @@ describe("agent tool execution", () => {
     const text = (result.content[0] as any).text as string;
     expect(text).toContain(`${foreign.id}: not_found`);
     expect(text).toContain(`${local.id}: success`);
+  });
+
+  test("edit_agent changes only the prompt and model of a built-in agent, as the route does", async ({
+    makeAgent,
+  }) => {
+    const builtIn = await makeAgent({
+      name: "Platform Compaction",
+      agentType: "agent",
+      organizationId: mockContext.organizationId,
+      builtInAgentConfig: { name: BUILT_IN_AGENT_IDS.CONTEXT_COMPACTION },
+    });
+    const editTool = `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}edit_agent`;
+
+    const renamed = await executeArchestraTool(
+      editTool,
+      { id: builtIn.id, name: "Renamed" },
+      mockContext,
+    );
+    expect(renamed.isError).toBe(true);
+    expect((renamed.content[0] as any).text).toContain(
+      "Not editable here: name",
+    );
+    expect((await AgentModel.findById(builtIn.id))?.name).toBe(
+      "Platform Compaction",
+    );
+
+    const prompted = await executeArchestraTool(
+      editTool,
+      { id: builtIn.id, systemPrompt: "Summarize briefly." },
+      mockContext,
+    );
+    expect(prompted.isError, JSON.stringify(prompted.content)).toBe(false);
+    expect((await AgentModel.findById(builtIn.id))?.systemPrompt).toBe(
+      "Summarize briefly.",
+    );
+  });
+
+  test("edit_agent answers not found for an agent the caller cannot read", async ({
+    makeAgent,
+    makeCustomRole,
+    makeMember,
+    makeUser,
+  }) => {
+    const owner = await makeUser();
+    await makeMember(owner.id, mockContext.organizationId as string, {
+      role: "admin",
+    });
+    const hidden = await makeAgent({
+      organizationId: mockContext.organizationId,
+      authorId: owner.id,
+      access: "personal",
+      agentType: "agent",
+    });
+    // No agent or gateway permission at all.
+    const role = await makeCustomRole(mockContext.organizationId as string, {
+      permission: { team: ["read"] },
+    });
+    const member = await makeUser();
+    await makeMember(member.id, mockContext.organizationId as string, {
+      role: role.role,
+    });
+
+    const result = await executeArchestraTool(
+      `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}edit_mcp_gateway`,
+      { id: hidden.id, name: "Probe" },
+      { ...mockContext, userId: member.id },
+    );
+    expect(result.isError).toBe(true);
+    // Neither a permission error nor the agent's type.
+    expect((result.content[0] as any).text).toContain("not found");
+    expect((result.content[0] as any).text).not.toContain("agent");
   });
 
   test("create_agent stores the agent's own network policy and edit_agent clears it", async () => {

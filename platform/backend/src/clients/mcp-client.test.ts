@@ -5975,8 +5975,9 @@ describe("McpClient", () => {
             testUser.id,
             "jira-retry-auth-attribution",
           );
-          const { UnauthorizedError } =
-            await import("@modelcontextprotocol/sdk/client/auth.js");
+          const { UnauthorizedError } = await import(
+            "@modelcontextprotocol/sdk/client/auth.js"
+          );
           const controller = new AbortController();
           mockCallTool
             .mockRejectedValueOnce(new UnauthorizedError())
@@ -6029,8 +6030,9 @@ describe("McpClient", () => {
             testUser.id,
             "jira-retry-stopped-attribution",
           );
-          const { UnauthorizedError } =
-            await import("@modelcontextprotocol/sdk/client/auth.js");
+          const { UnauthorizedError } = await import(
+            "@modelcontextprotocol/sdk/client/auth.js"
+          );
           const syncTimeoutMs = config.mcpGateway.toolCallTimeoutMs;
           let now = 1000;
           const clock = vi

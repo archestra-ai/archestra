@@ -8,6 +8,7 @@ import config from "@/config";
 import * as database from "@/database";
 import db, { schema } from "@/database";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
+import OpenAppaSessionModel from "@/models/openappa-session";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import { openappaActor } from "@/openappa/actor";
@@ -15108,6 +15109,129 @@ describe("a teammate send whose call id the client reuses", () => {
       childReturns.mockRestore();
     }
   });
+});
+
+describe("a Grok background command read with the subagent retrieval tool", () => {
+  const sessionId = "grok-background-command";
+  const command = "00000000-0000-4000-8000-0000000000c1";
+  const child = "00000000-0000-4000-8000-0000000000c2";
+  const retainChild = async (organizationId: string) => {
+    const childSessionId = `${sessionId}:child`;
+    await db.insert(schema.openappaSessionsTable).values({
+      organizationId,
+      callerId: "user:user",
+      sessionId: childSessionId,
+      parentId: sessionId,
+      actor: openappaActor(childSessionId),
+      root: openappaActor(sessionId),
+      startDecision: { decision: "ack" },
+    });
+    await OpenAppaSessionModel.retainGrokChildIdentity({
+      organizationId,
+      callerId: "user:user",
+      parentId: sessionId,
+      childSessionId,
+      nativeId: child,
+    });
+  };
+  const scenarios: Record<
+    string,
+    {
+      polled: string;
+      ordinary: boolean;
+      transcriptCommandTasks?: string[];
+      forkOf?: string;
+      arrange?: (organizationId: string) => Promise<unknown>;
+    }
+  > = {
+    "names no child": { polled: command, ordinary: true },
+    "names a child": { polled: child, ordinary: false, arrange: retainChild },
+    "names a child that ran unenforced": {
+      polled: child,
+      ordinary: false,
+      arrange: (organizationId) =>
+        OpenAppaUnenforcedModel.recordCalls({
+          organizationId,
+          sessionId,
+          toolCallIds: ["spawn"],
+          reason: "child",
+          childNativeId: child,
+        }),
+    },
+    "arrives in a fork": {
+      polled: command,
+      ordinary: false,
+      forkOf: "user:user|source",
+    },
+    "names no child beside a memory transcript that names one": {
+      polled: command,
+      ordinary: false,
+      transcriptCommandTasks: [child],
+      arrange: retainChild,
+    },
+  };
+
+  test.for(Object.keys(scenarios))(
+    "its output is an ordinary result only when no task it names can be a child of the session: %s",
+    async (name, { makeOrganization }) => {
+      const scenario = scenarios[name];
+      const organizationId = (await makeOrganization()).id;
+      const context = requestContext({ sessionId, organizationId });
+      context.provider = "xai";
+      context.interactionType = "xai:responses";
+      context.headers = { "x-archestra-agent-id": "grok-build" };
+      trustedOf(context).session = {
+        ...trustedOf(context).session,
+        ...(scenario.forkOf ? { fork_of: scenario.forkOf } : {}),
+      };
+      trustedOf(context).request = {
+        tools: stubRequestTools(),
+        session: {},
+        customTools: new Set(),
+        declaredTools: [{ name: "get_command_or_subagent_output" }],
+        childReturns: {
+          completions: [],
+          transcriptCommandTasks: scenario.transcriptCommandTasks ?? [],
+        },
+      };
+      await scenario.arrange?.(organizationId);
+      const processResults = vi
+        .spyOn(appaService, "processProxyResults")
+        .mockResolvedValue({ toolResultUpdates: {} });
+      const childReturns = vi
+        .spyOn(appaService, "loadChildReturns")
+        .mockResolvedValue([]);
+      const plugin = new AppaPluginArchestra([new AppaGrokAdapter()]);
+      const result = {
+        id: "wait",
+        name: "get_command_or_subagent_output",
+        arguments: { task_ids: [scenario.polled] },
+        content: `=== Task ${scenario.polled} ===\nCommand: sleep 3; echo CMD_OUT\nStatus: completed\nDuration: 3.02s\nExit Code: 0\n\n=== Output ===\nCMD_OUT\n`,
+        isError: false,
+      };
+      try {
+        await plugin.onSessionInit(context);
+        const results = plugin.onToolResults({
+          ...context,
+          toolResults: [result],
+        });
+        if (scenario.ordinary) {
+          expect((await results)?.toolResultUpdates?.wait).toBeUndefined();
+          expect(childReturns).not.toHaveBeenCalled();
+          expect(processResults.mock.calls[0]?.[0].results).toEqual([
+            expect.objectContaining(result),
+          ]);
+        } else {
+          await expect(results).rejects.toMatchObject({ statusCode: 409 });
+          expect(processResults).not.toHaveBeenCalled();
+        }
+        await plugin.onCleanup(context);
+      } finally {
+        processResults.mockRestore();
+        childReturns.mockRestore();
+      }
+    },
+  );
 });
 
 describe("a provider-hosted call refused before any ruling", () => {

@@ -9,26 +9,44 @@ export const GROK_REJECTED_CHILD_RETURN =
   "[appa] The subagent's return was rejected by its protected return contract. No child output was admitted. Report this failure and stop; do not retry or replace the child unless the user requests it.";
 
 type GrokChildOutput = {
+  kind: "subagent";
   id: string;
-  status: "completed" | "running" | "failed" | "cancelled";
+  status: "completed" | "running" | "failed" | "cancelled" | "initializing";
   value?: string;
 };
+type PendingStatus = Exclude<GrokChildOutput["status"], "completed">;
+
+/**
+ * One retrieval tool reads subagents and background shell commands alike. A
+ * command's task carries no child's bytes, so none of its output is a return.
+ */
+type GrokTaskOutput = GrokChildOutput | { kind: "command"; id: string };
 
 const ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const STATUS = "completed|running|failed|cancelled|initializing";
+const WAIT = "wait_all|wait_any|poll";
 const FOOTER = new RegExp(
   `\\n\\n<subagent_result>\\nsubagent_id: (${ID})\\nTo continue this subagent's conversation, use resume_from="\\1"\\.\\n</subagent_result>$`,
 );
 const LAUNCH = new RegExp(
   `^(?:Subagent started in background\\.|Subagent is still running[^\\n]*\\.)\\nsubagent_id: (${ID})(?:\\n|$)`,
 );
-const TASK = new RegExp(`^=== Task (${ID}) ===\\n`);
-const MULTI_TASK = new RegExp(
-  `^--- Task (${ID}) \\[(completed|running|failed|cancelled)\\] ---\\n`,
+// A command moved to the background by its timeout keeps its call id as its
+// task id, so a task id is a native UUID only for a subagent.
+const TASK = /^=== Task ([^\n]+) ===\n/;
+const MULTI_TASK = new RegExp(`^--- Task ([^\\n]+) \\[(${STATUS})\\] ---\\n`);
+const NEXT_MULTI_TASK = new RegExp(
+  `\\n--- Task [^\\n]+ \\[(?:${STATUS})\\] ---\\n`,
 );
 const NATIVE_ID = new RegExp(`^${ID}$`);
+const SINGLE_STATUS = new RegExp(`^Status: (${STATUS})$`, "m");
+const MULTI_OPENING = new RegExp(`^=== Multi-wait \\((${WAIT})\\) ===\\n`);
+const MULTI_ENDING = new RegExp(
+  `\\n\\n(\\d+)\\/(\\d+) tasks completed \\((${WAIT})\\)$`,
+);
 
 /** Native 1.0.70 envelopes contain no authority; the retained ChildEnd does. */
-export function grokChildOutputs(text: string): GrokChildOutput[] | undefined {
+export function grokChildOutputs(text: string): GrokTaskOutput[] | undefined {
   if (Buffer.byteLength(text) > 8 * 1024 * 1024) throw malformed();
   // The host renders admitted values this way. Replays still undergo the
   // same exact-value and native-child checks against retained ChildEnd rows.
@@ -52,7 +70,7 @@ export function grokChildOutputs(text: string): GrokChildOutput[] | undefined {
           const output = record.failed ?? record.completed;
           if (typeof output !== "string" || Object.keys(record).length !== 1)
             throw malformed();
-          return { id, status: "completed", value: output };
+          return { kind: "subagent", id, status: "completed", value: output };
         });
       }
       if (
@@ -66,28 +84,37 @@ export function grokChildOutputs(text: string): GrokChildOutput[] | undefined {
         )
       )
         return [
-          { id: value.subagent_id, status: "completed", value: value.output },
+          {
+            kind: "subagent",
+            id: value.subagent_id,
+            status: "completed",
+            value: value.output,
+          },
         ];
     } catch {
       // Other native envelope parsers below retain their fail-closed behavior.
     }
   }
   const launch = LAUNCH.exec(text);
-  if (launch) return [{ id: launch[1], status: "running" }];
+  if (launch) return [{ kind: "subagent", id: launch[1], status: "running" }];
   if (text.startsWith("=== Multi-wait ")) return multiWaitOutputs(text);
   if (text.startsWith("=== Task ")) {
-    const outputs: GrokChildOutput[] = [];
+    const outputs: GrokTaskOutput[] = [];
     let rest = text;
     while (rest) {
       const header = TASK.exec(rest);
       if (!header) throw malformed();
+      // A command prints arbitrary text, so nothing after its header is framing.
+      if (isCommandTask(rest.slice(header[0].length))) {
+        outputs.push({ kind: "command", id: header[1] });
+        break;
+      }
+      if (!NATIVE_ID.test(header[1])) throw malformed();
       // Each completion's closing frame must precede the next task. Embedded
       // or ambiguous frames fail closed rather than exposing unchecked bytes.
       const next = rest.indexOf("\n\n=== Task ", header[0].length);
       const chunk = next < 0 ? rest : rest.slice(0, next);
-      const status = /^Status: (completed|running|failed|cancelled)$/m.exec(
-        chunk,
-      );
+      const status = SINGLE_STATUS.exec(chunk);
       if (!status) throw malformed();
       if (status[1] === "completed") {
         const delimiter = "\n\n=== Output ===\n";
@@ -101,8 +128,9 @@ export function grokChildOutputs(text: string): GrokChildOutput[] | undefined {
       } else {
         // A live child's partial output has not crossed ChildEnd.
         outputs.push({
+          kind: "subagent",
           id: header[1],
-          status: status[1] as "running" | "failed" | "cancelled",
+          status: status[1] as PendingStatus,
         });
       }
       rest = next < 0 ? "" : rest.slice(next + 2);
@@ -114,23 +142,32 @@ export function grokChildOutputs(text: string): GrokChildOutput[] | undefined {
 }
 
 /** Batched retrieval has different framing from a single task's output. */
-function multiWaitOutputs(text: string): GrokChildOutput[] {
-  const opening = /^=== Multi-wait \((wait_all|wait_any)\) ===\n/.exec(text);
-  const ending =
-    /\n\n(\d+)\/(\d+) tasks completed \((wait_all|wait_any)\)$/.exec(text);
+function multiWaitOutputs(text: string): GrokTaskOutput[] {
+  const opening = MULTI_OPENING.exec(text);
+  const ending = MULTI_ENDING.exec(text);
   if (!opening || !ending || opening[1] !== ending[3]) throw malformed();
-  const outputs: GrokChildOutput[] = [];
+  const outputs: GrokTaskOutput[] = [];
   const seen = new Set<string>();
   let rest = text.slice(opening[0].length, ending.index);
   while (rest) {
     const header = MULTI_TASK.exec(rest);
     if (!header || seen.has(header[1])) throw malformed();
     seen.add(header[1]);
-    const next = rest.indexOf("\n--- Task ", header[0].length);
-    const chunk = rest.slice(header[0].length, next < 0 ? undefined : next);
-    if (!/^Command: \[subagent:[^\]\n]+\][^\n]*\n/.test(chunk))
+    const body = rest.slice(header[0].length);
+    // A command prints arbitrary text, so only a whole entry header ends it.
+    const boundary = isCommandTask(body)
+      ? (NEXT_MULTI_TASK.exec(body)?.index ?? -1)
+      : body.indexOf("\n--- Task ");
+    const next = boundary < 0 ? -1 : header[0].length + boundary;
+    const chunk = boundary < 0 ? body : body.slice(0, boundary);
+    if (isCommandTask(chunk)) {
+      outputs.push({ kind: "command", id: header[1] });
+    } else if (
+      !NATIVE_ID.test(header[1]) ||
+      !/^Command: \[subagent:[^\]\n]+\][^\n]*\n/.test(chunk)
+    ) {
       throw malformed();
-    if (header[2] === "completed") {
+    } else if (header[2] === "completed") {
       const metadata =
         /^Command: \[subagent:[^\]\n]+\][^\n]*\nDuration: [^\n]+\nExit Code: -?\d+\n/.exec(
           chunk,
@@ -142,8 +179,9 @@ function multiWaitOutputs(text: string): GrokChildOutput[] {
     } else {
       // A running or unsuccessful task has no admitted final value.
       outputs.push({
+        kind: "subagent",
         id: header[1],
-        status: header[2] as "running" | "failed" | "cancelled",
+        status: header[2] as PendingStatus,
       });
     }
     rest = next < 0 ? "" : rest.slice(next + 1);
@@ -173,7 +211,15 @@ function completedOutput(text: string): GrokChildOutput | undefined {
     if (meta[1] !== footer[1]) throw malformed();
     value = value.slice(0, meta.index);
   }
-  return { id: footer[1], status: "completed", value };
+  return { kind: "subagent", id: footer[1], status: "completed", value };
+}
+
+/** The CLI heads a subagent's task with its type; any other command line is a shell's. */
+function isCommandTask(afterHeader: string): boolean {
+  return (
+    afterHeader.startsWith("Command: ") &&
+    !afterHeader.startsWith("Command: [subagent:")
+  );
 }
 
 function malformed(): ApiError {

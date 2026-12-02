@@ -484,11 +484,20 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       );
     enterCapturedGuardrailsActivation("active");
     const completions = binding.request.childReturns?.completions ?? [];
+    const otherTasks = otherTaskClaims({
+      binding,
+      results: context.toolResults,
+    });
     binding.unenforcedCalls = await findUnenforcedCalls({
       session: binding.session,
-      childNativeIds: completions.flatMap((completion) =>
-        completion.childNativeId ? [completion.childNativeId] : [],
-      ),
+      childNativeIds: [
+        ...completions.flatMap((completion) =>
+          completion.childNativeId ? [completion.childNativeId] : [],
+        ),
+        // A task presented as no child's may be a child that ran unenforced.
+        ...otherTasks.transcript,
+        ...otherTasks.retrievals.flatMap(({ tasks }) => tasks),
+      ],
       toolCallIds: [
         ...context.toolResults.map((result) => result.id),
         ...completions.flatMap((completion) => [
@@ -3748,9 +3757,11 @@ async function approveChildReturnCarriers(params: {
 }> {
   const completions = params.binding.request.childReturns?.completions ?? [];
   const adapter = params.binding.adapter;
+  const otherTasks = await retrievalsOfOtherTasks(params);
   const nativeResults = params.results.filter(
     (result) =>
       params.binding.request.restoredNoticeCallIds?.has(result.id) !== true &&
+      !otherTasks.has(result.id) &&
       adapter?.isChildCompletionResult?.(result) === true,
   );
   const ignored = new Set<string>();
@@ -3858,11 +3869,7 @@ async function approveChildReturnCarriers(params: {
   const emptyByEnvelope = new Map<string, AppaChildReturnCompletion[]>();
   const rejectedByEnvelope = new Map<string, AppaChildReturnCompletion[]>();
   let rejections: Awaited<ReturnType<typeof loadChildRejections>> | undefined;
-  // A fork carries its source's subagent results, but the runtime retained
-  // them under the source session, so the lookup above finds none of them.
-  const unrecorded = params.binding.session.fork_of
-    ? { reason: FORKED_CHILD_RETURN, recovery: FORKED_CHILD_RETURN_RECOVERY }
-    : { reason: UNRECORDED_CHILD_RETURN };
+  const unrecorded = unrecordedChildReturn(params.binding.session);
   const directSpawnResults = new Set(
     params.results
       .filter((result) =>
@@ -4374,6 +4381,82 @@ function isReportingReviewTool(tool: string | undefined): boolean {
     tool === "yell" ||
     isYellToolShortName(archestraMcpBranding.getToolShortName(tool ?? ""))
   );
+}
+
+/**
+ * Retrieval results about tasks that are none of this session's children: a
+ * background command's output, or the client's word that it knows no such
+ * task. They are ordinary tool results. The client's framing never clears one
+ * on its own: every task it names is checked against the children on record
+ * for this session. A fork's children are on record under its source, so
+ * nothing clears a fork's.
+ */
+async function retrievalsOfOtherTasks(params: {
+  binding: AppaPluginBinding;
+  results: LlmProxyToolResultsContext["toolResults"];
+}): Promise<Set<string>> {
+  const { retrievals, transcript } = otherTaskClaims(params);
+  if (retrievals.length === 0 && transcript.length === 0) return new Set();
+  const { session } = params.binding;
+  const children = session.fork_of
+    ? undefined
+    : new Set([
+        ...(await OpenAppaSessionModel.grokChildNativeIds({
+          organizationId: session.organization_id,
+          parentId: session.session_id,
+          nativeIds: [
+            ...new Set([
+              ...transcript,
+              ...retrievals.flatMap(({ tasks }) => tasks),
+            ]),
+          ],
+        })),
+        ...params.binding.unenforcedCalls.children,
+      ]);
+  const childAmong = (tasks: string[]) =>
+    children ? tasks.find((task) => children.has(task)) : tasks[0];
+  // A transcript's result has no call of its own to refuse.
+  const framedChild = childAmong(transcript);
+  if (framedChild !== undefined)
+    throw childReturnRefusal({
+      ...unrecordedChildReturn(session),
+      callId: undefined,
+      childNativeId: framedChild,
+    });
+  return new Set(
+    retrievals.flatMap(({ resultId, tasks }) =>
+      childAmong(tasks) === undefined ? [resultId] : [],
+    ),
+  );
+}
+
+/** The tasks this request's client presents as no child's, unchecked. */
+function otherTaskClaims(params: {
+  binding: AppaPluginBinding;
+  results: LlmProxyToolResultsContext["toolResults"];
+}): {
+  retrievals: Array<{ resultId: string; tasks: string[] }>;
+  transcript: string[];
+} {
+  return {
+    retrievals: params.results.flatMap((result) => {
+      const tasks = params.binding.adapter?.retrievedOtherTasks?.(result);
+      return tasks ? [{ resultId: result.id, tasks }] : [];
+    }),
+    transcript:
+      params.binding.request.childReturns?.transcriptCommandTasks ?? [],
+  };
+}
+
+// A fork carries its source's subagent results, but the runtime retained
+// them under the source session, so a lookup under the fork finds none of them.
+function unrecordedChildReturn(session: AppaPluginBinding["session"]): {
+  reason: string;
+  recovery?: string;
+} {
+  return session.fork_of
+    ? { reason: FORKED_CHILD_RETURN, recovery: FORKED_CHILD_RETURN_RECOVERY }
+    : { reason: UNRECORDED_CHILD_RETURN };
 }
 
 function childReturnRefusal(params: {

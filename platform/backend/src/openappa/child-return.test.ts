@@ -534,7 +534,7 @@ describe("OpenAPPA child-return markers", () => {
 
     expect(body).toEqual(before);
     expect(body.input[1].output).toBe(output);
-    expect(collected).toEqual({ completions: [] });
+    expect(collected).toEqual({ completions: [], transcriptCommandTasks: [] });
   });
 
   test("keeps flat and native Codex namespaces eligible for completion", () => {

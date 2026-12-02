@@ -304,9 +304,14 @@ export class AppaGrokAdapter implements AppaClientAdapter {
     if (pending.length === 1)
       return JSON.stringify({ subagent_id: pending[0][0], status: "running" });
     const launch = text ? grokChildOutputs(text) : undefined;
-    if (launch?.length !== 1 || launch[0].status !== "running")
+    const [child] = launch ?? [];
+    if (
+      launch?.length !== 1 ||
+      child.kind !== "subagent" ||
+      child.status !== "running"
+    )
       return undefined;
-    return JSON.stringify({ subagent_id: launch[0].id, status: "running" });
+    return JSON.stringify({ subagent_id: child.id, status: "running" });
   }
   isChildCompletionResult(result: CommonToolResult): boolean {
     if (
@@ -331,9 +336,36 @@ export class AppaGrokAdapter implements AppaClientAdapter {
     const outputs = text === undefined ? undefined : grokChildOutputs(text);
     // Unknown successful envelopes still require return admission. A CLI
     // format change must never turn child text into an ordinary TaskOutput.
+    // A command's framing is the client's word alone, so it requires it too:
+    // only `retrievedOtherTasks` clears one, against the session's children.
     return outputs
-      ? outputs.some((entry) => entry.status === "completed")
+      ? outputs.some(
+          (entry) => entry.kind === "command" || entry.status === "completed",
+        )
       : true;
+  }
+  retrievedOtherTasks(result: CommonToolResult): string[] | undefined {
+    if (
+      result.namespace ||
+      result.isError ||
+      result.name !== "get_command_or_subagent_output" ||
+      !result.arguments
+    )
+      return undefined;
+    const polled = result.arguments.task_ids;
+    const text = resultText(result.content);
+    // A call that names no task gives nothing to check its result by.
+    if (
+      text === undefined ||
+      argumentRecord(result.content) ||
+      argumentRecord(text) ||
+      !isStringArray(polled) ||
+      polled.length === 0
+    )
+      return undefined;
+    const outputs = grokChildOutputs(text) ?? [];
+    if (outputs.some((entry) => entry.kind === "subagent")) return undefined;
+    return [...polled, ...outputs.map((entry) => entry.id)];
   }
   formatChildReturn(params: {
     childNativeId: string | undefined;
@@ -489,6 +521,12 @@ function argumentRecord(value: unknown): Record<string, unknown> | undefined {
   } catch {
     return undefined;
   }
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) && value.every((entry) => typeof entry === "string")
+  );
 }
 
 function resultText(value: unknown): string | undefined {

@@ -86,6 +86,9 @@ const PLATFORM_CONTAINER_NAME = "archestra-platform";
 /** Callers fired simultaneously at one sleeping deployment. */
 const CONCURRENT_WAKE_CALLERS = 4;
 
+/** Replica count used to prove a wake restores what it found, not 1. */
+const MULTI_REPLICA_COUNT = 2;
+
 /**
  * Retry budget for "call until the server answers". Covers the wake itself
  * (~44 s) plus the fresh pod's own start-up.
@@ -875,6 +878,29 @@ test.describe("MCP idle hibernation - on-demand wake", () => {
     );
   });
 
+  test("calls after a completed wake are served without waking anything a second time", async ({
+    request,
+  }) => {
+    requireRecordedBaseline();
+
+    const before = await readDeploymentFacts();
+    const podsBefore = await runningPodNames();
+    const podCreationsBefore = await podCreationEventUids();
+
+    const first = await callTestTool(request);
+    const second = await callTestTool(request);
+
+    expect(first).toBe(baselineToolText);
+    expect(second).toBe(first);
+    // No spec change (generation), no ReplicaSet churn (no pod created), and
+    // the same pod served both: the wake ran once and stayed done. A wake
+    // that re-armed itself — completeWake not clearing the marker, or the
+    // cached state falling back to "hibernated" — would scale here again.
+    expect(await readDeploymentFacts()).toEqual(before);
+    expect(await newPodCreationsSince(podCreationsBefore)).toBe(0);
+    expect(await runningPodNames()).toEqual(podsBefore);
+  });
+
   test("simultaneous calls to one hibernated deployment share a single wake", async ({
     request,
   }) => {
@@ -1097,6 +1123,44 @@ test.describe("MCP idle hibernation - on-demand wake", () => {
       (atCall.generation ?? 0) + (caughtAnnotated ? 1 : 0),
     );
     expect(await newPodCreationsSince(podCreationsBefore)).toBe(1);
+  });
+
+  test("waking restores the exact replica count the deployment slept with", async ({
+    request,
+  }) => {
+    // Two pods to schedule, two to tear down, a wake, and a scale back to one
+    // — every step a real kubelet timeline.
+    test.setTimeout(480_000);
+    requireRecordedBaseline();
+
+    await scaleOutOfBand(MULTI_REPLICA_COUNT);
+    await waitForPodCount(MULTI_REPLICA_COUNT);
+
+    // hibernate() records whatever the deployment was running in the same
+    // patch as the scale-to-zero, which is the only place the count survives.
+    await putToSleepOutOfBand(MULTI_REPLICA_COUNT);
+
+    await callUntilServing(request);
+
+    // Precisely the count it slept with. A wake that resets to a single
+    // replica silently shrinks every scaled-out MCP server the first time it
+    // idles, and nothing in the product would ever scale it back.
+    await expect
+      .poll(readHibernationShape, {
+        timeout: 60_000,
+        intervals: CLUSTER_POLL_INTERVALS,
+      })
+      .toEqual({
+        replicas: MULTI_REPLICA_COUNT,
+        hibernated: undefined,
+        preHibernationReplicas: undefined,
+      });
+    // And the cluster really runs that many pods, not just asks for them.
+    await waitForPodCount(MULTI_REPLICA_COUNT);
+
+    // Back to the size the rest of this file works at.
+    await restoreRunningDeployment();
+    await waitForPodCount(preHibernationReplicas);
   });
 
   /**

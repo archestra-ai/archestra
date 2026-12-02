@@ -18,6 +18,9 @@ import { getKeycloakJwt } from "../utils";
 import {
   assignWhoamiToolToProfile,
   callMcpTool,
+  getOrgTokenForProfile,
+  initializeMcpSession,
+  listMcpTools,
   makeApiRequest,
   makeMcpGatewayRequestHeaders,
   waitForGatewayIdentityProviderReady,
@@ -209,4 +212,43 @@ test.describe("MCP Gateway - External IdP JWKS Authentication", () => {
       }
     },
   );
+
+  test("should fall through to archestra token when profile has no IdP", async ({
+    request,
+    createAgent,
+    deleteAgent,
+  }) => {
+    // Create a profile WITHOUT an IdP linked
+    // The organization token reaches only gateways the organization may use.
+    const agentResponse = await createAgent(
+      request,
+      `No IdP Test ${Date.now()}`,
+      undefined,
+      [ORGANIZATION_USE_GRANT],
+    );
+    const agent = await agentResponse.json();
+    const profileId = agent.id;
+
+    try {
+      // Assign the tool used by this authentication flow.
+      await assignWhoamiToolToProfile(request, profileId);
+
+      // Get org token - should work since no IdP is configured
+      const archestraToken = await getOrgTokenForProfile(request);
+
+      // Initialize and list tools with archestra token
+      await initializeMcpSession(request, {
+        profileId,
+        token: archestraToken,
+      });
+
+      const tools = await listMcpTools(request, {
+        profileId,
+        token: archestraToken,
+      });
+      expect(tools.length).toBeGreaterThan(0);
+    } finally {
+      await deleteAgent(request, profileId);
+    }
+  });
 });

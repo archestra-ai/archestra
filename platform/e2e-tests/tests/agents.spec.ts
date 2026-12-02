@@ -304,3 +304,165 @@ test(
     }
   },
 );
+
+test("pins MCP gateways as tiles, reloads, and filters", async ({
+  page,
+  request,
+  createAgent,
+  deleteAgent,
+  makeRandomString,
+  goToPage,
+}) => {
+  test.setTimeout(120_000);
+  const prefix = makeRandomString(8, "Pin gateways");
+  const names = [`${prefix} Alpha`, `${prefix} Bravo`, `${prefix} Charlie`];
+  const ids: string[] = [];
+  try {
+    for (const name of names) {
+      const response = await createAgent(request, name, "mcp_gateway");
+      ids.push((await response.json()).id);
+    }
+    const listPath = `/mcp/gateways?name=${encodeURIComponent(prefix)}&pageSize=1&sortBy=name&sortDirection=asc`;
+    await goToPage(page, listPath);
+    await waitForAgentsTable(page);
+    // Pinning is the row's own button, beside Edit and the menu.
+    const pinRow = (name: string) =>
+      page
+        .getByTestId(E2eTestId.AgentsTable)
+        .getByRole("button", { name: `Pin ${name}`, exact: true })
+        .click();
+    await pinRow(names[0]);
+    // The viewer's personal gateway is pinned for them as well, so the
+    // section can be there whatever this test pins; only its own tiles count.
+    const pinnedSection = page.locator("section").filter({
+      has: page.getByRole("heading", { name: "Pinned", exact: true }),
+    });
+    const pinnedTile = (name: string) =>
+      pinnedSection.getByRole("link", { name, exact: true });
+    const ownTiles = pinnedSection.getByRole("link", {
+      name: new RegExp(prefix),
+    });
+    await expect(pinnedTile(names[0])).toBeVisible();
+    // Pinning frees a slot on the ordinary page; the next unpinned gateway appears.
+    await expect(
+      page.getByRole("link", { name: names[1], exact: true }),
+    ).toBeVisible();
+    await pinRow(names[1]);
+    await expect(ownTiles).toHaveText([names[1], names[0]]);
+    await page.reload();
+    await expect(pinnedTile(names[0])).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: names[2], exact: true }),
+    ).toBeVisible();
+
+    // A search applies to pins too; it must not leave unrelated favorites above the results.
+    await goToPage(page, `/mcp/gateways?name=${encodeURIComponent(names[2])}`);
+    await expect(
+      page.getByRole("link", { name: names[2], exact: true }),
+    ).toBeVisible();
+    await expect(ownTiles).toHaveCount(0);
+
+    await goToPage(page, listPath);
+    await pinnedSection
+      .getByRole("button", { name: `Unpin ${names[0]}`, exact: true })
+      .click();
+    await expect(pinnedTile(names[0])).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: names[0], exact: true }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(pinnedTile(names[1])).toBeVisible();
+    await pinnedSection
+      .getByRole("button", { name: `Unpin ${names[1]}`, exact: true })
+      .click();
+    await expect(ownTiles).toHaveCount(0);
+    await page.reload();
+    await expect(
+      page.getByRole("link", { name: names[0], exact: true }),
+    ).toBeVisible();
+    await expect(ownTiles).toHaveCount(0);
+    // Pinning the only row on the last page keeps the remaining list reachable.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await goToPage(page, `${listPath}&page=3`);
+    await waitForAgentsTable(page);
+    await pinRow(names[2]);
+    await expect(pinnedTile(names[2])).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: names[1], exact: true }),
+    ).toBeVisible();
+    await page
+      .getByRole("checkbox", { name: `Select ${names[1]}`, exact: true })
+      .check();
+    await expect(
+      page.getByText("1 gateway selected", { exact: true }).last(),
+    ).toBeVisible();
+  } finally {
+    for (const id of ids) await deleteAgent(request, id);
+  }
+});
+
+test("keeps the shared page header visible while desktop content scrolls", async ({
+  page,
+  goToPage,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await goToPage(page, "/agents");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Agents" }),
+  ).toBeVisible();
+
+  const scrollContainer = page.locator("[data-page-scroll-container]");
+  const pageHeader = page.locator("[data-page-header]");
+  await pageHeader.evaluate((element) => {
+    const content = element.nextElementSibling;
+    if (!content) throw new Error("Page content is missing");
+    const spacer = document.createElement("div");
+    spacer.style.height = "1600px";
+    spacer.style.flexShrink = "0";
+    spacer.setAttribute("aria-hidden", "true");
+    content.append(spacer);
+  });
+  const initialTop = await pageHeader.evaluate(
+    (element) => element.getBoundingClientRect().top,
+  );
+
+  await scrollContainer.evaluate((element) => {
+    element.scrollTop = 1000;
+  });
+
+  await expect
+    .poll(() =>
+      pageHeader.evaluate((element) => element.getBoundingClientRect().top),
+    )
+    .toBe(initialTop);
+});
+
+test("keeps shared page chrome in normal document flow on mobile", async ({
+  page,
+  goToPage,
+}) => {
+  await page.setViewportSize({ width: 390, height: 720 });
+  await goToPage(page, "/agents");
+  const pageHeader = page.locator("[data-page-header]");
+  await expect(pageHeader).toBeVisible();
+  await page.locator("main").evaluate((element) => {
+    const spacer = document.createElement("div");
+    spacer.style.height = "1600px";
+    spacer.style.flexShrink = "0";
+    spacer.setAttribute("aria-hidden", "true");
+    element.append(spacer);
+  });
+  const initialTop = await pageHeader.evaluate(
+    (element) => element.getBoundingClientRect().top,
+  );
+
+  await page.locator("main").evaluate((element) => {
+    element.scrollTop = 600;
+  });
+
+  await expect
+    .poll(() =>
+      pageHeader.evaluate((element) => element.getBoundingClientRect().top),
+    )
+    .toBeLessThan(initialTop);
+});

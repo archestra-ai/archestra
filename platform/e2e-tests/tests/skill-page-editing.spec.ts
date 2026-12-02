@@ -56,6 +56,30 @@ test.describe("Skill page editing", () => {
       await page.request.delete(`${UI_BASE_URL}/api/skills/${skillId}`);
     }
   });
+
+  test("lands an old edit link on the skill's page", async ({
+    page,
+    makeRandomString,
+    goToPage,
+  }) => {
+    const name = makeRandomString(8, "redirected").toLowerCase();
+    const skillId = await createSkill(
+      page,
+      manifest(name, "Reached by an old link.", "Instructions."),
+    );
+
+    try {
+      // `?step=access` named the wizard's second half; the form is one page
+      // now, so the step is dropped and the page is what answers.
+      await goToPage(page, `/skills/${skillId}/edit?step=access`);
+      await expect(page).toHaveURL(new RegExp(`/skills/${skillId}$`));
+      await expect(page.getByLabel("Description")).toHaveValue(
+        "Reached by an old link.",
+      );
+    } finally {
+      await page.request.delete(`${UI_BASE_URL}/api/skills/${skillId}`);
+    }
+  });
 });
 
 async function createSkill(page: Page, content: string): Promise<string> {

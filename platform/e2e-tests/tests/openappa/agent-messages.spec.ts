@@ -197,6 +197,19 @@ test("a later message from the teammate reaches the lead as it is", async ({
   expect(later).not.toContain("[appa]");
 });
 
+test("the same history is admitted again on a retry", async ({
+  request,
+  makeApiRequest,
+}) => {
+  await setEnforcement(makeApiRequest, request, true);
+  for (const attempt of ["first", "second"]) {
+    const response = await sendAs(request, {
+      messages: leadHistory(`${marker}-retry-${attempt}`),
+    });
+    expect(response.status(), await response.text()).toBe(200);
+  }
+});
+
 test("the lead's message to its teammate goes out as the model made it", async ({
   request,
   makeApiRequest,

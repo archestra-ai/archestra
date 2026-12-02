@@ -8,6 +8,31 @@ test.describe(
     tag: ["@quickstart", "@firefox", "@webkit"],
   },
   () => {
+    test("login from localhost succeeds (baseline)", async ({ browser }) => {
+      // storageState: undefined overrides the project-level adminAuthFile
+      // to create a truly unauthenticated context
+      const context = await browser.newContext({ storageState: undefined });
+      const page = await context.newPage();
+
+      try {
+        // Use API-based login to avoid rate limiting issues in CI
+        // (loginViaUi has no retry/backoff for 429 responses)
+        await page.goto(`${UI_BASE_URL}/auth/sign-in`);
+        await loginViaApi(page, ADMIN_EMAIL, ADMIN_PASSWORD);
+
+        // Navigate to verify session is active
+        await page.goto(`${UI_BASE_URL}/`);
+        await page.waitForURL(
+          (url) => !url.pathname.includes("/auth/sign-in"),
+          {
+            timeout: 15_000,
+          },
+        );
+      } finally {
+        await context.close();
+      }
+    });
+
     test("origin error shows helpful message when backend returns 403", async ({
       browser,
     }) => {

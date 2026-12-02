@@ -10,9 +10,52 @@ import { expect, type TestFixtures, test } from "./api-fixtures";
 
 test.describe.configure({ retries: 2 });
 
+// Slow delegation discovery must not block drafting a message.
+const BROWSER_CHECK_ROUTE = "**/api/agents/*/delegations*";
+
 const SETUP_CARD = "Browser Setup Required";
 
 test.describe("Chat browser setup", () => {
+  test("leaves the composer usable while delegation discovery is in flight", async ({
+    page,
+    request,
+    makeApiRequest,
+    syncModels,
+    createAgent,
+  }) => {
+    await ensureWireMockAnthropicChatProvider({
+      request,
+      makeApiRequest,
+      syncModels,
+    });
+
+    const conversationId = await createConversation({
+      request,
+      makeApiRequest,
+      createAgent,
+      agentName: `Browser setup check ${Date.now()}`,
+    });
+
+    await goToChat(page);
+    await expectChatReady(page);
+
+    // Keep discovery pending throughout the composer assertions.
+    await page.route(BROWSER_CHECK_ROUTE, () => {});
+
+    await goToPage(page, `/chat/${conversationId}`);
+
+    // Drafting remains available even when related tooling has not loaded.
+    const textarea = page.getByTestId(E2eTestId.ChatPromptTextarea);
+    await expect(textarea).toBeVisible({ timeout: 15_000 });
+    await expect(textarea).toBeEditable();
+    await textarea.fill("typed while the browser check was still running");
+    await expect(textarea).toHaveValue(
+      "typed while the browser check was still running",
+    );
+
+    await expect(page.getByText(SETUP_CARD)).toHaveCount(0);
+  });
+
   test("keeps the composer usable with Playwright tools and no personal browser installation", async ({
     page,
     request,

@@ -75,9 +75,9 @@ class EnterpriseTierService {
     const envFlag = config.enterpriseFeatures.core;
     const coreActive = this.isCoreActive();
     const knowledgeBaseActive = this.isKnowledgeBaseActive();
-    // Communicate everywhere except the silent enterprise-license case
-    // (env flag set + team has crossed the small-team threshold).
-    const communicate = !(envFlag && !smallTeam);
+    // A licensed deployment never sees the free-tier notice, whatever its
+    // user count: it is not on the free tier.
+    const communicate = !envFlag;
     return {
       userCount: this.userCount,
       threshold: SMALL_TEAM_THRESHOLD,

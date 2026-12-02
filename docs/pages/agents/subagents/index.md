@@ -32,9 +32,9 @@ What to know:
 
 ## Agent Runtime Routing
 
-When several [dedicated runtime](/docs/agents/runtime) subagents are assigned to an agent, by default the model chooses the subagent to delegate work to.
+When several subagents are assigned with [dedicated runtimes](/docs/agents/runtime), the user or the model has to explicitly select a subagent to call.
 
-The **Agent Runtime Delegation** setting configures routing to subagent runtimes on both parent agents and [MCP Gateways](/docs/mcp/gateway#subagents):
+The **Agent Runtime Delegation** setting configures routing rules for subagent runtime hand-offs on both parent agents and [MCP Gateways](/docs/mcp/gateway#subagents):
 
 - **Direct:** (default) the model picks which subagent to call.
 - **Round robin:** rotates runs evenly.

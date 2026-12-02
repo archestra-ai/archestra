@@ -651,23 +651,6 @@ export const SHOTS: Shot[] = [
     prepare: showGuardrailsEnforced,
   },
   {
-    asset: "automated_screenshots/platform-openappa_batteries",
-    route: () => "/openappa/batteries",
-  },
-  {
-    asset: "automated_screenshots/agents-guardrails-policies_battery-dialog",
-    route: () => "/openappa/batteries?battery=github",
-    viewport: { width: 1440, height: 1000 },
-    prepare: async (page) => {
-      await page.getByRole("button", { name: "Preview source" }).waitFor();
-      // Drop the dialog's initial focus ring on Preview source.
-      await page.evaluate(() =>
-        (document.activeElement as HTMLElement | null)?.blur(),
-      );
-    },
-    target: (page) => page.getByRole("dialog"),
-  },
-  {
     asset: "automated_screenshots/platform-openappa_policy",
     // The file workspace, which the Policy tab does not open yet.
     route: () => "/openappa/policy/workspace",
@@ -690,19 +673,6 @@ export const SHOTS: Shot[] = [
     },
   },
   {
-    asset: "automated_screenshots/platform-openappa_validations",
-    // The file workspace, which the Policy tab does not open yet.
-    route: () => "/openappa/policy/workspace",
-    prepare: async (page) => {
-      // The first validation, open in the editor with its last run's result.
-      await page
-        .getByRole("button", { name: /\.appa/ })
-        .first()
-        .click();
-      await page.getByTestId("validation-status").waitFor();
-    },
-  },
-  {
     asset: "automated_screenshots/insights-adoption_usage",
     fixedTime: true,
     // The seeded calls fall in the same thirty days as Costs.
@@ -722,15 +692,6 @@ export const SHOTS: Shot[] = [
     viewport: { width: 1440, height: 760 },
     prepare: async (page) => {
       await page.getByText("Priya Raman").first().waitFor();
-    },
-  },
-  {
-    asset: "automated_screenshots/platform-openappa_yells",
-    route: () => "/logs?type=guardrails&record=yell",
-    prepare: async (page) => {
-      await page
-        .getByText("Blocked from opening an issue in acme/sdk")
-        .waitFor();
     },
   },
 ];

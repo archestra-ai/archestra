@@ -1,5 +1,5 @@
 {
-  "id": "5d5bb3ab-75ad-4a2f-9134-1e2f306a3716",
+  "id": "35aa9ebc-2382-48cc-87d7-5e71ed265cb1",
   "prevId": "d2e89487-4f11-4a37-a71f-e8c0ae6a1609",
   "version": "7",
   "dialect": "postgresql",
@@ -12839,6 +12839,38 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.agent_usage_rollup_dirty": {
+      "name": "agent_usage_rollup_dirty",
+      "schema": "",
+      "columns": {
+        "hour": {
+          "name": "hour",
+          "type": "timestamp",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "settle_after": {
+          "name": "settle_after",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.interaction_billing": {
       "name": "interaction_billing",
       "schema": "",
@@ -19186,6 +19218,12 @@
         },
         "agent_usage_from": {
           "name": "agent_usage_from",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "agent_usage_through": {
+          "name": "agent_usage_through",
           "type": "timestamp",
           "primaryKey": false,
           "notNull": false

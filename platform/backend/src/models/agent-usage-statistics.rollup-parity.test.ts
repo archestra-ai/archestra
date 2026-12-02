@@ -82,31 +82,38 @@ describe("agent usage over the hourly rollups", () => {
       // Too recent to be rolled: always read raw.
       { agent: built, user: alice, hoursAgo: 0.05, session: "recent" },
     ];
+    const made: { id: string }[] = [];
     for (const request of requests)
-      await makeInteraction(request.agent.id, {
-        createdAt: at(request.hoursAgo),
-        userId: request.user.id,
-        sessionId: request.session,
-        externalAgentId: request.externalAgentId,
-        source: request.source,
-      });
+      made.push(
+        await makeInteraction(request.agent.id, {
+          createdAt: at(request.hoursAgo),
+          userId: request.user.id,
+          sessionId: request.session,
+          externalAgentId: request.externalAgentId,
+          source: request.source,
+        }),
+      );
     // Two first requests at the same instant: the lower id counts.
     const tie = at(12);
+    const tied: { id: string; userId: string | null }[] = [];
     for (const user of [alice, bob])
-      await makeInteraction(built.id, {
-        createdAt: tie,
-        userId: user.id,
-        sessionId: "tie",
-      });
+      tied.push(
+        await makeInteraction(built.id, {
+          createdAt: tie,
+          userId: user.id,
+          sessionId: "tie",
+        }),
+      );
+    const tieWinner = tied.reduce((a, b) => (a.id < b.id ? a : b)).userId;
 
     const call = (
       values: Partial<typeof schema.mcpToolCallsTable.$inferInsert>,
     ) =>
-      db.insert(schema.mcpToolCallsTable).values({
-        mcpServerName: "github",
-        method: "tools/call",
-        ...values,
-      });
+      db
+        .insert(schema.mcpToolCallsTable)
+        .values({ mcpServerName: "github", method: "tools/call", ...values })
+        .returning()
+        .then(([row]) => row);
     // Older than every interaction: rolling starts from it.
     await call({ agentId: built.id, userId: alice.id, createdAt: at(75) });
     await call({
@@ -115,15 +122,18 @@ describe("agent usage over the hourly rollups", () => {
       runId: "run-1",
       createdAt: at(50),
     });
+    const gatewayCalls: { id: string }[] = [];
     for (const hoursAgo of [20.4, 20.1, 3])
-      await call({
-        agentId: gateway.id,
-        userId: hoursAgo === 3 ? bob.id : alice.id,
-        source: "api",
-        authMethod: "oauth",
-        oauthClientId: client.clientId,
-        createdAt: at(hoursAgo),
-      });
+      gatewayCalls.push(
+        await call({
+          agentId: gateway.id,
+          userId: hoursAgo === 3 ? bob.id : alice.id,
+          source: "api",
+          authMethod: "oauth",
+          oauthClientId: client.clientId,
+          createdAt: at(hoursAgo),
+        }),
+      );
     await call({
       agentId: gateway.id,
       userId: bob.id,
@@ -175,15 +185,72 @@ describe("agent usage over the hourly rollups", () => {
 
     const raw = await read();
     expect(raw[2].byDay.totals).toMatchObject({ sessions: 6, toolCalls: 8 });
+    // Each session counts once, for whoever sent its first in-range request
+    // in this organization: in 24h, "straddles" is Bob's (23h), "shared" is
+    // Bob's (2.2h; the earlier request is another organization's), "client"
+    // is Bob's, "recent" Alice's, and "tie" goes to the lower request id.
+    const bySender = async (timeframe: StatisticsTimeFrame) => {
+      const usage = await AgentUsageStatisticsModel.getUsage({
+        timeframe,
+        organizationId: org.id,
+        groupBy: ["userId"],
+      });
+      return Object.fromEntries(
+        usage.data
+          .filter((row) => row.sessions > 0)
+          .map((row) => [row.userId, row.sessions]),
+      );
+    };
+    const expected24h = { [alice.id]: 1, [bob.id]: 3 };
+    if (tieWinner) expected24h[tieWinner] += 1;
+    expect(await bySender("24h")).toEqual(expected24h);
+    const kinds = await AgentUsageStatisticsModel.getUsage({
+      timeframe: "30d",
+      organizationId: org.id,
+      groupBy: ["kind"],
+    });
+    expect(
+      Object.fromEntries(kinds.data.map((row) => [row.kind, row.toolCalls])),
+    ).toEqual({ agent: 3, client: 5 });
 
     await drain();
     const rolled = await rolledRows();
     expect(rolled.sessions).toBeGreaterThan(0);
     // Every organization's calls, but only `tools/call` and rolled hours.
     expect(rolled.toolCalls).toBe(8);
-    expect((await LlmUsageRollupModel.window("30d"))?.served).toMatchObject({
-      agentUsageFrom: expect.any(String),
-    });
+    expect(
+      (await LlmUsageRollupModel.window("30d"))?.served?.agentUsage,
+    ).not.toBeNull();
+    expect(await read()).toEqual(raw);
+    expect(await bySender("24h")).toEqual(expected24h);
+
+    // Changes to rolled hours are read from raw rows until recomputed. Moving
+    // a call and a request by a millisecond marks their hours and keeps every
+    // number.
+    const straddles = made[requests.findIndex((r) => r.hoursAgo === 23)];
+    await db.execute(sql`
+      UPDATE ${schema.mcpToolCallsTable} SET created_at = created_at + interval '1 millisecond'
+      WHERE id = ${gatewayCalls[0].id}`);
+    await db.execute(sql`
+      UPDATE ${schema.interactionsTable} SET created_at = created_at + interval '1 millisecond'
+      WHERE id = ${straddles.id}`);
+    expect(await agentMarks()).toBe(2);
+    expect(await read()).toEqual(raw);
+
+    // An older version still running during the rollout clears the LLM
+    // marks without recomputing agent usage rows, and rolls the last hours
+    // without them.
+    await db.delete(schema.llmUsageRollupDirtyTable);
+    await db.execute(sql`
+      UPDATE ${schema.llmUsageRollupStateTable}
+      SET agent_usage_through = agent_usage_through - interval '3 hours'`);
+    for (const rollup of [
+      schema.llmSessionHourlyTable,
+      schema.mcpToolCallHourlyTable,
+    ])
+      await db.execute(sql`
+        DELETE FROM ${rollup}
+        WHERE hour >= (SELECT agent_usage_through FROM ${schema.llmUsageRollupStateTable})`);
     expect(await read()).toEqual(raw);
 
     // As right after the migration: only hours from 30h ago have rows.
@@ -200,10 +267,10 @@ describe("agent usage over the hourly rollups", () => {
 
     await drain();
     expect(await rolledRows()).toEqual(rolled);
-    const [state] = await db
-      .select({ from: schema.llmUsageRollupStateTable.agentUsageFrom })
-      .from(schema.llmUsageRollupStateTable);
-    expect(state.from).toEqual(hourStart(at(75)));
+    expect(await agentMarks()).toBe(0);
+    const [state] = await db.select().from(schema.llmUsageRollupStateTable);
+    expect(state.agentUsageFrom).toEqual(hourStart(at(75)));
+    expect(state.agentUsageThrough).toEqual(state.rolledThrough);
     expect(await read()).toEqual(raw);
   });
 });
@@ -259,6 +326,10 @@ async function rolledRows() {
       (SELECT SUM(calls) FROM ${schema.mcpToolCallHourlyTable})::int AS tool_calls`,
   );
   return { sessions: rows[0].sessions, toolCalls: rows[0].tool_calls };
+}
+
+async function agentMarks() {
+  return db.$count(schema.agentUsageRollupDirtyTable);
 }
 
 /** Run the rollup until nothing is left to do. */

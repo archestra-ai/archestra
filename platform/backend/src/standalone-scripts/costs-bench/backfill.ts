@@ -39,9 +39,9 @@ async function main() {
       throttleRatio: 0,
     });
     hours +=
-      result.rolled + result.recomputed + result.refreshed + result.backfilled;
+      result.rolled + result.recomputed + result.refreshed + result.filled;
     process.stdout.write(
-      `rolled ${result.rolled}, recomputed ${result.recomputed}, refreshed ${result.refreshed}, backfilled ${result.backfilled} (${hours} hours in ${Math.round((Date.now() - started) / 1000)} s)\n`,
+      `rolled ${result.rolled}, recomputed ${result.recomputed}, refreshed ${result.refreshed}, filled ${result.filled} (${hours} hours in ${Math.round((Date.now() - started) / 1000)} s)\n`,
     );
     if (Object.values(result).every((count) => count === 0)) break;
   }

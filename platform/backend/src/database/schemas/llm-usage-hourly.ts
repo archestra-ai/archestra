@@ -83,8 +83,9 @@ export const llmUsageDailyTable = pgTable(
  * first request in the range, so these rows are not summed: a reader takes
  * the earliest row of each session across the hours of its window.
  *
- * Computed with `llm_usage_hourly`, in the same transaction, from the same
- * marks; the same rules apply (a cache, no keys, ids copied verbatim).
+ * Computed by the same rollup as `llm_usage_hourly`, with marks of its own
+ * (`agent_usage_rollup_dirty`); the same rules apply (a cache, no keys, ids
+ * copied verbatim).
  */
 export const llmSessionHourlyTable = pgTable(
   "llm_session_hourly",
@@ -106,8 +107,8 @@ export const llmSessionHourlyTable = pgTable(
 /**
  * Hourly counts of MCP `tools/call` requests from `mcp_tool_calls`, by the
  * columns agent usage groups and scopes them by. Computed with
- * `llm_usage_hourly`, in the same transaction, from the same marks (triggers
- * on `mcp_tool_calls` mark hours too); the same rules apply.
+ * `llm_session_hourly`, from the same marks (triggers on `mcp_tool_calls`
+ * mark hours too); the same rules as `llm_usage_hourly` apply.
  */
 export const mcpToolCallHourlyTable = pgTable(
   "mcp_tool_call_hourly",
@@ -132,14 +133,18 @@ export const mcpToolCallHourlyTable = pgTable(
  * been computed at least once. One row, written by the first roll; no row
  * means nothing is rolled yet.
  *
- * `agent_usage_from`: the rolled hours at or after it also have their
- * `llm_session_hourly` and `mcp_tool_call_hourly` rows. Hours rolled before
- * those tables existed are filled in newest first, moving it back.
+ * `[agent_usage_from, agent_usage_through)`: the rolled hours that also have
+ * their `llm_session_hourly` and `mcp_tool_call_hourly` rows. Hours rolled
+ * before those tables existed are filled in newest first, moving
+ * `agent_usage_from` back. Only a version that writes those rows moves
+ * `agent_usage_through`, so hours an older version rolls meanwhile (during a
+ * rollout or after a rollback) are left out until they are filled in.
  */
 export const llmUsageRollupStateTable = pgTable("llm_usage_rollup_state", {
   id: integer("id").primaryKey(),
   rolledThrough: timestamp("rolled_through", { mode: "date" }),
   agentUsageFrom: timestamp("agent_usage_from", { mode: "date" }),
+  agentUsageThrough: timestamp("agent_usage_through", { mode: "date" }),
 });
 
 /**
@@ -157,6 +162,18 @@ export const llmUsageRollupStateTable = pgTable("llm_usage_rollup_state", {
  * Readers take every marked hour, settling or not, from raw rows.
  */
 export const llmUsageRollupDirtyTable = pgTable("llm_usage_rollup_dirty", {
+  hour: timestamp("hour", { mode: "date" }).primaryKey(),
+  version: bigint("version", { mode: "number" }).notNull().default(1),
+  settleAfter: bigint("settle_after", { mode: "number" }),
+});
+
+/**
+ * Hours whose agent usage rows (`llm_session_hourly`, `mcp_tool_call_hourly`)
+ * to compute again; like `llm_usage_rollup_dirty`, and marked by the same
+ * triggers. Kept apart so an older version, which recomputes only
+ * `llm_usage_hourly`, never clears a mark these rows still need.
+ */
+export const agentUsageRollupDirtyTable = pgTable("agent_usage_rollup_dirty", {
   hour: timestamp("hour", { mode: "date" }).primaryKey(),
   version: bigint("version", { mode: "number" }).notNull().default(1),
   settleAfter: bigint("settle_after", { mode: "number" }),

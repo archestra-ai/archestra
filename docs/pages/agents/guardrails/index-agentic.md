@@ -2,7 +2,7 @@
 
 Configure Guardrails mode, approval handling, and enforced marks in **Settings → Guardrails** or via [`PUT /api/guardrails-deployment`](/docs/reference/api/llm-proxy#tag/guardrails/PUT/api/guardrails-deployment):
 
-- **`mode`:** `off`, `observe`, or `enforce`.
+- **`mode`:** `off`, `observe`, or `enforce`. A session keeps the Observe or Enforce mode it started with, and its subagents and forks follow it; switching between them applies to new sessions.
 - **`personApproval`:** who answers in Enforce when a remedy plan needs a person:
   - `ask` (**Ask the person**): asks the person running the session.
   - `auto_unattended` (**Automatic in Agent Runtime**): approves for the agent in [Agent Runtime](/docs/agents/runtime) runs and asks a person everywhere else.

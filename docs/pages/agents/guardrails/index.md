@@ -86,4 +86,4 @@ You don't have to start with full blocking on day one. Under **Settings → Guar
 
 If you run background agents with [Agent Runtime](/docs/agents/runtime) where no one is watching the screen, set **Approvals** to **Automatic in Agent Runtime** so they don't pause waiting for a click. For sensitive actions that should always require a human sign-off, even in Observe, add them under **Approvals that need a person**.
 
-**Next:** Check how to [manage your policy](/docs/agents/guardrails/policies) to cover more tools, [test your policy](/docs/agents/guardrails/policies#validating-the-policy), and [deal with agents stuck because of the policy](/docs/agents/guardrails/policies#yells).
+Mode changes apply to new sessions.

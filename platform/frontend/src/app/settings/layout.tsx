@@ -2,11 +2,20 @@
 
 import { DocsPage, getDocsUrl, SecretsManagerType } from "@archestra/shared";
 import type { ReactNode } from "react";
-import { createContext, useContext, useMemo, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { SectionNav } from "@/components/section-nav";
+import { SettingsValuesCurrentContext } from "@/components/settings/settings-block";
 import { Badge } from "@/components/ui/badge";
 import {
   useDisableInvitations,
@@ -14,10 +23,18 @@ import {
 } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { usePathname } from "@/lib/navigation";
+import { useOrganizationReadOnOpen } from "@/lib/organization.query";
 import { useSecretsType } from "@/lib/secrets.query";
 import { AgentsSubnav } from "./agents/_parts/agents-navigation";
-import { AppearanceSubnav } from "./appearance/_parts/appearance-navigation";
-import { MessagingProvidersSubnav } from "./messaging-channels/_parts/messaging-providers";
+import {
+  APPEARANCE_PAGE_LABELS,
+  AppearanceSubnav,
+} from "./appearance/_parts/appearance-navigation";
+import { connectPageOffersBaseUrls } from "./connection/_parts/connect-page-base-urls";
+import {
+  MESSAGING_PROVIDER_PAGE_LABELS,
+  MessagingProvidersSubnav,
+} from "./messaging-channels/_parts/messaging-providers";
 import { resolveSettingsSection, useSettingsTabs } from "./settings-tabs";
 
 const PAGE_CONFIG: Record<
@@ -73,17 +90,16 @@ const PAGE_CONFIG: Record<
   "/settings/identity-providers": {
     title: "Identity Providers",
     description:
-      "Configure SSO, linked downstream IdPs, and identity provider integrations.",
+      "Connect identity providers for single sign-on and for tools that act as the signed-in user.",
   },
   "/settings/knowledge": {
     title: "Knowledge",
     description:
-      "Configure embedding, reranking, and knowledge system defaults.",
+      "Choose the embedding model, search ranking, OCR, and the connector types this deployment offers.",
   },
   "/settings/connection": {
     title: "Connect Page",
-    description:
-      "Configure the connect page: which clients it offers, the defaults it pre-selects, and the base URLs it hands out.",
+    description: <ConnectPageDescription />,
   },
   "/settings/llm": {
     title: "LLM",
@@ -113,7 +129,7 @@ const PAGE_CONFIG: Record<
   },
   "/settings/secrets": {
     title: "Secrets",
-    description: "Manage organization secrets and secure configuration.",
+    description: "The secrets manager this deployment stores secrets in.",
   },
   "/settings/teams": {
     title: "Teams",
@@ -156,6 +172,16 @@ function RolesDescription() {
   );
 }
 
+/**
+ * The base URL block only exists on a deployment reachable under several URLs
+ * (`NEXT_PUBLIC_ARCHESTRA_API_BASE_URL`), so the blurb names it only there.
+ */
+function ConnectPageDescription() {
+  return connectPageOffersBaseUrls()
+    ? "Configure the Connect page: which agents it offers, the defaults it pre-selects, and the base URLs it hands out."
+    : "Configure the Connect page: which agents it offers and the defaults it pre-selects.";
+}
+
 function UsersDescription() {
   const disableInvitations = useDisableInvitations();
   return disableInvitations === false
@@ -184,9 +210,23 @@ export type SettingsPageHeader = {
   tabs?: React.ComponentProps<typeof PageLayout>["tabs"];
 };
 
+type ScopedSettingsSlot<T> = {
+  owner: symbol;
+  pathname: string;
+  value: T;
+} | null;
+
 type SettingsLayoutContextType = {
-  setActionButton: (node: React.ReactNode) => void;
-  setPageHeader: (header: SettingsPageHeader | null) => void;
+  setActionButton: (
+    owner: symbol,
+    pathname: string,
+    node: React.ReactNode,
+  ) => void;
+  setPageHeader: (
+    owner: symbol,
+    pathname: string,
+    header: SettingsPageHeader | null,
+  ) => void;
 };
 
 const SettingsLayoutContext = createContext<SettingsLayoutContextType>({
@@ -195,7 +235,37 @@ const SettingsLayoutContext = createContext<SettingsLayoutContextType>({
 });
 
 export function useSetSettingsAction() {
-  return useContext(SettingsLayoutContext).setActionButton;
+  const { setActionButton } = useContext(SettingsLayoutContext);
+  const pathname = usePathname();
+  const ownerRef = useRef<symbol | null>(null);
+  if (ownerRef.current === null) {
+    ownerRef.current = Symbol("settings-action");
+  }
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+  const currentRef = useRef<{ active: boolean; value: React.ReactNode }>({
+    active: false,
+    value: null,
+  });
+
+  useLayoutEffect(() => {
+    if (ownerRef.current && currentRef.current.active) {
+      setActionButton(ownerRef.current, pathname, currentRef.current.value);
+    }
+  }, [pathname, setActionButton]);
+
+  return useCallback(
+    (node: React.ReactNode) => {
+      currentRef.current = {
+        active: node !== null && node !== undefined,
+        value: node,
+      };
+      if (ownerRef.current) {
+        setActionButton(ownerRef.current, pathnameRef.current, node);
+      }
+    },
+    [setActionButton],
+  );
 }
 
 /**
@@ -208,36 +278,108 @@ export function useSetSettingsAction() {
  * used, so the header does not outlive the page that set it.
  */
 export function useSetSettingsPageHeader() {
-  return useContext(SettingsLayoutContext).setPageHeader;
+  const { setPageHeader } = useContext(SettingsLayoutContext);
+  const pathname = usePathname();
+  const ownerRef = useRef<symbol | null>(null);
+  if (ownerRef.current === null) {
+    ownerRef.current = Symbol("settings-page-header");
+  }
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+  const currentRef = useRef<SettingsPageHeader | null>(null);
+
+  useLayoutEffect(() => {
+    if (ownerRef.current && currentRef.current !== null) {
+      setPageHeader(ownerRef.current, pathname, currentRef.current);
+    }
+  }, [pathname, setPageHeader]);
+
+  return useCallback(
+    (header: SettingsPageHeader | null) => {
+      currentRef.current = header;
+      if (ownerRef.current) {
+        setPageHeader(ownerRef.current, pathnameRef.current, header);
+      }
+    },
+    [setPageHeader],
+  );
 }
 
+/**
+ * Every settings page opens on what the server holds now, and its Save waits
+ * for that read (see `useOrganizationReadOnOpen`).
+ */
 export default function SettingsLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const valuesCurrent = useOrganizationReadOnOpen(usePathname());
+  return (
+    <SettingsValuesCurrentContext.Provider value={valuesCurrent}>
+      <SettingsPageFrame>{children}</SettingsPageFrame>
+    </SettingsValuesCurrentContext.Provider>
+  );
+}
+
+function SettingsPageFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const tabs = useSettingsTabs();
-  const [actionButton, setActionButton] = useState<React.ReactNode>(null);
-  const [pageHeader, setPageHeader] = useState<SettingsPageHeader | null>(null);
+  const [actionSlot, setActionSlot] =
+    useState<ScopedSettingsSlot<React.ReactNode>>(null);
+  const [headerSlot, setHeaderSlot] =
+    useState<ScopedSettingsSlot<SettingsPageHeader>>(null);
+
+  const setActionButton = useCallback(
+    (owner: symbol, slotPathname: string, node: React.ReactNode) => {
+      setActionSlot((prev) => {
+        if (node === null || node === undefined) {
+          return prev?.owner === owner ? null : prev;
+        }
+        return { owner, pathname: slotPathname, value: node };
+      });
+    },
+    [],
+  );
+
+  const setPageHeader = useCallback(
+    (
+      owner: symbol,
+      slotPathname: string,
+      header: SettingsPageHeader | null,
+    ) => {
+      setHeaderSlot((prev) => {
+        if (header === null) {
+          return prev?.owner === owner ? null : prev;
+        }
+        return { owner, pathname: slotPathname, value: header };
+      });
+    },
+    [],
+  );
+
+  const actionButton =
+    actionSlot?.pathname === pathname ? actionSlot.value : null;
+  const pageHeader =
+    headerSlot?.pathname === pathname ? headerSlot.value : null;
 
   // Route-derived default. A record page overrides it via `setPageHeader` once
   // it knows its subject; until then the prefix match keeps a detail page
   // under a section reading as that section rather than as bare "Settings".
   const sectionHref = resolveSettingsSection(pathname, tabs);
-  // A section's own pages (Agents → Runtimes, say) have their own header.
-  const config = sectionHref
-    ? (PAGE_CONFIG[pathname] ??
-      PAGE_CONFIG[sectionHref] ?? {
-        title: "Settings",
-        description: "Configure your platform, teams, and integrations.",
-      })
-    : {
-        title: "Settings",
-        description: "Configure your platform, teams, and integrations.",
-      };
+  // A section's own pages (Agents → Runtimes, say) have their own header. So
+  // does a route the section list leaves out here (Secrets without Vault): a
+  // bookmark or a typed address still lands on it, and it is named as itself.
+  const config = PAGE_CONFIG[pathname] ??
+    PAGE_CONFIG[sectionHref] ?? {
+      title: "Settings",
+      description: "Configure your platform, teams, and integrations.",
+    };
 
-  const contextValue = useMemo(() => ({ setActionButton, setPageHeader }), []);
+  const contextValue = useMemo(
+    () => ({ setActionButton, setPageHeader }),
+    [setActionButton, setPageHeader],
+  );
 
   // A record's own page (a role, say) is read and edited like any other
   // detail page: the content centred at the wizard width, with the back link
@@ -295,9 +437,17 @@ export default function SettingsLayout({
               label="Settings sections"
               items={tabs.map((tab) =>
                 tab.href === "/settings/messaging-channels"
-                  ? { ...tab, subnav: <MessagingProvidersSubnav /> }
+                  ? {
+                      ...tab,
+                      subnav: <MessagingProvidersSubnav />,
+                      pageLabels: MESSAGING_PROVIDER_PAGE_LABELS,
+                    }
                   : tab.href === "/settings/appearance"
-                    ? { ...tab, subnav: <AppearanceSubnav /> }
+                    ? {
+                        ...tab,
+                        subnav: <AppearanceSubnav />,
+                        pageLabels: APPEARANCE_PAGE_LABELS,
+                      }
                     : tab.href === "/settings/agents"
                       ? { ...tab, subnav: <AgentsSubnav /> }
                       : tab,
@@ -320,7 +470,6 @@ function isSettingsRecordPath(pathname: string) {
 const SETTINGS_RECORD_PATHS = [
   /^\/settings\/roles\/[^/]+/,
   /^\/settings\/service-accounts\/[^/]+/,
-  /^\/settings\/oauth-clients\/[^/]+/,
 ];
 
 function GuardrailsDescription() {
@@ -343,8 +492,8 @@ function GuardrailsDescription() {
 function BlobProvidersDescription() {
   return (
     <>
-      Object storage that features write files to, such as scheduled cost
-      exports. Configure a bucket once and reuse it everywhere.{" "}
+      Connect cloud storage once and reuse it wherever exported files are saved,
+      such as scheduled cost exports.{" "}
       <ExternalDocsLink href={getDocsUrl(DocsPage.PlatformBlobProviders)}>
         Learn more
       </ExternalDocsLink>
@@ -357,8 +506,8 @@ function CredentialsDescription() {
   return (
     <>
       Save credentials once and reuse them across agents, MCP servers, skills,
-      and knowledge. Each user connects their own personal value; organization
-      credentials share one value.{" "}
+      and knowledge. A credential&apos;s value is provided by each user, who
+      connects their own, or by the organization, as one value for everyone.{" "}
       {secretsType && (
         <span>
           {secretsType.type === SecretsManagerType.Vault

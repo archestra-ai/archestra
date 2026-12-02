@@ -55,6 +55,22 @@ describe("trackEvent", () => {
       MESSAGE_SENT_PROPERTIES,
     );
   });
+
+  test("leaves events the backend captures to the backend, but still feeds RUM", () => {
+    trackEvent("skill_created", { skillId: "skill-1" });
+    trackEvent("mcp_server_installed", { serverName: "github" });
+    trackEvent("mcp_server_uninstalled", {
+      serverId: "server-1",
+      serverName: "github",
+    });
+
+    expect(mockCapture).not.toHaveBeenCalled();
+    expect(trackProductEventSpy.mock.calls.map(([name]) => name)).toEqual([
+      "archestra.skill_created",
+      "archestra.mcp_server_installed",
+      "archestra.mcp_server_uninstalled",
+    ]);
+  });
 });
 
 describe("clipErrorMessage", () => {

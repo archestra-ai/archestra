@@ -268,6 +268,7 @@ export { default as projectAppsTable } from "./project-app";
 export { default as projectLabelsTable } from "./project-label";
 export { default as projectPinsTable } from "./project-pin";
 export { default as proxyProviderFilesTable } from "./proxy-provider-file";
+export { default as resourceNameClaimsTable } from "./resource-name-claim";
 export { default as resourcePermissionPoliciesTable } from "./resource-permission-policy";
 export { default as routingBackfillsTable } from "./routing-backfill";
 export { default as routingDecisionsTable } from "./routing-decision";

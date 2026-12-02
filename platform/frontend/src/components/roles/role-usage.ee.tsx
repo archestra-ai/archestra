@@ -6,11 +6,20 @@ import {
   Bot,
   ChevronLeft,
   ChevronRight,
+  Mail,
   Search,
   UserRound,
   Users,
+  X,
 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Link from "@/components/link";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -19,7 +28,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useMembersPaginated } from "@/lib/member.query";
+import { useMembersPaginated, usePendingInvitations } from "@/lib/member.query";
 import { useServiceAccounts } from "@/lib/service-account.query";
 import { useTeams } from "@/lib/teams/team.query";
 import { cn } from "@/lib/utils/tailwind";
@@ -28,11 +37,16 @@ type Role = archestraApiTypes.GetRoleResponses["200"];
 
 /**
  * Who holds the role: the teams that pass it to their members, the users it
- * is assigned to directly, and the service accounts that act with it. Three
- * count tiles double as a segmented control over one searchable, paged list,
- * so the section never grows past a page of rows however many holders an
- * organization has. Users come a page at a time from the server, since the
- * default role is held by nearly everyone.
+ * is assigned to directly, the pending invitations that will assign it, and
+ * the service accounts that act with it. These are the four kinds of holder
+ * that keep a role from being deleted. The count tiles double as a segmented
+ * control over one searchable, paged list, so the section never grows past a
+ * page of rows however many holders an organization has. Users come a page
+ * at a time from the server, since the default role is held by nearly
+ * everyone.
+ *
+ * A tile shows the server's count (`role.usage`), the one the roles list
+ * shows and a delete is decided on; the lists read here supply the rows.
  */
 export function RoleUsage({ role }: { role: Role }) {
   const data = useUsageData(role);
@@ -41,6 +55,7 @@ export function RoleUsage({ role }: { role: Role }) {
   // switching tiles and coming back lands where the reader left off.
   const [local, setLocal] = useState<LocalState>({
     teams: { query: "", page: 0 },
+    invitations: { query: "", page: 0 },
     accounts: { query: "", page: 0 },
   });
   const baseId = useId();
@@ -48,16 +63,27 @@ export function RoleUsage({ role }: { role: Role }) {
   // Only the kinds the viewer may list; a role page is readable with far
   // fewer permissions than the people lists behind it.
   const kinds = ORDER.filter((candidate) => data[candidate].readable);
+  const hasAuthoritativeUsage = role.usage !== undefined;
   // Until the reader picks a tile, land on the first kind that has holders,
   // and stay there: a later search that matches nobody must not switch tiles.
-  const settled = kinds.every((candidate) => data[candidate].loaded);
+  // When `role.usage` is already present, counts are known on the first render
+  // so the initial tab never paints on "Teams" first and jumps 50ms later.
+  const settled =
+    hasAuthoritativeUsage || kinds.every((candidate) => data[candidate].loaded);
+  const defaultKind: Kind = settled
+    ? (kinds.find((candidate) => data[candidate].total > 0) ??
+      kinds[0] ??
+      "teams")
+    : (kinds[0] ?? "teams");
   useEffect(() => {
     if (picked !== null || !settled || kinds.length === 0) return;
-    setPicked(kinds.find((candidate) => data[candidate].total > 0) ?? kinds[0]);
-  }, [picked, settled, kinds, data]);
-  const kind: Kind = picked ?? kinds[0] ?? "teams";
+    setPicked(defaultKind);
+  }, [picked, settled, kinds.length, defaultKind]);
+  const kind: Kind = picked ?? defaultKind;
   const view = useListView({ data, kind, local });
   const meta = KINDS[kind];
+  const knownEmpty =
+    hasAuthoritativeUsage && data[kind].total === 0 && !view.query;
 
   const moveSelection = (event: React.KeyboardEvent, step: number) => {
     const index = kinds.indexOf(kind);
@@ -88,6 +114,9 @@ export function RoleUsage({ role }: { role: Role }) {
   };
 
   if (kinds.length === 0) {
+    if (data.permissionsPending) {
+      return <Skeleton className="h-28 w-full rounded-lg" />;
+    }
     return (
       <p className="rounded-lg border px-3 py-6 text-center text-[13px] text-muted-foreground">
         You don't have permission to see who holds this role.
@@ -101,10 +130,15 @@ export function RoleUsage({ role }: { role: Role }) {
       <div
         role="tablist"
         aria-label="Role holders"
-        className="grid gap-2"
-        style={{
-          gridTemplateColumns: `repeat(${kinds.length}, minmax(0, 1fr))`,
-        }}
+        // One row of tiles, or two to a row on a phone, where four across
+        // would cut their labels.
+        className="grid grid-cols-[repeat(var(--tiles-narrow),minmax(0,1fr))] gap-2 sm:grid-cols-[repeat(var(--tiles),minmax(0,1fr))]"
+        style={
+          {
+            "--tiles": kinds.length,
+            "--tiles-narrow": Math.min(kinds.length, 2),
+          } as CSSProperties
+        }
         onKeyDown={(event) => {
           if (event.key === "ArrowRight" || event.key === "ArrowDown") {
             moveSelection(event, 1);
@@ -140,7 +174,7 @@ export function RoleUsage({ role }: { role: Role }) {
                 <Icon className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="truncate">{label}</span>
               </span>
-              {!bucket.loaded ? (
+              {!hasAuthoritativeUsage && !bucket.loaded ? (
                 <Skeleton className="h-6 w-10" />
               ) : (
                 <span
@@ -163,16 +197,30 @@ export function RoleUsage({ role }: { role: Role }) {
         aria-labelledby={`${baseId}-tab-${kind}`}
         className="overflow-hidden rounded-lg border bg-card text-[13px]"
       >
-        {!view.loaded ? (
-          <ListSkeleton />
-        ) : view.total === 0 && !view.query && !view.pending ? (
+        {knownEmpty ? (
           <p className="px-3 py-6 text-center text-muted-foreground">
             {meta.empty}
+          </p>
+        ) : !view.loaded ? (
+          <ListSkeleton
+            rowCount={
+              hasAuthoritativeUsage
+                ? Math.min(Math.max(data[kind].total, 1), SKELETON_ROWS.length)
+                : SKELETON_ROWS.length
+            }
+          />
+        ) : view.total === 0 && !view.query && !view.pending ? (
+          <p className="px-3 py-6 text-center text-muted-foreground">
+            {/* The count is the server's; the rows are what this viewer may
+                list, which can be fewer. */}
+            {data[kind].total > 0
+              ? `Held by ${data[kind].total} ${pluralize(meta.singular, data[kind].total)} you don't have access to see.`
+              : meta.empty}
           </p>
         ) : (
           <>
             <div className="flex items-center gap-3 border-b bg-muted/30 px-2 py-1.5">
-              <div className="relative min-w-0 flex-1 sm:max-w-xs">
+              <search className="relative min-w-0 flex-1 sm:max-w-xs">
                 <Search
                   className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
                   aria-hidden="true"
@@ -180,11 +228,29 @@ export function RoleUsage({ role }: { role: Role }) {
                 <Input
                   aria-label={meta.placeholder}
                   placeholder={meta.placeholder}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   value={view.query}
                   onChange={(event) => setQuery(event.target.value)}
-                  className="h-7 bg-background pl-7.5 text-[13px]"
+                  className={cn(
+                    "h-7 bg-background pl-7.5 text-[13px]",
+                    view.query.length > 0 && "pr-7",
+                  )}
                 />
-              </div>
+                {view.query.length > 0 && (
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label="Clear search"
+                    onClick={() => setQuery("")}
+                    className="absolute top-1/2 right-0.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  >
+                    <X />
+                  </Button>
+                )}
+              </search>
               <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
                 {view.query && view.unfilteredTotal !== null
                   ? `${view.total} of ${view.unfilteredTotal} ${pluralize(meta.singular, view.unfilteredTotal)}`
@@ -195,9 +261,21 @@ export function RoleUsage({ role }: { role: Role }) {
             {view.pending ? (
               <RowsSkeleton />
             ) : view.rows.length === 0 ? (
-              <p className="px-3 py-6 text-center text-muted-foreground">
-                No {meta.singular} matches &ldquo;{view.query}&rdquo;.
-              </p>
+              <div className="flex flex-col items-center gap-2 px-3 py-6 text-center text-muted-foreground">
+                <p>
+                  No {meta.singular} matches &ldquo;{view.query}&rdquo;.
+                </p>
+                {view.query.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() => setQuery("")}
+                  >
+                    <span>Clear search</span>
+                  </Button>
+                )}
+              </div>
             ) : (
               <ul className="divide-y divide-border/60">
                 {view.rows.map((row) => (
@@ -253,14 +331,16 @@ export function RoleUsage({ role }: { role: Role }) {
 // Internal
 // ===================================================================
 
-type Kind = "teams" | "users" | "accounts";
+type Kind = "teams" | "users" | "invitations" | "accounts";
 
 /** One holder of the role, whichever kind it is. */
 type Holder = {
   id: string;
   name: string;
-  /** Secondary line: a team's description, a user's email, "Disabled". */
+  /** Secondary line: a team's description, a user's email. */
   detail: string;
+  /** A state worth a badge: a disabled account, an expired invitation. */
+  badge?: string;
   /** Avatar URL for users, when they have one. */
   image?: string | null;
   /** The list page where the holder is found. */
@@ -269,6 +349,7 @@ type Holder = {
 
 type Bucket = {
   items: Holder[];
+  /** How many hold the role: the server's count, shown on the tile. */
   total: number;
   /** A request is in flight: the first one, or a new search or page. */
   pending: boolean;
@@ -279,6 +360,7 @@ type Bucket = {
 };
 
 type UsageData = {
+  permissionsPending: boolean;
   /** Every team that passes the role on. The whole list. */
   teams: Bucket;
   /** Users holding the role directly, a server page at a time. */
@@ -291,11 +373,16 @@ type UsageData = {
     query: string;
     setQuery: (query: string) => void;
   };
+  /** Every pending invitation that carries the role. The whole list. */
+  invitations: Bucket;
   /** Every service account acting with the role. The whole list. */
   accounts: Bucket;
 };
 
-type LocalState = Record<"teams" | "accounts", { query: string; page: number }>;
+type LocalState = Record<
+  "teams" | "invitations" | "accounts",
+  { query: string; page: number }
+>;
 
 type ListView = {
   pending: boolean;
@@ -311,7 +398,7 @@ type ListView = {
 };
 
 const PAGE_SIZE = 20;
-const ORDER: Kind[] = ["teams", "users", "accounts"];
+const ORDER: Kind[] = ["teams", "users", "invitations", "accounts"];
 
 const KINDS: Record<
   Kind,
@@ -337,6 +424,13 @@ const KINDS: Record<
     empty: "No user holds this role directly.",
     placeholder: "Search users by name or email",
   },
+  invitations: {
+    label: "Invitations",
+    singular: "invitation",
+    icon: Mail,
+    empty: "No pending invitation carries this role.",
+    placeholder: "Search invitations by email",
+  },
   accounts: {
     label: "Service accounts",
     singular: "service account",
@@ -350,17 +444,24 @@ function useUsageData(role: Role): UsageData {
   const [page, setPage] = useState(0);
   const [query, setQuery] = useState("");
   // Each list has its own read permission; a role page needs none of them.
-  const { data: canReadTeams } = useHasPermissions({ team: ["read"] });
-  const { data: canReadMembers } = useHasPermissions({ member: ["read"] });
-  const { data: canReadAccounts } = useHasPermissions({
-    serviceAccount: ["read"],
-  });
+  const { data: canReadTeams, isPending: teamsPermPending } = useHasPermissions(
+    { team: ["read"] },
+  );
+  const { data: canReadMembers, isPending: membersPermPending } =
+    useHasPermissions({ member: ["read"] });
+  const { data: canReadAccounts, isPending: accountsPermPending } =
+    useHasPermissions({
+      serviceAccount: ["read"],
+    });
   const { data: teams, isPending: teamsPending } = useTeams({
     includeRelations: false,
     all: true,
     enabled: canReadTeams === true,
   });
   const { data: accounts, isPending: accountsPending } = useServiceAccounts();
+  // Invitations are listed where members are: the Users page.
+  const { data: invitations, isPending: invitationsPending } =
+    usePendingInvitations({ enabled: canReadMembers === true });
   const { data: members, isPending: membersPending } = useMembersPaginated(
     {
       limit: PAGE_SIZE,
@@ -372,9 +473,15 @@ function useUsageData(role: Role): UsageData {
   );
   // Once a list has answered it stays on screen while a search or a page
   // reloads it, so the reader's focus never falls out of the search box.
-  const loaded = useRef({ teams: false, users: false, accounts: false });
+  const loaded = useRef({
+    teams: false,
+    users: false,
+    invitations: false,
+    accounts: false,
+  });
   if (canReadTeams && !teamsPending) loaded.current.teams = true;
   if (canReadMembers && !membersPending) loaded.current.users = true;
+  if (canReadMembers && !invitationsPending) loaded.current.invitations = true;
   if (canReadAccounts && !accountsPending) loaded.current.accounts = true;
   // The server only counts users matching the query; the tile shows the
   // count without one, remembered from the last unfiltered answer.
@@ -388,18 +495,34 @@ function useUsageData(role: Role): UsageData {
       detail: team.description || "",
       href: "/settings/teams",
     }));
+  const holdingInvitations = (invitations ?? [])
+    .filter((invitation) => invitation.role?.split(",").includes(role.role))
+    .map((invitation) => ({
+      id: invitation.id,
+      name: invitation.email,
+      detail: "",
+      badge:
+        new Date(invitation.expiresAt) < new Date() ? "Expired" : undefined,
+      // The Invitations tab is where one is cancelled.
+      href: `/settings/users?tab=invitations&name=${encodeURIComponent(invitation.email)}`,
+    }));
   const holdingAccounts = (accounts ?? [])
     .filter((account) => account.role.split(",").includes(role.role))
     .map((account) => ({
       id: account.id,
       name: account.name,
-      detail: account.disabled ? "Disabled" : "",
+      detail: "",
+      badge: account.disabled ? "Disabled" : undefined,
       href: `/settings/service-accounts/${account.id}`,
     }));
+  const { usage } = role;
   return {
+    permissionsPending: Boolean(
+      teamsPermPending || membersPermPending || accountsPermPending,
+    ),
     teams: {
       items: holdingTeams,
-      total: holdingTeams.length,
+      total: usage?.teams ?? holdingTeams.length,
       pending: teamsPending,
       loaded: loaded.current.teams,
       readable: canReadTeams === true,
@@ -412,7 +535,7 @@ function useUsageData(role: Role): UsageData {
         image: member.image,
         href: `/settings/users?name=${encodeURIComponent(member.email)}`,
       })),
-      total: allUsers.current,
+      total: usage?.users ?? allUsers.current,
       matching: members?.pagination.total ?? 0,
       pending: membersPending,
       loaded: loaded.current.users,
@@ -426,9 +549,16 @@ function useUsageData(role: Role): UsageData {
         setPage(0);
       },
     },
+    invitations: {
+      items: holdingInvitations,
+      total: usage?.invitations ?? holdingInvitations.length,
+      pending: invitationsPending,
+      loaded: loaded.current.invitations,
+      readable: canReadMembers === true,
+    },
     accounts: {
       items: holdingAccounts,
-      total: holdingAccounts.length,
+      total: usage?.serviceAccounts ?? holdingAccounts.length,
       pending: accountsPending,
       loaded: loaded.current.accounts,
       readable: canReadAccounts === true,
@@ -467,7 +597,8 @@ function useListView({
       ? bucket.items.filter(
           (holder) =>
             holder.name.toLowerCase().includes(needle) ||
-            holder.detail.toLowerCase().includes(needle),
+            holder.detail.toLowerCase().includes(needle) ||
+            holder.badge?.toLowerCase().includes(needle),
         )
       : bucket.items;
     const pageCount = Math.ceil(matches.length / PAGE_SIZE);
@@ -477,7 +608,7 @@ function useListView({
       loaded: bucket.loaded,
       rows: matches.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE),
       total: matches.length,
-      unfilteredTotal: bucket.total,
+      unfilteredTotal: bucket.items.length,
       query,
       page: safePage,
       pageCount,
@@ -486,7 +617,6 @@ function useListView({
 }
 
 function HolderRow({ kind, holder }: { kind: Kind; holder: Holder }) {
-  const disabled = holder.detail === "Disabled";
   const Icon = KINDS[kind].icon;
   return (
     <Link
@@ -506,12 +636,12 @@ function HolderRow({ kind, holder }: { kind: Kind; holder: Holder }) {
         </span>
       )}
       <span className="truncate font-medium">{holder.name}</span>
-      {disabled ? (
+      {holder.badge ? (
         <Badge
           variant="outline"
           className="ml-auto shrink-0 text-muted-foreground"
         >
-          Disabled
+          {holder.badge}
         </Badge>
       ) : holder.detail ? (
         <span className="min-w-0 flex-1 truncate text-muted-foreground">
@@ -522,22 +652,30 @@ function HolderRow({ kind, holder }: { kind: Kind; holder: Holder }) {
   );
 }
 
-function ListSkeleton() {
+function ListSkeleton({
+  rowCount = SKELETON_ROWS.length,
+}: {
+  rowCount?: number;
+}) {
   return (
     <div aria-busy="true" className="space-y-px">
       <div className="border-b bg-muted/30 px-2 py-1.5">
         <Skeleton className="h-7 w-full sm:max-w-xs" />
       </div>
-      <RowsSkeleton />
+      <RowsSkeleton rowCount={rowCount} />
     </div>
   );
 }
 
-function RowsSkeleton() {
+function RowsSkeleton({
+  rowCount = SKELETON_ROWS.length,
+}: {
+  rowCount?: number;
+}) {
   return (
     <div aria-busy="true">
       <ul className="divide-y divide-border/60">
-        {SKELETON_ROWS.map(([key, name, detail]) => (
+        {SKELETON_ROWS.slice(0, rowCount).map(([key, name, detail]) => (
           <li
             key={key}
             className="flex min-h-9 items-center gap-2.5 px-3 py-1.5"

@@ -212,6 +212,106 @@ describe("member routes", () => {
     expect(response.statusCode).toBe(200);
     expect(payload.data).toEqual([]);
   });
+  test("search ignores accents and case in both directions", async ({
+    makeMember,
+    makeUser,
+  }) => {
+    const zoe = await makeUser({
+      name: "Zoë O'Brien-Smith",
+      email: "zoe.obrien@test.example",
+    });
+    const soren = await makeUser({
+      name: "Søren Ærøskøbing",
+      email: "s.a@test.example",
+    });
+    // Stored decomposed: "e" followed by a combining acute accent.
+    const rene = await makeUser({
+      name: "Rene\u0301 Dupont",
+      email: "r.d@test.example",
+    });
+    const plain = await makeUser({
+      name: "Jose Ortega",
+      email: "j.o@test.example",
+    });
+    for (const member of [zoe, soren, rene, plain])
+      await makeMember(member.id, organizationId, { role: "member" });
+
+    const namesFor = async (query: string) =>
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/members?limit=10&offset=0&name=${encodeURIComponent(query)}`,
+        })
+      )
+        .json()
+        .data.map((member: { name: string }) => member.name);
+
+    expect(await namesFor("zoe")).toEqual(["Zoë O'Brien-Smith"]);
+    expect(await namesFor("ZOË")).toEqual(["Zoë O'Brien-Smith"]);
+    expect(await namesFor("soren aeroskobing")).toEqual(["Søren Ærøskøbing"]);
+    expect(await namesFor("rené")).toEqual(["Rene\u0301 Dupont"]);
+    // An accent typed in the search finds the unaccented name too.
+    expect(await namesFor("josé")).toEqual(["Jose Ortega"]);
+    // A wildcard stays a literal character through the folding.
+    expect(await namesFor("zo%")).toEqual([]);
+  });
+
+  test("lists by name without regard to case or accents, and sorts by a chosen column", async ({
+    makeMember,
+    makeUser,
+  }) => {
+    const people = [
+      { name: "Zoë", email: "c@test.example", joined: "2026-01-03" },
+      { name: "bob", email: "A@test.example", joined: "2026-01-01" },
+      { name: "Émile", email: "b@test.example", joined: "2026-01-02" },
+      { name: "Dana", email: "d@test.example", joined: "2026-01-04" },
+    ];
+    for (const person of people) {
+      const created = await makeUser({
+        name: person.name,
+        email: person.email,
+      });
+      await makeMember(created.id, organizationId, {
+        role: "member",
+        createdAt: new Date(person.joined),
+      });
+    }
+    const namesFor = async (query: string) =>
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/members?limit=10&offset=0&role=member&${query}`,
+        })
+      )
+        .json()
+        .data.map((member: { name: string }) => member.name);
+
+    // A byte order would give Dana, bob, Zoë, Émile.
+    expect(await namesFor("")).toEqual(["bob", "Dana", "Émile", "Zoë"]);
+    expect(await namesFor("sortBy=name&sortDirection=desc")).toEqual([
+      "Zoë",
+      "Émile",
+      "Dana",
+      "bob",
+    ]);
+    expect(await namesFor("sortBy=email&sortDirection=asc")).toEqual([
+      "bob",
+      "Émile",
+      "Zoë",
+      "Dana",
+    ]);
+    expect(await namesFor("sortBy=createdAt&sortDirection=desc")).toEqual([
+      "Dana",
+      "Zoë",
+      "Émile",
+      "bob",
+    ]);
+    const refused = await app.inject({
+      method: "GET",
+      url: "/api/members?limit=10&offset=0&sortBy=password",
+    });
+    expect(refused.statusCode).toBe(400);
+  });
 });
 
 describe("GET /api/organization/members/:idOrEmail", () => {

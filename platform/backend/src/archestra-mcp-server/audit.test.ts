@@ -72,6 +72,49 @@ describe("archestra tool audit records", () => {
     return data;
   }
 
+  test("a permissions update audits the grants before and after, and an unchanged one adds no row", async () => {
+    const admin = {
+      subject: { type: "role", id: "admin" },
+      actions: ["read", "use", "update", "delete", "manage-permissions"],
+    };
+    const editor = {
+      subject: { type: "role", id: "editor" },
+      actions: ["read"],
+    };
+    const save = async (grants: unknown[]) => {
+      const current = await executeArchestraTool(
+        toolName("get_resource_permissions"),
+        { resource: "skill", scope: "*" },
+        mockContext,
+      );
+      return executeArchestraTool(
+        toolName("update_resource_permissions"),
+        {
+          resource: "skill",
+          scope: "*",
+          revision: (current.structuredContent as { revision: number })
+            .revision,
+          grants,
+        },
+        mockContext,
+      );
+    };
+
+    expect((await save([admin, editor])).isError).toBe(false);
+    const rows = await findRows("resourcePermissions");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      action: "resourcePermissions.updated",
+      outcome: "success",
+      actorId: adminUserId,
+      resourceId: "*",
+      after: { resource: "skill", scope: "*", grants: [admin, editor] },
+    });
+
+    expect((await save([admin, editor])).isError).toBe(false);
+    expect(await findRows("resourcePermissions")).toHaveLength(1);
+  });
+
   test("skill policy changes audit revisions and counts, while unchanged patches do not add rows", async ({
     makeInternalAgent,
     makeSkill,

@@ -620,6 +620,8 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
                 },
               );
             }
+            // Nothing was installed, so no `mcpServer.created` row.
+            request.auditSkip = true;
             return reply.send(existingPersonal);
           }
         }

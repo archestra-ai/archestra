@@ -16,10 +16,10 @@ import {
   ListFilter,
   Loader2,
   Pencil,
-  Plug,
   Repeat,
   Trash2,
   UserRound,
+  Zap,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { AgentNameCell } from "@/components/agent-name-cell";
@@ -115,12 +115,16 @@ export function BlobProvidersTable({
     rows: filtered,
     getId: (provider) => provider.id,
     filterSignature: `${search}|${typeFilter}`,
-    matchDescription: hasActiveFilters ? "match these filters" : "exist",
+    matchDescription: hasActiveFilters ? "match these filters" : null,
   });
   const anyTesting = testingIds.size > 0;
 
-  // The settings shell's content column is ~718px at 1200px wide, and
-  // `DataTable` sets its minWidth to the sum of these sizes: 708.
+  // `DataTable` keeps the table at least as wide as these sizes together
+  // (with the 48px select column): 632. The settings shell's content column
+  // is ~666px in a 1200px window, so every column shows there. Below that
+  // "Signs in as" gives way first: the 476px that are left fit the column's
+  // narrowest desktop widths (478px in a 768px window, 490px at 1024px), so
+  // "Destination" stays until the table is on a phone.
   const columns: ColumnDef<BlobProvider>[] = useMemo(
     () => [
       createSelectColumn<BlobProvider>({
@@ -130,7 +134,8 @@ export function BlobProvidersTable({
       {
         accessorKey: "name",
         header: "Name",
-        size: 160,
+        size: 136,
+        minSize: 116,
         cell: ({ row }) => {
           const provider = row.original;
           return (
@@ -152,19 +157,20 @@ export function BlobProvidersTable({
       {
         id: "destination",
         header: "Destination",
-        size: 208,
+        size: 164,
+        minSize: 128,
         cell: ({ row }) => <DestinationCell provider={row.original} />,
       },
       {
         id: "identity",
         header: "Signs in as",
-        size: 172,
+        size: 132,
         cell: ({ row }) => <IdentityCell provider={row.original} />,
       },
       {
         id: "actions",
         header: "Actions",
-        size: 112,
+        size: 120,
         cell: ({ row }) => {
           const provider = row.original;
           const testing = testingIds.has(provider.id);
@@ -176,7 +182,9 @@ export function BlobProvidersTable({
                   icon: testing ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
-                    <Plug className="h-4 w-4" />
+                    // The icon "Test connection" has on Knowledge. The plug
+                    // is "Connect", as on the Credentials tab next to this.
+                    <Zap className="h-4 w-4" />
                   ),
                   label: testing ? "Testing connection…" : "Test connection",
                   permissions: MANAGE,
@@ -286,7 +294,7 @@ export function BlobProvidersTable({
             disabled={anyTesting}
             onClick={() => void onTest(selected)}
           >
-            <Plug className="h-4 w-4" />
+            <Zap className="h-4 w-4" />
             <span>Test connection</span>
           </PermissionButton>
           <PermissionButton
@@ -314,7 +322,7 @@ export function BlobProvidersTable({
           }
           emptyIcon={HardDrive}
           emptyMessage="No blob providers yet"
-          emptyDescription="Connect the bucket or container that features such as scheduled cost exports write files to."
+          emptyDescription="Connect Amazon S3, Google Cloud Storage, or Azure Blob Storage to save exported files like scheduled cost exports."
           hasActiveFilters={hasActiveFilters}
           filteredEmptyMessage="No blob providers match your filters"
           onClearFilters={clearFilters}
@@ -327,7 +335,7 @@ export function BlobProvidersTable({
         <DeleteConfirmDialog
           open={bulkDeleteOpen}
           onOpenChange={setBulkDeleteOpen}
-          title="Delete blob providers"
+          title="Delete blob providers?"
           description={`Delete ${selected.length} ${selected.length === 1 ? "blob provider" : "blob providers"} and their stored credentials? Files already written stay in place. Providers that exports still write to are skipped.`}
           isPending={bulkDeleting}
           confirmLabel="Delete blob providers"

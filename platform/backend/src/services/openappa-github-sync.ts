@@ -77,6 +77,7 @@ import {
 import {
   firstFileAtEachPath,
   githubAppLogin,
+  githubAppPermissionGrants,
   githubAppProfile,
   githubAppRequestedPermissions,
   hasRepositoryIncludeGlob,
@@ -4663,18 +4664,13 @@ async function githubAppReadiness(
   if (!source.githubAppConfigId) return undefined;
   const profile = await githubAppProfile(source);
   if (!profile) return undefined;
-  const permissions = await Promise.all(
-    GITHUB_APP_PERMISSIONS.map(async (name) => {
-      try {
-        await resolveOpenAppaGithubAccess(source, { [name]: "write" }, options);
-        return { name, granted: true };
-      } catch (error) {
-        if (error instanceof MissingGithubPermission)
-          return { name, granted: false };
-        throw error;
-      }
-    }),
-  );
+  const permissions = await githubAppPermissionGrants({
+    organizationId: source.organizationId,
+    githubAppConfigId: source.githubAppConfigId,
+    repo: source.repo,
+    permissions: GITHUB_APP_PERMISSIONS,
+    fresh: options?.fresh,
+  });
   return {
     name: profile.name,
     url: profile.htmlUrl,

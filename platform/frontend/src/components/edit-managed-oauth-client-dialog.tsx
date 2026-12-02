@@ -1,5 +1,5 @@
 "use client";
-import type { archestraApiTypes } from "@archestra/shared";
+import { type archestraApiTypes, RESOURCE_NAME_RULES } from "@archestra/shared";
 import { KeyRound } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -131,7 +131,10 @@ export function EditManagedOAuthClientDialog({
           <Button
             type="submit"
             disabled={
-              !oauthClientFormReady(values) ||
+              !oauthClientFormReady(values, {
+                storedRedirectUris: oauthClient.redirectUris,
+                storedName: oauthClient.name,
+              }) ||
               isSubmitting ||
               form.formState.isSubmitting ||
               scopeChange.isPending
@@ -161,6 +164,7 @@ export function EditManagedOAuthClientDialog({
             id="edit-oauth-name"
             autoComplete="off"
             data-1p-ignore
+            maxLength={RESOURCE_NAME_RULES.oauthClient.maxLength}
             {...form.register("name")}
           />
         </div>
@@ -210,6 +214,7 @@ export function EditManagedOAuthClientDialog({
           gateways={gateways}
           remoteGateways={providedGateways === undefined}
           providerApiKeys={providerApiKeys}
+          storedRedirectUris={oauthClient.redirectUris}
         />
       </div>
       {llm && (

@@ -348,22 +348,22 @@ describe("buildAgentRuntimeSandbox", () => {
     ).toBe(true);
   });
 
-  it("sandboxes only unprivileged runs with the configured RuntimeClass", () => {
+  it("runs the pod on the RuntimeClass the launch resolved", () => {
     expect(
       buildAgentRuntimeSandbox(SPEC).spec.podTemplate.spec?.runtimeClassName,
     ).toBeUndefined();
 
-    const sandboxed = { ...SPEC, runtimeClassName: "gvisor" };
+    const sandboxed = { ...SPEC, runtimeClassName: "kata-vm-isolation" };
     expect(
       buildAgentRuntimeSandbox(sandboxed).spec.podTemplate.spec
         ?.runtimeClassName,
-    ).toBe("gvisor");
-    // gVisor cannot run a privileged container; such a pod would never start.
+    ).toBe("kata-vm-isolation");
+    // Kata hosts a privileged container in its own VM.
     const privileged = buildAgentRuntimeSandbox({
       ...sandboxed,
       privileged: true,
     }).spec.podTemplate.spec;
-    expect(privileged?.runtimeClassName).toBeUndefined();
+    expect(privileged?.runtimeClassName).toBe("kata-vm-isolation");
     expect(privileged?.containers[0]?.securityContext?.privileged).toBe(true);
   });
 

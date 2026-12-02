@@ -14,6 +14,7 @@ export function GatewayPicker({
   onValueChange,
   label,
   description = "Choose which agents and MCP gateways this application can access.",
+  error,
 }: {
   gateways: AgentSelectorAgent[];
   remoteFilters?: AgentOptionFilters;
@@ -21,9 +22,19 @@ export function GatewayPicker({
   onValueChange: (value: string[]) => void;
   label: string;
   description?: string;
+  /** Why the selection cannot be saved, shown under the picker. */
+  error?: string;
 }) {
   return (
-    <div className="space-y-2">
+    // A fieldset, so the label names the picker and the reason a save was
+    // refused is read with it. min-w-0: a fieldset is otherwise as wide as
+    // its content.
+    <fieldset
+      aria-label={label}
+      aria-describedby={error ? "oauth-client-gateways-error" : undefined}
+      data-invalid={error ? true : undefined}
+      className="min-w-0 space-y-2"
+    >
       <div className="flex items-center justify-between gap-2">
         <span className="font-medium text-sm">{label}</span>
         <span className="text-xs text-muted-foreground">
@@ -45,6 +56,14 @@ export function GatewayPicker({
         searchPlaceholder="Search agents and MCP gateways"
         className="w-full"
       />
-    </div>
+      {error && (
+        <p
+          id="oauth-client-gateways-error"
+          className="text-sm text-destructive"
+        >
+          {error}
+        </p>
+      )}
+    </fieldset>
   );
 }

@@ -636,7 +636,7 @@ export const SHOTS: Shot[] = [
     asset: "automated_screenshots/agents-triggers-and-channels-telegram_setup",
     route: () => "/settings/messaging-channels/telegram",
     prepare: async (page) => {
-      await page.getByRole("button", { name: "Setup Telegram" }).click();
+      await page.getByRole("button", { name: "Set up Telegram" }).click();
     },
     target: (page) => page.getByRole("dialog"),
   },
@@ -773,7 +773,7 @@ function patchFeatures(
 }
 
 async function prepareThroughputLimit(page: Page) {
-  await page.getByRole("button", { name: "Add Limit", exact: true }).click();
+  await page.getByRole("button", { name: "Add limit", exact: true }).click();
   await page.getByRole("combobox", { name: "Limit kind", exact: true }).click();
   await page.getByRole("option", { name: "Tokens", exact: true }).click();
   await page.getByLabel("Limit value", { exact: true }).fill("100000");

@@ -110,8 +110,8 @@ export function CreateLlmProviderApiKeyDialog({
   const onlyAvailableProvider =
     availableProviders.length === 1 ? availableProviders[0] : undefined;
   const dialogTitle =
-    title === "Add API Key" && onlyAvailableProvider
-      ? `Add ${providerCatalog.label(onlyAvailableProvider)} API Key`
+    title === "Add API key" && onlyAvailableProvider
+      ? `Add ${providerCatalog.label(onlyAvailableProvider)} API key`
       : title;
   const defaultFormValues = useMemo(
     () =>
@@ -312,7 +312,7 @@ export function CreateLlmProviderApiKeyDialog({
             {createMutation.isPending && (
               <Loader2 className="h-4 w-4 animate-spin" />
             )}
-            <span>Test & Create</span>
+            <span>Test & create</span>
           </Button>
         </DialogStickyFooter>
       </DialogForm>

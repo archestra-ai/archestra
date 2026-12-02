@@ -4,6 +4,7 @@ import {
   allowedIntegrationIds,
   CUSTOM_IMAGE_RUNTIME_ID,
   copilotEnterprisePlanLabel,
+  findModelProviderNameClashes,
   integrationLabel,
   isCopilotPlanHidden,
   isIntegrationHidden,
@@ -13,6 +14,7 @@ import {
   KnowledgeConnectorIdSchema,
   MessagingChannelIdSchema,
   ModelProviderOverridesSchema,
+  modelProviderNameClashMessage,
   orderedPopularAgentIds,
   PopularAgentIdSchema,
   PopularAgentOverridesSchema,
@@ -599,5 +601,88 @@ describe("personal subscriptions beside API keys", () => {
     ).toEqual({
       xai: { plans: { personal: { hidden: true, displayName: "Grok" } } },
     });
+  });
+});
+
+describe("findModelProviderNameClashes", () => {
+  it("reports a custom name that reads as another provider's built-in or custom name", () => {
+    expect(
+      findModelProviderNameClashes({
+        cerebras: { displayName: " openai " },
+        groq: { displayName: "Fast lane" },
+        mistral: { displayName: "FAST  LANE" },
+      }),
+    ).toEqual([
+      { provider: "cerebras", name: "openai", label: "Cerebras" },
+      { provider: "mistral", name: "FAST  LANE", label: "Mistral AI" },
+      { provider: "groq", name: "Fast lane", label: "Groq" },
+    ]);
+  });
+
+  it("lets a provider keep its own built-in name and distinct custom names", () => {
+    expect(
+      findModelProviderNameClashes({
+        openai: { displayName: "OpenAI" },
+        cerebras: { displayName: "Cerebras Cloud" },
+      }),
+    ).toEqual([]);
+  });
+
+  it("counts the GitHub Copilot enterprise plan as a name of its own", () => {
+    expect(
+      findModelProviderNameClashes({
+        "github-copilot": {
+          plans: { enterprise: { displayName: "Anthropic" } },
+        },
+      }),
+    ).toEqual([
+      {
+        provider: "github-copilot",
+        plan: "enterprise",
+        name: "Anthropic",
+        label: "GitHub Copilot Organization",
+      },
+    ]);
+  });
+
+  it("counts personal subscriptions beside API keys as names of their own", () => {
+    expect(
+      findModelProviderNameClashes({
+        openai: {
+          plans: { personal: { displayName: "OpenAI" } },
+        },
+      }),
+    ).toEqual([
+      {
+        provider: "openai",
+        plan: "personal",
+        name: "OpenAI",
+        label: "ChatGPT",
+      },
+    ]);
+  });
+
+  it("does not report a clash that is already stored, only a new or changed name", () => {
+    const stored = { cerebras: { displayName: "OpenAI" } };
+
+    expect(findModelProviderNameClashes(stored, stored)).toEqual([]);
+    expect(
+      findModelProviderNameClashes(
+        { ...stored, groq: { displayName: "OpenAI" } },
+        stored,
+      ),
+    ).toEqual([{ provider: "groq", name: "OpenAI", label: "Groq" }]);
+  });
+
+  it("says which name to change", () => {
+    expect(
+      modelProviderNameClashMessage({
+        provider: "cerebras",
+        name: "OpenAI",
+        label: "Cerebras",
+      }),
+    ).toBe(
+      'Another provider is already shown as "OpenAI". Choose a different name for Cerebras.',
+    );
   });
 });

@@ -429,16 +429,19 @@ export class LlmProxyPluginRegistry {
           original.arguments === canonicalJson(call.arguments);
         if (untouched || blockedIds.has(call.id)) continue;
         const runtimeProof = runtimeProofs.get(call.id);
+        const proofRejection = runtimeProof
+          ? runtimeProofRejection({
+              before: original.arguments,
+              after: canonicalJson(call.arguments),
+              attachment: runtimeProof,
+              organizationId: context.organizationId,
+            })
+          : undefined;
         if (
           runtimeProof &&
           original.name === call.name &&
           original.namespace === call.namespace &&
-          addsOnlyRuntimeProof({
-            before: original.arguments,
-            after: canonicalJson(call.arguments),
-            attachment: runtimeProof,
-            organizationId: context.organizationId,
-          })
+          proofRejection === undefined
         ) {
           runtimeProofs.delete(call.id);
           continue;
@@ -457,6 +460,19 @@ export class LlmProxyPluginRegistry {
         ) {
           throw new Error(
             `Finalizer ${plugin.id} rewrote a call it did not report as blocked: ${call.id}`,
+            {
+              cause: new Error(
+                `Finalizer validation: ${
+                  original.name !== call.name ||
+                  original.namespace !== call.namespace
+                    ? "call_identity_changed"
+                    : (proofRejection ??
+                      (annotation
+                        ? "annotation_rejected"
+                        : "unreported_rewrite"))
+                }`,
+              ),
+            },
           );
         }
         annotations.delete(call.id);
@@ -879,15 +895,15 @@ async function loadConfiguredLlmProxyPlugins(): Promise<
 }
 
 /** Only the signed proof may differ from the arguments the policies approved. */
-function addsOnlyRuntimeProof(params: {
+function runtimeProofRejection(params: {
   before: string;
   after: string;
   attachment: LlmProxyRuntimeToolProof;
   organizationId: string;
-}): boolean {
+}): RuntimeProofRejection | undefined {
   const before = argumentRecord(params.before);
   const after = argumentRecord(params.after);
-  if (!before || !after) return false;
+  if (!before || !after) return "unreadable_call_arguments";
   const { attachment } = params;
   const originalArgs = attachment.wrapped
     ? readRunToolArgs(before.tool_args)
@@ -895,14 +911,12 @@ function addsOnlyRuntimeProof(params: {
   const signedArgs = attachment.wrapped
     ? readRunToolArgs(after.tool_args)
     : after;
-  if (
-    !originalArgs ||
-    !signedArgs ||
-    Object.hasOwn(originalArgs, RUNTIME_TOOL_PROOF_ARGUMENT)
-  )
-    return false;
+  if (!originalArgs || !signedArgs) return "unreadable_target_arguments";
+  if (Object.hasOwn(originalArgs, RUNTIME_TOOL_PROOF_ARGUMENT))
+    return "preexisting_runtime_proof";
   const { [RUNTIME_TOOL_PROOF_ARGUMENT]: proof, ...remaining } = signedArgs;
-  if (canonicalJson(originalArgs) !== canonicalJson(remaining)) return false;
+  if (canonicalJson(originalArgs) !== canonicalJson(remaining))
+    return "target_arguments_changed";
   if (attachment.wrapped) {
     const { tool_args: beforeArgs, ...beforeWrapper } = before;
     const { tool_args: afterArgs, ...afterWrapper } = after;
@@ -912,10 +926,10 @@ function addsOnlyRuntimeProof(params: {
       beforeForm !== typeof afterArgs ||
       canonicalJson(beforeWrapper) !== canonicalJson(afterWrapper)
     )
-      return false;
+      return "dispatch_wrapper_changed";
   }
   if (attachment.session.organization_id !== params.organizationId)
-    return false;
+    return "organization_mismatch";
   const verified = verifyRuntimeToolProof({
     proof,
     organizationId: params.organizationId,
@@ -924,11 +938,26 @@ function addsOnlyRuntimeProof(params: {
     arguments: originalArgs,
     secret: config.openappa.offerSigningSecret,
   });
-  return (
-    verified !== null &&
-    verified.toolCallId === recordedCallId(attachment.id) &&
-    verified.spawn === attachment.spawn &&
-    verified.session.session_id === attachment.session.session_id &&
-    verified.session.parent_id === attachment.session.parent_id
-  );
+  if (!verified) return "invalid_runtime_proof";
+  if (verified.toolCallId !== recordedCallId(attachment.id))
+    return "proof_call_id_mismatch";
+  if (verified.spawn !== attachment.spawn) return "proof_spawn_mismatch";
+  if (
+    verified.session.session_id !== attachment.session.session_id ||
+    verified.session.parent_id !== attachment.session.parent_id
+  )
+    return "proof_session_mismatch";
+  return undefined;
 }
+
+type RuntimeProofRejection =
+  | "unreadable_call_arguments"
+  | "unreadable_target_arguments"
+  | "preexisting_runtime_proof"
+  | "target_arguments_changed"
+  | "dispatch_wrapper_changed"
+  | "organization_mismatch"
+  | "invalid_runtime_proof"
+  | "proof_call_id_mismatch"
+  | "proof_spawn_mismatch"
+  | "proof_session_mismatch";

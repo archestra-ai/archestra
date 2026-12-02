@@ -53,7 +53,15 @@ import type {
 } from "@/types";
 import type { ResourceVisibilityScope } from "@/types/visibility";
 import { decryptSecretValue, isEncryptedSecret } from "@/utils/crypto";
+import { assertNameUpdateMatched } from "@/utils/name-conflict";
 import { escapeLikePattern } from "@/utils/sql-search";
+import {
+  type NameClaim,
+  providerKeyNameClaimScope,
+  releaseNameClaim,
+  syncNameClaimOnInsert,
+  syncNameClaimOnUpdate,
+} from "./_shared/name-claim";
 import ConversationModel from "./conversation";
 import CreatedByModel from "./created-by";
 import { LlmProviderApiKeyLabelModel } from "./entity-labels";
@@ -182,6 +190,8 @@ class LlmProviderApiKeyModel {
        * (`GithubAppAccountModel.isTaken`).
        */
       githubAppAccount?: { githubUrl: string; login: string };
+      /** From the name check; the key then holds its name against a racing save. */
+      nameClaim?: NameClaim;
     },
   ): Promise<LlmProviderApiKey> {
     return await db.transaction(async (tx) => {
@@ -208,6 +218,14 @@ class LlmProviderApiKeyModel {
           }),
         )
         .returning();
+      await syncNameClaimOnInsert(tx, {
+        kind: "providerKey",
+        resourceId: apiKey.id,
+        organizationId: apiKey.organizationId,
+        name: apiKey.name,
+        claim: options?.nameClaim,
+        hashedScope: providerKeyNameClaimScope(apiKey),
+      });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -375,6 +393,43 @@ class LlmProviderApiKeyModel {
       .orderBy(schema.llmProviderApiKeysTable.createdAt);
 
     return apiKeys;
+  }
+
+  /**
+   * What tells one key of a provider from another in a list: its name, its
+   * Base URL and whose it is (`userId` null for a shared key). For the
+   * uniqueness check on key names.
+   */
+  static async listNamesForProvider(params: {
+    organizationId: string;
+    provider: SupportedProvider;
+  }): Promise<
+    Array<{
+      id: string;
+      name: string;
+      baseUrl: string | null;
+      scope: string;
+      userId: string | null;
+    }>
+  > {
+    return db
+      .select({
+        id: schema.llmProviderApiKeysTable.id,
+        name: schema.llmProviderApiKeysTable.name,
+        baseUrl: schema.llmProviderApiKeysTable.baseUrl,
+        scope: schema.llmProviderApiKeysTable.scope,
+        userId: schema.llmProviderApiKeysTable.userId,
+      })
+      .from(schema.llmProviderApiKeysTable)
+      .where(
+        and(
+          eq(
+            schema.llmProviderApiKeysTable.organizationId,
+            params.organizationId,
+          ),
+          eq(schema.llmProviderApiKeysTable.provider, params.provider),
+        ),
+      );
   }
 
   /**
@@ -1713,6 +1768,19 @@ class LlmProviderApiKeyModel {
   static async update(
     id: string,
     data: UpdateLlmProviderApiKey,
+    options?: {
+      /**
+       * From the name check of an update that sets the name or the Base URL,
+       * with the name and Base URL the key holds after it.
+       */
+      nameClaim?: {
+        claim: NameClaim;
+        name: string;
+        baseUrl: string | null;
+        expectedName: string;
+        expectedBaseUrl: string | null;
+      };
+    },
   ): Promise<LlmProviderApiKey | null> {
     return await db.transaction(async (tx) => {
       // Promoting a key to primary demotes the current primary in its
@@ -1741,9 +1809,31 @@ class LlmProviderApiKeyModel {
           // caller records it (recordCredentialKind) after this update.
           ...(data.secretId !== undefined && { credentialKind: null }),
         })
-        .where(eq(schema.llmProviderApiKeysTable.id, id))
+        .where(
+          and(
+            eq(schema.llmProviderApiKeysTable.id, id),
+            options?.nameClaim &&
+              sql`${schema.llmProviderApiKeysTable.name} = ${options.nameClaim.expectedName} AND ${schema.llmProviderApiKeysTable.baseUrl} IS NOT DISTINCT FROM ${options.nameClaim.expectedBaseUrl}::text`,
+          ),
+        )
         .returning();
 
+      assertNameUpdateMatched(updated, options?.nameClaim !== undefined);
+      if (
+        updated &&
+        (options?.nameClaim !== undefined ||
+          data.name !== undefined ||
+          data.baseUrl !== undefined)
+      ) {
+        await syncNameClaimOnUpdate(tx, {
+          kind: "providerKey",
+          resourceId: updated.id,
+          organizationId: updated.organizationId,
+          name: updated.name,
+          claim: options?.nameClaim?.claim,
+          hashedScope: providerKeyNameClaimScope(updated),
+        });
+      }
       return updated ?? null;
     });
   }
@@ -1752,12 +1842,17 @@ class LlmProviderApiKeyModel {
    * Delete an LLM provider API key.
    */
   static async delete(id: string): Promise<boolean> {
-    const result = await db
-      .delete(schema.llmProviderApiKeysTable)
-      .where(eq(schema.llmProviderApiKeysTable.id, id))
-      .returning({ id: schema.llmProviderApiKeysTable.id });
+    return db.transaction(async (tx) => {
+      const result = await tx
+        .delete(schema.llmProviderApiKeysTable)
+        .where(eq(schema.llmProviderApiKeysTable.id, id))
+        .returning({ id: schema.llmProviderApiKeysTable.id });
 
-    return result.length > 0;
+      if (result.length > 0) {
+        await releaseNameClaim(tx, { kind: "providerKey", resourceId: id });
+      }
+      return result.length > 0;
+    });
   }
 
   /**

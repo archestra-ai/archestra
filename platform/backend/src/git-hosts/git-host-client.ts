@@ -9,6 +9,7 @@ import {
 } from "@archestra/shared";
 import { LRUCacheManager } from "@/in-memory-lru-cache";
 import { readResponseBodyWithLimit } from "@/plugins/bounded-response";
+import { describeConnectionFailure } from "@/utils/connection-failure";
 
 /** A file or folder in a repository tree. */
 interface GitTreeEntry {
@@ -469,9 +470,14 @@ export class GitHostClient {
           : "error",
       });
     } catch (error) {
+      // Status 0: no answer at all. Callers show this message to the person
+      // who typed the address, so it names the cause, not "fetch failed".
       throw new GitHostError(
         0,
-        `Could not reach ${new URL(url).host}: ${error instanceof Error ? error.message : String(error)}`,
+        `Could not reach ${new URL(url).host}: ${
+          describeConnectionFailure(error) ??
+          (error instanceof Error ? error.message : String(error))
+        }`,
       );
     }
   }

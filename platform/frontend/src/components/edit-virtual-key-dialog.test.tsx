@@ -141,7 +141,7 @@ describe("EditVirtualKeyDialog", () => {
       includeFutureProviders: false,
       providerApiKeys: [],
     });
-    const save = screen.getByRole("button", { name: "Save Changes" });
+    const save = screen.getByRole("button", { name: "Save changes" });
     await waitFor(() => expect(save).toBeEnabled());
     await user.clear(screen.getByLabelText("Name"));
     await user.type(screen.getByLabelText("Name"), "Pool key renamed");
@@ -173,7 +173,7 @@ describe("EditVirtualKeyDialog", () => {
       providerApiKeys: [],
     });
     await user.type(screen.getByLabelText("Name"), " renamed");
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(mutateAsync).toHaveBeenCalledOnce();
     expect(mutateAsync.mock.calls[0]?.[0].data).not.toHaveProperty(
       "modelPoolIds",
@@ -197,7 +197,7 @@ describe("EditVirtualKeyDialog", () => {
       screen.getByText("https://proxy.example.com/unified-model"),
     ).toBeVisible();
     expect(
-      screen.queryByRole("button", { name: "Save Changes" }),
+      screen.queryByRole("button", { name: "Save changes" }),
     ).not.toBeInTheDocument();
   });
 
@@ -243,7 +243,7 @@ describe("EditVirtualKeyDialog", () => {
 
     await user.clear(screen.getByLabelText("Name"));
     await user.type(screen.getByLabelText("Name"), "Renamed key");
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     expect(mutateAsync).toHaveBeenCalledTimes(1);
     const payload = mutateAsync.mock.calls[0]?.[0] as {
@@ -267,7 +267,7 @@ describe("EditVirtualKeyDialog", () => {
     await user.type(screen.getByLabelText("Label key"), "environment");
     await user.type(screen.getByLabelText("Label value"), "development");
     await user.click(screen.getByRole("button", { name: "Advanced" }));
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(mutateAsync).toHaveBeenCalledWith({
       id: "vk-1",
       data: expect.objectContaining({

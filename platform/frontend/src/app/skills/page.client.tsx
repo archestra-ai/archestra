@@ -83,7 +83,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { DEFAULT_TABLE_LIMIT } from "@/consts";
 import {
   useHasPermissions,
   useScopedCapabilities,
@@ -101,6 +100,7 @@ import {
   useBulkSelection,
   useControlledRowSelection,
 } from "@/lib/hooks/use-bulk-selection";
+import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useIsGlobalAdmin } from "@/lib/organization.query";
 import {
@@ -201,8 +201,11 @@ function SkillsList() {
   const pathname = usePathname();
   const appIconLogo = useAppIconLogo();
 
-  const pageIndex = Number(searchParams.get("page") || "1") - 1;
-  const pageSize = Number(searchParams.get("pageSize") || DEFAULT_TABLE_LIMIT);
+  const {
+    pageIndex,
+    pageSize,
+    setPagination: handlePaginationChange,
+  } = useDataTableQueryParams();
   const search = searchParams.get("search") || "";
   const sourceRepo = searchParams.get("sourceRepo") || "";
   const importedIds = searchParams.get("imported")?.split(",").filter(Boolean);
@@ -734,16 +737,6 @@ function SkillsList() {
     params.set("page", "1");
     router.push(`${pathname}?${params.toString()}`, { scroll: false });
   }, [pathname, router, searchParams]);
-
-  const handlePaginationChange = useCallback(
-    (newPagination: { pageIndex: number; pageSize: number }) => {
-      const params = new URLSearchParams(searchParams.toString());
-      params.set("page", String(newPagination.pageIndex + 1));
-      params.set("pageSize", String(newPagination.pageSize));
-      router.push(`${pathname}?${params.toString()}`, { scroll: false });
-    },
-    [pathname, router, searchParams],
-  );
 
   const renderSkillActions = (skill: SkillItem) => {
     const actionModel = getSkillActionModel(skill.id);

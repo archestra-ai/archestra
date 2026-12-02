@@ -389,6 +389,16 @@ export class McpServerRuntimeManager {
     return this.status !== "error" && this.status !== "stopped";
   }
 
+  /**
+   * True when this deployment has no cluster to act on: the Kubernetes config
+   * did not load (or the orchestrator is turned off), so no cluster client
+   * exists. Narrower than `!isEnabled`: a runtime that failed to start or was
+   * shut down still has its clients, and its cluster may hold workloads.
+   */
+  get hasNoCluster(): boolean {
+    return !this.isEnabled && !this.k8sApi;
+  }
+
   get platformNamespace(): string {
     return process.env.POD_NAMESPACE || this.namespace;
   }

@@ -181,6 +181,28 @@ describe("ModelProvidersSection — GitHub Copilot", () => {
       screen.queryByTestId("model-provider-row-github-copilot-personal"),
     ).toBeNull();
   });
+
+  it("offers Clear search when no providers match", async () => {
+    render(<ModelProvidersSection />);
+
+    await userEvent.type(
+      screen.getByPlaceholderText("Search providers…"),
+      "zzz-no-provider",
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByText("No providers match “zzz-no-provider”."),
+      ).toBeVisible(),
+    );
+
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "Clear search" }).at(-1)!,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("model-provider-row-openai")).toBeVisible(),
+    );
+  });
 });
 
 describe("ModelProvidersSection — personal subscriptions beside API keys", () => {
@@ -342,5 +364,55 @@ describe("ModelProvidersSection — personal subscriptions beside API keys", () 
       expect(screen.queryByTestId("model-provider-row-gemini")).toBeNull(),
     );
     expect(screen.getByTestId(testId)).toBeInTheDocument();
+  });
+});
+
+describe("ModelProvidersSection — provider names", () => {
+  const nameField = (label: string) =>
+    screen.getByRole("textbox", { name: `${label} display name` });
+
+  it("refuses a name another provider is shown under, at the field, and saves once it differs", async () => {
+    render(<ModelProvidersSection />);
+
+    await userEvent.type(nameField("Cerebras"), "openai");
+
+    expect(
+      screen.getByText(
+        'Another provider is already shown as "openai". Choose a different name for Cerebras.',
+      ),
+    ).toBeVisible();
+    expect(nameField("Cerebras")).toBeInvalid();
+    // Save is off, not a button that looks as if it worked and saved nothing.
+    expect(await screen.findByRole("button", { name: "Save" })).toBeDisabled();
+    await save();
+    expect(mockMutateAsync).not.toHaveBeenCalled();
+
+    await userEvent.type(nameField("Cerebras"), " fast");
+    expect(nameField("Cerebras")).toBeValid();
+    await save();
+
+    expect(mockMutateAsync).toHaveBeenCalledWith({
+      modelProviderOverrides: { cerebras: { displayName: "openai fast" } },
+    });
+  });
+
+  it("leaves a clash that is already stored alone, so other changes still save", async () => {
+    mockOrganization = {
+      modelProviderOverrides: { cerebras: { displayName: "OpenAI" } },
+    };
+    render(<ModelProvidersSection />);
+
+    expect(nameField("Cerebras")).toBeValid();
+    await userEvent.click(
+      screen.getByRole("switch", { name: "Make Groq available" }),
+    );
+    await save();
+
+    expect(mockMutateAsync).toHaveBeenCalledWith({
+      modelProviderOverrides: {
+        cerebras: { displayName: "OpenAI" },
+        groq: { hidden: true },
+      },
+    });
   });
 });

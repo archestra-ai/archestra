@@ -43,6 +43,9 @@ function RoleDebuggerDialog() {
   } = useImpersonationCandidatesPage({ search: "", enabled: canImpersonate });
   const { mutate: impersonate, isPending } = useImpersonateUser();
   const [selectedUserId, setSelectedUserId] = useState<string>("");
+  const [confirmMinWidth, setConfirmMinWidth] = useState<number | undefined>(
+    undefined,
+  );
   const hasCandidates = (firstPage?.pages[0]?.data.length ?? 0) > 0;
 
   if (!canImpersonate) return null;
@@ -61,31 +64,36 @@ function RoleDebuggerDialog() {
         data-testid={E2eTestId.ImpersonationDebugRoleButton}
         onClick={() => setOpen(true)}
       >
-        <Eye className="mr-2 h-4 w-4" />
-        <span>Debug a role</span>
+        <Eye className="h-4 w-4" aria-hidden="true" />
+        <span>View as user</span>
       </Button>
       <StandardDialog
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={(next) => {
+          if (isPending) return;
+          if (!next) setConfirmMinWidth(undefined);
+          setOpen(next);
+        }}
         size="small"
         title="View the app as another user"
-        description={
-          <>
-            The impersonated session expires after one hour or when you click{" "}
-            <em>Return to admin</em> in the banner.
-          </>
-        }
         footer={
           <Button
             variant="outline"
             data-testid={E2eTestId.ImpersonationViewAsButton}
             disabled={!selectedUserId || isPending}
-            onClick={() => {
-              if (selectedUserId) impersonate(selectedUserId);
+            style={
+              isPending && confirmMinWidth
+                ? { minWidth: confirmMinWidth }
+                : undefined
+            }
+            onClick={(event) => {
+              if (!selectedUserId) return;
+              setConfirmMinWidth(event.currentTarget.offsetWidth || undefined);
+              impersonate(selectedUserId);
             }}
           >
-            <Eye className="mr-2 h-4 w-4" />
-            <span>View as user</span>
+            <Eye className="h-4 w-4" aria-hidden="true" />
+            <span>{isPending ? "Switching..." : "View as user"}</span>
           </Button>
         }
       >

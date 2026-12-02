@@ -1546,6 +1546,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.BulkDeleteMembers]: { member: ["delete"] },
   // Shown in the Remove user dialog, to whoever may remove the member.
   [RouteId.GetMemberOwnedResources]: { member: ["delete"] },
+  [RouteId.GetMembersOwnedResources]: { member: ["delete"] },
   // Visibility is scoped in the handler: member:read sees every member,
   // everyone else only the users they share a team with, so the route itself
   // is open to any authenticated user.

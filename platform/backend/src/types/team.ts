@@ -1,3 +1,4 @@
+import { RESOURCE_NAME_RULES, resourceNameSchema } from "@archestra/shared";
 import {
   createInsertSchema,
   createSelectSchema,
@@ -36,13 +37,11 @@ export const SelectTeamListItemSchema = SelectTeamSchema.extend({
 export const InsertTeamSchema = createInsertSchema(schema.teamsTable);
 export const UpdateTeamSchema = createUpdateSchema(schema.teamsTable);
 
-const MAX_TEAM_NAME_LENGTH = 256;
+/** Trimmed, required, at most 256 characters: create, update and the team tools. */
+export const TeamNameSchema = resourceNameSchema(RESOURCE_NAME_RULES.team);
 
 export const CreateTeamBodySchema = z.object({
-  name: z
-    .string()
-    .min(1, "Team name is required")
-    .max(MAX_TEAM_NAME_LENGTH, "Team name must be at most 256 characters"),
+  name: TeamNameSchema,
   description: z.string().optional(),
   roles: z
     .array(z.string().regex(/^[a-z0-9_]+$/))
@@ -53,11 +52,14 @@ export const CreateTeamBodySchema = z.object({
 });
 
 export const UpdateTeamBodySchema = z.object({
+  // The name rule applies to a name that changes (the route resolves it with
+  // the stored one): a team saved before the rule can send its name back.
   name: z
     .string()
-    .min(1)
-    .max(MAX_TEAM_NAME_LENGTH, "Team name must be at most 256 characters")
-    .optional(),
+    .optional()
+    .describe(
+      "The new team name: trimmed, required, at most 256 characters. Omit it, or send the stored name back, to keep the name.",
+    ),
   description: z.string().optional(),
   roles: z
     .array(z.string().regex(/^[a-z0-9_]+$/))

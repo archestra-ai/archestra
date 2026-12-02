@@ -8,7 +8,7 @@ import {
   providerSupportsChat,
   type SupportedProvider,
 } from "@archestra/shared";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Info } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentSelector } from "@/components/agent-selector";
 import { ChannelIcon } from "@/components/channel-icon";
@@ -36,6 +36,8 @@ import {
   InlineNoticeText,
 } from "@/components/ui/inline-notice";
 import { Switch } from "@/components/ui/switch";
+import { useAgentOptionsByIds } from "@/lib/agent-options.query";
+import { useFeature } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useOrganizationDefaultModel } from "@/lib/hooks/use-organization-default-model";
 import { isPersonalSubscription } from "@/lib/llm-key-subscription";
@@ -138,6 +140,33 @@ export default function AgentSettingsPage() {
     initializedRef.current = true;
   }, [organization, apiKeys]);
 
+  // The default agent this page took from the organization may no longer
+  // exist: saved before deleting an agent cleared the setting, or deleted
+  // since this page copied the organization it had in memory. New chats fall
+  // back to each person's own agent then, so the picker shows that instead of
+  // an empty "Select agent...", and the page does not count it as an edit.
+  // The id checked is the one the page holds, not the organization's latest:
+  // the form is filled once, so a refreshed organization does not replace it.
+  // It is checked with the lookup the picker itself makes for its label.
+  const savedDefaultAgentId = savedStateRef.current.defaultAgentId;
+  const savedDefaultAgent = useAgentOptionsByIds({
+    ids: savedDefaultAgentId ? [savedDefaultAgentId] : [],
+    enabled: savedDefaultAgentId !== "",
+  });
+  const goneDefaultAgentId =
+    savedDefaultAgentId !== "" &&
+    (organization?.defaultAgentId === null ||
+      (savedDefaultAgent.isSuccess && savedDefaultAgent.data.length === 0))
+      ? savedDefaultAgentId
+      : null;
+  const liveAgentId = (agentId: string) =>
+    agentId === goneDefaultAgentId ? "" : agentId;
+
+  // Without Kubernetes there is no browser runtime for the switch to start or
+  // stop. The setting is still stored, so say what it does here.
+  const browserRuntimeUnavailable =
+    useFeature("orchestratorK8sRuntime") === false;
+
   // The default model answers chats, so a key whose provider cannot chat
   // (embeddings-only, decisions-only) is never offered for it.
   const availableKeys = useMemo(
@@ -150,10 +179,14 @@ export default function AgentSettingsPage() {
     defaultModel,
     tiers,
     defaultAutoRouterId,
-    defaultAgentId,
+    defaultAgentId: liveAgentId(defaultAgentId),
+  };
+  const savedState: AgentSettingsState = {
+    ...savedStateRef.current,
+    defaultAgentId: liveAgentId(savedStateRef.current.defaultAgentId),
   };
 
-  const changes = detectChanges(localState, savedStateRef.current);
+  const changes = detectChanges(localState, savedState);
   const securityHasChanges =
     fileUploads !== savedFileUploadsRef.current ||
     playwrightEnabled !== savedPlaywrightRef.current;
@@ -163,7 +196,7 @@ export default function AgentSettingsPage() {
 
     if (changes.hasChanges) {
       const saved = await updateAgentMutation.mutateAsync(
-        buildSavePayload(localState, savedStateRef.current),
+        buildSavePayload(localState, savedState),
       );
       if (!saved) return;
       savedStateRef.current = { ...localState };
@@ -299,7 +332,7 @@ export default function AgentSettingsPage() {
   return (
     <SettingsSectionStack>
       <SettingsBlock
-        title="Default Model for Agents and New Chats"
+        title="Default model for agents and new chats"
         description={
           <>
             Select the LLM provider API key and model that will be used by
@@ -388,6 +421,7 @@ export default function AgentSettingsPage() {
                     </p>
                   ) : (
                     <LlmModelSearchableSelect
+                      ariaLabel="Default model"
                       value={defaultModel}
                       onValueChange={setDefaultModel}
                       options={modelItems}
@@ -460,7 +494,7 @@ export default function AgentSettingsPage() {
         }
       />
       <SettingsBlock
-        title="Default Agent"
+        title="Default agent"
         description="Preselected for new chats, for every member who has not set a personal default agent of their own."
         control={
           <WithPermissions
@@ -470,7 +504,8 @@ export default function AgentSettingsPage() {
             {({ hasPermission }) => (
               <AgentSelector
                 mode="single"
-                value={defaultAgentId || "__personal__"}
+                ariaLabel="Default agent"
+                value={localState.defaultAgentId || "__personal__"}
                 onValueChange={handleAgentChange}
                 remote={{
                   filters: {
@@ -498,7 +533,7 @@ export default function AgentSettingsPage() {
           id="chat-file-uploads-title"
           className="text-sm font-medium leading-5"
         >
-          Chat File Uploads
+          Chat file uploads
         </h2>
         <InlineNotice variant="warning">
           <AlertTriangle />
@@ -523,7 +558,7 @@ export default function AgentSettingsPage() {
           >
             {({ hasPermission }) => (
               <Switch
-                aria-label="Chat File Uploads"
+                aria-label="Chat file uploads"
                 aria-describedby="chat-file-uploads-description"
                 checked={fileUploads}
                 onCheckedChange={setFileUploads}
@@ -538,7 +573,7 @@ export default function AgentSettingsPage() {
           id="built-in-browser-title"
           className="text-sm font-medium leading-5"
         >
-          Built-in Browser (Playwright MCP)
+          Built-in browser (Playwright MCP)
         </h2>
         <div className="flex items-center justify-between gap-4">
           <p
@@ -550,13 +585,28 @@ export default function AgentSettingsPage() {
             chat.
           </p>
           <Switch
-            aria-label="Built-in Browser (Playwright MCP)"
+            aria-label="Built-in browser (Playwright MCP)"
             aria-describedby="built-in-browser-description"
             checked={playwrightEnabled}
             onCheckedChange={setPlaywrightEnabled}
             disabled={isSaving || !isGlobalAdmin}
           />
         </div>
+        {browserRuntimeUnavailable && (
+          <InlineNotice variant="info">
+            <Info />
+            <InlineNoticeBody>
+              <span className="font-medium">
+                The built-in browser needs Kubernetes.
+              </span>
+              <InlineNoticeText>
+                This deployment is not connected to a Kubernetes cluster, so no
+                browser runs whichever way the switch is set. The setting is
+                saved and applies once Kubernetes is connected.
+              </InlineNoticeText>
+            </InlineNoticeBody>
+          </InlineNotice>
+        )}
       </section>
 
       <SettingsSaveBar

@@ -2318,6 +2318,7 @@ async function handleObservedLLMProxy<
       const adapter = memberAdapter(
         member.provider,
         modelPoolPlan ? (poolWire ?? undefined) : undefined,
+        modelPoolPlan ? member.modelId : undefined,
       );
       if (!row || !adapter) {
         throw new ApiError(500, "Model pool member key no longer exists");
@@ -2409,6 +2410,8 @@ async function handleObservedLLMProxy<
           : undefined;
       return memberTransport({
         inbound,
+        // The transport sends with the adapter that built the client.
+        adapter,
         provider: member.provider,
         modelId: member.modelId,
         inboundReasoningOutsideCompletion:

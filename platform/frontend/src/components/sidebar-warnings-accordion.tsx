@@ -26,7 +26,10 @@ import {
 } from "@/lib/auth/auth.query";
 import { useDisableBasicAuth, useFeature } from "@/lib/config/config.query";
 import { useK8sCapabilities } from "@/lib/environment.query";
-import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
+import {
+  useCanEnableGuardrails,
+  useGuardrailsDeployment,
+} from "@/lib/guardrails-deployment.query";
 import { useShellReady } from "@/lib/shell-deferral";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -50,6 +53,7 @@ export function SidebarWarningsAccordion({
   const disableBasicAuth = useDisableBasicAuth();
   const openappaEnabled = useFeature("openappaEnabled");
   const guardrailsDeployment = useGuardrailsDeployment();
+  const canEnableGuardrails = useCanEnableGuardrails();
   const { data: canUpdateOrg } = useHasPermissions({
     organization: ["update"],
   });
@@ -108,6 +112,7 @@ export function SidebarWarningsAccordion({
   const showGuardrails =
     openappaEnabled === true &&
     showGuardrailsStatus &&
+    canEnableGuardrails &&
     guardrailsDeployment.data?.enabled === false;
   if (warnings.length === 0 && !showGuardrails) {
     return null;

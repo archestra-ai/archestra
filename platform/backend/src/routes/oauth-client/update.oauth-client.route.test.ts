@@ -308,3 +308,162 @@ test("an icon is kept when an update omits it and cleared by null", async ({
   expect(cleared.statusCode, cleared.body).toBe(200);
   expect(cleared.json().icon).toBeNull();
 });
+
+test("an update applies the name and redirect URI rules to what changes, and keeps what was stored", async ({
+  makeMember,
+}) => {
+  await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
+  await ManagedOauthClientModel.create({
+    organizationId: ctx.organizationId,
+    authorId: ctx.user.id,
+    name: "Taken",
+    scopes: ["mcp"],
+  });
+  // Saved before the rules: a name another client has, and a redirect URI no
+  // sign-in can use.
+  await ManagedOauthClientModel.create({
+    organizationId: ctx.organizationId,
+    authorId: ctx.user.id,
+    name: "Twin",
+    scopes: ["mcp"],
+  });
+  const { oauthClient } = await ManagedOauthClientModel.create({
+    organizationId: ctx.organizationId,
+    authorId: ctx.user.id,
+    name: "Twin",
+    grantType: "authorization_code",
+    scopes: ["mcp"],
+    redirectUris: ["javascript:alert(1)"],
+  });
+  const update = (payload: Record<string, unknown>) =>
+    ctx.app.inject({
+      method: "PUT",
+      url: `/api/oauth-clients/${oauthClient.id}`,
+      payload: {
+        name: "Twin",
+        scopes: ["mcp"],
+        grantType: "authorization_code",
+        redirectUris: ["javascript:alert(1)"],
+        ...payload,
+      },
+    });
+
+  const unchanged = await update({ scopes: ["mcp", "a2a"] });
+  expect(unchanged.statusCode, unchanged.body).toBe(200);
+  expect(unchanged.json()).toMatchObject({
+    name: "Twin",
+    redirectUris: ["javascript:alert(1)"],
+  });
+
+  const renamedOntoAnother = await update({ name: " taken " });
+  expect(renamedOntoAnother.statusCode).toBe(409);
+  expect(renamedOntoAnother.json().error.message).toBe(
+    'An OAuth client named "Taken" already exists',
+  );
+
+  const blank = await update({ name: "   " });
+  expect(blank.statusCode).toBe(400);
+  expect(blank.json().error.message).toBe("Name is required");
+
+  const newBadUri = await update({
+    redirectUris: ["javascript:alert(1)", "data:text/html,x"],
+  });
+  expect(newBadUri.statusCode).toBe(400);
+  expect(newBadUri.json().error.message).toBe(
+    'Redirect URI "data:text/html,x" is not accepted. A redirect URI cannot start with data:.',
+  );
+
+  const fixed = await update({
+    name: "Fixed",
+    redirectUris: ["https://app.example.com/callback"],
+  });
+  expect(fixed.statusCode, fixed.body).toBe(200);
+  expect(fixed.json()).toMatchObject({
+    name: "Fixed",
+    redirectUris: ["https://app.example.com/callback"],
+  });
+});
+
+test("a client whose stored name is blank saves its other fields, and takes a real name when one is sent", async ({
+  makeMember,
+}) => {
+  await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
+  await ManagedOauthClientModel.create({
+    organizationId: ctx.organizationId,
+    authorId: ctx.user.id,
+    name: "Taken",
+    scopes: ["mcp"],
+  });
+  // Saved before the name rule: the API accepted a name of spaces.
+  const { oauthClient } = await ManagedOauthClientModel.create({
+    organizationId: ctx.organizationId,
+    authorId: ctx.user.id,
+    name: "   ",
+    grantType: "authorization_code",
+    scopes: ["mcp"],
+    redirectUris: ["https://app.example.com/callback"],
+  });
+  const update = (payload: Record<string, unknown>) =>
+    ctx.app.inject({
+      method: "PUT",
+      url: `/api/oauth-clients/${oauthClient.id}`,
+      payload: {
+        name: "   ",
+        scopes: ["mcp"],
+        grantType: "authorization_code",
+        redirectUris: ["https://app.example.com/callback"],
+        ...payload,
+      },
+    });
+
+  // The stored name sent back, as it is or trimmed, is left alone.
+  const otherField = await update({ scopes: ["mcp", "a2a"] });
+  expect(otherField.statusCode, otherField.body).toBe(200);
+  expect(otherField.json()).toMatchObject({
+    name: "   ",
+    scopes: ["mcp", "a2a"],
+  });
+  const trimmed = await update({ name: "", icon: "🔑" });
+  expect(trimmed.statusCode, trimmed.body).toBe(200);
+  expect(trimmed.json()).toMatchObject({ name: "   ", icon: "🔑" });
+
+  // A name that changes is held against the rule.
+  const taken = await update({ name: "taken" });
+  expect(taken.statusCode).toBe(409);
+  expect(taken.json().error.message).toBe(
+    'An OAuth client named "Taken" already exists',
+  );
+  const tooLong = await update({ name: "x".repeat(257) });
+  expect(tooLong.statusCode).toBe(400);
+  expect(tooLong.json().error.message).toBe(
+    "Name must be at most 256 characters",
+  );
+
+  const named = await update({ name: "  Named at last " });
+  expect(named.statusCode, named.body).toBe(200);
+  expect(named.json().name).toBe("Named at last");
+  // Once it has a name, a blank one is a change, and refused.
+  const blankAgain = await update({ name: "   " });
+  expect(blankAgain.statusCode).toBe(400);
+  expect(blankAgain.json().error.message).toBe("Name is required");
+});
+
+test("an update still refuses a field the client does not have", async ({
+  makeMember,
+}) => {
+  await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
+  const { oauthClient } = await ManagedOauthClientModel.create({
+    organizationId: ctx.organizationId,
+    authorId: ctx.user.id,
+    name: "Strict",
+    scopes: ["mcp"],
+  });
+
+  const response = await ctx.app.inject({
+    method: "PUT",
+    url: `/api/oauth-clients/${oauthClient.id}`,
+    payload: { name: "Strict", scopes: ["mcp"], notAField: true },
+  });
+
+  expect(response.statusCode).toBe(400);
+});

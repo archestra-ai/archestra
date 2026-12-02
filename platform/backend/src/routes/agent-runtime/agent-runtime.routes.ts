@@ -17,6 +17,7 @@ import {
 } from "@/auth";
 import {
   actorFromUserId,
+  isServiceAccountUserId,
   serviceAccountUserId,
 } from "@/auth/service-account-user-id";
 import logger from "@/logging";
@@ -837,6 +838,22 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "List Agent Runtime runs created by delegated tasks for this Agent",
         tags: ["Agents"],
         params: z.object({ id: z.string().uuid() }),
+        querystring: z.object({
+          failedSince: z
+            .string()
+            .datetime({ offset: true })
+            .optional()
+            .describe(
+              "Only turns that failed at or after this time, most recent failure first. Includes failed earlier turns of a session, which the default listing leaves out.",
+            ),
+          limit: z.coerce
+            .number()
+            .int()
+            .min(1)
+            .max(500)
+            .optional()
+            .describe("Return at most this many runs. Unbounded when omitted."),
+        }),
         response: constructResponseSchema(
           z.array(SelectAgentRunListItemSchema),
         ),
@@ -847,6 +864,10 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const runs = await AgentRunModel.listForAgent({
         agentId: request.params.id,
         organizationId: request.organizationId,
+        failedSince: request.query.failedSince
+          ? new Date(request.query.failedSince)
+          : undefined,
+        limit: request.query.limit,
       });
       const canAttach = createAgentRunAccessChecker({
         userId: request.user.id,
@@ -983,7 +1004,11 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
           sessionId: crypto.randomUUID(),
           source: "chat",
           projectId: request.body.projectId,
-          runtimeMode: "interactive",
+          // Nobody attaches to a service account's run to end its session, so
+          // an interactive one would stay working until its hard deadline.
+          runtimeMode: isServiceAccountUserId(request.user.id)
+            ? "one_shot"
+            : "interactive",
           runtimeLimits: limits,
         },
       });

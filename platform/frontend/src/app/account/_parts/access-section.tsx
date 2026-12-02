@@ -1,10 +1,6 @@
 "use client";
 
-import {
-  ADMIN_ROLE_NAME,
-  getRoleDisplayName,
-  PredefinedRoleNameSchema,
-} from "@archestra/shared";
+import { ADMIN_ROLE_NAME, PredefinedRoleNameSchema } from "@archestra/shared";
 import { ShieldCheck } from "lucide-react";
 import {
   AccountRow,
@@ -26,6 +22,7 @@ import { usePermissionSources } from "@/lib/auth/permission-sources.query";
 import dynamic from "@/lib/dynamic";
 import { useActiveMemberRole } from "@/lib/organization.query";
 import { useMyTeams } from "@/lib/teams/team.query";
+import { formatRoleName } from "@/lib/utils/role";
 
 const PermissionsRows = dynamic(
   () =>
@@ -111,18 +108,30 @@ function RolesValue() {
     return <AccountRowMuted>None</AccountRowMuted>;
   }
 
+  // Each source carries its role's name as its author typed it. Someone
+  // reading their own access may not be allowed to list roles, so this is the
+  // one place the name comes from; the identifier read as words stands in
+  // only when the sources could not be loaded.
+  const nameOf = (value: string) =>
+    sources?.find((source) => source.role === value)?.roleName ??
+    formatRoleName(value);
+
   return (
     <div className="space-y-2">
       {(direct.length > 0 || viaTeam.length > 0) && (
         <ul aria-label="Assigned roles" className="flex flex-wrap gap-1.5">
           {direct.map((value) => (
             <li key={value}>
-              <RoleBadge role={value} />
+              <RoleBadge role={value} name={nameOf(value)} />
             </li>
           ))}
           {viaTeam.map((source) => (
             <li key={`${source.role}:${source.team?.id}`}>
-              <RoleBadge role={source.role} via={source.team?.name} />
+              <RoleBadge
+                role={source.role}
+                name={nameOf(source.role)}
+                via={source.team?.name}
+              />
             </li>
           ))}
         </ul>
@@ -138,12 +147,20 @@ function RolesValue() {
   );
 }
 
-function RoleBadge({ role, via }: { role: string; via?: string }) {
+function RoleBadge({
+  role,
+  name,
+  via,
+}: {
+  role: string;
+  name: string;
+  via?: string;
+}) {
   return (
     <Badge variant="secondary" className="gap-1.5 font-normal">
       <RoleOptionLabel
         predefined={PredefinedRoleNameSchema.safeParse(role).success}
-        label={getRoleDisplayName(role)}
+        label={name}
       />
       {via && <span className="text-muted-foreground">via {via}</span>}
     </Badge>

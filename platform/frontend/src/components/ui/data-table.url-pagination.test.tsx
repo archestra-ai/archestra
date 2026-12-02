@@ -15,6 +15,7 @@ const rows: Row[] = Array.from({ length: 25 }, (_, index) => ({
   name: `row-${String(index + 1).padStart(2, "0")}`,
 }));
 const push = vi.fn();
+const replace = vi.fn();
 
 function openAt(query: string) {
   vi.mocked(useSearchParams).mockReturnValue(
@@ -35,6 +36,7 @@ describe("DataTable with its page in the URL", () => {
     vi.mocked(usePathname).mockReturnValue("/plugins");
     vi.mocked(useRouter).mockReturnValue({
       push,
+      replace,
     } as unknown as ReturnType<typeof useRouter>);
   });
 
@@ -79,7 +81,7 @@ describe("DataTable with its page in the URL", () => {
   it("sends a page past the end to the last one", () => {
     openAt("page=99");
 
-    expect(push).toHaveBeenCalledWith("/plugins?page=3&pageSize=10", {
+    expect(replace).toHaveBeenCalledWith("/plugins?page=3&pageSize=10", {
       scroll: false,
     });
   });

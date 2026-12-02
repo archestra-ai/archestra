@@ -313,7 +313,7 @@ function SessionsTable() {
             onValueChange={handleProfileFilterChange}
             sentinelOption={{
               value: "all",
-              label: "All Agents",
+              label: "All agents",
             }}
             // Only reached when the URL pins an id that no longer resolves to an
             // agent (e.g. a bookmarked filter whose target was deleted); the

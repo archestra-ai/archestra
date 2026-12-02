@@ -32,7 +32,18 @@ import type {
   ServiceAccountResponse,
   ServiceAccountTokenResponse,
 } from "@/types";
-import { isUniqueConstraintError } from "@/utils/db";
+import {
+  assertNameUpdateMatched,
+  RESOURCE_NAME_CLAIMS_UNIQUE_INDEX,
+  violatesAny,
+} from "@/utils/name-conflict";
+import {
+  keptNameCondition,
+  type NameClaim,
+  releaseNameClaim,
+  syncNameClaimOnInsert,
+  syncNameClaimOnUpdate,
+} from "./_shared/name-claim";
 import CreatedByModel, { lookupCreator } from "./created-by";
 import { ServiceAccountLabelModel } from "./entity-labels";
 import OrganizationRoleModel from "./organization-role";
@@ -308,6 +319,8 @@ class ServiceAccountModel {
     createdBy: string | null;
     /** Explicit starting audience; omitted starts the account with its creator. */
     initialPermissionGrants?: ResourcePermissionGrant[];
+    /** From the name check; the account then holds its name against a racing save. */
+    nameClaim?: NameClaim;
   }): Promise<ServiceAccountDetailResponse> {
     // The access policy is written with the row it governs, so a failure
     // cannot leave an account nobody can manage.
@@ -331,6 +344,13 @@ class ServiceAccountModel {
           }),
         )
         .returning();
+      await syncNameClaimOnInsert(tx, {
+        kind: "serviceAccount",
+        resourceId: created.id,
+        organizationId: created.organizationId,
+        name: created.name,
+        claim: params.nameClaim,
+      });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -380,26 +400,41 @@ class ServiceAccountModel {
       >
     > & {
       labels?: LabelWithDetails[];
+      /** From the name check, when `name` is set. */
+      nameClaim?: NameClaim;
     },
   ): Promise<ServiceAccountDetailResponse | null> {
-    const { labels, ...columns } = data;
-    const [serviceAccount] = await db
-      .update(schema.serviceAccountsTable)
-      // An update with only labels must still resolve the row, so the SET is
-      // given the row's own id rather than being empty.
-      .set(
-        Object.keys(columns).length > 0
-          ? columns
-          : { id: schema.serviceAccountsTable.id },
-      )
-      .where(
-        and(
-          eq(schema.serviceAccountsTable.id, id),
-          eq(schema.serviceAccountsTable.organizationId, organizationId),
-        ),
-      )
-      .returning()
-      .catch((error) => rethrowIfNameTaken(error, columns.name));
+    const { labels, nameClaim, ...columns } = data;
+    const serviceAccount = await withDbTransaction(async (tx) => {
+      const [updated] = await tx
+        .update(schema.serviceAccountsTable)
+        // An update with only labels must still resolve the row, so the SET is
+        // given the row's own id rather than being empty.
+        .set(
+          Object.keys(columns).length > 0
+            ? columns
+            : { id: schema.serviceAccountsTable.id },
+        )
+        .where(
+          and(
+            keptNameCondition(schema.serviceAccountsTable.name, nameClaim),
+            eq(schema.serviceAccountsTable.id, id),
+            eq(schema.serviceAccountsTable.organizationId, organizationId),
+          ),
+        )
+        .returning();
+      assertNameUpdateMatched(updated, typeof nameClaim === "object");
+      if (updated && columns.name !== undefined) {
+        await syncNameClaimOnUpdate(tx, {
+          kind: "serviceAccount",
+          resourceId: updated.id,
+          organizationId: updated.organizationId,
+          name: updated.name,
+          claim: nameClaim,
+        });
+      }
+      return updated;
+    }).catch((error) => rethrowIfNameTaken(error, columns.name));
 
     if (!serviceAccount) return null;
 
@@ -424,6 +459,7 @@ class ServiceAccountModel {
         )
         .returning({ id: schema.serviceAccountsTable.id });
       if (deleted.length === 0) return false;
+      await releaseNameClaim(tx, { kind: "serviceAccount", resourceId: id });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -655,6 +691,19 @@ class ServiceAccountModel {
       .onConflictDoNothing()
       .returning({ id: schema.serviceAccountTokensTable.id });
     return inserted.length > 0;
+  }
+
+  /** Every account name of an organization, for the uniqueness check on names. */
+  static async listNames(
+    organizationId: string,
+  ): Promise<Array<{ id: string; name: string }>> {
+    return db
+      .select({
+        id: schema.serviceAccountsTable.id,
+        name: schema.serviceAccountsTable.name,
+      })
+      .from(schema.serviceAccountsTable)
+      .where(eq(schema.serviceAccountsTable.organizationId, organizationId));
   }
 
   static async isNameTaken(
@@ -954,13 +1003,14 @@ export type VerifiedServiceAccountToken = {
  * taken name surfaces the raw unique violation as a 500.
  */
 function rethrowIfNameTaken(error: unknown, name: string | undefined): never {
-  if (
-    isUniqueConstraintError(
-      error,
-      "service_accounts_organization_id_name_unique_idx",
-    )
-  ) {
+  if (isServiceAccountNameViolation(error)) {
     throw new ServiceAccountNameTakenError(name);
   }
   throw error;
 }
+
+/** An exact repeat of a stored name, or a save that lost a race for a name. */
+const isServiceAccountNameViolation = violatesAny(
+  "service_accounts_organization_id_name_unique_idx",
+  RESOURCE_NAME_CLAIMS_UNIQUE_INDEX,
+);

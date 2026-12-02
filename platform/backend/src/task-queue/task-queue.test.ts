@@ -31,6 +31,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import db, { schema } from "@/database";
 import { TaskModel } from "@/models";
 import type { InsertTask, Task } from "@/types";
+import { TaskInterruptedByShutdownError } from "./task-interrupted-error";
 import { taskQueueService } from "./task-queue";
 
 // Seeds a real task row. scheduledFor defaults to the past so the worker's
@@ -118,7 +119,7 @@ describe("TaskQueueService", () => {
 
       expect(handler).toHaveBeenCalledWith(
         { connectorId: "conn-99" },
-        { taskId: task.id },
+        expect.objectContaining({ taskId: task.id }),
       );
       expect((await getTask(task.id))?.status).toBe("completed");
     });
@@ -253,12 +254,63 @@ describe("TaskQueueService", () => {
       expect(handler).toHaveBeenCalled();
 
       // Start stopping and advance past the timeout (5s configured in mock)
+      // plus the window handlers get to stop after the abort.
       const stopPromise = taskQueueService.stopWorker();
-      await vi.advanceTimersByTimeAsync(5000);
+      await vi.advanceTimersByTimeAsync(10_000);
       await stopPromise;
 
       // The in-flight task was released back to the queue.
       expect((await getTask(task.id))?.status).toBe("pending");
+    });
+
+    test("stopWorker aborts the shutdown signal at its deadline so a handler can stop and be re-queued", async () => {
+      const handler = vi.fn(
+        (
+          _payload: Record<string, unknown>,
+          context: { shutdownSignal?: AbortSignal },
+        ) =>
+          new Promise<void>((_resolve, reject) => {
+            context.shutdownSignal?.addEventListener("abort", () =>
+              reject(new TaskInterruptedByShutdownError()),
+            );
+          }),
+      );
+      const task = await seedTask();
+
+      taskQueueService.registerHandler("connector_sync", handler);
+      taskQueueService.startWorker();
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(handler).toHaveBeenCalled();
+
+      const stopPromise = taskQueueService.stopWorker();
+      // Only the drain timeout: the handler stops on abort, so the settle
+      // window never has to run out.
+      await vi.advanceTimersByTimeAsync(5000);
+      await stopPromise;
+
+      const updated = await getTask(task.id);
+      expect(updated?.status).toBe("pending");
+      // The interrupted attempt is not counted against max attempts.
+      expect(updated?.attempt).toBe(0);
+      expect(updated?.lastError).toBeNull();
+    });
+
+    test("re-queues a task whose handler reports a shutdown interruption without spending an attempt", async () => {
+      const handler = vi
+        .fn()
+        .mockRejectedValue(new TaskInterruptedByShutdownError());
+      const task = await seedTask({ maxAttempts: 1 });
+
+      taskQueueService.registerHandler("connector_sync", handler);
+      taskQueueService.startWorker();
+
+      await vi.advanceTimersByTimeAsync(1000);
+      await taskQueueService.stopWorker();
+
+      const updated = await getTask(task.id);
+      expect(updated?.status).toBe("pending");
+      expect(updated?.attempt).toBe(0);
     });
   });
 

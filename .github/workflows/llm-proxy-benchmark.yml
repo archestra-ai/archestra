@@ -1,20 +1,11 @@
 name: LLM Proxy Benchmark
 
 on:
-  workflow_call:
-    inputs:
-      release-generation:
-        type: boolean
-        default: false
   pull_request:
     paths:
       - platform/benchmarks/**
       - platform/backend/src/server/llm-proxy-timing*
-      - platform/package.json
-      - platform/CHANGELOG.md
       - .github/workflows/llm-proxy-benchmark.yml
-      - .github/scripts/publish-proxy-benchmark-comment*
-      - .github/scripts/proxy-benchmark-baseline*
       - .github/scripts/update-proxy-benchmark-docs*
   workflow_dispatch:
     inputs:
@@ -34,7 +25,7 @@ on:
         default: ''
         type: string
       release_sha:
-        description: Optional full commit SHA of an earlier release to measure again on this runner, as release PRs do
+        description: Optional full commit SHA of an earlier release to measure again on this runner
         required: false
         default: ''
         type: string
@@ -55,62 +46,28 @@ permissions: {}
 jobs:
   select:
     name: Select benchmark runs
-    # Release measurements run only inside the single generation coordinator.
-    if: inputs.release-generation || !startsWith(github.head_ref, 'release-please--branches--')
+    # Release PRs change no benchmark input; the weekly docs refresh measures main.
+    if: ${{ !startsWith(github.head_ref, 'release-please--branches--') }}
     concurrency:
       group: llm-proxy-select-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
     permissions:
-      contents: read # Inspect source and previous release metadata.
       pull-requests: read # Read changed paths; no PR code is executed.
     outputs:
       run: ${{ steps.select.outputs.run }}
-      release: ${{ steps.select.outputs.release }}
-      previous-release-sha: ${{ steps.previous.outputs.sha }}
     steps:
       - uses: actions/github-script@v9.0.0
         id: select
         with:
           script: |
             const pr = context.payload.pull_request;
-            const release = Boolean(pr && pr.head.repo.full_name === `${context.repo.owner}/${context.repo.repo}` && pr.head.ref.startsWith('release-please--branches--') && pr.head.ref.endsWith('--components--platform'));
-            let run = context.eventName === 'workflow_dispatch' || release;
-            // The caller has already rejected a verified combined-generation
-            // head. Every selected source, including a legacy docs-only head,
-            // must produce a benchmark artifact for this same run attempt.
-            if (pr && !run && !release) {
+            let run = context.eventName === 'workflow_dispatch';
+            if (pr && !run) {
               const files = await github.paginate(github.rest.pulls.listFiles, {...context.repo, pull_number: pr.number, per_page: 100});
-              run = files.some(({filename}) => filename.startsWith('platform/benchmarks/') || filename.startsWith('platform/backend/src/server/llm-proxy-timing') || filename === '.github/workflows/llm-proxy-benchmark.yml' || filename.startsWith('.github/scripts/publish-proxy-benchmark-comment') || filename.startsWith('.github/scripts/proxy-benchmark-baseline') || filename.startsWith('.github/scripts/update-proxy-benchmark-docs'));
+              run = files.some(({filename}) => filename.startsWith('platform/benchmarks/') || filename.startsWith('platform/backend/src/server/llm-proxy-timing') || filename === '.github/workflows/llm-proxy-benchmark.yml' || filename.startsWith('.github/scripts/update-proxy-benchmark-docs'));
             }
             core.setOutput('run', String(run));
-            core.setOutput('release', String(release));
-      # Release selection runs from the trusted base, never release PR code.
-      - uses: actions/checkout@v7.0.1
-        if: steps.select.outputs.release == 'true' && steps.select.outputs.run == 'true'
-        with:
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.base.sha }}
-          sparse-checkout: |
-            .github/scripts
-            platform/benchmarks
-      - uses: actions/github-script@v9.0.0
-        id: previous
-        if: steps.select.outputs.release == 'true' && steps.select.outputs.run == 'true'
-        with:
-          script: |
-            const { findPreviousRelease } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/proxy-benchmark-baseline.mjs`);
-            try {
-              const previous = await findPreviousRelease({github, context});
-              if (previous) {
-                const {data: commit} = await github.rest.repos.getCommit({...context.repo, ref: previous.tag_name});
-                core.info(`Measuring ${previous.tag_name} again on the benchmark runner`);
-                core.setOutput('sha', commit.sha);
-              }
-            } catch (error) {
-              // The comment falls back to the release's saved metrics.
-              core.warning(`Previous release lookup failed: ${error.message}`);
-            }
 
   benchmark:
     name: Measure LLM proxy latency
@@ -123,8 +80,6 @@ jobs:
     # every run gets the same CPU (AMD Turin), unlike GitHub's pool.
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-16core' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 60
-    # A generated table commit skips this job. Scope cancellation here so
-    # that commit cannot cancel the successful run publishing its own docs.
     concurrency:
       group: llm-proxy-measure-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
@@ -193,13 +148,11 @@ jobs:
           else
             bash benchmarks/ci.sh --backend-limits --requests=300 --stream-requests=300 --repeats=2 "--web-workers=$WEB_WORKERS"
           fi
-      - name: Measure the previous release on the same runner
-        # Release comments compare with this, not with numbers from whatever
-        # hardware ran the previous release. A failure keeps the fallback.
-        if: (needs.select.outputs.previous-release-sha != '' || inputs.release_sha != '') && !inputs.cpu_profile
+      - name: Measure an earlier release on the same runner
+        if: inputs.release_sha != '' && !inputs.cpu_profile
         continue-on-error: true
         env:
-          RELEASE_SHA: ${{ needs.select.outputs.previous-release-sha || inputs.release_sha }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
         run: bash benchmarks/remeasure-release.sh "$RELEASE_SHA"
       - name: Compare pinned revisions on the same runner
         if: github.event_name == 'workflow_dispatch' && !inputs.cpu_profile && inputs.baseline_sha != ''
@@ -232,56 +185,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ${{ inputs.release-generation && format('release-generation-benchmark-{0}', github.run_attempt) || 'llm-proxy-benchmark' }}
+          name: llm-proxy-benchmark
           path: platform/benchmarks/results/
           retention-days: 14
-
-  comment:
-    name: Update release benchmark summary
-    needs: [select, benchmark]
-    if: ${{ always() && !cancelled() && needs.select.outputs.release == 'true' && needs.benchmark.result != 'skipped' }}
-    runs-on: ubuntu-24.04
-    concurrency:
-      group: llm-proxy-publish-${{ github.event.pull_request.number || github.ref }}
-      cancel-in-progress: true
-    permissions:
-      contents: read
-      pull-requests: write # Maintain one summary on the same-repository release PR.
-    steps:
-      # Execute the publisher from the trusted base, never measured PR code.
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.base.sha }}
-      - uses: actions/download-artifact@v8.0.2
-        continue-on-error: true # Setup failures can precede artifact creation.
-        with:
-          name: ${{ inputs.release-generation && format('release-generation-benchmark-{0}', github.run_attempt) || 'llm-proxy-benchmark' }}
-          path: benchmark-artifact
-      - uses: actions/github-script@v9.0.0
-        id: publish
-        env:
-          BENCHMARK_RESULT: ${{ needs.benchmark.result }}
-        with:
-          script: |
-            const fs = require('node:fs');
-            const read = (file) => {
-              if (!fs.existsSync(file)) return null;
-              if (fs.statSync(file).size > 65536) throw new Error('Benchmark summary is too large');
-              return JSON.parse(fs.readFileSync(file, 'utf8'));
-            };
-            let summary = null;
-            try {
-              summary = read('benchmark-artifact/ci/report.json');
-            } catch {
-              core.warning('Benchmark summary is unavailable or invalid; publishing failure status.');
-            }
-            let remeasured = null;
-            try {
-              remeasured = read('benchmark-artifact/release/report.json');
-            } catch {
-              core.warning('Previous release measurement is invalid; using its saved metrics.');
-            }
-            const { publishBenchmarkComment } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/publish-proxy-benchmark-comment.mjs`);
-            const result = await publishBenchmarkComment({github, context, summary, remeasured, benchmarkResult: process.env.BENCHMARK_RESULT});
-            core.info(result);

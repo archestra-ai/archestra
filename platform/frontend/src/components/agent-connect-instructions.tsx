@@ -375,7 +375,7 @@ function useOauthClientStep(
         onOpenChange={(open) => {
           if (!open) setRevealed(null);
         }}
-        title="OAuth Client Created"
+        title="OAuth client created"
         credentials={revealed}
       />
     </>

@@ -11,11 +11,16 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import type { Nodes, Root } from "mdast";
 import { useId, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { ExpirySelect } from "@/components/credential-billing/expiry-select";
+import {
+  ExpirySelect,
+  formatExpiry,
+} from "@/components/credential-billing/expiry-select";
 import { Editor } from "@/components/editor";
+import { SettingsBlock } from "@/components/settings/settings-block";
 import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { FieldDescription } from "@/components/ui/field-description";
@@ -30,6 +35,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
+import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { formatBytes } from "@/lib/utils/format-bytes";
 import type {
   OnboardingWizardPageValue,
@@ -57,15 +63,11 @@ export function OnboardingGuide({
     keys.current.push(`${id}-${++next.current}`);
   keys.current.length = pages.length;
   return (
-    <div className="space-y-4">
-      <div className="flex items-start justify-between gap-4">
-        <div className="space-y-2">
-          <Label>Onboarding</Label>
-          <FieldDescription>
-            A step-by-step guide on the new chat page.
-          </FieldDescription>
-        </div>
-        {wizard ? (
+    <SettingsBlock
+      title="Onboarding"
+      description="A step-by-step guide on the new chat page."
+      control={
+        wizard ? (
           <Button
             size="icon-sm"
             variant="ghost"
@@ -90,28 +92,36 @@ export function OnboardingGuide({
             <Plus />
             <span>Add guide</span>
           </Button>
-        )}
-      </div>
+        )
+      }
+    >
       {wizard ? (
-        <>
-          <div className="space-y-2">
-            <Label htmlFor={`${id}-label`}>Button label</Label>
-            <FieldDescription id={`${id}-label-description`}>
-              Text on the button that opens this guide.
-            </FieldDescription>
-            <Input
-              id={`${id}-label`}
-              aria-describedby={`${id}-label-description`}
-              aria-invalid={!!errors.label}
-              value={wizard.label}
-              maxLength={25}
-              disabled={disabled}
-              placeholder="Getting started"
-              onChange={(event) =>
-                onChange({ ...wizard, label: event.target.value })
-              }
-            />
-            {errors.label && <ValidationMessage message={errors.label} />}
+        <div className="space-y-6">
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)] lg:gap-8">
+            <div className="min-w-0 space-y-1">
+              <Label htmlFor={`${id}-label`}>Button label</Label>
+              <p
+                id={`${id}-label-description`}
+                className="text-sm leading-5 text-muted-foreground"
+              >
+                Text on the button that opens this guide.
+              </p>
+            </div>
+            <div className="w-full space-y-1.5 sm:w-80 lg:justify-self-end">
+              <Input
+                id={`${id}-label`}
+                aria-describedby={`${id}-label-description`}
+                aria-invalid={!!errors.label}
+                value={wizard.label}
+                maxLength={25}
+                disabled={disabled}
+                placeholder="Getting started"
+                onChange={(event) =>
+                  onChange({ ...wizard, label: event.target.value })
+                }
+              />
+              {errors.label && <ValidationMessage message={errors.label} />}
+            </div>
           </div>
           <div className="space-y-2">
             <Label>Pages</Label>
@@ -140,7 +150,17 @@ export function OnboardingGuide({
                       <FileText className="size-4 shrink-0 text-muted-foreground" />
                     )}
                     <span className="min-w-0 flex-1 truncate text-sm">
-                      {pageSummary(page)}
+                      <MarkdownSummary
+                        fallback={
+                          page.image
+                            ? "Image only"
+                            : page.content.trim()
+                              ? "Onboarding page"
+                              : "Empty page"
+                        }
+                      >
+                        {page.content}
+                      </MarkdownSummary>
                     </span>
                     <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
                   </UnstyledButton>
@@ -170,7 +190,7 @@ export function OnboardingGuide({
               </span>
               <Button
                 size="sm"
-                variant="ghost"
+                variant="outline"
                 disabled={disabled || pages.length >= 10}
                 onClick={() => setEditing(pages.length)}
               >
@@ -199,11 +219,11 @@ export function OnboardingGuide({
               }}
             />
           )}
-        </>
+        </div>
       ) : (
-        <FieldDescription>No onboarding guide configured.</FieldDescription>
+        <p className="text-sm text-muted-foreground">No onboarding guide yet</p>
       )}
-    </div>
+    </SettingsBlock>
   );
 }
 
@@ -223,62 +243,63 @@ export function SiteAnnouncement({
   onRemove: () => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const hasAnnouncement = Boolean(content.trim());
   return (
-    <div className="space-y-3">
-      <div className="space-y-2">
-        <Label>Site notification</Label>
-        <FieldDescription>
-          An announcement shown across the app.
-        </FieldDescription>
-      </div>
-      {content.trim() ? (
-        <div className="flex min-w-0 items-center gap-3 border-y py-2">
-          <UnstyledButton
-            aria-label={`${disabled ? "View" : "Edit"} site notification`}
-            aria-haspopup="dialog"
-            onClick={() => setEditing(true)}
-            className="flex min-w-0 flex-1 items-center gap-3 rounded py-2 text-left hover:bg-muted/30 focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            <div className="min-w-0 flex-1 space-y-1">
-              <p className="truncate text-sm">
-                {content
-                  .replace(/[*#`>]/g, "")
-                  .split("\n")
-                  .find((line) => line.trim()) || "Site notification"}
-              </p>
-              <FieldDescription>
-                {expiresAt
-                  ? `${expiresAt.getTime() < Date.now() ? "Expired" : "Expires"} ${formatExpiration(expiresAt)}`
-                  : "No expiration"}
-                {!dismissible && <span> · Users can't dismiss it</span>}
-              </FieldDescription>
-            </div>
-            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-          </UnstyledButton>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label="Remove site notification"
-            disabled={disabled}
-            onClick={onRemove}
-          >
-            <Trash2 />
-          </Button>
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <FieldDescription>No announcement configured.</FieldDescription>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={disabled}
-            onClick={() => setEditing(true)}
-          >
-            <Plus />
-            <span>Add notification</span>
-          </Button>
-        </div>
-      )}
+    <>
+      <SettingsBlock
+        title="Site notification"
+        description="A notification shown across the app."
+        control={
+          !hasAnnouncement ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              onClick={() => setEditing(true)}
+            >
+              <Plus />
+              <span>Add notification</span>
+            </Button>
+          ) : undefined
+        }
+      >
+        {hasAnnouncement ? (
+          <div className="flex min-w-0 items-center gap-3 border-y py-2">
+            <UnstyledButton
+              aria-label={`${disabled ? "View" : "Edit"} site notification`}
+              aria-haspopup="dialog"
+              onClick={() => setEditing(true)}
+              className="flex min-w-0 flex-1 items-center gap-3 rounded py-2 text-left hover:bg-muted/30 focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="truncate text-sm">
+                  <MarkdownSummary fallback="Site notification">
+                    {content}
+                  </MarkdownSummary>
+                </p>
+                <FieldDescription>
+                  {expiresAt
+                    ? `${expiresAt.getTime() < Date.now() ? "Expired" : "Expires"} ${formatExpiry(expiresAt)}`
+                    : "No expiration"}
+                  {!dismissible && <span> · Users can't dismiss it</span>}
+                </FieldDescription>
+              </div>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+            </UnstyledButton>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Remove site notification"
+              disabled={disabled}
+              onClick={onRemove}
+            >
+              <Trash2 />
+            </Button>
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">No notification yet</p>
+        )}
+      </SettingsBlock>
       {editing && (
         <AnnouncementDialog
           content={content}
@@ -293,7 +314,7 @@ export function SiteAnnouncement({
           }}
         />
       )}
-    </div>
+    </>
   );
 }
 
@@ -327,11 +348,15 @@ function GuidePageDialog({
       title={`Onboarding page ${number}`}
       description="Content and image for this step."
       size="medium"
+      // Esc, an outside click, the X and Cancel ask before typed text goes.
+      isDirty={
+        draft.content !== page.content || draft.image !== (page.image ?? null)
+      }
       footer={
         <>
-          <Button variant="outline" onClick={onClose}>
+          <DialogCancelButton>
             <span>{disabled ? "Done" : "Cancel"}</span>
-          </Button>
+          </DialogCancelButton>
           {!disabled && (
             <Button
               onClick={() => {
@@ -475,6 +500,7 @@ function AnnouncementDialog({
   const [expiration, setExpiration] = useState(expiresAt);
   const [allowDismiss, setAllowDismiss] = useState(dismissible);
   const [error, setError] = useState<string | null>(null);
+  const [expirationError, setExpirationError] = useState<string | null>(null);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return (
     <StandardDialog
@@ -483,18 +509,35 @@ function AnnouncementDialog({
         if (!open) onClose();
       }}
       title="Site notification"
-      description="Edit the announcement shown across the app."
+      description="Edit the notification shown across the app."
       size="medium"
+      // Esc, an outside click, the X and Cancel ask before typed text goes.
+      isDirty={
+        draft !== content ||
+        expiration?.getTime() !== expiresAt?.getTime() ||
+        allowDismiss !== dismissible
+      }
       footer={
         <>
-          <Button variant="outline" onClick={onClose}>
+          <DialogCancelButton>
             <span>{disabled ? "Done" : "Cancel"}</span>
-          </Button>
+          </DialogCancelButton>
           {!disabled && (
             <Button
               onClick={() => {
                 if (!draft.trim()) {
                   setError("Enter notification content.");
+                  return;
+                }
+                // A notification that expires in the past is never shown. One
+                // that has already expired keeps its expiry while its text is
+                // edited; a new expiry has to be ahead.
+                if (
+                  expiration &&
+                  expiration.getTime() !== expiresAt?.getTime() &&
+                  expiration.getTime() <= Date.now()
+                ) {
+                  setExpirationError("Choose a time in the future.");
                   return;
                 }
                 onKeep({
@@ -532,9 +575,13 @@ function AnnouncementDialog({
             <ExpirySelect
               id={`${id}-expiration`}
               value={expiration}
-              onChange={setExpiration}
+              onChange={(value) => {
+                setExpiration(value);
+                setExpirationError(null);
+              }}
             />
           </fieldset>
+          {expirationError && <ValidationMessage message={expirationError} />}
         </div>
         <div className="flex items-center justify-between gap-4">
           <div className="space-y-2">
@@ -646,6 +693,11 @@ function MarkdownEditor({
                 automaticLayout: true,
                 quickSuggestions: false,
                 wordBasedSuggestions: "off",
+                // Prose has no use for marking the other places a word
+                // occurs. Left on, Monaco schedules that lookup on every
+                // cursor move and rejects it, unhandled ("Canceled"), when
+                // the dialog closes before it runs.
+                occurrencesHighlight: "off",
                 scrollbar: { alwaysConsumeMouseWheel: false },
                 // Monaco's EditContext input does not work in Radix dialogs.
                 editContext: false,
@@ -677,18 +729,58 @@ function ValidationMessage({ message }: { message: string }) {
   );
 }
 
-function pageSummary(page: OnboardingWizardPageValue) {
+/** Parse the whole document so multiline emphasis, tables and references resolve. */
+function MarkdownSummary({
+  children,
+  fallback,
+}: {
+  children: string;
+  fallback: string;
+}) {
   return (
-    page.content
-      .trim()
-      .split("\n")[0]
-      .replace(/^#+\s*/, "") || (page.image ? "Image only" : "Empty page")
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm, [summarizeMarkdown, fallback]]}
+      allowedElements={[]}
+      unwrapDisallowed
+    >
+      {children}
+    </ReactMarkdown>
   );
 }
 
-function formatExpiration(value: Date) {
-  return value.toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+function summarizeMarkdown(fallback: string) {
+  return (tree: Root) => {
+    const firstLine = markdownText(tree)
+      .split("\n")
+      .map((line) => line.trim())
+      .find(Boolean);
+    tree.children = [
+      {
+        type: "paragraph",
+        children: [{ type: "text", value: firstLine || fallback }],
+      },
+    ];
+  };
+}
+
+function markdownText(node: Nodes): string {
+  if (node.type === "definition" || node.type === "footnoteDefinition")
+    return "";
+  if (node.type === "image" || node.type === "imageReference")
+    return node.alt || "";
+  if (node.type === "break") return "\n";
+  if ("value" in node) return node.value;
+  if (!("children" in node)) return "";
+  switch (node.type) {
+    case "root":
+    case "list":
+    case "listItem":
+    case "blockquote":
+    case "table":
+      return node.children.map(markdownText).join("\n");
+    case "tableRow":
+      return node.children.map(markdownText).join(" ");
+    default:
+      return node.children.map(markdownText).join("");
+  }
 }

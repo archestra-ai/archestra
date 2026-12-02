@@ -156,17 +156,17 @@ export default function TelegramPage() {
       >
         <LlmKeySetupStep />
         <SetupStep
-          title="Setup Telegram"
+          title="Set up Telegram"
           description={`Create a bot with @BotFather and connect it to ${appName}. ${appName} polls Telegram — no public URL needed.`}
           done={!!telegram?.configured}
-          ctaLabel="Setup Telegram"
+          ctaLabel="Set up Telegram"
           onAction={() => setSetupOpen(true)}
           doneActionLabel="Reconfigure"
           onDoneAction={() => setSetupOpen(true)}
         >
           <div className="flex items-center flex-wrap gap-4">
             <CredentialField
-              label="Bot Token"
+              label="Bot token"
               value={telegram?.credentials?.botToken}
             />
           </div>

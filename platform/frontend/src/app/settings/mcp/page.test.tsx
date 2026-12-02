@@ -9,6 +9,9 @@ Element.prototype.hasPointerCapture = vi.fn().mockReturnValue(false);
 Element.prototype.setPointerCapture = vi.fn();
 Element.prototype.releasePointerCapture = vi.fn();
 
+// The shared save bar asks before a link leaves unsaved edits; it reads the
+// router.
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/auth/auth.query");
 // SPDX-SnippetBegin
@@ -31,7 +34,6 @@ import {
 } from "@/lib/config/config.query";
 // SPDX-SnippetEnd
 import {
-  useIsGlobalAdmin,
   useMcpRuntimeTiers,
   useOrganization,
   useUpdateMcpSettings,
@@ -79,10 +81,6 @@ function setOrganization(
 beforeEach(() => {
   vi.clearAllMocks();
   setPermission(true);
-  vi.mocked(useIsGlobalAdmin).mockReturnValue({
-    isGlobalAdmin: true,
-    isLoading: false,
-  });
   setOrganization();
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -119,6 +117,20 @@ function blockSelect(title: string) {
 }
 
 describe("McpSettingsPage", () => {
+  it("names every select after its setting", () => {
+    renderPage();
+
+    for (const title of [
+      "Default personal tool mode",
+      "Online MCP catalog",
+      "Idle hibernation",
+    ]) {
+      expect(screen.getByRole("combobox", { name: title })).toBe(
+        blockSelect(title),
+      );
+    }
+  });
+
   it("starts in All mode and saves Custom as a creation default", async () => {
     const user = userEvent.setup();
     renderPage();
@@ -244,17 +256,12 @@ describe("McpSettingsPage", () => {
 });
 
 it.each([
-  { isGlobalAdmin: false, permission: true, canEdit: false },
-  { isGlobalAdmin: true, permission: false, canEdit: false },
-  { isGlobalAdmin: true, permission: true, canEdit: true },
+  { permission: false, canEdit: false },
+  { permission: true, canEdit: true },
 ])(
-  "gates MCP tier management on global admin and update permission: %j",
-  ({ isGlobalAdmin, permission, canEdit }) => {
+  "gates MCP tier management on the update permission: %j",
+  ({ permission, canEdit }) => {
     setPermission(permission);
-    vi.mocked(useIsGlobalAdmin).mockReturnValue({
-      isGlobalAdmin,
-      isLoading: false,
-    });
     vi.mocked(useMcpRuntimeTiers).mockReturnValue({
       data: {
         tiers: [
@@ -286,10 +293,12 @@ it.each([
         }),
       ).not.toBeInTheDocument();
       expect(
-        screen.getByText("Only administrators can change the tiers."),
+        screen.getByText(
+          "Changing the tiers needs permission to update organization settings.",
+        ),
       ).toBeInTheDocument();
     }
-    // A custom role can still edit ordinary MCP settings, but not runtime tiers.
+    // The same permission gates the ordinary MCP settings.
     expect(blockSelect("Online MCP catalog").hasAttribute("disabled")).toBe(
       !permission,
     );

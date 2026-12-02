@@ -128,7 +128,3 @@ Open a request in [Logs](/docs/insights/logs) under **Logs → LLM Proxy** to se
 ## Mixing Providers
 
 A pool can mix providers, such as Anthropic, Bedrock, and OpenAI. Archestra translates each request to the member's API, so text, images, PDFs, and tool calls work on every member. Features that only one provider has don't.
-
-- Provider-hosted tools, structured output, non-text output, provider cache references, and custom Gemini safety settings fail on a mixed pool. Use a pool on one provider for those.
-- Prompt caching hints and thinking blocks are dropped on members that don't speak Anthropic's API, except Claude models on Bedrock. Each member uses its own reasoning defaults, so leave room in the output limit for models that think before answering.
-- Responses clients, such as Codex and OpenCode, need every member on OpenAI, Azure AI Foundry, or GitHub Copilot, and must send the full conversation in each request. Bedrock Converse clients need a Bedrock-only pool.

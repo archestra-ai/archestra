@@ -12,7 +12,6 @@ import {
   ResourcePermissionGrantSchema,
   ResourceSharedWithQuerySchema,
   RouteId,
-  TextSearchLanguageSchema,
 } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -27,8 +26,9 @@ import {
   assertEnvironmentAssignable,
   CreateConnectorBodySchema,
   createConnector,
-  PermissionSyncIntervalSchema,
-  resolveGithubAppConfigReference,
+  findConnectorOrThrow,
+  UpdateConnectorBodySchema,
+  updateConnector,
   withConnectorDetails,
 } from "@/services/knowledge-connector";
 import { ResourcePermissions } from "@/services/resource-permissions";
@@ -36,8 +36,6 @@ import { ResourcePermissions } from "@/services/resource-permissions";
 import { isGlobalAdmin, userHasPermission } from "@/auth/utils";
 import { enterpriseTier } from "@/enterprise-tier";
 import {
-  checkAutoSyncPermissionSyncSupported,
-  checkCanSetAutoSyncPermissionsVisibility,
   didKnowledgeSourceAclInputsChange,
   isTeamScopedWithoutTeams,
   knowledgeSourceAccessControlService,
@@ -50,7 +48,6 @@ import {
   resolveConnectorCredentials,
   resolveConnectorCredentialVersion,
 } from "@/knowledge-base/connector-credentials";
-import { supersedePermissionSyncAfterSettingsChange } from "@/knowledge-base/connector-settings-change";
 import { extractErrorMessage } from "@/knowledge-base/connectors/base-connector";
 import {
   buildGoogleDriveAuthorizationUrl,
@@ -59,15 +56,10 @@ import {
   resolveGoogleDriveOAuthReturnTo,
   verifyGoogleDriveOAuthState,
 } from "@/knowledge-base/connectors/gdrive/gdrive-oauth";
-import { reconcileP4ShimForConnector } from "@/knowledge-base/connectors/perforce/p4-shim-service";
 import {
   connectorSupportsPermissionSync,
   getConnector,
 } from "@/knowledge-base/connectors/registry";
-import {
-  githubRepositorySettingsWriteError,
-  githubSyncConfigurationChanged,
-} from "@/knowledge-base/github-settings-compatibility";
 import { invalidateGroupTokenCache } from "@/knowledge-base/group-token-cache";
 import {
   deleteConnector,
@@ -75,9 +67,7 @@ import {
   restoreConnector,
   restoreKnowledgeBase,
 } from "@/knowledge-base/knowledge-source-deletion";
-import { mfilesAuthMethodGateViolation } from "@/knowledge-base/mfiles-gates";
 import { nextPermissionSyncDueAt } from "@/knowledge-base/permission-sync-schedule";
-import { salesforceAuthPolicyViolation } from "@/knowledge-base/salesforce-auth-policy";
 import logger from "@/logging";
 import {
   AgentConnectorAssignmentModel,
@@ -104,13 +94,11 @@ import { taskQueueService } from "@/task-queue";
 import {
   ApiError,
   ConnectorConfigSchema,
-  ConnectorCredentialsSchema,
   ConnectorRunTypeSchema,
   ConnectorSyncStatusSchema,
   ConnectorTypeSchema,
   constructResponseSchema,
   DeleteObjectResponseSchema,
-  KnowledgeSourceVisibilitySchema,
   LabelWithDetailsSchema,
   RetiredSharingUpdateFieldSchema,
   SelectConnectorRunDetailSchema,
@@ -1410,343 +1398,14 @@ const knowledgeBaseRoutes: FastifyPluginAsyncZod = async (fastify) => {
         description: "Update a connector",
         tags: ["Connectors"],
         params: z.object({ id: z.uuid() }),
-        body: z.object({
-          name: z.string().min(1).optional(),
-          description: z.string().nullable().optional(),
-          visibility: KnowledgeSourceVisibilitySchema.optional(),
-          teamIds: z.array(z.string()).optional(),
-          config: ConnectorConfigSchema.optional(),
-          // Partial on purpose: the edit dialog sends only the credential
-          // fields the admin re-entered, and they merge over the stored
-          // secret — so an admin API key can be added without retyping the
-          // API token.
-          credentials: ConnectorCredentialsSchema.partial({
-            apiToken: true,
-          }).optional(),
-          schedule: z.string().optional(),
-          ftsLanguage: TextSearchLanguageSchema.optional(),
-          permissionSyncIntervalSeconds:
-            PermissionSyncIntervalSchema.optional(),
-          enabled: z.boolean().optional(),
-          environmentId: z.string().uuid().nullable().optional(),
-          labels: z
-            .array(LabelWithDetailsSchema)
-            .optional()
-            .describe(
-              "Key/value labels. Omit to leave existing labels untouched; pass [] " +
-                "to clear them.",
-            ),
-        }),
+        body: UpdateConnectorBodySchema,
         response: constructResponseSchema(KnowledgeBaseConnectorResponseSchema),
       },
     },
     async ({ params: { id }, body, organizationId, user }, reply) => {
-      const connector = await findConnectorOrThrow({
-        id,
-        organizationId,
-        userId: user.id,
-        action: "update",
-      });
-
-      if (body.environmentId !== undefined) {
-        await assertEnvironmentAssignable({
-          userId: user.id,
-          organizationId,
-          environmentId: body.environmentId,
-        });
-      }
-
-      const mfilesAuthViolation = mfilesAuthMethodGateViolation({
-        nextConfig: body.config,
-        existingConfig: connector.config,
-      });
-      if (mfilesAuthViolation) {
-        throw new ApiError(403, mfilesAuthViolation);
-      }
-
-      // resolve the connector's auth shape after this update so credential
-      // storage stays consistent across App <-> inline-secret transitions
-      const nextConfig = body.config ?? connector.config;
-      if (
-        connector.config.type === "github" &&
-        body.config?.type === "github"
-      ) {
-        const compatibilityError = githubRepositorySettingsWriteError(
-          connector.config,
-          body.config,
-        );
-        if (compatibilityError) throw new ApiError(409, compatibilityError);
-      }
-      const salesforceViolation = salesforceAuthPolicyViolation({
-        connectorType: connector.connectorType,
-        nextConfig: body.config,
-        existingConfig: connector.config,
-        hasNewSecret: Boolean(body.credentials?.apiToken?.trim()),
-      });
-      if (salesforceViolation) throw new ApiError(400, salesforceViolation);
-      if (
-        (connector.connectorType === "salesforce" ||
-          connector.connectorType === "github") &&
-        body.config
-      ) {
-        const connectorImpl = await getConnector(connector.connectorType);
-        const validation = await connectorImpl.validateConfig(body.config);
-        if (!validation.valid)
-          throw new ApiError(
-            400,
-            `Invalid connector configuration: ${validation.error}`,
-          );
-      }
-      const appConfigRef = await resolveGithubAppConfigReference({
-        config: nextConfig,
-        organizationId,
-        userId: user.id,
-      });
-      const usesGithubAppConfig = appConfigRef !== null;
-      const requiresCredentials = connector.connectorType !== "web_crawler";
-      if (appConfigRef && body.config?.type === "github") {
-        // the App config owns the host the installation token is minted against
-        body.config.githubUrl = appConfigRef.githubUrl;
-      }
-
-      // `labels` lives in its own junction table, so it must not reach the
-      // connector column update below.
-      const { credentials: _, labels: bodyLabels, ...updateData } = body;
-      const nextVisibility = updateData.visibility ?? connector.visibility;
-      // The permission-sync switch after this update. The request still names it
-      // through the visibility input; the stored switch is the column.
-      const nextSync =
-        updateData.visibility !== undefined
-          ? updateData.visibility === "auto-sync-permissions"
-          : connector.syncPermissionsFromSource;
-      const nextTeamIds = updateData.teamIds ?? connector.teamIds;
-
-      // validate everything that can reject the request BEFORE touching any
-      // secret, so a rejected update never leaves the connector with a
-      // deleted or replaced credential
-      if (
-        isTeamScopedWithoutTeams({
-          visibility: nextVisibility,
-          teamIds: nextTeamIds,
-        })
-      ) {
-        throw new ApiError(
-          400,
-          "At least one team must be selected for team-scoped connectors",
-        );
-      }
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      if (
-        connector.visibility !== "team-scoped" &&
-        nextVisibility === "team-scoped" &&
-        !enterpriseTier.isKnowledgeBaseActive()
-      ) {
-        throw new ApiError(
-          403,
-          "Team-scoped connectors require an enterprise license",
-        );
-      }
-      if (!connector.syncPermissionsFromSource && nextSync) {
-        // Transition into permission sync requires the enterprise license and
-        // connector support. The route already requires connector update.
-        const violation = await checkCanSetAutoSyncPermissionsVisibility({
-          connectorType: connector.connectorType,
-        });
-        if (violation) {
-          throw violation;
-        }
-      } else if (connector.syncPermissionsFromSource) {
-        if (nextSync) {
-          const unsupported = checkAutoSyncPermissionSyncSupported(
-            connector.connectorType,
-          );
-          if (unsupported) {
-            throw unsupported;
-          }
-        }
-      }
-      // SPDX-SnippetEnd
-      if (usesGithubAppConfig && body.credentials) {
-        throw new ApiError(
-          400,
-          "GitHub App connectors must not include inline credentials",
-        );
-      }
-      if (!requiresCredentials && body.credentials) {
-        throw new ApiError(
-          400,
-          "Web Crawler connectors must not include inline credentials",
-        );
-      }
-      const wasGithubApp =
-        connector.config.type === "github" &&
-        ["github_app", "credential"].includes(
-          connector.config.authMethod ?? "",
-        );
-      if (
-        wasGithubApp &&
-        !usesGithubAppConfig &&
-        !body.credentials &&
-        !connector.secretId
-      ) {
-        // leaving App auth means the connector has no inline secret yet, so a
-        // new credential must be supplied with the switch
-        throw new ApiError(
-          400,
-          "Credentials are required when switching this connector to token authentication",
-        );
-      }
-
-      let nextSecretId = connector.secretId;
-      let secretToDeleteAfterUpdate: string | null = null;
-      if (usesGithubAppConfig || !requiresCredentials) {
-        // defer dropping the connector's own inline secret until the update has
-        // been persisted, so a later failure can't orphan the connector
-        if (connector.secretId) {
-          secretToDeleteAfterUpdate = connector.secretId;
-          nextSecretId = null;
-        }
-      } else if (body.credentials) {
-        if (connector.secretId) {
-          // The edit dialog promises "leave empty to keep existing
-          // credentials" per field and omits blank fields, but updateSecret
-          // replaces the whole value — merge over the stored secret so
-          // rotating only the token keeps the email, and adding only the
-          // admin API key keeps the token.
-          const existing = await secretManager().getSecret(connector.secretId);
-          const stored = (existing?.secret ?? {}) as Record<string, unknown>;
-          const merged = ConnectorCredentialsSchema.safeParse({
-            ...stored,
-            ...body.credentials,
-          });
-          if (!merged.success) {
-            throw new ApiError(
-              400,
-              "The stored credentials are incomplete — re-enter the API token",
-            );
-          }
-          await secretManager().updateSecret(connector.secretId, merged.data);
-        } else {
-          const created = ConnectorCredentialsSchema.safeParse(
-            body.credentials,
-          );
-          if (!created.success) {
-            // no stored secret to merge over (e.g. leaving GitHub App auth)
-            throw new ApiError(
-              400,
-              "An API token is required when setting credentials for the first time",
-            );
-          }
-          const secret = await secretManager().createSecret(
-            created.data,
-            `connector-${body.name ?? connector.name}`,
-          );
-          nextSecretId = secret.id;
-        }
-      }
-
-      const configAffectsSync =
-        updateData.config !== undefined &&
-        (connector.config.type !== "github" ||
-          updateData.config.type !== "github" ||
-          githubSyncConfigurationChanged(connector.config, updateData.config));
-      // GitHub representation-only changes retain their cursor and corpus.
-      // Other connector types keep their existing full-resync behavior.
-      const updated = await KnowledgeBaseConnectorModel.update(id, {
-        ...updateData,
-        secretId: nextSecretId,
-        ...(configAffectsSync ? { checkpoint: null } : {}),
-      });
-      if (!updated) {
-        throw new ApiError(404, "Connector not found");
-      }
-
-      if (secretToDeleteAfterUpdate) {
-        await secretManager().deleteSecret(secretToDeleteAfterUpdate);
-      }
-
-      if (
-        didKnowledgeSourceAclInputsChange({
-          current: connector,
-          updates: {
-            visibility: updateData.visibility,
-            teamIds: updateData.teamIds,
-          },
-        })
-      ) {
-        // Bump the ACL fencing epoch so any in-flight ACL write computed against
-        // the old visibility/teamIds no-ops (the newest config change wins). For
-        // org-wide/team-scoped this then runs the authoritative bulk refresh; for
-        // auto-sync-permissions the refresh is a no-op and the (epoch-fenced)
-        // permission pass enqueued below is the authoritative writer — existing
-        // docs stay fail-closed until it runs.
-        await KnowledgeBaseConnectorModel.bumpAclConfigEpoch(id);
-        await knowledgeSourceAccessControlService.refreshConnectorDocumentAccessControlLists(
-          id,
-        );
-
-        if (nextSync && !connector.syncPermissionsFromSource) {
-          // Switching TO auto-sync fail-closes the whole corpus; run the first
-          // pass now instead of leaving everything invisible until the next
-          // content ingest or interval tick. De-duplicated like every other
-          // permission-sync trigger.
-          const alreadyQueued = await TaskModel.hasPendingOrProcessing(
-            "permission_sync",
-            id,
-          );
-          if (!alreadyQueued) {
-            await taskQueueService.enqueue({
-              taskType: "permission_sync",
-              payload: { connectorId: id },
-            });
-            logger.info(
-              { connectorId: id },
-              "Enqueued permission sync after visibility switch to auto-sync-permissions",
-            );
-          }
-        }
-      }
-
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      // Last, so the replacement pass reads a connector whose ACL epoch has
-      // already been bumped — enqueued before that, its own writes would be
-      // fenced out by the bump it raced.
-      const nextEnabled = updateData.enabled ?? connector.enabled;
-      if (
-        connector.syncPermissionsFromSource &&
-        (configAffectsSync ||
-          body.credentials !== undefined ||
-          !nextSync ||
-          nextEnabled !== connector.enabled)
-      ) {
-        // A format-only GitHub save needs no replacement permission pass.
-        await supersedePermissionSyncAfterSettingsChange({
-          connectorId: id,
-          syncPermissionsFromSource: nextSync,
-          enabled: nextEnabled,
-        });
-      }
-      // After the supersede, so the pass is stopped before the pod it was
-      // talking to goes away — and unconditional, because the connector row
-      // this update just wrote is the only thing that decides whether a
-      // Perforce shim exists. Every field above can change the answer: the
-      // server or admin user (roll the pod), the credentials (rotate its
-      // token), the visibility or the enabled flag (create it, or remove it
-      // along with its token and its reach into the customer's network).
-      await reconcileP4ShimForConnector(id);
-      // SPDX-SnippetEnd
-
-      // Only touch labels when the caller sent them, so an update that omits
-      // the field leaves existing labels alone.
-      if (bodyLabels !== undefined) {
-        await KnowledgeBaseConnectorLabelModel.syncLabels(id, bodyLabels);
-      }
-
-      return reply.send(await withConnectorDetails(updated));
+      return reply.send(
+        await updateConnector({ id, body, organizationId, userId: user.id }),
+      );
     },
   );
 
@@ -3309,42 +2968,6 @@ function appendQuery(url: string, params: Record<string, string>): string {
     parsed.searchParams.set(key, value);
   }
   return parsed.toString();
-}
-
-async function findConnectorOrThrow(params: {
-  id: string;
-  organizationId: string;
-  userId: string;
-  action?: "read" | "update" | "delete";
-}) {
-  const connector = await KnowledgeBaseConnectorModel.findById(params.id);
-  if (!connector || connector.organizationId !== params.organizationId) {
-    throw new ApiError(404, "Connector not found");
-  }
-  const access =
-    await knowledgeSourceAccessControlService.buildAccessControlContext({
-      userId: params.userId,
-      organizationId: params.organizationId,
-    });
-  const permitted =
-    params.action === "update"
-      ? knowledgeSourceAccessControlService.canUpdateConnector(
-          access,
-          connector,
-        )
-      : params.action === "delete"
-        ? knowledgeSourceAccessControlService.canDeleteConnector(
-            access,
-            connector,
-          )
-        : knowledgeSourceAccessControlService.canAccessConnector(
-            access,
-            connector,
-          );
-  if (!permitted) {
-    throw new ApiError(404, "Connector not found");
-  }
-  return connector;
 }
 
 /**

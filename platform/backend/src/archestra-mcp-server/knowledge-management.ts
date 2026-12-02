@@ -24,28 +24,15 @@ import { z } from "zod";
 import config from "@/config";
 import {
   buildUserAccessControlList,
-  checkAutoSyncPermissionSyncSupported,
-  checkCanSetAutoSyncPermissionsVisibility,
-  didKnowledgeSourceAclInputsChange,
   findAccessTokensForUserCached,
-  isTeamScopedWithoutTeams,
   knowledgeSourceAccessControlService,
   queryService,
 } from "@/knowledge-base";
-import { supersedePermissionSyncAfterSettingsChange } from "@/knowledge-base/connector-settings-change";
-import { reconcileP4ShimForConnector } from "@/knowledge-base/connectors/perforce/p4-shim-service";
-import { getConnector } from "@/knowledge-base/connectors/registry";
 import { toKnowledgeBaseUserMessage } from "@/knowledge-base/errors";
-import {
-  githubRepositorySettingsWriteError,
-  githubSyncConfigurationChanged,
-} from "@/knowledge-base/github-settings-compatibility";
 import {
   deleteConnector,
   deleteKnowledgeBase,
 } from "@/knowledge-base/knowledge-source-deletion";
-import { mfilesAuthMethodGateViolation } from "@/knowledge-base/mfiles-gates";
-import { salesforceAuthPolicyViolation } from "@/knowledge-base/salesforce-auth-policy";
 import logger from "@/logging";
 import {
   AgentConnectorAssignmentModel,
@@ -64,6 +51,8 @@ import { canAccessKnowledgeBase } from "@/services/knowledge-base-access";
 import {
   CreateConnectorBodySchema,
   createConnector,
+  UpdateConnectorBodySchema,
+  updateConnector,
 } from "@/services/knowledge-connector";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
@@ -1292,8 +1281,8 @@ async function handleUpdateKnowledgeConnector(params: {
   const { args, context } = params;
 
   try {
-    if (!context.organizationId) {
-      return errorResult("Organization context not available");
+    if (!context.organizationId || !context.userId) {
+      return errorResult(NO_CALLER_MESSAGE);
     }
 
     const rawUpdates: Record<string, unknown> = {};
@@ -1308,155 +1297,36 @@ async function handleUpdateKnowledgeConnector(params: {
       return errorResult("At least one field to update is required");
     }
 
-    const updates =
-      UpdateKnowledgeBaseConnectorSchema.partial().parse(rawUpdates);
-    const [existingConnector, access, agentEnvironmentId] = await Promise.all([
+    // Environment isolation: a gateway cannot change a connector in another
+    // environment. Everything else is the route's update.
+    const [existingConnector, agentEnvironmentId] = await Promise.all([
       KnowledgeBaseConnectorModel.findById(args.id),
-      context.userId
-        ? knowledgeSourceAccessControlService.buildAccessControlContext({
-            userId: context.userId,
-            organizationId: context.organizationId,
-          })
-        : null,
       AgentModel.findEnvironmentId(context.agent.id),
     ]);
     if (
       !existingConnector ||
       existingConnector.organizationId !== context.organizationId ||
-      // Environment isolation: cannot mutate a connector in another environment.
-      existingConnector.environmentId !== agentEnvironmentId ||
-      (access &&
-        !knowledgeSourceAccessControlService.canUpdateConnector(
-          access,
-          existingConnector,
-        ))
+      existingConnector.environmentId !== agentEnvironmentId
     ) {
       return knowledgeConnectorNotFound(args.id);
     }
-    if (
-      existingConnector.config.type === "github" &&
-      updates.config?.type === "github"
-    ) {
-      const compatibilityError = githubRepositorySettingsWriteError(
-        existingConnector.config,
-        updates.config,
-      );
-      if (compatibilityError) return errorResult(compatibilityError);
-    }
-    const nextVisibility = updates.visibility ?? existingConnector.visibility;
-    // The permission-sync switch after this update. The request still names it
-    // through the visibility input; the stored switch is the column.
-    const nextSync =
-      updates.visibility !== undefined
-        ? updates.visibility === "auto-sync-permissions"
-        : existingConnector.syncPermissionsFromSource;
-    const nextTeamIds = updates.teamIds ?? existingConnector.teamIds;
-    if (
-      isTeamScopedWithoutTeams({
-        visibility: nextVisibility,
-        teamIds: nextTeamIds,
-      })
-    ) {
-      return errorResult(
-        "At least one team must be selected for team-scoped connectors",
-      );
-    }
-    if (!existingConnector.syncPermissionsFromSource && nextSync) {
-      // The tool already requires connector update.
-      const violation = await checkCanSetAutoSyncPermissionsVisibility({
-        connectorType: existingConnector.connectorType,
-      });
-      if (violation) {
-        return errorResult(violation.message);
-      }
-    } else if (existingConnector.syncPermissionsFromSource) {
-      if (nextSync) {
-        const unsupported = checkAutoSyncPermissionSyncSupported(
-          existingConnector.connectorType,
-        );
-        if (unsupported) {
-          return errorResult(unsupported.message);
-        }
-      }
-    }
-    // Same Application Account gate as the REST update route, grandfathering a
-    // connector that already uses the method.
-    const mfilesAuthViolation = mfilesAuthMethodGateViolation({
-      nextConfig: updates.config,
-      existingConfig: existingConnector.config,
-    });
-    if (mfilesAuthViolation) {
-      return errorResult(mfilesAuthViolation);
-    }
 
-    const salesforceViolation = salesforceAuthPolicyViolation({
-      connectorType: existingConnector.connectorType,
-      nextConfig: updates.config,
-      existingConfig: existingConnector.config,
+    const connector = await updateConnector({
+      id: args.id,
+      body: UpdateConnectorBodySchema.parse(rawUpdates),
+      organizationId: context.organizationId,
+      userId: context.userId,
     });
-    if (salesforceViolation) return errorResult(salesforceViolation);
-    if (
-      (existingConnector.connectorType === "salesforce" ||
-        existingConnector.connectorType === "github") &&
-      updates.config
-    ) {
-      const connectorImpl = await getConnector(existingConnector.connectorType);
-      const validation = await connectorImpl.validateConfig(updates.config);
-      if (!validation.valid)
-        return errorResult(
-          `Invalid connector configuration: ${validation.error}`,
-        );
-    }
-
-    const githubConfigAffectsSync =
-      existingConnector.config.type === "github" &&
-      updates.config?.type === "github" &&
-      githubSyncConfigurationChanged(existingConnector.config, updates.config);
-    const connector = await KnowledgeBaseConnectorModel.update(args.id, {
-      ...updates,
-      ...(githubConfigAffectsSync ? { checkpoint: null } : {}),
-    });
-    if (!connector) {
-      return knowledgeConnectorNotFound(args.id);
-    }
-    if (
-      didKnowledgeSourceAclInputsChange({
-        current: existingConnector,
-        updates: {
-          visibility: updates.visibility,
-          teamIds: updates.teamIds,
-        },
-      })
-    ) {
-      // This rewrites ACLs across every document and chunk for the connector,
-      // so only run it when the connector's actual ACL inputs changed.
-      await knowledgeSourceAccessControlService.refreshConnectorDocumentAccessControlLists(
-        args.id,
-      );
-    }
-    const nextEnabled = updates.enabled ?? existingConnector.enabled;
-    if (
-      existingConnector.syncPermissionsFromSource &&
-      (updates.config !== undefined ||
-        !nextSync ||
-        nextEnabled !== existingConnector.enabled)
-    ) {
-      // Mirrors the REST update route: a pass computed against the settings
-      // this update replaced must not finish against them.
-      await supersedePermissionSyncAfterSettingsChange({
-        connectorId: args.id,
-        syncPermissionsFromSource: nextSync,
-        enabled: nextEnabled,
-      });
-    }
-    // ...and the same shim lifecycle: this row decides whether a Perforce
-    // permission-sync pod exists, whatever wrote it.
-    await reconcileP4ShimForConnector(args.id);
     return structuredSuccessResult(
       { knowledgeConnector: connector },
       `Knowledge connector updated successfully.\n\n${JSON.stringify(connector, null, 2)}`,
     );
   } catch (error) {
+    if (error instanceof ApiError) {
+      return error.statusCode === 404
+        ? knowledgeConnectorNotFound(args.id)
+        : errorResult(error.message);
+    }
     return catchError(error, "updating knowledge connector");
   }
 }

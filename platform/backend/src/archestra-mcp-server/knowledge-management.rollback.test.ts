@@ -6,8 +6,10 @@ import {
   TOOL_GET_KNOWLEDGE_BASES_SHORT_NAME,
   TOOL_GET_KNOWLEDGE_CONNECTORS_SHORT_NAME,
 } from "@archestra/shared";
+import { eq } from "drizzle-orm";
 import { vi } from "vitest";
 import config from "@/config";
+import db, { schema } from "@/database";
 import {
   knowledgeSourceAccessControlService,
   queryService,
@@ -1312,6 +1314,42 @@ describe("knowledge-management tool execution", () => {
       expect(result.isError).toBe(true);
       expect((result.content[0] as any).text).toContain("My Domain");
     });
+    test("update_knowledge_connector restarts the sync of a non-GitHub connector whose config changed, as the route does", async ({
+      makeKnowledgeBase,
+      makeKnowledgeBaseConnector,
+    }) => {
+      const org = mockContext.organizationId!;
+      const kb = await makeKnowledgeBase(org);
+      const jiraConfig = {
+        type: "jira" as const,
+        jiraBaseUrl: "https://test.atlassian.net",
+        isCloud: true,
+        projectKey: "OLD",
+      };
+      const connector = await makeKnowledgeBaseConnector(kb.id, org, {
+        connectorType: "jira",
+        config: jiraConfig,
+      });
+      await db
+        .update(schema.knowledgeBaseConnectorsTable)
+        .set({ checkpoint: { type: "jira" } as never })
+        .where(eq(schema.knowledgeBaseConnectorsTable.id, connector.id));
+      expect(
+        (await KnowledgeBaseConnectorModel.findById(connector.id))?.checkpoint,
+      ).not.toBeNull();
+
+      const result = await executeArchestraTool(
+        t("update_knowledge_connector"),
+        { id: connector.id, config: { ...jiraConfig, projectKey: "NEW" } },
+        mockContext,
+      );
+
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      expect(
+        (await KnowledgeBaseConnectorModel.findById(connector.id))?.checkpoint,
+      ).toBeNull();
+    });
+
     test("preserves legacy MCP edits, requires a new secret for migration, and blocks OAuth downgrade", async ({
       makeKnowledgeBase,
       makeKnowledgeBaseConnector,

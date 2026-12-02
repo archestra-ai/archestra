@@ -851,7 +851,10 @@ function VirtualKeyProviders({
     ...onKey(pools.data ?? []),
     ...onKey(routers.data ?? []),
   ];
-  if (names.length > 0) return <span>{names.join(", ")}</span>;
+  // The cell truncates, so the full list is also the tooltip.
+  if (names.length > 0) {
+    return <span title={names.join(", ")}>{names.join(", ")}</span>;
+  }
   // Pools or routers the viewer cannot read, or that have not loaded, may
   // still be on the key.
   if (!pools.isSuccess || !routers.isSuccess) return <span>—</span>;

@@ -284,6 +284,8 @@ describe("ConfigureAutoRoutingDialog", () => {
         `${MODELS.smart} is served only on the Responses API`,
       ),
     ).toBeInTheDocument();
+    // The picker marks the model itself, on the tier that holds it.
+    expect(screen.getAllByText("Responses only")).toHaveLength(1);
   });
 
   it("warns when a tier's model takes chats and agents off the router", async () => {

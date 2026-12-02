@@ -603,6 +603,41 @@ export const SHOTS: Shot[] = [
     target: (page) => page.getByRole("dialog", { name: "Create tier" }),
   },
   {
+    asset: "automated_screenshots/agents-subagents_runtime-delegation",
+    route: (seed) => `/agents/${seed.agents["Task Router"]}?section=tools`,
+    // Compact height so scrolling to the bottom frames Subagents cleanly below
+    // the sticky header without clipped controls from the Skills section above.
+    viewport: { width: 1440, height: 745 },
+    beforeNavigate: showRuntimeTierSettings,
+    prepare: async (page) => {
+      const subagents = subagentsSection(page);
+      await expect(
+        subagents
+          .locator('[data-slot="popover-trigger"]')
+          .filter({ hasText: "Worker Claude Code" }),
+      ).toHaveAttribute("title", "Weight 60 (60% of runs)");
+      await expect(
+        subagents
+          .locator('[data-slot="popover-trigger"]')
+          .filter({ hasText: "Worker Codex" }),
+      ).toHaveAttribute("title", "Weight 30 (30% of runs)");
+      await expect(
+        subagents
+          .locator('[data-slot="popover-trigger"]')
+          .filter({ hasText: "Worker OpenCode" }),
+      ).toHaveAttribute("title", "Weight 10 (10% of runs)");
+      const delegationSelect = subagents.getByRole("combobox", {
+        name: "Agent Runtime Delegation",
+      });
+      await expect(delegationSelect).toContainText("Weighted round robin");
+      await subagents.scrollIntoViewIfNeeded();
+      await delegationSelect.click();
+      await expect(
+        page.getByRole("option", { name: /Weighted round robin/ }),
+      ).toBeVisible();
+    },
+  },
+  {
     asset: "automated_screenshots/agents-hooks_hooks-editor",
     route: (seed) => `/agents/${seed.agents["Support Triage"]}?section=tools`,
     viewport: { width: 1440, height: 1200 },
@@ -726,6 +761,12 @@ export const SHOTS: Shot[] = [
 // The Beta badge sits inside the Hooks section's heading.
 function hooksHeading(page: Page) {
   return page.getByRole("heading", { name: /^Hooks\s*Beta$/ });
+}
+
+function subagentsSection(page: Page) {
+  return page.locator("section").filter({
+    has: page.getByRole("heading", { name: "Subagents", exact: true }),
+  });
 }
 
 async function showRuntimeTierSettings(page: Page) {

@@ -915,7 +915,7 @@ describe("Grok protected child binding", () => {
       adapter.retrievedOtherTasks(
         retrieval("Task polled not found. Known task IDs: []"),
       ),
-    ).toEqual(["polled"]);
+    ).toEqual(["polled", "polled"]);
     // Command framing is the client's word: until its tasks are checked
     // against the session's children, the result still needs admission.
     expect(adapter.isChildCompletionResult(retrieval(commandOutput))).toBe(
@@ -928,6 +928,9 @@ describe("Grok protected child binding", () => {
       retrieval(JSON.stringify({ status: { [child]: { completed: "V" } } })),
       retrieval(commandOutput, "polled"),
       retrieval(commandOutput, []),
+      // Text in no known framing, and a framing the parser refuses.
+      retrieval("The task wrote this."),
+      retrieval("=== Multi-wait (wait_all) ===\ntruncated"),
       { ...retrieval(commandOutput), arguments: undefined },
       { ...retrieval(commandOutput), name: "spawn_subagent" },
       { ...retrieval(commandOutput), isError: true },

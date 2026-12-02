@@ -359,6 +359,43 @@ test("task framing inside a command's output is its output, not another task", (
   ]);
 });
 
+test("the client's word that it knows no such task names the tasks and carries no return", () => {
+  const unknown = "00000000-0000-4000-8000-00000000dead";
+  const notFound = `--- Task ${unknown} [not_found] ---\nCommand: \nDuration: 0.00s\nTask ${unknown} not found.\n`;
+  expect(
+    grokChildOutputs(
+      `Task ${unknown} not found. Known task IDs: [${command}, ${child}]`,
+    ),
+  ).toEqual([{ kind: "missing", id: unknown }]);
+  expect(grokChildOutputs(`Tasks not found: ${unknown}, nope.`)).toEqual([
+    { kind: "missing", id: unknown },
+    { kind: "missing", id: "nope" },
+  ]);
+  expect(
+    grokChildOutputs(
+      batch(
+        "poll",
+        [commandEntry(command, "completed", "CMD_OUT"), notFound],
+        1,
+      ),
+    ),
+  ).toEqual([
+    { kind: "command", id: command },
+    { kind: "missing", id: unknown },
+  ]);
+  const input = body(
+    batch("wait_all", [notFound, childEntry(child, "CHILD_VALUE")], 1),
+    "get_command_or_subagent_output",
+  );
+  expect(
+    collectAndStripChildReturns(input, { grokSubagentReturns: true })
+      .completions,
+  ).toMatchObject([{ childNativeId: child, value: "CHILD_VALUE" }]);
+  expect(JSON.parse(input.input[1].output ?? "{}")).toEqual({
+    status: { [child]: { completed: "CHILD_VALUE" } },
+  });
+});
+
 test("a memory transcript's command output stays as written and its tasks are reported for the session's check", () => {
   const text = commandTask(command, "completed", "CMD_OUT");
   const transcript = memoryTranscript([

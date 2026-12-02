@@ -319,11 +319,11 @@ export type AppaClientAdapter = {
   /** True when this local tool returns completed child output to the parent. */
   isChildCompletionResult?(result: CommonToolResult): boolean;
   /**
-   * The tasks a retrieval result is about, when nothing in it reads as a
-   * child's output: those its call polled and those its task headers name.
-   * It is an ordinary tool result once none of them is a child of the session.
-   * Undefined when the result may carry a child's output, or its call polled
-   * no task.
+   * The tasks a retrieval result is about, when all of it reads as the
+   * client's known framing of tasks that are no child: those its call polled
+   * and those its task headers name. It is an ordinary tool result once none
+   * of them is a child of the session. Undefined when the result may carry a
+   * child's output: any other text, or a call that polled no task.
    */
   retrievedOtherTasks?(result: CommonToolResult): string[] | undefined;
   /** Returns bounded launch metadata and strips arbitrary acknowledgment text. */

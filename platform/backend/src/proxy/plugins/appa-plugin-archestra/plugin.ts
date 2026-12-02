@@ -36,6 +36,7 @@ import OpenAppaSessionModel from "@/models/openappa-session";
 import OpenAppaSpawnCorrelationModel, {
   type AllowedSpawnAlias,
 } from "@/models/openappa-spawn-correlation";
+import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import { reportAgentRuntimeObservedReads } from "@/observability/metrics/agent-runtime";
 import { childSessionId, clientSessionId } from "@/openappa/actor";
 import { policyCallId } from "@/openappa/call-id";
@@ -484,20 +485,11 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       );
     enterCapturedGuardrailsActivation("active");
     const completions = binding.request.childReturns?.completions ?? [];
-    const otherTasks = otherTaskClaims({
-      binding,
-      results: context.toolResults,
-    });
     binding.unenforcedCalls = await findUnenforcedCalls({
       session: binding.session,
-      childNativeIds: [
-        ...completions.flatMap((completion) =>
-          completion.childNativeId ? [completion.childNativeId] : [],
-        ),
-        // A task presented as no child's may be a child that ran unenforced.
-        ...otherTasks.transcript,
-        ...otherTasks.retrievals.flatMap(({ tasks }) => tasks),
-      ],
+      childNativeIds: completions.flatMap((completion) =>
+        completion.childNativeId ? [completion.childNativeId] : [],
+      ),
       toolCallIds: [
         ...context.toolResults.map((result) => result.id),
         ...completions.flatMap((completion) => [
@@ -4388,31 +4380,39 @@ function isReportingReviewTool(tool: string | undefined): boolean {
  * background command's output, or the client's word that it knows no such
  * task. They are ordinary tool results. The client's framing never clears one
  * on its own: every task it names is checked against the children on record
- * for this session. A fork's children are on record under its source, so
- * nothing clears a fork's.
+ * for this session. Nothing clears one where that record is incomplete: a
+ * fork's children are on record under its source, and a child that ran while
+ * enforcement was off is on record under no parent.
  */
 async function retrievalsOfOtherTasks(params: {
   binding: AppaPluginBinding;
   results: LlmProxyToolResultsContext["toolResults"];
 }): Promise<Set<string>> {
-  const { retrievals, transcript } = otherTaskClaims(params);
+  const retrievals = params.results.flatMap((result) => {
+    const tasks = params.binding.adapter?.retrievedOtherTasks?.(result);
+    return tasks ? [{ resultId: result.id, tasks }] : [];
+  });
+  const transcript =
+    params.binding.request.childReturns?.transcriptCommandTasks ?? [];
   if (retrievals.length === 0 && transcript.length === 0) return new Set();
   const { session } = params.binding;
-  const children = session.fork_of
-    ? undefined
-    : new Set([
-        ...(await OpenAppaSessionModel.grokChildNativeIds({
-          organizationId: session.organization_id,
-          parentId: session.session_id,
+  const scope = {
+    organizationId: session.organization_id,
+    sessionId: session.session_id,
+  };
+  const children =
+    session.fork_of || (await OpenAppaUnenforcedModel.hasCalls(scope))
+      ? undefined
+      : await OpenAppaSessionModel.grokChildNativeIds({
+          organizationId: scope.organizationId,
+          parentId: scope.sessionId,
           nativeIds: [
             ...new Set([
               ...transcript,
               ...retrievals.flatMap(({ tasks }) => tasks),
             ]),
           ],
-        })),
-        ...params.binding.unenforcedCalls.children,
-      ]);
+        });
   const childAmong = (tasks: string[]) =>
     children ? tasks.find((task) => children.has(task)) : tasks[0];
   // A transcript's result has no call of its own to refuse.
@@ -4428,24 +4428,6 @@ async function retrievalsOfOtherTasks(params: {
       childAmong(tasks) === undefined ? [resultId] : [],
     ),
   );
-}
-
-/** The tasks this request's client presents as no child's, unchecked. */
-function otherTaskClaims(params: {
-  binding: AppaPluginBinding;
-  results: LlmProxyToolResultsContext["toolResults"];
-}): {
-  retrievals: Array<{ resultId: string; tasks: string[] }>;
-  transcript: string[];
-} {
-  return {
-    retrievals: params.results.flatMap((result) => {
-      const tasks = params.binding.adapter?.retrievedOtherTasks?.(result);
-      return tasks ? [{ resultId: result.id, tasks }] : [];
-    }),
-    transcript:
-      params.binding.request.childReturns?.transcriptCommandTasks ?? [],
-  };
 }
 
 // A fork carries its source's subagent results, but the runtime retained

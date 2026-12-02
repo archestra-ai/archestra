@@ -173,7 +173,7 @@ export function collectAndStripChildReturns(
           if (options.grokDurableHistory === false)
             collected.transcriptCommandTasks.push(
               ...tasks.flatMap((task) =>
-                task.kind === "command" ? [task.id] : [],
+                task.kind === "subagent" ? [] : [task.id],
               ),
             );
           if (outputs.length === 0) return undefined;

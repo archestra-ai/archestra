@@ -340,7 +340,7 @@ export class AppaGrokAdapter implements AppaClientAdapter {
     // only `retrievedOtherTasks` clears one, against the session's children.
     return outputs
       ? outputs.some(
-          (entry) => entry.kind === "command" || entry.status === "completed",
+          (entry) => entry.kind !== "subagent" || entry.status === "completed",
         )
       : true;
   }
@@ -363,8 +363,16 @@ export class AppaGrokAdapter implements AppaClientAdapter {
       polled.length === 0
     )
       return undefined;
-    const outputs = grokChildOutputs(text) ?? [];
-    if (outputs.some((entry) => entry.kind === "subagent")) return undefined;
+    // Text the parser refuses or does not know stays on the admission path:
+    // only a known framing of another task is a claim worth checking.
+    let outputs: ReturnType<typeof grokChildOutputs>;
+    try {
+      outputs = grokChildOutputs(text);
+    } catch {
+      return undefined;
+    }
+    if (!outputs || outputs.some((entry) => entry.kind === "subagent"))
+      return undefined;
     return [...polled, ...outputs.map((entry) => entry.id)];
   }
   formatChildReturn(params: {

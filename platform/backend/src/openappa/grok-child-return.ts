@@ -18,9 +18,12 @@ type PendingStatus = Exclude<GrokChildOutput["status"], "completed">;
 
 /**
  * One retrieval tool reads subagents and background shell commands alike. A
- * command's task carries no child's bytes, so none of its output is a return.
+ * command's task carries no child's bytes, so none of its output is a return;
+ * nor does the client's word that it knows no such task.
  */
-type GrokTaskOutput = GrokChildOutput | { kind: "command"; id: string };
+type GrokTaskOutput =
+  | GrokChildOutput
+  | { kind: "command" | "missing"; id: string };
 
 const ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const STATUS = "completed|running|failed|cancelled|initializing";
@@ -34,10 +37,14 @@ const LAUNCH = new RegExp(
 // A command moved to the background by its timeout keeps its call id as its
 // task id, so a task id is a native UUID only for a subagent.
 const TASK = /^=== Task ([^\n]+) ===\n/;
-const MULTI_TASK = new RegExp(`^--- Task ([^\\n]+) \\[(${STATUS})\\] ---\\n`);
-const NEXT_MULTI_TASK = new RegExp(
-  `\\n--- Task [^\\n]+ \\[(?:${STATUS})\\] ---\\n`,
+const MULTI_TASK = new RegExp(
+  `^--- Task ([^\\n]+) \\[(${STATUS}|not_found)\\] ---\\n`,
 );
+const NEXT_MULTI_TASK = new RegExp(
+  `\\n--- Task [^\\n]+ \\[(?:${STATUS}|not_found)\\] ---\\n`,
+);
+const MISSING_TASK = /^Task ([^\n]+?) not found\. Known task IDs: \[[^\n]*\]$/;
+const MISSING_TASKS = /^Tasks not found: ([^\n]+)\.$/;
 const NATIVE_ID = new RegExp(`^${ID}$`);
 const SINGLE_STATUS = new RegExp(`^Status: (${STATUS})$`, "m");
 const MULTI_OPENING = new RegExp(`^=== Multi-wait \\((${WAIT})\\) ===\\n`);
@@ -137,6 +144,10 @@ export function grokChildOutputs(text: string): GrokTaskOutput[] | undefined {
     }
     return outputs;
   }
+  const missing =
+    MISSING_TASK.exec(text)?.slice(1) ??
+    MISSING_TASKS.exec(text)?.[1].split(", ");
+  if (missing) return missing.map((id) => ({ kind: "missing", id }));
   const completed = completedOutput(text);
   return completed ? [completed] : undefined;
 }
@@ -161,8 +172,12 @@ function multiWaitOutputs(text: string): GrokTaskOutput[] {
     const next = boundary < 0 ? -1 : header[0].length + boundary;
     const chunk = boundary < 0 ? body : body.slice(0, boundary);
     if (isCommandTask(chunk)) {
-      outputs.push({ kind: "command", id: header[1] });
+      outputs.push({
+        kind: header[2] === "not_found" ? "missing" : "command",
+        id: header[1],
+      });
     } else if (
+      header[2] === "not_found" ||
       !NATIVE_ID.test(header[1]) ||
       !/^Command: \[subagent:[^\]\n]+\][^\n]*\n/.test(chunk)
     ) {

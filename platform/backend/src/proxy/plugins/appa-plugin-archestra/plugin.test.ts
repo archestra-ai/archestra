@@ -15146,16 +15146,16 @@ describe("a Grok background command read with the subagent retrieval tool", () =
   > = {
     "names no child": { polled: command, ordinary: true },
     "names a child": { polled: child, ordinary: false, arrange: retainChild },
-    "names a child that ran unenforced": {
-      polled: child,
+    // A child spawned while enforcement was off is linked to no parent.
+    "arrives after the session made a call while enforcement was off": {
+      polled: command,
       ordinary: false,
       arrange: (organizationId) =>
         OpenAppaUnenforcedModel.recordCalls({
           organizationId,
           sessionId,
           toolCallIds: ["spawn"],
-          reason: "child",
-          childNativeId: child,
+          reason: "made",
         }),
     },
     "arrives in a fork": {

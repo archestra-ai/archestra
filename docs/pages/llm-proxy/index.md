@@ -7,17 +7,13 @@ order: 4
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-See every model call your company makes: who made it, which model, what it cost, and what the model tried to do. A developer's Claude Code session, a support bot, and a nightly job show in one log. Each has its cost, per person.
+The LLM Proxy sits between your clients and your model providers so every model call—from coding agents to production apps—passes through one control point. Clients keep their native API while Archestra adds:
 
-The LLM Proxy sits between your clients and your model providers. Clients keep their usual API. Archestra adds:
-
-- Guardrails on every tool call the model asks for. Archestra blocks the calls your policy does not allow. See [Guardrails](/docs/agents/guardrails).
-- No provider keys in your apps. An app gets a [virtual key](/docs/llm-proxy/authentication#standard-virtual-keys). Archestra holds the real key, and you can revoke one app's access alone.
-- One URL for every provider. The [Unified Model API](/docs/llm-proxy/unified-model) sends `anthropic:claude-sonnet-4-6` to Anthropic and `openai:gpt-5.4` to OpenAI.
-- Failover between provider keys. A [model pool](/docs/llm-proxy/model-pools) serves one model name from several keys, and moves to the next key when one fails.
-- A cheaper model for easy work. An [auto router](/docs/llm-proxy/auto-routing) sends each session to a fast, normal, or smart model, within a daily budget.
-- Cost per person, team, and app, with budgets that block requests when spend reaches them. Claude and ChatGPT subscription traffic shows separately, at $0 billed. See [Costs & Limits](/docs/llm-proxy/cost-controls).
-- A log of every request, with the model, the caller, tokens, and cost. See [Logs](/docs/insights/logs).
+- **[Guardrails](/docs/agents/guardrails):** Inspects every tool call and blocks actions that violate policy.
+- **[Virtual keys](/docs/llm-proxy/authentication#standard-virtual-keys):** Keeps raw provider keys out of apps and lets you revoke access per app.
+- **[Unified Model API](/docs/llm-proxy/unified-model):** Routes any provider through one endpoint, such as `anthropic:claude-sonnet-4-6` or `openai:gpt-5.4`.
+- **[Model pools](/docs/llm-proxy/model-pools) and [auto routing](/docs/llm-proxy/auto-routing):** Fails over across keys automatically and sends simple sessions to cheaper models within a budget.
+- **[Costs & Limits](/docs/llm-proxy/cost-controls) and [Logs](/docs/insights/logs):** Tracks per-person spend and enforces budgets, with flat-rate subscriptions recorded at $0 billed.
 
 ```mermaid
 flowchart LR
@@ -29,44 +25,29 @@ flowchart LR
     class Checks guard
 ```
 
+<span id="authentication"></span><span id="openai-compatible-unified-model"></span><span id="supported-providers"></span>
+
 ## Start Using It
 
-An app or agent uses the proxy when you change two things: its base URL and its API key. Its code stays the same.
+Add your cloud keys, subscriptions, or self-hosted servers (such as Ollama or vLLM) on **[Model Providers](/docs/llm-proxy/providers)**, then point your clients at Archestra:
 
 ![The LLM Proxy page, with the endpoint for each provider and the four ways to sign in](/docs/automated_screenshots/llm-proxy_proxy.webp)
 
-- **Coding agents:** set up Claude Code, Codex, Cursor, or another agent through [Connect](/docs/get-started/connect). Connect configures the base URL and credential automatically while keeping your subscription or key. [Cursor](/docs/agents/guardrails/clients#cursor) is the exception: it stays on its own models by default and enforces Guardrails through local hooks. Enabling the LLM Proxy switches Cursor to your organization's provider keys.
-- **Your own app:**
-  1. Go to **LLM Proxy** and copy the URL for your provider.
-  2. Create a credential for the app. For most apps, this is a [standard virtual key](/docs/llm-proxy/authentication#standard-virtual-keys).
-  3. Put the URL and the credential where the app expects the provider's base URL and API key.
-  4. Send a request, and check that it shows in the [logs](/docs/insights/logs).
+- **Coding agents:** Connect through [Connect](/docs/get-started/connect) to configure the proxy automatically while keeping your subscription or key. [Cursor](/docs/agents/guardrails/clients#cursor) stays on its own models by default and enforces Guardrails through local hooks, or switches to your organization's provider keys when you enable the LLM Proxy.
+- **Custom apps:** Point your provider SDK's base URL at the endpoint shown on **LLM Proxy** and authenticate with a [standard virtual key](/docs/llm-proxy/authentication#standard-virtual-keys).
 
 <span id="custom-headers"></span><span id="usage"></span>
 
 ## Label Requests
 
-Add headers to group requests by app, run, or session in logs and costs. Headers are labels only. They do not prove who the caller is.
+Send optional headers to group requests by app, run, or session in logs and costs. Headers are labels only; create a named credential for verified [attribution in logs](/docs/llm-proxy/authentication#attribution-in-logs).
 
 | Header | Groups requests by | Example |
 | --- | --- | --- |
-| `X-Archestra-Agent-Id` | The calling app | `workflow-service` |
-| `X-Archestra-User-Id` | The Archestra user, by user ID | A member's user ID |
-| `X-Archestra-Session-Id` | Session | `research-123` |
+| `X-Archestra-Agent-Id` | Calling app | `workflow-service` |
+| `X-Archestra-User-Id` | Archestra user ID | A member's user ID |
+| `X-Archestra-Session-Id` | Session (shared with [MCP Gateway](/docs/mcp/gateway)) | `research-123` |
 | `X-Archestra-Run-Id` | Run, for metrics | `run-456` |
-| `X-Archestra-Meta` | All three, as `<agent-id>/<run-id>/<session-id>` | `workflow-service/run-456/research-123` |
+| `X-Archestra-Meta` | All three (`<agent-id>/<run-id>/<session-id>`) | `workflow-service/run-456/research-123` |
 
-In `X-Archestra-Meta`, a segment can be empty, but no value can contain `/`. A single header wins over the same value in `X-Archestra-Meta`.
-
-Send the same session header to the [MCP Gateway](/docs/mcp/gateway), and the agent's tool calls are filed under that session too.
-
-To tie a request to a person for certain, use a credential that names them. See [Attribution in Logs](/docs/llm-proxy/authentication#attribution-in-logs).
-
-`X-Archestra-Session-Id` only labels requests in logs. To enforce Guardrails on custom clients or workflows, send [`X-Appa-Session-ID`](/docs/agents/guardrails/clients#session-headers) with the conversation ID. When you send both headers, use the same value.
-
-<span id="authentication"></span><span id="openai-compatible-unified-model"></span><span id="supported-providers"></span>
-
-## What to Know
-
-- Add your providers first. The proxy uses the keys and subscriptions on **Model Providers**. See [Model Providers](/docs/llm-proxy/providers).
-- Self-hosted models work too, such as Ollama, vLLM, or any OpenAI-compatible server. See [supported providers](/docs/llm-proxy/providers#supported-providers).
+Individual headers override values in `X-Archestra-Meta`, and segments cannot contain `/`. To enforce Guardrails on custom clients, send [`X-Appa-Session-ID`](/docs/agents/guardrails/clients#session-headers) with the same conversation ID.

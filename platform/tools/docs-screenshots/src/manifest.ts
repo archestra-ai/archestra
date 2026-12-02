@@ -651,8 +651,8 @@ export const SHOTS: Shot[] = [
     prepare: showGuardrailsEnforced,
   },
   {
-    asset: "automated_screenshots/agents-guardrails-clients_cursor-connect",
-    route: () => "/connection?clientId=cursor",
+    asset: "automated_screenshots/agents-guardrails-clients_supported-clients",
+    route: () => "/connection",
     viewport: { width: 1440, height: 670 },
     prepare: async (page) => {
       const response = await page.request.put("/api/guardrails-deployment", {
@@ -665,7 +665,9 @@ export const SHOTS: Shot[] = [
         active: true,
       });
       await page.reload();
-      await expect(page.getByText("What Cursor gets")).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "Pick your agent", exact: true }),
+      ).toBeVisible();
       await expect(page.getByText("Enforced", { exact: true })).toBeVisible();
       await page.waitForLoadState("networkidle");
     },

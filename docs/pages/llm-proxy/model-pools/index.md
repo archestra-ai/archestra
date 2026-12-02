@@ -34,16 +34,7 @@ For example, a `claude-sonnet-5-5` pool with three members:
 | 1 | Anthropic, team B account | `claude-sonnet-5-5` | 50% |
 | 2 | AWS Bedrock | `us.anthropic.claude-sonnet-5-5` | When order 1 can't answer |
 
-Before you start, add provider keys or connect your subscriptions on [Model Providers](/docs/llm-proxy/providers). Creating a pool needs [`llmModel:update`](/docs/reference/permissions#llmModel:update).
-
-1. Go to **LLM → Model Pools** and click **Create pool**.
-2. Under **Model name**, pick or type the name clients ask for.
-3. Under **Members**, click **Add member**. Pick a **Provider key**, then the **Model** ID that key uses for this model. If the key has no synced models, type the ID.
-4. To share an order's traffic, click **Add member** inside that order and set each member's weight under **Traffic**. To add a fallback, click **Add order**. Drag a member to move it to another order.
-5. Click **Create pool**.
-6. A pool only serves the virtual keys and OAuth clients you add it to, so add it to the ones your apps use. See [Who Can Use a Pool](#who-can-use-a-pool).
-
-You can also manage model pools in code with the [Archestra Terraform provider](https://registry.terraform.io/providers/archestra-ai/archestra/latest/docs/resources/model_pool).
+Before you start, add provider keys or connect your subscriptions on [Model Providers](/docs/llm-proxy/providers). Then create the pool under **LLM → Model Pools**, which needs [`llmModel:update`](/docs/reference/permissions#llmModel:update). A pool only serves the virtual keys and OAuth clients you add it to, so add it to the ones your apps use. See [Who Can Use a Pool](#who-can-use-a-pool).
 
 ## Selection Strategy
 
